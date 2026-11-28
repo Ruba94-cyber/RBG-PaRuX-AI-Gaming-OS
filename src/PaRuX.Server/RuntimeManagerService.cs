@@ -898,7 +898,7 @@ public sealed class RuntimeManagerService
         double? kvMib = kvBytes.HasValue ? kvBytes.Value / 1024.0 / 1024.0 : null;
         double neededMib = kvMib.HasValue
             ? weightsMib + kvMib.Value + RuntimeReserveMib
-            : Math.Max(weightsMib * VramOverheadFactor, weightsMib + RuntimeReserveMib);
+            : weightsMib * VramOverheadFactor;
         // The launch planner lowers the context window (halving, never a user-chosen one) before it gives up, so a model is
         // admissible when ANY window of that ladder fits, not only the full one. Judging only the full window refused a
         // 4B model on a 16 GB PC (needs 5.6 GiB at 32K, 3.5 GiB available) that the launch itself would have started at 8K.
