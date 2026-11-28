@@ -16,7 +16,8 @@ public static class ModelRoleAutoAssigner
     public static RoleAutoAssignResponse AutoAssignRoles(
         IReadOnlyList<ManagedModelInfo> availableModels,
         RuntimeManagerStatus? status,
-        GpuInventoryStatus? inventory)
+        GpuInventoryStatus? inventory,
+        IReadOnlyDictionary<string, double>? measuredTokensPerSecondByPath = null)
     {
         var response = new RoleAutoAssignResponse();
         if (availableModels == null || availableModels.Count == 0)
@@ -52,6 +53,10 @@ public static class ModelRoleAutoAssigner
                 var caps = FirstModelAdvisor.InferCapabilities(m.FileName, m.Alias, m.RepoId);
                 var contentProfile = FirstModelAdvisor.InferContentProfile(m.FileName, m.Alias);
                 var suitability = FirstModelAdvisor.Classify(m.SizeBytes, vram, ram);
+                double? measuredTps = m.LastBenchmarkTokensPerSecond;
+                if (measuredTps is null && measuredTokensPerSecondByPath != null
+                    && measuredTokensPerSecondByPath.TryGetValue(m.FilePath, out double foundTps) && foundTps > 0)
+                    measuredTps = foundTps;
                 return new
                 {
                     Model = m,
@@ -59,7 +64,8 @@ public static class ModelRoleAutoAssigner
                     ContentProfile = contentProfile,
                     Suitability = suitability,
                     IsGpuFit = suitability == ModelSuitability.FitsOnGpu,
-                    IsRamFit = suitability is ModelSuitability.FitsOnGpu or ModelSuitability.SplitWithRam or ModelSuitability.CpuOnly
+                    IsRamFit = suitability is ModelSuitability.FitsOnGpu or ModelSuitability.SplitWithRam or ModelSuitability.CpuOnly,
+                    MeasuredTokPerSec = measuredTps
                 };
             })
             .Where(m => m.IsRamFit)
@@ -120,9 +126,13 @@ public static class ModelRoleAutoAssigner
 
         var fastPick = scoredModels
             .OrderByDescending(m => m.IsGpuFit)
+            .ThenByDescending(m => m.MeasuredTokPerSec ?? 0d)
             .ThenBy(m => m.Model.SizeBytes)
             .FirstOrDefault() ?? standardPick;
-        Assign(response, "fast", fastPick.Model, "Smallest/fastest response candidate matching available hardware.");
+        string fastReason = fastPick.MeasuredTokPerSec is > 0
+            ? $"Measured fastest fitting model on this PC ({fastPick.MeasuredTokPerSec.Value:0.0} tok/s)."
+            : "Smallest fitting file (unmeasured speed) matching available hardware.";
+        Assign(response, "fast", fastPick.Model, fastReason);
 
         Assign(response, "planner", reasoningPick.Model, "Assigned reasoning specialist for planning and task decomposition.");
         Assign(response, "reviewer", codingPick.Model, "Assigned coding specialist for code reviews and audits.");

@@ -25,13 +25,12 @@ internal sealed class MediaDiscoveryService
     private static MediaSearchQuery[] BuildQueries()
     {
         var q = new List<MediaSearchQuery>();
-        foreach (string tag in new[] { "text-to-image", "image-to-image", "text-to-video", "image-to-video", "text-to-audio" })
+        foreach (string tag in new[] { "text-to-image", "image-to-image", "text-to-video", "image-to-video" })
         {
             q.Add(new MediaSearchQuery(tag, "downloads", new[] { "safetensors" }, 2));
             q.Add(new MediaSearchQuery(tag, "trendingScore", new[] { "safetensors" }, 1));
-        }
-        foreach (string tag in new[] { "text-to-image", "image-to-image", "text-to-video", "image-to-video" })
             q.Add(new MediaSearchQuery(tag, "downloads", new[] { "comfyui", "safetensors" }, 1));
+        }
         return q.ToArray();
     }
 
@@ -63,6 +62,8 @@ internal sealed class MediaDiscoveryService
             MediaDiscoveryCatalog catalog = _store.Load();
             if (_isGamingActive?.Invoke() == true)
                 return Result("skipped_gaming", catalog, null, "AI is paused by Gaming mode; media discovery did not run.");
+            if (ModelNetworkPolicy.IsOffline())
+                return Result("offline_cached", catalog, null, "Offline mode is active; keeping the cached media list.", "offline");
             DateTime now = _utcNow();
             if (catalog.LastAttemptUtc is { } last && now - last < ManualMinimumInterval)
                 return Result("cooldown", catalog, null, "Media discovery ran moments ago; its list is current.");
@@ -156,6 +157,7 @@ internal sealed class MediaDiscoveryService
             foreach (var f in eligible.Where(e => MediaDiscoveryPolicy.CapabilitiesForPipelineTag(e.Tag).Contains(capability, StringComparer.Ordinal))
                          .OrderByDescending(e => e.Repo.Downloads).Take(CapabilityInspectionSlots))
             {
+                if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
                 if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
             }
         }

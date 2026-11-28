@@ -189,9 +189,9 @@ internal static class MediaDiscoveryEndpoints
                 LastAttemptUtc = status.LastAttempt, LastSuccessUtc = status.LastSuccess, LastErrorCode = status.Error,
                 Status = status.Status, HardwareSummary = summary
             };
-            MediaCatalogueResponse full = MediaCatalogueView.Build(effective, hw, summary, "standard", MediaCatalogueLive.InstalledFiles(),
-                _ => null, null);
             string? laneFilter = lane is null ? null : string.Equals(lane, "uncensored", StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
+            MediaCatalogueResponse full = MediaCatalogueView.Build(effective, hw, summary, laneFilter ?? "standard", MediaCatalogueLive.InstalledFiles(),
+                _ => null, null);
             foreach (MediaCatalogueCapabilityDto cap in full.Capabilities)
                 foreach (MediaCatalogueEntryDto e in cap.Entries.Where(e => e.Discovered && (laneFilter is null || e.Lane == laneFilter)))
                     response.Candidates.Add(e);

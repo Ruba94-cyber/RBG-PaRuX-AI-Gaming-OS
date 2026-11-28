@@ -26,7 +26,7 @@ public sealed class ModelDiscoverPolicyTests
     [InlineData("abliterated", null, "standard", DiscoverTask.Uncensored)]
     [InlineData("uncensored-roleplay", null, "standard", DiscoverTask.Uncensored)]
     [InlineData("coding", new[] { "coding" }, "uncensored", DiscoverTask.Uncensored)]
-    [InlineData("audio", null, "standard", DiscoverTask.More)]
+    [InlineData("audio", null, "standard", DiscoverTask.Audio)]
     [InlineData("", null, null, DiscoverTask.Chat)]
     public void Classify_uses_metadata_with_unfiltered_winning(string category, string[]? caps, string? profile, DiscoverTask expected) =>
         Assert.Equal(expected, ModelDiscoverPolicy.Classify(category, caps, profile));
@@ -72,24 +72,24 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Fact]
-    public void Speed_is_scaled_from_the_nearest_benchmark_for_gpu_resident_models_only()
+    public void Speed_never_fabricates_unmeasured_extrapolations()
     {
         var bench = new[] { new DiscoverBenchmarkPoint(2 * GiB, 200), new DiscoverBenchmarkPoint(16 * GiB, 40) };
         var (tps, measured) = ModelDiscoverPolicy.SpeedFor(4 * GiB, DiscoverFit.FitsGpu, null, bench);
         Assert.False(measured);
-        Assert.Equal(100, tps);
+        Assert.Null(tps);
         Assert.Null(ModelDiscoverPolicy.SpeedFor(4 * GiB, DiscoverFit.NeedsOffload, null, bench).TokensPerSecond);
         Assert.Null(ModelDiscoverPolicy.SpeedFor(4 * GiB, DiscoverFit.RunsFast, null, null).TokensPerSecond);
         Assert.Null(ModelDiscoverPolicy.SpeedFor(0, DiscoverFit.RunsFast, null, bench).TokensPerSecond);
     }
 
     [Fact]
-    public void Speed_text_marks_estimates_and_is_empty_without_a_number()
+    public void Speed_text_distinguishes_measured_from_unmeasured()
     {
-        Assert.StartsWith("~", ModelDiscoverPolicy.SpeedText(50, false, false));
-        Assert.Contains("measured", ModelDiscoverPolicy.SpeedText(50, true, false));
-        Assert.Contains("misurati", ModelDiscoverPolicy.SpeedText(50, true, true));
-        Assert.Equal(string.Empty, ModelDiscoverPolicy.SpeedText(null, false, false));
+        Assert.Contains("not yet benchmarked", ModelDiscoverPolicy.SpeedText(null, false, false), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("non ancora misurata", ModelDiscoverPolicy.SpeedText(null, false, true), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("measured", ModelDiscoverPolicy.SpeedText(50, true, false), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("misurati", ModelDiscoverPolicy.SpeedText(50, true, true), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

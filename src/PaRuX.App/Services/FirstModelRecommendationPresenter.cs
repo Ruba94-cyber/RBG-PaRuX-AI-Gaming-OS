@@ -32,14 +32,14 @@ namespace PaRuX.Services
             switch (candidate.Suitability)
             {
                 case "FitsOnGpu" when vram.Length > 0:
-                    return italian ? $"Sta nella tua scheda video da {vram} GB, quindi risponde in fretta."
-                                   : $"Fits your {vram} GB graphics card, so replies are fast.";
+                    return italian ? $"Entra nella tua scheda video da {vram} GB (stima di compatibilità)."
+                                   : $"Fits your {vram} GB graphics card (hardware-fit estimate).";
                 case "SplitWithRam" when vram.Length > 0 && ram.Length > 0:
-                    return italian ? $"Usa insieme la scheda video ({vram} GB) e la memoria ({ram} GB): risposte un po' più lente."
-                                   : $"Uses your graphics card ({vram} GB) and memory ({ram} GB) together, so replies are a little slower.";
+                    return italian ? $"Usa insieme la scheda video ({vram} GB) e la memoria ({ram} GB), quindi può essere più lento."
+                                   : $"Uses your graphics card ({vram} GB) and memory ({ram} GB) together, which reduces speed.";
                 case "CpuOnly" when ram.Length > 0:
-                    return italian ? $"Gira sul processore con i tuoi {ram} GB di memoria: funziona, ma le risposte sono più lente."
-                                   : $"Runs on your processor with your {ram} GB of memory: it works, but replies are slower.";
+                    return italian ? $"Gira sul processore con i tuoi {ram} GB di memoria senza accelerazione GPU."
+                                   : $"Runs on your processor with your {ram} GB of memory without GPU acceleration.";
                 default:
                     return candidate.Reason;
             }

@@ -7,7 +7,7 @@ using PaRuX.Contracts;
 namespace PaRuX.Services;
 
 /// <summary>Task group of the Model Hub "Discover" tab. Order is the display order.</summary>
-public enum DiscoverTask { Chat, Coding, Reasoning, Vision, Uncensored, Image, Video, Embeddings, More }
+public enum DiscoverTask { Chat, Coding, Reasoning, Vision, Uncensored, Image, Video, Embeddings, Audio, More }
 
 /// <summary>How a model runs on THIS PC. Computed from the real detected hardware (see
 /// <see cref="ModelDiscoverPolicy.FitFromEstimate"/>), never from a vendor claim. Order is best to worst for ranking.</summary>
@@ -21,7 +21,15 @@ public sealed record DiscoverDiskCheck(DiskVerdict Verdict, long RequiredBytes, 
     public bool CanStart => Verdict is DiskVerdict.Ok or DiskVerdict.Tight or DiskVerdict.Unknown;
 }
 
-/// <summary>Source-agnostic card input: a curated recommendation, a media checkpoint or an online search result.</summary>
+/// <summary>Motivated alternative pick for a task (fast, balanced, quality, or installed).</summary>
+public sealed record DiscoverTierPick(
+    string Tier,
+    DiscoverEntry Entry,
+    string Reason,
+    string Tradeoff,
+    string Confidence);
+
+/// <summary>Source-agnostic card input: an installed model, a curated recommendation, a discovered HF candidate, a media checkpoint, or an online search result.</summary>
 public sealed record DiscoverEntry(
     string Id,
     string Title,
@@ -37,34 +45,39 @@ public sealed record DiscoverEntry(
     double? SpeedTokensPerSecond,
     bool SpeedMeasured,
     bool Installed,
-    bool Online);
+    bool Online,
+    string EstimateConfidence = "medium",
+    string EstimateBasis = "catalog-estimate",
+    string LicenseStatus = "undeclared",
+    string? DeclaredLicense = null,
+    string BackendStatus = "ready",
+    string? BackendNote = null,
+    bool HasVisionProjector = false,
+    bool IsCurrentlyAssigned = false,
+    string SourceKind = "curated");
 
 public sealed record DiscoverGroup(DiscoverTask Task, IReadOnlyList<DiscoverEntry> Entries);
 
-/// <summary>A previously benchmarked local model, used to scale a speed estimate for a model that was never run here.</summary>
+/// <summary>A previously benchmarked local model, used only for comparable local measurements.</summary>
 public sealed record DiscoverBenchmarkPoint(long SizeBytes, double TokensPerSecond);
 
 /// <summary>
-/// Pure policy of the Model Hub "Discover" tab: task grouping from model metadata, fit/speed badges, ranking, the
-/// "Recommended for your PC" pick, the disk-space gate and the plain-language wording. It does no I/O and starts nothing;
-/// downloads still go through the existing consent, licence-review and verified-transfer path.
+/// Pure policy of the Model Hub "Discover" tab: task grouping from model metadata, fit badges, ranking,
+/// motivated Fast/Balanced/Quality/Installed alternatives, the disk-space &amp; Store-edition gates,
+/// and strict separation of hardware compatibility from measured speed/quality.
 /// </summary>
 public static class ModelDiscoverPolicy
 {
     private const long GiB = 1024L * 1024 * 1024;
     private const long MinTightMarginBytes = 2 * GiB;
 
-    // ---- Task grouping -------------------------------------------------------------------------------------------
-
     public static IReadOnlyList<DiscoverTask> TaskOrder { get; } = new[]
     {
         DiscoverTask.Chat, DiscoverTask.Coding, DiscoverTask.Reasoning, DiscoverTask.Vision,
-        DiscoverTask.Uncensored, DiscoverTask.Image, DiscoverTask.Video, DiscoverTask.Embeddings, DiscoverTask.More
+        DiscoverTask.Uncensored, DiscoverTask.Image, DiscoverTask.Video, DiscoverTask.Embeddings,
+        DiscoverTask.Audio, DiscoverTask.More
     };
 
-    /// <summary>Maps model metadata to one task group. Explicit capability tags win over the coarse category word, and the
-    /// content-profile axis ("uncensored", or an abliterated/uncensored classifier category) wins over the task because
-    /// those models are shown in their own, clearly labelled group.</summary>
     public static DiscoverTask Classify(string? category, IEnumerable<string>? capabilityIds, string? contentProfileId)
     {
         string cat = (category ?? string.Empty).Trim().ToLowerInvariant();
@@ -75,6 +88,9 @@ public static class ModelDiscoverPolicy
         var caps = new HashSet<string>(capabilityIds ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
         if (caps.Contains(ModelCapabilityIds.ImageGenerate) || caps.Contains(ModelCapabilityIds.ImageEdit)) return DiscoverTask.Image;
         if (caps.Contains(ModelCapabilityIds.VideoGenerate)) return DiscoverTask.Video;
+        if (caps.Contains(ModelCapabilityIds.AudioTranscribe) || caps.Contains(ModelCapabilityIds.AudioSpeak) || caps.Contains(ModelCapabilityIds.AudioMusic))
+            return DiscoverTask.Audio;
+        if (caps.Contains(ModelCapabilityIds.DocumentsRag)) return DiscoverTask.Embeddings;
         if (caps.Contains(ModelCapabilityIds.Coding)) return DiscoverTask.Coding;
         if (caps.Contains(ModelCapabilityIds.Vision)) return DiscoverTask.Vision;
         if (caps.Contains(ModelCapabilityIds.Reasoning)) return DiscoverTask.Reasoning;
@@ -88,7 +104,7 @@ public static class ModelDiscoverPolicy
             "embedding" or "reranker" => DiscoverTask.Embeddings,
             "image" => DiscoverTask.Image,
             "video" => DiscoverTask.Video,
-            "audio" => DiscoverTask.More,
+            "audio" => DiscoverTask.Audio,
             _ => DiscoverTask.Chat
         };
     }
@@ -102,7 +118,8 @@ public static class ModelDiscoverPolicy
         DiscoverTask.Uncensored => italian ? "Senza filtri" : "Unfiltered",
         DiscoverTask.Image => italian ? "Creare immagini" : "Image creation",
         DiscoverTask.Video => italian ? "Creare video" : "Video creation",
-        DiscoverTask.Embeddings => italian ? "Documenti e ricerca (embedding)" : "Documents & search (embeddings)",
+        DiscoverTask.Embeddings => italian ? "Documenti e ricerca (RAG)" : "Documents & search (RAG)",
+        DiscoverTask.Audio => italian ? "Audio, voce e musica" : "Audio, speech & music",
         _ => italian ? "Altro" : "More"
     };
 
@@ -112,17 +129,16 @@ public static class ModelDiscoverPolicy
             ? "Modelli che rispondono senza le solite limitazioni. Li scegli tu e te ne assumi la responsabilità."
             : "Models that answer without the usual safeguards. Your choice, your responsibility.",
         DiscoverTask.Embeddings => italian
-            ? "Servono per cercare nei tuoi documenti, non per chiacchierare."
-            : "These power search over your documents; they do not chat.",
+            ? "Servono per cercare nei tuoi documenti (RAG), non per chiacchierare."
+            : "These power search over your documents (RAG); they do not chat.",
+        DiscoverTask.Audio => italian
+            ? "Trascrizione vocale, sintesi vocale e generazione musicale usano motori locali dedicati."
+            : "Speech transcription, voice synthesis, and music generation use dedicated local engines.",
         _ => string.Empty
     };
 
     public static string TaskAutomationId(DiscoverTask task) => "ModelHub_Discover_Filter_" + task;
 
-    // ---- Fit and speed -------------------------------------------------------------------------------------------
-
-    /// <summary>One-to-one view of the shared hardware estimator's tier, so Discover cannot disagree with the rest of
-    /// the Hub. A full-GPU tier with comfortable headroom is "runs fast".</summary>
     public static DiscoverFit FitFromEstimate(ModelHardwareFitEstimate? estimate, bool gpuUsable)
     {
         if (estimate == null) return DiscoverFit.Unknown;
@@ -137,17 +153,17 @@ public static class ModelDiscoverPolicy
         };
     }
 
+    /// <summary>Hardware compatibility label ONLY (never claims unmeasured speed).</summary>
     public static string FitLabel(DiscoverFit fit, bool italian) => fit switch
     {
-        DiscoverFit.RunsFast => italian ? "Veloce sulla tua GPU" : "Runs fast on your GPU",
-        DiscoverFit.FitsGpu => italian ? "Entra nella tua GPU" : "Fits your GPU",
-        DiscoverFit.NeedsOffload => italian ? "Serve la RAM (più lento)" : "Needs offload (slower)",
-        DiscoverFit.CpuOnly => italian ? "Solo CPU (lento)" : "CPU only (slow)",
+        DiscoverFit.RunsFast => italian ? "Entra comodamente nella GPU" : "Comfortable GPU fit",
+        DiscoverFit.FitsGpu => italian ? "Entra nella GPU (margine ridotto)" : "Fits GPU (tight headroom)",
+        DiscoverFit.NeedsOffload => italian ? "GPU + RAM (offload parziale)" : "GPU + RAM offload",
+        DiscoverFit.CpuOnly => italian ? "Solo CPU/RAM" : "CPU/RAM only",
         DiscoverFit.TooBig => italian ? "Troppo grande per questo PC" : "Too big for this PC",
         _ => italian ? "Compatibilità da verificare" : "Fit not checked"
     };
 
-    /// <summary>A symbol next to the word so the badge never relies on colour alone.</summary>
     public static string FitGlyph(DiscoverFit fit) => fit switch
     {
         DiscoverFit.RunsFast => "✔",
@@ -161,48 +177,57 @@ public static class ModelDiscoverPolicy
     public static bool IsRunnable(DiscoverFit fit) => fit is DiscoverFit.RunsFast or DiscoverFit.FitsGpu
         or DiscoverFit.NeedsOffload or DiscoverFit.CpuOnly;
 
-    /// <summary>Measured speed of this very file when it was benchmarked here; otherwise a decode-speed estimate scaled
-    /// from the nearest benchmarked model, but only when the model sits fully in GPU memory (decode is bandwidth bound,
-    /// so tokens/s scale about inversely with weight size). Offloaded or CPU runs get no number rather than a guess.</summary>
+    /// <summary>
+    /// Returns ONLY comparable locally-measured tokens/s for this exact file. Never fabricates or
+    /// extrapolates unmeasured speed across architectures or quantisations.
+    /// </summary>
     public static (double? TokensPerSecond, bool Measured) SpeedFor(
         long sizeBytes, DiscoverFit fit, double? measuredForThisFile, IEnumerable<DiscoverBenchmarkPoint>? benchmarks)
     {
         if (measuredForThisFile is double m && double.IsFinite(m) && m > 0) return (m, true);
-        if (sizeBytes <= 0 || fit is not (DiscoverFit.RunsFast or DiscoverFit.FitsGpu)) return (null, false);
-        DiscoverBenchmarkPoint? nearest = (benchmarks ?? Enumerable.Empty<DiscoverBenchmarkPoint>())
-            .Where(b => b != null && b.SizeBytes > 0 && double.IsFinite(b.TokensPerSecond) && b.TokensPerSecond > 0)
-            .OrderBy(b => Math.Abs(Math.Log((double)b.SizeBytes / sizeBytes)))
-            .FirstOrDefault();
-        if (nearest == null) return (null, false);
-        double estimate = nearest.TokensPerSecond * nearest.SizeBytes / sizeBytes;
-        return (Math.Round(estimate, 1), false);
+        return (null, false);
     }
 
     public static string SpeedText(double? tokensPerSecond, bool measured, bool italian)
     {
-        if (tokensPerSecond is not double v || v <= 0) return string.Empty;
+        if (!measured || tokensPerSecond is not double v || v <= 0)
+            return italian ? "Velocità non ancora misurata su questo PC" : "Speed not yet benchmarked on this PC";
         string number = v >= 100 ? Math.Round(v).ToString("0", CultureInfo.InvariantCulture)
             : v.ToString("0.0", CultureInfo.InvariantCulture);
-        return measured
-            ? number + (italian ? " token/s misurati su questo PC" : " tokens/s measured on this PC")
-            : "~" + number + (italian ? " token/s stimati" : " tokens/s estimated");
+        return number + (italian ? " token/s misurati su questo PC" : " tokens/s measured on this PC");
     }
 
-    // ---- Ranking, grouping, search ------------------------------------------------------------------------------
+    public static string ConfidenceLabel(string? confidence, bool italian) => (confidence ?? string.Empty).ToLowerInvariant() switch
+    {
+        "high" => italian ? "Affidabilità stima: alta" : "Estimate confidence: high",
+        "medium" => italian ? "Affidabilità stima: media" : "Estimate confidence: medium",
+        "low" => italian ? "Affidabilità stima: bassa" : "Estimate confidence: low",
+        _ => italian ? "Affidabilità stima: sconosciuta" : "Estimate confidence: unknown"
+    };
 
-    /// <summary>Best fit first; curated before unvetted online results; within the same fit the larger (usually more
-    /// capable) model first; title as the stable tie-break. Models that are too big sort last.</summary>
+    public static string LicenseBadge(string? licenseStatus, string? declaredLicense, bool italian)
+    {
+        string lic = string.IsNullOrWhiteSpace(declaredLicense) ? string.Empty : " (" + declaredLicense + ")";
+        return (licenseStatus ?? string.Empty).ToLowerInvariant() switch
+        {
+            "permissive" => (italian ? "Licenza permissiva" : "Permissive licence") + lic,
+            "review_required" => (italian ? "Richiede accettazione licenza" : "Licence review required") + lic,
+            "gated" => (italian ? "Repo ad accesso riservato (token HF)" : "Gated repository (HF token)") + lic,
+            _ => italian ? "Licenza non dichiarata" : "Licence undeclared"
+        };
+    }
+
     public static IReadOnlyList<DiscoverEntry> Rank(IEnumerable<DiscoverEntry>? entries) =>
         (entries ?? Enumerable.Empty<DiscoverEntry>())
             .Where(e => e != null)
             .OrderBy(e => (int)e.Fit)
+            .ThenBy(e => e.Installed ? 0 : 1)
             .ThenBy(e => e.Curated ? 0 : 1)
             .ThenByDescending(e => e.SizeBytes)
             .ThenBy(e => e.Title, StringComparer.OrdinalIgnoreCase)
             .ThenBy(e => e.Id, StringComparer.Ordinal)
             .ToList();
 
-    /// <summary>Keeps entries matching the query (title, repository, quant, parameter count, description); no query keeps all.</summary>
     public static IReadOnlyList<DiscoverEntry> Search(IEnumerable<DiscoverEntry>? entries, string? query)
     {
         string q = (query ?? string.Empty).Trim();
@@ -217,13 +242,11 @@ public static class ModelDiscoverPolicy
             || e.Description.Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
     }
 
-    /// <summary>Groups ranked entries by task in <see cref="TaskOrder"/>; empty groups are omitted. A repeated repository+quant
-    /// (curated and online copy of the same model) keeps the curated, then the first.</summary>
     public static IReadOnlyList<DiscoverGroup> Group(IEnumerable<DiscoverEntry>? entries, DiscoverTask? only = null)
     {
         IReadOnlyList<DiscoverEntry> ranked = Rank(entries)
             .GroupBy(e => (e.RepoId + "|" + e.Quant).ToLowerInvariant())
-            .Select(g => g.OrderBy(e => e.Curated ? 0 : 1).First())
+            .Select(g => g.OrderBy(e => e.Installed ? 0 : 1).ThenBy(e => e.Curated ? 0 : 1).First())
             .ToList();
         ranked = Rank(ranked);
         var groups = new List<DiscoverGroup>();
@@ -236,8 +259,6 @@ public static class ModelDiscoverPolicy
         return groups;
     }
 
-    /// <summary>"Recommended for your PC": the largest curated, standard (not unfiltered) chat model that is not installed
-    /// and that runs on the GPU. When nothing fits the GPU, the smallest model that can still run. Null when nothing can run.</summary>
     public static DiscoverEntry? RecommendForThisPc(IEnumerable<DiscoverEntry>? entries)
     {
         List<DiscoverEntry> chat = (entries ?? Enumerable.Empty<DiscoverEntry>())
@@ -246,8 +267,6 @@ public static class ModelDiscoverPolicy
         DiscoverEntry? onGpu = chat.Where(e => e.Fit is DiscoverFit.RunsFast or DiscoverFit.FitsGpu)
             .OrderBy(e => (int)e.Fit).ThenByDescending(e => e.SizeBytes)
             .ThenBy(e => e.Title, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
-        // A model that merely "fits" but is much larger than a fast one is still the better answer; prefer size within the
-        // GPU-resident tiers, but never recommend a model with no headroom over a fast one of similar size.
         if (onGpu != null)
         {
             DiscoverEntry? fastest = chat.Where(e => e.Fit == DiscoverFit.RunsFast)
@@ -258,11 +277,84 @@ public static class ModelDiscoverPolicy
             .ThenBy(e => e.Title, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
     }
 
-    // ---- Disk -----------------------------------------------------------------------------------------------------
+    /// <summary>
+    /// Builds motivated Fast / Balanced / Quality / Installed alternatives for a given task without
+    /// replacing user choices or claiming unmeasured performance.
+    /// </summary>
+    public static IReadOnlyList<DiscoverTierPick> RecommendTiers(
+        IEnumerable<DiscoverEntry>? entries, DiscoverTask task, bool italian)
+    {
+        var result = new List<DiscoverTierPick>();
+        List<DiscoverEntry> pool = (entries ?? Enumerable.Empty<DiscoverEntry>())
+            .Where(e => e != null && e.Task == task && IsRunnable(e.Fit))
+            .ToList();
+        if (pool.Count == 0) return result;
 
-    /// <summary>Gate before a download. <paramref name="alreadyDownloadedBytes"/> is the preserved partial file of a resume,
-    /// so resuming a 90% finished download is not refused for lack of the whole size. Unknown free space never blocks:
-    /// the transfer service performs the authoritative check and reports "disk" failures itself.</summary>
+        DiscoverEntry? installed = pool.FirstOrDefault(e => e.Installed);
+        if (installed != null)
+        {
+            result.Add(new DiscoverTierPick(
+                "installed",
+                installed,
+                italian ? "Già installato su questo PC; pronto all'uso senza download." : "Already installed on this PC; ready to use with zero download.",
+                FitLabel(installed.Fit, italian),
+                installed.EstimateConfidence));
+        }
+
+        List<DiscoverEntry> fastPool = pool.Where(e => e.Id != installed?.Id).ToList();
+        DiscoverEntry? fast = fastPool
+            .Where(e => e.SpeedMeasured && e.Fit == DiscoverFit.RunsFast)
+            .OrderByDescending(e => e.SpeedTokensPerSecond)
+            .FirstOrDefault()
+            ?? fastPool.Where(e => e.Fit == DiscoverFit.RunsFast)
+                .OrderBy(e => e.SizeBytes <= 0 ? long.MaxValue : e.SizeBytes)
+                .FirstOrDefault()
+            ?? fastPool.OrderBy(e => e.SizeBytes <= 0 ? long.MaxValue : e.SizeBytes).FirstOrDefault();
+
+        if (fast != null && result.All(r => r.Entry.Id != fast.Id))
+        {
+            string reason = fast.SpeedMeasured && fast.SpeedTokensPerSecond is double tps
+                ? (italian ? $"Più veloce misurato su questo PC ({tps:0.1} token/s)." : $"Fastest measured on this PC ({tps:0.1} tokens/s).")
+                : (italian ? $"Impronta leggera ({FormatSize(fast.SizeBytes)}) per ridurre il carico su VRAM/RAM; velocità non misurata."
+                           : $"Lighter footprint ({FormatSize(fast.SizeBytes)}) for lower memory pressure; speed not yet benchmarked.");
+            result.Add(new DiscoverTierPick("fast", fast, reason, FitLabel(fast.Fit, italian), fast.EstimateConfidence));
+        }
+
+        List<DiscoverEntry> gpuFits = pool.Where(e => e.Fit == DiscoverFit.RunsFast)
+            .OrderByDescending(e => e.Curated ? 1 : 0)
+            .ThenByDescending(e => e.SizeBytes)
+            .ToList();
+        DiscoverEntry? balanced = gpuFits.Count >= 3
+            ? gpuFits[gpuFits.Count / 2]
+            : gpuFits.FirstOrDefault(e => e.Id != fast?.Id) ?? gpuFits.FirstOrDefault() ?? pool.FirstOrDefault();
+        if (balanced != null && result.All(r => r.Entry.Id != balanced.Id))
+        {
+            result.Add(new DiscoverTierPick(
+                "balanced",
+                balanced,
+                italian ? $"Scelta bilanciata ({FormatSize(balanced.SizeBytes)}) con margine GPU." : $"Balanced option ({FormatSize(balanced.SizeBytes)}) with GPU headroom.",
+                FitLabel(balanced.Fit, italian),
+                balanced.EstimateConfidence));
+        }
+
+        DiscoverEntry? quality = pool
+            .OrderBy(e => (int)e.Fit)
+            .ThenByDescending(e => e.SizeBytes)
+            .FirstOrDefault();
+        if (quality != null && result.All(r => r.Entry.Id != quality.Id))
+        {
+            result.Add(new DiscoverTierPick(
+                "quality",
+                quality,
+                italian ? $"Capacità maggiore compatibile ({FormatSize(quality.SizeBytes)}); qualità da verificare sui tuoi task."
+                        : $"Largest compatible capacity ({FormatSize(quality.SizeBytes)}); verify quality on your tasks.",
+                FitLabel(quality.Fit, italian),
+                quality.EstimateConfidence));
+        }
+
+        return result;
+    }
+
     public static DiscoverDiskCheck CheckDisk(long totalBytes, long alreadyDownloadedBytes, long? destinationFreeBytes, long? quotaHeadroomBytes)
     {
         long remaining = Math.Max(0, totalBytes - Math.Max(0, alreadyDownloadedBytes));
@@ -289,10 +381,6 @@ public static class ModelDiscoverPolicy
         _ => string.Empty
     };
 
-    // ---- Downloads: resume and matching -------------------------------------------------------------------------
-
-    /// <summary>The existing job a card should resume or follow. An active job wins; otherwise the newest paused, failed
-    /// or cancelled job that kept bytes on disk (resuming never restarts from zero).</summary>
     public static ModelDownloadStatus? FindJobForFile(IEnumerable<ModelDownloadStatus>? jobs, string? repoId)
     {
         if (jobs == null || string.IsNullOrWhiteSpace(repoId)) return null;
@@ -304,7 +392,6 @@ public static class ModelDiscoverPolicy
             .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault();
     }
 
-    /// <summary>Repository "Qwen/Qwen3-4B-GGUF" owns files that start with "Qwen3-4B" (case and separator insensitive).</summary>
     public static bool JobBelongsToRepo(string? fileName, string? repoId)
     {
         if (string.IsNullOrWhiteSpace(fileName) || string.IsNullOrWhiteSpace(repoId)) return false;
@@ -323,8 +410,6 @@ public static class ModelDiscoverPolicy
 
     public sealed record CardState(string Headline, string Fix, CardAction Primary, double? Progress, bool IsProblem);
 
-    /// <summary>The honest state of one card, with the plain-language fix when something is wrong. Order of precedence:
-    /// downloading, paused/failed job, installed, offline, then ready to download.</summary>
     public static CardState DescribeCard(
         DiscoverEntry entry, ModelDownloadStatus? job, bool online, DiscoverDiskCheck? disk, bool italian)
     {
@@ -353,7 +438,21 @@ public static class ModelDiscoverPolicy
                 fix, canResume ? CardAction.Resume : CardAction.Download, ProgressOf(job), !cancelled);
         }
         if (entry.Installed)
-            return new CardState(italian ? "Installato" : "Installed", string.Empty, CardAction.Use, null, false);
+            return new CardState(
+                entry.IsCurrentlyAssigned ? (italian ? "Installato · In uso" : "Installed · Active") : (italian ? "Installato" : "Installed"),
+                string.Empty, CardAction.Use, null, false);
+        if (string.Equals(entry.BackendStatus, "store_requires_locate", StringComparison.OrdinalIgnoreCase))
+            return new CardState(
+                italian ? "Edizione Microsoft Store" : "Microsoft Store edition",
+                entry.BackendNote ?? (italian
+                    ? "Individua prima un runtime compatibile nelle Impostazioni (il download di eseguibili è disabilitato)."
+                    : "Locate a compatible runtime in Settings first (in-app executable download is disabled)."),
+                CardAction.None, null, true);
+        if (string.Equals(entry.LicenseStatus, "gated", StringComparison.OrdinalIgnoreCase))
+            return new CardState(
+                italian ? "Accesso riservato (token HF)" : "Gated repository",
+                italian ? "Accetta la licenza su Hugging Face e salva il token nelle Impostazioni." : "Accept the licence on Hugging Face and save a token in Settings.",
+                CardAction.None, null, true);
         if (entry.Online && !online)
             return new CardState(italian ? "Serve Internet" : "Needs the internet",
                 italian ? "Attiva l'interruttore Internet per cercare e scaricare da Hugging Face." : "Turn on the Internet switch to search and download from Hugging Face.",
@@ -370,7 +469,6 @@ public static class ModelDiscoverPolicy
     private static double? ProgressOf(ModelDownloadStatus job) =>
         job.TotalBytes > 0 ? Math.Clamp((double)job.BytesDownloaded / job.TotalBytes, 0, 1) : null;
 
-    /// <summary>One sentence for a failed transfer that names what to do, by failure class.</summary>
     public static string FailureFix(string? failureClass, bool italian) => (failureClass ?? string.Empty).ToLowerInvariant() switch
     {
         "disk" => italian ? "Disco pieno. Libera spazio e tocca Riprendi." : "The drive is full. Free up space, then tap Resume.",
@@ -379,8 +477,6 @@ public static class ModelDiscoverPolicy
         "permanent" => italian ? "Questo file non è più disponibile da quella fonte. Scegli un'altra versione." : "That file is no longer available from the source. Pick another version.",
         _ => italian ? "Non è riuscito. Tocca Riprendi; se si ripete, scegli un'altra versione." : "It did not finish. Tap Resume; if it keeps failing, pick another version."
     };
-
-    // ---- Wording --------------------------------------------------------------------------------------------------
 
     public static string FormatSize(long bytes)
     {
@@ -398,7 +494,6 @@ public static class ModelDiscoverPolicy
             : tokens.ToString(CultureInfo.InvariantCulture);
     }
 
-    /// <summary>"4B · Q4_K_M · 2.5 GB · 32K context", skipping what is unknown.</summary>
     public static string Facts(DiscoverEntry e, bool italian)
     {
         var parts = new List<string>();

@@ -88,6 +88,13 @@ namespace PaRuX.Services
         /// geometry, "file-size-heuristic" when it was folded into a flat percentage because the
         /// file did not declare it. Surfaced so the estimate never looks more precise than it is.</summary>
         public string EstimateBasis { get; init; } = "file-size-heuristic";
+
+        /// <summary>"high" | "medium" | "low" | "unknown".</summary>
+        public string EstimateConfidence { get; init; } = "low";
+
+        /// <summary>When the default 32K context did not fit comfortably on GPU, the largest
+        /// reduced context window (down to 4K) that fits on the GPU, if any.</summary>
+        public long? ReducedContextLength { get; init; }
     }
 
     public static class ModelHardwareFitEstimator
@@ -159,6 +166,7 @@ namespace PaRuX.Services
                 ? checked(modelFileBytes + kvBytes.Value + FixedRuntimeReserveBytes)
                 : checked((long)Math.Ceiling(modelFileBytes * WeightOverheadFactor) + FixedRuntimeReserveBytes);
             string basis = kvBytes.HasValue ? "measured-kv-cache" : "file-size-heuristic";
+            long? reducedContextThatFits = null;
             List<GpuAdapterStatus> adapters = (hardware.GpuAdapters ?? new List<GpuAdapterStatus>())
                 .Where(adapter => !adapter.IsSoftware && adapter.DedicatedVideoMemoryBytes > 0)
                 .OrderByDescending(adapter => adapter.DedicatedVideoMemoryBytes)
@@ -236,6 +244,30 @@ namespace PaRuX.Services
 
             long comfortableGpu = (long)(preferredBytes * ComfortableGpuFraction);
             long maximumGpu = (long)(preferredBytes * MaximumGpuFraction);
+
+            // Mirror the server's context-halving ladder when caller did not pin a specific context
+            // and 32K KV cache overflows the GPU, so App and Server agree on runnable models.
+            if (contextLength <= 0 && kvBytes.HasValue && runtimeBytes > maximumGpu && model != null && assumedContext > 4096)
+            {
+                long candidateCtx = assumedContext;
+                for (int step = 0; step < 3; step++)
+                {
+                    candidateCtx = candidateCtx / 2 / 1024 * 1024;
+                    if (candidateCtx < 4096) break;
+                    long? reducedKv = KvCacheSizeEstimator.Estimate(model, candidateCtx, cacheType, cacheType);
+                    if (!reducedKv.HasValue) break;
+                    long reducedRuntime = checked(modelFileBytes + reducedKv.Value + FixedRuntimeReserveBytes);
+                    if (reducedRuntime <= maximumGpu)
+                    {
+                        assumedContext = candidateCtx;
+                        kvBytes = reducedKv;
+                        runtimeBytes = reducedRuntime;
+                        reducedContextThatFits = candidateCtx;
+                        break;
+                    }
+                }
+            }
+
             long shortfall = Math.Max(0, runtimeBytes - comfortableGpu);
             int gpuCapacity = (int)Math.Clamp(Math.Round(100.0 * comfortableGpu / runtimeBytes), 0, 100);
             string gpuName = accelerator?.AdapterName ?? preferred?.Name ?? (hardware.GpuDetected ? "CUDA GPU" : "Dedicated GPU");
@@ -333,6 +365,8 @@ namespace PaRuX.Services
                     KvCacheBytes = kvBytes,
                     AssumedContextLength = kvBytes.HasValue ? assumedContext : null,
                     EstimateBasis = basis,
+                    EstimateConfidence = kvBytes.HasValue ? (sharedMemoryPrimary ? "medium" : "high") : "low",
+                    ReducedContextLength = reducedContextThatFits,
                     Summary = summary,
                     Detail = detail + (kvBytes.HasValue
                         ? " Footprint is weights plus a KV cache computed from this model's own attention geometry at "

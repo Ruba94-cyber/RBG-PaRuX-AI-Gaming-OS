@@ -67,6 +67,8 @@ internal sealed class ModelDiscoveryService
                 return explicitRepositoryIds is null
                     ? Result("skipped", current, "gaming_active")
                     : Result("refused", current, "gaming_active", GamingPausedMessage);
+            if (ModelNetworkPolicy.IsOffline())
+                return Result("offline", current, "offline_mode", "Offline mode is active; using cached catalog.");
 
             DateTime now = _utcNow();
             if (current.NextRefreshUtc is { } next && next > now)
@@ -143,7 +145,9 @@ internal sealed class ModelDiscoveryService
                 foreach (ModelDiscoveryCandidate old in retentionOrder)
                 {
                     ModelDiscoveryCandidate retainedCandidate = Clone(old);
-                    if (retainedCandidate.Disposition != "ignored")
+                    // An explicit refresh inspects 1-2 targeted repos; it must NOT demote unrelated
+                    // active broad-discovery candidates to stale.
+                    if (explicitRepositoryIds is null && retainedCandidate.Disposition != "ignored")
                     {
                         retainedCandidate.Disposition = "stale";
                         retainedCandidate.NoticePending = false;

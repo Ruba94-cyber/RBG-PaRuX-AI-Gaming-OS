@@ -49,11 +49,11 @@ public static class ModelCategoryClassifier
         (Embedding, new[] { "embed", "embedding", "bge-", "gte-", "e5-", "nomic-embed", "sentence-transformer" }),
         // Boundary-aware: a keyword carries the dash that starts its token, so "decoder", "decode" and "vllm"
         // do not match coding or vision by accident.
-        (Coding, new[] { "-coder", "-code-", "-code.", "-codeqwen", "-codegemma", "codellama", "starcoder", "codegen", "codestral" }),
-        (Vision, new[] { "-vision-", "-vision.", "-vl-", "-vl.", "llava", "multimodal", "moondream", "vlm", "pixtral", "minicpm-v" }),
-        (Audio, new[] { "-whisper", "-tts-", "-tts.", "orpheus", "kokoro", "-audio-", "-audio.", "musicgen" }),
+        (Coding, new[] { "-coder", "-code-", "-code.", "-codeqwen", "-codegemma", "codellama", "starcoder", "codegen", "codestral", "devstral" }),
+        (Audio, new[] { "-whisper", "-tts-", "-tts.", "orpheus", "kokoro", "-audio-", "-audio.", "musicgen", "parakeet", "ace-step" }),
         (Abliterated, new[] { "abliterated", "-abliterate", "-obliterated" }),
         (UncensoredRoleplay, new[] { "uncensored", "nsfw", "roleplay" }),
+        (Vision, new[] { "-vision-", "-vision.", "-vl-", "-vl.", "llava", "multimodal", "moondream", "vlm", "pixtral", "minicpm-v", "qwen3.5", "qwen3.8", "gemma-3", "gemma-4" }),
         (Reasoning, new[] { "reasoning", "-r1", "-r1-", "thinking", "-qwq", "magistral", "o1-preview", "o1-mini" }),
     };
 

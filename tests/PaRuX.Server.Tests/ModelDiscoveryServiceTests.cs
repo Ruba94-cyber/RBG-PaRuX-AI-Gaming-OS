@@ -888,7 +888,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
             "missing-siblings" => "{\"id\":\"org/target\",\"sha\":\"" + revision + "\"}",
             "unsafe-sibling" => Details("org/target", revision, "../model.gguf"),
             "too-many-siblings" => Details("org/target", revision,
-                Enumerable.Range(0, 41).Select(index => "model-" + index + ".gguf").ToArray()),
+                Enumerable.Range(0, 121).Select(index => "model-" + index + ".gguf").ToArray()),
             "oid-number" => TargetDetails(revision, "\"lfs\":{\"oid\":123}"),
             "oid-object" => TargetDetails(revision, "\"lfs\":{\"oid\":{}}"),
             "oid-overlong" => TargetDetails(revision, "\"lfs\":{\"oid\":\"sha256:" + new string('a', 65) + "\"}"),

@@ -27,7 +27,8 @@ internal sealed class ModelDiscoveryFetchException(string code, TimeSpan? retryA
 internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
 {
     private const int MaxRepositories = 8;
-    private const int MaxFilesPerRepository = 40;
+    private const int MaxFilesPerRepository = 120;
+    private const int MaxTagsPerRepository = 64;
     // Discovery provenance only. Neither cohort membership nor download counts are quality evidence.
     private static readonly (string Label, string Sort, int Limit)[] Cohorts =
     {
@@ -136,9 +137,20 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         Uri detailsUrl = new($"https://huggingface.co/api/models/{repoId}?blobs=true");
         using JsonDocument details = await FetchAsync(detailsUrl, 4 * 1024 * 1024, cancellationToken);
         JsonElement root = details.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || ReadString(root, "id", 193) != repoId)
+        string? actualId = ReadString(root, "id", 193);
+        if (root.ValueKind != JsonValueKind.Object || !string.Equals(actualId, repoId, StringComparison.OrdinalIgnoreCase))
         {
             if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
+            return;
+        }
+        if (IsBoolTrue(root, "private") || IsBoolTrue(root, "disabled"))
+        {
+            if (required) throw new ModelDiscoveryFetchException("repository_unavailable");
+            return;
+        }
+        if (IsGatedRepo(root))
+        {
+            if (required) throw new ModelDiscoveryFetchException("repository_gated");
             return;
         }
         string? revision = ModelRevisionIdentity.Normalize(ReadString(root, "sha", 64));
@@ -150,23 +162,22 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             return;
         }
 
-        string? license = root.TryGetProperty("cardData", out JsonElement card)
-            ? ReadString(card, "license", 256) : null;
-        string? pipeline = ReadString(root, "pipeline_tag", 128);
-        if (required && (root.TryGetProperty("cardData", out card) &&
-                (card.ValueKind != JsonValueKind.Object || !IsOptionalString(card, "license", 256))
-            || !IsOptionalString(root, "pipeline_tag", 128)
-            || root.TryGetProperty("tags", out JsonElement strictTags) &&
-                (strictTags.ValueKind != JsonValueKind.Array || strictTags.GetArrayLength() > 32 ||
-                 strictTags.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String ||
-                     tag.GetString() is not { Length: > 0 and <= 128 }))))
-            throw new ModelDiscoveryFetchException("invalid_repository_details");
         List<string> tags = root.TryGetProperty("tags", out JsonElement tagArray)
             && tagArray.ValueKind == JsonValueKind.Array
-            ? tagArray.EnumerateArray().Take(32).Where(t => t.ValueKind == JsonValueKind.String)
+            ? tagArray.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String)
                 .Select(t => t.GetString()).Where(t => t is { Length: > 0 and <= 128 })
-                .Select(t => t!).ToList()
+                .Take(32).Select(t => t!).ToList()
             : new List<string>();
+        string? license = ExtractLicense(root, tags);
+        string? pipeline = ReadString(root, "pipeline_tag", 128);
+        if (required && (root.TryGetProperty("cardData", out JsonElement card) &&
+                (card.ValueKind != JsonValueKind.Object || !IsOptionalLicense(card))
+            || !IsOptionalString(root, "pipeline_tag", 128)
+            || root.TryGetProperty("tags", out JsonElement strictTags) &&
+                (strictTags.ValueKind != JsonValueKind.Array ||
+                 strictTags.EnumerateArray().Take(MaxTagsPerRepository).Any(tag => tag.ValueKind != JsonValueKind.String ||
+                     tag.GetString() is not { Length: > 0 and <= 128 }))))
+            throw new ModelDiscoveryFetchException("invalid_repository_details");
         int before = candidates.Count;
         foreach (JsonElement sibling in siblings.EnumerateArray().Take(MaxFilesPerRepository))
         {
@@ -187,6 +198,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             if (required && oid is not null && ModelDiscoveryIdentity.NormalizeSha256(oid) is null)
                 throw new ModelDiscoveryFetchException("invalid_repository_details");
             if (!path!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) continue;
+            if (IsCompanionOrDraftGguf(path)) continue;
             long? size = ReadPositiveInt64(sibling, "size") ?? ReadPositiveInt64(lfs, "size");
             candidates.Add(new ModelDiscoveryCandidate
             {
@@ -284,5 +296,82 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (source.ValueKind != JsonValueKind.Object || !source.TryGetProperty(property, out JsonElement value)
             || value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long bytes)) return null;
         return bytes > 0 ? bytes : null;
+    }
+
+    private static bool IsBoolTrue(JsonElement source, string property) =>
+        source.ValueKind == JsonValueKind.Object
+        && source.TryGetProperty(property, out JsonElement value)
+        && value.ValueKind == JsonValueKind.True;
+
+    private static bool IsGatedRepo(JsonElement source)
+    {
+        if (source.ValueKind != JsonValueKind.Object || !source.TryGetProperty("gated", out JsonElement value))
+            return false;
+        if (value.ValueKind == JsonValueKind.True) return true;
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            string? text = value.GetString();
+            return !string.IsNullOrWhiteSpace(text) && !string.Equals(text, "false", StringComparison.OrdinalIgnoreCase);
+        }
+        return false;
+    }
+
+    private static string? ExtractLicense(JsonElement root, IReadOnlyList<string> tags)
+    {
+        if (root.TryGetProperty("cardData", out JsonElement card) && card.ValueKind == JsonValueKind.Object
+            && card.TryGetProperty("license", out JsonElement lic))
+        {
+            if (lic.ValueKind == JsonValueKind.String)
+            {
+                string? single = lic.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(single) && single.Length <= 256) return single;
+            }
+            else if (lic.ValueKind == JsonValueKind.Array)
+            {
+                List<string> items = lic.EnumerateArray()
+                    .Where(e => e.ValueKind == JsonValueKind.String)
+                    .Select(e => e.GetString()?.Trim())
+                    .Where(s => !string.IsNullOrEmpty(s))
+                    .Select(s => s!)
+                    .Take(8)
+                    .ToList();
+                if (items.Count > 0)
+                {
+                    string joined = string.Join(", ", items);
+                    return joined.Length <= 256 ? joined : joined[..256];
+                }
+            }
+        }
+        foreach (string tag in tags)
+        {
+            if (tag.StartsWith("license:", StringComparison.OrdinalIgnoreCase))
+            {
+                string value = tag["license:".Length..].Trim();
+                if (value.Length is > 0 and <= 256) return value;
+            }
+        }
+        return null;
+    }
+
+    private static bool IsOptionalLicense(JsonElement card)
+    {
+        if (card.ValueKind != JsonValueKind.Object || !card.TryGetProperty("license", out JsonElement value))
+            return true;
+        if (value.ValueKind == JsonValueKind.Null)
+            return true;
+        if (value.ValueKind == JsonValueKind.String)
+            return value.GetString() is { Length: > 0 and <= 256 };
+        if (value.ValueKind == JsonValueKind.Array)
+            return value.GetArrayLength() > 0 && value.EnumerateArray().All(e =>
+                e.ValueKind == JsonValueKind.String && e.GetString() is { Length: > 0 and <= 128 });
+        return false;
+    }
+
+    private static bool IsCompanionOrDraftGguf(string path)
+    {
+        string file = path.Contains('/') ? path[(path.LastIndexOf('/') + 1)..] : path;
+        return file.Contains("mmproj", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("MTP/", StringComparison.OrdinalIgnoreCase)
+            || file.StartsWith("mtp-", StringComparison.OrdinalIgnoreCase);
     }
 }

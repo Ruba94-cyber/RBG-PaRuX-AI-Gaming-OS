@@ -936,6 +936,9 @@ namespace PaRuX.Views
                 Task<List<RecommendedModel>> recommendedTask = CorporateMode.IsActive
                     ? Task.FromResult(new List<RecommendedModel>())
                     : ModelDownloadClient.Current.GetRecommendedAsync(ct);
+                Task<FirstModelAdvice?> adviceTask = CorporateMode.IsActive
+                    ? Task.FromResult<FirstModelAdvice?>(null)
+                    : TryGetFirstModelAdviceAsync(ct);
                 Task<List<ModelDownloadStatus>> downloadsTask = ModelDownloadClient.Current.ListDownloadsAsync(ct);
                 Task<List<ManagedModelInfo>> installedTask = ModelDownloadClient.Current.ListManagedModelsAsync(ct);
                 // Corporate Lite has no media engines: don't fetch/check them merely
@@ -971,7 +974,7 @@ namespace PaRuX.Views
                 Task<SuggestionFeedStatusDto?> maintenanceTask = CorporateMode.IsActive
                     ? Task.FromResult<SuggestionFeedStatusDto?>(null)
                     : TryGetMaintenanceStatusAsync(ct);
-                await Task.WhenAll(maintenanceTask, recommendedTask, downloadsTask, installedTask, mediaTask, mediaRecommendedTask, mediaCatalogueTask,
+                await Task.WhenAll(maintenanceTask, recommendedTask, adviceTask, downloadsTask, installedTask, mediaTask, mediaRecommendedTask, mediaCatalogueTask,
                     hardwareTask, storageBudgetTask, discoveryTask, candidateJobHistoryTask, candidateUtilityPolicyTask,
                     recommendationStatusTask, incompleteSetsTask);
                 // A client can complete after cancellation (or ignore its token entirely). Only
@@ -1008,9 +1011,11 @@ namespace PaRuX.Views
                 _maintenanceUnavailable = maintenanceTask.Result == null;
                 RenderSuggestions();
                 RenderRecommended(recommendedTask.Result);
+                _firstAdvice = adviceTask.Result;
                 _startRecommended = recommendedTask.Result;
                 _startMediaStatuses = mediaTask.Result;
                 _discoverMediaOffers = mediaRecommendedTask.Result;
+                _mediaCatalogue = mediaCatalogueTask.Result ?? _mediaCatalogue;
                 _startHubLoaded = true;
                 RenderDownloads(downloadsTask.Result);
                 RenderInstalled(installedTask.Result);
@@ -1018,7 +1023,6 @@ namespace PaRuX.Views
                 RenderIncompleteSplitSets(incompleteSetsTask.Result);
                 RenderCandidates();
                 RenderCandidateUtilityPolicyStatus();
-                _mediaCatalogue = mediaCatalogueTask.Result ?? _mediaCatalogue;
                 RenderMedia(mediaTask.Result, mediaRecommendedTask.Result, downloadsTask.Result);
                 RenderHuggingFaceRows(downloadsTask.Result);
                 RenderDiscoveryRefreshStatus();

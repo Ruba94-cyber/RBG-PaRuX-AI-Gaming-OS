@@ -20,9 +20,10 @@ public sealed record QuantCandidate(string Id, string Quantization, long SizeByt
 
 /// <summary>Memory the chosen file may use. All values are bytes; unknown = 0.</summary>
 /// <param name="GpuFreeBytes">Free dedicated VRAM of the GPU that will run the model; 0 = no usable GPU.</param>
-/// <param name="RamFreeBytes">Free system RAM (not total).</param>
+/// <param name="RamFreeBytes">Free system RAM (not total), or already-conservative usable RAM when <paramref name="RamAlreadyUsableBudget"/> is true.</param>
 /// <param name="ReserveBytes">Room kept for the KV cache, compute buffers and the runtime on the same device.</param>
-public sealed record QuantBudget(long GpuFreeBytes, long RamFreeBytes, long ReserveBytes);
+/// <param name="RamAlreadyUsableBudget">True when <paramref name="RamFreeBytes"/> is already the conservative usable RAM budget (avoids double-discounting).</param>
+public sealed record QuantBudget(long GpuFreeBytes, long RamFreeBytes, long ReserveBytes, bool RamAlreadyUsableBudget = false);
 
 public enum QuantDecisionStatus
 {
@@ -134,7 +135,8 @@ public static class QuantLadderPolicy
 
         long reserve = Math.Max(0, budget.ReserveBytes);
         long gpuBudget = budget.GpuFreeBytes > 0 ? Math.Max(0, budget.GpuFreeBytes - reserve) : 0;
-        long ramBudget = (long)Math.Max(0, budget.RamFreeBytes * RamUsableFraction - (budget.GpuFreeBytes > 0 ? 0 : reserve));
+        double ramFactor = budget.RamAlreadyUsableBudget ? 1.0 : RamUsableFraction;
+        long ramBudget = (long)Math.Max(0, budget.RamFreeBytes * ramFactor - (budget.GpuFreeBytes > 0 ? 0 : reserve));
         bool hasGpu = budget.GpuFreeBytes > 0;
         double floor = FloorScore(task);
 

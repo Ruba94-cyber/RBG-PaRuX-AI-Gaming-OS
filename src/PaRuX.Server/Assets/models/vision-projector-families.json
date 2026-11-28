@@ -19,9 +19,14 @@
         }
       ]
     },
+    { "id": "qwen3.5", "visionCapable": true, "tokens": [ "qwen3.5" ] },
     { "id": "qwen3-vl", "visionCapable": true, "tokens": [ "qwen3-vl", "qwen3vl" ] },
     { "id": "qwen2.5-vl", "visionCapable": true, "tokens": [ "qwen2.5-vl", "qwen2.5vl" ] },
     { "id": "qwen2-vl", "visionCapable": true, "tokens": [ "qwen2-vl", "qwen2vl" ] },
+    { "id": "gemma-4", "visionCapable": true, "tokens": [ "gemma-4", "gemma4" ] },
+    { "id": "gemma-3", "visionCapable": true, "tokens": [ "gemma-3", "gemma3" ] },
+    { "id": "mistral-small", "visionCapable": true, "tokens": [ "mistral-small", "pixtral" ] },
+    { "id": "moondream", "visionCapable": true, "tokens": [ "moondream" ] },
     { "id": "llava", "visionCapable": true, "tokens": [ "llava", "bakllava" ] },
     { "id": "minicpm-v", "visionCapable": true, "tokens": [ "minicpm-v", "minicpmv" ] },
     { "id": "internvl", "visionCapable": true, "tokens": [ "internvl" ] }

@@ -976,7 +976,10 @@ public sealed class SmartRouterService : IRoleRouter
         if (selected == null) return "No ranked candidate produced a loadable selection.";
 
         string quality = selected.IntelligenceScore.HasValue
-            ? "role capability estimate " + selected.IntelligenceScore.Value.ToString("0.000")
+            ? (string.Equals(selected.IntelligenceEvidence, "scale-prior-unmeasured", StringComparison.Ordinal)
+                ? "unmeasured filename size heuristic "
+                : "measured capability score ")
+                + selected.IntelligenceScore.Value.ToString("0.000")
                 + " (" + selected.IntelligenceEvidence + ")"
             : "capability unmeasured";
         string speed = selected.BenchmarkTokensPerSecond.HasValue

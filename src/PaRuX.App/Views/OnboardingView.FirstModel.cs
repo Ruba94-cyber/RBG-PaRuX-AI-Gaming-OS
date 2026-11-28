@@ -220,7 +220,11 @@ namespace PaRuX.Views
                 {
                     selected.Model.ApproxParams + T(" parameters", " parametri"),
                     selected.Model.QuantHint,
-                    T("About ", "Circa ") + Gigabytes(selected.Model.EstimatedSizeBytes) + T(" download; the selected file may differ", " di download; il file selezionato può differire")
+                    T("About ", "Circa ") + Gigabytes(selected.Model.EstimatedSizeBytes) + T(" download; the selected file may differ", " di download; il file selezionato può differire"),
+                    ModelDiscoverPolicy.ConfidenceLabel(selected.EstimateConfidence, UiText.IsItalian),
+                    selected.HasComparableBenchmark && selected.MeasuredTokensPerSecond is double tps
+                        ? $"{tps:0.1} tok/s " + T("measured", "misurati")
+                        : T("Speed unmeasured", "Velocità non misurata")
                 }.Where(part => !string.IsNullOrWhiteSpace(part)));
                 FirstModelDetailText.Visibility = Visibility.Visible;
                 if (FirstModelInstallButton != null)
@@ -357,6 +361,28 @@ namespace PaRuX.Views
                     Style = (Style)Application.Current.Resources["PaRuXCaptionTextStyle"]
                 });
 
+                if (group.Alternatives.Count > 0)
+                {
+                    string altSummary = string.Join("  |  ", group.Alternatives.Select(a =>
+                    {
+                        string tierLabel = a.Tier switch
+                        {
+                            "installed" => T("Installed", "Installato"),
+                            "fast" => T("Fast", "Veloce"),
+                            "balanced" => T("Balanced", "Bilanciato"),
+                            "quality" => T("Quality", "Qualità"),
+                            _ => a.Tier
+                        };
+                        return tierLabel + ": " + a.Title + " · " + ModelDiscoverPolicy.ConfidenceLabel(a.EstimateConfidence, UiText.IsItalian);
+                    }));
+                    section.Children.Add(new TextBlock
+                    {
+                        Text = T("Alternatives: ", "Alternative: ") + altSummary,
+                        TextWrapping = TextWrapping.Wrap,
+                        Style = (Style)Application.Current.Resources["PaRuXSubtleCaptionStyle"]
+                    });
+                }
+
                 foreach (FirstModelCandidate candidate in group.TextCandidates)
                 {
                     bool canSelect = candidate.Suitability is "FitsOnGpu" or "SplitWithRam" or "CpuOnly";
@@ -387,7 +413,8 @@ namespace PaRuX.Views
                     entry.Children.Add(new TextBlock
                     {
                         Text = candidate.Model.Category + "  ·  " + candidate.Model.HuggingFaceRepoId
-                              + "  ·  " + group.EvidenceState,
+                              + "  ·  " + ModelDiscoverPolicy.ConfidenceLabel(candidate.EstimateConfidence, UiText.IsItalian)
+                              + (string.IsNullOrWhiteSpace(candidate.BackendMessage) ? string.Empty : "  ·  " + candidate.BackendMessage),
                         TextWrapping = TextWrapping.Wrap,
                         Style = (Style)Application.Current.Resources["PaRuXSubtleCaptionStyle"]
                     });

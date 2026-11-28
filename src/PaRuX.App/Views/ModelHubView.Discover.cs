@@ -28,11 +28,13 @@ namespace PaRuX.Views
         private readonly TextBlock _discoverOnlineNote = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.85 };
         private readonly TextBlock _discoverStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
         private readonly StackPanel _discoverHero = new StackPanel { Spacing = 8 };
+        private readonly StackPanel _discoverTiers = new StackPanel { Spacing = 8 };
         private readonly StackPanel _discoverFilters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         private readonly StackPanel _discoverGroups = new StackPanel { Spacing = 16 };
         private readonly TextBox _discoverSearch = new TextBox { MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly Button _discoverSearchButton = new Button { MinHeight = 44, MinWidth = 80 };
         private readonly Dictionary<string, DiscoverCardView> _discoverCards = new Dictionary<string, DiscoverCardView>(StringComparer.Ordinal);
+        private FirstModelAdvice? _firstAdvice;
         private List<RecommendedCheckpoint> _discoverMediaOffers = new List<RecommendedCheckpoint>();
         private List<ModelSearchResult> _discoverOnlineResults = new List<ModelSearchResult>();
         private List<DiscoverEntry> _discoverEntries = new List<DiscoverEntry>();
@@ -80,6 +82,9 @@ namespace PaRuX.Views
 
             AutomationProperties.SetAutomationId(_discoverHero, "ModelHub_Discover_Recommended");
             panel.Children.Add(_discoverHero);
+
+            AutomationProperties.SetAutomationId(_discoverTiers, "ModelHub_Discover_Tiers");
+            panel.Children.Add(_discoverTiers);
 
             _discoverSearch.PlaceholderText = it ? "Cerca un modello, un marchio o un compito" : "Search a model, a brand or a task";
             AutomationProperties.SetAutomationId(_discoverSearch, "ModelHub_Discover_Search");
@@ -141,20 +146,43 @@ namespace PaRuX.Views
             var benchmarks = _managedModels.Where(ChatModelPickerPolicy.HasMeasuredSpeed)
                 .Select(m => new DiscoverBenchmarkPoint(m.SizeBytes, m.LastBenchmarkTokensPerSecond!.Value)).ToList();
 
-            foreach (RecommendedModel model in _startRecommended)
+            IEnumerable<RecommendedModel> textCatalog = _firstAdvice?.Candidates.Count > 0
+                ? _firstAdvice.Candidates.Select(c => c.Model)
+                : _startRecommended;
+            var adviceById = _firstAdvice?.Candidates
+                .GroupBy(c => c.Model.Id, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal)
+                ?? new Dictionary<string, FirstModelCandidate>(StringComparer.Ordinal);
+
+            foreach (RecommendedModel model in textCatalog)
             {
-                if (string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)) continue;
+                if (string.IsNullOrWhiteSpace(model.HuggingFaceRepoId) && model.SourceKind != "installed") continue;
+                adviceById.TryGetValue(model.Id, out FirstModelCandidate? advised);
                 DiscoverTask task = ModelDiscoverPolicy.Classify(model.Category, model.CapabilityIds, model.ContentProfileId);
                 DiscoverFit fit = DiscoverFitFor(model.EstimatedSizeBytes);
                 ManagedModelInfo? installed = _managedModels.FirstOrDefault(m =>
-                    string.Equals(m.RepoId, model.HuggingFaceRepoId, StringComparison.OrdinalIgnoreCase)
-                    || ModelDiscoverPolicy.JobBelongsToRepo(m.FileName, model.HuggingFaceRepoId));
+                    (!string.IsNullOrWhiteSpace(model.HuggingFaceRepoId) && string.Equals(m.RepoId, model.HuggingFaceRepoId, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrWhiteSpace(model.HuggingFaceRepoId) && ModelDiscoverPolicy.JobBelongsToRepo(m.FileName, model.HuggingFaceRepoId))
+                    || model.Id == "local:" + System.IO.Path.GetFileNameWithoutExtension(m.FileName));
                 (double? tps, bool measured) = ModelDiscoverPolicy.SpeedFor(model.EstimatedSizeBytes, fit,
-                    installed?.LastBenchmarkTokensPerSecond, benchmarks);
-                string id = "rec:" + model.Id;
+                    advised?.MeasuredTokensPerSecond ?? installed?.LastBenchmarkTokensPerSecond, benchmarks);
+                string id = model.SourceKind == "installed" ? model.Id : "rec:" + model.Id;
                 _discoverTextSource[id] = model;
-                entries.Add(new DiscoverEntry(id, model.Title, model.Description, model.HuggingFaceRepoId, task, true,
-                    model.EstimatedSizeBytes, model.QuantHint, model.ApproxParams, 0, fit, tps, measured, installed != null, false));
+                entries.Add(new DiscoverEntry(
+                    id, model.Title, model.Description, model.HuggingFaceRepoId, task,
+                    model.SourceKind is "curated" or "installed",
+                    model.EstimatedSizeBytes, model.QuantHint, model.ApproxParams, model.RecommendedContextLength,
+                    fit, tps, measured, installed != null || advised?.IsInstalled == true,
+                    model.SourceKind == "discovered",
+                    advised?.EstimateConfidence ?? "medium",
+                    advised?.EstimateBasis ?? "catalog-estimate",
+                    advised?.LicenseStatus ?? (string.IsNullOrWhiteSpace(model.DeclaredLicense) ? "undeclared" : "review_required"),
+                    advised?.DeclaredLicense ?? model.DeclaredLicense,
+                    advised?.BackendAvailability ?? "ready",
+                    advised?.BackendMessage,
+                    model.HasVisionProjector,
+                    advised?.IsCurrentlyAssigned ?? false,
+                    model.SourceKind));
             }
 
             foreach (RecommendedCheckpoint checkpoint in _discoverMediaOffers)
@@ -165,9 +193,57 @@ namespace PaRuX.Views
                     && string.Equals(j.FileName, checkpoint.FileName, StringComparison.OrdinalIgnoreCase));
                 string id = "media:" + checkpoint.Id;
                 _discoverMediaSource[id] = checkpoint;
-                entries.Add(new DiscoverEntry(id, checkpoint.Title, checkpoint.Description, checkpoint.HuggingFaceRepoId, task, true,
+                bool storeBlocksMedia = StoreEditionPolicy.IsActive
+                    && (_firstAdvice?.CapabilityGroups
+                        .FirstOrDefault(g => g.CapabilityId == checkpoint.CapabilityId)?
+                        .Alternatives.Any(a => !a.IsAvailableInCurrentEdition) ?? false);
+                entries.Add(new DiscoverEntry(
+                    id, checkpoint.Title, checkpoint.Description, checkpoint.HuggingFaceRepoId, task, true,
                     checkpoint.EstimatedSizeBytes, string.Empty, string.Empty, 0, DiscoverFitFor(checkpoint.EstimatedSizeBytes),
-                    null, false, done, false));
+                    null, false, done, false,
+                    checkpoint.EstimatedSizeBytes > 0 ? "medium" : "low",
+                    "catalog-estimate", "review_required", null,
+                    storeBlocksMedia ? "store_requires_locate" : "ready",
+                    storeBlocksMedia ? T("Microsoft Store edition: locate ComfyUI in Settings first.", "Edizione Microsoft Store: individua prima ComfyUI nelle Impostazioni.") : null));
+            }
+
+            if (_firstAdvice != null)
+            {
+                foreach (FirstModelCapabilityGroup group in _firstAdvice.CapabilityGroups)
+                {
+                    if (group.CapabilityId == ModelCapabilityIds.AudioMusic)
+                    {
+                        foreach (FirstModelTierAlternative alt in group.Alternatives)
+                        {
+                            string audioId = "audio:" + alt.CandidateId;
+                            if (entries.Any(e => e.Id == audioId)) continue;
+                            bool builtinReady = alt.IsInstalled && alt.IsAvailableInCurrentEdition;
+                            long size = group.MediaCandidates.FirstOrDefault(c => c.Id == alt.CandidateId)?.EstimatedSizeBytes ?? 0;
+                            entries.Add(new DiscoverEntry(
+                                audioId, alt.Title, alt.Reason, string.Empty, DiscoverTask.Audio, true,
+                                size, string.Empty, string.Empty, 0,
+                                alt.Tradeoff.Contains("Too large", StringComparison.OrdinalIgnoreCase) ? DiscoverFit.TooBig : DiscoverFit.RunsFast,
+                                null, false, builtinReady, false,
+                                alt.EstimateConfidence, "catalog-estimate", "open", null,
+                                alt.IsAvailableInCurrentEdition ? "ready" : "store_requires_locate",
+                                alt.IsAvailableInCurrentEdition ? null : T("Microsoft Store edition: configure external audio runtime in Settings first.", "Edizione Microsoft Store: configura prima il runtime audio esterno nelle Impostazioni.")));
+                        }
+                    }
+                    else if (group.CapabilityId == ModelCapabilityIds.DocumentsRag)
+                    {
+                        foreach (FirstModelTierAlternative alt in group.Alternatives.Where(a => a.CandidateId.StartsWith("builtin:", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            string embId = "builtin:" + alt.CandidateId;
+                            if (entries.Any(e => e.Id == embId)) continue;
+                            long size = group.TextCandidates.FirstOrDefault(c => c.Model.Id == alt.CandidateId)?.Model.EstimatedSizeBytes ?? 0;
+                            entries.Add(new DiscoverEntry(
+                                embId, alt.Title, alt.Reason, string.Empty, DiscoverTask.Embeddings, true,
+                                size, string.Empty, string.Empty, 0, DiscoverFit.RunsFast,
+                                null, false, true, false,
+                                alt.EstimateConfidence, "catalog-estimate", "open", null, "ready", null));
+                        }
+                    }
+                }
             }
 
             foreach (ModelSearchResult result in _discoverOnlineResults)
@@ -190,9 +266,17 @@ namespace PaRuX.Views
                 bool installed = _managedModels.Any(m => string.Equals(m.RepoId, result.RepoId, StringComparison.OrdinalIgnoreCase));
                 entries.Add(new DiscoverEntry(id, repoName, description, result.RepoId,
                     ModelDiscoverPolicy.Classify(result.Category, null, null), false, size, choice?.Quantization ?? string.Empty,
-                    string.Empty, 0, fit, null, false, installed, true));
+                    string.Empty, 0, fit, null, false, installed, true,
+                    size > 0 ? "medium" : "low", size > 0 ? "catalog-estimate" : "unknown",
+                    "undeclared", null, "ready", null, false, false, "discovered"));
             }
             return entries;
+        }
+
+        private static async Task<FirstModelAdvice?> TryGetFirstModelAdviceAsync(CancellationToken ct)
+        {
+            try { return await ModelDownloadClient.Current.GetAdviceForThisPcAsync(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
         }
 
         // ---- Rendering --------------------------------------------------------------------------------------------------
@@ -206,6 +290,7 @@ namespace PaRuX.Views
 
             RenderDiscoverOnlineNote();
             RenderDiscoverHero();
+            RenderDiscoverTiers();
             RenderDiscoverFilters(ModelDiscoverPolicy.Group(shown));
 
             _discoverGroups.Children.Clear();
@@ -304,6 +389,99 @@ namespace PaRuX.Views
             });
         }
 
+        private void RenderDiscoverTiers()
+        {
+            _discoverTiers.Children.Clear();
+            DiscoverTask activeTask = _discoverFilter ?? DiscoverTask.Chat;
+            IReadOnlyList<DiscoverTierPick> tiers = ModelDiscoverPolicy.RecommendTiers(_discoverEntries, activeTask, StartItalian);
+            if (tiers.Count == 0) return;
+
+            var header = new TextBlock
+            {
+                Text = T("Motivated alternatives for ", "Alternative motivate per ") + ModelDiscoverPolicy.TaskTitle(activeTask, StartItalian),
+                FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            };
+            _discoverTiers.Children.Add(header);
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            foreach (DiscoverTierPick pick in tiers)
+            {
+                string tierTitle = pick.Tier switch
+                {
+                    "installed" => T("Installed", "Installato"),
+                    "fast" => T("Fast", "Veloce"),
+                    "balanced" => T("Balanced", "Bilanciato"),
+                    "quality" => T("Quality", "Qualità"),
+                    _ => pick.Tier
+                };
+                ModelDownloadStatus? job = ModelDiscoverPolicy.FindJobForFile(_downloadJobs, pick.Entry.RepoId);
+                if (pick.Entry.Task is DiscoverTask.Image or DiscoverTask.Video && _discoverMediaSource.TryGetValue(pick.Entry.Id, out RecommendedCheckpoint? cp))
+                    job = _downloadJobs.Where(j => string.Equals(j.FileName, cp.FileName, StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault(j => j.Status != "completed");
+                DiscoverDiskCheck disk = ModelDiscoverPolicy.CheckDisk(pick.Entry.SizeBytes, job?.BytesDownloaded ?? 0,
+                    _storageBudget?.DestinationFreeBytes, _storageBudget?.QuotaHeadroomBytes);
+                ModelDiscoverPolicy.CardState state = ModelDiscoverPolicy.DescribeCard(pick.Entry, job, _discoverInternetOn, disk, StartItalian);
+
+                var btn = new Button { MinHeight = 32 };
+                AutomationProperties.SetAutomationId(btn, "ModelHub_Discover_Tier_" + pick.Tier);
+                switch (state.Primary)
+                {
+                    case ModelDiscoverPolicy.CardAction.Use:
+                        btn.Content = pick.Entry.Task is DiscoverTask.Image or DiscoverTask.Video
+                            ? T("Open in Image & video", "Apri in Immagini e video")
+                            : T("Use", "Usa");
+                        btn.IsEnabled = true;
+                        btn.Click += async (_, _) => await DiscoverUseAsync(pick.Entry);
+                        break;
+                    case ModelDiscoverPolicy.CardAction.Download:
+                        btn.Content = T("Review & download", "Verifica e scarica");
+                        btn.IsEnabled = true;
+                        btn.Click += async (_, _) => await DiscoverDownloadAsync(pick.Entry, btn);
+                        break;
+                    case ModelDiscoverPolicy.CardAction.GoOnline:
+                        btn.Content = T("Open settings", "Apri impostazioni");
+                        btn.IsEnabled = true;
+                        btn.Click += (_, _) => App.MainWin?.ShowSettings();
+                        break;
+                    default:
+                        btn.Content = state.Headline;
+                        btn.IsEnabled = false;
+                        break;
+                }
+
+                var stack = new StackPanel
+                {
+                    Spacing = 4,
+                    Children =
+                    {
+                        new TextBlock { Text = tierTitle + " · " + pick.Entry.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = pick.Reason, FontSize = 11, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 },
+                        new TextBlock { Text = pick.Tradeoff + " · " + ModelDiscoverPolicy.ConfidenceLabel(pick.Confidence, StartItalian), FontSize = 11, TextWrapping = TextWrapping.Wrap, Opacity = 0.72 },
+                        btn
+                    }
+                };
+                if (state.Primary == ModelDiscoverPolicy.CardAction.None && !string.IsNullOrWhiteSpace(state.Fix))
+                    stack.Children.Add(new TextBlock { Text = state.Fix, FontSize = 11, TextWrapping = TextWrapping.Wrap, Opacity = 0.78 });
+
+                var card = new Border
+                {
+                    Width = 240,
+                    Padding = new Thickness(10),
+                    CornerRadius = new CornerRadius(8),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                    Child = stack
+                };
+                row.Children.Add(card);
+            }
+            _discoverTiers.Children.Add(new ScrollViewer
+            {
+                HorizontalScrollMode = ScrollMode.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = row
+            });
+        }
+
         private void RenderDiscoverFilters(IReadOnlyList<DiscoverGroup> available)
         {
             _discoverFilters.Children.Clear();
@@ -379,8 +557,11 @@ namespace PaRuX.Views
             v.Action = state.Primary;
             v.Title.Text = e.Title + (e.Curated ? string.Empty : T("  (from Hugging Face)", "  (da Hugging Face)"));
             string facts = ModelDiscoverPolicy.Facts(e, it);
-            v.Facts.Text = facts;
-            v.Facts.Visibility = facts.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            string extraFacts = ModelDiscoverPolicy.ConfidenceLabel(e.EstimateConfidence, it)
+                + " · " + ModelDiscoverPolicy.LicenseBadge(e.LicenseStatus, e.DeclaredLicense, it)
+                + (e.HasVisionProjector ? T(" · +mmproj vision", " · +mmproj visione") : string.Empty);
+            v.Facts.Text = string.IsNullOrEmpty(facts) ? extraFacts : facts + " · " + extraFacts;
+            v.Facts.Visibility = Visibility.Visible;
             v.Description.Text = e.Description;
             v.Description.Visibility = string.IsNullOrWhiteSpace(e.Description) ? Visibility.Collapsed : Visibility.Visible;
             v.Fit.Text = ModelDiscoverPolicy.FitGlyph(e.Fit) + " " + ModelDiscoverPolicy.FitLabel(e.Fit, it);
@@ -490,6 +671,12 @@ namespace PaRuX.Views
             trigger.IsEnabled = false;
             try
             {
+                if (entry.Task == DiscoverTask.Audio)
+                {
+                    _discoverStatus.Text = T("Music and audio models are configured in Settings > Speech & Audio and Create > Music.",
+                        "I modelli audio e musicali si configurano in Impostazioni > Voce e audio e Crea > Musica.");
+                    return;
+                }
                 if (_discoverMediaSource.TryGetValue(entry.Id, out RecommendedCheckpoint? checkpoint))
                     await DownloadMediaCheckpointAsync(checkpoint, trigger);
                 else if (_discoverTextSource.TryGetValue(entry.Id, out RecommendedModel? model))
@@ -506,20 +693,27 @@ namespace PaRuX.Views
                 ShowHubTab(ModelHubTab.Media);
                 return;
             }
-            ManagedModelInfo? file = _managedModels
-                .Where(m => string.Equals(m.RepoId, entry.RepoId, StringComparison.OrdinalIgnoreCase)
-                    || ModelDiscoverPolicy.JobBelongsToRepo(m.FileName, entry.RepoId))
-                .OrderByDescending(m => m.LastWriteTimeUtc).FirstOrDefault();
-            if (file == null)
+            if (entry.Task == DiscoverTask.Audio)
             {
-                _discoverStatus.Text = T("Could not find the downloaded file. Open Chat models to see what is installed.",
-                    "Impossibile trovare il file scaricato. Apri Modelli di chat per vedere cosa è installato.");
+                _discoverStatus.Text = T("Audio models (STT, TTS, Music) are ready in Settings > Speech & Audio and Create > Music.",
+                    "I modelli audio (STT, TTS, Musica) sono gestiti in Impostazioni > Voce e audio e Crea > Musica.");
                 return;
             }
             if (entry.Task == DiscoverTask.Embeddings)
             {
                 _discoverStatus.Text = T("Embedding models are used automatically for document search. Nothing to switch here.",
                     "I modelli di embedding vengono usati in automatico per la ricerca nei documenti. Qui non c'è nulla da cambiare.");
+                return;
+            }
+            ManagedModelInfo? file = _managedModels
+                .Where(m => (!string.IsNullOrWhiteSpace(entry.RepoId) && string.Equals(m.RepoId, entry.RepoId, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrWhiteSpace(entry.RepoId) && ModelDiscoverPolicy.JobBelongsToRepo(m.FileName, entry.RepoId))
+                    || string.Equals(entry.Id, "local:" + System.IO.Path.GetFileNameWithoutExtension(m.FileName), StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(m => m.LastWriteTimeUtc).FirstOrDefault();
+            if (file == null)
+            {
+                _discoverStatus.Text = T("Could not find the downloaded file. Open Chat models to see what is installed.",
+                    "Impossibile trovare il file scaricato. Apri Modelli di chat per vedere cosa è installato.");
                 return;
             }
             await ModelRoutingClient.Current.SetChatPreferenceAsync(

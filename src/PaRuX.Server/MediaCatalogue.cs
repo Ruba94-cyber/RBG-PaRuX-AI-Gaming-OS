@@ -59,7 +59,7 @@ internal sealed class MediaCatalogue
     public IReadOnlyList<MediaCatalogueCapability> Capabilities { get; }
     public IReadOnlyList<MediaCatalogueFamily> Families { get; }
 
-    private MediaCatalogue(int version, IReadOnlyList<MediaCatalogueCapability> caps, IReadOnlyList<MediaCatalogueFamily> families)
+    internal MediaCatalogue(int version, IReadOnlyList<MediaCatalogueCapability> caps, IReadOnlyList<MediaCatalogueFamily> families)
     { Version = version; Capabilities = caps; Families = families; }
 
     public static MediaCatalogue Shipped => ShippedCatalogue.Value;

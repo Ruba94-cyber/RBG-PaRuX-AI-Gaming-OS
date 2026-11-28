@@ -62,11 +62,12 @@ namespace PaRuX.Services
 
             long totalRam = Math.Max(0, hardware.RamTotalBytes);
             long estimatedFreeRam = (long)(totalRam * AssumedFreeRamFraction);
+            bool alreadyUsableBudget = profile?.UsableSystemRamBytes is long;
             long ramFree = profile?.UsableSystemRamBytes is long knownUsableRam
                 ? Math.Clamp(knownUsableRam, 0, totalRam > 0 ? totalRam : long.MaxValue)
                 : estimatedFreeRam;
 
-            return new QuantBudget(gpuFree, ramFree, DefaultReserveBytes);
+            return new QuantBudget(gpuFree, ramFree, DefaultReserveBytes, alreadyUsableBudget);
         }
 
         /// <param name="options">The listed files as built by <see cref="ModelHubSplitSetPresentation.BuildQuantChoiceOptions"/>.</param>

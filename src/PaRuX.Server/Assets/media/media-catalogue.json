@@ -127,7 +127,7 @@
     },
     {
       "id": "ace-step", "displayName": "ACE-Step 3.5B", "capability": "audio.music", "support": "resolver_only",
-      "reason": "No ACE-Step music workflow template could be validated against a real ComfyUI in this build, so PaRuX does not run it yet.",
+      "reason": "Music generation in PaRuX uses the built-in ACE-Step 1.5 Turbo workflow from Create > Music; this older v1 3.5B entry is informational only.",
       "registryFamily": null, "parametersBillion": 3.5, "textEncoderGb": 0.0, "vaeGb": 0.0,
       "variants": [
         { "id": "ace-step-v1-3.5b", "title": "ACE-Step v1 3.5B", "lane": "standard", "precision": "bf16",

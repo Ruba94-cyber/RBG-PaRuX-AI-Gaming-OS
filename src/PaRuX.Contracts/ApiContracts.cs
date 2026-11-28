@@ -295,6 +295,7 @@ public static class ModelCapabilityIds
     public const string GeneralChat = "chat.general";
     public const string Reasoning = "chat.reasoning";
     public const string Coding = "coding";
+    public const string DocumentsRag = "documents.rag";
     public const string Vision = "vision";
     public const string ImageGenerate = "image.generate";
     public const string ImageEdit = "image.edit";
@@ -302,6 +303,7 @@ public static class ModelCapabilityIds
     /// <summary>Speech-to-text and audio understanding (transcribe first, then reason over the transcript).</summary>
     public const string AudioTranscribe = "audio.transcribe";
     public const string AudioSpeak = "audio.speak";
+    public const string AudioMusic = "audio.music";
     /// <summary>A text model with verified tool-calling support.</summary>
     public const string ToolUse = "tool.use";
     /// <summary>The Computer Use agent path; never a plain model, always consent-gated.</summary>
@@ -341,6 +343,17 @@ public sealed class RecommendedModel
     /// estimate; a value is still provisional and must not be treated as a measured fit unless its
     /// exact file/runtime/configuration evidence is available.</summary>
     public double? EstimatedRuntimeMemoryFactor { get; set; }
+    /// <summary>"installed" | "curated" | "discovered" | "builtin_engine".</summary>
+    public string SourceKind { get; set; } = "curated";
+    public string? DeclaredLicense { get; set; }
+    public bool IsGated { get; set; }
+    public bool HasVisionProjector { get; set; }
+    public long RecommendedContextLength { get; set; }
+    /// <summary>"exact_local_file" | "exact_hf_listing" | "curated_quant_estimate" | "parameter_estimate".</summary>
+    public string SizeBasis { get; set; } = "curated_quant_estimate";
+    /// <summary>"text" | "comfyui" | "speech" | "onnx-retrieval".</summary>
+    public string? RequiredBackend { get; set; }
+    public bool IsFixedEngineModel { get; set; }
 }
 
 /// <summary>
@@ -363,12 +376,24 @@ public sealed class FirstModelAdvice
     /// confirm it; clients must then treat the starter as NOT included.</summary>
     public string? BundledPortableStarterModel { get; set; }
 
+    public bool IsStoreEdition { get; set; }
+    public bool OfflineMode { get; set; }
+    /// <summary>"live" | "cached" | "stale" | "curated_only".</summary>
+    public string CatalogFreshness { get; set; } = "curated_only";
+    public DateTime? DiscoveryLastSuccessUtc { get; set; }
+    public string? CatalogWarning { get; set; }
+    public long? DestinationFreeBytes { get; set; }
+    public long? QuotaHeadroomBytes { get; set; }
+
     /// <summary>Hardware-fit list, including candidates that do not fit this machine.</summary>
     public List<FirstModelCandidate> Candidates { get; set; } = new();
 
     /// <summary>Task-specific provisional candidate groups. Empty groups deliberately mean the
     /// local starter catalog has no candidate for that capability, not that another model can serve it.</summary>
     public List<FirstModelCapabilityGroup> CapabilityGroups { get; set; } = new();
+
+    /// <summary>Motivated general-chat alternatives (installed, fast, balanced, quality).</summary>
+    public List<FirstModelTierAlternative> Alternatives { get; set; } = new();
 }
 
 public sealed class FirstModelCapabilityGroup
@@ -381,6 +406,22 @@ public sealed class FirstModelCapabilityGroup
     public string EvidenceNote { get; set; } = string.Empty;
     public List<FirstModelCandidate> TextCandidates { get; set; } = new();
     public List<RecommendedCheckpoint> MediaCandidates { get; set; } = new();
+    public List<FirstModelTierAlternative> Alternatives { get; set; } = new();
+}
+
+public sealed class FirstModelTierAlternative
+{
+    /// <summary>"installed" | "fast" | "balanced" | "quality".</summary>
+    public string Tier { get; set; } = string.Empty;
+    public string CandidateId { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+    public string Tradeoff { get; set; } = string.Empty;
+    /// <summary>"high" | "medium" | "low" | "unknown".</summary>
+    public string EstimateConfidence { get; set; } = "medium";
+    public bool IsInstalled { get; set; }
+    public bool IsAvailableInCurrentEdition { get; set; } = true;
+    public bool HasMeasuredEvidence { get; set; }
 }
 
 public sealed class FirstModelCandidate
@@ -395,6 +436,34 @@ public sealed class FirstModelCandidate
     /// "NeedsRuntimeUpdate" | "NeedsUserAction". A needing state means the installed llama.cpp cannot load it.</summary>
     public string? RuntimeRequirementState { get; set; }
     public string? RuntimeRequirementMessage { get; set; }
+    /// <summary>"high" | "medium" | "low" | "unknown".</summary>
+    public string EstimateConfidence { get; set; } = "low";
+    /// <summary>"measured-kv-cache" | "file-size-heuristic" | "catalog-estimate" | "parameter-estimate" | "unknown".</summary>
+    public string EstimateBasis { get; set; } = "file-size-heuristic";
+    public string? ConfidenceReason { get; set; }
+    public string? RequirementsSummary { get; set; }
+    public string? TradeoffsSummary { get; set; }
+    /// <summary>"ok" | "tight" | "not_enough_space" | "quota_exceeded" | "unknown".</summary>
+    public string DiskStatus { get; set; } = "unknown";
+    public string? DiskMessage { get; set; }
+    /// <summary>"ready" | "installable" | "store_requires_locate" | "needs_runtime_update" | "needs_user_action" | "unavailable".</summary>
+    public string BackendAvailability { get; set; } = "ready";
+    public string? BackendMessage { get; set; }
+    /// <summary>"permissive" | "review_required" | "undeclared" | "gated".</summary>
+    public string LicenseStatus { get; set; } = "undeclared";
+    public string? DeclaredLicense { get; set; }
+    public bool HasComparableBenchmark { get; set; }
+    public double? MeasuredTokensPerSecond { get; set; }
+    public string? MeasuredPerformanceNote { get; set; }
+    public bool HasComparableQualityEvidence { get; set; }
+    /// <summary>"unmeasured" | "profiler_measured" | "candidate_verified" | "coding_verified".</summary>
+    public string QualityEvidenceState { get; set; } = "unmeasured";
+    public string? MeasuredQualityNote { get; set; }
+    public bool IsInstalled { get; set; }
+    public bool IsCurrentlyAssigned { get; set; }
+    public string? AssignedRole { get; set; }
+    /// <summary>"fast" | "balanced" | "quality" | "installed" | null.</summary>
+    public string? RecommendedTier { get; set; }
 }
 
 public sealed class ImageGenerationRequest

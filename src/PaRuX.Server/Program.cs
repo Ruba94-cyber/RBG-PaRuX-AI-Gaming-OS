@@ -3253,6 +3253,7 @@ app.MapGet("/api/v1/models/recommended", () => Results.Ok(RecommendedModelsServi
 // not an answer for somebody who has never downloaded a model.
 app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     RuntimeManagerService runtime, ModelDownloadService models, ComponentInventoryService components,
+    ModelDiscoveryService discovery, ModelBenchmarkService benchmarks, InternetSettingsService internet,
     CancellationToken ct) =>
 {
     // Constructed here rather than injected: GpuInventoryService is not in the DI container - the
@@ -3276,13 +3277,71 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
 
     // Real ownership and per-backend build tag from the component inventory; unknown stays null (never assumed).
     InstalledRuntime? installedRuntime = null;
+    bool comfyInstalled = false;
+    bool speechInstalled = false;
+    bool onnxRetrievalInstalled = false;
     try
     {
-        installedRuntime = InstalledRuntimeResolver.Resolve(await components.DiscoverAsync(ct),
+        IReadOnlyList<ComponentStatus> inv = await components.DiscoverAsync(ct);
+        installedRuntime = InstalledRuntimeResolver.Resolve(inv,
             b => LocalAiPaths.GetActiveRuntimeBuildTag(b) ?? LocalAiPaths.DefaultRuntimeBuildTag(b))?.Runtime;
+        comfyInstalled = inv.Any(c => c.Id == "comfyui" && c.Detected);
+        speechInstalled = inv.Any(c => c.Id == "speech" && c.Detected);
+        onnxRetrievalInstalled = inv.Any(c => c.Id is "embeddings" or "embeddings-e5" && c.Detected);
     }
     catch (Exception ex) when (ex is not OperationCanceledException) { }
-    FirstModelAdvice firstAdvice = FirstModelAdvisor.Advise(status, gpu, localModels, installedRuntime);
+
+    ModelDiscoveryCatalog? discoveryCatalog = null;
+    try { discoveryCatalog = discovery.GetCatalog(); }
+    catch (Exception ex) when (ex is not OperationCanceledException) { }
+
+    MediaCatalogue? mediaCatalogue = null;
+    try { mediaCatalogue = MediaDiscoveryLive.Effective(); }
+    catch (Exception ex) when (ex is not OperationCanceledException) { }
+
+    AiStorageBudgetStatus? storageBudget = null;
+    try { storageBudget = await models.GetBudgetAsync(); }
+    catch (Exception ex) when (ex is not OperationCanceledException) { }
+
+    Dictionary<string, double>? measuredBenchmarks = null;
+    try
+    {
+        measuredBenchmarks = benchmarks.ListModels()
+            .Where(b => b.AverageTokensPerSecond is > 0 && !string.IsNullOrWhiteSpace(b.ModelPath))
+            .GroupBy(b => b.ModelPath, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().AverageTokensPerSecond!.Value, StringComparer.OrdinalIgnoreCase);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException) { }
+
+    var assignedRoles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    try
+    {
+        foreach (string role in ModelRoleCatalog.TextRoles)
+        {
+            string? path = LocalAiPaths.GetRoleOverride(role);
+            if (!string.IsNullOrWhiteSpace(path))
+                assignedRoles.TryAdd(path, role);
+        }
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException) { }
+
+    FirstModelAdvice firstAdvice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+    {
+        Status = status,
+        Inventory = gpu,
+        LocalModels = localModels,
+        Runtime = installedRuntime,
+        DiscoveryCatalog = discoveryCatalog,
+        MediaCatalogue = mediaCatalogue,
+        StorageBudget = storageBudget,
+        MeasuredTokensPerSecondByPath = measuredBenchmarks,
+        AssignedRolesByPath = assignedRoles,
+        IsStoreEdition = StoreEditionPolicy.IsActive,
+        OfflineMode = !internet.GetEnabled() || ModelNetworkPolicy.IsOffline(),
+        ComfyUiInstalled = comfyInstalled,
+        SpeechEngineInstalled = speechInstalled,
+        OnnxRetrievalInstalled = onnxRetrievalInstalled
+    });
     try
     {
         firstAdvice.BundledPortableStarterModel = LocalAiPaths.GetBundledPortableStarterFileName(

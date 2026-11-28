@@ -716,11 +716,24 @@ public sealed class RuntimeManagerService
         // Fast estimate used by SmartRouter ranking and as the cheap LoadRole preflight before it
         // acquires the writer. It is never a final admission decision: do not synchronously spawn
         // telemetry per candidate or treat this total-capacity estimate as proof a launch fits.
-        int vramMib = await _process.GetVramMibAsync(ct).ConfigureAwait(false);
+        int nvidiaSmiMib = await _process.GetVramMibAsync(ct).ConfigureAwait(false);
         SystemRamSnapshot? ramSnapshot = TryGetSystemRamSnapshot();
+        GpuInventoryStatus inventory = _process.InventoryProbe();
+        RuntimeHardwareProfile hardware = ResolveAdmissionHardwareProfile(
+            inventory, nvidiaSmiMib, ramSnapshot?.TotalBytesAsLong ?? 0);
         long availableRamBytes = GetCurrentSystemRamBudgetBytes(path, ramSnapshot);
-        double availableMib = Math.Max(0, vramMib) + availableRamBytes / 1024d / 1024d;
-        if (ramSnapshot?.IsValid != true && vramMib <= 0) return null;
+        long gpuBytes = !hardware.AcceleratorEligible
+            ? 0
+            : hardware.UsesSharedSystemMemoryAsPrimary
+                ? 0
+                : hardware.DedicatedVideoMemoryBytes;
+        if (hardware.UsesSharedSystemMemoryAsPrimary)
+        {
+            availableRamBytes = Math.Min(availableRamBytes, hardware.SharedSystemMemoryLimitBytes);
+            availableRamBytes = Math.Min(availableRamBytes, hardware.UsableSystemRamBytes);
+        }
+        double availableMib = gpuBytes / 1024d / 1024d + availableRamBytes / 1024d / 1024d;
+        if (ramSnapshot?.IsValid != true && gpuBytes <= 0) return null;
 
         return BuildHardwareFitEstimate(path, sizeBytes, availableMib);
     }
@@ -883,7 +896,9 @@ public sealed class RuntimeManagerService
         long? kvBytes = contextLength > 0 ? KvCacheSizeEstimator.Estimate(model, contextLength, cacheType, cacheType) : null;
         double weightsMib = sizeBytes / 1024.0 / 1024.0;
         double? kvMib = kvBytes.HasValue ? kvBytes.Value / 1024.0 / 1024.0 : null;
-        double neededMib = kvMib.HasValue ? weightsMib + kvMib.Value + RuntimeReserveMib : weightsMib * VramOverheadFactor;
+        double neededMib = kvMib.HasValue
+            ? weightsMib + kvMib.Value + RuntimeReserveMib
+            : Math.Max(weightsMib * VramOverheadFactor, weightsMib + RuntimeReserveMib);
         // The launch planner lowers the context window (halving, never a user-chosen one) before it gives up, so a model is
         // admissible when ANY window of that ladder fits, not only the full one. Judging only the full window refused a
         // 4B model on a 16 GB PC (needs 5.6 GiB at 32K, 3.5 GiB available) that the launch itself would have started at 8K.

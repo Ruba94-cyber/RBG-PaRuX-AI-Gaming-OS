@@ -342,6 +342,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
     public async Task<List<ModelSearchResult>> SearchAsync(string query, int limit, CancellationToken ct, string? sort = null)
     {
         if (string.IsNullOrWhiteSpace(query)) return new List<ModelSearchResult>();
+        if (ModelNetworkPolicy.IsOffline())
+            throw new InvalidOperationException("Offline mode is active; online Hugging Face search is disabled.");
         limit = Math.Clamp(limit <= 0 ? 15 : limit, 1, 50);
         string? sortKey = NormalizeSearchSort(sort);
 

@@ -27,9 +27,9 @@ public sealed class FirstModelRecommendationPresenterTests
         FirstModelAdvice advice = Advice("FitsOnGpu");
         FirstModelCandidate? pick = FirstModelRecommendationPresenter.PickRecommended(advice);
         Assert.NotNull(pick);
-        Assert.Equal("Recommended for your PC: Starter 8B. Fits your 16 GB graphics card, so replies are fast.",
+        Assert.Equal("Recommended for your PC: Starter 8B. Fits your 16 GB graphics card (hardware-fit estimate).",
             FirstModelRecommendationPresenter.Headline(pick!, advice, italian: false));
-        Assert.Equal("Consigliato per il tuo PC: Starter 8B. Sta nella tua scheda video da 16 GB, quindi risponde in fretta.",
+        Assert.Equal("Consigliato per il tuo PC: Starter 8B. Entra nella tua scheda video da 16 GB (stima di compatibilità).",
             FirstModelRecommendationPresenter.Headline(pick!, advice, italian: true));
     }
 
@@ -46,8 +46,8 @@ public sealed class FirstModelRecommendationPresenterTests
     public void Cpu_only_and_split_reasons_say_replies_are_slower_and_unknown_hardware_falls_back_to_the_core_reason()
     {
         FirstModelAdvice cpu = Advice("CpuOnly", vram: 0);
-        Assert.Contains("slower", FirstModelRecommendationPresenter.Reason(cpu.Candidates[0], cpu, italian: false));
-        Assert.Contains("più lente", FirstModelRecommendationPresenter.Reason(cpu.Candidates[0], cpu, italian: true));
+        Assert.Contains("without GPU acceleration", FirstModelRecommendationPresenter.Reason(cpu.Candidates[0], cpu, italian: false));
+        Assert.Contains("senza accelerazione GPU", FirstModelRecommendationPresenter.Reason(cpu.Candidates[0], cpu, italian: true));
         FirstModelAdvice unknown = Advice("FitsOnGpu", vram: 0, ram: 0);
         Assert.Equal("raw core reason", FirstModelRecommendationPresenter.Reason(unknown.Candidates[0], unknown, italian: false));
     }

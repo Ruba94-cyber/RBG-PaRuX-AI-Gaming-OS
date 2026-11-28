@@ -138,15 +138,27 @@ internal static class MediaCatalogueLive
         // Build per capability so each uses its own speed table.
         MediaCatalogue catalogue = MediaDiscoveryLive.Effective();
         var disc = MediaDiscoveryLive.Status();
-        MediaCatalogueResponse response = new()
+        MediaCatalogueResponse response = MediaCatalogueView.Build(
+            catalogue, hw, summary, lane, installed, _ => null, null);
+        response.DiscoveryLastSuccessUtc = disc.LastSuccess;
+        response.DiscoveryStatus = disc.Status;
+        // Overlay per-capability speed & eligibility without re-evaluating every capability N^2 times.
+        foreach (MediaCatalogueCapabilityDto capDto in response.Capabilities)
         {
-            CatalogueVersion = catalogue.Version, HardwareSummary = summary,
-            DiscoveryLastSuccessUtc = disc.LastSuccess, DiscoveryStatus = disc.Status
-        };
-        foreach (MediaCatalogueCapability cap in catalogue.Capabilities)
-        {
-            MediaCatalogueResponse one = MediaCatalogueView.Build(catalogue, hw, summary, lane, installed, Speed(cap.Id), EligibilityFor(cap.Id));
-            response.Capabilities.Add(one.Capabilities.First(c => c.CapabilityId == cap.Id));
+            MediaCatalogueCapability? capModel = catalogue.Capabilities.FirstOrDefault(c => c.Id == capDto.CapabilityId);
+            if (capModel is null) continue;
+            var speedLookup = Speed(capModel.Id);
+            var eligLookup = EligibilityFor(capModel.Id);
+            MediaCatalogue single = new(catalogue.Version, new[] { capModel }, catalogue.Families.Where(f => f.Capability == capModel.Id).ToList());
+            MediaCatalogueResponse built = MediaCatalogueView.Build(single, hw, summary, lane, installed, speedLookup, eligLookup);
+            MediaCatalogueCapabilityDto? updatedCap = built.Capabilities.FirstOrDefault();
+            if (updatedCap is not null)
+            {
+                capDto.Entries.Clear();
+                capDto.Entries.AddRange(updatedCap.Entries);
+                capDto.AutomaticFile = updatedCap.AutomaticFile;
+                capDto.AutomaticExplanation = updatedCap.AutomaticExplanation;
+            }
         }
         return response;
     }

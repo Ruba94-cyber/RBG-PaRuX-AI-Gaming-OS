@@ -124,9 +124,9 @@ internal sealed class RecommendationRouteConsult
         if (_gaming()) return (null, "gaming_active");
         if (ManualSelectionGate.GetUserPinReason(proof.RouteRole, proof.AutoProfile, _pinRoot) is { } pin)
             return (null, pin);
-        // Any role assignment at all (even an auto-assigned one) already decides which Standard model is the
-        // default, so the recommendation must not silently replace it.
-        if (LocalAiPaths.GetRoleOverride(proof.RouteRole) is not null) return (null, "manual_pin_role_override");
+        // User-owned and legacy role overrides remain authoritative; an auto-assigned starter
+        // override must not silently disable an explicitly promoted verified recommendation.
+        if (LocalAiPaths.UserRoleOverridePinReason(proof.RouteRole) is not null) return (null, "manual_pin_role_override");
         if (!_policyCurrent(proof)) return (null, "recommendation_policy_changed");
         return (proof, null);
     }

@@ -406,9 +406,9 @@ public sealed class FirstModelAdvisorTests
             candidate => candidate.Model.Id == "qwen3-vl-32b");
 
         FirstModelCapabilityGroup uncensored = Group(ModelCapabilityIds.GeneralChat, ModelContentProfileIds.Uncensored);
-        Assert.Single(uncensored.TextCandidates);
-        Assert.Equal("qwen3-8-27b-uncensored", uncensored.TextCandidates[0].Model.Id);
-        Assert.NotEqual(uncensored.TextCandidates[0].Model.Id, advice.RecommendedId);
+        Assert.NotEmpty(uncensored.TextCandidates);
+        Assert.Contains(uncensored.TextCandidates, c => c.Model.Id == "qwen3-8-27b-uncensored");
+        Assert.DoesNotContain(uncensored.TextCandidates, c => c.Model.Id == advice.RecommendedId);
 
         Assert.Contains(Group(ModelCapabilityIds.ImageGenerate).MediaCandidates,
             candidate => candidate.Id == "z-image-turbo-int8");
