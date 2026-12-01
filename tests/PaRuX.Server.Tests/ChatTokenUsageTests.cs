@@ -99,6 +99,26 @@ public sealed class ChatTokenUsageTests
     }
 
     [Fact]
+    public void Partial_usage_reports_missing_counts_and_coverage_separately()
+    {
+        var replies = new ChatTokenUsage?[]
+        {
+            new() { CompletionTokens = 12 },
+            new() { CompletionTokensPerSecond = 22.0 }
+        };
+        ChatUsageSummary summary = ChatTokenUsageFormatter.Summarize(replies);
+        Assert.Equal(0, summary.RepliesWithPromptCount);
+        Assert.Equal(1, summary.RepliesWithCompletionCount);
+        string en = ChatTokenUsageFormatter.BuildReport(summary, replies[1], false);
+        Assert.Contains("input token counts not reported", en);
+        Assert.Contains("12 out (1/2 replies)", en);
+        Assert.DoesNotContain("0 tokens in", en);
+        string it = ChatTokenUsageFormatter.BuildReport(summary, replies[1], true);
+        Assert.Contains("token in ingresso non riportati", it);
+        Assert.Contains("12 in uscita (1/2 risposte)", it);
+    }
+
+    [Fact]
     public void Report_with_no_server_data_says_so_instead_of_inventing_zeros()
     {
         ChatUsageSummary none = ChatTokenUsageFormatter.Summarize(new ChatTokenUsage?[] { null, null });
