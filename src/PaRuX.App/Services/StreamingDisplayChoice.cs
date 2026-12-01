@@ -15,6 +15,8 @@ namespace PaRuX.Services
             new StreamingDisplayMode("RefreshRate", "120", "120 Hz", "120 Hz"),
             new StreamingDisplayMode("Resolution", "1920x1080", "1920x1080", "1920x1080"),
             new StreamingDisplayMode("Resolution", "3840x2160", "3840x2160", "3840x2160"),
+            new StreamingDisplayMode("Hdr", "on", "HDR on (Windows 11 24H2+)", "HDR attivo (Windows 11 24H2+)"),
+            new StreamingDisplayMode("Hdr", "off", "HDR off (Windows 11 24H2+)", "HDR disattivo (Windows 11 24H2+)"),
         };
     }
 
@@ -69,7 +71,8 @@ namespace PaRuX.Services
                 return new StreamingStartChoice(false, null, known);
 
             var display = new StreamingDisplayPayload(DisplayHint(target), mode.Kind, mode.Value, target.StableId.Trim());
-            return new StreamingStartChoice(true, display, known);
+            // HDR consent is for the selected TV only, never for a fallback.
+            return new StreamingStartChoice(true, display, mode.Kind == "Hdr" ? Array.Empty<StreamingKnownDisplay>() : known);
         }
 
         /// <summary>The Windows device name the TV had last time, or its stable id when no name is known. The server treats it as a hint only.</summary>
