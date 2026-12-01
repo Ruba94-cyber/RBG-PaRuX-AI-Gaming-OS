@@ -68,10 +68,15 @@ internal static class StreamingEndpoints
         string id = d.DisplayId?.Trim() ?? string.Empty, value = d.Value?.Trim() ?? string.Empty;
         if (id.Length is 0 or > 64 || value.Length is 0 or > 32) { error = "display.displayId and display.value are required (displayId up to 64, value up to 32 characters)."; return false; }
         if (!Enum.TryParse(d.Kind, ignoreCase: true, out DisplayChangeKind kind) || !Enum.IsDefined(kind)
-            || !d.Kind!.All(char.IsLetter)) { error = "display.kind must be Resolution or RefreshRate."; return false; }
-        if (kind == DisplayChangeKind.Hdr) { error = "HDR control is not implemented."; return false; }
+            || !d.Kind!.All(char.IsLetter)) { error = "display.kind must be Resolution, RefreshRate or Hdr."; return false; }
         string? stable = string.IsNullOrWhiteSpace(d.StableId) ? null : d.StableId.Trim();
         if (stable is { Length: > 128 }) { error = "display.stableId is too long."; return false; }
+        if (kind == DisplayChangeKind.Hdr)
+        {
+            value = value.ToLowerInvariant();
+            if (value is not ("on" or "off") || stable is null)
+            { error = "HDR requires an explicit on/off value and the selected monitor's stableId."; return false; }
+        }
         target = new StreamingDisplayTarget(id, kind, value, stable);
         return true;
     }
