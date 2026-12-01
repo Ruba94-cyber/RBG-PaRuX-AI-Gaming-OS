@@ -3,43 +3,71 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
-/// <summary>
-/// Who may do what, for the people and devices the owner has let in. The desktop owner is always allowed everything; this store only
-/// narrows a paired device or a browser session. A missing or damaged file means the default role, which is exactly what those
-/// principals could do before roles existed, so reading can never grant more than before. Every change is recorded in the audit log.
-/// </summary>
+/// <summary>Restricts already-authenticated device/browser principals. Never replaces authentication
+/// or any desktop-owner, paired-device, browser, Corporate or tunnel boundary.</summary>
 public sealed class PrincipalRoleStore
 {
     internal const int MaximumEntries = 500;
     private const long MaxFileBytes = 256 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private readonly string _path;
+    private readonly bool _corporate;
+    private readonly InFlightRequestRegistry _inFlight;
     private readonly object _gate = new();
     private List<PrincipalRoleEntry> _items = new();
+    private bool _healthy = true;
 
-    public PrincipalRoleStore() : this(Path.Combine(ServerState.StateDirectory, "principal-roles.json")) { }
+    public PrincipalRoleStore() : this(Path.Combine(ServerState.StateDirectory, "principal-roles.json"), CorporateMode.IsActive) { }
+    public PrincipalRoleStore(string path) : this(path, false) { }
 
-    public PrincipalRoleStore(string path)
+    internal PrincipalRoleStore(string path, bool corporate, InFlightRequestRegistry? inFlight = null)
     {
-        _path = path;
+        _path = Path.GetFullPath(path);
+        _corporate = corporate;
+        _inFlight = inFlight ?? InFlightRequestRegistry.Shared;
         try
         {
-            if (File.Exists(_path) && new FileInfo(_path).Length <= MaxFileBytes)
-                _items = (JsonSerializer.Deserialize<List<PrincipalRoleEntry>>(File.ReadAllText(_path), JsonOptions) ?? new())
-                    .Where(e => ValidPrincipal(e.PrincipalId) && PrincipalRoles.IsValid(e.Role)).Take(MaximumEntries).ToList();
+            // File.Exists swallows access failures. Read attributes explicitly so
+            // an inaccessible policy can never be mistaken for an absent one.
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(_path); }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
+            if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0 ||
+                new FileInfo(_path).Length > MaxFileBytes)
+                throw new InvalidDataException("Invalid role policy file.");
+            var items = JsonSerializer.Deserialize<List<PrincipalRoleEntry>>(File.ReadAllText(_path), JsonOptions);
+            if (items == null || items.Count > MaximumEntries ||
+                items.Any(e => e == null || !ValidPrincipal(e.PrincipalId) || !PrincipalRoles.IsValid(e.Role)) ||
+                items.Select(e => e.PrincipalId).Distinct(StringComparer.Ordinal).Count() != items.Count)
+                throw new InvalidDataException("Invalid or duplicate role policy entries.");
+            _items = items;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _healthy = false; // never silently upgrade a previously restricted principal
+        }
     }
 
-    /// <summary>Only paired devices and browser sessions carry a role; the desktop owner and API keys do not.</summary>
     public static bool ValidPrincipal(string? id) =>
         !string.IsNullOrWhiteSpace(id) && id.Length <= 120 && !id.Any(char.IsControl)
         && (id.StartsWith("device:", StringComparison.Ordinal) || id.StartsWith("web:", StringComparison.Ordinal))
         && id.IndexOf(':') < id.Length - 1;
 
+    private string DefaultRole => _corporate ? PrincipalRoles.Blocked : PrincipalRoles.Operator;
+
+    public PrincipalRolePolicyStatus PolicyStatus()
+    {
+        lock (_gate) return new(_corporate, _healthy, _healthy ? DefaultRole : PrincipalRoles.Blocked);
+    }
+
+    private string RoleOfLocked(string principalId) => !_healthy || !ValidPrincipal(principalId)
+        ? PrincipalRoles.Blocked
+        : _items.FirstOrDefault(e => e.PrincipalId == principalId)?.Role ?? DefaultRole;
+
     public string RoleOf(string principalId)
     {
-        lock (_gate) return _items.FirstOrDefault(e => string.Equals(e.PrincipalId, principalId, StringComparison.Ordinal))?.Role ?? PrincipalRoles.Operator;
+        lock (_gate) return RoleOfLocked(principalId);
     }
 
     public IReadOnlyList<PrincipalRoleEntry> List()
@@ -47,65 +75,113 @@ public sealed class PrincipalRoleStore
         lock (_gate) return _items.Select(e => new PrincipalRoleEntry { PrincipalId = e.PrincipalId, Role = e.Role, GrantedUtc = e.GrantedUtc }).ToList();
     }
 
-    /// <returns>Null on success, otherwise the reason. Setting the default role removes the entry (nothing to remember).</returns>
+    /// <summary>Only the default role is omitted. Corporate grants must be explicit, including Operator.
+    /// A damaged policy is preserved for owner/IT recovery rather than overwritten.</summary>
     public string? Set(string principalId, string role)
     {
-        if (!ValidPrincipal(principalId)) return "Roles apply to a paired device (device:...) or a browser session (web:...).";
-        if (!PrincipalRoles.IsValid(role)) return "Role must be \"operator\" or \"viewer\".";
+        if (!ValidPrincipal(principalId)) return "Roles apply to a paired device or browser session.";
+        if (!PrincipalRoles.IsValid(role)) return "Role must be operator, viewer or blocked.";
+        string previous;
         lock (_gate)
         {
-            var next = _items.Where(e => !string.Equals(e.PrincipalId, principalId, StringComparison.Ordinal)).ToList();
-            if (role != PrincipalRoles.Operator)
+            if (!_healthy) return "Role policy is unreadable. Restore a valid policy file and restart Core before changing roles.";
+            previous = RoleOfLocked(principalId);
+            if (previous == role) return null;
+            var next = _items.Where(e => e.PrincipalId != principalId).ToList();
+            // Always retain an explicit blocked role, including in Corporate,
+            // so that moving the data root to Standard cannot remove a denial.
+            if (role != DefaultRole || role == PrincipalRoles.Blocked)
             {
                 if (next.Count >= MaximumEntries) return "At most " + MaximumEntries + " role entries.";
                 next.Add(new PrincipalRoleEntry { PrincipalId = principalId, Role = role, GrantedUtc = DateTime.UtcNow });
             }
             if (!Persist(next)) return "The role could not be saved.";
         }
-        AuditLogService.TryRecord("role.set", principalId, role);
+
+        // All requests admitted under the old role must observe withdrawal.
+        // Never hold the role-store lock while invoking cancellation callbacks.
+        if (Rank(role) < Rank(previous))
+            _inFlight.Cancel("principal-role:" + principalId);
+        AuditLogService.TryRecord("role.set", principalId, previous + " -> " + role);
         return null;
     }
 
-    /// <summary>
-    /// Whether a principal with this role may make this request. Operator keeps every route it already had (the existing per-route
-    /// device and session allow-lists still apply after this). Viewer may only read: GET, HEAD and OPTIONS, never anything that
-    /// changes state or starts work. Unknown roles are treated as the most restrictive.
-    /// </summary>
+    private static int Rank(string role) => role switch { PrincipalRoles.Operator => 2, PrincipalRoles.Viewer => 1, _ => 0 };
+
     public static bool Allows(string role, string method, string path)
     {
         if (role == PrincipalRoles.Operator) return true;
         bool readOnly = HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method);
-        if (role == PrincipalRoles.Viewer) return readOnly;
-        return false;
+        return role == PrincipalRoles.Viewer && readOnly;
     }
 
-    /// <summary>The request gate: a paired device or browser session with a narrowed role is refused anything that role does not allow.</summary>
-    public static async Task EnforceAsync(Microsoft.AspNetCore.Http.HttpContext context, PrincipalRoleStore store, Microsoft.AspNetCore.Http.RequestDelegate next)
+    // Corporate Viewer is deliberately narrower than the ordinary shared-data
+    // viewer. GET routes may initiate work or expose shared private documents.
+    internal static bool AllowsCorporate(string role, string method, string path)
     {
-        if (context.Items["PaRuXOwner"] is string who && (who.StartsWith("device:", StringComparison.Ordinal) || who.StartsWith("web:", StringComparison.Ordinal)))
+        if (role == PrincipalRoles.Operator) return true; // existing allowlists still apply
+        if (role != PrincipalRoles.Viewer || !(HttpMethods.IsGet(method) || HttpMethods.IsHead(method))) return false;
+        string normalized = path.TrimEnd('/');
+        return normalized.Equals("/api/v1/health", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("/api/v1/web/session", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("/api/v1/runtime/status", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("/api/v2/mobile/runtime", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static async Task EnforceAsync(HttpContext context, PrincipalRoleStore store, RequestDelegate next)
+    {
+        if (context.Items["PaRuXOwner"] is not string who ||
+            !(who.StartsWith("device:", StringComparison.Ordinal) || who.StartsWith("web:", StringComparison.Ordinal)))
         {
-            string role = store.RoleOf(who);
-            if (!Allows(role, context.Request.Method, context.Request.Path))
-            {
-                context.Response.StatusCode = Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden;
-                await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(context.Response, "{\"error\":\"This device or browser has read-only access.\"}");
-                return;
-            }
+            await next(context);
+            return;
         }
-        await next(context);
+
+        // Sign-out does not grant authority and must remain usable for a blocked browser.
+        if (who.StartsWith("web:", StringComparison.Ordinal) && HttpMethods.IsDelete(context.Request.Method) &&
+            string.Equals(context.Request.Path.Value, "/api/v1/web/session", StringComparison.OrdinalIgnoreCase))
+        {
+            await next(context);
+            return;
+        }
+
+        using var lease = store._inFlight.Begin("principal-role:" + who, context.RequestAborted);
+        string role = store.RoleOf(who);
+        bool allowed = store._corporate
+            ? AllowsCorporate(role, context.Request.Method, context.Request.Path.Value ?? string.Empty)
+            : Allows(role, context.Request.Method, context.Request.Path.Value ?? string.Empty);
+        if (!allowed || lease.Token.IsCancellationRequested)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { error = "This principal's access policy does not allow this request.", code = "principal_role_denied" });
+            return;
+        }
+        CancellationToken original = context.RequestAborted;
+        context.RequestAborted = lease.Token;
+        try { await next(context); }
+        finally { context.RequestAborted = original; }
     }
 
     private bool Persist(List<PrincipalRoleEntry> next)
     {
+        string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
-            string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(next, JsonOptions));
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            if (File.Exists(_path) && (File.GetAttributes(_path) & FileAttributes.ReparsePoint) != 0) return false;
+            byte[] data = JsonSerializer.SerializeToUtf8Bytes(next, JsonOptions);
+            if (data.Length > MaxFileBytes) return false;
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                stream.Write(data);
+                stream.Flush(flushToDisk: true);
+            }
+            if (!PaRuX.Server.Knowledge.LocalFileProtection.RestrictToCurrentUser(temp)) return false;
             File.Move(temp, _path, overwrite: true);
             _items = next;
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        finally { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
 }
