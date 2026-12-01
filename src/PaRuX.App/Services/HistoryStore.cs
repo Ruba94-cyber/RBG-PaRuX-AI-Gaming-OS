@@ -334,7 +334,9 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                         command.CommandText = "SELECT document_json FROM conversations WHERE id = $id;";
                         command.Parameters.AddWithValue("$id", id);
                         object? value = command.ExecuteScalar();
-                        return value == null ? null : JsonSerializer.Deserialize<Conversation>((string)value);
+                        Conversation? result = value == null ? null : JsonSerializer.Deserialize<Conversation>((string)value);
+                        result?.RecoverInterruptedText();
+                        return result;
                     }
                 }
             }
@@ -351,10 +353,10 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         /// object only after SQLite accepted the complete document. A write failure therefore cannot
         /// leave the UI believing a branch exists only in memory.
         /// </summary>
-        public static bool Save(Conversation conversation)
+        public static bool Save(Conversation conversation, bool localCheckpoint = false)
         {
             System.Threading.Interlocked.Increment(ref _writeVersion);
-            if (conversation == null) return false;
+            if (conversation == null || conversation.IsIncognito) return false;
             // An untouched empty conversation is intentionally not materialized on disk.
             if (conversation.Messages == null || conversation.Messages.Count == 0) return true;
 
@@ -408,7 +410,7 @@ ON CONFLICT(id) DO UPDATE SET
                         // the first durable conversation eligible for a real
                         // daily recovery snapshot without changing Save success
                         // when backup I/O fails (best effort, not an archive API).
-                        CreateDailyBackup(connection);
+                        if (!localCheckpoint) CreateDailyBackup(connection);
                     }
                 }
             }
@@ -436,7 +438,7 @@ ON CONFLICT(id) DO UPDATE SET
             // Best-effort push so a paired Android device converges on the exact durable document.
             // Never awaited: the local SQLite write above is already durable, and a temporarily
             // unreachable server must never slow down or fail a local save.
-            _ = ConversationSyncClient.Current.PushAsync(candidate);
+            if (!localCheckpoint) _ = ConversationSyncClient.Current.PushAsync(candidate);
             return true;
         }
 
@@ -499,6 +501,7 @@ ON CONFLICT(id) DO UPDATE SET
                 if (!string.Equals(m1.Reasoning, m2.Reasoning, StringComparison.Ordinal)) return true;
                 if (m1.IsStreaming != m2.IsStreaming) return true;
                 if (m1.IsError != m2.IsError) return true;
+                if (m1.TextInterruption != m2.TextInterruption || m1.TextGenerationId != m2.TextGenerationId) return true;
                 if (!string.Equals(m1.CodeTaskId, m2.CodeTaskId, StringComparison.Ordinal)) return true;
                 if (!string.Equals(m1.ActionKind, m2.ActionKind, StringComparison.Ordinal)) return true;
                 if (!string.Equals(m1.ActionPayload, m2.ActionPayload, StringComparison.Ordinal)) return true;
@@ -562,7 +565,10 @@ ON CONFLICT(id) DO UPDATE SET
 
             int commonPrefix = CommonPrefixLength(previous.Messages, current.Messages);
             // A strict extension is a normal appended turn. Any shorter/different path is a branch.
-            if (commonPrefix != previous.Messages.Count)
+            bool checkpointExtension = commonPrefix == previous.Messages.Count - 1 &&
+                current.Messages.Count >= previous.Messages.Count &&
+                ChatMessage.IsTextCheckpointExtension(previous.Messages[commonPrefix], current.Messages[commonPrefix]);
+            if (commonPrefix != previous.Messages.Count && !checkpointExtension)
             {
                 string previousFingerprint = PathFingerprint(previous.Messages);
                 if (!current.Branches.Any(branchValue => string.Equals(
