@@ -23,6 +23,7 @@ public sealed class AuditLogServiceTests : IDisposable
         Assert.Equal(first.Hash, second.PreviousHash);
         AuditVerification check = log.Verify();
         Assert.True(check.Intact);
+        Assert.True(check.Checkpointed);
         Assert.Equal(2, check.Entries);
         Assert.Equal("plugin.uninstall", log.Recent(1)[0].Action);
     }
@@ -74,5 +75,69 @@ public sealed class AuditLogServiceTests : IDisposable
         IReadOnlyList<AuditEntry> recent = log.Recent(3);
         Assert.Equal(new[] { "4", "3", "2" }, recent.Select(e => e.Subject));
         Assert.Single(log.Recent(0));
+    }
+
+    [Fact]
+    public void Removing_the_last_line_is_detected_by_the_local_checkpoint()
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("a", "one");
+        log.Append("b", "two");
+        string[] lines = File.ReadAllLines(FilePath);
+        File.WriteAllLines(FilePath, new[] { lines[0] });
+        Assert.False(log.Verify().Intact);
+        Assert.Throws<InvalidDataException>(() => log.Append("c", "three"));
+        Assert.Single(File.ReadAllLines(FilePath));
+    }
+
+    [Fact]
+    public void Deleting_only_the_log_does_not_make_an_existing_checkpoint_verify_as_empty()
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("a", "one");
+        File.Delete(FilePath);
+        Assert.False(log.Verify().Intact);
+        Assert.Throws<InvalidDataException>(() => log.Append("b", "two"));
+        Assert.False(File.Exists(FilePath));
+    }
+
+    [Fact]
+    public void Crash_between_append_and_checkpoint_publication_leaves_a_valid_uncheckpointed_extension()
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("a", "one");
+        string oldHead = File.ReadAllText(FilePath + ".head");
+        log.Append("b", "two");
+        File.WriteAllText(FilePath + ".head", oldHead);
+        var recovered = new AuditLogService(FilePath);
+        Assert.True(recovered.Verify().Intact);
+        Assert.False(recovered.Verify().Checkpointed);
+        recovered.Append("c", "three");
+        Assert.True(recovered.Verify().Checkpointed);
+        Assert.Equal(3, recovered.Verify().Entries);
+    }
+
+    [Fact]
+    public void Legacy_log_without_checkpoint_is_readable_and_next_append_anchors_it()
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("a", "one");
+        File.Delete(FilePath + ".head");
+        Assert.True(log.Verify().Intact);
+        Assert.False(log.Verify().Checkpointed);
+        log.Append("b", "two");
+        Assert.True(log.Verify().Checkpointed);
+    }
+
+    [Fact]
+    public void Corrupt_checkpoint_refuses_append_without_overwriting_evidence()
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("a", "one");
+        File.WriteAllText(FilePath + ".head", "{bad");
+        Assert.False(log.Verify().Intact);
+        Assert.Throws<System.Text.Json.JsonException>(() => log.Append("b", "two"));
+        Assert.Equal("{bad", File.ReadAllText(FilePath + ".head"));
+        Assert.Single(File.ReadAllLines(FilePath));
     }
 }
