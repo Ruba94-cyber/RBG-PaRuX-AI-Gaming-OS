@@ -101,6 +101,11 @@ public static partial class SupportAppPolicy
         return stale ? SupportAppStartDecision.ReplaceStale : SupportAppStartDecision.AlreadyRunning;
     }
 
+    /// <summary>Fail closed when the PID has been recycled or its executable/start time cannot be verified.</summary>
+    public static bool CanStopExactProcess(SupportAppProcess expected, SupportAppProcess actual) =>
+        expected.Pid == actual.Pid && expected.StartUtc.HasValue && actual.StartUtc.HasValue &&
+        expected.StartUtc.Value == actual.StartUtc.Value && PathsMatch(expected.Path, actual.Path);
+
     public static bool PathsMatch(string? a, string? b)
     {
         if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
