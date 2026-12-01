@@ -31,12 +31,14 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         public bool RejectTest, RejectApply;
         public readonly List<string> Calls = new();
         public Func<DisplayJournalEntry?>? AtApply; // observes the journal at the moment of the change
+        public string? LastAppliedDisplay;
         public DisplayModeEntry? Current(string displayId) => Now;
         public IReadOnlyList<DisplayModeEntry> Supported(string displayId) => Modes;
         public bool Test(string displayId, DisplayModeEntry mode) { Calls.Add("test"); return !RejectTest; }
         public bool ApplyTemporary(string displayId, DisplayModeEntry mode)
         {
             Calls.Add("apply");
+            LastAppliedDisplay = displayId;
             AtApply?.Invoke();
             if (RejectApply) return false;
             Now = mode; return true;
@@ -145,6 +147,24 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         api.Modes.Clear(); // previous mode no longer listed: keep the restore point
         api.Now = new DisplayModeEntry(3840, 2160, 60, 32, 0, 0);
         Assert.Equal(RestoreOutcome.Failed, new WindowsStreamingDisplayController(api, Topology("D1")).Restore(entry));
+    }
+
+    [Fact]
+    public void Controller_recovers_stable_monitor_after_windows_name_changes_and_never_touches_reused_name()
+    {
+        var api = new FakeModeApi { Now = new DisplayModeEntry(3840, 2160, 60, 32, 0, 0) };
+        var entry = new DisplayJournalEntry("e", DisplayChangeKind.Resolution, "D1",
+            "1920,1080,60,32,0,0", "3840x2160", DateTime.UtcNow, "t", "tvA");
+        GamingDisplayModeDto A(string name, string stable) =>
+            new GamingDisplayModeDto(name, true, 0, 0, 1920, 1080, 60) { StableId = stable };
+        var monitors = new[] { A("D1", "tvB") };
+        var controller = new WindowsStreamingDisplayController(api, new GamingDisplayTopologyService(() => monitors));
+        Assert.Equal(RestoreOutcome.Failed, controller.Restore(entry));
+        Assert.DoesNotContain("apply", api.Calls);
+        monitors = new[] { A("D1", "tvB"), A("D2", "tvA") };
+        Assert.Equal(RestoreOutcome.Restored, controller.Restore(entry));
+        Assert.Equal("D2", api.LastAppliedDisplay);
+        Assert.Equal(1920, api.Now.Width);
     }
 
     [Fact]
