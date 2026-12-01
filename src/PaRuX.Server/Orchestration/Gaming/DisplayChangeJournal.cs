@@ -6,7 +6,7 @@ internal enum DisplayChangeKind { Resolution, RefreshRate, Hdr }
 
 /// <summary>One display change PaRuX applied and must be able to undo. PreviousValue is an opaque, kind-specific token.</summary>
 internal sealed record DisplayJournalEntry(string Id, DisplayChangeKind Kind, string DisplayId,
-    string PreviousValue, string AppliedValue, DateTime CreatedUtc, string Owner);
+    string PreviousValue, string AppliedValue, DateTime CreatedUtc, string Owner, string? StableId = null);
 
 internal enum RestoreOutcome { Restored, NotApplicable, Failed }
 
@@ -41,7 +41,10 @@ internal sealed class DisplayChangeJournal
     {
         lock (_gate)
         {
-            List<DisplayJournalEntry> list = Load(out _);
+            List<DisplayJournalEntry> list = Load(out bool corrupt);
+            if (corrupt) throw new InvalidOperationException("The previous display journal is unreadable; review recovery before changing displays.");
+            if (!ValidEntry(entry) || list.Any(e => e.Id == entry.Id))
+                throw new InvalidOperationException("Invalid or duplicate display restore point.");
             if (list.Count >= MaxEntries)
                 throw new InvalidOperationException("Too many unrestored display changes are recorded; restore them first.");
             list.Add(entry);
@@ -49,12 +52,13 @@ internal sealed class DisplayChangeJournal
         }
     }
 
-    public void Complete(string id)
+    public bool Complete(string id)
     {
         lock (_gate)
         {
-            List<DisplayJournalEntry> list = Load(out _);
-            if (list.RemoveAll(e => e.Id == id) > 0) TrySave(list);
+            List<DisplayJournalEntry> list = Load(out bool corrupt);
+            if (corrupt) return false;
+            return list.RemoveAll(e => e.Id == id) == 0 || TrySave(list);
         }
     }
 
@@ -84,7 +88,7 @@ internal sealed class DisplayChangeJournal
                     default: failed++; break;
                 }
             }
-            TrySave(list);
+            if (!corrupt && !TrySave(list)) failed++;
             return new DisplayRecoveryReport(restored, discarded, failed, corrupt);
         }
     }
@@ -97,7 +101,9 @@ internal sealed class DisplayChangeJournal
             if (!File.Exists(_path)) return new();
             if (new FileInfo(_path).Length > MaxFileBytes) throw new JsonException("journal too large");
             var list = JsonSerializer.Deserialize<List<DisplayJournalEntry>>(File.ReadAllText(_path)) ?? throw new JsonException("null");
-            if (list.Any(e => e is null || string.IsNullOrWhiteSpace(e.Id) || string.IsNullOrWhiteSpace(e.DisplayId))) throw new JsonException("bad entry");
+            if (list.Count > MaxEntries || list.Any(e => e is null || !ValidEntry(e)) ||
+                list.Select(e => e.Id).Distinct(StringComparer.Ordinal).Count() != list.Count)
+                throw new JsonException("bad entry");
             return list;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -108,6 +114,14 @@ internal sealed class DisplayChangeJournal
         }
     }
 
+    private static bool ValidEntry(DisplayJournalEntry e) =>
+        !string.IsNullOrWhiteSpace(e.Id) && e.Id.Length <= 128 &&
+        !string.IsNullOrWhiteSpace(e.DisplayId) && e.DisplayId.Length <= 128 &&
+        !string.IsNullOrWhiteSpace(e.Owner) && e.Owner.Length <= 128 &&
+        Enum.IsDefined(e.Kind) && e.PreviousValue is { Length: > 0 and <= 512 } &&
+        e.AppliedValue is { Length: > 0 and <= 512 } &&
+        (e.StableId is null || e.StableId is { Length: > 0 and <= 128 });
+
     private void Save(List<DisplayJournalEntry> list)
     {
         try
@@ -115,8 +129,23 @@ internal sealed class DisplayChangeJournal
             if (list.Count == 0) { File.Delete(_path); return; }
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(list));
-            File.Move(temp, _path, overwrite: true);
+            byte[] data = JsonSerializer.SerializeToUtf8Bytes(list);
+            if (data.Length > MaxFileBytes) throw new InvalidOperationException("The display restore journal is too large.");
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    4096, FileOptions.WriteThrough))
+                {
+                    stream.Write(data);
+                    stream.Flush(flushToDisk: true);
+                }
+                File.Move(temp, _path, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -124,8 +153,9 @@ internal sealed class DisplayChangeJournal
         }
     }
 
-    private void TrySave(List<DisplayJournalEntry> list)
+    private bool TrySave(List<DisplayJournalEntry> list)
     {
-        try { Save(list); } catch (InvalidOperationException) { }
+        try { Save(list); return true; }
+        catch (InvalidOperationException) { return false; }
     }
 }
