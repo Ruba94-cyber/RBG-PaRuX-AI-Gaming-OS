@@ -16,11 +16,13 @@ public sealed class AuditLogService
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly object Gate = new();
+    private static long _observedWriteFailures;
+    private static string DefaultPath => Path.Combine(ServerState.StateDirectory, "audit-log.jsonl");
     private readonly string _path;
     private string AnchorPath => _path + ".head";
     private sealed record Head(long Sequence, string Hash);
 
-    public AuditLogService() : this(Path.Combine(ServerState.StateDirectory, "audit-log.jsonl")) { }
+    public AuditLogService() : this(DefaultPath) { }
 
     public AuditLogService(string path) => _path = Path.GetFullPath(path);
 
@@ -30,7 +32,10 @@ public sealed class AuditLogService
     {
         try { new AuditLogService().Append(action, subject, detail); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or DecoderFallbackException)
-        { System.Diagnostics.Trace.TraceWarning("Audit write unavailable: " + ex.GetType().Name); }
+        {
+            Interlocked.Increment(ref _observedWriteFailures);
+            System.Diagnostics.Trace.TraceWarning("Audit write unavailable: " + ex.GetType().Name);
+        }
     }
 
     public static event Action<AuditEntry>? Appended;
@@ -139,11 +144,19 @@ public sealed class AuditLogService
         {
             try
             {
-                return Check(ReadAll(out int unreadable), unreadable, out _);
+                var result = Check(ReadAll(out int unreadable), unreadable, out _);
+                if (string.Equals(_path, Path.GetFullPath(DefaultPath), StringComparison.OrdinalIgnoreCase))
+                    result.ObservedWriteFailures = Interlocked.Read(ref _observedWriteFailures);
+                return result;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or DecoderFallbackException)
             {
-                return new AuditVerification { Intact = false, Message = "The audit log or its checkpoint cannot be read. Preserve the files for review." };
+                return new AuditVerification
+                {
+                    Intact = false, Message = "The audit log or its checkpoint cannot be read. Preserve the files for review.",
+                    ObservedWriteFailures = string.Equals(_path, Path.GetFullPath(DefaultPath), StringComparison.OrdinalIgnoreCase)
+                        ? Interlocked.Read(ref _observedWriteFailures) : 0
+                };
             }
         }
     }
