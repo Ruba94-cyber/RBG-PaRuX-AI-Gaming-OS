@@ -135,6 +135,61 @@ public sealed class StreamingModeIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Hdr_session_journals_original_state_and_restores_the_same_tv_after_rename()
+    {
+        GamingDisplayModeDto Monitor(string name, string stable) =>
+            new GamingDisplayModeDto(name, true, 0, 0, 3840, 2160, 60) { StableId = stable };
+        var monitors = new[] { Monitor("D1", "tvA") };
+        var topology = new GamingDisplayTopologyService(() => monitors);
+        var journal = new DisplayChangeJournal(JournalPath);
+        var states = new Dictionary<string, string> { ["D1"] = "off", ["D2"] = "on" };
+        var writes = new List<string>();
+        var controller = new WindowsStreamingDisplayController(new FakeModeApi(), topology,
+            id => states.GetValueOrDefault(id), (id, before, after) =>
+            {
+                Assert.Single(journal.Pending());
+                if (states[id] != before) return false;
+                writes.Add(id + ":" + after);
+                states[id] = after;
+                return true;
+            });
+        var svc = new StreamingModeService(new FakeHost(), controller, journal, TimeSpan.FromSeconds(2),
+            () => StreamingModeService.FromTopology(topology.Snapshot()));
+        Assert.False(controller.Apply("D1", DisplayChangeKind.Hdr, "on")); // raw writes are unavailable
+        var start = await svc.StartAsync(new StreamingStartRequest(true,
+            new StreamingDisplayTarget("D1", DisplayChangeKind.Hdr, "on", "tvA"), true), default);
+        Assert.Equal(StreamingState.Active, start.State);
+        Assert.Equal("on", states["D1"]);
+        Assert.Equal("off", Assert.Single(journal.Pending()).PreviousValue);
+        monitors = new[] { Monitor("D1", "tvB") };
+        Assert.Equal(StreamingState.Failed, (await svc.StopAsync()).State);
+        Assert.Single(journal.Pending());
+        Assert.Single(writes);
+        monitors = new[] { Monitor("D1", "tvB"), Monitor("D2", "tvA") };
+        Assert.Equal(StreamingState.Idle, (await svc.StopAsync()).State);
+        Assert.Equal("off", states["D2"]);
+        Assert.Equal("on", states["D1"]);
+        Assert.Equal(new[] { "D1:on", "D2:off" }, writes);
+        Assert.Empty(journal.Pending());
+    }
+
+    [Fact]
+    public void Hdr_controller_refuses_stale_snapshot_and_unknown_color_without_writing()
+    {
+        var topology = new GamingDisplayTopologyService(() => new[] {
+            new GamingDisplayModeDto("D1", true, 0, 0, 3840, 2160, 60) { StableId = "tvA" }
+        });
+        int writes = 0;
+        var controller = new WindowsStreamingDisplayController(new FakeModeApi(), topology,
+            _ => "on", (_, _, _) => { writes++; return true; });
+        var entry = new DisplayJournalEntry("h", DisplayChangeKind.Hdr, "D1", "off", "on",
+            DateTime.UtcNow, StreamingModeService.JournalOwner, "tvA");
+        Assert.False(controller.ApplyJournaled(entry));
+        Assert.False(controller.ApplyJournaled(entry with { StableId = null }));
+        Assert.Equal(0, writes);
+    }
+
+    [Fact]
     public void Controller_restore_outcomes_for_gone_monitor_unreadable_topology_and_corrupt_token()
     {
         var api = new FakeModeApi();
@@ -379,12 +434,23 @@ public sealed class StreamingEndpointsContractTests : IAsyncLifetime
     [InlineData("Hdr", "on")]
     [InlineData("Bogus", "x")]
     [InlineData("1", "x")]
-    public async Task Hdr_and_unknown_display_kinds_are_rejected(string kind, string value)
+    public async Task Hdr_without_stable_identity_and_unknown_display_kinds_are_rejected(string kind, string value)
     {
         HttpResponseMessage r = await Send(HttpMethod.Post, StreamingEndpoints.StartRoute, "desktop", new
         { allowStartSunshine = true, allowDisplayChange = true, display = new { displayId = "D1", kind, value } });
         Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
         Assert.Equal(0, _starts);
+    }
+
+    [Theory]
+    [InlineData("on")]
+    [InlineData("OFF")]
+    public void Hdr_api_parses_explicit_state_with_stable_identity(string value)
+    {
+        Assert.True(StreamingEndpoints.TryParseDisplay(new StreamingDisplayRequest("D1", "Hdr", value, "tvA"), out var target, out _));
+        Assert.Equal(DisplayChangeKind.Hdr, target!.Kind);
+        Assert.Equal(value.ToLowerInvariant(), target.Value);
+        Assert.False(StreamingEndpoints.TryParseDisplay(new StreamingDisplayRequest("D1", "Hdr", "toggle", "tvA"), out _, out _));
     }
 
     [Fact]
