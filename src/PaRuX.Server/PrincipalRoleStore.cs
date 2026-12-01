@@ -43,7 +43,7 @@ public sealed class PrincipalRoleStore
                 throw new InvalidDataException("Invalid or duplicate role policy entries.");
             _items = items;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             _healthy = false; // never silently upgrade a previously restricted principal
         }
