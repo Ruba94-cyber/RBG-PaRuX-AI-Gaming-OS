@@ -279,9 +279,15 @@ namespace PaRuX.Views
             try
             {
                 AuditVerification v = await OwnerRecordsClient.Current.VerifyAuditAsync(CancellationToken.None);
-                _auditStatus.Text = v.Intact
-                    ? T("The log is intact (" + v.Entries + " entries).", "Il registro è intatto (" + v.Entries + " voci).")
-                    : T("The log was changed: ", "Il registro è stato modificato: ") + v.Message;
+                _auditStatus.Text = !v.Intact
+                    ? T("Integrity check failed: ", "Verifica di integrità non riuscita: ") + v.Message
+                    : v.Entries == 0
+                        ? T("The log is empty.", "Il registro è vuoto.")
+                        : v.Checkpointed
+                            ? T("The log is intact and matches its local checkpoint (" + v.Entries + " entries).",
+                                "Il registro è intatto e corrisponde al checkpoint locale (" + v.Entries + " voci).")
+                            : T("The chain is intact, but the latest checkpoint is missing or outdated.",
+                                "La catena è intatta, ma il checkpoint più recente è mancante o non aggiornato.");
             }
             catch (Exception ex) { _auditStatus.Text = T("Could not check the log: ", "Impossibile verificare il registro: ") + ex.Message; }
         }
