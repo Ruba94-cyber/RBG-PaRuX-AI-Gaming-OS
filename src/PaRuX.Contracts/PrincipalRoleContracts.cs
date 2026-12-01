@@ -8,9 +8,12 @@ public static class PrincipalRoles
     /// <summary>Read only: it can look at chats, jobs and the library, and change nothing and start nothing.</summary>
     public const string Viewer = "viewer";
 
-    public static readonly string[] All = { Operator, Viewer };
+    /// <summary>No access through this authenticated principal until the desktop owner grants a role.</summary>
+    public const string Blocked = "blocked";
 
-    public static bool IsValid(string? role) => role is Operator or Viewer;
+    public static readonly string[] All = { Operator, Viewer, Blocked };
+
+    public static bool IsValid(string? role) => role is Operator or Viewer or Blocked;
 }
 
 public sealed class PrincipalRoleEntry
@@ -26,3 +29,6 @@ public sealed class SetPrincipalRoleRequest
     public string PrincipalId { get; set; } = string.Empty;
     public string Role { get; set; } = string.Empty;
 }
+
+/// <summary>Effective policy metadata for the owner UI; never grants access.</summary>
+public sealed record PrincipalRolePolicyStatus(bool Corporate, bool StoreHealthy, string DefaultRole);
