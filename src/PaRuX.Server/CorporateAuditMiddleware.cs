@@ -1,0 +1,118 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Routing;
+
+namespace PaRuX.Server;
+
+/// <summary>Corporate-only, reviewed route audit. Captures API outcomes, not background-job completion.
+/// Never serializes request/response data, route values, query strings, tokens or exception messages.</summary>
+internal static class CorporateAuditMiddleware
+{
+    private static readonly Dictionary<string, string> Actions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["GET /api/v1/backup/export"] = "backup.export",
+        ["GET /api/v2/backup/export"] = "backup.export",
+        ["POST /api/v1/backup/import"] = "backup.import",
+        ["POST /api/v2/backup/import"] = "backup.import",
+        ["DELETE /api/v1/backup/safety-snapshots"] = "backup.snapshots.delete",
+        ["POST /api/v1/memory"] = "memory.add",
+        ["PUT /api/v1/memory/{id}"] = "memory.update",
+        ["POST /api/v1/memory/{id}/enabled"] = "memory.policy",
+        ["DELETE /api/v1/memory/{id}"] = "memory.delete",
+        ["DELETE /api/v1/memory"] = "memory.delete_all",
+        ["POST /api/v1/memory/import"] = "memory.import",
+        ["POST /api/v1/rag/sources"] = "rag.source.add",
+        ["POST /api/v1/rag/sources/{id}/enabled"] = "rag.source.policy",
+        ["POST /api/v1/rag/sources/{id}/reindex"] = "rag.reindex",
+        ["DELETE /api/v1/rag/sources/{id}"] = "rag.source.delete",
+        ["POST /api/v1/knowledge/sources/{id}/index"] = "knowledge.index",
+        ["PUT /api/v1/knowledge/settings"] = "knowledge.settings",
+        ["PUT /api/v1/knowledge/retrieval"] = "knowledge.retrieval.policy",
+        ["POST /api/v1/knowledge/reembed"] = "knowledge.reembed",
+        ["POST /api/v1/knowledge/reembed/cancel"] = "knowledge.reembed.cancel",
+        ["POST /api/v1/knowledge/sources/{id}/pause"] = "knowledge.index.pause",
+        ["POST /api/v1/knowledge/sources/{id}/resume"] = "knowledge.index.resume",
+        ["POST /api/v1/knowledge/sources/{id}/cancel"] = "knowledge.index.cancel",
+        ["DELETE /api/v1/knowledge/sources/{id}"] = "knowledge.source.delete",
+        ["POST /api/v1/knowledge/delete-everything"] = "knowledge.delete_all",
+        ["POST /api/v1/knowledge/web-sources"] = "knowledge.web.add",
+        ["POST /api/v1/knowledge/connectors"] = "knowledge.connector.add",
+        ["POST /api/v1/knowledge/web-sources/{id}/resync"] = "knowledge.web.resync",
+        ["DELETE /api/v1/knowledge/web-sources/{id}"] = "knowledge.web.delete",
+        ["POST /api/v1/knowledge/sources/{id}/watch"] = "knowledge.watch.policy",
+        ["POST /api/v1/ai/backends/remote-policy"] = "provider.remote.policy",
+        ["POST /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.set",
+        ["DELETE /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.delete",
+        ["POST /api/v1/web/access"] = "browser.access.policy",
+        ["DELETE /api/v1/web/access/sessions"] = "browser.sessions.revoke",
+        ["POST /api/v1/desktop/documents/output"] = "documents.output.policy",
+        ["POST /api/v1/mcp/servers"] = "mcp.server.add",
+        ["POST /api/v1/mcp/servers/{id}/allowed-tools"] = "mcp.tools.policy",
+        ["DELETE /api/v1/mcp/servers/{id}"] = "mcp.server.delete",
+        ["POST /api/v1/mcp/servers/{id}/enabled"] = "mcp.server.policy",
+        ["POST /api/v1/mcp/servers/{id}/start"] = "mcp.server.start",
+        ["POST /api/v1/mcp/servers/{id}/stop"] = "mcp.server.stop",
+        ["POST /api/v1/mcp/servers/{id}/reload"] = "mcp.server.reload",
+        ["POST /api/v1/mcp/servers/{id}/timeout"] = "mcp.server.timeout",
+        ["POST /api/v1/group-chat"] = "group_chat.start",
+        ["DELETE /api/v1/group-chat/{id}"] = "group_chat.delete",
+        ["POST /api/v1/group-chat/{id}/regenerate/{index}"] = "group_chat.regenerate",
+        ["POST /api/v1/group-chat/{id}/cancel"] = "group_chat.cancel",
+        // Existing semantic events remain. These record the HTTP outcome even on refusal.
+        ["PUT /api/v2/roles"] = "role.request",
+        ["POST /api/v1/internet"] = "internet.request",
+        ["POST /api/v1/apikeys"] = "apikey.create.request",
+        ["DELETE /api/v1/apikeys/{id}"] = "apikey.revoke.request"
+    };
+
+    internal static IReadOnlyCollection<string> ReviewedRoutes => Actions.Keys;
+
+    internal static string? ActionFor(string method, string? template) =>
+        template != null && Actions.TryGetValue(method + " " + template, out string? action) ? action : null;
+
+    internal static string Actor(string principal)
+    {
+        if (principal == "desktop") return "desktop";
+        string kind = principal.StartsWith("device:", StringComparison.Ordinal) ? "device"
+            : principal.StartsWith("web:", StringComparison.Ordinal) ? "web"
+            : principal.StartsWith("apikey:", StringComparison.Ordinal) ? "apikey" : "unknown";
+        if (kind == "unknown") return kind;
+        // Authentication has already established the principal. Store only a stable
+        // pseudonymous fingerprint, not a credential or the raw session identifier.
+        return kind + ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(principal)))[..24].ToLowerInvariant();
+    }
+
+    internal static async Task InvokeAsync(HttpContext context, RequestDelegate next,
+        Action<string, string, string> record)
+    {
+        string? action = ActionFor(context.Request.Method,
+            (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText);
+        if (action == null || context.Items["PaRuXOwner"] is not string principal)
+        {
+            await next(context);
+            return;
+        }
+
+        string outcome = "exception";
+        try
+        {
+            await next(context);
+            int status = context.Response.StatusCode;
+            outcome = status is >= 200 and < 300
+                ? (status == 202 ? "accepted" : "success")
+                : status is 401 or 403 ? "denied" : "rejected";
+            outcome += " http=" + status.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "cancelled";
+            throw;
+        }
+        finally
+        {
+            // Fixed vocabulary only. Do not mask an operation's original outcome
+            // if its best-effort audit write fails.
+            record("http." + action, Actor(principal), outcome);
+        }
+    }
+}
