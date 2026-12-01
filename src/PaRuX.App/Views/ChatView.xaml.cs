@@ -781,7 +781,7 @@ namespace PaRuX.Views
             // raw JSON, like Claude Code's AskUserQuestion. Only the newest message stays
             // interactive - an older, already-answered question should read as history, not offer
             // buttons for a question the user already responded to.
-            if (!message.IsStreaming && IsGrillMeTurn(message)
+            if (!message.IsStreaming && message.TextInterruption == null && IsGrillMeTurn(message)
                 && GrillMeTurnParser.TryParse(message.Content, out GrillMeTurn? quiz))
             {
                 panel.Children.Clear();
@@ -830,6 +830,28 @@ namespace PaRuX.Views
             if (!string.IsNullOrEmpty(message.Reasoning))
                 panel.Children.Insert(0, BuildReasoningPanel(message.Reasoning, visuals, defaultExpanded: false));
             AppendAttachmentPreviews(panel, message, HorizontalAlignment.Left);
+            if (!message.IsStreaming && message.TextInterruption != null)
+            {
+                var status = new TextBlock
+                {
+                    Text = message.TextInterruption switch
+                    {
+                        "restart" => T("Interrupted response recovered from local history.", "Risposta interrotta recuperata dalla cronologia locale."),
+                        "cancelled" => T("Generation stopped; partial response retained.", "Generazione fermata; risposta parziale conservata."),
+                        _ => T("Generation interrupted; partial response retained.", "Generazione interrotta; risposta parziale conservata.")
+                    },
+                    TextWrapping = TextWrapping.Wrap, Opacity = 0.8, FontSize = 12
+                };
+                AutomationProperties.SetAutomationId(status, "Chat_TextInterruption_Status");
+                panel.Children.Add(status);
+                if (ChatSession.Current.CanResumeInterrupted(message))
+                {
+                    var resume = new Button { Content = T("Continue partial response", "Continua risposta parziale") };
+                    AutomationProperties.SetAutomationId(resume, "Chat_TextInterruption_Resume");
+                    resume.Click += async (_, _) => await ChatSession.Current.ResumeInterruptedAsync(message);
+                    panel.Children.Add(resume);
+                }
+            }
         }
 
         /// <summary>Collapsible "Thinking" block for a reasoning model's chain-of-thought
