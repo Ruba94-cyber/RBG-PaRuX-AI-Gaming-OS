@@ -35,6 +35,11 @@ public sealed class GroupChatStatus
     public string? Error { get; set; }
     public DateTime CreatedUtc { get; set; }
     public DateTime UpdatedUtc { get; set; }
+    public string Prompt { get; set; } = string.Empty;
+    public string SharedContext { get; set; } = string.Empty;
+    public List<string> ParticipantLabels { get; set; } = new();
+    /// <summary>False when the most recent snapshot could not be persisted locally.</summary>
+    public bool HistorySaved { get; set; } = true;
     /// <summary>Grows one entry at a time as each participant finishes, in speaking order - a
     /// client polling GetStatusAsync sees replies land incrementally rather than all at once.</summary>
     public List<GroupChatTurn> Turns { get; set; } = new();
@@ -64,3 +69,7 @@ public sealed class GroupChatVerdict
     /// <summary>Participant labels whose replies support the answer above.</summary>
     public List<string> SupportedBy { get; set; } = new();
 }
+
+/// <summary>Bounded history list item; detailed prompts and responses are returned by the owner-only detail route.</summary>
+public sealed record GroupChatHistoryItem(string Id, string Title, string Status, DateTime CreatedUtc,
+    DateTime UpdatedUtc, int CompletedSpeakers, int TotalSpeakers, bool HistorySaved);
