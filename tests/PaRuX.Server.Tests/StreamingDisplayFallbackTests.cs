@@ -137,6 +137,7 @@ public sealed class StreamingDisplayFallbackTests : IDisposable
         Assert.Equal("off", disp.Values["DISPLAY1|Hdr"]);
         Assert.Equal("on", disp.Values["DISPLAY2|Hdr"]);
         Assert.Equal("DISPLAY2", journal.Pending()[0].DisplayId);
+        Assert.Equal("tvB", journal.Pending()[0].StableId);
         Assert.Contains(s.Steps, x => x.Name == "display-target" && x.Detail.Contains("known display 'DISPLAY2'"));
     }
 
