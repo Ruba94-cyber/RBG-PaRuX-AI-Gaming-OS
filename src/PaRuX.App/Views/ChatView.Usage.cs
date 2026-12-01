@@ -21,7 +21,7 @@ namespace PaRuX.Views
         {
             Conversation? conversation = ChatSession.Current.Conversation;
             var replies = conversation?.Messages
-                .Where(m => m.Role == "assistant" && !m.IsError && !m.IsStreaming)
+                .Where(m => m.Role == "assistant" && !m.IsError && !m.IsStreaming && m.TextInterruption == null)
                 .ToList() ?? new System.Collections.Generic.List<ChatMessage>();
             ChatUsageSummary summary = ChatTokenUsageFormatter.Summarize(replies.Select(m => m.Usage));
             ChatTokenUsage? last = replies.LastOrDefault(m => m.Usage != null)?.Usage;
