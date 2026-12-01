@@ -17,6 +17,8 @@ public sealed class AuditEntry
 public sealed class AuditVerification
 {
     public bool Intact { get; set; }
+    /// <summary>True when the local checkpoint matches the last entry. False for legacy or interrupted checkpoint publication.</summary>
+    public bool Checkpointed { get; set; }
     public int Entries { get; set; }
     /// <summary>Sequence number of the first entry that does not match, or null when the chain is intact.</summary>
     public long? FirstBrokenSequence { get; set; }
