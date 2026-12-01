@@ -1,3 +1,16 @@
+## 4.10.0 (release, 2026-11-30)
+
+Supersedes `4.9.0` (MSI, Android APK, signed update manifest; Corporate Lite stays at 4.9.0). Details and known limits: `docs/RELEASE_NOTES_4.10.0.md`.
+
+- **Model Hub media search:** bounded live Hugging Face search (25 s, 12 repos, 4 in parallel), honest *incomplete* status, shared 5-minute cache for both lanes, non-runnable formats listed with the reason and not downloadable.
+- **ComfyUI-GGUF (opt-in):** consented, pinned and hash-locked install into the PaRuX-managed ComfyUI only; GGUF media stays blocked until the node is verified against a restarted ComfyUI.
+- **Calibration, engine install queue, runtime update with a model loaded:** selected model measured or refused with a reason; per-card queue/cancel; persisted auto-unload and guarded reload.
+- **Controller:** opt-in desktop mouse; on-screen keyboard, hotkey, run program, close window actions (hotkey/close never during Gaming).
+- **Streaming:** chosen TV and refresh/resolution while streaming, explicit consent, restored afterwards.
+- **Installer:** shortcut choice remembered across upgrade/repair.
+- **Real-run fixes:** Wan 2.2 14B two-expert graph; Qwen-Image 2.1 Turbo hint applied; no chat 503 when another app holds port 1234; Xbox short taps and on-screen keyboard; ComfyUI loopback cannot be overridden by tuning flags.
+- **Version:** `Directory.Build.props` 4.10.0; Android `versionName` 4.10.0, `versionCode` 33.
+
 ## 4.6.0 (official release, 2026-11-26)
 
 Supersedes `4.5.1` and consolidates every post-4.5.1 fix, performance improvement, native-gaming removal, and AI parity feature into the 4.6.0 official release (MSI, Corporate Lite, Android APK, signed update manifest).
