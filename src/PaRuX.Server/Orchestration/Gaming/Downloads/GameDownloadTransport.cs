@@ -15,7 +15,7 @@ internal sealed class GameDownloadJob
 {
     public required string Id { get; init; }
     public string Kind { get; init; } = GameDownloadKinds.Http;
-    /// <summary>The full source (URL with query, magnet with trackers, or .torrent path). In memory only, never persisted or shown.</summary>
+    /// <summary>The full source (URL with query, magnet with trackers, or .torrent path). Never shown or stored in plaintext history. Owner-managed HTTP/native torrent recovery may persist it only in a user-encrypted sidecar.</summary>
     public string Target { get; init; } = string.Empty;
     public Uri? Url { get; init; }
     /// <summary>Privacy-safe display and history form of the source (host/path style).</summary>
