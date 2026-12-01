@@ -28,9 +28,12 @@ public sealed class GroupChatService
         public string Prompt = string.Empty;
         public string SharedContext = string.Empty;
         public List<(string Path, string Label)> Participants = new();
+        public bool Deleted;
     }
 
     private readonly ConcurrentDictionary<string, Entry> _runs = new();
+    private readonly GroupChatHistoryStore _history = new(Path.Combine(ServerState.StateDirectory, "group-chat-history"));
+    private readonly object _admissionGate = new();
     private readonly LocalRuntimeService _runtime;
     private readonly ChatProxyService _chat;
     private readonly ModelCompareService _modelLister;
@@ -46,6 +49,41 @@ public sealed class GroupChatService
         _chat = chat;
         _modelLister = modelLister;
         _runtimeManager = runtimeManager;
+        try
+        {
+            foreach (var record in _history.Load())
+            {
+                var entry = new Entry
+                {
+                    Status = record.Status, Prompt = record.Prompt, SharedContext = record.SharedContext,
+                    Participants = record.Participants.Select(p => (p.Path, p.Label)).ToList()
+                };
+                _runs.TryAdd(entry.Status.Id, entry);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Leave Core usable. A new run still requires a successful durable initial write.
+            System.Diagnostics.Trace.TraceWarning("Group chat history unavailable: " + ex.GetType().Name);
+        }
+    }
+
+    private GroupChatHistoryStore.Record Record(Entry entry) => new(Snapshot(entry), entry.Prompt,
+        entry.SharedContext, entry.Participants.Select(p => new GroupChatHistoryStore.Participant(p.Path, p.Label)).ToList());
+
+    // Called while holding entry.Gate; no concurrent save can supersede a newer turn.
+    private void SaveCheckpoint(Entry entry)
+    {
+        try
+        {
+            entry.Status.HistorySaved = true;
+            _history.Save(Record(entry));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            entry.Status.HistorySaved = false;
+            System.Diagnostics.Trace.TraceWarning("Group chat checkpoint failed: " + ex.GetType().Name);
+        }
     }
 
     public IReadOnlyList<ModelCompareAvailableModel> ListAvailableModels() => _modelLister.ListAvailableModels();
@@ -76,7 +114,12 @@ public sealed class GroupChatService
         entry.Prompt = prompt;
         entry.SharedContext = sharedContext;
         entry.Participants = resolved;
-        _runs[entry.Status.Id] = entry;
+        lock (_admissionGate)
+        {
+            // Do not start expensive work until the owner's prompt and participant identities are durable.
+            _history.Save(Record(entry), create: true);
+            _runs[entry.Status.Id] = entry;
+        }
         // Capture only explicitly supplied context; do not silently collect
         // conversation history, project files, memory or cloud material.
         _ = Task.Run(() => RunAsync(entry, prompt, sharedContext, resolved));
@@ -141,12 +184,27 @@ public sealed class GroupChatService
                 throw new InvalidDataException("This run has no stored participants.");
             if (index < 0 || index >= entry.Participants.Count || index > entry.Status.Turns.Count)
                 throw new InvalidDataException("That speaker cannot be regenerated yet.");
-            entry.Cancellation.Dispose();
-            entry.Cancellation = new CancellationTokenSource();
+            if (entry.Deleted) throw new KeyNotFoundException("Group chat run not found.");
+            if (!File.Exists(entry.Participants[index].Path))
+                throw new InvalidDataException("The selected participant's original local model is no longer available.");
+            // Save a queued snapshot before restarting. A failed disk write must
+            // not erase the existing result or launch a new model.
+            string oldStatus = entry.Status.Status, oldStage = entry.Status.Stage;
+            string? oldError = entry.Status.Error;
+            DateTime oldUpdated = entry.Status.UpdatedUtc;
             entry.Status.Status = "queued";
             entry.Status.Stage = "Queued";
             entry.Status.Error = null;
             entry.Status.UpdatedUtc = DateTime.UtcNow;
+            try { _history.Save(Record(entry)); }
+            catch
+            {
+                entry.Status.Status = oldStatus; entry.Status.Stage = oldStage;
+                entry.Status.Error = oldError; entry.Status.UpdatedUtc = oldUpdated;
+                throw;
+            }
+            entry.Cancellation.Dispose();
+            entry.Cancellation = new CancellationTokenSource();
         }
         _ = Task.Run(() => RegenerateAsync(entry, index));
         return Snapshot(entry);
@@ -182,6 +240,7 @@ public sealed class GroupChatService
                         entry.Status.Turns[stale].Stale = true;
                     entry.Status.Verdict = null;
                     entry.Status.UpdatedUtc = DateTime.UtcNow;
+                    SaveCheckpoint(entry);
                 }
             }
 
@@ -194,6 +253,7 @@ public sealed class GroupChatService
                 entry.Status.Status = "completed";
                 entry.Status.Stage = "Completed";
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
+                SaveCheckpoint(entry);
             }
         }
         catch (OperationCanceledException)
@@ -205,6 +265,7 @@ public sealed class GroupChatService
                 entry.Status.Stage = restoreError == null ? "Cancelled; the previous reply was kept" : "Cancelled; default model restore failed";
                 entry.Status.Error = restoreError == null ? null : "Default text model restore failed: " + restoreError;
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
+                SaveCheckpoint(entry);
             }
         }
         catch (Exception ex)
@@ -216,6 +277,7 @@ public sealed class GroupChatService
                 entry.Status.Stage = "Failed";
                 entry.Status.Error = restoreError == null ? ex.Message : ex.Message + " | Default text model restore also failed: " + restoreError;
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
+                SaveCheckpoint(entry);
             }
         }
     }
@@ -226,15 +288,35 @@ public sealed class GroupChatService
     public GroupChatStatus? Get(string id) =>
         _runs.TryGetValue(id, out Entry? entry) ? Snapshot(entry) : null;
 
+    public IReadOnlyList<GroupChatHistoryItem> History() => List().Select(s => new GroupChatHistoryItem(
+        s.Id, Truncate(s.Prompt.Replace('\r', ' ').Replace('\n', ' '), 100), s.Status,
+        s.CreatedUtc, s.UpdatedUtc, s.Turns.Count, s.ParticipantLabels.Count, s.HistorySaved)).ToList();
+
+    public bool Delete(string id)
+    {
+        if (!_runs.TryGetValue(id, out Entry? entry)) return false;
+        lock (entry.Gate)
+        {
+            if (entry.Deleted) return false;
+            if (entry.Status.Status is not ("completed" or "failed" or "cancelled"))
+                throw new InvalidOperationException("Cancel the active group chat before deleting it.");
+            _history.Delete(id);
+            entry.Deleted = true;
+            _runs.TryRemove(id, out _);
+            entry.Cancellation.Dispose();
+            return true;
+        }
+    }
+
     public bool Cancel(string id)
     {
         if (!_runs.TryGetValue(id, out Entry? entry)) return false;
         lock (entry.Gate)
         {
-            if (entry.Status.Status is "completed" or "failed" or "cancelled") return false;
+            if (entry.Deleted || entry.Status.Status is "completed" or "failed" or "cancelled") return false;
+            entry.Cancellation.Cancel();
+            return true;
         }
-        entry.Cancellation.Cancel();
-        return true;
     }
 
     private async Task<GroupChatVerdict?> TryBuildVerdictAsync(
@@ -347,6 +429,7 @@ public sealed class GroupChatService
                     {
                         entry.Status.Turns.Add(new GroupChatTurn { Label = label, Response = response });
                         entry.Status.UpdatedUtc = DateTime.UtcNow;
+                        SaveCheckpoint(entry);
                     }
                 }
 
@@ -360,6 +443,7 @@ public sealed class GroupChatService
                     {
                         entry.Status.Verdict = verdict;
                         entry.Status.UpdatedUtc = DateTime.UtcNow;
+                        SaveCheckpoint(entry);
                     }
                 }
             }
@@ -374,6 +458,7 @@ public sealed class GroupChatService
                 entry.Status.Status = "completed";
                 entry.Status.Stage = "Completed";
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
+                SaveCheckpoint(entry);
             }
         }
         catch (OperationCanceledException)
@@ -386,6 +471,7 @@ public sealed class GroupChatService
                 entry.Status.Stage = restoreError == null ? "Cancelled" : "Cancelled; default model restore failed";
                 entry.Status.Error = restoreError == null ? null : "Default text model restore failed: " + restoreError;
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
+                SaveCheckpoint(entry);
             }
         }
         catch (Exception ex)
@@ -400,6 +486,7 @@ public sealed class GroupChatService
                     ? ex.Message
                     : ex.Message + " | Default text model restore also failed: " + restoreError;
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
+                SaveCheckpoint(entry);
             }
         }
     }
@@ -461,13 +548,14 @@ public sealed class GroupChatService
         }
     }
 
-    private static void Update(Entry entry, string status, string stage)
+    private void Update(Entry entry, string status, string stage)
     {
         lock (entry.Gate)
         {
             entry.Status.Status = status;
             entry.Status.Stage = stage;
             entry.Status.UpdatedUtc = DateTime.UtcNow;
+            SaveCheckpoint(entry);
         }
     }
 
@@ -480,6 +568,9 @@ public sealed class GroupChatService
             {
                 Id = s.Id, Status = s.Status, Stage = s.Stage, Error = s.Error,
                 CreatedUtc = s.CreatedUtc, UpdatedUtc = s.UpdatedUtc,
+                Prompt = entry.Prompt, SharedContext = entry.SharedContext,
+                ParticipantLabels = entry.Participants.Select(p => p.Label).ToList(),
+                HistorySaved = s.HistorySaved,
                 Turns = s.Turns.Select(turn => new GroupChatTurn
                 {
                     Label = turn.Label,
