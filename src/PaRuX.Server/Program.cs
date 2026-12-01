@@ -893,6 +893,11 @@ app.Use(async (context, next) =>
     await next();
 });
 
+// Audit reviewed Corporate operations after authentication but before role and endpoint authorization.
+if (CorporateMode.IsActive)
+    app.Use((context, next) => CorporateAuditMiddleware.InvokeAsync(context, next,
+        (action, subject, detail) => AuditLogService.TryRecord(action, subject, detail)));
+
 // Roles narrow authenticated devices/browser sessions before the mobile control plane. Corporate requires explicit grants;
 // Standard retains its legacy default. Desktop owner and provider-only API keys remain outside device-role assignment.
 app.Use((context, next) => PrincipalRoleStore.EnforceAsync(context, context.RequestServices.GetRequiredService<PrincipalRoleStore>(), next));
