@@ -155,6 +155,13 @@ public sealed partial class KnowledgeJobService : IDisposable
         return enabled.Where(selected.Contains).ToList();
     }
 
+    // Progress<T> posts callbacks asynchronously; a late callback can overwrite
+    // a terminal job state. Indexing reports sequentially, so publish inline.
+    private sealed class InlineIndexProgress(Action<IndexProgress> report) : IProgress<IndexProgress>
+    {
+        public void Report(IndexProgress value) => report(value);
+    }
+
     public bool Start(string sourceId)
     {
         RagSourceDto? source = _sources.ListSources().Find(s => s.Id == sourceId);
@@ -168,7 +175,13 @@ public sealed partial class KnowledgeJobService : IDisposable
         Index.UpdateOptions(BuildOptions());
         var cts = new CancellationTokenSource();
         var control = new IndexControl();
-        var progress = new Progress<IndexProgress>(p => _status[sourceId] = new KnowledgeJobStatus(sourceId, p.State, p, null, DateTime.UtcNow));
+        IndexProgress? lastProgress = null;
+        var progress = new InlineIndexProgress(p =>
+        {
+            lastProgress = p;
+            _status[sourceId] = new KnowledgeJobStatus(sourceId, p.State, p, null, DateTime.UtcNow);
+        });
+        _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow);
         Task task = Task.Run(async () =>
         {
             try
@@ -178,10 +191,18 @@ public sealed partial class KnowledgeJobService : IDisposable
                 KickAutoRecovery();   // documents indexed while the model could not run are repaired once it can
             }
             catch (OperationCanceledException) { _status[sourceId] = new KnowledgeJobStatus(sourceId, "cancelled", null, null, DateTime.UtcNow); }
+            catch (Exception ex) when (KnowledgeIndex.IsIndexDiskFull(ex))
+            {
+                // Do not write to the full database to report this error.
+                // Committed documents and completed PDF batches remain available;
+                // a fresh Start after freeing space uses the existing checkpoints.
+                _status[sourceId] = new KnowledgeJobStatus(sourceId, "failed",
+                    lastProgress is null ? null : lastProgress with { State = "failed" },
+                    "index_disk_full", DateTime.UtcNow);
+            }
             catch (Exception ex) { _status[sourceId] = new KnowledgeJobStatus(sourceId, "failed", null, ex.GetType().Name, DateTime.UtcNow); }
         });
         _jobs[sourceId] = (cts, control, task);
-        _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow);
         return true;
     }
 
