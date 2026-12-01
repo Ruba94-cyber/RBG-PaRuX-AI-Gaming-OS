@@ -30,6 +30,8 @@ namespace PaRuX.Services
         public Task DeleteWebhookAsync(string id, CancellationToken ct) =>
             SendNoContent(HttpMethod.Delete, "/api/v2/webhooks/" + Uri.EscapeDataString(id), ct);
 
+        public Task<PrincipalRolePolicyStatus> GetRolePolicyAsync(CancellationToken ct) =>
+            Get<PrincipalRolePolicyStatus>("/api/v2/roles/policy", ct);
         public Task<List<PrincipalRoleEntry>> ListRolesAsync(CancellationToken ct) => Get<List<PrincipalRoleEntry>>("/api/v2/roles", ct);
         public Task<List<PrincipalRoleEntry>> SetRoleAsync(string principalId, string role, CancellationToken ct) =>
             Send<List<PrincipalRoleEntry>>(HttpMethod.Put, "/api/v2/roles", new SetPrincipalRoleRequest { PrincipalId = principalId, Role = role }, ct);
