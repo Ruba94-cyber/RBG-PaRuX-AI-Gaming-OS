@@ -16,6 +16,20 @@ routing (new, real run); MSI search-property casing (new, MSI build); real first
 
 
 
+## Mainline development continuation (2026-12-01, after v4.10.0)
+
+The historical counts below are the original audit snapshot, not a recalculated backlog. The following source changes were integrated directly on main, without GitHub Actions:
+
+| Audit row | Source progress | Evidence | Remaining |
+|---|---|---|---|
+| L295: RAG disk-full handling | PARTIAL — explicit job failure and actionable UI implemented | KnowledgeIndex.IsIndexDiskFull (SQLITE_FULL and Windows disk-full HRESULTs); large-PDF catch propagates full-volume failure instead of writing another problem; KnowledgeJobService publishes terminal index_disk_full inline; bilingual Settings message; KnowledgeIndexTests synthetic classification and interrupted-folder recovery. Commits 59dd7238, e8464a78, b7235c6b, 1681072f. | Run focused tests, real SQLite full-volume/large-PDF checkpoint and restart acceptance; physical Corporate PC. |
+| L45: controller bridge stop at Console end | PARTIAL — new catalog-located XOutput defaults to StopWithConsole, existing saved choices remain unchanged | SupportAppCatalog.DefaultStopWithConsole; Settings passes the catalog ID only for the creation default, keeping located copies USER_MANAGED. Exact process PID/start-time/path required; unverifiable stops fail closed and failed stale replacement cannot launch duplicates. SupportAppTests regressions. Commits 26ad2a0e, 682ccd2a, a4d60a61, 149f8747, 71eebaeb. | Run focused tests; physical XOutput/Playnite lifecycle and already-running external copy; existing entries may need the owner to enable StopWithConsole. |
+| L355: System.Drawing.Common mismatch (sub-item) | Already aligned before this continuation | App, Server and UITests project references all specify 10.0.15 on the v4.10 mainline. | Gradle license fields remain a separate check; no new dependency change. |
+
+Validation: source reviewed and tests authored; no native .NET build, xUnit, FlaUI, release or physical PC run performed in this connector-only session. Do not mark the rows DONE or adjust historical totals until the focused suites and relevant acceptance run. Suggested local filter: `dotnet test tests/PaRuX.Server.Tests/PaRuX.Server.Tests.csproj --filter "FullyQualifiedName~KnowledgeIndexTests|FullyQualifiedName~KnowledgeLargePdfTests|FullyQualifiedName~SupportAppTests"` (Windows .NET 10 checkout).
+
+The root execution plan is too large for the connector to return its complete text. This continuation is recorded in its existing referenced per-row audit rather than risking truncation of the root plan.
+
 ---
 
 ## Part 1
