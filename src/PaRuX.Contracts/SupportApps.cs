@@ -139,6 +139,11 @@ public static class SupportAppCatalog
             SupportAppKind.Driver, "hidhide"),
     };
 
+    /// <summary>A new controller bridge should normally follow the Console session.
+    /// This is a creation default only: never override a saved user preference.</summary>
+    public static bool DefaultStopWithConsole(string? catalogId) =>
+        string.Equals(catalogId, "xoutput", StringComparison.OrdinalIgnoreCase);
+
     public static SupportAppCatalogEntry? Find(string? id) =>
         All.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase));
 }
