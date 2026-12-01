@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -100,6 +101,8 @@ internal sealed class StreamingMcpToolLoop
     public async Task<bool> RunAsync(HttpResponseMessage first, CancellationToken cancellationToken)
     {
         HttpResponseMessage? response = first;
+        // At most MaxToolRounds + 1 completed provider rounds per user reply.
+        var roundUsage = new List<ChatTokenUsage?>();
         try
         {
             for (int round = 0; ; round++)
@@ -134,8 +137,12 @@ internal sealed class StreamingMcpToolLoop
                     return false;
                 }
                 if (turn.Errored) return false; // the provider's own error line was already forwarded, [DONE] sent
+                roundUsage.Add(turn.GetUsage());
                 if (turn.ToolCalls.Count == 0 || !toolsAllowed)
                 {
+                    string? usageFrame = BuildUsageFrame(roundUsage);
+                    if (usageFrame != null)
+                        await _writeFrame(usageFrame, cancellationToken).ConfigureAwait(false);
                     await _writeFrame("data: [DONE]\n\n", cancellationToken).ConfigureAwait(false);
                     return true;
                 }
@@ -381,6 +388,7 @@ internal sealed class StreamingMcpToolLoop
                 if (data.Length == 0) continue;
                 if (data == "[DONE]") { sawDone = true; break; }
 
+                string forwardLine = line;
                 JsonNode? chunk;
                 try { chunk = JsonNode.Parse(data); }
                 catch (JsonException) { await Emit(line + "\n\n", cancellationToken).ConfigureAwait(false); continue; }
@@ -392,6 +400,18 @@ internal sealed class StreamingMcpToolLoop
                     await Emit("data: [DONE]\n\n", cancellationToken).ConfigureAwait(false);
                     turn.Errored = true;
                     return turn;
+                }
+
+                // The client treats each reply's usage as a snapshot, not an increment.
+                // Keep provider metrics per round, never forward intermediate counts.
+                // Preserve mixed content/finish frames after removing only the metrics.
+                if (chunk is JsonObject metrics && (metrics.ContainsKey("usage") || metrics.ContainsKey("timings")))
+                {
+                    turn.CaptureUsage(metrics);
+                    metrics.Remove("usage");
+                    metrics.Remove("timings");
+                    if (metrics["choices"] is not JsonArray { Count: > 0 }) continue;
+                    forwardLine = "data: " + metrics.ToJsonString();
                 }
 
                 JsonNode? choice = (chunk?["choices"] as JsonArray) is { Count: > 0 } choices ? choices[0] : null;
@@ -485,7 +505,7 @@ internal sealed class StreamingMcpToolLoop
                     await Emit("data: " + chunk!.ToJsonString() + "\n\n", cancellationToken).ConfigureAwait(false);
                     continue;
                 }
-                await Emit(line + "\n\n", cancellationToken).ConfigureAwait(false);
+                await Emit(forwardLine + "\n\n", cancellationToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -548,6 +568,52 @@ internal sealed class StreamingMcpToolLoop
 
         if (toolsAllowed) foreach (PendingToolCall call in calls.Values) turn.ToolCalls.Add(call);
         return turn;
+    }
+
+    /// <summary>
+    /// Count all completed provider requests in one user reply, including the repeated
+    /// context and tool output sent back to the model. A missing count in ANY round
+    /// makes that total unknown; never present a partial total as an exact one.
+    /// </summary>
+    private static string? BuildUsageFrame(IReadOnlyList<ChatTokenUsage?> rounds)
+    {
+        if (rounds.Count == 0) return null;
+        static int? Sum(IReadOnlyList<ChatTokenUsage?> items, Func<ChatTokenUsage, int?> select)
+        {
+            long sum = 0;
+            foreach (ChatTokenUsage? item in items)
+            {
+                if (item == null || select(item) is not int count) return null;
+                sum += count;
+                if (sum > int.MaxValue) return null;
+            }
+            return (int)sum;
+        }
+
+        int? prompt = Sum(rounds, u => u.PromptTokens);
+        int? completion = Sum(rounds, u => u.CompletionTokens);
+        int? cached = Sum(rounds, u => u.CachedPromptTokens);
+        var usage = new JsonObject();
+        if (prompt is int p) usage["prompt_tokens"] = p;
+        if (completion is int c) usage["completion_tokens"] = c;
+        if (prompt is int pp && completion is int cc && (long)pp + cc <= int.MaxValue)
+            usage["total_tokens"] = pp + cc;
+
+        var timings = new JsonObject();
+        if (prompt is int totalPrompt && cached is int k && k <= totalPrompt)
+            timings["cache_n"] = k;
+        // A single provider rate is meaningful only for a single round.
+        // Averaging per-round rates without durations would be misleading.
+        if (rounds.Count == 1 && rounds[0] is { } single)
+        {
+            if (single.CompletionTokensPerSecond is double gen) timings["predicted_per_second"] = gen;
+            if (single.PromptTokensPerSecond is double prefill) timings["prompt_per_second"] = prefill;
+        }
+        if (usage.Count == 0 && timings.Count == 0) return null;
+        var frame = new JsonObject { ["choices"] = new JsonArray() };
+        if (usage.Count > 0) frame["usage"] = usage;
+        if (timings.Count > 0) frame["timings"] = timings;
+        return "data: " + frame.ToJsonString() + "\n\n";
     }
 
     private async Task WriteTerminalErrorAsync(string message, CancellationToken cancellationToken)
@@ -631,6 +697,23 @@ internal sealed class StreamingMcpToolLoop
 
     private sealed class TurnResult
     {
+        private ChatTokenUsage? _reportedUsage, _reportedTimings;
+
+        public void CaptureUsage(JsonObject frame)
+        {
+            // Keep explicit OpenAI usage and llama timings separate. Whichever
+            // arrives last, explicit provider counts take precedence.
+            if (frame["usage"] is JsonObject usage &&
+                ChatTokenUsageParser.TryParse(new JsonObject { ["usage"] = usage.DeepClone() }.ToJsonString()) is { } counts)
+                _reportedUsage = ChatTokenUsageParser.Merge(_reportedUsage, counts);
+            if (frame["timings"] is JsonObject timings &&
+                ChatTokenUsageParser.TryParse(new JsonObject { ["timings"] = timings.DeepClone() }.ToJsonString()) is { } rates)
+                _reportedTimings = ChatTokenUsageParser.Merge(_reportedTimings, rates);
+        }
+
+        public ChatTokenUsage? GetUsage() => _reportedUsage is null
+            ? _reportedTimings : ChatTokenUsageParser.Merge(_reportedTimings, _reportedUsage);
+
         public StringBuilder Content { get; } = new();
         public StringBuilder Reasoning { get; } = new();
         public List<PendingToolCall> ToolCalls { get; } = new();
