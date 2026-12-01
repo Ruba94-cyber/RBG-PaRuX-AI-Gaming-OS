@@ -44,7 +44,9 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
             if (target is null) return false;
             if (SameMode(target, current)) return true;
             if (!_api.Test(displayId, target)) return false;
-            return _api.ApplyTemporary(displayId, target);
+            if (!_api.ApplyTemporary(displayId, target)) return false;
+            DisplayModeEntry? readback = _api.Current(displayId);
+            return readback is not null && SameMode(readback, target);
         }
         catch (Exception ex) when (IsApiFailure(ex)) { return false; }
     }
