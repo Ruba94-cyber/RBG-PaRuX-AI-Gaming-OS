@@ -251,9 +251,10 @@ namespace PaRuX.Services
             return true;
         }
 
-        public void Persist()
+        public void Persist() => PersistConversation(Conversation, localCheckpoint: false);
+
+        private void PersistConversation(Conversation c, bool localCheckpoint)
         {
-            Conversation c = Conversation;
             if (c == null) return;
             if (c.IsIncognito) return;
             if (c.Messages.Count == 0) return;
@@ -262,7 +263,60 @@ namespace PaRuX.Services
             c.Title = c.Title == "New chat" || string.IsNullOrWhiteSpace(c.Title)
                 ? HistoryStore.DeriveTitle(c)
                 : c.Title;
-            if (HistoryStore.Save(c)) ConversationPersisted?.Invoke();
+            if (HistoryStore.Save(c, localCheckpoint) && !localCheckpoint && ReferenceEquals(c, Conversation))
+                ConversationPersisted?.Invoke();
+        }
+
+        // Synchronous, throttled local SQLite checkpoints: no queued writes can
+        // race a later edit or complete reply. Incognito never touches history.
+        private sealed class TextCheckpoint
+        {
+            private readonly ChatSession _session;
+            private readonly Conversation _conversation;
+            private readonly ChatMessage _reply;
+            private long _lastWrite;
+
+            public TextCheckpoint(ChatSession session, Conversation conversation, ChatMessage reply)
+            {
+                _session = session; _conversation = conversation; _reply = reply;
+                _reply.TextGenerationId ??= Guid.NewGuid().ToString("N");
+                _reply.TextInterruption = null;
+                if (!_conversation.IsIncognito) _session.PersistConversation(_conversation, localCheckpoint: true);
+            }
+
+            public void OnFragment()
+            {
+                if (_conversation.IsIncognito || !ReferenceEquals(_session.Conversation, _conversation) ||
+                    !_reply.IsStreaming) return;
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (_lastWrite != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(_lastWrite, now) < TimeSpan.FromSeconds(3))
+                    return;
+                _lastWrite = now;
+                _session.PersistConversation(_conversation, localCheckpoint: true);
+            }
+        }
+
+        public bool CanResumeInterrupted(ChatMessage message)
+        {
+            if (IsBusy || GamingManager.Current.IsActive || message.Role != "assistant" || message.IsError ||
+                message.IsStreaming || string.IsNullOrEmpty(message.TextGenerationId) ||
+                string.IsNullOrEmpty(message.TextInterruption) || string.IsNullOrWhiteSpace(message.Content) ||
+                !ReferenceEquals(Conversation.Messages.LastOrDefault(), message) ||
+                message.ActionKind != null || message.CodeTaskId != null || message.MediaJobId != null ||
+                Conversation.Messages.Any(m => (m.Attachments?.Count ?? 0) > 0)) return false;
+            ChatMessage? user = Conversation.Messages.LastOrDefault(m => m.Role == "user");
+            return user != null && RouterService.Classify(user.Content) is
+                (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning);
+        }
+
+        public Task ResumeInterruptedAsync(ChatMessage message)
+        {
+            if (!CanResumeInterrupted(message)) return Task.CompletedTask;
+            ChatMessage user = Conversation.Messages.Last(m => m.Role == "user");
+            RouteKind route = RouterService.Classify(user.Content);
+            LastRoute = route;
+            message.Usage = null;
+            return RunContinueTurnAsync(message, Conversation.Messages.Count - 1, route);
         }
 
         public void AppendAssistantNotice(string content)
@@ -557,6 +611,9 @@ namespace PaRuX.Services
             targetAssistant.Content = editedContent ?? string.Empty;
             if (targetAssistant.Content.Length == 0) return Task.CompletedTask;
             targetAssistant.IsError = false;
+            targetAssistant.TextGenerationId = Guid.NewGuid().ToString("N");
+            targetAssistant.TextInterruption = null;
+            targetAssistant.Usage = null;
 
             if (index < msgs.Count - 1) msgs.RemoveRange(index + 1, msgs.Count - index - 1);
 
@@ -576,6 +633,7 @@ namespace PaRuX.Services
 
         private async Task RunContinueTurnAsync(ChatMessage targetAssistant, int index, RouteKind route)
         {
+            Conversation turnConversation = Conversation;
             targetAssistant.IsStreaming = true;
             Action<ChatMessage>? upd0 = MessageUpdated;
             if (upd0 != null) upd0(targetAssistant);
@@ -583,6 +641,7 @@ namespace PaRuX.Services
             var cts = new CancellationTokenSource();
             _cts = cts;
             IsBusy = true;
+            var checkpoint = new TextCheckpoint(this, turnConversation, targetAssistant);
             RaiseState();
 
             try
@@ -592,13 +651,14 @@ namespace PaRuX.Services
                 Status = null;
                 RaiseState();
 
-                List<ChatMessage> historyThroughTarget = Conversation.Messages.Take(index + 1).ToList();
+                List<ChatMessage> historyThroughTarget = turnConversation.Messages.Take(index + 1).ToList();
                 await ChatClient.Current.ContinueAsync(
                     historyThroughTarget,
                     RouterService.SystemPrompt(route) ?? string.Empty,
                     fragment =>
                     {
                         targetAssistant.AppendContent(fragment);
+                        checkpoint.OnFragment();
                         Action<ChatMessage>? upd = MessageUpdated;
                         if (upd != null) upd(targetAssistant);
                     },
@@ -606,18 +666,17 @@ namespace PaRuX.Services
             }
             catch (OperationCanceledException)
             {
-                targetAssistant.Content += "\n\n" + T("_Stopped._", "_Interrotto._");
+                targetAssistant.TextInterruption = "cancelled";
             }
             catch (LocalAiException ex)
             {
-                targetAssistant.Content += "\n\n" + T("_Couldn't continue: ", "_Impossibile continuare: ") + ex.Message + "_";
-                targetAssistant.IsError = true;
+                Log.Write("Continue turn refused: " + ex.Message);
+                targetAssistant.TextInterruption = "failed";
             }
             catch (Exception ex)
             {
                 Log.Write("Continue turn failed: " + ex);
-                targetAssistant.Content += "\n\n" + T("_Couldn't continue: ", "_Impossibile continuare: ") + ex.Message + "_";
-                targetAssistant.IsError = true;
+                targetAssistant.TextInterruption = "failed";
             }
             finally
             {
@@ -629,8 +688,9 @@ namespace PaRuX.Services
 
                 Action<ChatMessage>? upd = MessageUpdated;
                 if (upd != null) upd(targetAssistant);
+                if (ReferenceEquals(turnConversation, Conversation))
+                    PersistConversation(turnConversation, localCheckpoint: false);
                 RaiseState();
-                Persist();
             }
         }
 
@@ -966,6 +1026,7 @@ namespace PaRuX.Services
                 return;
             }
 
+            Conversation turnConversation = Conversation;
             var reply = new ChatMessage { Role = "assistant", Content = string.Empty, IsStreaming = true };
             Conversation.Messages.Add(reply);
             Action<ChatMessage>? addedReply = MessageAdded;
@@ -975,6 +1036,11 @@ namespace PaRuX.Services
             _cts = cts;
             IsBusy = true;
             RaiseState();
+
+            // Only ordinary text turns are checkpointed here; media and agents
+            // keep their separate job reconciliation and never replay on restart.
+            TextCheckpoint? checkpoint = route is (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning)
+                ? new TextCheckpoint(this, turnConversation, reply) : null;
 
             // Set when the Core reports it had to compact this turn; used to explain an empty reply
             // instead of leaving the user with a bare notice.
@@ -1232,6 +1298,7 @@ namespace PaRuX.Services
                         {
                             if (replyContentFresh) { reply.Content = string.Empty; replyContentFresh = false; }
                             reply.AppendContent(fragment);
+                            checkpoint?.OnFragment();
                             Action<ChatMessage>? upd = MessageUpdated;
                             if (upd != null) upd(reply);
                         },
@@ -1259,6 +1326,7 @@ namespace PaRuX.Services
                         {
                             if (reasoningFresh) { reply.Reasoning = string.Empty; reasoningFresh = false; }
                             reply.AppendReasoning(reasoningFragment);
+                            checkpoint?.OnFragment();
                             Action<ChatMessage>? upd = MessageUpdated;
                             if (upd != null) upd(reply);
                         },
@@ -1326,6 +1394,30 @@ namespace PaRuX.Services
                 Log.Write("Chat media turn failed: " + ex);
                 ChatMediaJobReconciler.ApplyFailure(reply, ex.Message);
             }
+            catch (OperationCanceledException) when (checkpoint != null)
+            {
+                reply.TextInterruption = "cancelled";
+            }
+            catch (LocalAiException ex) when (checkpoint != null)
+            {
+                Log.Write("Text generation interrupted: " + ex.Message);
+                reply.TextInterruption = "failed";
+                if (reply.Content.Length == 0 && reply.Reasoning.Length == 0)
+                {
+                    reply.Content = ex.Message;
+                    reply.IsError = true;
+                }
+            }
+            catch (Exception ex) when (checkpoint != null)
+            {
+                Log.Write("Text generation interrupted: " + ex);
+                reply.TextInterruption = "failed";
+                if (reply.Content.Length == 0 && reply.Reasoning.Length == 0)
+                {
+                    reply.Content = T("The response could not be completed.", "Non è stato possibile completare la risposta.");
+                    reply.IsError = true;
+                }
+            }
             catch (OperationCanceledException)
             {
                 if (reply.Content.Length == 0)
@@ -1359,11 +1451,13 @@ namespace PaRuX.Services
 
                 Action<ChatMessage>? upd = MessageUpdated;
                 if (upd != null) upd(reply);
+                if (ReferenceEquals(turnConversation, Conversation))
+                    PersistConversation(turnConversation, localCheckpoint: false);
                 RaiseState();
-                Persist();
             }
 
-            if (computerUseHandoffTask != null)
+            if (computerUseHandoffTask != null && !cts.IsCancellationRequested &&
+                reply.TextInterruption == null && ReferenceEquals(turnConversation, Conversation))
             {
                 // Consent was given in this turn (the request carried ComputerUseConsent), so the run holds an explicit
                 // per-task approval. The agent itself still refuses when Gaming mode is active or the input gate is taken.
