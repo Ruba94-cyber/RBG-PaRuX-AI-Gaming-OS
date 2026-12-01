@@ -84,6 +84,9 @@ namespace PaRuX.Views
                     "paused" => KT("Paused", "In pausa"),
                     "done" => KT("Up to date", "Aggiornata"),
                     "cancelled" => KT("Stopped", "Interrotta"),
+                    "failed" when st.Error == "index_disk_full" => KT(
+                        "Index storage full. Free disk space, then start indexing again; saved progress is retained.",
+                        "Spazio per l'indice esaurito. Libera spazio su disco, poi riavvia l'indicizzazione; i progressi salvati sono conservati."),
                     "failed" => st.Error == "blocked_sensitive_path" ? KT("Blocked: credential or private folder", "Bloccata: cartella con credenziali o dati privati") : KT("Failed", "Non riuscita"),
                     _ => KT("Not indexed by the document index yet", "Non ancora indicizzata")
                 };
