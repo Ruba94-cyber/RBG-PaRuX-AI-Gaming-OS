@@ -251,7 +251,12 @@ namespace PaRuX.Services
             return true;
         }
 
-        public void Persist() => PersistConversation(Conversation, localCheckpoint: false);
+        public void Persist()
+        {
+            Conversation current = Conversation;
+            bool incomplete = current.Messages.Any(m => m.IsStreaming && m.TextGenerationId != null);
+            PersistConversation(current, localCheckpoint: incomplete);
+        }
 
         private void PersistConversation(Conversation c, bool localCheckpoint)
         {
