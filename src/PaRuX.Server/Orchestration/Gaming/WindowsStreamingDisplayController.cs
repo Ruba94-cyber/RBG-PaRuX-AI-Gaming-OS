@@ -58,12 +58,35 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
         {
             GamingDisplaySnapshotDto snapshot = _topology.Snapshot();
             if (!snapshot.Supported || snapshot.Displays.Count == 0) return RestoreOutcome.Failed; // unreadable: keep the restore point
-            if (!InTopology(entry.DisplayId)) return RestoreOutcome.NotApplicable;                 // monitor positively gone
-            DisplayModeEntry? current = _api.Current(entry.DisplayId);
+            string displayId = entry.DisplayId;
+            if (!string.IsNullOrWhiteSpace(entry.StableId))
+            {
+                // A Windows display name can be reassigned to a different TV after
+                // a port change/reboot. Only the original unique identity may be restored.
+                var matches = snapshot.Displays.Where(d => string.Equals(d.StableId, entry.StableId,
+                    StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches.Length != 1) return RestoreOutcome.Failed; // retain for reconnect
+                displayId = matches[0].DisplayId;
+            }
+            else if (!snapshot.Displays.Any(d => string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase)))
+                return RestoreOutcome.NotApplicable; // legacy name-only record
+            DisplayModeEntry? current = _api.Current(displayId);
             if (current is not null && SameMode(current, previous)) return RestoreOutcome.Restored;
-            bool listed = _api.Supported(entry.DisplayId).Any(m => m.Width == previous.Width && m.Height == previous.Height
+            bool listed = _api.Supported(displayId).Any(m => m.Width == previous.Width && m.Height == previous.Height
                 && m.RefreshRateHz == previous.RefreshRateHz && m.BitsPerPixel == previous.BitsPerPixel);
-            return listed && _api.ApplyTemporary(entry.DisplayId, previous) ? RestoreOutcome.Restored : RestoreOutcome.Failed;
+            if (!listed || !_api.Test(displayId, previous)) return RestoreOutcome.Failed;
+            if (!string.IsNullOrWhiteSpace(entry.StableId))
+            {
+                GamingDisplaySnapshotDto recheck = _topology.Snapshot();
+                var verified = recheck.Displays.Where(d => string.Equals(d.StableId, entry.StableId,
+                    StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (!recheck.Supported || verified.Length != 1 ||
+                    !string.Equals(verified[0].DisplayId, displayId, StringComparison.OrdinalIgnoreCase))
+                    return RestoreOutcome.Failed;
+            }
+            if (!_api.ApplyTemporary(displayId, previous)) return RestoreOutcome.Failed;
+            DisplayModeEntry? readback = _api.Current(displayId);
+            return readback is not null && SameMode(readback, previous) ? RestoreOutcome.Restored : RestoreOutcome.Failed;
         }
         catch (Exception ex) when (IsApiFailure(ex)) { return RestoreOutcome.Failed; }
     }
