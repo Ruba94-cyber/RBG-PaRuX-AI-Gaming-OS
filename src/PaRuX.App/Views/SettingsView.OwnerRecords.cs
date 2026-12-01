@@ -288,6 +288,9 @@ namespace PaRuX.Views
                                 "Il registro è intatto e corrisponde al checkpoint locale (" + v.Entries + " voci).")
                             : T("The chain is intact, but the latest checkpoint is missing or outdated.",
                                 "La catena è intatta, ma il checkpoint più recente è mancante o non aggiornato.");
+                if (v.ObservedWriteFailures > 0)
+                    _auditStatus.Text += T(" Warning: " + v.ObservedWriteFailures + " audit writes failed during this Core session.",
+                        " Attenzione: " + v.ObservedWriteFailures + " scritture del registro non riuscite durante questa sessione di Core.");
             }
             catch (Exception ex) { _auditStatus.Text = T("Could not check the log: ", "Impossibile verificare il registro: ") + ex.Message; }
         }
