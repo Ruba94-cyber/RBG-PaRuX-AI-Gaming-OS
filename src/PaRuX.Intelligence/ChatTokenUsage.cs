@@ -92,7 +92,11 @@ public static class ChatTokenUsageParser
             && double.IsFinite(d) && d > 0 ? d : null;
 }
 
-public sealed record ChatUsageSummary(int Replies, int RepliesWithUsage, long PromptTokens, long CompletionTokens);
+public sealed record ChatUsageSummary(int Replies, int RepliesWithUsage, long PromptTokens, long CompletionTokens)
+{
+    public int RepliesWithPromptCount { get; init; }
+    public int RepliesWithCompletionCount { get; init; }
+}
 
 public static class ChatTokenUsageFormatter
 {
@@ -110,17 +114,21 @@ public static class ChatTokenUsageFormatter
 
     public static ChatUsageSummary Summarize(IEnumerable<ChatTokenUsage?> repliesInOrder)
     {
-        int replies = 0, withUsage = 0;
+        int replies = 0, withUsage = 0, withPrompt = 0, withCompletion = 0;
         long prompt = 0, completion = 0;
         foreach (ChatTokenUsage? u in repliesInOrder)
         {
             replies++;
             if (u == null || !u.HasAnyData) continue;
             withUsage++;
-            prompt += u.PromptTokens ?? 0;
-            completion += u.CompletionTokens ?? 0;
+            if (u.PromptTokens is int p) { prompt += p; withPrompt++; }
+            if (u.CompletionTokens is int c) { completion += c; withCompletion++; }
         }
-        return new ChatUsageSummary(replies, withUsage, prompt, completion);
+        return new ChatUsageSummary(replies, withUsage, prompt, completion)
+        {
+            RepliesWithPromptCount = withPrompt,
+            RepliesWithCompletionCount = withCompletion
+        };
     }
 
     /// <summary>Text for the /usage command. Says plainly when the server reported no data.</summary>
@@ -137,9 +145,25 @@ public static class ChatTokenUsageFormatter
         string? lastLine = FormatLine(last, italian);
         if (lastLine != null)
             sb.Append(italian ? "Ultima risposta: " : "Last reply: ").Append(lastLine).Append('\n');
-        sb.Append(italian ? "Questa chat: " : "This chat: ")
-          .Append(N(summary.PromptTokens)).Append(italian ? " token in ingresso, " : " tokens in, ")
-          .Append(N(summary.CompletionTokens)).Append(italian ? " in uscita, su " : " out, over ")
+        // A provider can report only completion counts, or only timings.
+        // Never render an absent prompt/completion count as a measured zero.
+        sb.Append(italian ? "Questa chat: " : "This chat: ");
+        if (summary.RepliesWithPromptCount > 0)
+            sb.Append(N(summary.PromptTokens)).Append(italian ? " token in ingresso" : " tokens in");
+        else
+            sb.Append(italian ? "token in ingresso non riportati" : "input token counts not reported");
+        if (summary.RepliesWithPromptCount > 0 && summary.RepliesWithPromptCount < summary.Replies)
+            sb.Append(" (").Append(summary.RepliesWithPromptCount).Append('/').Append(summary.Replies)
+                .Append(italian ? " risposte)" : " replies)");
+        sb.Append(", ");
+        if (summary.RepliesWithCompletionCount > 0)
+            sb.Append(N(summary.CompletionTokens)).Append(italian ? " in uscita" : " out");
+        else
+            sb.Append(italian ? "token in uscita non riportati" : "output token counts not reported");
+        if (summary.RepliesWithCompletionCount > 0 && summary.RepliesWithCompletionCount < summary.Replies)
+            sb.Append(" (").Append(summary.RepliesWithCompletionCount).Append('/').Append(summary.Replies)
+                .Append(italian ? " risposte)" : " replies)");
+        sb.Append(italian ? ", su " : ", over ")
           .Append(summary.RepliesWithUsage).Append(italian ? " risposte con dati" : " replies with data");
         if (summary.RepliesWithUsage < summary.Replies)
             sb.Append(italian ? " (" + (summary.Replies - summary.RepliesWithUsage) + " senza dati dal server)" : " (" + (summary.Replies - summary.RepliesWithUsage) + " without server data)");
