@@ -73,6 +73,21 @@ public sealed class StreamingDisplayChoiceTests
         Assert.Equal("3840x2160", choice.Display.Value);
     }
 
+    [Theory]
+    [InlineData("on")]
+    [InlineData("off")]
+    public void Hdr_choice_requires_consent_and_excludes_all_fallback_tvs(string value)
+    {
+        var mode = StreamingDisplayMode.Options.Single(m => m.Kind == "Hdr" && m.Value == value);
+        var tvs = new[] { Tv("A"), Tv("B") };
+        var allowed = StreamingDisplayChoice.Build(tvs, "A", mode, true);
+        Assert.True(allowed.AllowDisplayChange);
+        Assert.Equal("A", allowed.Display!.StableId);
+        Assert.Equal(value, allowed.Display.Value);
+        Assert.Empty(allowed.KnownDisplays);
+        Assert.Null(StreamingDisplayChoice.Build(tvs, "A", mode, false).Display);
+    }
+
     [Fact]
     public void ModeNull_NoDisplayChange_EvenWithConsentAndTv()
     {
