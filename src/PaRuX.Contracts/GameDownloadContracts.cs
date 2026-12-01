@@ -72,7 +72,7 @@ public sealed record GameTorrentClientConfigRequest(int Port, string Username, s
 
 public sealed record GameTorrentClientStatusDto(bool Enabled, int? Port);
 
-/// <param name="Source">Host and path only: query strings and fragments (which may carry tokens) are never stored or shown.</param>
+/// <param name="Source">Host and path only: query strings and fragments (which may carry tokens) are never shown or stored in plaintext history. The full URL may be retained in the current user's encrypted restart manifest.</param>
 /// <param name="Reason">Why a job is paused or failed, in plain words.</param>
 /// <param name="VerifiedSha256">The SHA-256 of the finished file (computed locally); matches the expected value when one was given.</param>
 public sealed record GameDownloadDto(
