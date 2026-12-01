@@ -28,6 +28,28 @@ public sealed class GameHdrReadinessTests
     }
 
     [Theory]
+    [InlineData(0x10u, 0, "off")]
+    [InlineData(0x30u, 2, "on")]
+    [InlineData(0x10u, 2, null)]
+    [InlineData(0x30u, 0, null)]
+    [InlineData(0x10u, 1, null)]
+    [InlineData(0x90u, 0, null)]
+    [InlineData(0x18u, 0, null)]
+    [InlineData(0u, 0, null)]
+    public void Hdr_mutation_requires_consistent_user_preference_and_reversible_color_mode(uint flags, int mode, string? expected)
+    {
+        Assert.Equal(expected, GamingHdrDisplayProbe.TransactionalHdrToken(flags, mode));
+    }
+
+    [Fact]
+    public void Hdr_setter_packet_matches_native_uint32_layout()
+    {
+        Assert.Equal(IntPtr.Size == 8, GamingHdrDisplayProbe.NativeHdrSetterLayoutValid());
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
+            Assert.False(GamingHdrDisplayProbe.TrySetTransactionalHdr(@"\\.\DISPLAY1", "off", "on"));
+    }
+
+    [Theory]
     [InlineData(0x10u, 2, true, true, "hdr")]
     [InlineData(0x10u, 1, true, false, "wcg")]
     [InlineData(0x10u, 0, true, false, "sdr")]
