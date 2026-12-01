@@ -30,6 +30,52 @@ public sealed class KnowledgeIndexTests : IDisposable
 
     private Task<IndexProgress> Index(IndexControl? control = null, CancellationToken ct = default) => _index.IndexFolderAsync("s1", _docs, null, control, ct);
 
+    [Theory]
+    [InlineData(13, true)] // SQLITE_FULL
+    [InlineData(5, false)] // SQLITE_BUSY
+    [InlineData(8, false)] // SQLITE_READONLY
+    [InlineData(10, false)] // SQLITE_IOERR
+    [InlineData(11, false)] // SQLITE_CORRUPT
+    public void Disk_full_classifier_distinguishes_sqlite_failures(int code, bool expected)
+    {
+        var error = new Microsoft.Data.Sqlite.SqliteException("synthetic SQLite failure", code);
+        Assert.Equal(expected, KnowledgeIndex.IsIndexDiskFull(error));
+        Assert.Equal(expected, KnowledgeIndex.IsIndexDiskFull(new InvalidOperationException("wrapper", error)));
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80070070), true)]
+    [InlineData(unchecked((int)0x80070027), true)]
+    [InlineData(unchecked((int)0x80070005), false)]
+    [InlineData(unchecked((int)0x80070020), false)]
+    public void Disk_full_classifier_distinguishes_windows_io_failures(int hresult, bool expected) =>
+        Assert.Equal(expected, KnowledgeIndex.IsIndexDiskFull(new IOException("synthetic IO failure", hresult)));
+
+    private sealed class FailOnSecondFile : IProgress<IndexProgress>
+    {
+        public void Report(IndexProgress value)
+        {
+            if (value.State == "running" && value.FilesSeen == 2)
+                throw new Microsoft.Data.Sqlite.SqliteException("synthetic full volume", 13);
+        }
+    }
+
+    [Fact]
+    public async Task Interrupted_indexing_retains_committed_documents_and_can_resume()
+    {
+        W("a.txt", "alpha checkpoint text");
+        W("b.txt", "beta checkpoint text");
+        // Inject SQLITE_FULL before the second document. No volume is filled.
+        var error = await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(
+            () => _index.IndexFolderAsync("s1", _docs, new FailOnSecondFile()));
+        Assert.True(KnowledgeIndex.IsIndexDiskFull(error));
+        Assert.Single(_index.Search("checkpoint text", KnowledgeSearchMode.Lexical));
+        IndexProgress resumed = await Index();
+        Assert.Equal(1, resumed.Unchanged);
+        Assert.Equal(1, resumed.Indexed);
+        Assert.Equal(2, _index.Search("checkpoint text", KnowledgeSearchMode.Lexical).Count);
+    }
+
     [Fact]
     public void Fts5_is_available_in_the_bundled_sqlite() => Assert.True(_index.HasFts5);
 
