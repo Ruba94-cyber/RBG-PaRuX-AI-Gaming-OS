@@ -208,7 +208,11 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                                 try
                                 {
                                     Conversation? c = JsonSerializer.Deserialize<Conversation>(reader.GetString(0));
-                                    if (c != null && !string.IsNullOrEmpty(c.Id)) result.Add(c);
+                                    if (c != null && !string.IsNullOrEmpty(c.Id))
+                                    {
+                                        c.RecoverInterruptedText();
+                                        result.Add(c);
+                                    }
                                 }
                                 catch (Exception ex)
                                 {
@@ -353,7 +357,9 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         /// object only after SQLite accepted the complete document. A write failure therefore cannot
         /// leave the UI believing a branch exists only in memory.
         /// </summary>
-        public static bool Save(Conversation conversation, bool localCheckpoint = false)
+        public static bool Save(Conversation conversation) => Save(conversation, localCheckpoint: false);
+
+        public static bool Save(Conversation conversation, bool localCheckpoint)
         {
             System.Threading.Interlocked.Increment(ref _writeVersion);
             if (conversation == null || conversation.IsIncognito) return false;
