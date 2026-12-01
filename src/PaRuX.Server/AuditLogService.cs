@@ -2,88 +2,183 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
+using PaRuX.Server.Knowledge;
 
 namespace PaRuX.Server;
 
-/// <summary>
-/// Append-only, hash-chained local record of security-relevant actions (plugin installs and removals so far). Each entry carries
-/// the hash of the one before it, so editing, deleting or reordering a line is detected by <see cref="Verify"/>. It is a
-/// tamper-evident record on this PC, not a remote or signed log: someone with full file access can still delete the whole file,
-/// which Verify cannot prove. Nothing leaves the PC. Details are short and never hold secrets or message content.
-/// </summary>
+/// <summary>Local hash-chained audit, with a separately stored last committed sequence/hash.
+/// Detects editing, reordering and truncation relative to that checkpoint. Not a signed or
+/// independently anchored log: a user who can rewrite both files can defeat it.</summary>
 public sealed class AuditLogService
 {
     internal const int MaximumFieldLength = 200;
+    internal const long MaximumLogBytes = 32L * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly object Gate = new();
     private readonly string _path;
+    private string AnchorPath => _path + ".head";
+    private sealed record Head(long Sequence, string Hash);
 
     public AuditLogService() : this(Path.Combine(ServerState.StateDirectory, "audit-log.jsonl")) { }
 
-    public AuditLogService(string path) => _path = path;
+    public AuditLogService(string path) => _path = Path.GetFullPath(path);
 
-    /// <summary>Records an action in the default log. A failure to write is swallowed: the audit record never decides whether the action itself works.</summary>
+    /// <summary>Best effort; never changes the original operation's result. The log's Verify endpoint
+    /// reports unreadable, corrupt or uncheckpointed data. No exception contents are audited.</summary>
     public static void TryRecord(string action, string subject, string? detail = null)
     {
         try { new AuditLogService().Append(action, subject, detail); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or DecoderFallbackException)
+        { System.Diagnostics.Trace.TraceWarning("Audit write unavailable: " + ex.GetType().Name); }
     }
 
-    /// <summary>Raised after an entry is written, so optional listeners (webhooks) can react. A listener's failure never reaches the caller.</summary>
     public static event Action<AuditEntry>? Appended;
 
     public AuditEntry Append(string action, string subject, string? detail = null)
     {
+        AuditEntry entry;
         lock (Gate)
         {
-            IReadOnlyList<AuditEntry> existing = ReadAll();
+            IReadOnlyList<AuditEntry> existing = ReadAll(out int unreadable);
+            AuditVerification verification = Check(existing, unreadable, out _);
+            if (!verification.Intact) throw new InvalidDataException("Audit log integrity check failed; original evidence preserved.");
+
             AuditEntry? last = existing.Count > 0 ? existing[^1] : null;
-            var entry = new AuditEntry
+            entry = new AuditEntry
             {
-                Sequence = (last?.Sequence ?? 0) + 1,
+                Sequence = checked((last?.Sequence ?? 0) + 1),
                 TimestampUtc = DateTime.UtcNow,
-                Action = Clip(action),
-                Subject = Clip(subject),
-                Detail = Clip(detail ?? string.Empty),
+                Action = Clip(action), Subject = Clip(subject), Detail = Clip(detail ?? string.Empty),
                 PreviousHash = last?.Hash ?? string.Empty,
             };
-            entry.Hash = ComputeHash(entry);
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
-            File.AppendAllText(_path, JsonSerializer.Serialize(entry, Json) + "\n", Encoding.UTF8);
-            try { Appended?.Invoke(entry); } catch (Exception) { }
-            return entry;
+            entry.Hash = ComputeHash(entry); // legacy wire hash remains compatible
+            byte[] data = Utf8.GetBytes(JsonSerializer.Serialize(entry, Json) + "\n");
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            if (!ExistsSafe(_path))
+            {
+                using (File.Create(_path)) { }
+            }
+            if (!LocalFileProtection.RestrictToCurrentUser(_path))
+                throw new IOException("Could not protect audit log.");
+            using (var stream = new FileStream(_path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 4096, FileOptions.WriteThrough))
+            {
+                // Older logs may have a valid final JSON object without a line terminator.
+                bool separator = false;
+                if (stream.Length > 0)
+                {
+                    stream.Seek(-1, SeekOrigin.End);
+                    separator = stream.ReadByte() != '\n';
+                }
+                if (stream.Length + data.Length + (separator ? 1 : 0) > MaximumLogBytes)
+                    throw new IOException("Audit log reached its size limit; archive it through IT before continuing.");
+                stream.Seek(0, SeekOrigin.End);
+                if (separator) stream.WriteByte((byte)'\n');
+                stream.Write(data);
+                stream.Flush(flushToDisk: true);
+            }
+            // Write-ahead log is durable first. A crash before publishing the head
+            // leaves a verifiable extension, explicitly reported as uncheckpointed.
+            WriteHead(new Head(entry.Sequence, entry.Hash));
         }
+        // Never dispatch while holding the storage lock. Corporate logs remain local.
+        if (!CorporateMode.IsActive)
+            try { Appended?.Invoke(entry); } catch (Exception) { }
+        return entry;
     }
 
-    /// <summary>The newest entries first, at most <paramref name="limit"/> (1-500).</summary>
+    private static bool ExistsSafe(string path)
+    {
+        try
+        {
+            var attrs = File.GetAttributes(path);
+            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                throw new IOException("Invalid audit file.");
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    private Head? ReadHead()
+    {
+        if (!ExistsSafe(AnchorPath)) return null;
+        if (new FileInfo(AnchorPath).Length > 4096) throw new InvalidDataException("Invalid audit checkpoint.");
+        Head? head = JsonSerializer.Deserialize<Head>(File.ReadAllText(AnchorPath, Utf8), Json);
+        if (head == null || head.Sequence <= 0 || head.Hash is not { Length: 64 } ||
+            !head.Hash.All(Uri.IsHexDigit)) throw new InvalidDataException("Invalid audit checkpoint.");
+        return head;
+    }
+
+    private void WriteHead(Head head)
+    {
+        ExistsSafe(AnchorPath);
+        string temp = AnchorPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                stream.Write(JsonSerializer.SerializeToUtf8Bytes(head, Json));
+                stream.Flush(flushToDisk: true);
+            }
+            if (!LocalFileProtection.RestrictToCurrentUser(temp)) throw new IOException("Could not protect audit checkpoint.");
+            File.Move(temp, AnchorPath, overwrite: true);
+        }
+        finally { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
+
     public IReadOnlyList<AuditEntry> Recent(int limit = 50)
     {
         int take = Math.Clamp(limit, 1, 500);
-        lock (Gate) return ReadAll().Reverse().Take(take).ToList();
+        lock (Gate) return ReadAll(out _).Reverse().Take(take).ToList();
     }
 
     public AuditVerification Verify()
     {
         lock (Gate)
         {
-            IReadOnlyList<AuditEntry> all = ReadAll(out int unreadable);
-            string previous = string.Empty;
-            long expected = 1;
-            foreach (AuditEntry entry in all)
+            try
             {
-                if (entry.Sequence != expected || entry.PreviousHash != previous || entry.Hash != ComputeHash(entry))
-                    return new AuditVerification
-                    {
-                        Intact = false, Entries = all.Count, FirstBrokenSequence = entry.Sequence,
-                        Message = "The audit log was changed at entry " + entry.Sequence + ".",
-                    };
-                previous = entry.Hash;
-                expected++;
+                return Check(ReadAll(out int unreadable), unreadable, out _);
             }
-            if (unreadable > 0)
-                return new AuditVerification { Intact = false, Entries = all.Count, Message = unreadable + " line(s) of the audit log cannot be read." };
-            return new AuditVerification { Intact = true, Entries = all.Count, Message = all.Count == 0 ? "The audit log is empty." : "The audit log is intact." };
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or DecoderFallbackException)
+            {
+                return new AuditVerification { Intact = false, Message = "The audit log or its checkpoint cannot be read. Preserve the files for review." };
+            }
         }
+    }
+
+    private AuditVerification Check(IReadOnlyList<AuditEntry> all, int unreadable, out Head? head)
+    {
+        head = null;
+        string previous = string.Empty;
+        long expected = 1;
+        foreach (AuditEntry entry in all)
+        {
+            if (entry.Sequence != expected || entry.PreviousHash != previous || entry.Hash != ComputeHash(entry))
+                return new AuditVerification
+                {
+                    Intact = false, Entries = all.Count, FirstBrokenSequence = expected,
+                    Message = "The audit log was changed at entry " + expected + ".",
+                };
+            previous = entry.Hash;
+            expected++;
+        }
+        if (unreadable > 0)
+            return new AuditVerification { Intact = false, Entries = all.Count, Message = unreadable + " line(s) of the audit log cannot be read." };
+        head = ReadHead();
+        if (head != null && (head.Sequence > all.Count || all[(int)head.Sequence - 1].Hash != head.Hash))
+            return new AuditVerification { Intact = false, Entries = all.Count,
+                FirstBrokenSequence = Math.Min(head.Sequence, (long)all.Count + 1),
+                Message = "The audit log is shorter than, or disagrees with, its saved checkpoint." };
+        bool checkpointed = head != null && head.Sequence == all.Count;
+        return new AuditVerification
+        {
+            Intact = true, Entries = all.Count, Checkpointed = checkpointed,
+            Message = all.Count == 0 ? "The audit log is empty."
+                : checkpointed ? "The audit log is intact and matches its local checkpoint."
+                : "The audit chain is intact, but its latest entries have no matching saved checkpoint."
+        };
     }
 
     internal static string ComputeHash(AuditEntry e)
@@ -95,24 +190,26 @@ public sealed class AuditLogService
 
     private static string Clip(string value)
     {
-        string flat = (value ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        string flat = new string((value ?? string.Empty).Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
         return flat.Length <= MaximumFieldLength ? flat : flat[..MaximumFieldLength];
     }
-
-    private IReadOnlyList<AuditEntry> ReadAll() => ReadAll(out _);
 
     private IReadOnlyList<AuditEntry> ReadAll(out int unreadable)
     {
         unreadable = 0;
         var list = new List<AuditEntry>();
-        if (!File.Exists(_path)) return list;
-        foreach (string line in File.ReadLines(_path, Encoding.UTF8))
+        if (!ExistsSafe(_path)) return list;
+        if (new FileInfo(_path).Length > MaximumLogBytes) throw new IOException("Audit log exceeds the supported size.");
+        foreach (string line in File.ReadLines(_path, Utf8))
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
+            if (line.Length > 16_384) { unreadable++; continue; }
             try
             {
                 AuditEntry? entry = JsonSerializer.Deserialize<AuditEntry>(line, Json);
-                if (entry is null) unreadable++; else list.Add(entry);
+                if (entry is null || entry.Action == null || entry.Subject == null || entry.Detail == null ||
+                    entry.PreviousHash == null || entry.Hash == null) unreadable++;
+                else list.Add(entry);
             }
             catch (JsonException) { unreadable++; }
         }
