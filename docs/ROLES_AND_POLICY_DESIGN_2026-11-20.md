@@ -1,5 +1,19 @@
 # Roles and per-principal policy: design note (2026-11-20)
 
+## Implementation update (2026-12-01)
+
+The original design below is historical. Operator/Viewer per-device and browser-session roles, owner-only management and role.set auditing already existed before this pass. Current source extends that mechanism, without replacing authentication or weakening the existing route allowlists.
+
+- **Standard:** legacy Operator default for unassigned authenticated devices/browser sessions; explicit Viewer and Blocked are supported. A malformed, oversized, unreadable or structurally invalid existing policy fails closed for device/browser principals in both editions.
+- **Corporate:** unassigned device/browser principals default to Blocked. Operator must be granted explicitly and retains only the permissions already allowed by the transport and endpoint gates. Viewer is restricted to basic health/session/runtime status, not conversation, memory or RAG data. A blocked browser can sign out through the existing authenticated CSRF-protected route.
+- The owner-only `GET /api/v2/roles/policy` exposes the effective default and policy health; Settings shows the three roles and refreshes from Core if a write fails. The file is atomically replaced, flushed, size-bounded and restricted to the current OS user. Invalid originals are preserved; restore a reviewed valid file and restart Core before editing roles.
+- A role downgrade cancels the affected principal's admitted HTTP requests using the existing revocation registry. It does not roll back completed side effects or guarantee termination of a detached job. Role changes are recorded best-effort in the existing local audit log.
+- No separate user accounts or per-user data isolation, SSO, IT directory integration, policy distribution, or API-key role assignment is introduced. Browser-session grants are accepted through the existing owner API; the desktop selector manages paired devices only. Existing Corporate network restrictions remain independent of RBAC.
+
+Source and regression tests integrated; native build, xUnit, live authorization pipeline and UI acceptance remain pending.
+
+---
+
 Status: **design only, nothing built.** Corporate roles, per-user policy and an audit trail are listed MISSING in the execution plan. The
 audit trail now exists (hash-chained local log); this note covers the rest. Written from the code as it is, not from competitor docs.
 
