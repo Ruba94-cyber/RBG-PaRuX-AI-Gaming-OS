@@ -143,6 +143,7 @@ public static class ProductV2Endpoints
         }).RequireDesktopOwner();
 
         app.MapGet("/api/v2/roles", (PrincipalRoleStore roles) => Results.Ok(roles.List())).RequireDesktopOwner();
+        app.MapGet("/api/v2/roles/policy", (PrincipalRoleStore roles) => Results.Ok(roles.PolicyStatus())).RequireDesktopOwner();
 
         app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles) =>
         {
