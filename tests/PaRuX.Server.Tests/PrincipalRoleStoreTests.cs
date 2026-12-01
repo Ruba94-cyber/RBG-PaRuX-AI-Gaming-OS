@@ -57,6 +57,8 @@ public sealed class PrincipalRoleStoreTests : IDisposable
     [InlineData("viewer", "DELETE", false)]
     [InlineData("viewer", "PATCH", false)]
     [InlineData("mystery", "GET", false)]
+    [InlineData("blocked", "GET", false)]
+    [InlineData("blocked", "POST", false)]
     public void The_gate_lets_a_viewer_read_and_nothing_else(string role, string method, bool allowed) =>
         Assert.Equal(allowed, PrincipalRoleStore.Allows(role, method, "/api/v1/anything"));
 
@@ -101,21 +103,84 @@ public sealed class PrincipalRoleStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_damaged_file_means_everyone_keeps_the_default_never_more_rights()
+    public void A_damaged_file_blocks_remote_principals_instead_of_granting_default_access()
     {
         Directory.CreateDirectory(_dir);
         File.WriteAllText(FilePath, "{ not json");
         var store = new PrincipalRoleStore(FilePath);
-        Assert.Equal(PrincipalRoles.Operator, store.RoleOf("device:abc"));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:abc"));
+        Assert.False(store.PolicyStatus().StoreHealthy);
+        Assert.NotNull(store.Set("device:abc", PrincipalRoles.Operator));
+        Assert.Equal("{ not json", File.ReadAllText(FilePath));
     }
 
     [Fact]
-    public void Entries_with_an_unknown_role_in_the_file_are_ignored_on_load()
+    public void Entries_with_an_unknown_role_fail_closed_for_the_entire_policy()
     {
         Directory.CreateDirectory(_dir);
         File.WriteAllText(FilePath, "[{\"principalId\":\"device:a\",\"role\":\"superuser\"},{\"principalId\":\"device:b\",\"role\":\"viewer\"}]");
         var store = new PrincipalRoleStore(FilePath);
-        Assert.Equal(PrincipalRoles.Operator, store.RoleOf("device:a"));
-        Assert.Equal(PrincipalRoles.Viewer, store.RoleOf("device:b"));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:a"));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:b"));
+        Assert.False(store.PolicyStatus().StoreHealthy);
+    }
+
+    [Fact]
+    public async Task Corporate_requires_explicit_grants_and_persists_operator_across_restart()
+    {
+        var store = new PrincipalRoleStore(FilePath, corporate: true);
+        Assert.Equal(PrincipalRoles.Blocked, store.PolicyStatus().DefaultRole);
+        Assert.Equal((403, false), await Run(store, "device:unknown", "GET", "/api/v1/health"));
+        Assert.Null(store.Set("device:phone", PrincipalRoles.Operator));
+        store = new PrincipalRoleStore(FilePath, corporate: true);
+        Assert.Equal(PrincipalRoles.Operator, store.RoleOf("device:phone"));
+        Assert.Equal((200, true), await Run(store, "device:phone", "POST", "/api/v1/chat/completions"));
+        Assert.Equal((403, false), await Run(store, "device:other", "POST", "/api/v1/chat/completions"));
+        Assert.Null(store.Set("device:phone", PrincipalRoles.Blocked));
+        Assert.Equal(PrincipalRoles.Blocked, new PrincipalRoleStore(FilePath).RoleOf("device:phone"));
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v1/health", true)]
+    [InlineData("GET", "/api/v2/mobile/runtime", true)]
+    [InlineData("GET", "/api/v1/conversations", false)]
+    [InlineData("GET", "/api/v1/memory", false)]
+    [InlineData("GET", "/api/v1/rag/sources", false)]
+    [InlineData("POST", "/api/v1/health", false)]
+    [InlineData("GET", "/api/v1/health/extra", false)]
+    public async Task Corporate_viewer_is_limited_to_explicit_basic_status(string method, string path, bool allowed)
+    {
+        var store = new PrincipalRoleStore(FilePath, corporate: true);
+        Assert.Null(store.Set("device:phone", PrincipalRoles.Viewer));
+        Assert.Equal(allowed, (await Run(store, "device:phone", method, path)).Reached);
+    }
+
+    [Fact]
+    public async Task Downgrade_cancels_admitted_http_request_and_refuses_new_writes()
+    {
+        var registry = new InFlightRequestRegistry();
+        var store = new PrincipalRoleStore(FilePath, false, registry);
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Items["PaRuXOwner"] = "device:phone";
+        context.Request.Method = "POST";
+        context.Request.Path = "/api/v1/chat/completions";
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = PrincipalRoleStore.EnforceAsync(context, store, async ctx =>
+        {
+            started.SetResult(true);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ctx.RequestAborted);
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(store.Set("device:phone", PrincipalRoles.Viewer));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False((await Run(store, "device:phone", "POST", "/api/v1/chat/completions")).Reached);
+    }
+
+    [Fact]
+    public async Task Blocked_browser_can_sign_out_but_cannot_read_conversations()
+    {
+        var store = new PrincipalRoleStore(FilePath, corporate: true);
+        Assert.Equal((200, true), await Run(store, "web:session", "DELETE", "/api/v1/web/session"));
+        Assert.Equal((403, false), await Run(store, "web:session", "GET", "/api/v1/conversations"));
     }
 }
