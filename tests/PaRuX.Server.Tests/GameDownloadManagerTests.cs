@@ -475,6 +475,116 @@ public sealed class GameDownloadManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task Restart_restores_HTTP_job_paused_with_verified_partial_and_encrypted_source()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        _server.Data = Bytes(100_000);
+        string history = Path.Combine(_dir, "history.json");
+        string url = _server.Url() + "?download_token=restart-secret-fixture";
+        string checksum = Sha(_server.Data);
+        string id = Guid.NewGuid().ToString("N");
+        string partial = Path.Combine(_dir, "file.bin.parux-part");
+        // Seed the same durable state a running job leaves, without timing-dependent
+        // pauses or network traffic. Recovery must measure the real file length.
+        await File.WriteAllBytesAsync(partial, _server.Data[..20_000]);
+        var old = new GameDownloadJob
+        {
+            Id = id, Url = new Uri(url), Target = url, Directory = _dir,
+            FileName = "file.bin", ExpectedSha256 = checksum
+        };
+        GameDownloadManager.WriteResumeIdentity(old);
+        await File.WriteAllTextAsync(partial + ".validator", _server.ETag);
+        var recovery = new HttpDownloadRecoveryStore(history + ".http.dpapi");
+        recovery.Save(new[] { new HttpDownloadRecoveryStore.Entry(
+            id, url, "file.bin", _dir, checksum, 3, DateTime.UtcNow) });
+        string raw = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(history + ".http.dpapi"));
+        Assert.DoesNotContain("restart-secret-fixture", raw);
+        Assert.DoesNotContain(_dir, raw);
+
+        using var manager = Make(history: history);
+        GameDownloadDto restored = Assert.Single(manager.List());
+        Assert.Equal(id, restored.Id);
+        Assert.Equal(GameDownloadStates.Paused, restored.State);
+        Assert.Equal(20_000, restored.BytesDone);
+        Assert.Equal(3, restored.Priority);
+        Assert.DoesNotContain("restart-secret-fixture", restored.Source);
+        Assert.Equal(GamePostInstallStates.None, restored.PostInstallState);
+        Assert.Equal(0, _server.Requests);
+        _gaming = true;
+        Assert.False(manager.Resume(id));
+        _gaming = false;
+        Assert.Equal(0, await manager.ResumeGamingPausedAsync(default));
+        Assert.Equal(0, _server.Requests);
+        Assert.True(manager.Resume(id));
+        var done = await WaitFor(manager, id, GameDownloadStates.Completed);
+        Assert.True(done.IntegrityChecked);
+        Assert.Equal(_server.Data, await File.ReadAllBytesAsync(Path.Combine(_dir, "file.bin")));
+        Assert.Equal(1, _server.RangeRequests);
+        Assert.False(File.Exists(history + ".http.dpapi"));
+    }
+
+    [Fact]
+    public async Task HTTP_enqueue_persists_owner_intent_and_cancel_removes_restart_record()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        _server.Data = Bytes(20_000_000);
+        string history = Path.Combine(_dir, "history.json");
+        string id;
+        using (var manager = Make(history: history))
+        {
+            manager.SetBandwidthLimit(10_000);
+            id = manager.Enqueue(new(_server.Url() + "?token=private", _dir)).Id;
+            var saved = Assert.Single(new HttpDownloadRecoveryStore(history + ".http.dpapi").Load());
+            Assert.Equal(id, saved.Id);
+            Assert.True(manager.Pause(id));
+            await WaitFor(manager, id, GameDownloadStates.Paused);
+        }
+        using (var manager = Make(history: history))
+        {
+            Assert.Equal(id, Assert.Single(manager.List()).Id);
+            Assert.True(manager.CancelOrRemove(id));
+            Assert.False(File.Exists(history + ".http.dpapi"));
+        }
+        using var reopened = Make(history: history);
+        Assert.Equal(GameDownloadStates.Cancelled, Assert.Single(reopened.List()).State);
+    }
+
+    [Fact]
+    public async Task HTTP_recovery_does_not_adopt_another_sources_partial_file()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string history = Path.Combine(_dir, "history.json");
+        string id = Guid.NewGuid().ToString("N");
+        string url = _server.Url();
+        string partial = Path.Combine(_dir, "file.bin.parux-part");
+        await File.WriteAllTextAsync(partial, "unrelated bytes");
+        var other = new GameDownloadJob
+        {
+            Id = Guid.NewGuid().ToString("N"), Url = new Uri(_server.Url("other.bin")),
+            Directory = _dir, FileName = "file.bin"
+        };
+        GameDownloadManager.WriteResumeIdentity(other);
+        new HttpDownloadRecoveryStore(history + ".http.dpapi").Save(new[] {
+            new HttpDownloadRecoveryStore.Entry(id, url, "file.bin", _dir, null, 0, DateTime.UtcNow)
+        });
+        using var manager = Make(history: history);
+        Assert.Empty(manager.List());
+        Assert.Equal("unrelated bytes", await File.ReadAllTextAsync(partial));
+        Assert.Equal(0, _server.Requests);
+    }
+
+    [Fact]
+    public void HTTP_recovery_corrupt_sidecar_never_opens_a_connection()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string history = Path.Combine(_dir, "history.json");
+        File.WriteAllText(history + ".http.dpapi", "not a DPAPI envelope");
+        using var manager = Make(history: history);
+        Assert.Empty(manager.List());
+        Assert.Equal(0, _server.Requests);
+    }
+
+    [Fact]
     public async Task A_dropped_connection_resumes_with_a_range_request_and_ends_byte_exact()
     {
         _server.Data = Bytes(400_000);
