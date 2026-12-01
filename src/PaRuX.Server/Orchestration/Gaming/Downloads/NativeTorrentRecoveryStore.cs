@@ -9,7 +9,7 @@ namespace PaRuX.Server.Orchestration.Gaming.Downloads;
 /// restarting Core. Raw magnets can contain private tracker passkeys: never put
 /// them in plaintext JSON or normal logs. Windows DPAPI protects the entire
 /// bounded sidecar for the currently signed-in user. No auto-resume on startup.
-/// HTTP signed URLs and external qBittorrent jobs are intentionally excluded.
+/// HTTP jobs use a separate DPAPI recovery store; external qBittorrent jobs remain excluded.
 /// </summary>
 internal sealed class NativeTorrentRecoveryStore
 {
