@@ -99,6 +99,41 @@ public sealed class SupportAppTests : IDisposable
         Assert.Equal(SupportAppStartDecision.AlreadyRunning, SupportAppPolicy.DecideStart(e with { ReplaceIfStale = true }, false, null, false, [other], DateTime.UtcNow));
     }
 
+    [Theory]
+    [InlineData("xoutput", true)]
+    [InlineData("XOUTPUT", true)]
+    [InlineData("sunshine", false)]
+    [InlineData("nyrna", false)]
+    [InlineData(null, false)]
+    public void New_catalog_controller_bridge_defaults_to_stop_with_console(string? id, bool expected) =>
+        Assert.Equal(expected, SupportAppCatalog.DefaultStopWithConsole(id));
+
+    [Fact]
+    public void Stop_requires_exact_pid_start_time_and_executable_identity()
+    {
+        var expected = new SupportAppProcess(77, Exe("xoutput.exe"), DateTime.UtcNow);
+        Assert.True(SupportAppPolicy.CanStopExactProcess(expected, expected));
+        Assert.False(SupportAppPolicy.CanStopExactProcess(expected, expected with { Pid = 78 }));
+        Assert.False(SupportAppPolicy.CanStopExactProcess(expected, expected with { StartUtc = expected.StartUtc!.Value.AddMilliseconds(10) }));
+        Assert.False(SupportAppPolicy.CanStopExactProcess(expected, expected with { StartUtc = null }));
+        Assert.False(SupportAppPolicy.CanStopExactProcess(expected with { StartUtc = null }, expected));
+        Assert.False(SupportAppPolicy.CanStopExactProcess(expected, expected with { Path = null }));
+        Assert.False(SupportAppPolicy.CanStopExactProcess(expected, expected with { Path = Exe("another.exe") }));
+    }
+
+    [Fact]
+    public async Task Failed_stale_stop_does_not_launch_a_second_copy()
+    {
+        var host = new FakeHost { ExeWritten = DateTime.UtcNow, StopSucceeds = false };
+        SupportAppStore store = NewStore();
+        string exe = Exe();
+        store.Save(new SupportAppSaveRequest(true, [Entry("a1", exe, e => e with { ReplaceIfStale = true })]));
+        host.Running["helper"] = new() { new SupportAppProcess(7, exe, DateTime.UtcNow.AddHours(-3)) };
+        var result = Assert.Single(await Runner(store, host).StartAsync(default));
+        Assert.Equal(SupportAppOutcome.Failed, result.Outcome);
+        Assert.Empty(host.Started);
+    }
+
     // ---- store ----
 
     [Fact]
