@@ -290,7 +290,8 @@ namespace PaRuX.Services
             {
                 ct.ThrowIfCancellationRequested();
                 string? line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
-                if (line == null) break;
+                if (line == null)
+                    throw new LocalAiException("The response stream ended before its completion marker.");
                 if (line.Length == 0 || !line.StartsWith("data:", StringComparison.Ordinal)) continue;
 
                 string data = line.Substring(5).Trim();
