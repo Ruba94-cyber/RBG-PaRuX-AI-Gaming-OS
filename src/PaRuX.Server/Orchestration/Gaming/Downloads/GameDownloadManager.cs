@@ -35,6 +35,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     private readonly Func<string, long> _freeBytes;
     private readonly string? _historyPath;
     private readonly NativeTorrentRecoveryStore? _nativeRecovery;
+    private readonly HttpDownloadRecoveryStore? _httpRecovery;
     private readonly TimeSpan[] _retryDelays;
     private readonly BandwidthLimiter _limiter = new();
     private int _maxConcurrent = 2;
@@ -87,8 +88,10 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             _transports[GameDownloadKinds.Magnet] = initialTorrent;
             _transports[GameDownloadKinds.TorrentFile] = initialTorrent;
         }
+        _httpRecovery = historyPath is not null ? new HttpDownloadRecoveryStore(historyPath + ".http.dpapi") : null;
         LoadHistory();
         LoadNativeTorrentRecovery();
+        LoadHttpRecovery();
     }
 
     internal int MaxConcurrent { get => _maxConcurrent; set => _maxConcurrent = Math.Clamp(value, 1, 8); }
@@ -245,6 +248,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 PostInstallState = request.AutoInstallPortable ? GamePostInstallStates.Pending : GamePostInstallStates.None,
             };
             _entries.Add(entry);
+            SaveHttpRecovery(); // Persist owner intent before any transfer can begin.
             SaveNativeTorrentRecovery();
             Pump();
             return ToDto(entry);
@@ -398,6 +402,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 await RunAutoPortableInstallAsync(e, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { /* pause, cancel or Gaming: handled below */ }
+        catch (ObjectDisposedException) when (_disposed) { /* shutdown: preserve the partial download */ }
         catch (GameDownloadPausedException ex) { externalPause = ex.Message; }
         catch (GameDownloadException ex) { failure = ex.Message; }
         catch (HttpRequestException) when (e.Kind != GameDownloadKinds.Http) { failure = "The torrent client could not be reached."; }
@@ -413,6 +418,12 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             e.Run?.Dispose();
             e.Run = null;
             if (e.State == GameDownloadStates.Cancelled) { CleanPartial(e); }
+            else if (_disposed && !GameDownloadStates.IsTerminal(e.State))
+            {
+                e.State = GameDownloadStates.Paused;
+                e.UserPause = true;
+                e.Reason = "Paused for PaRuX shutdown.";
+            }
             else if (failure is not null)
             {
                 e.State = GameDownloadStates.Failed;
@@ -605,6 +616,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             e.State = GameDownloadStates.Completed;
             e.Reason = CompletionReason(e.Kind, e.ExpectedSha256);
             e.FinishedUtc = DateTime.UtcNow;
+            SaveHttpRecovery(); // A published file must not be queued again on restart.
         }
     }
 
@@ -729,7 +741,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 
-    // Do not persist credential-bearing URLs: only a versioned SHA-256 of the
+    // The plaintext identity sidecar contains only a versioned SHA-256 of the
     // entire URL (including its query) and the independently expected checksum.
     // A changed signed link starts afresh instead of silently stitching bytes.
     internal static string ResumeIdentityPath(GameDownloadJob e) => e.PartPath + ".identity";
@@ -797,6 +809,88 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     };
 
     // ------------------------------------------------------------------ history
+
+    /// <summary>
+    /// Restore the same HTTP job ID without starting any network work. The
+    /// part length is measured on disk, not trusted from a progress snapshot.
+    /// No post-download installer intent survives a restart.
+    /// </summary>
+    private void LoadHttpRecovery()
+    {
+        if (_httpRecovery is null || !StoreEditionPolicy.AllowsExecutableDownloads ||
+            !StoreEditionPolicy.AllowsTorrent) return;
+        try
+        {
+            foreach (HttpDownloadRecoveryStore.Entry saved in _httpRecovery.Load())
+            {
+                if (_entries.Count(x => !GameDownloadStates.IsTerminal(x.State)) >= 200) break;
+                try
+                {
+                    if (saved.Id is not { Length: 32 } || !saved.Id.All(Uri.IsHexDigit) ||
+                        saved.FileName is null || !string.Equals(SafeFileName(saved.FileName), saved.FileName, StringComparison.Ordinal) ||
+                        _entries.Any(x => x.Id == saved.Id) ||
+                        (saved.ExpectedSha256 is not null && !string.Equals(NormalizeSha(saved.ExpectedSha256),
+                            saved.ExpectedSha256, StringComparison.Ordinal)))
+                        continue;
+                    Uri url = ValidateUrl(saved.Target);
+                    string directory = ValidateDirectory(saved.Directory);
+                    if (_entries.Any(x => !GameDownloadStates.IsTerminal(x.State) &&
+                        string.Equals(x.PartPath, Path.Combine(directory, saved.FileName + PartExtension),
+                            StringComparison.OrdinalIgnoreCase))) continue;
+                    var job = new GameDownloadJob
+                    {
+                        Id = saved.Id, Kind = GameDownloadKinds.Http, Url = url,
+                        Target = url.AbsoluteUri, Source = url.Host + url.AbsolutePath,
+                        Directory = directory, FileName = saved.FileName,
+                        ExpectedSha256 = saved.ExpectedSha256, Priority = Math.Clamp(saved.Priority, -10, 10),
+                        CreatedUtc = saved.CreatedUtc, State = GameDownloadStates.Paused, UserPause = true,
+                        Reason = "Recovered after PaRuX restart. Click Resume; portable auto-install is off.",
+                        AutoInstallPortable = false, PostInstallState = GamePostInstallStates.None
+                    };
+                    EnsureSafeDownloadPaths(job);
+                    if (File.Exists(job.PartPath))
+                    {
+                        // Never adopt or delete a partial owned by another source.
+                        long length = new FileInfo(job.PartPath).Length;
+                        if (length > _maxFileBytes || !ResumeIdentityMatches(job)) continue;
+                        job.BytesDone = length;
+                    }
+                    else if (File.Exists(job.FinalPath))
+                    {
+                        // Conservatively skip the ambiguous crash window after
+                        // publication but before the recovery manifest was saved.
+                        continue;
+                    }
+                    _entries.Add(job);
+                }
+                catch (Exception ex) when (ex is GameDownloadException or IOException or
+                    UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                { /* An unsafe or unavailable destination is not recovered. */ }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            InvalidDataException or ArgumentException or CryptographicException)
+        { /* No network or plaintext fallback for corrupt or foreign-user state. */ }
+    }
+
+    private void SaveHttpRecovery()
+    {
+        if (_httpRecovery is null) return;
+        try
+        {
+            var items = _entries.Where(x => x.Kind == GameDownloadKinds.Http && x.Url != null &&
+                    !GameDownloadStates.IsTerminal(x.State))
+                .Take(200)
+                .Select(x => new HttpDownloadRecoveryStore.Entry(x.Id, x.Target,
+                    x.FileName, x.Directory, x.ExpectedSha256, x.Priority, x.CreatedUtc))
+                .ToArray();
+            _httpRecovery.Save(items);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            InvalidDataException or InvalidOperationException or CryptographicException)
+        { /* Transfer remains available; encrypted restart recovery is best effort. */ }
+    }
+
 
     /// <summary>
     /// Restore only owner-queued native torrents into a visible PAUSED state,
@@ -908,12 +1002,13 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         SaveNativeTorrentRecovery();
+        SaveHttpRecovery();
     }
 
     private void LoadHistory()
     {
-        // Only finished jobs are remembered: an interrupted job needs its address again (it may carry a secret
-        // query string that is deliberately never stored). Its partial file resumes when the same job is re-added.
+        // Ordinary history holds only finished jobs, without raw source URLs or destinations.
+        // Active HTTP and native torrent jobs are restored separately from encrypted sidecars.
         try
         {
             if (_historyPath is null || !File.Exists(_historyPath) || new FileInfo(_historyPath).Length > 4 * 1024 * 1024) return;
@@ -940,6 +1035,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         lock (_gate)
         {
             _disposed = true;
+            SaveHttpRecovery();
             foreach (GameDownloadJob e in _entries)
             {
                 e.Run?.Cancel();
