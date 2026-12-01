@@ -229,7 +229,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_fts USING fts5(text, heading, content='kn_
 CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', content_rowid='id', tokenize='trigram');");
                 _hasFts5 = true;
             }
-            catch (SqliteException) { _hasFts5 = false; }   // scan fallback is used for search
+            catch (SqliteException ex) when (!IsIndexDiskFull(ex)) { _hasFts5 = false; }   // scan fallback is used for search
             _ready = true;
         }
     }
@@ -248,6 +248,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         cmd.CommandText = sql;
         foreach ((string name, object? value) in parameters) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
         return cmd.ExecuteScalar();
+    }
+
+    // SQLITE_FULL (13), Windows ERROR_DISK_FULL (112) and ERROR_HANDLE_DISK_FULL (39).
+    // Do not classify generic IO, permissions, a locked database or an arbitrary message as full.
+    internal static bool IsIndexDiskFull(Exception error)
+    {
+        for (Exception? current = error; current is not null; current = current.InnerException)
+        {
+            if (current is SqliteException { SqliteErrorCode: 13 }) return true;
+            if (current is IOException &&
+                current.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027))
+                return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------------------------------------------ indexing
@@ -348,7 +362,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                             + " They are NOT searchable; review OCR configuration and source scans.");
                 }
                 catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
+                // A full index volume is a job-level failure, not a bad document.
+                // Do not attempt another SQLite write to record a problem or continue to deletion.
+                catch (Exception ex) when (!IsIndexDiskFull(ex))
                 {
                     failed++;
                     AddProblem(sourceId, Rel(root, file), "failed",
