@@ -8,7 +8,7 @@ namespace PaRuX.Server.Orchestration.Gaming;
 /// Never changes display modes, color settings, EDID, refresh, VRR or system registry.
 /// Unknown/driver-refused data never authorizes an HDR-required launch.
 /// </summary>
-internal static class GamingHdrDisplayProbe
+internal static partial class GamingHdrDisplayProbe
 {
     private const uint ActivePaths = 2;
     private const int InsufficientBuffer = 122;
@@ -59,90 +59,88 @@ internal static class GamingHdrDisplayProbe
 
     public static ColorState Read(string displayId)
     {
-        // The current Core package is Windows x64. CCD's anonymous color
-        // union has an 8-byte native alignment there, and our explicit
-        // x64 offsets below must never be used in an x86 process.
-        if (!OperatingSystem.IsWindows() || IntPtr.Size != 8 ||
-            !ConsoleDisplaySelectionPolicy.ValidDisplayId(displayId))
-            return ColorState.Unknown;
-
         try
         {
-            if (!NativeX64LayoutValid()) return ColorState.Unknown;
-            for (int attempt = 0; attempt < 3; attempt++)
+            var target = FindTarget(displayId);
+            if (target is null) return ColorState.Unknown;
+            var header = new DeviceInfoHeader
             {
-                if (GetDisplayConfigBufferSizes(ActivePaths, out uint pathCount,
-                        out uint modeCount) != 0 ||
-                    pathCount is 0 or > MaxPaths || modeCount > MaxModes)
-                    return ColorState.Unknown;
-
-                var paths = new DisplayPath[checked((int)pathCount)];
-                IntPtr modes = IntPtr.Zero;
-                try
-                {
-                    // Mode buffers are never read here. Reserve more than the
-                    // documented native MODE_INFO slot to bound layout risk.
-                    modes = Marshal.AllocHGlobal(checked((int)modeCount * NativeModeInfoSafeStrideBytes));
-                    int rc = QueryDisplayConfig(ActivePaths, ref pathCount,
-                        paths, ref modeCount, modes, IntPtr.Zero);
-                    if (rc == InsufficientBuffer) continue;
-                    if (rc != 0) return ColorState.Unknown;
-
-                    (Luid Adapter, uint Id)? target = null;
-                    for (int i = 0; i < (int)pathCount; i++)
-                    {
-                        DisplayPath path = paths[i];
-                        // A just-disconnected target can remain in an active
-                        // CCD path momentarily. Never authorize HDR readiness
-                        // for a monitor that Windows marks unavailable.
-                        if ((path.Flags & 1u) == 0 || path.Target.Available == 0)
-                            continue;
-                        var source = new SourceName
-                        {
-                            Header = new DeviceInfoHeader
-                            {
-                                Type = GetSourceName,
-                                Size = (uint)Marshal.SizeOf<SourceName>(),
-                                Adapter = path.Source.Adapter,
-                                Id = path.Source.Id
-                            },
-                            DeviceName = string.Empty
-                        };
-                        if (DisplayConfigGetSourceName(ref source) != 0 ||
-                            !string.Equals(source.DeviceName?.TrimEnd('\0'),
-                                displayId, StringComparison.OrdinalIgnoreCase))
-                            continue;
-                        // Multiple output targets for a mirrored GDI display are
-                        // ambiguous. Fail rather than attribute HDR to the wrong TV.
-                        if (target is not null) return ColorState.Unknown;
-                        target = (path.Target.Adapter, path.Target.Id);
-                    }
-                    if (target is null) return ColorState.Unknown;
-                    DeviceInfoHeader header = new()
-                    {
-                        Type = GetAdvancedColorInfo2,
-                        Size = (uint)Marshal.SizeOf<ColorInfo2>(),
-                        Adapter = target.Value.Adapter,
-                        Id = target.Value.Id
-                    };
-                    var v2 = new ColorInfo2 { Header = header };
-                    if (DisplayConfigGetColorInfo2(ref v2) == 0)
-                        return FromV2(v2.Flags, v2.ActiveColorMode);
-
-                    header.Type = GetAdvancedColorInfo;
-                    header.Size = (uint)Marshal.SizeOf<ColorInfo1>();
-                    var v1 = new ColorInfo1 { Header = header };
-                    return DisplayConfigGetColorInfo1(ref v1) == 0
-                        ? FromV1(v1.Flags) : ColorState.Unknown;
-                }
-                finally { if (modes != IntPtr.Zero) Marshal.FreeHGlobal(modes); }
-            }
+                Type = GetAdvancedColorInfo2, Size = (uint)Marshal.SizeOf<ColorInfo2>(),
+                Adapter = target.Value.Adapter, Id = target.Value.Id
+            };
+            var v2 = new ColorInfo2 { Header = header };
+            if (DisplayConfigGetColorInfo2(ref v2) == 0)
+                return FromV2(v2.Flags, v2.ActiveColorMode);
+            header.Type = GetAdvancedColorInfo;
+            header.Size = (uint)Marshal.SizeOf<ColorInfo1>();
+            var v1 = new ColorInfo1 { Header = header };
+            return DisplayConfigGetColorInfo1(ref v1) == 0 ? FromV1(v1.Flags) : ColorState.Unknown;
         }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException
-            or BadImageFormatException or OverflowException or OutOfMemoryException
-            or ArgumentException or System.ComponentModel.Win32Exception)
-        { }
-        return ColorState.Unknown;
+        catch (Exception ex) when (IsNativeFailure(ex)) { return ColorState.Unknown; }
+    }
+
+    private static bool IsNativeFailure(Exception ex) => ex is DllNotFoundException or EntryPointNotFoundException
+        or BadImageFormatException or OverflowException or OutOfMemoryException
+        or ArgumentException or System.ComponentModel.Win32Exception;
+
+    // Resolve only one active, available CCD target; mirrored outputs are ambiguous.
+    private static (Luid Adapter, uint Id)? FindTarget(string displayId)
+    {
+        if (!OperatingSystem.IsWindows() || !NativeX64LayoutValid() ||
+            !ConsoleDisplaySelectionPolicy.ValidDisplayId(displayId)) return null;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (GetDisplayConfigBufferSizes(ActivePaths, out uint pathCount,
+                    out uint modeCount) != 0 ||
+                pathCount is 0 or > MaxPaths || modeCount > MaxModes)
+                return null;
+
+            var paths = new DisplayPath[checked((int)pathCount)];
+            IntPtr modes = IntPtr.Zero;
+            try
+            {
+                // Mode buffers are never read here. Reserve more than the
+                // documented native MODE_INFO slot to bound layout risk.
+                modes = Marshal.AllocHGlobal(checked((int)modeCount * NativeModeInfoSafeStrideBytes));
+                int rc = QueryDisplayConfig(ActivePaths, ref pathCount,
+                    paths, ref modeCount, modes, IntPtr.Zero);
+                if (rc == InsufficientBuffer) continue;
+                if (rc != 0) return null;
+
+                (Luid Adapter, uint Id)? target = null;
+                for (int i = 0; i < (int)pathCount; i++)
+                {
+                    DisplayPath path = paths[i];
+                    // A just-disconnected target can remain in an active
+                    // CCD path momentarily. Never authorize HDR readiness
+                    // for a monitor that Windows marks unavailable.
+                    if ((path.Flags & 1u) == 0 || path.Target.Available == 0)
+                        continue;
+                    var source = new SourceName
+                    {
+                        Header = new DeviceInfoHeader
+                        {
+                            Type = GetSourceName,
+                            Size = (uint)Marshal.SizeOf<SourceName>(),
+                            Adapter = path.Source.Adapter,
+                            Id = path.Source.Id
+                        },
+                        DeviceName = string.Empty
+                    };
+                    if (DisplayConfigGetSourceName(ref source) != 0 ||
+                        !string.Equals(source.DeviceName?.TrimEnd('\0'),
+                            displayId, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    // Multiple output targets for a mirrored GDI display are
+                    // ambiguous. Fail rather than attribute HDR to the wrong TV.
+                    if (target is not null) return null;
+                    target = (path.Target.Adapter, path.Target.Id);
+                }
+                return target;
+            }
+            finally { if (modes != IntPtr.Zero) Marshal.FreeHGlobal(modes); }
+        }
+        return null;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -184,26 +182,21 @@ internal static class GamingHdrDisplayProbe
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
         public string DeviceName;
     }
-    // The CCD color structs are NOT tightly packed on x64: the native
-    // anonymous union is 8-byte aligned at offset 24, then the v2 active
-    // color mode is at offset 40. Sequential uint fields incorrectly place
-    // flags at 20 and activeColorMode at 32, producing a false HDR result.
-    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    // wingdi.h: DeviceInfoHeader is 20 bytes (LUID is two 32-bit fields).
+    // The color union is a UINT32 bitfield/value, not a pointer-sized field.
+    // SDK sizes: GET_ADVANCED_COLOR_INFO = 32, GET_ADVANCED_COLOR_INFO_2 = 36.
+    [StructLayout(LayoutKind.Sequential)]
     private struct ColorInfo1
     {
-        [FieldOffset(0)] public DeviceInfoHeader Header;
-        [FieldOffset(24)] public uint Flags;
-        [FieldOffset(32)] public uint ColorEncoding;
-        [FieldOffset(36)] public uint BitsPerChannel;
+        public DeviceInfoHeader Header;
+        public uint Flags, ColorEncoding, BitsPerChannel;
     }
-    [StructLayout(LayoutKind.Explicit, Size = 48)]
+    [StructLayout(LayoutKind.Sequential)]
     private struct ColorInfo2
     {
-        [FieldOffset(0)] public DeviceInfoHeader Header;
-        [FieldOffset(24)] public uint Flags;
-        [FieldOffset(32)] public uint ColorEncoding;
-        [FieldOffset(36)] public uint BitsPerChannel;
-        [FieldOffset(40)] public int ActiveColorMode;
+        public DeviceInfoHeader Header;
+        public uint Flags, ColorEncoding, BitsPerChannel;
+        public int ActiveColorMode;
     }
 
     /// <summary>Fails closed if a runtime layout ever differs from Windows x64.</summary>
@@ -215,10 +208,10 @@ internal static class GamingHdrDisplayProbe
         Marshal.SizeOf<DisplayPath>() == 72 &&
         Marshal.OffsetOf<DisplayPath>(nameof(DisplayPath.Target)).ToInt32() == 20 &&
         Marshal.OffsetOf<DisplayPath>(nameof(DisplayPath.Flags)).ToInt32() == 68 &&
-        Marshal.SizeOf<ColorInfo1>() == 40 &&
-        Marshal.SizeOf<ColorInfo2>() == 48 &&
-        Marshal.OffsetOf<ColorInfo2>(nameof(ColorInfo2.Flags)).ToInt32() == 24 &&
-        Marshal.OffsetOf<ColorInfo2>(nameof(ColorInfo2.ActiveColorMode)).ToInt32() == 40;
+        Marshal.SizeOf<ColorInfo1>() == 32 &&
+        Marshal.SizeOf<ColorInfo2>() == 36 &&
+        Marshal.OffsetOf<ColorInfo2>(nameof(ColorInfo2.Flags)).ToInt32() == 20 &&
+        Marshal.OffsetOf<ColorInfo2>(nameof(ColorInfo2.ActiveColorMode)).ToInt32() == 32;
 
     [DllImport("user32.dll")]
     private static extern int GetDisplayConfigBufferSizes(uint flags, out uint pathCount, out uint modeCount);
