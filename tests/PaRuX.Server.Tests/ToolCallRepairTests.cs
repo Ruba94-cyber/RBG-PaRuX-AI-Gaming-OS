@@ -163,7 +163,8 @@ public sealed class ToolCallRepairTests
 
         public string Text() => string.Concat(Frames
             .Where(f => f.StartsWith("data: {") && !f.Contains("parux_event"))
-            .Select(f => JsonNode.Parse(f[6..])?["choices"]?[0]?["delta"]?["content"]?.GetValue<string>()));
+            .Select(f => JsonNode.Parse(f[6..])?["choices"] is JsonArray { Count: > 0 } choices
+                ? choices[0]?["delta"]?["content"]?.GetValue<string>() : null));
     }
 
     private static string Sse(params string[] lines) => string.Join("\n\n", lines) + "\n\n";
