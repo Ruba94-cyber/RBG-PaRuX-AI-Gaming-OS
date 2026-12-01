@@ -132,7 +132,7 @@ public sealed partial class KnowledgeIndex : IDisposable
     {
         lock (_gate)
         {
-            SqliteConnection.ClearAllPools();
+            PaRuX.Server.SqlitePoolIsolation.ClearDatabasePools(_dbPath);
             string stamp = ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff");
             string? moved = null;
             foreach (string suffix in new[] { string.Empty, "-wal", "-shm" })
@@ -774,7 +774,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
                 Exec(c, "VACUUM;");
                 Exec(c, "PRAGMA wal_checkpoint(TRUNCATE);");
             }
-            SqliteConnection.ClearAllPools();
+            PaRuX.Server.SqlitePoolIsolation.ClearDatabasePools(_dbPath);
             foreach (string suffix in new[] { string.Empty, "-wal", "-shm", "-journal" })
                 if (!OverwriteAndDelete(_dbPath + suffix)) sidecarsGone = false;
             _ready = false;   // next use recreates an empty schema

@@ -19,10 +19,16 @@ public sealed class MediaSetupService
     private (DateTime AtUtc, SpeechEngineStatus Status)? _speechStatus;
     private (DateTime AtUtc, bool Installed)? _threedStatus;
     private readonly object _gate = new();
+    private readonly Queue<string> _queuedTypes = new();
     private CancellationTokenSource? _cts;
-    private Task? _run;
+    // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
+    // (never the task's IsCompleted), so a Start/Cancel can't enqueue a type that no drain will pick up.
+    private bool _running;
     private MediaSetupStatus _last = new();
     private string _lastType = "image";
+
+    internal Func<string, bool, MediaSetupPlan>? PlanOverride { get; init; }
+    internal Func<MediaSetupStep, string, CancellationToken, Task>? StepOverride { get; init; }
 
     public MediaSetupService(RuntimeInstallService runtime, ModelDownloadService downloads, SpeechService? speech = null,
         ThreedService? threed = null, CutoutService? cutout = null)
@@ -32,6 +38,14 @@ public sealed class MediaSetupService
         _downloads = downloads;
         _speech = speech;
         _threed = threed;
+    }
+
+    public bool IsBusy
+    {
+        get
+        {
+            lock (_gate) return _running || _queuedTypes.Count > 0;
+        }
     }
 
     private bool ReadThreedInstalled(bool fresh = false)
@@ -73,6 +87,7 @@ public sealed class MediaSetupService
 
     private MediaSetupPlan PlanFor(string type, bool freshSpeech = false)
     {
+        if (PlanOverride is { } planOverride) return planOverride(type, freshSpeech);
         if (type == "3d") return MediaSetupPlanner.PlanThreed(ReadThreedInstalled(freshSpeech));
         if (type == "cutout")
         {
@@ -111,18 +126,28 @@ public sealed class MediaSetupService
 
     internal static string NormalizeType(string? type) => type is "video" or "edit" or "speech" or "3d" or "music" or "cutout" ? type : "image";
 
+    private static bool SharesComfyUi(string type) => type is "image" or "edit" or "video" or "music";
+
+    private static string QueuedMessage(string type, string activeType, bool includeSharedNote)
+    {
+        string baseMsg = "Queued — starts automatically after " + activeType + " finishes.";
+        if (includeSharedNote && SharesComfyUi(type) && SharesComfyUi(activeType))
+            return baseMsg + " Shares ComfyUI with " + activeType + ", so already-installed engine steps will be skipped.";
+        return baseMsg;
+    }
+
     public MediaSetupStatus GetStatus(string? type = null)
     {
         type = NormalizeType(type);
         MediaSetupPlan plan = PlanFor(type);
         lock (_gate)
         {
-            // A run belongs to one media type; other types report only what is installed.
+            // A run belongs to one media type; queued types report "queued", other types report only what is installed.
             MediaSetupStatus status = _lastType == type || _last.State == "idle" ? Clone(_last) : new MediaSetupStatus();
-            if (_lastType != type && _run is { IsCompleted: false })
+            if (_lastType != type && _running && _queuedTypes.Contains(type))
             {
-                status.State = "waiting";
-                status.Message = "Another media setup (" + _lastType + ") is running; wait for it to finish.";
+                status.State = "queued";
+                status.Message = QueuedMessage(type, _lastType, includeSharedNote: true);
             }
             status.Steps = plan.Steps.Select(ToDto).ToList();
             status.Ready = plan.Ready;
@@ -154,27 +179,50 @@ public sealed class MediaSetupService
         type = NormalizeType(type);
         lock (_gate)
         {
-            if (_run is { IsCompleted: false })
-                return _lastType == type
-                    ? GetStatusUnlocked()
-                    : new MediaSetupStatus { State = "waiting", Message = "Another media setup (" + _lastType + ") is running; wait for it to finish." };
-            _lastType = type;
-            _cts?.Dispose();
-            _cts = new CancellationTokenSource();
-            _last = new MediaSetupStatus { State = "running", Message = "Starting media setup." };
-            CancellationToken token = _cts.Token;
-            string runType = type;
-            _run = Task.Run(() => RunAsync(runType, token));
+            if (_running)
+            {
+                if (_lastType == type)
+                    return GetStatusUnlocked();
+                if (!_queuedTypes.Contains(type))
+                    _queuedTypes.Enqueue(type);
+                return new MediaSetupStatus
+                {
+                    State = "queued",
+                    Message = QueuedMessage(type, _lastType, includeSharedNote: false)
+                };
+            }
+            StartRunLocked(type);
         }
         return GetStatus(type);
     }
 
-    /// <summary>Cancels the running setup, but only when it belongs to <paramref name="type"/>: another mode's card must not stop it.</summary>
+    private void StartRunLocked(string type)
+    {
+        _lastType = type;
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        _last = new MediaSetupStatus { State = "running", Message = "Starting media setup." };
+        _running = true;
+        CancellationToken token = _cts.Token;
+        _ = Task.Run(() => RunAsync(type, token));
+    }
+
+    /// <summary>Cancels the running setup or removes a queued setup for <paramref name="type"/>.</summary>
     public void Cancel(string? type = null)
     {
+        string normalized = NormalizeType(type);
         lock (_gate)
         {
-            if (_lastType == NormalizeType(type) && _run is { IsCompleted: false }) _cts?.Cancel();
+            if (_lastType == normalized && _running)
+            {
+                _cts?.Cancel();
+            }
+            else if (_queuedTypes.Contains(normalized))
+            {
+                List<string> remaining = _queuedTypes.Where(t => t != normalized).ToList();
+                _queuedTypes.Clear();
+                foreach (string t in remaining) _queuedTypes.Enqueue(t);
+            }
         }
     }
 
@@ -196,7 +244,8 @@ public sealed class MediaSetupService
                 Update(step.Id, "Setting up: " + step.Title, 0, step.SizeBytes);
                 try
                 {
-                    if (step.Id == MediaSetupPlanner.CutoutRuntimeStepId) await InstallCutoutRuntimeAsync(step, stepTimeout.Token);
+                    if (StepOverride is { } stepOverride) await stepOverride(step, type, stepTimeout.Token);
+                    else if (step.Id == MediaSetupPlanner.CutoutRuntimeStepId) await InstallCutoutRuntimeAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CutoutModelStepId) await InstallCutoutModelAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.MusicStepId) await InstallMusicModelAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.ThreedStepId) await InstallThreedAsync(step, stepTimeout.Token);
@@ -231,6 +280,16 @@ public sealed class MediaSetupService
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Finish("failed", "Media setup failed: " + ex.Message, ex.Message, null);
+        }
+        finally
+        {
+            // Decide under the same lock Start/Cancel use: either hand off to the next queued type (still running),
+            // or clear the flag. Nothing can be enqueued between "queue empty" and "not running".
+            lock (_gate)
+            {
+                if (_queuedTypes.Count > 0) StartRunLocked(_queuedTypes.Dequeue());
+                else _running = false;
+            }
         }
     }
 

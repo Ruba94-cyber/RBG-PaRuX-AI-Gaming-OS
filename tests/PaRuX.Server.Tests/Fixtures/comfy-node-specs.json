@@ -1,5 +1,5 @@
 {
-  "_comment": "Input and output shape of every ComfyUI node the shipped workflow templates use, read from /object_info of a real ComfyUI 0.42.1 (portable build) started with --cpu on a throw-away port. Tests compare each template against it so a graph that names a node, input or output slot the real server does not have fails here, not at the first user job. The inpaint graph nodes (ImageScale, GrowMask, ImageToMask, SetLatentNoiseMask, ImageCompositeMasked) were added from ComfyUI 0.43.0.",
+  "_comment": "Input and output shape of every ComfyUI node the shipped workflow templates use, read from /object_info of a real ComfyUI 0.42.1 (portable build) started with --cpu on a throw-away port. Tests compare each template against it so a graph that names a node, input or output slot the real server does not have fails here, not at the first user job. The inpaint graph nodes (ImageScale, GrowMask, ImageToMask, SetLatentNoiseMask, ImageCompositeMasked) were added from ComfyUI 0.43.0. KSamplerAdvanced and EmptyHunyuanLatentVideo (Wan 2.2 14B two-expert graph) were added from ComfyUI 0.46.0.",
   "comfyuiVersion": "0.42.1",
   "nodes": {
     "CFGGuider": {
@@ -76,6 +76,16 @@
       "optional": [],
       "outputs": 1
     },
+    "EmptyHunyuanLatentVideo": {
+      "required": [
+        "batch_size",
+        "height",
+        "length",
+        "width"
+      ],
+      "optional": [],
+      "outputs": 1
+    },
     "EmptyLTXVLatentVideo": {
       "required": [
         "batch_size",
@@ -94,6 +104,18 @@
       ],
       "optional": [],
       "outputs": 1
+    },
+    "TextEncodeQwenImage21": {
+      "required": [
+        "clip",
+        "negative_prompt",
+        "prompt",
+        "resolution"
+      ],
+      "optional": [
+        "vae"
+      ],
+      "outputs": 3
     },
     "EmptySD3LatentImage": {
       "required": [
@@ -190,6 +212,25 @@
         "sampler_name",
         "scheduler",
         "seed",
+        "steps"
+      ],
+      "optional": [],
+      "outputs": 1
+    },
+    "KSamplerAdvanced": {
+      "required": [
+        "add_noise",
+        "cfg",
+        "end_at_step",
+        "latent_image",
+        "model",
+        "negative",
+        "noise_seed",
+        "positive",
+        "return_with_leftover_noise",
+        "sampler_name",
+        "scheduler",
+        "start_at_step",
         "steps"
       ],
       "optional": [],

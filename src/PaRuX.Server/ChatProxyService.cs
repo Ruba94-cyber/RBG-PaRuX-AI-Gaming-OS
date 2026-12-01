@@ -170,47 +170,10 @@ public sealed class ChatProxyService
             return;
         }
 
-        if (!_runtime.ManagedRuntimeOwned)
+        if (!_runtime.ManagedRuntimeOwned && (_runtime.UsesExternalProvider || hasVisualInput))
         {
-            // A cold PaRuX runtime has no listener yet, which is different from an external
-            // listener occupying the port. Give the managed lifecycle one chance to start its
-            // configured resident before deciding that the port belongs to somebody else. This
-            // keeps cold chat/concurrent first-use functional while the ownership check below
-            // remains the final prompt-egress boundary.
-            try
-            {
-                await _runtime.EnsureReadyAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (TextRuntimeStateUnavailableException unavailable)
-            {
-                ChatProxyFailureResponse.AddRetryHint(downstream);
-                await TextRuntimeUnavailableResponse.TryWriteAsync(downstream, unavailable, cancellationToken);
+            if (!await EnsureManagedRuntimeReadyOrWrite503Async(downstream, cancellationToken).ConfigureAwait(false))
                 return;
-            }
-            catch (Exception exception)
-            {
-                await ChatProxyFailureResponse.WriteRuntimeUnavailableAsync(
-                    downstream, exception.Message, cancellationToken);
-                return;
-            }
-
-            if (!_runtime.ManagedRuntimeOwned)
-            {
-                downstream.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                await downstream.WriteAsJsonAsync(new
-                {
-                    error = new
-                    {
-                        message = "Something else is using PaRuX's runtime port (127.0.0.1:" + LocalAiPaths.TextPort + ") and PaRuX "
-                            + "did not start it, so it will not send your message there. Close the other "
-                            + "program using that port - LM Studio serves on 1234 by default - then load "
-                            + "a model again in Runtime. To use a runtime you manage yourself on purpose, "
-                            + "configure it as an external provider instead."
-                    }
-                }, cancellationToken);
-                return;
-            }
         }
 
         trace?.Mark("runtime_ready");
@@ -290,9 +253,31 @@ public sealed class ChatProxyService
             try { modelRoute = await _router.ResolveAsync(routeRequest, cancellationToken); }
             catch { _ = profileTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted); throw; }
             if (!modelRoute.Success)
+            {
+                if (!_runtime.ManagedRuntimeOwned && modelRoute.EffectiveOverrideMode is not ("force" or "prefer"))
+                {
+                    if (!await EnsureManagedRuntimeReadyOrWrite503Async(downstream, cancellationToken).ConfigureAwait(false))
+                    {
+                        _ = profileTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                        return;
+                    }
+                }
+                _ = profileTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
                 throw new InvalidOperationException("PaRuX model routing failed"
                     + (modelRoute.EffectiveOverrideMode is "force" or "prefer" && modelRoute.FailureReasonCode is { } routeFailureCode
                         ? " [" + routeFailureCode + "]" : string.Empty) + ": " + modelRoute.Message);
+            }
+        }
+
+        // When cold, SmartRouterService.ResolveAsync loads the resolved target model directly above
+        // so PaRuX never cold-starts StandardModel only to kill it and cold-start a different candidate.
+        // If no router-started runtime owns the port yet (e.g. a test router or external port conflict),
+        // fall through to the managed readiness + ownership check now.
+        if (!_runtime.ManagedRuntimeOwned
+            && !await EnsureManagedRuntimeReadyOrWrite503Async(downstream, cancellationToken).ConfigureAwait(false))
+        {
+            _ = profileTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            return;
         }
 
         AiProfileStatus profile = await profileTask;
@@ -1414,11 +1399,53 @@ public sealed class ChatProxyService
         return upstream;
     }
 
+    private async Task<bool> EnsureManagedRuntimeReadyOrWrite503Async(HttpResponse downstream, CancellationToken cancellationToken)
+    {
+        // A cold PaRuX runtime has no listener yet, which is different from an external
+        // listener occupying the port. Give the managed lifecycle one chance to start its
+        // configured resident before deciding that the port belongs to somebody else. This
+        // keeps cold chat/concurrent first-use functional while the ownership check below
+        // remains the final prompt-egress boundary.
+        try
+        {
+            await _runtime.EnsureReadyAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (TextRuntimeStateUnavailableException unavailable)
+        {
+            ChatProxyFailureResponse.AddRetryHint(downstream);
+            await TextRuntimeUnavailableResponse.TryWriteAsync(downstream, unavailable, cancellationToken);
+            return false;
+        }
+        catch (Exception exception)
+        {
+            await ChatProxyFailureResponse.WriteRuntimeUnavailableAsync(
+                downstream, exception.Message, cancellationToken);
+            return false;
+        }
+
+        if (_runtime.ManagedRuntimeOwned) return true;
+
+        downstream.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await downstream.WriteAsJsonAsync(new
+        {
+            error = new
+            {
+                message = "Something else is using PaRuX's runtime port (127.0.0.1:" + LocalAiPaths.TextPort + ") and PaRuX "
+                    + "did not start it, so it will not send your message there. Close the other "
+                    + "program using that port - LM Studio serves on 1234 by default - then load "
+                    + "a model again in Runtime. To use a runtime you manage yourself on purpose, "
+                    + "configure it as an external provider instead."
+            }
+        }, cancellationToken);
+        return false;
+    }
+
     /// <summary>
     /// PrepareProviderPayload plus the served template's reasoning-effort vocabulary: an effort the
     /// template does not accept is a hard HTTP 500 from llama.cpp, not a hint it ignores.
     /// </summary>
-    private async Task<JsonObject> PrepareProviderPayloadAsync(ChatCompletionRequest request, bool stream, CancellationToken cancellationToken)
+    internal async Task<JsonObject> PrepareProviderPayloadAsync(ChatCompletionRequest request, bool stream, CancellationToken cancellationToken)
     {
         JsonObject payload = PrepareProviderPayload(request, stream);
         if (payload["chat_template_kwargs"] is JsonObject kwargs
@@ -1426,9 +1453,22 @@ public sealed class ChatProxyService
             && effortValue.TryGetValue(out string? effort)
             && !string.IsNullOrWhiteSpace(effort))
         {
-            IReadOnlyCollection<string>? supported = await ReasoningEffortCompatibility
-                .GetSupportedAsync(Http, _runtime.ProviderEndpoint, cancellationToken).ConfigureAwait(false);
-            kwargs["reasoning_effort"] = ReasoningEffortCompatibility.Resolve(effort, supported);
+            bool thinkingDisabled = kwargs["enable_thinking"] is JsonValue thinkingValue
+                && thinkingValue.TryGetValue(out bool enableThinking)
+                && !enableThinking;
+            ReasoningEffortCompatibility.TemplateCompatibility compat = await ReasoningEffortCompatibility
+                .GetCompatibilityAsync(Http, _runtime.ProviderEndpoint, cancellationToken).ConfigureAwait(false);
+            if (thinkingDisabled
+                && compat.SupportsEnableThinking
+                && string.Equals(effort, "minimal", StringComparison.OrdinalIgnoreCase)
+                && !ReasoningEffortCompatibility.HasZeroThinkingEffort(compat.SupportedEfforts))
+            {
+                kwargs.Remove("reasoning_effort");
+            }
+            else
+            {
+                kwargs["reasoning_effort"] = ReasoningEffortCompatibility.Resolve(effort, compat.SupportedEfforts);
+            }
         }
         return payload;
     }
@@ -1454,16 +1494,19 @@ public sealed class ChatProxyService
             // An explicit client setting is the caller's own contract and is never rewritten here.
             if (!reasoning.Explicit && ChatSamplingOptions.EffectiveMaxTokens(request) is { } cap && cap < 512 && reasoning.Budget > 0)
                 reasoning = new AdaptiveReasoningPolicy.Decision("minimal", 0, reasoning.Demand);
+            bool zeroThinking = request.PreferLowLatency || reasoning.Budget <= 0;
             payload["reasoning_format"] = "auto";
             payload["reasoning_control"] = true;
-            payload["thinking_budget_tokens"] = reasoning.Budget;
+            payload["thinking_budget_tokens"] = zeroThinking ? 0 : reasoning.Budget;
+            if (zeroThinking)
+                payload["reasoning_budget"] = 0;
             var templateKwargs = new JsonObject();
             // Preserve any other template arguments the client supplied (custom templates read them).
             if (request.ChatTemplateKwargs is { ValueKind: JsonValueKind.Object } clientKwargs)
                 foreach (JsonProperty property in clientKwargs.EnumerateObject())
                     templateKwargs[property.Name] = JsonNode.Parse(property.Value.GetRawText());
-            templateKwargs["enable_thinking"] = reasoning.Budget > 0;
-            templateKwargs["reasoning_effort"] = reasoning.Effort;
+            templateKwargs["enable_thinking"] = !zeroThinking;
+            templateKwargs["reasoning_effort"] = zeroThinking && request.PreferLowLatency ? "minimal" : reasoning.Effort;
             payload["chat_template_kwargs"] = templateKwargs;
 
             ApplyContinuation(payload, request, usesExternalProvider: false);

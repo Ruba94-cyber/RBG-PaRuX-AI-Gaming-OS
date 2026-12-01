@@ -45,6 +45,19 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
     public bool IsGamingActive() => _o.IsGamingActive();
     public bool IsBusy() => _o.IsBusy();
 
+    internal sealed record CalibrationWorkflowTarget(
+        string FamilyId,
+        string TemplateFile,
+        string MainFileName,
+        string MainPath,
+        string MainLoaderClass,
+        string MainLoaderInput,
+        string? TextEncoderFileName,
+        string? TextEncoderPath,
+        string? VaeFileName,
+        string? VaePath,
+        JsonObject Workflow);
+
     // ---- inspection -----------------------------------------------------------------------------------------------
 
     public async Task<ComfyEngineSnapshot> InspectAsync(CancellationToken ct)
@@ -53,26 +66,28 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
         (string name, long total, long free, double? cc, string? driver) = await ReadGpuAsync(ct).ConfigureAwait(false);
         string installRoot = _o.WorkingDirectory;
         string comfyVersion = ReadComfyVersion(installRoot);
-        string? help = await RunPythonAsync(new[] { "-B", "-s", _o.MainPy, "--help" }, TimeSpan.FromSeconds(90), ct).ConfigureAwait(false);
+        string? help = File.Exists(_o.PythonExe) && File.Exists(_o.MainPy)
+            ? await RunPythonAsync(new[] { "-B", "-s", _o.MainPy, "--help" }, TimeSpan.FromSeconds(90), ct).ConfigureAwait(false)
+            : null;
         ComfyCapabilities caps = ComfyHelpParser.Parse(help);
-        JsonObject? probe = await ProbeEnvironmentAsync(ct).ConfigureAwait(false);
+        JsonObject? probe = File.Exists(_o.PythonExe) ? await ProbeEnvironmentAsync(ct).ConfigureAwait(false) : null;
         string torch = probe?["torch"]?.GetValue<string>() ?? "unknown";
         bool torchCuda = probe?["cuda"]?.GetValue<bool>() ?? false;
         var env = new ComfyEnvironmentFacts(torchCuda,
             probe?["sage"]?.GetValue<bool>() ?? false, probe?["xformers"]?.GetValue<bool>() ?? false, probe?["flash"]?.GetValue<bool>() ?? false);
 
-        JsonObject workflow = LoadWorkflow();
-        long diffusion = SizeOf(workflow, "1", "unet_name", "diffusion_models", "unet");
-        long te = SizeOf(workflow, "2", "clip_name", "text_encoders", "clip");
-        long vae = SizeOf(workflow, "3", "vae_name", "vae");
-        string? unetFile = FindModel(workflow["prompt"]?["1"]?["inputs"]?["unet_name"]?.GetValue<string>(), "diffusion_models", "unet");
-        string modelId = (unetFile is null ? null : LocalBenchmarkIdentity.ModelId(unetFile)) ?? "unknown";
-        string label = unetFile is null ? "unknown" : Path.GetFileNameWithoutExtension(unetFile);
+        CalibrationWorkflowTarget? target = ResolveCalibrationTarget();
+        long diffusion = target is null ? 0 : FileSizeOrZero(target.MainPath);
+        long te = target?.TextEncoderPath is null ? 0 : FileSizeOrZero(target.TextEncoderPath);
+        long vae = target?.VaePath is null ? 0 : FileSizeOrZero(target.VaePath);
+        string modelId = target is null ? "unknown" : (LocalBenchmarkIdentity.ModelId(target.MainPath) ?? target.MainFileName);
+        string label = target is null ? "unknown" : Path.GetFileNameWithoutExtension(target.MainFileName);
+        bool hasComplete = target is not null && diffusion > 0;
         var gpuStatus = new GpuInventoryService().GetStatus();
         string hw = LocalBenchmarkIdentity.HardwareDigest(gpuStatus, 0, LocalBenchmarkIdentity.CpuLabel());
         _snapshot = new ComfyEngineSnapshot(hw, comfyVersion, torch, modelId, label,
             new ComfyGpuFacts(name, total, free, cc, driver, name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase), OperatingSystem.IsWindows()),
-            new ComfyModelFootprint(diffusion, te, vae, 1024, 1024), env, caps);
+            new ComfyModelFootprint(diffusion, te, vae, 1024, 1024), env, caps, hasComplete);
         _snapshotUtc = DateTime.UtcNow;
         return _snapshot;
     }
@@ -126,11 +141,282 @@ print(json.dumps(out))";
 
     internal JsonObject LoadWorkflow()
     {
+        CalibrationWorkflowTarget? target = ResolveCalibrationTarget();
+        if (target is not null) return CloneWorkflow(target.Workflow);
         string path = _o.WorkflowTemplatePath ?? LocalAiPaths.ImageWorkflowTemplate;
         if (!File.Exists(path)) { ConfigAssets.EnsureAll(); }
         JsonObject workflow = (JsonObject)JsonNode.Parse(File.ReadAllText(path))!;
         SubstituteInstalledZImage(workflow);
         return workflow;
+    }
+
+    /// <summary>Why the last <see cref="ResolveCalibrationTarget"/> returned no target although a model was selected; null otherwise.</summary>
+    public string? TargetRefusal { get; private set; }
+
+    internal CalibrationWorkflowTarget? ResolveCalibrationTarget()
+    {
+        TargetRefusal = null; // never report an earlier call's refusal for this one
+        if (_o.WorkflowTemplatePath is { } customPath && File.Exists(customPath))
+            return ResolveCustomTemplateTarget(customPath);
+
+        MediaCompanionRegistry registry = MediaCompanionRegistry.Shipped;
+        // A selected media checkpoint represents the user's active workload and must win over the
+        // default family preference; otherwise calibration can benchmark a different model.
+        string[] preferredOrder = { "sdxl", "flux1-schnell", "chroma", "qwen-image", "flux2-klein" };
+        var orderedFamilies = new List<RegistryFamily>();
+        if (registry.FindFamily("z-image") is { IsSupported: true } zImageFamily)
+            orderedFamilies.Add(zImageFamily);
+        foreach (string id in preferredOrder)
+            if (registry.FindFamily(id) is { IsSupported: true } fam) orderedFamilies.Add(fam);
+        foreach (RegistryFamily fam in registry.Families)
+            if (fam.IsSupported && fam.Id != "z-image"
+                && (fam.Pipelines.Contains("image", StringComparer.Ordinal) || fam.Pipelines.Contains("edit", StringComparer.Ordinal))
+                && !orderedFamilies.Contains(fam))
+                orderedFamilies.Add(fam);
+
+        TargetRefusal = null;
+        string? activeOverride = LocalAiPaths.GetMediaCheckpointOverride("image") ?? LocalAiPaths.GetMediaCheckpointOverride("edit");
+        if (!string.IsNullOrWhiteSpace(activeOverride))
+        {
+            foreach (RegistryFamily fam in orderedFamilies)
+                if (TryResolveFamilyTarget(fam, activeOverride) is { } overrideTarget)
+                    return overrideTarget;
+            // The user selected this model: benchmarking another one would report numbers for the wrong workload.
+            TargetRefusal = activeOverride.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+                ? $"The selected media model '{activeOverride}' is a GGUF file. Calibrating it needs the ComfyUI-GGUF node, which is not installed in the PaRuX-managed ComfyUI; nothing was tuned."
+                : $"The selected media model '{activeOverride}' or one of its companion files (text encoder, VAE) is not installed; calibration did not switch to a different model. Finish its download or select another model.";
+            return null;
+        }
+
+        // With no active override, prefer Z-Image Turbo when the checkpoint and both companions
+        // (qwen_3_4b + ae) exist on disk.
+        if (registry.FindFamily("z-image") is { } zImage && TryResolveFamilyTarget(zImage, preferInstalledOverride: null) is { } zTarget)
+            return zTarget;
+
+        // Otherwise use the first installed supported image/edit family with all companions on disk.
+        foreach (RegistryFamily fam in orderedFamilies)
+        {
+            if (fam.Id == "z-image") continue;
+            if (TryResolveFamilyTarget(fam, preferInstalledOverride: null) is { } resolved)
+                return resolved;
+        }
+
+        return null;
+    }
+
+    private CalibrationWorkflowTarget? ResolveCustomTemplateTarget(string customPath)
+    {
+        JsonObject workflow = (JsonObject)JsonNode.Parse(File.ReadAllText(customPath))!;
+        SubstituteInstalledZImage(workflow);
+        JsonObject? nodes = workflow["prompt"] as JsonObject;
+        if (nodes is null) return null;
+        JsonObject? loaderNode = nodes["1"] as JsonObject;
+        string loaderClass = loaderNode?["class_type"]?.GetValue<string>() ?? "UNETLoader";
+        JsonObject? loaderInputs = loaderNode?["inputs"] as JsonObject;
+        string loaderInput = loaderInputs?.ContainsKey("ckpt_name") == true ? "ckpt_name" : "unet_name";
+        string? mainFile = loaderInputs?[loaderInput]?.GetValue<string>();
+        string[] mainFolders = loaderClass == "CheckpointLoaderSimple"
+            ? new[] { "checkpoints" }
+            : new[] { "diffusion_models", "unet" };
+        string? mainPath = FindModel(mainFile, mainFolders);
+        if (mainPath is null || string.IsNullOrWhiteSpace(mainFile) || FileSizeOrZero(mainPath) <= 0) return null;
+
+        string? teFile = nodes["2"]?["inputs"]?["clip_name"]?.GetValue<string>();
+        string? tePath = string.IsNullOrWhiteSpace(teFile) ? null : FindModel(teFile, "text_encoders", "clip");
+        if (!string.IsNullOrWhiteSpace(teFile) && (tePath is null || FileSizeOrZero(tePath) <= 0)) return null;
+
+        string? vaeFile = nodes["3"]?["inputs"]?["vae_name"]?.GetValue<string>();
+        string? vaePath = string.IsNullOrWhiteSpace(vaeFile) ? null : FindModel(vaeFile, "vae");
+        if (!string.IsNullOrWhiteSpace(vaeFile) && (vaePath is null || FileSizeOrZero(vaePath) <= 0)) return null;
+
+        return new CalibrationWorkflowTarget("custom", Path.GetFileName(customPath), mainFile, mainPath,
+            loaderClass, loaderInput, teFile, tePath, vaeFile, vaePath, workflow);
+    }
+
+    private CalibrationWorkflowTarget? TryResolveFamilyTarget(RegistryFamily family, string? preferInstalledOverride)
+    {
+        if (family.MainLoader is not { } loader) return null;
+        string[] folders = loader.Folder == "checkpoints"
+            ? new[] { "checkpoints" }
+            : new[] { "diffusion_models", "unet" };
+        (string FileName, string FullPath)? main = FindFamilyMainModel(family, folders, preferInstalledOverride);
+        if (main is null) return null;
+
+        string? teFile = null, tePath = null, vaeFile = null, vaePath = null;
+        foreach (RegistryCompanion companion in family.Companions)
+        {
+            string[] companionFolders = companion.Folder == "text_encoders"
+                ? new[] { "text_encoders", "clip" }
+                : new[] { companion.Folder };
+            (string FileName, string FullPath)? found = FindCompanionFile(companion, companionFolders);
+            if (found is null) return null;
+            if (companion.Role == "text_encoder") { teFile = found.Value.FileName; tePath = found.Value.FullPath; }
+            else if (companion.Role == "vae") { vaeFile = found.Value.FileName; vaePath = found.Value.FullPath; }
+        }
+
+        string? templateFile = family.Id == "qwen-image" && main.Value.FileName.Contains("edit", StringComparison.OrdinalIgnoreCase)
+            ? (family.TemplateFor("edit") ?? family.TemplateFor("image"))
+            : (family.TemplateFor("image") ?? family.TemplateFor("edit") ?? family.TemplateFile);
+        if (string.IsNullOrWhiteSpace(templateFile)) return null;
+        JsonObject? workflow = LoadTemplateJson(templateFile);
+        if (workflow is null) return null;
+
+        if (family.Id == "flux2-klein")
+            ConvertFlux2KleinEditToLightweightT2i(workflow);
+
+        PatchLoaderInputs(workflow, family.MainLoader, main.Value.FileName, teFile, vaeFile);
+        return new CalibrationWorkflowTarget(family.Id, templateFile, main.Value.FileName, main.Value.FullPath,
+            loader.ClassType, loader.Input, teFile, tePath, vaeFile, vaePath, workflow);
+    }
+
+    private (string FileName, string FullPath)? FindFamilyMainModel(RegistryFamily family, string[] folders, string? preferFile)
+    {
+        var candidates = new List<(string FileName, string FullPath)>();
+        foreach (string root in AllModelRoots())
+        {
+            foreach (string folder in folders)
+            {
+                string dir = Path.Combine(root, folder);
+                if (!Directory.Exists(dir)) continue;
+                IEnumerable<string> files;
+                try { files = Directory.EnumerateFiles(dir, "*.safetensors", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true }); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+                foreach (string fullPath in files)
+                {
+                    if (FileSizeOrZero(fullPath) <= 0) continue;
+                    string name = Path.GetFileName(fullPath);
+                    if (!string.IsNullOrWhiteSpace(preferFile) && !string.Equals(name, preferFile, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    MediaFamilyDetection detection = MediaFamilyDetector.DetectFile(fullPath, MediaCompanionRegistry.Shipped);
+                    bool matched = string.Equals(detection.FamilyId, family.Id, StringComparison.Ordinal)
+                        || (detection.FamilyId is null && MatchesFamilyFileName(family.Id, name));
+                    if (matched) candidates.Add((name, fullPath));
+                }
+            }
+        }
+        if (candidates.Count == 0) return null;
+        if (family.Id == "z-image")
+        {
+            return candidates
+                .OrderBy(c => Depth(c.FullPath))
+                .ThenBy(c => c.FileName.Contains("nvfp4", StringComparison.OrdinalIgnoreCase) ? 0
+                    : c.FileName.Contains("bf16", StringComparison.OrdinalIgnoreCase) ? 1
+                    : c.FileName.Contains("fp8", StringComparison.OrdinalIgnoreCase) ? 2 : 3)
+                .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
+                .First();
+        }
+        // A file directly in the models folder wins over a same-named copy in a sub-folder (for example a backup):
+        // ComfyUI resolves the bare name to that one, so the measured size and identity must describe the same file.
+        return candidates.OrderBy(c => Depth(c.FullPath)).ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase).First();
+    }
+
+    private static int Depth(string fullPath) =>
+        fullPath.Count(ch => ch == Path.DirectorySeparatorChar || ch == Path.AltDirectorySeparatorChar);
+
+    private static bool MatchesFamilyFileName(string familyId, string fileName) => familyId switch
+    {
+        "z-image" => fileName.StartsWith("z_image_turbo", StringComparison.OrdinalIgnoreCase),
+        "flux2-klein" => fileName.StartsWith("flux-2-klein", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith("flux2-klein", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith("flux_2_klein", StringComparison.OrdinalIgnoreCase),
+        "sdxl" => fileName.StartsWith("sd_xl", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith("sdxl", StringComparison.OrdinalIgnoreCase),
+        "chroma" => fileName.StartsWith("chroma", StringComparison.OrdinalIgnoreCase),
+        "flux1-schnell" => fileName.StartsWith("flux1-schnell", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith("flux1_schnell", StringComparison.OrdinalIgnoreCase),
+        "qwen-image" => fileName.StartsWith("qwen_image", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith("qwen-image", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
+
+    private (string FileName, string FullPath)? FindCompanionFile(RegistryCompanion companion, string[] folders)
+    {
+        string? exact = FindModel(companion.FileName, folders);
+        if (exact is not null && FileSizeOrZero(exact) > 0)
+            return (Path.GetFileName(exact), exact);
+        if (companion.Match is null) return null;
+        var matches = new List<(string FileName, string FullPath)>();
+        foreach (string root in AllModelRoots())
+        {
+            foreach (string folder in folders)
+            {
+                string dir = Path.Combine(root, folder);
+                if (!Directory.Exists(dir)) continue;
+                try
+                {
+                    foreach (string fullPath in Directory.EnumerateFiles(dir))
+                    {
+                        if (FileSizeOrZero(fullPath) <= 0) continue;
+                        string name = Path.GetFileName(fullPath);
+                        if (MediaCompanionResolver.GlobMatch(companion.Match.Pattern, name)
+                            && !companion.Match.Exclude.Any(ex => MediaCompanionResolver.GlobMatch(ex, name)))
+                            matches.Add((name, fullPath));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
+    private static JsonObject? LoadTemplateJson(string templateFile)
+    {
+        try
+        {
+            string diskPath = Path.Combine(LocalAiPaths.ConfigDir, templateFile);
+            if (File.Exists(diskPath))
+                return JsonNode.Parse(File.ReadAllText(diskPath)) as JsonObject;
+            string? embedded = ConfigAssets.ReadEmbedded(templateFile);
+            return embedded is null ? null : JsonNode.Parse(embedded) as JsonObject;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static void ConvertFlux2KleinEditToLightweightT2i(JsonObject workflow)
+    {
+        if (workflow["prompt"] is not JsonObject nodes) return;
+        foreach (string removeId in new[] { "4", "5", "6", "9", "10", "11" }) nodes.Remove(removeId);
+        if (nodes["12"]?["inputs"] is JsonObject latent)
+        {
+            latent["width"] = 1024;
+            latent["height"] = 1024;
+        }
+        if (nodes["14"]?["inputs"] is JsonObject sched)
+        {
+            sched["steps"] = 4;
+            sched["width"] = 1024;
+            sched["height"] = 1024;
+        }
+        if (nodes["16"]?["inputs"] is JsonObject guider)
+        {
+            guider["positive"] = new JsonArray("7", 0);
+            guider["negative"] = new JsonArray("8", 0);
+        }
+    }
+
+    private static void PatchLoaderInputs(JsonObject workflow, RegistryMainLoader loader, string mainFile, string? teFile, string? vaeFile)
+    {
+        if (workflow["prompt"] is not JsonObject nodes) return;
+        if (nodes[loader.Node]?["inputs"] is JsonObject mainInputs)
+            mainInputs[loader.Input] = mainFile;
+        foreach (KeyValuePair<string, JsonNode?> kv in nodes)
+        {
+            if (kv.Value is not JsonObject node || node["inputs"] is not JsonObject inputs) continue;
+            string? classType = node["class_type"]?.GetValue<string>();
+            if (teFile is not null && classType == "CLIPLoader" && inputs.ContainsKey("clip_name"))
+                inputs["clip_name"] = teFile;
+            else if (vaeFile is not null && classType == "VAELoader" && inputs.ContainsKey("vae_name"))
+                inputs["vae_name"] = vaeFile;
+        }
+    }
+
+    private static JsonObject CloneWorkflow(JsonObject workflow) =>
+        (JsonObject)JsonNode.Parse(workflow.ToJsonString())!;
+
+    private static long FileSizeOrZero(string path)
+    {
+        try { return File.Exists(path) ? new FileInfo(path).Length : 0; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
     }
 
     /// <summary>The template names one Z-Image precision (nvfp4). A PC that installed another one (bf16, int8) would make ComfyUI reject
@@ -169,16 +455,15 @@ print(json.dumps(out))";
         return null;
     }
 
-    private long SizeOf(JsonObject workflow, string node, string field, params string[] folders)
-    {
-        string? f = FindModel(workflow["prompt"]?[node]?["inputs"]?[field]?.GetValue<string>(), folders);
-        return f is null ? 0 : new FileInfo(f).Length;
-    }
-
     // ---- one candidate --------------------------------------------------------------------------------------------
 
     public async Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct)
     {
+        // SEC-F01: the calibration ComfyUI is bound to loopback like the managed one; no candidate may re-bind or expose it.
+        if (ComfyLaunchArguments.ContainsNetworkFlag(tuningArguments) || ComfyLaunchArguments.ContainsNetworkFlag(_o.ExtraLaunchArguments))
+            throw new InvalidOperationException("A ComfyUI calibration argument names a network option; PaRuX binds ComfyUI to loopback only.");
+        CalibrationWorkflowTarget target = ResolveCalibrationTarget()
+            ?? throw new InvalidOperationException("No complete supported media model and companion files were found on disk.");
         IAsyncDisposable? lease = _o.AcquireGpu is null ? null : await _o.AcquireGpu(ct).ConfigureAwait(false);
         foreach (string sub in new[] { "output", "temp", "input", "user" }) Directory.CreateDirectory(Path.Combine(_o.DataRoot, sub));
         int port = FreePort();
@@ -228,6 +513,7 @@ print(json.dumps(out))";
             process.BeginErrorReadLine();
             await WaitReadyAsync(process, port, log, ct).ConfigureAwait(false);
             double startup = startClock.Elapsed.TotalSeconds;
+            await VerifyWorkflowModelsInComfyAsync(port, target, ct).ConfigureAwait(false);
 
             var samples = new List<ComfyRunSample>();
             for (int i = 0; i <= warmRuns; i++)
@@ -236,7 +522,7 @@ print(json.dumps(out))";
                 if (_o.IsGamingActive()) throw new InvalidOperationException("Gaming Mode started during the calibration.");
                 if (process.HasExited) throw new InvalidOperationException("ComfyUI exited during the run: " + Tail(log));
                 long seed = ComfyMediaOptimizer.SeedFor(i);
-                samples.Add(await RunJobAsync(process, port, seed, i, output, log, ct).ConfigureAwait(false));
+                samples.Add(await RunJobAsync(process, port, target, seed, i, output, log, ct).ConfigureAwait(false));
             }
             return new ComfyCandidateRun(samples, sampler.PeakAboveBaseline(), startup);
         }
@@ -247,6 +533,63 @@ print(json.dumps(out))";
             try { if (_o.AfterRun is { } after) await after().ConfigureAwait(false); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
             if (lease is not null) await lease.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    private async Task VerifyWorkflowModelsInComfyAsync(int port, CalibrationWorkflowTarget target, CancellationToken ct)
+    {
+        await VerifyNodeInputInObjectInfoAsync(port, target.MainLoaderClass, target.MainLoaderInput, target.MainFileName, target.Workflow, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(target.TextEncoderFileName))
+            await VerifyNodeInputInObjectInfoAsync(port, "CLIPLoader", "clip_name", target.TextEncoderFileName, target.Workflow, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(target.VaeFileName))
+            await VerifyNodeInputInObjectInfoAsync(port, "VAELoader", "vae_name", target.VaeFileName, target.Workflow, ct).ConfigureAwait(false);
+    }
+
+    private static async Task VerifyNodeInputInObjectInfoAsync(
+        int port, string nodeClass, string inputName, string wantedFile, JsonObject workflow, CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(20));
+            using HttpResponseMessage r = await Http.GetAsync($"http://127.0.0.1:{port}/object_info/{Uri.EscapeDataString(nodeClass)}", cts.Token).ConfigureAwait(false);
+            if (!r.IsSuccessStatusCode)
+                throw new InvalidOperationException($"ComfyUI could not describe the {nodeClass} node (HTTP {(int)r.StatusCode}); the workflow was not sent.");
+            JsonNode? root = JsonNode.Parse(await r.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
+            if (root?[nodeClass] is null)
+                throw new InvalidOperationException($"The ComfyUI runtime has no {nodeClass} node (a custom node is missing); the workflow was not sent.");
+            IReadOnlyList<string>? listed = ComboValues(root[nodeClass]?["input"]?["required"]?[inputName]);
+            if (listed is null) return; // the input is not a file list in this ComfyUI version: nothing to verify
+            var values = listed.ToList();
+            string? match = values.FirstOrDefault(v => string.Equals(v, wantedFile, StringComparison.OrdinalIgnoreCase))
+                ?? values.FirstOrDefault(v => string.Equals(Path.GetFileName(v), Path.GetFileName(wantedFile), StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+                throw new InvalidOperationException($"ComfyUI does not list '{wantedFile}' in {nodeClass}.{inputName} (avoiding value_not_in_list).");
+            if (!string.Equals(match, wantedFile, StringComparison.Ordinal) && workflow["prompt"] is JsonObject nodes)
+            {
+                foreach (KeyValuePair<string, JsonNode?> kv in nodes)
+                    if (kv.Value is JsonObject node && string.Equals(node["class_type"]?.GetValue<string>(), nodeClass, StringComparison.Ordinal)
+                        && node["inputs"] is JsonObject inputs && inputs.ContainsKey(inputName))
+                        inputs[inputName] = match;
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        { throw new InvalidOperationException($"ComfyUI did not list the {nodeClass} models within 20 s; the workflow was not sent."); }
+        catch (HttpRequestException ex)
+        { throw new InvalidOperationException($"ComfyUI could not be reached to check the {nodeClass} models: {ex.Message}"); }
+        catch (JsonException) { throw new InvalidOperationException($"ComfyUI returned an unreadable description of the {nodeClass} node."); }
+    }
+
+    /// <summary>File choices of a node input in both shapes ComfyUI uses: legacy <c>[["a","b"], {...}]</c> and
+    /// current <c>["COMBO", {"options": ["a","b"]}]</c>. Null when the input is not a list of choices.</summary>
+    internal static IReadOnlyList<string>? ComboValues(JsonNode? inputSpec)
+    {
+        if (inputSpec is not JsonArray spec || spec.Count == 0) return null;
+        JsonArray? options = spec[0] as JsonArray;
+        if (options is null && spec[0] is JsonValue v && v.TryGetValue(out string? kind) && kind == "COMBO" && spec.Count > 1)
+            options = spec[1]?["options"] as JsonArray;
+        if (options is null) return null;
+        return options.Select(o => o is JsonValue jv && jv.TryGetValue(out string? s) ? s : null)
+            .Where(s => !string.IsNullOrWhiteSpace(s)).Cast<string>().ToList();
     }
 
     private async Task WaitReadyAsync(Process process, int port, StringBuilder log, CancellationToken ct)
@@ -270,22 +613,18 @@ print(json.dumps(out))";
         throw new TimeoutException("ComfyUI did not become healthy in time: " + Tail(log));
     }
 
-    private async Task<ComfyRunSample> RunJobAsync(Process process, int port, long seed, int index, string output, StringBuilder log, CancellationToken ct)
+    private async Task<ComfyRunSample> RunJobAsync(
+        Process process, int port, CalibrationWorkflowTarget target, long seed, int index, string output, StringBuilder log, CancellationToken ct)
     {
-        JsonObject req = LoadWorkflow();
+        JsonObject req = CloneWorkflow(target.Workflow);
         req["client_id"] = "parux-calibration-" + Guid.NewGuid().ToString("N");
         JsonObject nodes = (JsonObject)req["prompt"]!;
-        nodes["4"]!["inputs"]!["text"] = Prompt;
-        nodes["8"]!["inputs"]!["seed"] = seed;
-        nodes["8"]!["inputs"]!["steps"] = 8;
-        nodes["6"]!["inputs"]!["width"] = 1024;
-        nodes["6"]!["inputs"]!["height"] = 1024;
-        nodes["10"]!["inputs"]!["filename_prefix"] = "calibration/run" + index.ToString(CultureInfo.InvariantCulture);
+        string saveNodeId = PatchWorkflowForRun(nodes, seed, index, _o.DataRoot);
         var clock = Stopwatch.StartNew();
         using var content = new StringContent(req.ToJsonString(), Encoding.UTF8, "application/json");
         using HttpResponseMessage queued = await Http.PostAsync($"http://127.0.0.1:{port}/prompt", content, ct).ConfigureAwait(false);
         string body = await queued.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (!queued.IsSuccessStatusCode) throw new InvalidOperationException("ComfyUI rejected the calibration workflow: " + Clip(body));
+        if (!queued.IsSuccessStatusCode) throw new InvalidOperationException("ComfyUI rejected the calibration workflow: " + DescribePromptRejection(body));
         string promptId = JsonNode.Parse(body)?["prompt_id"]?.GetValue<string>() ?? throw new InvalidOperationException("no prompt id");
         DateTime deadline = DateTime.UtcNow + _o.JobTimeout;
         while (DateTime.UtcNow < deadline)
@@ -302,7 +641,7 @@ print(json.dumps(out))";
                 throw new InvalidOperationException("ComfyUI generation failed: " + Clip(entry["status"]?.ToJsonString()) + " " + Tail(log));
             if (entry["status"]?["completed"]?.GetValue<bool>() != true) continue;
             double seconds = clock.Elapsed.TotalSeconds;
-            JsonNode? image = entry["outputs"]?["10"]?["images"]?[0];
+            JsonNode? image = entry["outputs"]?[saveNodeId]?["images"]?[0];
             string file = image?["filename"]?.GetValue<string>() ?? throw new InvalidOperationException("no image output");
             string sub = image["subfolder"]?.GetValue<string>() ?? string.Empty;
             string path = Path.Combine(output, sub, file);
@@ -310,6 +649,80 @@ print(json.dumps(out))";
             return new ComfyRunSample(seed, seconds, path);
         }
         throw new TimeoutException("calibration job timed out");
+    }
+
+    internal static string PatchWorkflowForRun(JsonObject nodes, long seed, int index, string dataRoot)
+    {
+        string saveNodeId = "10";
+        bool promptPatched = false;
+        foreach (KeyValuePair<string, JsonNode?> kv in nodes)
+        {
+            if (kv.Value is not JsonObject node || node["inputs"] is not JsonObject inputs) continue;
+            string? classType = node["class_type"]?.GetValue<string>();
+            switch (classType)
+            {
+                case "CLIPTextEncode":
+                    if (!promptPatched && (kv.Key is "4" or "7" || !string.IsNullOrEmpty(inputs["text"]?.GetValue<string>())))
+                    {
+                        inputs["text"] = Prompt;
+                        promptPatched = true;
+                    }
+                    break;
+                case "TextEncodeQwenImageEdit":
+                    if (!promptPatched && (kv.Key is "7" || !string.IsNullOrEmpty(inputs["prompt"]?.GetValue<string>())))
+                    {
+                        inputs["prompt"] = Prompt;
+                        promptPatched = true;
+                    }
+                    break;
+                case "TextEncodeQwenImage21":
+                    if (!promptPatched && (kv.Key is "4" || !string.IsNullOrEmpty(inputs["prompt"]?.GetValue<string>())))
+                    {
+                        inputs["prompt"] = Prompt;
+                        promptPatched = true;
+                    }
+                    break;
+                case "KSampler":
+                    inputs["seed"] = seed;
+                    int currentSteps = inputs["steps"]?.GetValue<int>() ?? 8;
+                    inputs["steps"] = Math.Min(currentSteps, 8);
+                    break;
+                case "RandomNoise":
+                    inputs["noise_seed"] = seed;
+                    break;
+                case "Flux2Scheduler":
+                    inputs["steps"] = 4;
+                    inputs["width"] = 1024;
+                    inputs["height"] = 1024;
+                    break;
+                case "EmptySD3LatentImage":
+                case "EmptyLatentImage":
+                case "EmptyFlux2LatentImage":
+                    inputs["width"] = 1024;
+                    inputs["height"] = 1024;
+                    break;
+                case "LoadImage":
+                    EnsureCalibrationSeedImage(dataRoot, "calibration-seed.png");
+                    inputs["image"] = "calibration-seed.png";
+                    break;
+                case "SaveImage":
+                    inputs["filename_prefix"] = "calibration/run" + index.ToString(CultureInfo.InvariantCulture);
+                    saveNodeId = kv.Key;
+                    break;
+            }
+        }
+        return saveNodeId;
+    }
+
+    private static void EnsureCalibrationSeedImage(string dataRoot, string fileName)
+    {
+        string inputDir = Path.Combine(dataRoot, "input");
+        Directory.CreateDirectory(inputDir);
+        string path = Path.Combine(inputDir, fileName);
+        if (File.Exists(path)) return;
+        // Minimal valid 1x1 RGB PNG for workflows that include LoadImage.
+        byte[] png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC");
+        File.WriteAllBytes(path, png);
     }
 
     // ---- image comparison -----------------------------------------------------------------------------------------
@@ -406,6 +819,43 @@ print(json.dumps({'identical': False, 'ssim': float(ssim.mean())}))";
             return Clip(err ?? (t.Length > 700 ? t[^700..] : t));
         }
     }
+    /// <summary>Turns a ComfyUI /prompt 400 body into one readable line: the top error plus the first node errors
+    /// (node, class, input, message and details such as "value_not_in_list: ... not in [...]").</summary>
+    internal static string DescribePromptRejection(string? body)
+    {
+        JsonNode? root;
+        try { root = JsonNode.Parse(body ?? string.Empty); }
+        catch (JsonException) { return Clip(body); }
+        if (root is not JsonObject obj) return Clip(body);
+        var parts = new List<string>();
+        if (obj["error"] is JsonObject err)
+        {
+            string top = (err["message"]?.ToString() ?? err["type"]?.ToString() ?? "validation error").Trim();
+            string details = err["details"]?.ToString()?.Trim() ?? string.Empty;
+            parts.Add(details.Length > 0 && !details.Equals(top, StringComparison.Ordinal) ? top + " (" + details + ")" : top);
+        }
+        if (obj["node_errors"] is JsonObject nodeErrors)
+        {
+            foreach (KeyValuePair<string, JsonNode?> node in nodeErrors.Take(3))
+            {
+                string cls = node.Value?["class_type"]?.ToString() ?? "?";
+                if (node.Value?["errors"] is not JsonArray errors) continue;
+                foreach (JsonNode? e in errors.Take(2))
+                {
+                    string type = e?["type"]?.ToString() ?? string.Empty;
+                    string msg = e?["message"]?.ToString() ?? string.Empty;
+                    string det = e?["details"]?.ToString() ?? string.Empty;
+                    string input = e?["extra_info"]?["input_name"]?.ToString() ?? string.Empty;
+                    parts.Add("node " + node.Key + " " + cls + (input.Length > 0 ? "." + input : string.Empty) + ": "
+                        + (type.Length > 0 ? type + " " : string.Empty) + msg + (det.Length > 0 ? " - " + det : string.Empty));
+                }
+            }
+        }
+        if (parts.Count == 0) return Clip(body);
+        string line = string.Join("; ", parts).Replace('\n', ' ').Replace('\r', ' ');
+        return line.Length <= 900 ? line : line[..900];
+    }
+
     private static string Clip(string? v) { string t = (v ?? "").Replace('\n', ' ').Replace('\r', ' '); return t.Length <= 400 ? t : t[..400]; }
 
     /// <summary>Polls <c>nvidia-smi</c> every 200 ms for used VRAM; peak is reported above the idle baseline seen before ComfyUI started.</summary>

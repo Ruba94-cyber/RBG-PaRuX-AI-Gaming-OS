@@ -27,10 +27,14 @@ internal sealed record MediaCatalogueVariant(
         ? $"https://huggingface.co/{Repository}/resolve/{Revision ?? "main"}/{Path}" : null;
 }
 
+/// <summary>A measured hardware floor below which a family is not offered (GiB, as Windows reports memory). Null = no floor.</summary>
+internal sealed record MediaHardwareFloor(double? VramGb, double? RamGb, string Evidence);
+
 internal sealed record MediaCatalogueFamily(
     string Id, string DisplayName, string Capability, string Support, string? Reason, string? RegistryFamily,
     double ParametersBillion, double TextEncoderGb, double VaeGb, IReadOnlyList<MediaCatalogueVariant> Variants,
-    IReadOnlyList<string>? DeclaredStrengths = null)
+    IReadOnlyList<string>? DeclaredStrengths = null, MediaHardwareFloor? MinimumHardware = null, MediaJobShape? DefaultJob = null,
+    bool AutoSelect = true)
 {
     /// <summary>What this family is declared to be good at (see <see cref="MediaCatalogue.Strengths"/>); empty when undeclared.</summary>
     internal IReadOnlyList<string> Strengths => DeclaredStrengths ?? Array.Empty<string>();
@@ -49,7 +53,7 @@ internal sealed class MediaCatalogue
     internal static readonly string[] Lanes = { "standard", "uncensored" };
     /// <summary>Closed vocabulary for the optional per-family "strengths" array; the prompt hints in MediaPromptStyleHints use the same ids.</summary>
     internal static readonly string[] Strengths = { "photoreal", "anime", "illustration", "text-rendering", "fast", "editing", "cinematic" };
-    internal static readonly string[] CapabilityIds = { "image.generate", "image.edit", "video.generate", "audio.music", "audio.speak" };
+    internal static readonly string[] CapabilityIds = { "image.generate", "image.edit", "video.generate", "audio.music", "audio.speak", "audio.transcribe" };
     private static readonly Regex IdPattern = new(@"^[a-z0-9][a-z0-9.\-]{0,59}$", RegexOptions.CultureInvariant);
     private static readonly Regex SamplerNamePattern = new(@"^[a-z0-9_]{1,40}$", RegexOptions.CultureInvariant);
     private static readonly Regex RepoPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._\-]*/[A-Za-z0-9][A-Za-z0-9._\-]*$", RegexOptions.CultureInvariant);
@@ -80,8 +84,7 @@ internal sealed class MediaCatalogue
                 if (string.Equals(variant.FileName, fileName, StringComparison.OrdinalIgnoreCase)) return (family, variant);
         return null;
     }
-    /// <summary>The media job type (companion-registry pipeline) a ComfyUI capability is submitted as. Null for the audio
-    /// capabilities, which PaRuX does not run through the media workflow templates.</summary>
+    /// <summary>The media job type (companion-registry pipeline) a ComfyUI capability is submitted as. Audio models are managed by their own engines.</summary>
     internal static string? PipelineOf(string capability) => capability switch
     {
         "image.generate" => "image",
@@ -152,13 +155,13 @@ internal sealed class MediaCatalogue
             string? regFamily = OptStr(f, "registryFamily");
             if (support == "supported")
             {
+                string? pipeline = PipelineOf(cap);
+                if (pipeline is null)
+                    throw new InvalidDataException($"{where}: capability \"{cap}\" has no runnable pipeline.");
                 RegistryFamily? rf = registry.Families.FirstOrDefault(x => x.Id == regFamily);
                 if (rf is null || !rf.IsSupported || string.IsNullOrEmpty(rf.TemplateFile))
                     throw new InvalidDataException($"{where}: a supported family must map to a supported companion-registry family with a workflow template.");
-                // The registry family must actually run the media type this capability is submitted as, or the Hub would
-                // offer a download whose file the workflow gate then refuses.
-                string? pipeline = PipelineOf(cap);
-                if (pipeline is null || !rf.Pipelines.Contains(pipeline, StringComparer.Ordinal))
+                if (!rf.Pipelines.Contains(pipeline, StringComparer.Ordinal))
                     throw new InvalidDataException($"{where}: capability \"{cap}\" is not a pipeline the companion-registry family \"{rf.Id}\" runs.");
             }
             else if (string.IsNullOrWhiteSpace(reason))
@@ -242,8 +245,27 @@ internal sealed class MediaCatalogue
                     strengths.Add(sv);
                 }
             }
+            MediaHardwareFloor? floor = null;
+            if (f.TryGetProperty("minimumHardware", out JsonElement mh))
+            {
+                if (mh.ValueKind != JsonValueKind.Object) throw new InvalidDataException($"{where}: minimumHardware must be an object.");
+                double? vramGb = mh.TryGetProperty("vramGb", out JsonElement vg) && vg.ValueKind == JsonValueKind.Number ? vg.GetDouble() : null;
+                double? ramGb = mh.TryGetProperty("ramGb", out JsonElement rg) && rg.ValueKind == JsonValueKind.Number ? rg.GetDouble() : null;
+                if (vramGb is <= 0 or > 512 || ramGb is <= 0 or > 4096 || (vramGb is null && ramGb is null))
+                    throw new InvalidDataException($"{where}: minimumHardware needs a positive vramGb and/or ramGb.");
+                floor = new MediaHardwareFloor(vramGb, ramGb, Str(mh, "evidence", where + ".minimumHardware"));
+            }
+            MediaJobShape? defaultJob = null;
+            if (f.TryGetProperty("defaultJob", out JsonElement dj))
+            {
+                defaultJob = new(Dbl(dj, "megapixels", where + ".defaultJob"), Int(dj, "frames", where + ".defaultJob"), Dbl(dj, "seconds", where + ".defaultJob"));
+                if (defaultJob.Megapixels < 0 || defaultJob.Frames < 1 || defaultJob.Seconds < 0)
+                    throw new InvalidDataException($"{where}: defaultJob must be non-negative with at least one frame.");
+            }
             families.Add(new(fid, Str(f, "displayName", where), cap, support, reason, regFamily, paramsB,
-                Dbl(f, "textEncoderGb", where), Dbl(f, "vaeGb", where), variants, strengths));
+                Dbl(f, "textEncoderGb", where), Dbl(f, "vaeGb", where), variants, strengths, floor, defaultJob,
+                // "autoSelect": false = an opt-in family (runs when the user picks it, ranked after every auto-selectable family).
+                !(f.TryGetProperty("autoSelect", out JsonElement au) && au.ValueKind == JsonValueKind.False)));
         }
         return new MediaCatalogue(version, caps, families);
     }

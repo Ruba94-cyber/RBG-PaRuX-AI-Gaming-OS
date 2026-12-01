@@ -45,9 +45,10 @@ internal interface IMediaDiscoveryProvider
     Task<SafetensorsHeader> ReadSafetensorsHeaderAsync(string repoId, string revision, string path, long fileBytes, CancellationToken ct);
 }
 
-internal sealed record MediaSearchQuery(string PipelineTag, string Sort, string[] Filters, int MaxPages)
+internal sealed record MediaSearchQuery(string PipelineTag, string Sort, string[] Filters, int MaxPages, string? Search = null)
 {
-    internal string CacheKey => PipelineTag + "|" + Sort + "|" + string.Join(',', Filters);
+    internal string CacheKey => PipelineTag + "|" + Sort + "|" + string.Join(',', Filters)
+        + (string.IsNullOrWhiteSpace(Search) ? string.Empty : "|" + Search);
 }
 
 /// <summary>
@@ -79,11 +80,18 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
 
     public async Task<MediaSearchPage> SearchAsync(MediaSearchQuery query, string? knownETag, CancellationToken ct)
     {
-        string url = _root + "/api/models?pipeline_tag=" + Uri.EscapeDataString(query.PipelineTag)
-            + (query.Filters.Length > 0 ? "&filter=" + Uri.EscapeDataString(string.Join(',', query.Filters)) : string.Empty)
-            + "&sort=" + Uri.EscapeDataString(query.Sort) + "&direction=-1&limit=" + PageSize
-            + "&expand[]=downloads&expand[]=likes&expand[]=lastModified&expand[]=gated&expand[]=tags&expand[]=pipeline_tag"
-            + "&expand[]=sha&expand[]=cardData&expand[]=private&expand[]=disabled";
+        var queryParams = new List<string>();
+        if (!string.IsNullOrWhiteSpace(query.PipelineTag))
+            queryParams.Add("pipeline_tag=" + Uri.EscapeDataString(query.PipelineTag));
+        if (!string.IsNullOrWhiteSpace(query.Search))
+            queryParams.Add("search=" + Uri.EscapeDataString(query.Search));
+        if (query.Filters.Length > 0)
+            queryParams.Add("filter=" + Uri.EscapeDataString(string.Join(',', query.Filters)));
+        queryParams.Add("sort=" + Uri.EscapeDataString(query.Sort));
+        queryParams.Add("direction=-1");
+        queryParams.Add("limit=" + PageSize);
+        queryParams.Add("expand[]=downloads&expand[]=likes&expand[]=lastModified&expand[]=gated&expand[]=tags&expand[]=pipeline_tag&expand[]=sha&expand[]=cardData&expand[]=private&expand[]=disabled");
+        string url = _root + "/api/models?" + string.Join('&', queryParams);
         var repos = new List<MediaRepoSummary>();
         string? etag = null;
         for (int page = 0; page < Math.Max(1, query.MaxPages) && url is not null; page++)

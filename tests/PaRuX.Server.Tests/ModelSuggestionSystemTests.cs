@@ -115,6 +115,48 @@ public sealed class ModelSuggestionSystemTests : IDisposable
         Assert.All(unknown.Candidates, c => Assert.Equal("unknown", c.EstimateConfidence));
     }
 
+    [Fact]
+    public void Live_available_ram_prevents_cpu_recommendation_that_only_fits_by_total_ram()
+    {
+        const long totalRamBytes = 27_714_912_256; // 25.8 GiB
+        const long availableRamBytes = 12_519_000_000; // about 11.66 GiB at this snapshot
+
+        FirstModelAdvice liveAdvice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+        {
+            Status = new RuntimeManagerStatus
+            {
+                RamTotalBytes = totalRamBytes,
+                RamAvailableBytes = availableRamBytes
+            },
+            Inventory = new GpuInventoryStatus { Available = true, Source = "sim-cpu-only" }
+        });
+
+        FirstModelCandidate gemma = liveAdvice.Candidates.Single(candidate => candidate.Model.Id == "gemma-3-27b-qat");
+        Assert.Equal(nameof(ModelSuitability.TooLarge), gemma.Suitability);
+        Assert.Equal(0, gemma.Rank);
+        Assert.NotEqual(gemma.Model.Id, liveAdvice.RecommendedId);
+        Assert.Contains("available at the latest snapshot", gemma.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("snapshot", liveAdvice.HardwareSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("load-time memory admission", liveAdvice.HardwareSummary, StringComparison.OrdinalIgnoreCase);
+
+        // Missing/zero samples are treated as unavailable measurements, preserving the prior
+        // conservative total-RAM estimate for older clients instead of declaring 0 bytes usable.
+        foreach (long? unavailableSample in new long?[] { null, 0 })
+        {
+            FirstModelAdvice fallbackAdvice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+            {
+                Status = new RuntimeManagerStatus
+                {
+                    RamTotalBytes = totalRamBytes,
+                    RamAvailableBytes = unavailableSample
+                },
+                Inventory = new GpuInventoryStatus { Available = true, Source = "sim-cpu-only" }
+            });
+
+            Assert.True(fallbackAdvice.Candidates.Single(candidate => candidate.Model.Id == "gemma-3-27b-qat").Rank > 0);
+        }
+    }
+
     // ---- 3. All 8+ Task Categories & Motivated Tier Alternatives ----
 
     [Fact]
@@ -140,15 +182,28 @@ public sealed class ModelSuggestionSystemTests : IDisposable
         });
 
         Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.GeneralChat && g.ContentProfileId == ModelContentProfileIds.Standard && g.TextCandidates.Count > 0);
-        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.Reasoning && g.TextCandidates.Count > 0);
-        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.Coding && g.TextCandidates.Count > 0);
-        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.DocumentsRag && g.TextCandidates.Count > 0 && g.Alternatives.Any(a => a.Tier == "installed"));
-        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.Vision && g.TextCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.Reasoning && g.ContentProfileId == ModelContentProfileIds.Standard && g.TextCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.Coding && g.ContentProfileId == ModelContentProfileIds.Standard && g.TextCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.DocumentsRag && g.ContentProfileId == ModelContentProfileIds.Standard && g.TextCandidates.Count > 0 && g.Alternatives.Any(a => a.Tier == "installed"));
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.Vision && g.ContentProfileId == ModelContentProfileIds.Standard && g.TextCandidates.Count > 0);
         Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.GeneralChat && g.ContentProfileId == ModelContentProfileIds.Uncensored && g.TextCandidates.Count >= 2);
-        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.ImageGenerate && g.MediaCandidates.Count > 0);
-        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.ImageEdit && g.MediaCandidates.Count > 0);
-        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.VideoGenerate && g.MediaCandidates.Count >= 2);
-        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.AudioMusic && g.Alternatives.Count == 3);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.Reasoning && g.ContentProfileId == ModelContentProfileIds.Uncensored && g.TextCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.Coding && g.ContentProfileId == ModelContentProfileIds.Uncensored && g.TextCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.DocumentsRag && g.ContentProfileId == ModelContentProfileIds.Uncensored && g.TextCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.Vision && g.ContentProfileId == ModelContentProfileIds.Uncensored && g.TextCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.ImageGenerate && g.ContentProfileId == ModelContentProfileIds.Standard && g.MediaCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.ImageGenerate && g.ContentProfileId == ModelContentProfileIds.Uncensored && g.MediaCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.ImageEdit && g.ContentProfileId == ModelContentProfileIds.Standard && g.MediaCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.ImageEdit && g.ContentProfileId == ModelContentProfileIds.Uncensored && g.MediaCandidates.Count > 0);
+        Assert.Contains(advice.CapabilityGroups, g => g.CapabilityId == ModelCapabilityIds.VideoGenerate && g.ContentProfileId == ModelContentProfileIds.Standard && g.MediaCandidates.Count >= 2);
+        FirstModelCapabilityGroup uncensoredVideo = advice.CapabilityGroups.Single(g => g.CapabilityId == ModelCapabilityIds.VideoGenerate && g.ContentProfileId == ModelContentProfileIds.Uncensored);
+        Assert.Empty(uncensoredVideo.MediaCandidates); // The only uncensored Wan variant belongs to a resolver-only family.
+        Assert.Contains("No supported video candidate", uncensoredVideo.EvidenceNote, StringComparison.Ordinal);
+        FirstModelCapabilityGroup music = advice.CapabilityGroups.Single(g => g.CapabilityId == ModelCapabilityIds.AudioMusic && g.ContentProfileId == ModelContentProfileIds.Standard);
+        Assert.Contains(music.Alternatives, a => a.CandidateId == "engine:ace-step-1.5-turbo" && a.Tier == "quality" && a.IsInstalled);
+        FirstModelCapabilityGroup uncensoredMusic = advice.CapabilityGroups.Single(g => g.CapabilityId == ModelCapabilityIds.AudioMusic && g.ContentProfileId == ModelContentProfileIds.Uncensored);
+        Assert.Empty(uncensoredMusic.MediaCandidates);
+        Assert.Empty(uncensoredMusic.Alternatives);
 
         // Motivated fast / balanced / quality alternatives exist for General Chat
         Assert.Contains(advice.Alternatives, a => a.Tier == "fast");
@@ -214,10 +269,10 @@ public sealed class ModelSuggestionSystemTests : IDisposable
         Assert.Equal("ready", chatPick.BackendAvailability);
 
         // Missing ComfyUI / Speech engines in Store Edition require locating an existing runtime
-        var imageGroup = advice.CapabilityGroups.Single(g => g.CapabilityId == ModelCapabilityIds.ImageGenerate);
+        var imageGroup = advice.CapabilityGroups.Single(g => g.CapabilityId == ModelCapabilityIds.ImageGenerate && g.ContentProfileId == ModelContentProfileIds.Standard);
         Assert.All(imageGroup.Alternatives, a => Assert.False(a.IsAvailableInCurrentEdition));
 
-        var audioGroup = advice.CapabilityGroups.Single(g => g.CapabilityId == ModelCapabilityIds.AudioMusic);
+        var audioGroup = advice.CapabilityGroups.Single(g => g.CapabilityId == ModelCapabilityIds.AudioMusic && g.ContentProfileId == ModelContentProfileIds.Standard);
         Assert.All(audioGroup.Alternatives, a => Assert.False(a.IsAvailableInCurrentEdition));
     }
 

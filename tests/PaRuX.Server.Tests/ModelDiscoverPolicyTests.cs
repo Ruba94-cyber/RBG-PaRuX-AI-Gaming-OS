@@ -121,6 +121,31 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Fact]
+    public void Group_keeps_distinct_repo_less_audio_entries_but_dedups_real_repo_quant_duplicates()
+    {
+        static DiscoverEntry Audio(string id, string repo = "", string quant = "") =>
+            new(id, id, "audio " + id, repo, DiscoverTask.Audio, true, 0, quant, string.Empty, 0,
+                DiscoverFit.Unknown, null, false, true, false);
+
+        var entries = new[]
+        {
+            Audio("audio:audio.music:engine:ace-step-1.5-turbo"),
+            Audio("audio:audio.speak:engine:kokoro-tts"),
+            Audio("audio:audio.transcribe:engine:parakeet-stt"),
+            Audio("repo-a", "org/shared", "Q4_K_M"),
+            Audio("repo-b", "org/shared", "Q4_K_M")
+        };
+
+        var audio = Assert.Single(ModelDiscoverPolicy.Group(entries, DiscoverTask.Audio));
+
+        Assert.Equal(4, audio.Entries.Count);
+        Assert.Contains(audio.Entries, e => e.Id == "audio:audio.music:engine:ace-step-1.5-turbo");
+        Assert.Contains(audio.Entries, e => e.Id == "audio:audio.speak:engine:kokoro-tts");
+        Assert.Contains(audio.Entries, e => e.Id == "audio:audio.transcribe:engine:parakeet-stt");
+        Assert.Single(audio.Entries.Where(e => e.RepoId == "org/shared" && e.Quant == "Q4_K_M"));
+    }
+
+    [Fact]
     public void Search_matches_every_word_in_title_repo_quant_or_params()
     {
         var items = new[] { E("qwen3-coder", DiscoverTask.Coding), E("llama", quant: "Q8_0") };

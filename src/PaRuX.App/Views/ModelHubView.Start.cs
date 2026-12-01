@@ -146,6 +146,11 @@ namespace PaRuX.Views
 
         private int _startAutoAssignedModelCount = -1;
 
+        private static bool IsActiveEngineState(string? state) =>
+            string.Equals(state, "running", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(state, "queued", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(state, "waiting", StringComparison.OrdinalIgnoreCase);
+
         private void RefreshStart(bool all)
         {
             if (CorporateMode.IsActive)
@@ -158,7 +163,7 @@ namespace PaRuX.Views
             {
                 bool needsLook = all
                     || !_startEngineStatuses.TryGetValue(engine.Type, out MediaSetupStatus? known) || known == null
-                    || string.Equals(known.State, "running", StringComparison.OrdinalIgnoreCase);
+                    || IsActiveEngineState(known.State);
                 if (needsLook) _ = RefreshStartEngineAsync(engine.Type);
             }
             _ = RefreshStartTextAsync();
@@ -167,10 +172,14 @@ namespace PaRuX.Views
         private async Task RefreshStartEngineAsync(string type)
         {
             if (!_startInFlight.Add("engine:" + type)) return;
+            _startEngineStatuses.TryGetValue(type, out MediaSetupStatus? prev);
+            bool wasActive = IsActiveEngineState(prev?.State);
+            bool completedNow = false;
             try
             {
                 MediaSetupStatus status = await MediaSetupClient.Current.GetAsync(type, CancellationToken.None);
                 _startEngineStatuses[type] = status;
+                completedNow = wasActive && !IsActiveEngineState(status.State);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -178,6 +187,7 @@ namespace PaRuX.Views
             }
             finally { _startInFlight.Remove("engine:" + type); }
             RenderStartNow();
+            if (completedNow) RefreshStart(all: true);
         }
 
         private async Task RefreshStartTextAsync()
@@ -528,7 +538,7 @@ namespace PaRuX.Views
                 {
                     StartStepState.Done => StartBrush("SystemFillColorSuccessBrush", Color.FromArgb(255, 80, 200, 120)),
                     StartStepState.Failed or StartStepState.Blocked => StartBrush("SystemFillColorCriticalBrush", Color.FromArgb(255, 240, 90, 90)),
-                    StartStepState.Running => StartBrush("AccentFillColorDefaultBrush", Color.FromArgb(255, 255, 120, 80)),
+                    StartStepState.Running or StartStepState.Queued => StartBrush("AccentFillColorDefaultBrush", Color.FromArgb(255, 255, 120, 80)),
                     _ => StartBrush("TextFillColorSecondaryBrush", Color.FromArgb(200, 255, 255, 255))
                 };
                 FrameworkElement glyph = step.State == StartStepState.Todo
@@ -540,6 +550,7 @@ namespace PaRuX.Views
                         {
                             StartStepState.Done => "",
                             StartStepState.Running => "",
+                            StartStepState.Queued => "",
                             StartStepState.Failed => "",
                             StartStepState.Blocked => "",
                             _ => ""
@@ -690,7 +701,12 @@ namespace PaRuX.Views
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
             button.IsEnabled = false;
-            await MediaSetupClient.Current.StartAsync(type, CancellationToken.None);
+            MediaSetupStatus started = await MediaSetupClient.Current.StartAsync(type, CancellationToken.None);
+            if (started.Steps.Count == 0 && status != null && status.Steps.Count > 0)
+                started.Steps = status.Steps.ToList();
+            _startEngineStatuses[type] = started;
+            if (!string.IsNullOrWhiteSpace(started.Message)) _status.Text = started.Message;
+            RenderStartNow();
             await RefreshStartAsync();
         }
     }

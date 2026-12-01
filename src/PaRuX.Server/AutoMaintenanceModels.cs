@@ -116,7 +116,7 @@ internal sealed class AutoMaintenanceSettings
     public int IntervalHours { get; set; } = DefaultIntervalHours;
     /// <summary>Keep PaRuX-managed llama.cpp runtimes (incl. the right CUDA build) up to date automatically. Models are never
     /// downloaded by this. USER_MANAGED / SYSTEM_DETECTED runtimes are never touched.
-    /// Background downloads and online catalog checks need explicit consent: this is OFF by default, it only counts as ON
+    /// Background runtime downloads and runtime online checks need explicit consent: this is OFF by default, it only counts as ON
     /// together with <see cref="RuntimeUpdateConsentUtc"/> (set when the person turns it on), and it is always OFF in Corporate
     /// (offline). A file saved by a build whose implicit default was ON carries no consent, so it reads as OFF.</summary>
     public bool KeepRuntimesUpdated { get; set; }

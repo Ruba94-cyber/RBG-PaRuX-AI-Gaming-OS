@@ -226,7 +226,7 @@ public sealed class ModelTuningTests : IDisposable
         Assert.Equal(ModelTuningStates.Queued, OnlyItem(rig).State);
         Assert.Equal("Waiting for the PC to be idle", OnlyItem(rig).Reason);
 
-        rig.Now = rig.Now.AddSeconds(15); // 25 s after the download, well short of the 10-minute threshold
+        rig.Now = rig.Now.AddSeconds(115); // 125 s after startup, beyond the protected fresh-model grace
         Assert.StartsWith("started:", await rig.Service.TickAsync(default));
         Assert.Single(rig.Started);
         Assert.Equal(ModelTuningStates.Running, OnlyItem(rig).State);
@@ -238,12 +238,12 @@ public sealed class ModelTuningTests : IDisposable
         Rig rig = NewRig("Qwen3-8B-Q4_K_M.gguf", "Llama-3.1-8B-Instruct-Q4_K_M.gguf");
         rig.Fresh.Add(rig.Targets[1].ModelPath);
 
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
         Assert.StartsWith("started:Llama", await rig.Service.TickAsync(default));
         rig.Run!.Status = "completed";
         await rig.Service.TickAsync(default);
 
-        // The non-fresh model is next, but only 30 s of quiet exist: it must not start.
+        // The non-fresh model is next, but only 150 s of quiet exist: it must not start before the full 10-minute threshold.
         Assert.Equal("not_idle", await rig.Service.TickAsync(default));
         Assert.Single(rig.Started);
     }
@@ -288,7 +288,7 @@ public sealed class ModelTuningTests : IDisposable
     {
         Rig rig = NewRig("Qwen3-8B-Q4_K_M.gguf");
         rig.Fresh.Add(rig.Targets[0].ModelPath);
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
         Assert.StartsWith("started:", await rig.Service.TickAsync(default));
 
         rig.Activity.Touch(); // the user sent a prompt
@@ -307,7 +307,7 @@ public sealed class ModelTuningTests : IDisposable
         Rig rig = NewRig("Qwen3.8-27B-IQ3_XXS.gguf");
         string path = rig.Targets[0].ModelPath;
         rig.Fresh.Add(path);
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
         await rig.Service.TickAsync(default);
         RuntimeOptimizationRun run = rig.Run!;
         run.Status = "completed";
@@ -332,7 +332,7 @@ public sealed class ModelTuningTests : IDisposable
         Rig rig = NewRig("Qwen3-8B-Q4_K_M.gguf");
         string path = rig.Targets[0].ModelPath;
         rig.Fresh.Add(path);
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
         await rig.Service.TickAsync(default);
         RuntimeOptimizationRun run = rig.Run!;
         run.Status = "completed";
@@ -361,7 +361,7 @@ public sealed class ModelTuningTests : IDisposable
             ("Qwen3-8B-Q8_0.gguf", 8L << 30), ("Qwen3-8B-Q4_K_M.gguf", 5L << 30)
         }));
         rig.Fresh.Add(path);
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
         await rig.Service.TickAsync(default);
         RuntimeOptimizationRun run = rig.Run!;
         run.Status = "completed";
@@ -389,7 +389,7 @@ public sealed class ModelTuningTests : IDisposable
             Path.GetFileName(p), 8L << 30, backend, true, 24L << 30, 32L << 30, tps, 8192, null, false, "chat");
         rig.ListingFn = (p, ct) => throw new HttpRequestException("offline");
         rig.Fresh.Add(path);
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
         await rig.Service.TickAsync(default);
         RuntimeOptimizationRun run = rig.Run!;
         run.Status = "completed";
@@ -408,7 +408,7 @@ public sealed class ModelTuningTests : IDisposable
     {
         Rig rig = NewRig("Qwen3-8B-Q4_K_M.gguf");
         rig.Fresh.Add(rig.Targets[0].ModelPath);
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
         await rig.Service.TickAsync(default);
         rig.Run!.Status = "failed";
         rig.Run.Error = "server did not start";
@@ -427,7 +427,7 @@ public sealed class ModelTuningTests : IDisposable
     {
         Rig rig = NewRig("Qwen3-8B-Q4_K_M.gguf");
         rig.Fresh.Add(rig.Targets[0].ModelPath);
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
         await rig.Service.TickAsync(default);
         rig.Run!.Status = "failed";
         rig.Run.Error = error;
@@ -449,7 +449,7 @@ public sealed class ModelTuningTests : IDisposable
         rig.Fresh.Add(path);
         string modelId = LocalBenchmarkIdentity.ModelId(path)!;
         rig.Registry.MarkCalibrated(IdleCalibrationRegistry.KeyOf(modelId, "rtx5080", "b11871", "chat"), "m", "chat", "idle", rig.Now);
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
 
         await rig.Service.TickAsync(default);
 
@@ -480,7 +480,7 @@ public sealed class ModelTuningTests : IDisposable
         Rig rig = NewRig("Qwen3-8B-Q4_K_M.gguf");
         string path = rig.Targets[0].ModelPath;
         rig.Fresh.Add(path);
-        rig.Now = rig.Now.AddSeconds(30);
+        rig.Now = rig.Now.AddSeconds(150);
         await rig.Service.TickAsync(default);
 
         Assert.True(rig.Service.CancelByUser(path));

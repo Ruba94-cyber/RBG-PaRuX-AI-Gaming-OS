@@ -34,14 +34,18 @@ internal sealed class ModelDiscoveryService
     internal ModelDiscoveryCatalog GetCatalog() => _store.Load();
 
     internal Task<ModelDiscoveryRefreshResult> RefreshAsync(CancellationToken cancellationToken) =>
-        RefreshCoreAsync(null, cancellationToken);
+        RefreshCoreAsync(null, cancellationToken, CancellationToken.None);
+
+    internal Task<ModelDiscoveryRefreshResult> RefreshAsync(CancellationToken cancellationToken,
+        CancellationToken internetSwitchOffToken) =>
+        RefreshCoreAsync(null, cancellationToken, internetSwitchOffToken);
 
     internal Task<ModelDiscoveryRefreshResult> RefreshExplicitAsync(
         ModelDiscoveryExplicitRefreshRequest request, CancellationToken cancellationToken)
     {
         if (request is null || !TryValidateExplicitRepositoryIds(request.RepositoryIds, out string[] ids))
             throw new ArgumentException("One or two distinct safe repository IDs are required.", nameof(request));
-        return RefreshCoreAsync(ids, cancellationToken);
+        return RefreshCoreAsync(ids, cancellationToken, CancellationToken.None);
     }
 
     internal static bool TryValidateExplicitRepositoryIds(IReadOnlyList<string>? input, out string[] ids)
@@ -57,12 +61,20 @@ internal sealed class ModelDiscoveryService
     }
 
     private async Task<ModelDiscoveryRefreshResult> RefreshCoreAsync(
-        IReadOnlyList<string>? explicitRepositoryIds, CancellationToken cancellationToken)
+        IReadOnlyList<string>? explicitRepositoryIds, CancellationToken cancellationToken,
+        CancellationToken internetSwitchOffToken)
     {
-        await _refreshGate.WaitAsync(cancellationToken);
+        using var gateWait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, internetSwitchOffToken);
+        try { await _refreshGate.WaitAsync(gateWait.Token); }
+        catch (OperationCanceledException) when (internetSwitchOffToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return CancelledByInternet(_store.Load());
+        }
         try
         {
             ModelDiscoveryCatalog current = _store.Load();
+            if (internetSwitchOffToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                return CancelledByInternet(current);
             if (_isGamingActive?.Invoke() == true)
                 return explicitRepositoryIds is null
                     ? Result("skipped", current, "gaming_active")
@@ -76,13 +88,16 @@ internal sealed class ModelDiscoveryService
 
             try
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(60));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                using var operation = CancellationTokenSource.CreateLinkedTokenSource(
+                    cancellationToken, internetSwitchOffToken, timeout.Token);
                 IReadOnlyList<ModelDiscoveryCandidate> discovered = explicitRepositoryIds is null
-                    ? await _provider.DiscoverAsync(timeout.Token)
+                    ? await _provider.DiscoverAsync(operation.Token)
                     : _provider is IExplicitModelDiscoveryProvider explicitProvider
-                        ? await explicitProvider.DiscoverExplicitAsync(explicitRepositoryIds, timeout.Token)
+                        ? await explicitProvider.DiscoverExplicitAsync(explicitRepositoryIds, operation.Token)
                         : throw new ModelDiscoveryFetchException("explicit_provider_unavailable");
+                if (internetSwitchOffToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                    return CancelledByInternet(current);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (timeout.IsCancellationRequested) throw new ModelDiscoveryFetchException("timeout");
                 var previous = current.Candidates.ToDictionary(candidate => candidate.Key, StringComparer.Ordinal);
@@ -145,9 +160,13 @@ internal sealed class ModelDiscoveryService
                 foreach (ModelDiscoveryCandidate old in retentionOrder)
                 {
                     ModelDiscoveryCandidate retainedCandidate = Clone(old);
-                    // An explicit refresh inspects 1-2 targeted repos; it must NOT demote unrelated
-                    // active broad-discovery candidates to stale.
-                    if (explicitRepositoryIds is null && retainedCandidate.Disposition != "ignored")
+                    // A broad refresh reconciles the whole feed. An explicit refresh reconciles only
+                    // its requested repositories: keep unrelated active rows, but stale older
+                    // revisions of a targeted repository so suggestions resolve to the latest pin.
+                    bool wasExplicitlyRefreshed = explicitRepositoryIds?.Contains(
+                        retainedCandidate.RepoId, StringComparer.OrdinalIgnoreCase) == true;
+                    if ((explicitRepositoryIds is null || wasExplicitlyRefreshed)
+                        && retainedCandidate.Disposition != "ignored")
                     {
                         retainedCandidate.Disposition = "stale";
                         retainedCandidate.NoticePending = false;
@@ -172,6 +191,12 @@ internal sealed class ModelDiscoveryService
                 current.NextRefreshUtc = now + FailureCooldown;
                 _store.Save(current);
                 throw;
+            }
+            catch (OperationCanceledException) when (internetSwitchOffToken.IsCancellationRequested)
+            {
+                // A user switch-off is not a failed discovery attempt. Keep all cached catalog
+                // metadata, including retry state, unchanged so discovery can resume when re-enabled.
+                return CancelledByInternet(current);
             }
             catch (Exception ex) when (ex is ModelDiscoveryFetchException or OperationCanceledException
                 or HttpRequestException or InvalidDataException or IOException)
@@ -307,6 +332,13 @@ internal sealed class ModelDiscoveryService
         Outcome = outcome, CandidateCount = catalog.Candidates.Count,
         NextRefreshUtc = catalog.NextRefreshUtc, ErrorCode = catalog.LastErrorCode,
         ReasonCode = reasonCode, Message = message
+    };
+
+    private static ModelDiscoveryRefreshResult CancelledByInternet(ModelDiscoveryCatalog catalog) => new()
+    {
+        Outcome = "cancelled_internet_off", CandidateCount = catalog.Candidates.Count,
+        NextRefreshUtc = catalog.NextRefreshUtc, ReasonCode = "internet_disabled",
+        Message = "Refresh cancelled when Internet was switched off; cached catalog retained."
     };
 
     private static ModelDiscoveryCandidate Clone(ModelDiscoveryCandidate source) => new()

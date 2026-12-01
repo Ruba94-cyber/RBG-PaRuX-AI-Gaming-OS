@@ -96,8 +96,10 @@ namespace PaRuX.Views
             locateRow.Children.Add(locate);
             card.Children.Add(locateRow);
 
-            card.Children.Add(new TextBlock { Text = T("Waiting for approval on this PC", "In attesa di approvazione su questo PC"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0) });
-            card.Children.Add(_tunnelPendingList!);
+            var heading = new TextBlock { Text = T("Waiting for approval on this PC", "In attesa di approvazione su questo PC"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0) };
+            int idx = card.Children.IndexOf(_tunnelPendingList!);
+            if (idx >= 0) card.Children.Insert(idx, heading);
+            else card.Children.Add(heading);
 
             var advanced = new Expander
             {

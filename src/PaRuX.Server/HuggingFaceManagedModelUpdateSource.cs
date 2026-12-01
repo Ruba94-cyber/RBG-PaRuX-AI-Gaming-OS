@@ -42,11 +42,20 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
     {
         if (!File.Exists(_model.FilePath))
             return NoUpdate("The managed model file no longer exists.");
+        if (ModelNetworkPolicy.IsOffline())
+            return NoUpdate("Offline mode is active; online update check deferred.");
 
         Snapshot snapshot = await GetSnapshotAsync(_model.RepoId!, cancellationToken).ConfigureAwait(false);
         List<SnapshotFile> sameBasename = snapshot.Files
             .Where(file => string.Equals(Path.GetFileName(file.Path.Replace('\\', '/')), _model.FileName, StringComparison.Ordinal))
             .ToList();
+        if (sameBasename.Count > 1 && !string.IsNullOrWhiteSpace(_model.Provenance?.RepoFilePath))
+        {
+            List<SnapshotFile> exact = sameBasename
+                .Where(file => string.Equals(file.Path.Replace('\\', '/'), _model.Provenance.RepoFilePath.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (exact.Count == 1) sameBasename = exact;
+        }
         if (sameBasename.Count != 1)
             return NoUpdate(sameBasename.Count == 0
                 ? "The installed variant no longer exists in the upstream repository."

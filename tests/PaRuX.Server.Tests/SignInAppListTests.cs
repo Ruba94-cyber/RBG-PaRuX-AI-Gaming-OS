@@ -7,6 +7,12 @@ namespace PaRuX.Server.Tests;
 
 public sealed class SignInAppListTests : IDisposable
 {
+    [WindowsFact("Requires Windows SetupAPI and present devices.")]
+    public void Present_device_probe_reads_real_windows_instance_ids()
+    {
+        Assert.Contains(PresentDeviceInstanceIds.Read(), id => id.Contains('\\'));
+    }
+
     private const string GoodAumid = "Contoso.App_8wekyb3d8bbwe!App";
     private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-signin-" + Guid.NewGuid().ToString("N"));
 
@@ -40,8 +46,8 @@ public sealed class SignInAppListTests : IDisposable
     }
 
     private static SignInAppListService Svc(FakeLauncher l, Func<bool>? gaming = null, Func<bool>? console = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null) =>
-        new(l, gaming ?? (() => false), console ?? (() => false), delay ?? ((_, ct) => { ct.ThrowIfCancellationRequested(); return Task.CompletedTask; }));
+        Func<TimeSpan, CancellationToken, Task>? delay = null, Func<IReadOnlyCollection<string>>? presentDevices = null) =>
+        new(l, gaming ?? (() => false), console ?? (() => false), delay ?? ((_, ct) => { ct.ThrowIfCancellationRequested(); return Task.CompletedTask; }), presentDevices);
 
     private SignInAppList List(bool enabled, params SignInAppEntry[] apps) =>
         new(enabled, new SignInAppListSettings(1, 1, 2, 1, 1), apps);
@@ -59,6 +65,31 @@ public sealed class SignInAppListTests : IDisposable
         Assert.Equal(SignInAppKind.Appx, r.Value.Apps[1].Kind);
         Assert.Equal(4, r.Value.Settings.LaunchSpacingSeconds);
         Assert.True(r.Value.Apps[0].SkipInConsole);
+        Assert.False(r.Value.Apps[0].SkipOnDesktop);
+        Assert.Empty(r.Value.Apps[0].RequiredDeviceIds ?? []);
+    }
+
+    [Fact]
+    public void Parse_DeviceAndModeGates_AreAcceptedAndNormalizedForMatching()
+    {
+        string json = Json(new object[] { new { Name = "Razer", Kind = "exe", Path = Exe(), SkipOnDesktop = true,
+            RequiredDeviceIds = new[] { " USB\\VID_1532&PID_0099 ", "USB\\VID_1532&PID_02E3" } } });
+        SignInAppListParseResult parsed = SignInAppListPolicy.Parse(json);
+        Assert.True(parsed.Ok, string.Join("; ", parsed.Errors));
+        SignInAppEntry entry = Assert.Single(parsed.Value!.Apps);
+        Assert.True(entry.SkipOnDesktop);
+        Assert.Equal(["USB\\VID_1532&PID_0099", "USB\\VID_1532&PID_02E3"], entry.RequiredDeviceIds);
+        Assert.True(SignInAppListPolicy.RequiredDevicesPresent(entry.RequiredDeviceIds,
+            ["USB\\VID_1532&PID_0099&REV_0100\\MOUSE", "USB\\VID_1532&PID_02E3\\KEYBOARD"]));
+        Assert.False(SignInAppListPolicy.RequiredDevicesPresent(entry.RequiredDeviceIds, ["USB\\VID_1532&PID_0099\\MOUSE"]));
+    }
+
+    [Fact]
+    public void RequiredDeviceIds_RejectUnsafeOrUnboundedValues()
+    {
+        Assert.NotNull(SignInAppListPolicy.ValidateRequiredDeviceIds(["USB\\VID_1234&PID_5678", "bad id"]));
+        Assert.NotNull(SignInAppListPolicy.ValidateRequiredDeviceIds(Enumerable.Range(0, SignInAppListPolicy.MaxRequiredDeviceIds + 1).Select(i => "ID" + i)));
+        Assert.False(SignInAppListPolicy.Parse(Json(new object[] { new { Name = "Bad", Kind = "exe", Path = Exe(), RequiredDeviceIds = "USB\\VID_1234" } })).Ok);
     }
 
     [Fact]
@@ -205,6 +236,40 @@ public sealed class SignInAppListTests : IDisposable
             new SignInAppEntry("Keep", SignInAppKind.Exe, Exe("k.exe"))), default);
         Assert.Equal(["Keep"], l.Launched);
         Assert.Equal(SignInAppOutcome.SkippedConsoleMode, s.Results[0].Outcome);
+    }
+
+    [Fact]
+    public async Task Run_DesktopMode_SkipsConsoleOnlyApps()
+    {
+        var launcher = new FakeLauncher();
+        SignInRunSnapshot run = await Svc(launcher).RunAsync(List(true,
+            new SignInAppEntry("Console", SignInAppKind.Exe, Exe("console.exe"), SkipOnDesktop: true),
+            new SignInAppEntry("Both", SignInAppKind.Exe, Exe("both.exe"))), default);
+        Assert.Equal(["Both"], launcher.Launched);
+        Assert.Equal(SignInAppOutcome.SkippedDesktopMode, run.Results[0].Outcome);
+    }
+
+    [Fact]
+    public async Task Run_RequiresEveryConfiguredDevice_AndFailsClosedWhenProbeFails()
+    {
+        var launcher = new FakeLauncher();
+        var gated = new SignInAppEntry("Razer", SignInAppKind.Exe, Exe("razer.exe"),
+            RequiredDeviceIds: ["USB\\VID_1532&PID_0099", "USB\\VID_1532&PID_02E3"]);
+        SignInRunSnapshot missing = await Svc(launcher, presentDevices: () => ["USB\\VID_1532&PID_0099\\MOUSE"])
+            .RunAsync(List(true, gated), default);
+        Assert.Equal(SignInAppOutcome.SkippedRequiredDeviceMissing, Assert.Single(missing.Results).Outcome);
+        Assert.Empty(launcher.Launched);
+
+        SignInRunSnapshot probeFailed = await Svc(launcher, presentDevices: () => throw new InvalidOperationException())
+            .RunAsync(List(true, gated), default);
+        Assert.Equal(SignInAppOutcome.SkippedRequiredDeviceMissing, Assert.Single(probeFailed.Results).Outcome);
+        Assert.Empty(launcher.Launched);
+
+        SignInRunSnapshot present = await Svc(launcher, presentDevices: () =>
+            ["USB\\VID_1532&PID_0099\\MOUSE", "USB\\VID_1532&PID_02E3\\KEYBOARD"])
+            .RunAsync(List(true, gated), default);
+        Assert.Equal(SignInAppOutcome.Launched, Assert.Single(present.Results).Outcome);
+        Assert.Equal(["Razer"], launcher.Launched);
     }
 
     [Fact]

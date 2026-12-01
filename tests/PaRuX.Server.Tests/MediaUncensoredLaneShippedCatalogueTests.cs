@@ -56,7 +56,7 @@ public sealed class MediaUncensoredLaneShippedCatalogueTests
         string automatic = MediaHubPresenter.UncensoredPointer(view, "Automatic");
         string uncensored = MediaHubPresenter.UncensoredPointer(view, "Uncensored");
 
-        Assert.Contains("Chroma1-HD", standardLane);
+        Assert.Contains("Uncensored models are listed", standardLane);
         Assert.Contains("Uncensored tab", standardLane);
         Assert.Contains("explicit adult prompt", standardLane);
         Assert.Contains("only when the prompt explicitly asks", automatic);

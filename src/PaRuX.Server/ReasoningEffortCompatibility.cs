@@ -52,8 +52,22 @@ internal static class ReasoningEffortCompatibility
         return ranked.OrderBy(s => s.Rank).First().Value;
     }
 
-    private static readonly TimeSpan SupportedTtl = TimeSpan.FromSeconds(30);
-    private static readonly ConcurrentDictionary<string, (DateTime AtUtc, IReadOnlyCollection<string>? Supported)> SupportedCache = new(StringComparer.OrdinalIgnoreCase);
+    internal readonly record struct TemplateCompatibility(
+        IReadOnlyCollection<string>? SupportedEfforts,
+        bool SupportsEnableThinking);
+
+    private static readonly TimeSpan SupportedTtl = TimeSpan.FromMinutes(5);
+    private static readonly ConcurrentDictionary<string, (DateTime AtUtc, TemplateCompatibility Compatibility)> SupportedCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Parses both supported reasoning_effort values and whether the template honors enable_thinking.</summary>
+    internal static TemplateCompatibility ParseCompatibility(string? template) =>
+        new(
+            ParseSupported(template),
+            !string.IsNullOrEmpty(template) && template.Contains("enable_thinking", StringComparison.Ordinal));
+
+    /// <summary>True when the template's validated effort set includes an explicit zero-thinking tier.</summary>
+    internal static bool HasZeroThinkingEffort(IReadOnlyCollection<string>? supported) =>
+        supported != null && supported.Any(s => s is "none" or "minimal" or "off");
 
     /// <summary>Drops cached template vocabularies (a model swap serves a different template).</summary>
     internal static void Invalidate() => SupportedCache.Clear();
@@ -63,26 +77,30 @@ internal static class ReasoningEffortCompatibility
     /// large and constant for a loaded model, so a successful read is cached briefly: fetching it on
     /// every chat turn put an extra HTTP round trip and JSON parse in front of the first token.
     /// </summary>
-    internal static async Task<IReadOnlyCollection<string>?> GetSupportedAsync(HttpClient http, string endpoint, CancellationToken ct)
+    internal static async Task<IReadOnlyCollection<string>?> GetSupportedAsync(HttpClient http, string endpoint, CancellationToken ct) =>
+        (await GetCompatibilityAsync(http, endpoint, ct).ConfigureAwait(false)).SupportedEfforts;
+
+    /// <summary>Reads and caches both the supported reasoning_effort set and enable_thinking support from /props.</summary>
+    internal static async Task<TemplateCompatibility> GetCompatibilityAsync(HttpClient http, string endpoint, CancellationToken ct)
     {
         string key = endpoint.TrimEnd('/');
         if (SupportedCache.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.AtUtc < SupportedTtl)
-            return hit.Supported;
+            return hit.Compatibility;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
             using HttpResponseMessage response = await http.GetAsync(key + "/props", timeout.Token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return null;
+            if (!response.IsSuccessStatusCode) return default;
             using JsonDocument props = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
-            IReadOnlyCollection<string>? supported =
-                props.RootElement.TryGetProperty("chat_template", out JsonElement template) && template.ValueKind == JsonValueKind.String
-                    ? ParseSupported(template.GetString())
-                    : null;
-            SupportedCache[key] = (DateTime.UtcNow, supported);
-            return supported;
+            string? template = props.RootElement.TryGetProperty("chat_template", out JsonElement templateNode) && templateNode.ValueKind == JsonValueKind.String
+                ? templateNode.GetString()
+                : null;
+            TemplateCompatibility compat = ParseCompatibility(template);
+            SupportedCache[key] = (DateTime.UtcNow, compat);
+            return compat;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException) { return null; }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException) { return default; }
     }
 }

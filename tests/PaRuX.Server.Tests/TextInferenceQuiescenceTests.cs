@@ -81,10 +81,39 @@ public sealed class TextInferenceQuiescenceTests
     {
         using IDisposable port = LocalAiPaths.UseTextPortForTests(FreePort());
         using IDisposable owners = TextInferenceQuiescence.OverrideListenerOwnersForTests(_ => new[] { 4242 });
+        using IDisposable names = TextInferenceQuiescence.OverrideProcessNamesForTests(_ => "llama-server");
 
         TextRuntimeStateUnavailableException error = await Assert.ThrowsAsync<TextRuntimeStateUnavailableException>(
             () => TextInferenceQuiescence.WaitForIdleAsync(TimeSpan.FromSeconds(2), CancellationToken.None));
         Assert.Contains("slot processing state", error.Message);
+    }
+
+    [Fact]
+    public async Task Silent_foreign_app_on_the_text_port_is_not_a_runtime_and_does_not_block_a_cold_chat()
+    {
+        // Real finding 2026-11-30: a silent non-PaRuX listener on 1234 before the first launch made every chat 503.
+        using IDisposable port = LocalAiPaths.UseTextPortForTests(FreePort());
+        using IDisposable owners = TextInferenceQuiescence.OverrideListenerOwnersForTests(_ => new[] { 4242 });
+        using IDisposable names = TextInferenceQuiescence.OverrideProcessNamesForTests(_ => "SomeVendorAgent");
+
+        TextInferenceQuiescence.SlotProbe probe = await TextInferenceQuiescence.ProbeAsync(CancellationToken.None);
+        Assert.Equal(TextInferenceQuiescence.SlotState.TextServerAbsent, probe.State);
+        await TextInferenceQuiescence.WaitForIdleAsync(TimeSpan.FromSeconds(2), CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData("llama-server")]
+    [InlineData("koboldcpp_cu12")]
+    [InlineData("python")]
+    [InlineData(null)]
+    public async Task Unreachable_runtime_like_or_unreadable_owner_still_fails_closed(string? name)
+    {
+        using IDisposable port = LocalAiPaths.UseTextPortForTests(FreePort());
+        using IDisposable owners = TextInferenceQuiescence.OverrideListenerOwnersForTests(_ => new[] { 4242 });
+        using IDisposable names = TextInferenceQuiescence.OverrideProcessNamesForTests(_ => name);
+
+        await Assert.ThrowsAsync<TextRuntimeStateUnavailableException>(
+            () => TextInferenceQuiescence.WaitForIdleAsync(TimeSpan.FromSeconds(2), CancellationToken.None));
     }
 
     [Fact]

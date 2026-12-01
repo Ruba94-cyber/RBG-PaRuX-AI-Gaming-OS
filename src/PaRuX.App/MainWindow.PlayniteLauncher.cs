@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -19,6 +20,17 @@ public sealed partial class MainWindow
 {
     private PlayniteLauncherSurface? _plSurface;
     private ContentDialog? _plDialog;
+    private int _playniteLauncherOpening;
+    private int _playniteLauncherClosing;
+    private PlayniteLauncherAction? _pendingLauncherAction;
+    private bool _pendingLauncherGamepad;
+    private bool _pendingLauncherFromRequest;
+
+    // True only while the Console launcher surface is active. The established
+    // handoff flag remains the source of truth once Playnite Fullscreen owns
+    // the screen; this covers the real launcher interval, including raw-pad
+    // navigation before the handoff completes.
+    private volatile bool _playniteConsoleLauncherActive;
 
     /// <summary>True while the launcher is what the pad is operating (so the Console navigation code also acts outside fullscreen Console mode).</summary>
     private bool PlayniteLauncherOpen => _plSurface is not null;
@@ -28,10 +40,35 @@ public sealed partial class MainWindow
 
     internal async Task ShowPlayniteLauncherAsync(PlayniteLauncherAction action, bool gamepad, bool fromRequest)
     {
+        bool ownsOpening = false;
+        bool ownsSurface = false;
+        PlayniteLauncherSurface? surface = null;
         try
         {
             if (App.IsShuttingDown || CorporateMode.IsActive) return;
             if (action == PlayniteLauncherAction.None) action = PlayniteLauncherAction.Open;
+            PlayniteLauncherRequestDisposition disposition = PlayniteLauncherRequestPolicy.Decide(
+                _plSurface is not null,
+                Volatile.Read(ref _playniteLauncherOpening) != 0,
+                Volatile.Read(ref _playniteLauncherClosing) != 0);
+            if (disposition == PlayniteLauncherRequestDisposition.QueueLatest)
+            {
+                // The current surface is being disposed. Keep only the latest
+                // request and replay it after the owner releases the gate.
+                _pendingLauncherAction = action;
+                _pendingLauncherGamepad = gamepad;
+                _pendingLauncherFromRequest = fromRequest;
+                return;
+            }
+            if (disposition == PlayniteLauncherRequestDisposition.Ignore) return;
+            // Requests arriving while a surface is being created must not
+            // race the async preflight into creating a second dialog. Once a
+            // surface exists, requests continue to run inside that surface.
+            if (_plSurface is null)
+            {
+                if (Interlocked.Exchange(ref _playniteLauncherOpening, 1) != 0) return;
+                ownsOpening = true;
+            }
             // A direct controller, tray shortcut or second-instance request
             // MUST NOT move PaRuX over a running game before Core can refuse
             // the actual Playnite start. Reject here before PadBringForward.
@@ -60,6 +97,13 @@ public sealed partial class MainWindow
             PadBringForward();
             if (_plSurface is { } open)
             {
+                if (Volatile.Read(ref _playniteLauncherClosing) != 0)
+                {
+                    _pendingLauncherAction = action;
+                    _pendingLauncherGamepad = gamepad;
+                    _pendingLauncherFromRequest = fromRequest;
+                    return;
+                }
                 await open.RunAsync(action, fromRequest);   // already open: the request runs inside it
                 return;
             }
@@ -74,9 +118,10 @@ public sealed partial class MainWindow
                 CloseButtonText = PadT("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.None
             };
-            var surface = new PlayniteLauncherSurface(DispatcherQueue, large, settingsOnly,
+            surface = new PlayniteLauncherSurface(DispatcherQueue, large, settingsOnly,
                 () => { try { dialog.Hide(); } catch (Exception ex) { Log.Write("Playnite launcher close failed: " + ex.GetType().Name); } },
                 onSubPage => dialog.CloseButtonText = onSubPage ? PadT("Back", "Indietro") : PadT("Close", "Chiudi"));
+            ownsSurface = true;
             dialog.Content = new ScrollViewer { Content = surface.Root, MaxHeight = large ? 720 : 560, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(dialog, "PlayniteLauncher_Dialog");
             // B / Escape / the close button: on Settings or Shortcuts they go back one page first; only on the main page they close.
@@ -85,6 +130,7 @@ public sealed partial class MainWindow
 
             _plSurface = surface;
             _plDialog = dialog;
+            _playniteConsoleLauncherActive = action == PlayniteLauncherAction.Console;
             StartConsoleRawPad();   // pads WinUI does not drive (for example Stadia) can operate the launcher too
             surface.Start();
             _ = surface.RunAsync(action, fromRequest);
@@ -96,19 +142,61 @@ public sealed partial class MainWindow
             }
             finally
             {
-                surface.Dispose();
-                _plSurface = null;
-                _plDialog = null;
-                StopConsoleRawPad();
+                Interlocked.Exchange(ref _playniteLauncherClosing, 1);
+                CleanupPlayniteLauncherSurface(surface, clearOwner: true);
             }
         }
         catch (Exception ex)
         {
             Log.Write("Playnite launcher failed: " + ex.GetType().Name + ": " + ex.Message);
-            _plSurface = null;
-            _plDialog = null;
+            // A request routed into an already-open surface must not tear down
+            // that surface or its raw-pad reader when only its action failed.
+            if (surface is not null)
+            {
+                CleanupPlayniteLauncherSurface(surface, clearOwner: ownsSurface);
+            }
+            if (ownsSurface)
+            {
+                _plSurface = null;
+                _plDialog = null;
+                _playniteConsoleLauncherActive = false;
+                StopConsoleRawPad();
+            }
+        }
+        finally
+        {
+            if (ownsOpening)
+            {
+                Interlocked.Exchange(ref _playniteLauncherOpening, 0);
+                if (!App.IsShuttingDown && _pendingLauncherAction is PlayniteLauncherAction pending)
+                {
+                    _pendingLauncherAction = null;
+                    _ = ShowPlayniteLauncherAsync(pending, _pendingLauncherGamepad, _pendingLauncherFromRequest);
+                }
+            }
         }
     }
+
+    private void CleanupPlayniteLauncherSurface(PlayniteLauncherSurface surface, bool clearOwner)
+    {
+        Interlocked.Exchange(ref _playniteLauncherClosing, 1);
+        try { surface.Dispose(); }
+        catch (Exception cleanupEx) { Log.Write("Playnite launcher cleanup failed: " + cleanupEx.GetType().Name); }
+        finally
+        {
+            if (clearOwner)
+            {
+                _plSurface = null;
+                _plDialog = null;
+                _playniteConsoleLauncherActive = false;
+                StopConsoleRawPad();
+            }
+            Interlocked.Exchange(ref _playniteLauncherClosing, 0);
+        }
+    }
+
+    /// <summary>Tracks the mode selected inside the generic launcher while its surface is open.</summary>
+    internal void SetPlayniteConsoleLauncherActive(bool active) => _playniteConsoleLauncherActive = active;
 
     /// <summary>
     /// Start-up resolution (arguments, held Ctrl/Shift) for this process. An explicit launcher request replaces the automatic Console/TV

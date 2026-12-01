@@ -217,6 +217,10 @@ public sealed class DxgiAdapterMemoryBudgetTests
         await provider.GetSnapshotAsync(CancellationToken.None);
         t += TimeSpan.FromSeconds(2);
         await provider.GetSnapshotAsync(CancellationToken.None);
+        // The sample may be started on the thread pool; under a loaded regression it can begin after the second call returns
+        // (seen 2026-12-01: Calls was still 0). Wait for it to start, then prove a second one never starts while it hangs.
+        for (int i = 0; i < 200 && hang.Calls == 0; i++) await Task.Delay(10);
+        await Task.Delay(100);
         Assert.Equal(1, hang.Calls);
         hang.Release();
     }

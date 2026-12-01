@@ -57,6 +57,9 @@ namespace PaRuX.Views
         /// <summary>Opens the Image tab (used by the "Create an image" quick action).</summary>
         public void ShowImageMode() => SelectMode("Image");
 
+        /// <summary>Opens the Music tab (used by Model Hub audio handoff).</summary>
+        public void ShowMusicMode() => SelectMode("Music");
+
         private void SelectMode(string name)
         {
             if (_modeBar != null && _modeItems.TryGetValue(name, out SelectorBarItem? item)) _modeBar.SelectedItem = item;

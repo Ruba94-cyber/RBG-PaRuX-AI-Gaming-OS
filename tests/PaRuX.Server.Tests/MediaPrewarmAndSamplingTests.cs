@@ -346,6 +346,21 @@ public sealed class ImageGraphSamplingTests
         Assert.Equal(cfg, (double?)sampling["cfg"]);
     }
 
+    [Fact]
+    public void Qwen_image_2_1_turbo_hint_reaches_the_sampler_node_not_vaedecode()
+    {
+        // Real ComfyUI run 2026-11-30: node "8" of this template is VAEDecode; the KSampler is "7".
+        JsonObject request = Template("qwen-image-2.1-api.json");
+        Assert.Equal("VAEDecode", (string?)request["prompt"]!["8"]!["class_type"]);
+
+        MediaImageGraph.ApplySampling(request, new MediaSamplingHint(8, 1.0, null, null));
+
+        JsonObject sampler = request["prompt"]!["7"]!["inputs"]!.AsObject();
+        Assert.Equal(8, (int?)sampler["steps"]);
+        Assert.Equal(1.0, (double?)sampler["cfg"]);
+        Assert.Null(request["prompt"]!["8"]!["inputs"]!["steps"]);
+    }
+
     [Theory]
     [InlineData("sdxl", "sd_xl_base_1.0.safetensors")]
     [InlineData("sdxl", "Juggernaut-XL_v9.safetensors")]

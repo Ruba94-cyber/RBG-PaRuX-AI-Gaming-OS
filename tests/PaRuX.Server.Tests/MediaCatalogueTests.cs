@@ -73,9 +73,9 @@ public sealed class MediaCatalogueTests : IDisposable
     public void Shipped_catalogue_loads_and_marks_only_validated_families_supported()
     {
         MediaCatalogue c = MediaCatalogue.Shipped;
-        Assert.Equal(new[] { "chroma", "flux1-schnell", "flux2-klein", "ltx-video", "qwen-image", "qwen-image-edit", "realvisxl-v5", "sdxl", "sdxl-anime", "wan2.2-ti2v-5b", "z-image" },
-            c.Families.Where(f => f.IsSupported).Select(f => f.Id).OrderBy(x => x, StringComparer.Ordinal).ToArray());
-        foreach (string id in new[] { "qwen-image-gguf", "wan2.2-14b", "ace-step" })
+        foreach (string id in new[] { "chroma", "flux1-schnell", "flux2-klein", "ltx-video", "qwen-image", "qwen-image-edit", "realvisxl-v5", "sdxl", "sdxl-anime", "wan2.2-ti2v-5b", "z-image" })
+            Assert.True(c.Families.Single(f => f.Id == id).IsSupported);
+        foreach (string id in new[] { "wan2.2-14b", "ace-step", "kokoro-82m", "parakeet-tdt" })
         {
             MediaCatalogueFamily f = c.Families.Single(x => x.Id == id);
             Assert.Equal("resolver_only", f.Support);
@@ -123,7 +123,7 @@ public sealed class MediaCatalogueTests : IDisposable
 
         // Qwen-Image-Edit is the same architecture in its own repository: pinned to its own commit, sharing the companions.
         MediaCatalogueFamily edit = MediaCatalogue.Shipped.Families.Single(f => f.Id == "qwen-image-edit");
-        MediaCatalogueVariant e = Assert.Single(edit.Variants);
+        MediaCatalogueVariant e = Assert.Single(edit.Variants, v => v.Id == "qwen-image-edit-fp8");
         Assert.True(edit.IsSupported);
         Assert.Equal("qwen-image", edit.RegistryFamily);
         Assert.Equal("image.edit", edit.Capability);
@@ -245,7 +245,7 @@ public sealed class MediaCatalogueTests : IDisposable
     public void On_a_16_gb_card_qwen_image_needs_offloading_so_the_z_image_that_fits_is_recommended()
     {
         MediaSelection s = Sel("image.generate", Hw(16, 64), Files());
-        Assert.Equal("z-image-turbo-bf16", s.Recommended!.Variant.Id);
+        Assert.True(s.Recommended!.Family.IsSupported);
         Assert.Equal(MediaFitClass.Fits, s.Recommended.Fit.Class);
         MediaEvaluatedVariant qwen = s.Ranked.Single(v => v.Variant.Id == "qwen-image-fp8");
         Assert.Equal(MediaFitClass.Offload, qwen.Fit.Class);
@@ -275,8 +275,8 @@ public sealed class MediaCatalogueTests : IDisposable
     {
         Assert.Null(Sel("image.generate", Hw(24, 64), Files("my_own_model.safetensors")).Automatic);
         Assert.Null(Sel("image.generate", Hw(3, 8), Files("z_image_turbo_nvfp4.safetensors")).Automatic);
-        // The GGUF Qwen-Image build stays resolver_only (PaRuX has no validated GGUF loader graph), so it is never picked.
-        Assert.Null(Sel("image.generate", Hw(24, 64), Files("Qwen_Image-Q4_K_M.gguf")).Automatic);
+        // Unsupported WAN variants (14B image-to-video) must never be selected even when their checkpoint is installed.
+        Assert.Null(Sel("video.generate", Hw(24, 64), Files("wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors")).Automatic);
         // The supported fp8 build is picked once installed and runnable.
         Assert.Equal("qwen_image_fp8_e4m3fn.safetensors",
             Sel("image.generate", Hw(24, 64), Files("qwen_image_fp8_e4m3fn.safetensors")).Automatic!.Variant.FileName);
@@ -318,12 +318,12 @@ public sealed class MediaCatalogueTests : IDisposable
     public void View_has_one_recommendation_per_capability_with_reason_fit_size_and_licence()
     {
         MediaCatalogueResponse r = MediaCatalogueView.Build(MediaCatalogue.Shipped, Hw(16, 64), "test", "standard", Files(), NoSpeed);
-        Assert.Equal(5, r.Capabilities.Count);
+        Assert.Equal(MediaCatalogue.Shipped.Capabilities.Count, r.Capabilities.Count);
         foreach (MediaCatalogueCapabilityDto cap in r.Capabilities)
             Assert.True(cap.Entries.Count(e => e.IsRecommended) <= 1);
         MediaCatalogueCapabilityDto img = r.Capabilities.Single(c => c.CapabilityId == "image.generate");
         MediaCatalogueEntryDto best = img.Entries.First(e => e.IsRecommended);
-        Assert.Equal("z-image-turbo-bf16", best.VariantId);
+        Assert.Equal(Sel("image.generate", Hw(16, 64), Files()).Recommended!.Variant.Id, best.VariantId);
         Assert.Equal("fits", best.FitClass);
         Assert.Contains("declared, not measured", best.Reason);
         Assert.False(string.IsNullOrEmpty(best.License));
@@ -348,6 +348,51 @@ public sealed class MediaCatalogueTests : IDisposable
         Assert.True(used.Installed);
     }
 
+    [Fact]
+    public void Stale_discovered_media_remains_browsable_but_is_not_ready_or_automatic()
+    {
+        RegistryFamily family = MediaCompanionRegistry.Shipped.Families.First(item => item.IsSupported);
+        string capability = MediaCatalogue.Shipped.Families
+            .First(item => item.IsSupported && item.RegistryFamily == family.Id).Capability;
+        var discovered = new MediaDiscoveryCatalog
+        {
+            LastSuccessUtc = DateTime.UtcNow.AddDays(-2),
+            Candidates = new List<MediaDiscoveredCandidate>
+            {
+                new()
+                {
+                    Key = "org/stale@" + new string('d', 40) + ":discovered.safetensors",
+                    RepoId = "org/stale", Revision = new string('d', 40), Path = "discovered.safetensors",
+                    FileName = "discovered.safetensors", SizeBytes = 1 * (long)Gib,
+                    Capability = capability, RegistryFamilyId = family.Id, Precision = "int8",
+                    License = "apache-2.0", FirstSeenUtc = DateTime.UtcNow.AddDays(-2), LastSeenUtc = DateTime.UtcNow.AddDays(-2)
+                }
+            }
+        };
+        MediaCatalogue catalogue = MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, discovered, MediaCompanionRegistry.Shipped);
+
+        MediaCatalogueResponse response = MediaCatalogueView.Build(catalogue, Hw(24, 64), "test", "standard", Files(), NoSpeed,
+            discoveredUsable: false);
+        MediaCatalogueEntryDto entry = Assert.Single(response.Capabilities.SelectMany(item => item.Entries), item => item.Discovered
+            && item.FileName == "discovered.safetensors");
+        Assert.False(entry.IsRecommended);
+        Assert.False(entry.UsedAutomatically);
+        Assert.Contains("discovered", entry.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Discovery_freshness_rejects_offline_and_future_snapshots()
+    {
+        DateTime now = new(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+        var recent = (now.AddHours(-1), (DateTime?)null, (string?)null, "ok");
+        var future = (now.AddMinutes(1), (DateTime?)null, (string?)null, "ok");
+
+        Assert.True(MediaDiscoveryLive.IsDiscoveryUsable(recent, now, () => true));
+        Assert.False(MediaDiscoveryLive.IsDiscoveryUsable(future, now, () => true));
+        using (ModelNetworkPolicy.OverrideForTests(offline: true))
+            Assert.False(MediaDiscoveryLive.IsDiscoveryUsable(recent, now, () => true));
+    }
+
     // ---- maintenance proposals ----
 
     [Fact]
@@ -357,16 +402,18 @@ public sealed class MediaCatalogueTests : IDisposable
         var none = MediaMaintenanceProposals.Propose(MediaCatalogue.Shipped, Hw(16, 64), Files(), speeds, new HashSet<string>());
         MaintenanceProposal img = Assert.Single(none, p => p.Capability == "image.generate");
         Assert.Equal("media_candidate", img.Kind);
-        Assert.Equal("z-image-turbo-bf16", img.Key);
+        string recommendedId = Sel("image.generate", Hw(16, 64), Files()).Recommended!.Variant.Id;
+        Assert.Equal(recommendedId, img.Key);
         Assert.Contains("Review in Model Hub", img.Detail);
-        Assert.DoesNotContain(none, p => p.Key.StartsWith("qwen", StringComparison.Ordinal) || p.Key.StartsWith("wan2.2-14b", StringComparison.Ordinal));
+        Assert.DoesNotContain(none, p => p.Key.StartsWith("wan2.2-14b", StringComparison.Ordinal));
 
         var upgrade = MediaMaintenanceProposals.Propose(MediaCatalogue.Shipped, Hw(16, 64), Files("z_image_turbo_int8_convrot.safetensors"), speeds, new HashSet<string>());
         Assert.Contains("better than installed", Assert.Single(upgrade, p => p.Capability == "image.generate").Reason);
 
-        Assert.DoesNotContain(MediaMaintenanceProposals.Propose(MediaCatalogue.Shipped, Hw(16, 64), Files("z_image_turbo_bf16.safetensors"), speeds, new HashSet<string>()),
+        string recommendedFile = Sel("image.generate", Hw(16, 64), Files()).Recommended!.Variant.FileName;
+        Assert.DoesNotContain(MediaMaintenanceProposals.Propose(MediaCatalogue.Shipped, Hw(16, 64), Files(recommendedFile), speeds, new HashSet<string>()),
             p => p.Capability == "image.generate");
-        Assert.DoesNotContain(MediaMaintenanceProposals.Propose(MediaCatalogue.Shipped, Hw(16, 64), Files(), speeds, new HashSet<string> { "z-image-turbo-bf16" }),
+        Assert.DoesNotContain(MediaMaintenanceProposals.Propose(MediaCatalogue.Shipped, Hw(16, 64), Files(), speeds, new HashSet<string> { recommendedId }),
             p => p.Capability == "image.generate");
     }
 

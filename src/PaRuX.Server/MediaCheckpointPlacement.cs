@@ -43,14 +43,22 @@ internal static class MediaCheckpointPlacement
         _ => null
     };
 
-    /// <summary>Places a staged main-model .safetensors (downloaded into the text-model folder) into the ComfyUI folder its family needs.
-    /// Never replaces a different file already at the destination and never touches anything that is not a .safetensors file.
+    /// <summary>Places a staged main-model checkpoint (.safetensors or diffusion .gguf) into the ComfyUI folder its family needs.
+    /// Never replaces a different file already at the destination and never touches non-media chat .gguf files.
     /// With <paramref name="keepSource"/> the source stays (a copy) so a file the user manages is never removed.</summary>
-    internal static MediaPlacementResult PlaceMainModel(string stagedPath, bool keepSource = false)
+    internal static MediaPlacementResult PlaceMainModel(string stagedPath, bool keepSource = false, bool forceMediaPlacement = false)
     {
         string name = Path.GetFileName(stagedPath);
-        if (!name.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || !File.Exists(stagedPath))
-            return new MediaPlacementResult(MediaPlacementOutcome.NotApplicable, stagedPath, "Not a .safetensors media checkpoint on disk; left where it is.");
+        bool isSafetensors = name.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase);
+        bool isGguf = name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase);
+        if ((!isSafetensors && !isGguf) || !File.Exists(stagedPath))
+            return new MediaPlacementResult(MediaPlacementOutcome.NotApplicable, stagedPath, "Not a .safetensors or .gguf media checkpoint on disk; left where it is.");
+        if (isGguf && !forceMediaPlacement)
+        {
+            MediaFamilyDetection ggufDetection = MediaFamilyDetector.DetectFile(stagedPath, MediaCompanionRegistry.Shipped);
+            if (ggufDetection.FamilyId is null)
+                return new MediaPlacementResult(MediaPlacementOutcome.NotApplicable, stagedPath, "Not a diffusion .gguf media checkpoint; left where it is.");
+        }
         if (!Directory.Exists(LocalAiPaths.ComfyApp))
             return new MediaPlacementResult(MediaPlacementOutcome.Deferred, stagedPath,
                 "ComfyUI is not installed yet, so " + name + " stays in the model folder and moves into ComfyUI when you install it.");

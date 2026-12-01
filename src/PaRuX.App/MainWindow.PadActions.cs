@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -25,6 +26,9 @@ public sealed partial class MainWindow
         if (_padActionsStarted) return;
         _padActionsStarted = true;
         PadActionListener.Current.ActionFired += OnPadActionFired;
+        PadActionListener.Current.SetProfileProvider(() => PadControllerProfileResolver.Resolve(
+            GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive(),
+            _playniteConsoleHandoffActive || _playniteConsoleLauncherActive));
         PadActionListener.Current.Start(_dispatcher);
     }
 
@@ -41,8 +45,19 @@ public sealed partial class MainWindow
     private void OnPadActionFired(PadButtonBinding binding, string device)
     {
         if (App.IsShuttingDown || _padActionBusy) return;   // one action at a time: a press during a running action is dropped
-        _ = RunPadActionAsync(binding.ActionId);
+        _ = RunPadActionAsync(binding.ActionId, binding);
     }
+
+    private static bool IsPadExtraAction(PadActionId action) =>
+        action is PadActionId.OnScreenKeyboard or PadActionId.SendHotkey or PadActionId.RunProgram or PadActionId.CloseForegroundWindow;
+
+    /// <summary>While a game is active, the desktop-input actions run only from a row the owner put in the Gaming table, so a Desktop
+    /// shortcut or program never reaches a game by accident.</summary>
+    /// Sending keys and closing windows are never allowed while a game is active: PaRuX does not inject input into a game.
+    private static bool PadExtraAllowedWhileGaming(PadActionId action, PadButtonBinding? binding, bool gamingActive) =>
+        !gamingActive || !IsPadExtraAction(action)
+        || (action is not (PadActionId.SendHotkey or PadActionId.CloseForegroundWindow)
+            && binding is not null && SettingsStore.Current.Data.PadActions.EffectiveBindingsFor(PadControllerProfile.Gaming).Any(b => b == binding));
 
     /// <summary>True while the Games home (slim Games tools page) or its install/import sub-page is the visible workspace.</summary>
     private bool GamesWorkspaceVisible() =>
@@ -57,16 +72,27 @@ public sealed partial class MainWindow
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => tools.FocusPrimaryAction());
     }
 
-    internal async Task RunPadActionAsync(PadActionId action)
+    internal async Task RunPadActionAsync(PadActionId action, PadButtonBinding? binding = null)
     {
         _padActionBusy = true;
         try
         {
-            var ctx = new PadActionContext(GamingManager.Current.IsActive, false, GamesWorkspaceVisible());
+            // Carry the live Playnite Console handoff into policy evaluation. Existing bindings stay unchanged;
+            // mode-aware controller profiles can now consume this runtime fact.
+            // Keep the action gate aligned with the profile resolver: a locally launched game also
+            // owns the Gaming hard-off boundary, even before GamingManager has observed it.
+            bool gamingActive = GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive();
+            var ctx = new PadActionContext(gamingActive, _playniteConsoleHandoffActive, GamesWorkspaceVisible());
             PadActionDecision decision = PadActionPolicy.Decide(action, ctx);
             if (!decision.Allowed)
             {
                 PadToast(decision.Reason(PadItalian));
+                return;
+            }
+            if (!PadExtraAllowedWhileGaming(action, binding, gamingActive))
+            {
+                PadToast(PadT("Gaming is active: this action runs only from a row in the Gaming table.",
+                    "Gaming è attivo: questa azione funziona solo da una riga della tabella Gaming."));
                 return;
             }
             switch (action)
@@ -109,6 +135,19 @@ public sealed partial class MainWindow
                 case PadActionId.SwitchPlaynite:
                     await PadSwitchPlayniteAsync();
                     break;
+                case PadActionId.OnScreenKeyboard:
+                    if (!PadExtraActions.ShowOnScreenKeyboard())
+                        PadToast(PadT("The on-screen keyboard is not available on this PC.", "La tastiera su schermo non è disponibile su questo PC."));
+                    break;
+                case PadActionId.SendHotkey:
+                    PadSendHotkey(binding);
+                    break;
+                case PadActionId.RunProgram:
+                    PadRunProgram(binding);
+                    break;
+                case PadActionId.CloseForegroundWindow:
+                    PadCloseForegroundWindow();
+                    break;
                 case PadActionId.OpenSettings:
                     ShowPadControllerSettings();
                     break;
@@ -120,6 +159,59 @@ public sealed partial class MainWindow
             PadToast(PadT("The controller action failed.", "L'azione del controller non è riuscita."));
         }
         finally { _padActionBusy = false; }
+    }
+
+    // ---- desktop input actions (OSK, hotkey, run program, close window): helpers live in PadExtraActions ------------------------
+    private readonly PadExtraActions.ConfirmWindow _closeConfirm = new();
+
+    private void PadSendHotkey(PadButtonBinding? binding)
+    {
+        if (binding?.Argument is not string combo || !PadExtraActions.TryParseHotkey(combo, out ushort[] keys))
+        {
+            PadToast(PadT("This shortcut row has no valid key combination.", "Questa riga di scorciatoia non ha una combinazione valida."));
+            return;
+        }
+        if (!PadExtraActions.SendHotkey(keys))
+            PadToast(PadT("The shortcut could not be sent.", "La scorciatoia non è stata inviata."));
+    }
+
+    private void PadRunProgram(PadButtonBinding? binding)
+    {
+        string? path = binding?.Argument;
+        if (!PadExtraActions.IsRunPathUsable(path))
+        {
+            PadToast(PadT("That program is missing or is not a full path to an .exe or .lnk file.",
+                "Quel programma non c'è, oppure il percorso non è un file .exe o .lnk completo."));
+            return;
+        }
+        if (!PadExtraActions.RunProgram(path))
+            PadToast(PadT("The program could not be started.", "Il programma non è stato avviato."));
+    }
+
+    /// <summary>First press arms ("press again within 3 s"), the second press on the same window sends WM_CLOSE. Never a kill.</summary>
+    private void PadCloseForegroundWindow()
+    {
+        PadExtraActions.CloseRefusal refusal = PadExtraActions.CheckForegroundForClose(out IntPtr hwnd, out string title);
+        if (refusal != PadExtraActions.CloseRefusal.None)
+        {
+            _closeConfirm.Disarm();
+            PadToast(refusal switch
+            {
+                PadExtraActions.CloseRefusal.OwnWindow => PadT("PaRuX is the focused window, so it was not closed.", "PaRuX è la finestra attiva, quindi non è stata chiusa."),
+                PadExtraActions.CloseRefusal.Shell => PadT("The desktop and taskbar cannot be closed.", "Desktop e barra delle applicazioni non si possono chiudere."),
+                _ => PadT("No window to close.", "Nessuna finestra da chiudere."),
+            });
+            return;
+        }
+        if (_closeConfirm.Press(hwnd.ToInt64()) == PadExtraActions.ConfirmResult.Armed)
+        {
+            string name = title.Length == 0 ? PadT("this window", "questa finestra") : title.Length > 60 ? title[..60] + "…" : title;
+            PadToast(PadT("Press again within 3 s to close " + name, "Premi di nuovo entro 3 s per chiudere " + name));
+            return;
+        }
+        PadToast(PadExtraActions.PostCloseRequest(hwnd)
+            ? PadT("Close request sent.", "Richiesta di chiusura inviata.")
+            : PadT("The window did not accept the close request.", "La finestra non ha accettato la richiesta di chiusura."));
     }
 
     /// <summary>One shared entry for explicit controller settings requests from Games tools and pad actions.</summary>

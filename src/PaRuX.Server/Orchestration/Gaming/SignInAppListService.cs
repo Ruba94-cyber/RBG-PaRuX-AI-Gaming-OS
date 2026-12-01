@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
+using System.Text;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming;
@@ -15,6 +17,8 @@ public static partial class SignInAppListPolicy
     public const int MaxFileBytes = 256 * 1024;
     public const int MaxNameLength = 80;
     public const int MaxArgsLength = 1024;
+    public const int MaxRequiredDeviceIds = 8;
+    public const int MaxRequiredDeviceIdLength = 128;
 
     // Package family name (name_13-char publisher id) ! application id.
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9.\-]{1,63}_[a-z0-9]{13}![A-Za-z0-9][A-Za-z0-9.\-_]{0,63}$", RegexOptions.CultureInvariant)]
@@ -24,6 +28,31 @@ public static partial class SignInAppListPolicy
     private static partial Regex ProcessNameRegex();
 
     private static readonly char[] ShellMetaChars = ['&', '|', ';', '<', '>', '^', '`', '\n', '\r', '\0'];
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._\\&-]{0,127}$", RegexOptions.CultureInvariant)]
+    private static partial Regex DeviceIdRegex();
+
+    public static IReadOnlyList<string> NormalizeRequiredDeviceIds(IEnumerable<string>? ids) =>
+        (ids ?? Array.Empty<string>()).Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    public static string? ValidateRequiredDeviceIds(IEnumerable<string>? ids)
+    {
+        string[] values = NormalizeRequiredDeviceIds(ids).ToArray();
+        if (values.Length > MaxRequiredDeviceIds) return $"At most {MaxRequiredDeviceIds} required device IDs are allowed.";
+        if (values.Any(id => id.Length > MaxRequiredDeviceIdLength || !DeviceIdRegex().IsMatch(id)))
+            return "Required device IDs must be 1 to 128 letters, digits, backslashes, dots, underscores, ampersands or hyphens.";
+        return null;
+    }
+
+    /// <summary>All configured ID fragments must appear in at least one present device instance ID (case-insensitive).</summary>
+    public static bool RequiredDevicesPresent(IEnumerable<string>? requiredIds, IEnumerable<string>? presentIds)
+    {
+        string[] required = NormalizeRequiredDeviceIds(requiredIds).ToArray();
+        if (required.Length == 0) return true;
+        string[] present = (presentIds ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
+        return required.All(id => present.Any(found => found.Contains(id, StringComparison.OrdinalIgnoreCase)));
+    }
 
     public static bool IsValidAumid(string? aumid) => aumid is not null && aumid.Length <= 200 && AumidRegex().IsMatch(aumid);
 
@@ -52,6 +81,8 @@ public static partial class SignInAppListPolicy
         }
         if (e.Process is { Length: > 0 } && !IsValidProcessName(e.Process))
             return $"{e.Name}: the process name is not valid.";
+        string? deviceProblem = ValidateRequiredDeviceIds(e.RequiredDeviceIds);
+        if (deviceProblem is not null) return $"{e.Name}: {deviceProblem}";
 
         if (e.Kind == SignInAppKind.Exe)
         {
@@ -171,7 +202,8 @@ public static partial class SignInAppListPolicy
     {
         if (item.ValueKind != JsonValueKind.Object) { errors.Add("Every app must be an object."); return null; }
         string? name = null, kind = null, path = null, args = null, aumid = null, process = null;
-        bool skip = false;
+        bool skip = false, skipDesktop = false;
+        IReadOnlyList<string>? requiredDevices = null;
         foreach (JsonProperty p in item.EnumerateObject())
         {
             if (Is(p.Name, "Name")) name = Str(p);
@@ -181,12 +213,25 @@ public static partial class SignInAppListPolicy
             else if (Is(p.Name, "Aumid")) aumid = Str(p);
             else if (Is(p.Name, "Process")) process = Str(p);
             else if (Is(p.Name, "SkipInConsole")) skip = p.Value.ValueKind == JsonValueKind.True;
+            else if (Is(p.Name, "SkipOnDesktop")) skipDesktop = p.Value.ValueKind == JsonValueKind.True;
+            else if (Is(p.Name, "RequiredDeviceIds"))
+            {
+                if (p.Value.ValueKind != JsonValueKind.Array) { errors.Add($"{Clip(name ?? "An app")}: RequiredDeviceIds must be an array of strings."); continue; }
+                var ids = new List<string>();
+                foreach (JsonElement device in p.Value.EnumerateArray())
+                {
+                    if (device.ValueKind != JsonValueKind.String) { errors.Add($"{Clip(name ?? "An app")}: every required device ID must be a string."); continue; }
+                    ids.Add(device.GetString() ?? string.Empty);
+                }
+                requiredDevices = ids;
+            }
         }
         SignInAppKind k;
         if (string.Equals(kind, "exe", StringComparison.OrdinalIgnoreCase)) k = SignInAppKind.Exe;
         else if (string.Equals(kind, "appx", StringComparison.OrdinalIgnoreCase)) k = SignInAppKind.Appx;
         else { errors.Add($"{Clip(name ?? "An app")}: Kind must be exe or appx."); return null; }
-        return new SignInAppEntry(name ?? "", k, path, args, aumid, process, skip);
+        return new SignInAppEntry(name ?? "", k, path, args, aumid, process, skip, skipDesktop,
+            NormalizeRequiredDeviceIds(requiredDevices));
     }
 
     private static string? Str(JsonProperty p) => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : null;
@@ -261,17 +306,19 @@ public sealed class SignInAppListService
     private readonly Func<bool> _gamingActive;
     private readonly Func<bool> _consoleActive;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly Func<IReadOnlyCollection<string>> _presentDeviceIds;
     private readonly object _gate = new();
     private SignInRunSnapshot _snapshot = new(SignInRunState.Idle, 0, 0, []);
     private int _running;
 
     public SignInAppListService(ISignInAppLauncher launcher, Func<bool> gamingActive, Func<bool> consoleActive,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null, Func<IReadOnlyCollection<string>>? presentDeviceIds = null)
     {
         _launcher = launcher;
         _gamingActive = gamingActive;
         _consoleActive = consoleActive;
         _delay = delay ?? ((t, ct) => Task.Delay(t, ct));
+        _presentDeviceIds = presentDeviceIds ?? PresentDeviceInstanceIds.Read;
     }
 
     public SignInRunSnapshot Snapshot() { lock (_gate) return _snapshot; }
@@ -324,7 +371,17 @@ public sealed class SignInAppListService
     {
         string? problem = SignInAppListPolicy.ValidateEntry(app); // revalidate: the file may have become a link since import
         if (problem is not null) return new(app.Name, SignInAppOutcome.SkippedInvalid, 0, "invalid-entry");
-        if (app.SkipInConsole && _consoleActive()) return new(app.Name, SignInAppOutcome.SkippedConsoleMode, 0, "console-mode");
+        bool console = _consoleActive();
+        if (console && app.SkipInConsole) return new(app.Name, SignInAppOutcome.SkippedConsoleMode, 0, "console-mode");
+        if (!console && app.SkipOnDesktop) return new(app.Name, SignInAppOutcome.SkippedDesktopMode, 0, "desktop-mode");
+        if (app.RequiredDeviceIds is { Count: > 0 })
+        {
+            IReadOnlyCollection<string> present;
+            try { present = _presentDeviceIds(); }
+            catch (Exception) { present = Array.Empty<string>(); }
+            if (!SignInAppListPolicy.RequiredDevicesPresent(app.RequiredDeviceIds, present))
+                return new(app.Name, SignInAppOutcome.SkippedRequiredDeviceMissing, 0, "required-device-missing");
+        }
         string? probe = SignInAppListPolicy.ProbeName(app);
         if (probe is not null && SafeRunning(probe)) return new(app.Name, SignInAppOutcome.SkippedAlreadyRunning, 0, "already-running");
 
@@ -374,5 +431,54 @@ public sealed class SignInAppListService
         var snap = new SignInRunSnapshot(state, index, total, results.ToArray());
         lock (_gate) _snapshot = snap;
         return snap;
+    }
+}
+
+/// <summary>Read-only snapshot of present Windows device instance IDs. Failure returns an empty set so configured gates fail closed.</summary>
+internal static class PresentDeviceInstanceIds
+{
+    private const uint DigcfPresent = 0x2;
+    private const uint DigcfAllClasses = 0x4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SpDevInfoData { public uint Size; public Guid ClassGuid; public uint DevInst; public IntPtr Reserved; }
+
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr SetupDiGetClassDevsW(IntPtr classGuid, string? enumerator, IntPtr hwnd, uint flags);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiEnumDeviceInfo(IntPtr set, uint index, ref SpDevInfoData data);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiGetDeviceInstanceIdW(IntPtr set, ref SpDevInfoData data, StringBuilder? id, int size, out int required);
+    [DllImport("setupapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+
+    public static IReadOnlyCollection<string> Read()
+    {
+        var ids = new List<string>();
+        if (!OperatingSystem.IsWindows()) return ids;
+        IntPtr set = IntPtr.Zero;
+        try
+        {
+            set = SetupDiGetClassDevsW(IntPtr.Zero, null, IntPtr.Zero, DigcfPresent | DigcfAllClasses);
+            if (set == IntPtr.Zero || set == new IntPtr(-1)) return ids;
+            for (uint i = 0; i < 4096; i++)
+            {
+                var data = new SpDevInfoData { Size = (uint)Marshal.SizeOf<SpDevInfoData>() };
+                if (!SetupDiEnumDeviceInfo(set, i, ref data)) break;
+                bool measured = SetupDiGetDeviceInstanceIdW(set, ref data, null, 0, out int needed);
+                if ((!measured && Marshal.GetLastWin32Error() != 122) || needed is < 2 or > 2048) continue;
+                var buffer = new StringBuilder(needed);
+                if (SetupDiGetDeviceInstanceIdW(set, ref data, buffer, buffer.Capacity, out _)) ids.Add(buffer.ToString());
+            }
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or ExternalException or ArgumentException) { }
+        finally
+        {
+            if (set != IntPtr.Zero && set != new IntPtr(-1)) SetupDiDestroyDeviceInfoList(set);
+        }
+        return ids;
     }
 }

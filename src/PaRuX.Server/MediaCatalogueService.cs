@@ -7,12 +7,13 @@ internal static class MediaCatalogueView
 {
     internal static MediaCatalogueResponse Build(
         MediaCatalogue catalogue, MediaHardware hw, string hardwareSummary, string lane,
-        ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null)
+        ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
+        bool discoveredUsable = true)
     {
         var response = new MediaCatalogueResponse { CatalogueVersion = catalogue.Version, HardwareSummary = hardwareSummary };
         foreach (MediaCatalogueCapability cap in catalogue.Capabilities)
         {
-            MediaSelection sel = MediaSelectionEngine.Select(catalogue, cap.Id, lane, hw, installedFiles, lastJobSeconds, eligible);
+            MediaSelection sel = MediaSelectionEngine.Select(catalogue, cap.Id, lane, hw, installedFiles, lastJobSeconds, eligible, discoveredUsable);
             var dto = new MediaCatalogueCapabilityDto
             {
                 CapabilityId = cap.Id, Label = cap.Label,
@@ -26,7 +27,8 @@ internal static class MediaCatalogueView
             foreach (MediaEvaluatedVariant v in sel.Ranked)
             {
                 bool recommended = ReferenceEquals(v, sel.Recommended);
-                bool downloadable = v.Family.IsSupported && v.Variant.ListingVerified && !v.Variant.Bundled && v.Variant.DownloadUrl is not null;
+                bool unsupportedGguf = MediaCheckpointResolution.IsGguf(v.Variant.FileName) && !ComfyGgufNodeService.VerifiedForGates();
+                bool downloadable = v.Family.IsSupported && !unsupportedGguf && v.Variant.ListingVerified && !v.Variant.Bundled && v.Variant.DownloadUrl is not null;
                 var evidence = new List<string>
                 {
                     $"fit: {v.Fit.Reason}",
@@ -37,7 +39,7 @@ internal static class MediaCatalogueView
                 };
                 if (v.LastJobSeconds is { } s) evidence.Add($"last measured job on this PC: {s:0.#} s");
                 MediaDiscoveryMeta? disc = v.Variant.Discovery;
-                bool isBestProposed = disc is not null && ReferenceEquals(v, bestProposed.GetValueOrDefault(v.Variant.Lane));
+                bool isBestProposed = discoveredUsable && disc is not null && ReferenceEquals(v, bestProposed.GetValueOrDefault(v.Variant.Lane));
                 if (disc is not null)
                 {
                     evidence[1] = "size basis: exact_listing (Hugging Face file listing)";
@@ -53,8 +55,10 @@ internal static class MediaCatalogueView
                     FileName = v.Variant.FileName, DownloadUrl = downloadable ? v.Variant.DownloadUrl! : string.Empty,
                     SizeBytes = v.Variant.SizeBytes ?? v.Fit.WeightBytes, SizeBasis = v.Variant.SizeBasis, License = v.Variant.License,
                     DeclaredTier = disc is null ? v.Variant.Tier : 0, FitClass = v.Fit.Code, FitReason = v.Fit.Reason, EstimatedVramBytes = v.Fit.RequiredVramBytes,
-                    Support = v.Family.Support, SupportReason = v.Family.Reason ?? string.Empty,
-                    Installed = v.Installed, Downloadable = downloadable, IsRecommended = recommended,
+                    Support = unsupportedGguf ? "unsupported" : v.Family.Support,
+                    SupportReason = unsupportedGguf ? MediaCheckpointResolution.GgufUnavailableMessage : v.Family.Reason ?? string.Empty,
+                    Installed = v.Installed, Downloadable = downloadable,
+                    IsRecommended = recommended && (!v.Variant.IsDiscovered || discoveredUsable || v.Installed),
                     UsedAutomatically = ReferenceEquals(v, sel.Automatic),
                     Reason = MediaSelectionEngine.ReasonFor(v, recommended), Evidence = evidence,
                     Discovered = disc is not null, IsBestProposed = isBestProposed,
@@ -129,7 +133,7 @@ internal static class MediaCatalogueLive
         catch (Exception ex) when (ex is not OperationCanceledException) { return _ => false; }
     }
 
-    internal static MediaCatalogueResponse BuildResponse(string lane)
+    internal static MediaCatalogueResponse BuildResponse(string lane, Func<bool>? internetEnabled = null)
     {
         var (hw, summary, digest) = DetectHardware();
         HashSet<string> installed = InstalledFiles();
@@ -138,8 +142,9 @@ internal static class MediaCatalogueLive
         // Build per capability so each uses its own speed table.
         MediaCatalogue catalogue = MediaDiscoveryLive.Effective();
         var disc = MediaDiscoveryLive.Status();
+        bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(disc, internetEnabled: internetEnabled);
         MediaCatalogueResponse response = MediaCatalogueView.Build(
-            catalogue, hw, summary, lane, installed, _ => null, null);
+            catalogue, hw, summary, lane, installed, _ => null, null, discoveredUsable);
         response.DiscoveryLastSuccessUtc = disc.LastSuccess;
         response.DiscoveryStatus = disc.Status;
         // Overlay per-capability speed & eligibility without re-evaluating every capability N^2 times.
@@ -150,7 +155,7 @@ internal static class MediaCatalogueLive
             var speedLookup = Speed(capModel.Id);
             var eligLookup = EligibilityFor(capModel.Id);
             MediaCatalogue single = new(catalogue.Version, new[] { capModel }, catalogue.Families.Where(f => f.Capability == capModel.Id).ToList());
-            MediaCatalogueResponse built = MediaCatalogueView.Build(single, hw, summary, lane, installed, speedLookup, eligLookup);
+                MediaCatalogueResponse built = MediaCatalogueView.Build(single, hw, summary, lane, installed, speedLookup, eligLookup, discoveredUsable);
             MediaCatalogueCapabilityDto? updatedCap = built.Capabilities.FirstOrDefault();
             if (updatedCap is not null)
             {
@@ -162,6 +167,7 @@ internal static class MediaCatalogueLive
         }
         return response;
     }
+
 }
 
 /// <summary>Automatic capability mode for media: picks the best installed, runnable, fitting catalogue model.</summary>
@@ -200,10 +206,10 @@ internal static class MediaCatalogueEndpoints
 {
     internal static void Map(WebApplication app)
     {
-        app.MapGet("/api/v1/media/catalogue", (string? lane) =>
+        app.MapGet("/api/v1/media/catalogue", (string? lane, InternetSettingsService internet) =>
         {
             string l = string.Equals(lane, "uncensored", StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
-            try { return Results.Ok(MediaCatalogueLive.BuildResponse(l)); }
+            try { return Results.Ok(MediaCatalogueLive.BuildResponse(l, internet.GetEnabled)); }
             catch (InvalidDataException) { return Results.Problem(detail: "The media catalogue could not be loaded.", statusCode: 500); }
         });
     }

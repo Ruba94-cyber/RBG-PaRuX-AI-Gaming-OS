@@ -1003,6 +1003,7 @@ public sealed class LocalAiProcessManager
         // Every non-Force runtime transition invalidates the exact byte proof. The scoped Force
         // path writes it back only after a fresh load, health check and post-load hash verification.
         ClearExactTextModelIdentity();
+        ReasoningEffortCompatibility.Invalidate();
         string? model = ReadArgumentValue(args, "--model");
         string? mmproj = ReadArgumentValue(args, "--mmproj");
         try
@@ -1021,7 +1022,49 @@ public sealed class LocalAiProcessManager
     {
         TryDelete(LocalAiPaths.ActiveModelPathFile);
         ClearExactTextModelIdentity();
+        ReasoningEffortCompatibility.Invalidate();
         TryDelete(LocalAiPaths.ActiveVisionProjectorFile);
+    }
+
+    /// <summary>
+    /// Records exact SHA-256 identity for an already-loaded model when its verified local SHA-256
+    /// is already present in PaRuX's provenance/revision metadata (no multi-GB disk hashing on startup).
+    /// </summary>
+    internal void TryRecordExactTextModelIdentityFromMetadata(string modelPath)
+    {
+        if (string.IsNullOrWhiteSpace(modelPath)) return;
+        try
+        {
+            var info = new FileInfo(modelPath);
+            if (!info.Exists) return;
+            string? sha = null;
+            string fileName = Path.GetFileName(info.FullName);
+            string? dir = Path.GetDirectoryName(info.FullName);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                ModelDownloadProvenance? provenance = ModelDownloadProvenanceManifestStore.Get(dir, fileName);
+                if (provenance is { SizeBytes: var size, ComputedSha256: { } computed }
+                    && size == info.Length
+                    && ModelDiscoveryIdentity.NormalizeSha256(computed) is { } normalizedProvSha)
+                {
+                    sha = normalizedProvSha;
+                }
+            }
+            if (sha is null)
+            {
+                var revisions = new ManagedModelRevisionStore();
+                ManagedModelRevisionRecord? revision = revisions.FindByFileName(fileName);
+                if (revisions.CanReuseLocalHash(revision, info))
+                    sha = ModelDiscoveryIdentity.NormalizeSha256(revision!.LocalSha256);
+            }
+            if (sha is not null)
+                RecordExactTextModelIdentity(info.FullName, sha);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or ArgumentException or NotSupportedException)
+        {
+            // Best-effort exact-identity preservation; never fails a healthy startup.
+        }
     }
 
     internal static string? ReadArgumentValue(IReadOnlyList<string> args, string option)
@@ -1371,8 +1414,15 @@ public sealed class LocalAiProcessManager
     /// <returns>False when a text runtime is still running after the stop attempt. The PID and
     /// profile records are deliberately kept in that case, so the surviving process stays
     /// trackable and a later stop can retry it, instead of being orphaned.</returns>
+    private long _textLifecycleVersion;
+
+    /// <summary>Bumped by every text start or stop request. Lets a caller that unloaded a model tell whether anyone (the owner
+    /// included) started or stopped a text model since, so it never reloads over a deliberate choice.</summary>
+    public long TextLifecycleVersion => Interlocked.Read(ref _textLifecycleVersion);
+
     public bool StopText()
     {
+        Interlocked.Increment(ref _textLifecycleVersion);
         // Any stop ends the runtime that the switch snapshot describes, so no later failure may relaunch it.
         _lastTextLaunch = null;
         ManagedLookup lookup = LookUpManagedProcess(LocalAiPaths.TextPidFile, "llama-server");
@@ -1463,6 +1513,7 @@ public sealed class LocalAiProcessManager
     public async Task<RuntimeResult> StartTextAsync(CancellationToken ct, string? modelPathOverride = null,
         TextStartIntent intent = TextStartIntent.Ensure)
     {
+        Interlocked.Increment(ref _textLifecycleVersion);
         CancellationToken off = Volatile.Read(ref _offCts).Token;
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct, off);
         try { return await StartTextCoreAsync(linked.Token, modelPathOverride, intent).ConfigureAwait(false); }
@@ -1578,7 +1629,11 @@ public sealed class LocalAiProcessManager
             bool sameModelAlreadyResident = PathsEqual(GetActiveTextModelPath(), model);
             if (intent == TextStartIntent.Ensure && (current == profile || sameModelAlreadyResident)
                 && await IsTextHealthyAsync(ct).ConfigureAwait(false))
+            {
+                if (!File.Exists(LocalAiPaths.ActiveModelSha256File))
+                    TryRecordExactTextModelIdentityFromMetadata(model);
                 return new RuntimeResult(true, "Already running: " + profile);
+            }
 
             // Captured before the stop below. When this start is a switch to another model and no rung of it becomes healthy,
             // the runtime that was working is relaunched from this snapshot instead of being lost.
@@ -1735,9 +1790,12 @@ public sealed class LocalAiProcessManager
                 string rungExe = Path.Combine(rungRuntime, LocalAiPaths.LlamaServerExecutable);
                 string rungProfile = profile + rung.ProfileSuffix;
                 List<string> rungArguments = TextLaunchLadder.ArgumentsFor(rung, args, baselineArgs);
+                bool deferSanityToBackground = intent == TextStartIntent.Ensure;
+                (Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? sanityProbe, bool hasSanityKey, RuntimeSanityCache.Key sanityKey) =
+                    BuildSanityProbe(rungRuntime, model, deferSanityToBackground);
                 RuntimeResult attempt = await LaunchAndWaitAsync(rungExe, rungArguments, rungRuntime, rungProfile, LocalAiPaths.TextPidFile,
                     optimization.Profile, () => IsTextHealthyAsync(ct), () => StopText(), TimeSpan.FromMinutes(5), ct,
-                    ProbeTextOutputSanityAsync).ConfigureAwait(false);
+                    sanityProbe).ConfigureAwait(false);
                 trace.Add(rung.Label + (attempt.Success ? ": ready" : ": failed (" + FirstLine(attempt.Message) + ")"));
                 if (attempt.Success)
                 {
@@ -1747,6 +1805,12 @@ public sealed class LocalAiProcessManager
                     try { File.WriteAllText(LocalAiPaths.ActiveRoleFile, choice == "UNCENSORED" ? "uncensored" : "standard"); } catch { }
                     _lastTextLaunch = new TextLaunchSnapshot(model, rungExe, rungRuntime, rungArguments, rungProfile, optimization.Profile);
                     GamingTextMemory.Clear(); // a model is serving again, so nothing is waiting to be reloaded
+                    TryRecordExactTextModelIdentityFromMetadata(model);
+                    if (deferSanityToBackground && sanityProbe is null
+                        && (!hasSanityKey || !RuntimeSanityCache.IsVerified(sanityKey)))
+                    {
+                        ScheduleBackgroundSanityProbe(sanityKey, hasSanityKey, GetTextProcessId());
+                    }
                     return attempt;
                 }
                 if (rememberedRung is not null && index == 0) TextLaunchEngineMemory.Shared.Forget(primaryRuntimeDirectory, model);
@@ -1903,9 +1967,9 @@ public sealed class LocalAiProcessManager
         List<string> args = BuildCorporateVulkanArguments(model, TextPort, Environment.ProcessorCount,
             plan.ContextTokens, idle, device.Device);
         string profile = cpuProfile.Replace(" CPU (", " Vulkan (", StringComparison.Ordinal);
-        RuntimeResult attempt = await LaunchAndWaitAsync(vulkanExe, args, vulkanDir, profile, LocalAiPaths.TextPidFile, null,
+            RuntimeResult attempt = await LaunchAndWaitAsync(vulkanExe, args, vulkanDir, profile, LocalAiPaths.TextPidFile, null,
             () => IsTextHealthyAsync(ct), () => StopText(), CorporateGpuBackendPolicy.StartupTimeout, ct,
-            ProbeTextOutputSanityAsync).ConfigureAwait(false);
+            BuildSanityProbe(vulkanDir, model, backgroundOnEnsure: false).Probe).ConfigureAwait(false);
         trace.Add("Corporate Vulkan " + device.Device + ": " + (attempt.Success ? "ready" : "failed (" + FirstLine(attempt.Message) + ")"));
         if (attempt.Success)
         {
@@ -2187,7 +2251,7 @@ public sealed class LocalAiProcessManager
         var assistantWatch = Stopwatch.StartNew();
         RuntimeResult assistantResult = await LaunchAndWaitAsync(exe, args, assistantRuntime, wanted, LocalAiPaths.TextPidFile,
             null, () => IsTextHealthyAsync(ct), () => StopText(), TimeSpan.FromMinutes(3), ct,
-            ProbeTextOutputSanityAsync).ConfigureAwait(false);
+            BuildSanityProbe(assistantRuntime, model, backgroundOnEnsure: false).Probe).ConfigureAwait(false);
         MediaSwapTimings.Record("media-assistant-launch", assistantWatch.Elapsed, assistantResult.Success ? "ready" : "failed");
         return assistantResult;
     }
@@ -2278,16 +2342,8 @@ public sealed class LocalAiProcessManager
         // Tuning flags: the ones measured faster AND output-equivalent on this PC for this exact ComfyUI + PyTorch (see
         // ComfyMediaOptimizer), otherwise the defaults PaRuX has always used. A launch failure with measured flags forgets them.
         ComfyLaunchArguments.Resolution tuning = ComfyLaunchArguments.ResolveForLaunch();
-        List<string> BuildArgs(IEnumerable<string> flags)
-        {
-            var list = new List<string>
-            {
-                "-s", LocalAiPaths.ComfyMain, "--windows-standalone-build", "--listen", "127.0.0.1",
-                "--port", MediaPort.ToString(), "--disable-auto-launch", "--preview-method", "none"
-            };
-            list.AddRange(flags);
-            return list;
-        }
+        // SEC-F01: loopback bind and port are pinned by ComfyLaunchArguments; tuning flags can never re-bind ComfyUI.
+        List<string> BuildArgs(IEnumerable<string> flags) => ComfyLaunchArguments.ForManagedLaunch(LocalAiPaths.ComfyMain, MediaPort, flags);
         state.ProcessStarted = true;
         RuntimeResult launched = await LaunchAndWaitAsync(LocalAiPaths.ComfyPython, BuildArgs(tuning.Arguments), LocalAiPaths.ComfyApp, null,
             LocalAiPaths.MediaPidFile, null, () => IsMediaHealthyAsync(ct), () => StopMedia(), TimeSpan.FromMinutes(3), ct).ConfigureAwait(false);
@@ -2505,7 +2561,8 @@ public sealed class LocalAiProcessManager
             if (CanReuseActiveTextModelForRequest(freshExact, hasAdapters,
                     PathsEqual(GetActiveTextModelPath(), modelPath))
                 && await IsTextHealthyAsync(ct).ConfigureAwait(false)
-                && !WindowTooSmallForWorkload(workload, await ReadResidentPerSlotContextAsync(ct).ConfigureAwait(false)))
+                && !(workload is "coding" or "long-context"
+                    && WindowTooSmallForWorkload(workload, await ReadResidentPerSlotContextAsync(ct).ConfigureAwait(false))))
                 return new RuntimeResult(true, "Already running the requested model (" + label + ").");
 
             if (freshExact)
@@ -2540,9 +2597,15 @@ public sealed class LocalAiProcessManager
             catch (UnsafeLaunchProfileException ex) { return new RuntimeResult(false, "Saved performance profile is not safe to apply: " + ex.Message); }
             try
             {
-                return await LaunchAndWaitAsync(exe, plan.Arguments, runtime, profile, LocalAiPaths.TextPidFile,
+                RuntimeResult launched = await LaunchAndWaitAsync(exe, plan.Arguments, runtime, profile, LocalAiPaths.TextPidFile,
                     plan.Profile, () => IsTextHealthyAsync(ct), () => StopText(), TimeSpan.FromMinutes(5), ct,
-                    ProbeTextOutputSanityAsync).ConfigureAwait(false);
+                    BuildSanityProbe(runtime, modelPath, backgroundOnEnsure: false).Probe).ConfigureAwait(false);
+                if (launched.Success)
+                {
+                    _lastTextLaunch = new TextLaunchSnapshot(modelPath, exe, runtime, plan.Arguments, profile, plan.Profile);
+                    TryRecordExactTextModelIdentityFromMetadata(modelPath);
+                }
+                return launched;
             }
             catch when (freshExact)
             {
@@ -3023,7 +3086,11 @@ public sealed class LocalAiProcessManager
                 // A game can start while the model is still loading. GameStart writes its marker before it stops the
                 // runtimes, and the PID record above already exists, so a launch that began before the marker is caught
                 // here instead of staying resident through the game.
-                if (!GamingActive) return new RuntimeResult(true, "Started: " + (profileToRecord ?? Path.GetFileName(exe)));
+                if (!GamingActive)
+                {
+                    if (pidFile == LocalAiPaths.TextPidFile) ScheduleStartupCachePrewarm();
+                    return new RuntimeResult(true, "Started: " + (profileToRecord ?? Path.GetFileName(exe)));
+                }
                 if (!TryTerminate(process, TimeSpan.FromSeconds(15)))
                     return new RuntimeResult(false, "A game started while " + Path.GetFileName(exe)
                         + " was loading, and it did not stop. It is still running and remains tracked for a later stop.");
@@ -3077,6 +3144,79 @@ public sealed class LocalAiProcessManager
         TextOutputSanityProbeForTests is { } probe
             ? probe(ct)
             : RuntimeOutputSanity.ProbeAsync(TextEndpoint, OutputSanityHttp, ct);
+
+    /// <summary>
+    /// Resolves whether a text launch needs a blocking sanity probe. Already-verified
+    /// (runtimeTag, modelPath, size, mtime, backend) pairs skip the probe completely;
+    /// interactive Warmup/Ensure launches defer unverified probes to the background after /health.
+    /// </summary>
+    private (Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? Probe, bool HasKey, RuntimeSanityCache.Key Key)
+        BuildSanityProbe(string runtimeDirectory, string? modelPath, bool backgroundOnEnsure)
+    {
+        bool hasKey = RuntimeSanityCache.TryCreateKey(runtimeDirectory, modelPath, out RuntimeSanityCache.Key key);
+        if (hasKey && RuntimeSanityCache.IsVerified(key))
+            return (null, true, key);
+
+        if (backgroundOnEnsure)
+            return (null, hasKey, key);
+
+        return (async token =>
+        {
+            RuntimeOutputSanity.Verdict verdict = await ProbeTextOutputSanityAsync(token).ConfigureAwait(false);
+            if (verdict.Plausible && hasKey)
+                RuntimeSanityCache.MarkVerified(key);
+            return verdict;
+        }, hasKey, key);
+    }
+
+    private void ScheduleBackgroundSanityProbe(RuntimeSanityCache.Key key, bool hasKey, int? launchedPid)
+    {
+        if (LaunchInterceptForTests is not null || GamingActive) return;
+        CancellationToken offToken = Volatile.Read(ref _offCts).Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (GamingActive || offToken.IsCancellationRequested) return;
+                if (launchedPid is int pid && GetTextProcessId() != pid) return;
+                RuntimeOutputSanity.Verdict verdict = await ProbeTextOutputSanityAsync(offToken).ConfigureAwait(false);
+                if (verdict.Plausible)
+                {
+                    if (hasKey) RuntimeSanityCache.MarkVerified(key);
+                    return;
+                }
+                if (!GamingActive && !offToken.IsCancellationRequested
+                    && (launchedPid is null || GetTextProcessId() == launchedPid))
+                {
+                    Trace.TraceWarning("Background output sanity check failed after /health (" + verdict.Reason + "); stopping text runtime.");
+                    StopText();
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Trace.TraceWarning("Background output sanity probe error: " + ex.Message); }
+        });
+    }
+
+    /// <summary>
+    /// Fire-and-forget pre-warming of /props template compatibility, VRAM telemetry, and GGUF
+    /// header metadata right after llama-server becomes healthy so Turn 1 stays off disk/subprocess/HTTP paths.
+    /// </summary>
+    internal void ScheduleStartupCachePrewarm()
+    {
+        if (LaunchInterceptForTests is not null || GamingActive) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                Task propsTask = ReasoningEffortCompatibility.GetSupportedAsync(
+                    OutputSanityHttp, TextEndpoint, CancellationToken.None);
+                Task vramTask = GetVramMibAsync(CancellationToken.None);
+                Task ggufTask = Task.Run(() => SmartRouterService.PrewarmCandidateMetadata());
+                await Task.WhenAll(propsTask, vramTask, ggufTask).ConfigureAwait(false);
+            }
+            catch { /* best-effort background cache warmup */ }
+        });
+    }
 
     /// <summary>The first line of a runtime message, so a ladder trace stays one line per rung even when stderr is attached.</summary>
     private static string FirstLine(string message)

@@ -154,6 +154,26 @@ public static class PlayniteLauncherForegroundPolicy
     }
 }
 
+public enum PlayniteLauncherRequestDisposition
+{
+    Start,
+    ForwardToOpenSurface,
+    QueueLatest,
+    Ignore
+}
+
+/// <summary>Pure admission policy for the single launcher surface's async gate.</summary>
+public static class PlayniteLauncherRequestPolicy
+{
+    public static PlayniteLauncherRequestDisposition Decide(bool surfaceOpen, bool opening, bool closing)
+    {
+        if (closing) return PlayniteLauncherRequestDisposition.QueueLatest;
+        if (surfaceOpen) return PlayniteLauncherRequestDisposition.ForwardToOpenSurface;
+        if (opening) return PlayniteLauncherRequestDisposition.Ignore;
+        return PlayniteLauncherRequestDisposition.Start;
+    }
+}
+
 public sealed class PlayniteLocateRequest { public string Path { get; set; } = string.Empty; }
 
 public sealed class PlayniteLaunchRequest

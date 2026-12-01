@@ -63,8 +63,6 @@ namespace PaRuX.Views
             _tabPanels[ModelHubTab.Downloads] = downloadsPanel;
 
             outer.Children.Add(_tabBar);
-            outer.Children.Add(_busy);
-            outer.Children.Add(_status);
             outer.Children.Add(startPanel);
             outer.Children.Add(discoverPanel);
             outer.Children.Add(textPanel);
@@ -130,7 +128,7 @@ namespace PaRuX.Views
             _enginePoll ??= new DispatcherTimer();
             _enginePoll.Tick -= EnginePollTick;
             _enginePoll.Tick += EnginePollTick;
-            bool anyRunning = _engineCards.Values.Any(c => c.IsCancel);
+            bool anyRunning = _engineCards.Values.Any(c => c.IsCancel || c.StatusLine == "Queued");
             _enginePoll.Interval = TimeSpan.FromSeconds(anyRunning ? 2 : 6);
             _enginePoll.Start();
         }
@@ -139,7 +137,7 @@ namespace PaRuX.Views
         {
             if (_activeTab != ModelHubTab.Media) { _enginePoll?.Stop(); return; }
             await RefreshEnginesAsync();
-            if (_enginePoll != null) _enginePoll.Interval = TimeSpan.FromSeconds(_engineCards.Values.Any(c => c.IsCancel) ? 2 : 6);
+            if (_enginePoll != null) _enginePoll.Interval = TimeSpan.FromSeconds(_engineCards.Values.Any(c => c.IsCancel || c.StatusLine == "Queued") ? 2 : 6);
         }
 
         private async Task RefreshEnginesAsync()
@@ -169,7 +167,10 @@ namespace PaRuX.Views
             var panel = new StackPanel { Spacing = 4 };
             var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             head.Children.Add(new TextBlock { Text = model.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            var state = new TextBlock { Text = (model.Installed ? (StartItalian ? "Installato" : "Installed") : model.StatusLine), FontSize = 12, Opacity = model.Installed ? 1.0 : 0.8 };
+            string statusText = model.Installed
+                ? (StartItalian ? "Installato" : "Installed")
+                : model.StatusLine == "Queued" ? (StartItalian ? "In coda" : "Queued") : model.StatusLine;
+            var state = new TextBlock { Text = statusText, FontSize = 12, Opacity = model.Installed ? 1.0 : 0.8 };
             AutomationProperties.SetAutomationId(state, id + "_Status");
             head.Children.Add(state);
             panel.Children.Add(head);
@@ -190,7 +191,8 @@ namespace PaRuX.Views
                     Text = StartItalian ? "Non disponibile nell'edizione Microsoft Store." : StoreEditionPolicy.Reason,
                     FontSize = 12, Opacity = 0.72, TextWrapping = TextWrapping.Wrap
                 });
-            var button = new Button { Content = model.ButtonLabel, IsEnabled = model.ButtonEnabled && !storeBlocksEngine };
+            string buttonLabel = model.ButtonLabel == "Queued" ? (StartItalian ? "In coda" : "Queued") : model.ButtonLabel;
+            var button = new Button { Content = buttonLabel, IsEnabled = model.ButtonEnabled && !storeBlocksEngine };
             AutomationProperties.SetAutomationId(button, id + "_Button");
             AutomationProperties.SetName(button, model.ButtonLabel + " " + model.Title);
             string type = model.Type;
@@ -208,6 +210,7 @@ namespace PaRuX.Views
                 MediaSetupStatus next = cancel
                     ? await MediaSetupClient.Current.CancelAsync(type, CancellationToken.None)
                     : await MediaSetupClient.Current.StartAsync(type, CancellationToken.None);
+                if (!string.IsNullOrWhiteSpace(next.Message)) _status.Text = next.Message;
                 MediaEngineDefinition engine = MediaEngineHubPresenter.Engines.First(e => e.Type == type);
                 Border? shell = _engines.Children.OfType<Border>().FirstOrDefault(b => (string)b.Tag == type);
                 if (shell != null) RenderEngineCard(shell, MediaEngineHubPresenter.Present(engine, next));

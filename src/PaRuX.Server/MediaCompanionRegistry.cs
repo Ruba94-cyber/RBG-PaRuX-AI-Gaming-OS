@@ -87,7 +87,8 @@ internal sealed class MediaCompanionRegistry
     private static readonly Regex RevisionPattern = new(@"^(?:[0-9a-f]{40}|[0-9a-f]{64})$", RegexOptions.CultureInvariant);
     private static readonly Regex Sha256Pattern = new(@"^[0-9a-f]{64}$", RegexOptions.CultureInvariant);
     private static readonly Regex ComfyVersionPattern = new(@"^\d{1,4}(\.\d{1,4}){1,2}$", RegexOptions.CultureInvariant);
-    private static readonly string[] Roles = { "text_encoder", "vae", "clip_vision", "lora", "upscaler" };
+    // "diffusion_model": a second expert a two-expert graph loads beside the main checkpoint (Wan 2.2 14B low-noise expert).
+    private static readonly string[] Roles = { "text_encoder", "vae", "clip_vision", "lora", "upscaler", "diffusion_model" };
     private static readonly string[] Folders = { "diffusion_models", "text_encoders", "clip", "vae", "clip_vision", "loras", "upscale_models" };
     private static readonly string[] Pipelines = { "image", "img2img", "inpaint", "edit", "video" };
     private static readonly string[] Supports = { "supported", "resolver_only", "unsupported" };

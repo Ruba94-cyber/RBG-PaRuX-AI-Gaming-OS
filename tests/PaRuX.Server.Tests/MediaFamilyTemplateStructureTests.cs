@@ -164,19 +164,29 @@ public sealed class MediaFamilyTemplateStructureTests
         foreach (RegistryFamily family in MediaCompanionRegistry.Shipped.SupportedFor("image"))
         {
             JsonObject prompt = LoadPrompt(family.TemplateFor("image")!);
-            Assert.Equal("CLIPTextEncode", ClassOf(prompt, "4"));
-            Assert.True(prompt["4"]!["inputs"]!.AsObject().ContainsKey("text"));
-            Assert.Equal("KSampler", ClassOf(prompt, "8"));
-            Assert.True(prompt["8"]!["inputs"]!.AsObject().ContainsKey("seed"));
-            Assert.True(prompt["8"]!["inputs"]!.AsObject().ContainsKey("steps"));
-            // SDXL needs the 4-channel EmptyLatentImage; the flow-matching families use the 16-channel EmptySD3LatentImage.
+            string promptClass = ClassOf(prompt, "4");
+            string promptField = family.Id == "qwen-image-2.1" ? "prompt" : "text";
+            Assert.Equal(family.Id == "qwen-image-2.1" ? "TextEncodeQwenImage21" : "CLIPTextEncode", promptClass);
+            Assert.True(prompt["4"]!["inputs"]!.AsObject().ContainsKey(promptField));
+            string samplerNode = family.Id == "qwen-image-2.1" ? "7" : "8";
+            string saveNode = family.Id == "qwen-image-2.1" ? "9" : "10";
+            Assert.Equal("KSampler", ClassOf(prompt, samplerNode));
+            Assert.True(prompt[samplerNode]!["inputs"]!.AsObject().ContainsKey("seed"));
+            Assert.True(prompt[samplerNode]!["inputs"]!.AsObject().ContainsKey("steps"));
+            // EmptyLatentImage is intentional for Qwen 2.1: the installed KSampler path calls
+            // fix_empty_latent_channels and adapts its empty 4-channel/downscale-8 latent to Qwen's model metadata.
             Assert.Contains(ClassOf(prompt, "6"), new[] { "EmptySD3LatentImage", "EmptyLatentImage" });
             Assert.True(prompt["6"]!["inputs"]!.AsObject().ContainsKey("width"));
             Assert.True(prompt["6"]!["inputs"]!.AsObject().ContainsKey("height"));
-            Assert.Equal("SaveImage", ClassOf(prompt, "10"));
-            Assert.True(prompt["10"]!["inputs"]!.AsObject().ContainsKey("filename_prefix"));
+            Assert.Equal("SaveImage", ClassOf(prompt, saveNode));
+            Assert.True(prompt[saveNode]!["inputs"]!.AsObject().ContainsKey("filename_prefix"));
             // The prompt node really feeds the sampler's positive input, so patching node 4 changes the picture.
-            Assert.Equal("4", prompt["8"]!["inputs"]!["positive"]![0]!.GetValue<string>());
+            Assert.Equal("4", prompt[samplerNode]!["inputs"]!["positive"]![0]!.GetValue<string>());
+            if (family.Id == "qwen-image-2.1")
+            {
+                Assert.True(prompt["4"]!["inputs"]!.AsObject().ContainsKey("negative_prompt"));
+                Assert.Equal(1024, prompt["4"]!["inputs"]!["resolution"]!.GetValue<int>());
+            }
         }
     }
 

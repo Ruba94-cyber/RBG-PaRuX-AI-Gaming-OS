@@ -61,6 +61,33 @@
               Value="1"
               KeyPath="yes" />
         </Component>
+        <!-- Unconditional install-directory marker so InstallDir is always recorded even when both shortcuts are unchecked. -->
+        <Component Id="PaRuXInstallDirRegComponent" Bitness="always64">
+          <RegistryValue
+              Root="HKCU"
+              Key="Software\Ruba94-cyber\PaRuX"
+              Name="InstallDir"
+              Type="string"
+              Value="[INSTALLFOLDER]"
+              KeyPath="yes" />
+        </Component>
+        <!-- Records the shortcut choice (1 or 0) under HKLM so the next upgrade or repair reads it back (see PARUX_REMEMBERED_* above).
+             Deliberately UNCONDITIONAL: a declined "0" must be recorded too, otherwise it would be forgotten. Removed with the product. -->
+        <Component Id="PaRuXShortcutChoiceComponent" Bitness="always64">
+          <RegistryValue
+              Root="HKLM"
+              Key="Software\Ruba94-cyber\PaRuX"
+              Name="ShortcutStartMenu"
+              Type="string"
+              Value="[PARUX_STARTMENU_RECORD]"
+              KeyPath="yes" />
+          <RegistryValue
+              Root="HKLM"
+              Key="Software\Ruba94-cyber\PaRuX"
+              Name="ShortcutDesktop"
+              Type="string"
+              Value="[PARUX_DESKTOP_RECORD]" />
+        </Component>
       </Directory>
     </StandardDirectory>
 
@@ -74,10 +101,45 @@
     <Icon Id="PaRuX.ico" SourceFile="$(var.PublishDir)\Assets\parux.ico" />
     <Property Id="ARPPRODUCTICON" Value="PaRuX.ico" />
 
-    <!-- Machine-wide Start Menu entry. The registry key path is removed with the MSI. -->
+    <!-- Shortcut choices. Precedence, highest first:
+         1. the command line (msiexec ... PARUX_SHORTCUT_DESKTOP=0) or the Shortcuts wizard page;
+         2. the choice remembered by the previous install: HKLM Software\Ruba94-cyber\PaRuX, values ShortcutStartMenu / ShortcutDesktop,
+            written by PaRuXShortcutChoiceComponent. RegistrySearch reads it into a separate PARUX_REMEMBERED_* property (WiX requires search properties to be public), which is copied
+            into the public one below only while the public one is still empty. This keeps upgrades and repairs from re-creating a declined shortcut;
+         3. the built-in default "1" (the Value attribute of PARUX_REMEMBERED_*, used when nothing was remembered).
+         AppSearch never writes a public property, so a command-line value is never overwritten by a registry search. The public
+         properties carry no Value of their own: a table default would make "set on the command line" indistinguishable from "default". -->
+    <Property Id="PARUX_SHORTCUT_STARTMENU" Secure="yes" />
+    <Property Id="PARUX_SHORTCUT_DESKTOP" Secure="yes" />
+    <Property Id="PARUX_REMEMBERED_STARTMENU" Value="1" Secure="yes">
+      <RegistrySearch Id="ParuxRememberedStartMenuSearch" Root="HKLM"
+                      Key="Software\Ruba94-cyber\PaRuX" Name="ShortcutStartMenu" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="PARUX_REMEMBERED_DESKTOP" Value="1" Secure="yes">
+      <RegistrySearch Id="ParuxRememberedDesktopSearch" Root="HKLM"
+                      Key="Software\Ruba94-cyber\PaRuX" Name="ShortcutDesktop" Type="raw" Bitness="always64" />
+    </Property>
+    <!-- Sequence="first": runs once, in the UI sequence when there is a UI (so the checkboxes start from the remembered choice), otherwise in
+         the execute sequence (silent installs). It must NOT run again in the execute sequence after the wizard: an unchecked box leaves the
+         property empty, and a second run would turn that decline back into the remembered "1".
+         The Condition makes a command-line value (even "0" or "1") win over the remembered one. -->
+    <SetProperty Id="PARUX_SHORTCUT_STARTMENU" Value="[PARUX_REMEMBERED_STARTMENU]" Sequence="first" After="AppSearch" Condition="NOT PARUX_SHORTCUT_STARTMENU" />
+    <SetProperty Id="PARUX_SHORTCUT_DESKTOP" Value="[PARUX_REMEMBERED_DESKTOP]" Sequence="first" After="AppSearch" Condition="NOT PARUX_SHORTCUT_DESKTOP" />
+    <!-- The record written to HKLM must be an explicit "0" for a declined shortcut: an unchecked box leaves the property EMPTY,
+         and an empty registry value would be read back as "nothing remembered" (default on) by the next upgrade or repair. -->
+    <SetProperty Action="PaRuXStartMenuRecordOn" Id="PARUX_STARTMENU_RECORD" Value="1" Sequence="execute" Before="InstallInitialize"
+                 Condition="PARUX_SHORTCUT_STARTMENU = &quot;1&quot;" />
+    <SetProperty Action="PaRuXStartMenuRecordOff" Id="PARUX_STARTMENU_RECORD" Value="0" Sequence="execute" Before="InstallInitialize"
+                 Condition="NOT (PARUX_SHORTCUT_STARTMENU = &quot;1&quot;)" />
+    <SetProperty Action="PaRuXDesktopRecordOn" Id="PARUX_DESKTOP_RECORD" Value="1" Sequence="execute" Before="InstallInitialize"
+                 Condition="PARUX_SHORTCUT_DESKTOP = &quot;1&quot;" />
+    <SetProperty Action="PaRuXDesktopRecordOff" Id="PARUX_DESKTOP_RECORD" Value="0" Sequence="execute" Before="InstallInitialize"
+                 Condition="NOT (PARUX_SHORTCUT_DESKTOP = &quot;1&quot;)" />
+
+    <!-- Machine-wide Start Menu entry (optional, on by default). The registry key path is removed with the MSI. -->
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="PaRuXProgramMenuFolder" Name="PaRuX">
-        <Component Id="PaRuXStartMenuComponent" Bitness="always64">
+        <Component Id="PaRuXStartMenuComponent" Bitness="always64" Condition="PARUX_SHORTCUT_STARTMENU = &quot;1&quot;">
           <Shortcut
               Id="PaRuXStartMenuShortcut"
               Name="RBG – PaRuX"
@@ -93,18 +155,61 @@
                ProgramMenuFolder resolving to the all-users Start Menu at install time. -->
           <RegistryValue
               Root="HKCU"
-              Key="Software\Ruba94-cyber\PaRuX"
-              Name="InstallDir"
-              Type="string"
-              Value="[INSTALLFOLDER]"
+              Key="Software\Ruba94-cyber\PaRuX\Shortcuts"
+              Name="StartMenu"
+              Type="integer"
+              Value="1"
               KeyPath="yes" />
         </Component>
       </Directory>
     </StandardDirectory>
 
-    <!-- Normal installer wizard: license, destination folder, install/repair/remove UI. -->
+    <!-- Machine-wide Desktop entry (optional, on by default). DesktopFolder is deliberately kept: with ALLUSERS=1 (this perMachine package)
+         Windows Installer resolves the shell folder properties to the all-users locations, the same mechanism the Start Menu entry above
+         relies on, so the shortcut lands on the Public Desktop, not on the installing user's own desktop. Verify on the MSI matrix. -->
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="PaRuXDesktopComponent" Bitness="always64" Condition="PARUX_SHORTCUT_DESKTOP = &quot;1&quot;">
+        <Shortcut
+            Id="PaRuXDesktopShortcut"
+            Name="RBG – PaRuX"
+            Description="Local-first AI workstation"
+            Target="[INSTALLFOLDER]PaRuX.exe"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="PaRuX.ico" />
+        <RegistryValue
+            Root="HKCU"
+            Key="Software\Ruba94-cyber\PaRuX\Shortcuts"
+            Name="Desktop"
+            Type="integer"
+            Value="1"
+            KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <!-- Normal installer wizard: license, destination folder, shortcuts, install/repair/remove UI. -->
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" ExtendedPathValidation="yes" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <UI>
+      <Dialog Id="PaRuXShortcutsDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Shortcuts" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose Desktop, Start Menu, both, or uncheck both for no shortcuts." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="StartMenuCheck" Type="CheckBox" X="20" Y="62" Width="330" Height="18" CheckBoxValue="1" Property="PARUX_SHORTCUT_STARTMENU" Text="Create Start Menu shortcut" />
+        <Control Id="DesktopCheck" Type="CheckBox" X="20" Y="88" Width="330" Height="18" CheckBoxValue="1" Property="PARUX_SHORTCUT_DESKTOP" Text="Create Desktop shortcut" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="PaRuXShortcutsDlg" Order="5" Condition="WIXUI_DONTVALIDATEPATH OR WIXUI_INSTALLDIR_VALID=&quot;1&quot;" />
+      <Publish Dialog="PaRuXShortcutsDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" />
+      <!-- Exactly one Next target applies: VerifyReadyDlg when the optional page is skipped, PaRuXOptionalDlg otherwise (see below).
+           The two conditions are exact complements, so neither the Order attribute nor MSI's event ordering decides which one wins. -->
+      <Publish Dialog="PaRuXShortcutsDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="1" Condition="((VIGEMBUS_SERVICE OR VIGEMBUS_PARUX) AND (HIDHIDE_SERVICE OR HIDHIDE_PARUX) AND (SUNSHINE_SERVICE OR SUNSHINE_UNINSTALL OR SUNSHINE_EXE))" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="PaRuXShortcutsDlg" Order="4" Condition="NOT Installed AND ((VIGEMBUS_SERVICE OR VIGEMBUS_PARUX) AND (HIDHIDE_SERVICE OR HIDHIDE_PARUX) AND (SUNSHINE_SERVICE OR SUNSHINE_UNINSTALL OR SUNSHINE_EXE))" />
+    </UI>
 
     <!-- On a full uninstall (never on a major upgrade), ask this installation's own PaRuX.exe to remove the
          "PaRuX at sign-in" scheduled task and HKCU Run\PaRuX value ONLY when they point to this executable.
@@ -129,6 +234,43 @@
     <Property Id="PARUX_ADD_DRIVERS" Secure="yes" />
     <Property Id="PARUX_ADD_SUNSHINE" Secure="yes" />
 
+    <!-- Detection probes for already-installed ViGEmBus, HidHide, and Sunshine (64-bit registry + Program Files). -->
+    <Property Id="VIGEMBUS_SERVICE" Secure="yes">
+      <RegistrySearch Id="VigembusServiceSearch" Root="HKLM"
+                      Key="SYSTEM\CurrentControlSet\Services\ViGEmBus"
+                      Name="ImagePath" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="VIGEMBUS_PARUX" Secure="yes">
+      <RegistrySearch Id="VigembusParuxSearch" Root="HKLM"
+                      Key="SOFTWARE\Ruba94-cyber\PaRuX\Redist\vigembus"
+                      Name="InstalledByPaRuX" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="HIDHIDE_SERVICE" Secure="yes">
+      <RegistrySearch Id="HidhideServiceSearch" Root="HKLM"
+                      Key="SYSTEM\CurrentControlSet\Services\HidHide"
+                      Name="ImagePath" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="HIDHIDE_PARUX" Secure="yes">
+      <RegistrySearch Id="HidhideParuxSearch" Root="HKLM"
+                      Key="SOFTWARE\Ruba94-cyber\PaRuX\Redist\hidhide"
+                      Name="InstalledByPaRuX" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SUNSHINE_SERVICE" Secure="yes">
+      <RegistrySearch Id="SunshineServiceSearch" Root="HKLM"
+                      Key="SYSTEM\CurrentControlSet\Services\SunshineService"
+                      Name="ImagePath" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SUNSHINE_UNINSTALL" Secure="yes">
+      <RegistrySearch Id="SunshineUninstallSearch" Root="HKLM"
+                      Key="SOFTWARE\LizardByte\Sunshine"
+                      Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SUNSHINE_EXE" Secure="yes">
+      <DirectorySearch Id="SunshineProgramFilesSearch" Path="[ProgramFiles64Folder]Sunshine" Depth="0">
+        <FileSearch Id="SunshineExeSearch" Name="sunshine.exe" />
+      </DirectorySearch>
+    </Property>
+
     <DirectoryRef Id="INSTALLFOLDER">
       <Directory Id="REDISTDIR" Name="Redist">
         <Directory Id="REDISTDRIVERSDIR" Name="Drivers" />
@@ -139,7 +281,10 @@
     <ComponentGroup Id="PaRuXMainPayload" Directory="INSTALLFOLDER">
       <ComponentGroupRef Id="PaRuXAppFiles" />
       <ComponentRef Id="PaRuXCliPathComponent" />
+      <ComponentRef Id="PaRuXInstallDirRegComponent" />
+      <ComponentRef Id="PaRuXShortcutChoiceComponent" />
       <ComponentRef Id="PaRuXStartMenuComponent" />
+      <ComponentRef Id="PaRuXDesktopComponent" />
     </ComponentGroup>
 
     <!-- Small, always present with the redist build: the verifying helper and the lock it reads. It acts only on what the
@@ -207,16 +352,28 @@
       <Custom Action="PaRuXRedistDriversUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
 
-    <!-- One extra wizard page after the install folder: two unchecked boxes. -->
+    <!-- One extra wizard page after Shortcuts (skipped if both drivers and Sunshine are already present on this PC). -->
     <UI>
       <Dialog Id="PaRuXOptionalDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Optional components" />
-        <Control Id="Description" Type="Text" X="25" Y="23" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="Both are off unless you tick them. You can add them later with Change." />
+        <Control Id="Description" Type="Text" X="25" Y="22" Width="340" Height="20" Transparent="yes" NoPrefix="yes" Text="Both are off unless you tick them. You can also manage optional components later from PaRuX Settings." />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
-        <Control Id="DriversCheck" Type="CheckBox" X="20" Y="58" Width="330" Height="18" CheckBoxValue="1" Property="PARUX_ADD_DRIVERS" Text="Controller drivers (ViGEmBus + HidHide)" />
-        <Control Id="DriversNote" Type="Text" X="36" Y="78" Width="318" Height="42" Transparent="yes" NoPrefix="yes" Text="Runs the drivers' official signed installers silently after this setup, only if they are not already installed. Needs administrator rights (this setup is already elevated). Windows may ask for a restart. ViGEmBus is no longer maintained upstream." />
-        <Control Id="SunshineCheck" Type="CheckBox" X="20" Y="126" Width="330" Height="18" CheckBoxValue="1" Property="PARUX_ADD_SUNSHINE" Text="Sunshine (streaming host, GPL-3.0)" />
-        <Control Id="SunshineNote" Type="Text" X="36" Y="146" Width="318" Height="42" Transparent="yes" NoPrefix="yes" Text="Adds the official portable package (about 38 MB). Nothing is started: PaRuX unpacks it only when you ask in Settings, and Sunshine opens network ports only while you run it." />
+        <Control Id="DriversCheck" Type="CheckBox" X="20" Y="58" Width="330" Height="18" CheckBoxValue="1" Property="PARUX_ADD_DRIVERS" Text="Controller drivers (ViGEmBus + HidHide)"
+                 DisableCondition="(VIGEMBUS_SERVICE OR VIGEMBUS_PARUX) AND (HIDHIDE_SERVICE OR HIDHIDE_PARUX)" />
+        <Control Id="DriversNote" Type="Text" X="36" Y="78" Width="318" Height="42" Transparent="yes" NoPrefix="yes"
+                 HideCondition="(VIGEMBUS_SERVICE OR VIGEMBUS_PARUX) AND (HIDHIDE_SERVICE OR HIDHIDE_PARUX)"
+                 Text="Runs the drivers' official signed installers silently after this setup, only if they are not already installed. Needs administrator rights (this setup is already elevated). Windows may ask for a restart. ViGEmBus is no longer maintained upstream." />
+        <Control Id="DriversInstalledNote" Type="Text" X="36" Y="78" Width="318" Height="18" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                 ShowCondition="(VIGEMBUS_SERVICE OR VIGEMBUS_PARUX) AND (HIDHIDE_SERVICE OR HIDHIDE_PARUX)"
+                 Text="Already installed on this PC." />
+        <Control Id="SunshineCheck" Type="CheckBox" X="20" Y="126" Width="330" Height="18" CheckBoxValue="1" Property="PARUX_ADD_SUNSHINE" Text="Sunshine (streaming host, GPL-3.0)"
+                 DisableCondition="SUNSHINE_SERVICE OR SUNSHINE_UNINSTALL OR SUNSHINE_EXE" />
+        <Control Id="SunshineNote" Type="Text" X="36" Y="146" Width="318" Height="42" Transparent="yes" NoPrefix="yes"
+                 HideCondition="SUNSHINE_SERVICE OR SUNSHINE_UNINSTALL OR SUNSHINE_EXE"
+                 Text="Adds the official portable package (about 38 MB). Nothing is started: PaRuX unpacks it only when you ask in Settings, and Sunshine opens network ports only while you run it." />
+        <Control Id="SunshineInstalledNote" Type="Text" X="36" Y="146" Width="318" Height="18" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                 ShowCondition="SUNSHINE_SERVICE OR SUNSHINE_UNINSTALL OR SUNSHINE_EXE"
+                 Text="Already installed on this PC." />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
@@ -224,10 +381,10 @@
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>
       </Dialog>
-      <Publish Dialog="PaRuXOptionalDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" />
+      <Publish Dialog="PaRuXOptionalDlg" Control="Back" Event="NewDialog" Value="PaRuXShortcutsDlg" />
       <Publish Dialog="PaRuXOptionalDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
-      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="PaRuXOptionalDlg" Order="5" Condition="WIXUI_DONTVALIDATEPATH OR WIXUI_INSTALLDIR_VALID=&quot;1&quot;" />
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="PaRuXOptionalDlg" Order="4" Condition="NOT Installed" />
+      <Publish Dialog="PaRuXShortcutsDlg" Control="Next" Event="NewDialog" Value="PaRuXOptionalDlg" Order="2" Condition="NOT ((VIGEMBUS_SERVICE OR VIGEMBUS_PARUX) AND (HIDHIDE_SERVICE OR HIDHIDE_PARUX) AND (SUNSHINE_SERVICE OR SUNSHINE_UNINSTALL OR SUNSHINE_EXE))" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="PaRuXOptionalDlg" Order="5" Condition="NOT Installed AND NOT ((VIGEMBUS_SERVICE OR VIGEMBUS_PARUX) AND (HIDHIDE_SERVICE OR HIDHIDE_PARUX) AND (SUNSHINE_SERVICE OR SUNSHINE_UNINSTALL OR SUNSHINE_EXE))" />
     </UI>
     <?endif?>
   </Package>

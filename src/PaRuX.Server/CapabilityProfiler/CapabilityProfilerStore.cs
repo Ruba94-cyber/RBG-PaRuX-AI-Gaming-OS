@@ -262,8 +262,8 @@ FROM profile_runs WHERE model_path = $model AND status = 'completed' ORDER BY st
             using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
             destination.Open();
             source.BackupDatabase(destination);
-            destination.Close();
-            SqliteConnection.ClearAllPools();
+            PaRuX.Server.SqlitePoolIsolation.ReleaseBackupDestination(destination);
+            SqliteConnection.ClearPool(source);
         }
     }
 

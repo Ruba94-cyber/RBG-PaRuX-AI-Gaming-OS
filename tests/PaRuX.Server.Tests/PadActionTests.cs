@@ -46,6 +46,40 @@ public sealed class PadActionTests
     }
 
     [Fact]
+    public void ProfileTablesOverrideLegacyOnlyWhenPresentAndResolveSafely()
+    {
+        var legacy = PadButtonBinding.Make("any", "x:Guide", PadActionId.OpenMenu);
+        var gaming = PadButtonBinding.Make("any", "x:Guide", PadActionId.SwitchWorkspace);
+        var settings = new PadActionSettings { Bindings = new() { legacy }, GamingBindings = new() { gaming } };
+        Assert.Equal(PadActionId.OpenMenu, Assert.Single(settings.EffectiveBindingsFor(PadControllerProfile.Desktop)).ActionId);
+        Assert.Equal(PadActionId.SwitchWorkspace, Assert.Single(settings.EffectiveBindingsFor(PadControllerProfile.Gaming)).ActionId);
+        Assert.Equal(PadActionId.OpenMenu, Assert.Single(new PadActionSettings { Bindings = new() { legacy } }
+            .EffectiveBindingsFor(PadControllerProfile.Gaming)).ActionId);
+        Assert.Equal(PadControllerProfile.Gaming, PadControllerProfileResolver.Resolve(false, true));
+        Assert.Equal(PadControllerProfile.Gaming, PadControllerProfileResolver.Resolve(true, false));
+        Assert.Equal(PadControllerProfile.Desktop, PadControllerProfileResolver.Resolve(false, false));
+        Assert.True(PadControllerProfileResolver.NeedsModeMonitoring(settings));
+        Assert.True(PadControllerProfileResolver.NeedsModeMonitoring(new PadActionSettings
+        {
+            Bindings = new(), GamingBindings = new() { gaming }
+        }));
+        Assert.False(PadControllerProfileResolver.NeedsModeMonitoring(new PadActionSettings
+        {
+            Bindings = new(), GamingBindings = new(), Enabled = true
+        }));
+    }
+
+    [Fact]
+    public void ProfileTablesRoundTripAndExplicitEmptyGamingTableDisablesGamingActions()
+    {
+        var settings = new PadActionSettings { Bindings = new() { PadButtonBinding.Make("any", "x:Guide", PadActionId.OpenMenu) }, GamingBindings = new() };
+        var back = JsonSerializer.Deserialize<PadActionSettings>(JsonSerializer.Serialize(settings))!;
+        Assert.NotNull(back.GamingBindings);
+        Assert.Empty(back.EffectiveBindingsFor(PadControllerProfile.Gaming));
+        Assert.Single(back.EffectiveBindingsFor(PadControllerProfile.Desktop));
+    }
+
+    [Fact]
     public void ValidationRejectsMalformedRows()
     {
         Assert.False(new PadButtonBinding("xx", "raw:1", "openMenu").IsValid());
@@ -200,6 +234,49 @@ public sealed class PadActionTests
     }
 
     [Fact]
+    public void ButtonHeldAcrossRearmIsIgnoredUntilReleasedAndItsTapDoesNotFire()
+    {
+        var rows = new[]
+        {
+            PadButtonBinding.Make(Stadia, "raw:8", PadActionId.OpenMenu),
+            PadButtonBinding.Make(Stadia, "raw:8", PadActionId.OpenSettings, PadTrigger.Hold),
+        };
+        var e = new PadButtonEngine(rows);
+        e.Feed(Pressed(), 0);
+        Assert.Empty(e.Feed(Pressed(8), 100));     // pressed in the old mode, tap pending
+        e.Rearm();                                  // profile/mode switch while still held
+        Assert.Empty(e.Feed(Pressed(8), 200));
+        Assert.Empty(e.Feed(Pressed(), 300));       // release must not produce the tap
+        Assert.Empty(e.Feed(Pressed(), 900));
+    }
+
+    [Fact]
+    public void FreshPressAfterRearmAndReleaseFiresNormally()
+    {
+        var e = StadiaEngine();
+        e.Feed(Pressed(), 0);
+        Assert.Single(e.Feed(Pressed(8), 100));    // tap fires in the old mode
+        e.Rearm();                                  // still held across the switch: must not fire again
+        Assert.Empty(e.Feed(Pressed(8), 400));
+        Assert.Empty(e.Feed(Pressed(), 500));       // release
+        Assert.Single(e.Feed(Pressed(8), 900));    // a new press in the new mode acts
+    }
+
+    [Fact]
+    public void HoldThresholdCrossedAfterRearmWhileStillHeldDoesNotFire()
+    {
+        var e = new PadButtonEngine(new[] { PadButtonBinding.Make(Stadia, "raw:11", PadActionId.MiniAgent, PadTrigger.Hold) });
+        e.Feed(Pressed(), 0);
+        Assert.Empty(e.Feed(Pressed(11), 100));
+        e.Rearm();
+        Assert.Empty(e.Feed(Pressed(11), 1000));    // well past HoldMs, still held: no hold action
+        Assert.Empty(e.Feed(Pressed(11), 1600));
+        Assert.Empty(e.Feed(Pressed(), 1700));
+        Assert.Empty(e.Feed(Pressed(11), 1800));    // new press: hold has not elapsed yet
+        Assert.Single(e.Feed(Pressed(11), 2500));   // a fresh hold after release acts
+    }
+
+    [Fact]
     public void ControlsWithoutBindingsDoNothing()
     {
         var e = StadiaEngine();
@@ -351,6 +428,20 @@ public sealed class PadActionTests
     }
 
     [Fact]
+    public void RebindingWhileHeldRequiresReleaseBeforeTheNewProfileCanFire()
+    {
+        var src = new FakeSource("s1");
+        var (p, clock, fired) = MakePoller(new[] { new PadDeviceInfo("s1", "Stadia", 0x18D1, 0x9400) }, new() { ["s1"] = src });
+        var binding = new[] { PadButtonBinding.Make(Stadia, "raw:8", PadActionId.OpenMenu) };
+        void Tick(bool held, long t) { clock[0] = t; src.Next = () => Frame(held ? new[] { 8 } : null); p.Poll(); }
+        p.SetBindings(binding); Tick(true, 0);       // initial baseline
+        p.SetBindings(binding); Tick(true, 100);     // profile transition: still held, no action
+        Tick(false, 200);                            // release clears the baseline guard
+        Tick(true, 300);                             // only this press may fire
+        Assert.Single(fired);
+    }
+
+    [Fact]
     public void PadsWithoutBindingsAreNeverOpened()
     {
         var other = new FakeSource("o1");
@@ -413,6 +504,44 @@ public sealed class PadActionTests
         clock[0] = 100; src.Next = () => Frame(new[] { 11 }); p.Poll();
         Assert.Contains("raw:11", seen);
         Assert.Empty(fired);
+    }
+
+    [Fact]
+    public void AnOpenXInputSlotAsksForTheFastTickAndUnpluggingDropsIt()
+    {
+        bool plugged = true;
+        var (p, clock, _) = MakePoller(Array.Empty<PadDeviceInfo>(), new(),
+            slot => slot == 0 && plugged ? new Xbox360Report(0, 0, 0, 0, 0, 0, 0) : null);
+        p.SetBindings(new[] { PadButtonBinding.Make("any", "x:Back", PadActionId.OnScreenKeyboard) });
+        Assert.False(p.WantsFastTick);
+        clock[0] = 0; p.Poll();
+        Assert.Equal(0, p.OpenDeviceCount);   // XInput-only: no raw device is open
+        Assert.True(p.WantsFastTick);         // ...but a ~100 ms tap still needs the fast cadence
+        plugged = false; clock[0] = 33; p.Poll();
+        Assert.False(p.WantsFastTick);
+    }
+
+    [Fact]
+    public void XInputTapsAtTheFastCadenceFireOncePerPressAndAButtonHeldAtConnectWaitsForRelease()
+    {
+        ushort buttons = Xbox360Report.Back;   // held while the pad appears
+        var (p, clock, fired) = MakePoller(Array.Empty<PadDeviceInfo>(), new(),
+            slot => slot == 0 ? new Xbox360Report(buttons, 0, 0, 0, 0, 0, 0) : null);
+        p.SetBindings(new[]
+        {
+            PadButtonBinding.Make("any", "x:Back", PadActionId.OnScreenKeyboard),
+            PadButtonBinding.Make("any", "x:Start", PadActionId.SendHotkey, argument: "Ctrl+Shift+K"),
+        });
+        long t = 0;
+        void Tick() { clock[0] = t; p.Poll(); t += 33; }
+        for (int i = 0; i < 6; i++) Tick();   // held at connect: baseline only, never fires
+        Assert.Empty(fired);
+        buttons = 0; Tick(); Tick();          // release re-arms
+        buttons = Xbox360Report.Back; Tick(); Tick(); Tick(); Tick();   // ~130 ms tap
+        buttons = 0; for (int i = 0; i < 12; i++) Tick();
+        buttons = Xbox360Report.Start; Tick(); Tick(); Tick(); Tick();
+        buttons = 0; Tick();
+        Assert.Equal(new[] { PadActionId.OnScreenKeyboard, PadActionId.SendHotkey }, fired.Select(f => f.Item1.ActionId).ToArray());
     }
 
     [Fact]
@@ -676,5 +805,205 @@ public sealed class PadActionTests
         Assert.Empty(clamped.Feed(Pressed(11), 100));
         Assert.Empty(clamped.Feed(Pressed(11), 250));
         Assert.Single(clamped.Feed(Pressed(11), 400));
+    }
+
+    // ---- desktop input actions: hotkeys, argument persistence, run-path rules, close confirmation, catalog ----
+    [Theory]
+    [InlineData("Ctrl+Alt+Tab", new ushort[] { 0x11, 0x12, 0x09 })]
+    [InlineData("Win+D", new ushort[] { 0x5B, 0x44 })]
+    [InlineData("Alt+F4", new ushort[] { 0x12, 0x73 })]
+    [InlineData("F12", new ushort[] { 0x7B })]
+    public void HotkeyParsesToVirtualKeys(string text, ushort[] expected)
+    {
+        Assert.True(PadExtraActions.TryParseHotkey(text, out ushort[] vks));
+        Assert.Equal(expected, vks);
+    }
+
+    [Theory]
+    [InlineData("ctrl+alt+tab")]
+    [InlineData("CTRL+ALT+TAB")]
+    [InlineData(" Ctrl + Alt + Tab ")]
+    public void HotkeyIsCaseAndSpaceInsensitive(string text)
+    {
+        Assert.True(PadExtraActions.TryParseHotkey(text, out ushort[] vks));
+        Assert.Equal(new ushort[] { 0x11, 0x12, 0x09 }, vks);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("Ctrl+")]
+    [InlineData("+A")]
+    [InlineData("Ctrl+Foo")]
+    [InlineData("Ctrl+Ctrl+A")]      // repeated key
+    [InlineData("A+a")]              // repeated key after case folding
+    [InlineData("Ctrl")]             // modifier only
+    [InlineData("Ctrl+Alt")]         // modifiers only
+    [InlineData("F25")]              // no such function key
+    [InlineData("Ctrl+A+B+C+D")]     // more than the allowed keys
+    public void HotkeyRejectsInvalidCombos(string? text)
+    {
+        Assert.False(PadExtraActions.TryParseHotkey(text, out ushort[] vks));
+        Assert.Empty(vks);
+    }
+
+    [Fact]
+    public void BindingArgumentRoundTripsThroughJson()
+    {
+        string exe = Path.Combine(Path.GetTempPath(), "parux-tool.exe");
+        var settings = new PadActionSettings
+        {
+            Bindings = new List<PadButtonBinding>
+            {
+                PadButtonBinding.Make(Stadia, PadControlId.Raw(3), PadActionId.SendHotkey, argument: "Ctrl+Alt+Tab"),
+                PadButtonBinding.Make(Stadia, PadControlId.Raw(4), PadActionId.RunProgram, argument: exe),
+                PadButtonBinding.Make(Stadia, PadControlId.Raw(5), PadActionId.CloseForegroundWindow),
+            }
+        };
+
+        string json = JsonSerializer.Serialize(settings);
+        PadActionSettings back = JsonSerializer.Deserialize<PadActionSettings>(json)!;
+
+        Assert.NotNull(back.Bindings);
+        Assert.Equal(3, back.Bindings!.Count);
+        Assert.Equal("Ctrl+Alt+Tab", back.Bindings[0].Argument);
+        Assert.Equal(exe, back.Bindings[1].Argument);
+        Assert.Null(back.Bindings[2].Argument);
+        Assert.Equal(PadActionId.SendHotkey, back.Bindings[0].ActionId);
+        Assert.Equal(PadActionId.CloseForegroundWindow, back.Bindings[2].ActionId);
+    }
+
+    [Fact]
+    public void OldBindingFilesWithoutArgumentLoadUnchanged()
+    {
+        const string json = "{\"version\":1,\"enabled\":true,\"bindings\":[{\"device\":\"18D1:9400\",\"control\":\"raw:8\",\"action\":\"openMenu\",\"trigger\":\"tap\"}]}";
+
+        PadActionSettings s = JsonSerializer.Deserialize<PadActionSettings>(json)!;
+
+        PadButtonBinding b = Assert.Single(s.EffectiveBindings);
+        Assert.Null(b.Argument);
+        Assert.True(b.IsValid());
+        Assert.Equal(PadActionId.OpenMenu, b.ActionId);
+        Assert.DoesNotContain("argument", JsonSerializer.Serialize(s), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BadArgumentsAreDroppedOnLoadAndIgnoredActionsKeepTheirArgument()
+    {
+        const string json = "{\"bindings\":["
+            + "{\"device\":\"18D1:9400\",\"control\":\"raw:1\",\"action\":\"hotkey\"},"
+            + "{\"device\":\"18D1:9400\",\"control\":\"raw:2\",\"action\":\"hotkey\",\"argument\":\"Ctrl+Foo\"},"
+            + "{\"device\":\"18D1:9400\",\"control\":\"raw:3\",\"action\":\"run\",\"argument\":\"relative.exe\"},"
+            + "{\"device\":\"18D1:9400\",\"control\":\"raw:4\",\"action\":\"openMenu\",\"argument\":\"ignored here\"}]}";
+
+        PadActionSettings s = JsonSerializer.Deserialize<PadActionSettings>(json)!;
+
+        PadButtonBinding kept = Assert.Single(s.EffectiveBindings);
+        Assert.Equal("raw:4", kept.Control);
+        Assert.Equal("ignored here", kept.Argument);
+    }
+
+    [Fact]
+    public void OnScreenKeyboardStartsThroughTheShellWithNoArguments()
+    {
+        // osk.exe is a uiAccess binary: a direct CreateProcess from a non-elevated PaRuX fails with error 740 (found with a
+        // virtual pad: the Back->osk binding fired but no keyboard appeared). ShellExecute of the fixed path is required.
+        string osk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "osk.exe");
+        var psi = PadExtraActions.OnScreenKeyboardStartInfo(osk);
+        Assert.True(psi.UseShellExecute);
+        Assert.Equal(osk, psi.FileName);
+        Assert.Equal("", psi.Arguments);
+        Assert.Empty(psi.ArgumentList);
+    }
+
+    [Fact]
+    public void RunPathNeedsAFullPathToAnExeOrLnk()
+    {
+        string tmp = Path.GetTempPath();
+        Assert.True(PadExtraActions.IsRunPathSyntaxValid(Path.Combine(tmp, "parux-tool.exe")));
+        Assert.True(PadExtraActions.IsRunPathSyntaxValid(Path.Combine(tmp, "parux-tool.LNK")));
+        Assert.False(PadExtraActions.IsRunPathSyntaxValid(Path.Combine(tmp, "parux-tool.bat")));
+        Assert.False(PadExtraActions.IsRunPathSyntaxValid("parux-tool.exe"));            // relative
+        Assert.False(PadExtraActions.IsRunPathSyntaxValid("..\\parux-tool.exe"));       // relative
+        Assert.False(PadExtraActions.IsRunPathSyntaxValid(Path.Combine(tmp, "parux-tool.exe") + " --evil"));
+        Assert.False(PadExtraActions.IsRunPathSyntaxValid(Path.Combine(tmp, "x\"y.exe")));
+        Assert.False(PadExtraActions.IsRunPathSyntaxValid(null));
+        Assert.False(PadExtraActions.IsRunPathSyntaxValid(""));
+
+        string exe = Path.Combine(tmp, "parux-tool.exe");
+        Assert.True(PadExtraActions.IsRunPathUsable(exe, _ => true));
+        Assert.False(PadExtraActions.IsRunPathUsable(exe, _ => false));                  // missing at press time
+        Assert.False(PadExtraActions.IsRunPathUsable("parux-tool.exe", _ => true));      // existence does not rescue a relative path
+    }
+
+    [Fact]
+    public void CloseTargetRefusesOwnWindowAndShellWindows()
+    {
+        Assert.Equal(PadExtraActions.CloseRefusal.NoWindow, PadExtraActions.CheckCloseTarget(false, 5, 9, "Notepad"));
+        Assert.Equal(PadExtraActions.CloseRefusal.OwnWindow, PadExtraActions.CheckCloseTarget(true, 9, 9, "Notepad"));
+        Assert.Equal(PadExtraActions.CloseRefusal.Shell, PadExtraActions.CheckCloseTarget(true, 5, 9, "Progman"));
+        Assert.Equal(PadExtraActions.CloseRefusal.Shell, PadExtraActions.CheckCloseTarget(true, 5, 9, "WorkerW"));
+        Assert.Equal(PadExtraActions.CloseRefusal.Shell, PadExtraActions.CheckCloseTarget(true, 5, 9, "Shell_TrayWnd"));
+        Assert.Equal(PadExtraActions.CloseRefusal.None, PadExtraActions.CheckCloseTarget(true, 5, 9, "Notepad"));
+    }
+
+    [Fact]
+    public void CloseConfirmArmsThenConfirmsOnlyWithinTheWindow()
+    {
+        long now = 1000;
+        var confirm = new PadExtraActions.ConfirmWindow(() => now);
+        Assert.Equal(PadExtraActions.ConfirmResult.Armed, confirm.Press(42));
+        now += 2999;
+        Assert.Equal(PadExtraActions.ConfirmResult.Confirmed, confirm.Press(42));
+        // a confirmed press disarms, so the next press arms again
+        Assert.Equal(PadExtraActions.ConfirmResult.Armed, confirm.Press(42));
+    }
+
+    [Fact]
+    public void CloseConfirmExpiresAtThreeSeconds()
+    {
+        long now = 0;
+        var confirm = new PadExtraActions.ConfirmWindow(() => now);
+        confirm.Press(7);
+        now = 3000;   // exactly at the limit is no longer "within 3 s"
+        Assert.Equal(PadExtraActions.ConfirmResult.Armed, confirm.Press(7));
+        now = 5999;
+        Assert.Equal(PadExtraActions.ConfirmResult.Confirmed, confirm.Press(7));
+    }
+
+    [Fact]
+    public void CloseConfirmIsTiedToItsWindowAndCanBeDisarmed()
+    {
+        long now = 0;
+        var confirm = new PadExtraActions.ConfirmWindow(() => now);
+        confirm.Press(1);
+        now = 100;
+        Assert.Equal(PadExtraActions.ConfirmResult.Armed, confirm.Press(2));   // another window re-arms instead of closing
+        now = 200;
+        Assert.Equal(PadExtraActions.ConfirmResult.Confirmed, confirm.Press(2));
+        confirm.Press(3);
+        confirm.Disarm();
+        Assert.Equal(PadExtraActions.ConfirmResult.Armed, confirm.Press(3));
+    }
+
+    [Fact]
+    public void ActionCatalogKeysAreUniqueAndStable()
+    {
+        var keys = PadActionCatalog.All.Select(a => a.Key).ToList();
+        Assert.Equal(keys.Count, keys.Distinct(StringComparer.Ordinal).Count());
+        var ids = PadActionCatalog.All.Select(a => a.Id).ToList();
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.Equal(Enum.GetValues<PadActionId>().Length, ids.Count);   // every enum value has exactly one catalog row
+
+        Assert.Equal("osk", PadActionCatalog.KeyOf(PadActionId.OnScreenKeyboard));
+        Assert.Equal("hotkey", PadActionCatalog.KeyOf(PadActionId.SendHotkey));
+        Assert.Equal("run", PadActionCatalog.KeyOf(PadActionId.RunProgram));
+        Assert.Equal("close_window", PadActionCatalog.KeyOf(PadActionId.CloseForegroundWindow));
+        // existing persisted keys are unchanged
+        Assert.Equal("openMenu", PadActionCatalog.KeyOf(PadActionId.OpenMenu));
+        Assert.Equal("playniteDesktop", PadActionCatalog.KeyOf(PadActionId.LaunchPlayniteDesktop));
+        Assert.True(PadActionCatalog.TryParse("close_window", out PadActionId parsed));
+        Assert.Equal(PadActionId.CloseForegroundWindow, parsed);
     }
 }

@@ -30,6 +30,8 @@ public sealed class RuntimeInstallRequest
     public string Tag { get; set; } = string.Empty;
     /// <summary>Optional for media-comfyui; omitted means auto-select from the local GPU inventory.</summary>
     public string? Variant { get; set; }
+    /// <summary>When true, automatically stops an idle resident runtime before changing builds.</summary>
+    public bool AutoUnload { get; set; }
 }
 
 public sealed class RuntimeRollbackRequest
@@ -40,6 +42,8 @@ public sealed class RuntimeRollbackRequest
     public string? Variant { get; set; }
     /// <summary>text-cuda only: the exact CUDA toolkit folder to roll back to (e.g. "12.4"). Null = the usual resolution.</summary>
     public string? CudaToolkit { get; set; }
+    /// <summary>When true, automatically stops an idle resident runtime before changing builds.</summary>
+    public bool AutoUnload { get; set; }
 }
 
 public sealed class RuntimeInstallStatus

@@ -207,7 +207,7 @@ public static class RecommendedModelsService
             Id = "qwen3-8-27b-uncensored", Title = "Qwen3.8-27B Uncensored (abliterated)", Category = "General chat, uncensored",
             Description = "Explicit uncensored-content-profile alternative. This is a user preference, not a quality guarantee or a default; PaRuX safety controls still apply.",
             HuggingFaceRepoId = "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", ApproxParams = "27B", QuantHint = "IQ4_XS or Q4_K_M for 16GB VRAM",
-            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Reasoning, ModelCapabilityIds.Vision },
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Reasoning, ModelCapabilityIds.Vision, ModelCapabilityIds.DocumentsRag },
             ContentProfileId = ModelContentProfileIds.Uncensored,
             EstimatedSizeBytes = 16_200_000_000,
             DeclaredLicense = "apache-2.0", HasVisionProjector = true, SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
@@ -372,5 +372,168 @@ public static class RecommendedModelsService
             EstimatedSizeBytes = 2_500_000_000,
             DeclaredLicense = "apache-2.0", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
         },
+
+        // ---- Uncensored Parity Across Capabilities & Tiers (abliterated / uncensored) ----
+        new()
+        {
+            Id = "huihui-qwen3-5-4b-abliterated", Title = "Huihui-Qwen3.5-4B Abliterated", Category = "General chat, uncensored (4-6 GB VRAM)",
+            Description = "Compact abliterated Qwen3.5 4B chat candidate for low-VRAM GPUs or 16 GB RAM. User preference only; PaRuX safety controls still apply.",
+            HuggingFaceRepoId = "mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF", ApproxParams = "4B", QuantHint = "IQ4_XS",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 2_450_388_288,
+            DeclaredLicense = "apache-2.0", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
+        new()
+        {
+            Id = "huihui-qwen3-5-9b-abliterated", Title = "Huihui-Qwen3.5-9B Abliterated", Category = "General chat, reasoning & RAG, uncensored (8 GB VRAM)",
+            Description = "Mid-size 9B abliterated Qwen3.5 candidate for general chat, reasoning, and document QA on 8-12 GB GPUs.",
+            HuggingFaceRepoId = "mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF", ApproxParams = "9B", QuantHint = "IQ4_XS",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Reasoning, ModelCapabilityIds.DocumentsRag },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 5_102_069_120,
+            DeclaredLicense = "apache-2.0", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
+        new()
+        {
+            Id = "qwen2-5-coder-7b-abliterated", Title = "Qwen2.5-Coder-7B-Instruct Abliterated", Category = "Coding, uncensored (8 GB VRAM)",
+            Description = "Uncensored 7B coding specialist candidate sized for 8 GB GPUs.",
+            HuggingFaceRepoId = "bartowski/Qwen2.5-Coder-7B-Instruct-abliterated-GGUF", ApproxParams = "7B", QuantHint = "IQ4_XS",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Coding },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 4_218_473_312,
+            DeclaredLicense = "apache-2.0", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
+        new()
+        {
+            Id = "qwen2-5-coder-14b-abliterated", Title = "Qwen2.5-Coder-14B-Instruct Abliterated", Category = "Coding, uncensored (12-16 GB VRAM)",
+            Description = "Uncensored 14B coding specialist candidate sized for 12-16 GB GPUs.",
+            HuggingFaceRepoId = "bartowski/Qwen2.5-Coder-14B-Instruct-abliterated-GGUF", ApproxParams = "14B", QuantHint = "IQ4_XS",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Coding },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 8_119_841_120,
+            DeclaredLicense = "apache-2.0", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
+        new()
+        {
+            Id = "qwen2-5-coder-32b-abliterated", Title = "Qwen2.5-Coder-32B-Instruct Abliterated", Category = "Coding, uncensored (24 GB VRAM)",
+            Description = "Uncensored 32B coding specialist candidate sized for 24 GB GPUs.",
+            HuggingFaceRepoId = "bartowski/Qwen2.5-Coder-32B-Instruct-abliterated-GGUF", ApproxParams = "32B", QuantHint = "IQ4_XS",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Coding },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 17_693_154_400,
+            DeclaredLicense = "apache-2.0", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
+        new()
+        {
+            Id = "deepseek-r1-qwen3-8b-abliterated", Title = "DeepSeek-R1-0528-Qwen3-8B Abliterated", Category = "Reasoning, uncensored (8 GB VRAM)",
+            Description = "Uncensored 8B reasoning candidate for 8 GB GPUs.",
+            HuggingFaceRepoId = "noteventhrice/DeepSeek-R1-0528-Qwen3-8B-abliterated-Q4_K_M-GGUF", ApproxParams = "8B", QuantHint = "Q4_K_M",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Reasoning },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 5_027_783_168,
+            DeclaredLicense = "mit", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
+        new()
+        {
+            Id = "deepseek-r1-distill-qwen-14b-abliterated", Title = "DeepSeek-R1-Distill-Qwen-14B Abliterated", Category = "Reasoning, uncensored (12-16 GB VRAM)",
+            Description = "Uncensored 14B reasoning candidate for 12-16 GB GPUs.",
+            HuggingFaceRepoId = "mradermacher/DeepSeek-R1-Distill-Qwen-14B-abliterated-v2-GGUF", ApproxParams = "14B", QuantHint = "IQ4_XS",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Reasoning },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 8_186_196_032,
+            DeclaredLicense = "mit", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
+        new()
+        {
+            Id = "deepseek-r1-distill-qwen-32b-abliterated", Title = "DeepSeek-R1-Distill-Qwen-32B Abliterated", Category = "Reasoning, uncensored (24 GB VRAM)",
+            Description = "Uncensored 32B reasoning candidate for 24 GB GPUs.",
+            HuggingFaceRepoId = "bartowski/DeepSeek-R1-Distill-Qwen-32B-abliterated-GGUF", ApproxParams = "32B", QuantHint = "IQ4_XS",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Reasoning },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 17_693_153_888,
+            DeclaredLicense = "mit", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
+        new()
+        {
+            Id = "huihui-qwen3-vl-4b-abliterated", Title = "Huihui-Qwen3-VL-4B-Instruct Abliterated", Category = "Vision, uncensored (low-VRAM)",
+            Description = "Uncensored 4B vision-language candidate for 4-8 GB GPUs. Requires its paired mmproj projector.",
+            HuggingFaceRepoId = "noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF", ApproxParams = "4B", QuantHint = "IQ4_XS",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Vision },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 2_270_752_960,
+            DeclaredLicense = "apache-2.0", HasVisionProjector = true, SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
+        new()
+        {
+            Id = "huihui-qwen3-vl-32b-abliterated", Title = "Huihui-Qwen3-VL-32B-Instruct Abliterated", Category = "Vision, uncensored (24 GB VRAM)",
+            Description = "Uncensored 32B vision-language candidate for 24 GB GPUs. Requires its paired mmproj projector.",
+            HuggingFaceRepoId = "mradermacher/Huihui-Qwen3-VL-32B-Instruct-abliterated-GGUF", ApproxParams = "32B", QuantHint = "IQ4_XS",
+            CapabilityIds = new() { ModelCapabilityIds.Vision },
+            ContentProfileId = ModelContentProfileIds.Uncensored,
+            EstimatedSizeBytes = 17_854_336_864,
+            DeclaredLicense = "apache-2.0", HasVisionProjector = true, SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text"
+        },
     };
+
+    /// <summary>Bilingual EN/IT purpose and best-for guidance for curated recommendations.</summary>
+    public sealed record RecommendedModelGuidance(string Purpose, string PurposeIt, string BestFor, string BestForIt);
+
+    public static IReadOnlyDictionary<string, RecommendedModelGuidance> GuidanceById { get; } =
+        new Dictionary<string, RecommendedModelGuidance>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["qwen3-0-6b"] = new("Ultra-compact offline chat on tight RAM budgets", "Chat offline ultra-compatta con poca RAM", "4-8 GB RAM / CPU-only quick replies", "PC con 4-8 GB RAM o solo CPU"),
+            ["qwen3-1-7b"] = new("Lightweight everyday chat without a GPU", "Chat leggera quotidiana senza GPU", "8 GB RAM laptops and fast CPU fallback", "Portatili con 8 GB RAM o solo CPU"),
+            ["qwen3-4b"] = new("Compact general chat for entry GPUs", "Chat generale compatta per GPU base", "4-6 GB VRAM or 16 GB RAM hosts", "GPU da 4-6 GB VRAM o 16 GB RAM"),
+            ["qwen3-5-4b"] = new("Compact chat, reasoning, and vision", "Chat compatta, ragionamento e visione", "4-8 GB VRAM multimodal starter", "Avvio multimodale su GPU 4-8 GB"),
+            ["gemma-4-e4b"] = new("Compact Gemma 4 multimodal assistant", "Assistente multimodale Gemma 4 compatto", "6-8 GB VRAM chat and image Q&A", "Chat e analisi immagini su 6-8 GB"),
+            ["qwen3-vl-4b"] = new("Low-VRAM image understanding and OCR", "Comprensione immagini e OCR a bassa VRAM", "4-8 GB VRAM visual Q&A", "Domande su immagini con 4-8 GB VRAM"),
+            ["qwen3-vl-8b"] = new("Mid-range vision-language assistant", "Assistente visione-linguaggio di fascia media", "8-12 GB VRAM document & screen reading", "Lettura schermo e documenti su 8-12 GB"),
+            ["qwen3-5-9b"] = new("Balanced chat, reasoning, and vision", "Chat, ragionamento e visione bilanciati", "8-12 GB VRAM all-round local model", "Modello versatile per GPU 8-12 GB"),
+            ["qwen3-8b"] = new("Balanced 8B general chat & reasoning", "Chat generale e ragionamento 8B bilanciati", "8 GB VRAM daily text assistant", "Assistente testo quotidiano su 8 GB"),
+            ["qwen2-5-coder-7b"] = new("Compact code generation and debugging", "Generazione e debug codice compatti", "8 GB VRAM local coding helper", "Supporto programmazione su 8 GB VRAM"),
+            ["deepseek-r1-distill-qwen-7b"] = new("Compact step-by-step reasoning", "Ragionamento passo-passo compatto", "8 GB VRAM math and logic tasks", "Logica e matematica su 8 GB VRAM"),
+            ["dolphin-3-0-llama3-1-8b"] = new("Uncensored 8B general chat", "Chat generale 8B senza censure", "8 GB VRAM unrestricted creative chat", "Chat creativa libera su 8 GB VRAM"),
+            ["mistral-nemo-12b"] = new("Multilingual 12B general chat", "Chat generale multilingue 12B", "12 GB VRAM multilingual writing", "Scrittura multilingue su 12 GB VRAM"),
+            ["gemma-3-12b"] = new("Mid-size multimodal chat & vision", "Chat multimodale e visione di fascia media", "12 GB VRAM chat + image analysis", "Chat e immagini su 12 GB VRAM"),
+            ["qwen3-14b"] = new("Strong 14B chat and reasoning", "Chat e ragionamento 14B solidi", "12-16 GB VRAM daily driver", "Uso quotidiano su 12-16 GB VRAM"),
+            ["qwen2-5-coder-14b"] = new("Mid-size code generation and refactoring", "Generazione e refactoring codice 14B", "12-16 GB VRAM coding workflows", "Sviluppo software su 12-16 GB VRAM"),
+            ["deepseek-r1-distill-qwen-14b"] = new("14B step-by-step reasoning", "Ragionamento passo-passo 14B", "12-16 GB VRAM complex problem solving", "Problemi complessi su 12-16 GB VRAM"),
+            ["phi-4-reasoning-plus"] = new("MIT-licensed 14B math and logic reasoning", "Ragionamento logico-matematico 14B (MIT)", "12+ GB VRAM structured analysis", "Analisi strutturata su 12+ GB VRAM"),
+            ["qwen3-14b-abliterated"] = new("Uncensored 14B chat and reasoning", "Chat e ragionamento 14B senza censure", "12-16 GB VRAM unfiltered responses", "Risposte senza filtri su 12-16 GB VRAM"),
+            ["qwen3-8-27b"] = new("Flagship 27B chat, reasoning, and vision", "Chat, ragionamento e visione flagship 27B", "16 GB VRAM high-capability assistant", "Assistente completo su 16 GB VRAM"),
+            ["qwen3-8-27b-uncensored"] = new("Uncensored 27B chat, reasoning, vision & RAG", "Chat, ragionamento, visione e RAG 27B senza censure", "16+ GB VRAM unfiltered flagship", "Flagship senza filtri su 16+ GB VRAM"),
+            ["gemma-4-26b-a4b"] = new("Fast MoE multimodal chat & reasoning", "Chat multimodale MoE veloce", "16+ GB VRAM throughput-focused tasks", "Risposte rapide su 16+ GB VRAM"),
+            ["mistral-small-3-2-24b"] = new("Multilingual 24B chat and vision", "Chat multilingue e visione 24B", "16 GB VRAM European languages & vision", "Lingue europee e visione su 16 GB VRAM"),
+            ["devstral-small-2505"] = new("Agentic 24B software engineering", "Ingegneria software agentica 24B", "16 GB VRAM multi-file coding", "Coding multi-file su 16 GB VRAM"),
+            ["magistral-small-2506"] = new("Dedicated 24B reasoning specialist", "Specialista ragionamento 24B", "16 GB VRAM analytical reasoning", "Ragionamento analitico su 16 GB VRAM"),
+            ["gemma-3-27b-qat"] = new("Dense 27B multimodal chat & reasoning", "Chat multimodale densa 27B", "16+ GB VRAM rich writing & vision", "Scrittura ricca e visione su 16+ GB"),
+            ["dolphin-mistral-24b-venice"] = new("Uncensored 24B creative & roleplay chat", "Chat creativa 24B senza censure", "16 GB VRAM uncensored writing", "Scrittura libera su 16 GB VRAM"),
+            ["qwen3-30b-a3b"] = new("High-capacity 30B MoE chat & reasoning", "Chat e ragionamento MoE 30B ad alta capacità", "24 GB VRAM fast MoE flagship", "MoE veloce su 24 GB VRAM"),
+            ["qwen3-coder-30b-a3b"] = new("Fast 30B MoE coding specialist", "Specialista coding MoE 30B veloce", "20-24 GB VRAM rapid code synthesis", "Sintesi codice rapida su 20-24 GB VRAM"),
+            ["gemma-4-31b"] = new("High-capacity 31B multimodal chat", "Chat multimodale 31B ad alta capacità", "24 GB VRAM dense multimodal quality", "Qualità multimodale su 24 GB VRAM"),
+            ["deepseek-r1-distill-qwen-32b"] = new("Deep 32B math and logic reasoning", "Ragionamento profondo 32B logica e math", "24 GB VRAM multi-step verification", "Verifica multi-step su 24 GB VRAM"),
+            ["qwen2-5-coder-32b"] = new("High-capacity 32B code generation & review", "Generazione e revisione codice 32B", "24 GB VRAM complex coding tasks", "Coding complesso su 24 GB VRAM"),
+            ["qwen3-vl-32b"] = new("High-resolution 32B visual understanding", "Comprensione visiva 32B ad alta precisione", "24 GB VRAM detailed image analysis", "Analisi immagini dettagliata su 24 GB"),
+            ["llama-3-3-70b"] = new("Workstation 70B general, coding & reasoning", "Modello workstation 70B generale e coding", "40+ GB VRAM or high-RAM CPU offload", "Workstation 40+ GB VRAM o tanta RAM"),
+            ["nomic-embed-text-v1-5"] = new("Fast compact text embeddings for RAG", "Embedding compatti e veloci per RAG", "Lightweight local document indexing", "Indicizzazione documenti leggera"),
+            ["bge-m3-gguf"] = new("Multilingual document embeddings for RAG", "Embedding multilingue per RAG", "Cross-language document retrieval", "Ricerca documenti multilingue"),
+            ["qwen3-reranker-0-6b"] = new("Cross-encoder reranker for RAG precision", "Reranker cross-encoder per precisione RAG", "Refining top retrieved document chunks", "Ordinamento risultati RAG"),
+            ["qwen3-embedding-4b"] = new("High-capacity 4B multilingual embeddings", "Embedding multilingue 4B ad alta capacità", "GPU-accelerated large document corpora", "Grandi archivi documenti con GPU"),
+            ["huihui-qwen3-5-4b-abliterated"] = new("Compact abliterated chat for low VRAM", "Chat abliterated compatta per poca VRAM", "4-6 GB VRAM unfiltered replies", "Risposte senza filtri su 4-6 GB VRAM"),
+            ["huihui-qwen3-5-9b-abliterated"] = new("Uncensored 9B chat, reasoning & RAG", "Chat, ragionamento e RAG 9B senza censure", "8-12 GB VRAM unfiltered multi-tasking", "Multi-task senza filtri su 8-12 GB"),
+            ["qwen2-5-coder-7b-abliterated"] = new("Uncensored 7B coding specialist", "Specialista coding 7B senza censure", "8 GB VRAM unfiltered coding help", "Coding senza filtri su 8 GB VRAM"),
+            ["qwen2-5-coder-14b-abliterated"] = new("Uncensored 14B coding specialist", "Specialista coding 14B senza censure", "12-16 GB VRAM unfiltered engineering", "Sviluppo senza filtri su 12-16 GB"),
+            ["qwen2-5-coder-32b-abliterated"] = new("Uncensored 32B coding specialist", "Specialista coding 32B senza censure", "24 GB VRAM unfiltered code review", "Code review senza filtri su 24 GB"),
+            ["deepseek-r1-qwen3-8b-abliterated"] = new("Uncensored 8B reasoning specialist", "Specialista ragionamento 8B senza censure", "8 GB VRAM unfiltered logic & analysis", "Logica senza filtri su 8 GB VRAM"),
+            ["deepseek-r1-distill-qwen-14b-abliterated"] = new("Uncensored 14B reasoning specialist", "Specialista ragionamento 14B senza censure", "12-16 GB VRAM unfiltered reasoning", "Ragionamento senza filtri su 12-16 GB"),
+            ["deepseek-r1-distill-qwen-32b-abliterated"] = new("Uncensored 32B reasoning specialist", "Specialista ragionamento 32B senza censure", "24 GB VRAM deep unfiltered analysis", "Analisi profonda senza filtri su 24 GB"),
+            ["huihui-qwen3-vl-4b-abliterated"] = new("Uncensored 4B vision-language assistant", "Assistente visione 4B senza censure", "4-8 GB VRAM unfiltered image Q&A", "Analisi immagini senza filtri su 4-8 GB"),
+            ["huihui-qwen3-vl-32b-abliterated"] = new("Uncensored 32B vision-language assistant", "Assistente visione 32B senza censure", "24 GB VRAM detailed unfiltered vision", "Visione dettagliata senza filtri su 24 GB"),
+        };
+
+    public static RecommendedModelGuidance GetGuidance(string modelId) =>
+        GuidanceById.TryGetValue(modelId, out RecommendedModelGuidance? g)
+            ? g
+            : new RecommendedModelGuidance("Local GGUF model candidate", "Modello GGUF locale", "General local inference", "Inferenza locale generale");
 }

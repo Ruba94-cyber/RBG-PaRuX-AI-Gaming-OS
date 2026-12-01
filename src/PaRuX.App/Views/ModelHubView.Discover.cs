@@ -211,11 +211,11 @@ namespace PaRuX.Views
             {
                 foreach (FirstModelCapabilityGroup group in _firstAdvice.CapabilityGroups)
                 {
-                    if (group.CapabilityId == ModelCapabilityIds.AudioMusic)
+                    if (group.CapabilityId is ModelCapabilityIds.AudioMusic or ModelCapabilityIds.AudioSpeak or ModelCapabilityIds.AudioTranscribe)
                     {
                         foreach (FirstModelTierAlternative alt in group.Alternatives)
                         {
-                            string audioId = "audio:" + alt.CandidateId;
+                            string audioId = "audio:" + group.CapabilityId + ":" + alt.CandidateId;
                             if (entries.Any(e => e.Id == audioId)) continue;
                             bool builtinReady = alt.IsInstalled && alt.IsAvailableInCurrentEdition;
                             long size = group.MediaCandidates.FirstOrDefault(c => c.Id == alt.CandidateId)?.EstimatedSizeBytes ?? 0;
@@ -244,6 +244,7 @@ namespace PaRuX.Views
                         }
                     }
                 }
+
             }
 
             foreach (ModelSearchResult result in _discoverOnlineResults)
@@ -275,9 +276,37 @@ namespace PaRuX.Views
 
         private static async Task<FirstModelAdvice?> TryGetFirstModelAdviceAsync(CancellationToken ct)
         {
+            if (string.Equals(Environment.GetEnvironmentVariable("PARUX_UI_TESTS"), "1", StringComparison.Ordinal)
+                && string.Equals(Environment.GetEnvironmentVariable("PARUX_UI_TEST_ISOLATED"), "1", StringComparison.Ordinal)
+                && string.Equals(Environment.GetEnvironmentVariable("PARUX_UI_TEST_AUDIO_MODEL_HUB"), "1", StringComparison.Ordinal))
+                return AudioModelHubFixture();
             try { return await ModelDownloadClient.Current.GetAdviceForThisPcAsync(ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
         }
+
+        private static FirstModelAdvice AudioModelHubFixture() => new FirstModelAdvice
+        {
+            HardwareSummary = "UI fixture hardware",
+            CatalogFreshness = "curated_only",
+            CapabilityGroups = new List<FirstModelCapabilityGroup>
+            {
+                AudioGroup(ModelCapabilityIds.AudioMusic, "Music", "engine:ace-step-1.5-turbo", "ACE-Step 1.5 Turbo (Music Generation)"),
+                AudioGroup(ModelCapabilityIds.AudioSpeak, "Text to speech", "engine:kokoro-tts", "Kokoro-82M (Text-to-Speech)"),
+                AudioGroup(ModelCapabilityIds.AudioTranscribe, "Speech to text", "engine:parakeet-stt", "Parakeet TDT 0.6B v3 (Speech-to-Text)")
+            }
+        };
+
+        private static FirstModelCapabilityGroup AudioGroup(string capability, string title, string candidateId, string candidateTitle) => new()
+        {
+            CapabilityId = capability,
+            Title = title,
+            EvidenceState = ModelAdviceEvidenceStates.Provisional,
+            EvidenceNote = "UI-only audio navigation fixture.",
+            Alternatives = new List<FirstModelTierAlternative>
+            {
+                new() { Tier = "installed", CandidateId = candidateId, Title = candidateTitle, Reason = "UI-only fixture", Tradeoff = "UI-only fixture", EstimateConfidence = "high", IsInstalled = true, IsAvailableInCurrentEdition = true }
+            }
+        };
 
         // ---- Rendering --------------------------------------------------------------------------------------------------
 
@@ -673,8 +702,7 @@ namespace PaRuX.Views
             {
                 if (entry.Task == DiscoverTask.Audio)
                 {
-                    _discoverStatus.Text = T("Music and audio models are configured in Settings > Speech & Audio and Create > Music.",
-                        "I modelli audio e musicali si configurano in Impostazioni > Voce e audio e Crea > Musica.");
+                    OpenAudioDestination(entry);
                     return;
                 }
                 if (_discoverMediaSource.TryGetValue(entry.Id, out RecommendedCheckpoint? checkpoint))
@@ -695,8 +723,7 @@ namespace PaRuX.Views
             }
             if (entry.Task == DiscoverTask.Audio)
             {
-                _discoverStatus.Text = T("Audio models (STT, TTS, Music) are ready in Settings > Speech & Audio and Create > Music.",
-                    "I modelli audio (STT, TTS, Musica) sono gestiti in Impostazioni > Voce e audio e Crea > Musica.");
+                OpenAudioDestination(entry);
                 return;
             }
             if (entry.Task == DiscoverTask.Embeddings)
@@ -723,6 +750,33 @@ namespace PaRuX.Views
                 SettingsStore.Current.Data.ChatModelRecents, file.FileName);
             SettingsStore.Current.Save();
             App.MainWin?.ShowChat();
+        }
+
+        private static string AudioCapabilityOf(DiscoverEntry entry)
+        {
+            const string prefix = "audio:";
+            if (!entry.Id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return string.Empty;
+            int separator = entry.Id.IndexOf(':', prefix.Length);
+            return separator > prefix.Length ? entry.Id[prefix.Length..separator] : string.Empty;
+        }
+
+        private void OpenAudioDestination(DiscoverEntry entry)
+        {
+            string capability = AudioCapabilityOf(entry);
+            if (capability == ModelCapabilityIds.AudioMusic)
+            {
+                App.MainWin?.ShowMusicCreate();
+                return;
+            }
+
+            if (capability is ModelCapabilityIds.AudioSpeak or ModelCapabilityIds.AudioTranscribe)
+            {
+                App.MainWin?.ShowSpeechAudioSettings();
+                return;
+            }
+
+            _discoverStatus.Text = T("Audio models are configured in Settings > Speech & Audio or Create > Music.",
+                "I modelli audio si configurano in Impostazioni > Voce e audio oppure Crea > Musica.");
         }
 
         private async Task DiscoverSearchOnlineAsync()

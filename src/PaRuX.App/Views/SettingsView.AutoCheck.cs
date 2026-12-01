@@ -65,8 +65,11 @@ namespace PaRuX.Views
                         Settings_AutoCheck_RuntimeUpdate_Explanation_Text.Text = T(choice.ExplanationEn + " " + choice.StateEn, choice.ExplanationIt + " " + choice.StateIt);
                 }
                 if (Settings_AutoCheck_MediaOptimize_Toggle != null)
+                {
                     Settings_AutoCheck_MediaOptimize_Toggle.IsOn = status.Settings.AutoOptimizeMedia;
-                    Settings_AutoCheck_Tuning_Explanation_Text.Text = ModelTuningPresenter.SettingsExplanation;
+                    if (Settings_AutoCheck_Tuning_Explanation_Text != null)
+                        Settings_AutoCheck_Tuning_Explanation_Text.Text = ModelTuningPresenter.SettingsExplanation;
+                }
                 if (Settings_AutoCheck_MediaOptimize_Text != null && !_mediaOptimizeBusy)
                     Settings_AutoCheck_MediaOptimize_Text.Text = MaintenancePresenter.SummarizeMediaOptimization(status.MediaOptimization);
                 if (Settings_AutoCheck_RuntimeUpdate_Text != null)
@@ -136,11 +139,21 @@ namespace PaRuX.Views
 
         private bool _runtimeUpdateBusy;
 
+        private static StackPanel CreateBusyButtonContent(string text)
+        {
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            panel.Children.Add(new ProgressRing { IsActive = true, Width = 14, Height = 14 });
+            panel.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+            return panel;
+        }
+
         private async void AutoCheckRuntimeUpdateNow_Click(object sender, RoutedEventArgs e)
         {
             if (_runtimeUpdateBusy) return;
             _runtimeUpdateBusy = true;
+            object? originalContent = Settings_AutoCheck_RuntimeUpdate_Button.Content;
             Settings_AutoCheck_RuntimeUpdate_Button.IsEnabled = false;
+            Settings_AutoCheck_RuntimeUpdate_Button.Content = CreateBusyButtonContent(T("Checking…", "Controllo…"));
             Settings_AutoCheck_Status_Text.Text = T("Updating PaRuX-managed runtimes…", "Aggiornamento dei runtime gestiti da PaRuX…");
             try
             {
@@ -157,6 +170,7 @@ namespace PaRuX.Views
             finally
             {
                 _runtimeUpdateBusy = false;
+                Settings_AutoCheck_RuntimeUpdate_Button.Content = originalContent;
                 Settings_AutoCheck_RuntimeUpdate_Button.IsEnabled = true;
             }
         }
@@ -207,7 +221,9 @@ namespace PaRuX.Views
         {
             if (_autoCheckBusy) return;
             _autoCheckBusy = true;
+            object? originalContent = Settings_AutoCheck_CheckNow_Button.Content;
             Settings_AutoCheck_CheckNow_Button.IsEnabled = false;
+            Settings_AutoCheck_CheckNow_Button.Content = CreateBusyButtonContent(T("Checking…", "Controllo…"));
             Settings_AutoCheck_Status_Text.Text = T("Checking…", "Controllo in corso…");
             try
             {
@@ -224,6 +240,7 @@ namespace PaRuX.Views
             finally
             {
                 _autoCheckBusy = false;
+                Settings_AutoCheck_CheckNow_Button.Content = originalContent;
                 Settings_AutoCheck_CheckNow_Button.IsEnabled = true;
             }
         }

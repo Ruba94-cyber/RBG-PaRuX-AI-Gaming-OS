@@ -245,7 +245,9 @@ public static class ModelDiscoverPolicy
     public static IReadOnlyList<DiscoverGroup> Group(IEnumerable<DiscoverEntry>? entries, DiscoverTask? only = null)
     {
         IReadOnlyList<DiscoverEntry> ranked = Rank(entries)
-            .GroupBy(e => (e.RepoId + "|" + e.Quant).ToLowerInvariant())
+            .GroupBy(e => string.IsNullOrWhiteSpace(e.RepoId) && string.IsNullOrWhiteSpace(e.Quant)
+                ? "id|" + e.Id
+                : (e.RepoId + "|" + e.Quant).ToLowerInvariant())
             .Select(g => g.OrderBy(e => e.Installed ? 0 : 1).ThenBy(e => e.Curated ? 0 : 1).First())
             .ToList();
         ranked = Rank(ranked);

@@ -19,20 +19,49 @@ namespace PaRuX.Views
         private readonly DispatcherQueue _dispatcher;
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap };
         private readonly ProgressBar _progress = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
+        private readonly Border _activityBar = new Border
+        {
+            Padding = new Thickness(16, 10, 16, 10),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Visibility = Visibility.Collapsed
+        };
+        private readonly Button _cancelInstallButton = new Button
+        {
+            Content = T("Cancel active install", "Annulla l'installazione in corso"),
+            Visibility = Visibility.Collapsed
+        };
         private readonly StackPanel _components = new StackPanel { Spacing = 14 };
         private readonly TextBlock _performanceSummary = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.82 };
         private readonly TextBlock _advisorSummary = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.82 };
         private readonly TextBlock _selectedModelText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 11, Opacity = 0.68 };
         private readonly ComboBox _performanceMode = new ComboBox { MinWidth = 140 };
         private readonly ComboBox _workload = new ComboBox { MinWidth = 150 };
-        private CancellationTokenSource? _operationCts;
         private CancellationTokenSource? _performanceCts;
+        /// <summary>Install jobs started from this view, keyed by component id (one per card). Each job owns its own
+        /// cancellation source and wait loop, so starting a second install never cancels the first one's status wait.</summary>
+        private readonly Dictionary<string, InstallJob> _installJobs = new Dictionary<string, InstallJob>(StringComparer.Ordinal);
+        /// <summary>Server install id of the job whose status is shown in the activity bar; the bar's Cancel button targets it.</summary>
         private string? _activeInstallId;
+
+        private sealed class InstallJob
+        {
+            public CancellationTokenSource Cts { get; } = new CancellationTokenSource();
+            public string? InstallId { get; set; }
+            public string Status { get; set; } = string.Empty;
+            /// <summary>The status line on the card currently rendered for this job (rebuilt by Render).</summary>
+            public TextBlock? StatusLine { get; set; }
+        }
         private string? _activeOptimizeId;
         private string? _activeRaceId;
         private string? _selectedModelPath;
         private RuntimeManagerHardwareStatus? _lastRuntimeStatus;
         private List<ComponentStatus> _lastComponents = new List<ComponentStatus>();
+        /// <summary>GGUF loader card under the ComfyUI component. Its content is rebuilt by RenderGgufCard.</summary>
+        private readonly ContentControl _ggufHost = new ContentControl();
+        private GgufNodeStatusDto? _ggufNode;
+        private string? _ggufLoadError;
+        private string? _ggufNotice;
+        private bool _ggufBusy;
 
         public RuntimeManagerView()
         {
@@ -41,7 +70,7 @@ namespace PaRuX.Views
             Loaded += async (_, _) => { if (Visibility == Visibility.Visible) await RefreshAsync(); };
             Unloaded += (_, _) =>
             {
-                _operationCts?.Cancel();
+                foreach (InstallJob job in _installJobs.Values.ToArray()) job.Cts.Cancel();
                 _performanceCts?.Cancel();
             };
         }
@@ -50,6 +79,35 @@ namespace PaRuX.Views
 
         private UIElement BuildUi()
         {
+            var root = new Grid();
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            if (Application.Current.Resources.TryGetValue("PaRuXSurfaceSubtleBrush", out object? bg) && bg is Microsoft.UI.Xaml.Media.Brush bgBrush)
+                _activityBar.Background = bgBrush;
+            if (Application.Current.Resources.TryGetValue("PaRuXStrokeBrush", out object? border) && border is Microsoft.UI.Xaml.Media.Brush borderBrush)
+                _activityBar.BorderBrush = borderBrush;
+
+            AutomationProperties.SetAutomationId(_status, "RuntimeManager_Status_Text");
+            AutomationProperties.SetAutomationId(_progress, "RuntimeManager_Progress_Bar");
+            AutomationProperties.SetAutomationId(_cancelInstallButton, "RuntimeManager_CancelInstall_Button");
+            _cancelInstallButton.Click += async (_, _) => await CancelActiveInstallAsync();
+            _status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateActivityBarVisibility());
+
+            var barInner = new StackPanel { Spacing = 6, MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Stretch };
+            barInner.Children.Add(_progress);
+            var barStatusRow = new Grid { ColumnSpacing = 12 };
+            barStatusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            barStatusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _status.VerticalAlignment = VerticalAlignment.Center;
+            barStatusRow.Children.Add(_status);
+            Grid.SetColumn(_cancelInstallButton, 1);
+            barStatusRow.Children.Add(_cancelInstallButton);
+            barInner.Children.Add(barStatusRow);
+            _activityBar.Child = barInner;
+            Grid.SetRow(_activityBar, 0);
+            root.Children.Add(_activityBar);
+
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var body = new StackPanel
             {
@@ -59,11 +117,12 @@ namespace PaRuX.Views
                 HorizontalAlignment = HorizontalAlignment.Center
             };
             scroll.Content = body;
+            Grid.SetRow(scroll, 1);
+            root.Children.Add(scroll);
+
             body.Children.Add(new TextBlock { Text = T("Runtime Manager", "Runtime Manager"), FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             body.Children.Add(GuidanceUi.Intro(WorkspaceGuideIds.Runtime));
             GuidanceUi.Help(_performanceMode, ControlHelpIds.RuntimeProfile);
-            AutomationProperties.SetAutomationId(_status, "RuntimeManager_Status_Text");
-            AutomationProperties.SetAutomationId(_progress, "RuntimeManager_Progress_Bar");
             AutomationProperties.SetAutomationId(_performanceMode, "RuntimeManager_PerformanceMode_ComboBox");
             AutomationProperties.SetName(_performanceMode, T("Performance mode", "Modalità prestazioni"));
             AutomationProperties.SetAutomationId(_workload, "RuntimeManager_Workload_ComboBox");
@@ -77,15 +136,9 @@ namespace PaRuX.Views
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             var refresh = new Button { Content = T("Refresh", "Aggiorna") };
             AutomationProperties.SetAutomationId(refresh, "RuntimeManager_Refresh_Button");
-            refresh.Click += async (_, _) => await RefreshAsync();
+            refresh.Click += async (_, _) => await RunButtonBusyAsync(refresh, T("Checking…", "Controllo…"), RefreshAsync);
             row.Children.Add(refresh);
-            var cancel = new Button { Content = T("Cancel active install", "Annulla l'installazione in corso") };
-            AutomationProperties.SetAutomationId(cancel, "RuntimeManager_CancelInstall_Button");
-            cancel.Click += async (_, _) => await CancelActiveInstallAsync();
-            row.Children.Add(cancel);
             body.Children.Add(row);
-            body.Children.Add(_progress);
-            body.Children.Add(_status);
             body.Children.Add(BuildSuggestionsCard());
             body.Children.Add(BuildPerformanceCard());
             var contextOptions = new Expander
@@ -104,7 +157,7 @@ namespace PaRuX.Views
                 Margin = new Thickness(0, 8, 0, 0)
             });
             body.Children.Add(_components);
-            return scroll;
+            return root;
         }
 
         private UIElement BuildPerformanceCard()
@@ -198,6 +251,7 @@ namespace PaRuX.Views
                 List<RuntimeRegressionEvidenceDto> regressions = await RuntimeManagerClient.Current.GetRegressionEvidenceAsync(CancellationToken.None);
                 _lastRuntimeStatus = runtime;
                 _lastComponents = components;
+                await LoadGgufNodeStatusAsync(CancellationToken.None);
                 try { _runtimeUpdate = await AutoMaintenanceClient.Current.GetRuntimeUpdateAsync(CancellationToken.None); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { _runtimeUpdate = null; }
                 Render(components);
@@ -541,19 +595,35 @@ namespace PaRuX.Views
                     body.Children.Add(buildLine);
                 }
 
+                // A card with its own install in flight shows that job's status (including "queued") and Cancel,
+                // and hides Install so the same component is not started twice from this view.
+                bool installing = _installJobs.TryGetValue(component.Id, out InstallJob? runningJob) && runningJob != null;
+                if (installing && runningJob != null)
+                {
+                    var installLine = new TextBlock { Text = runningJob.Status, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+                    AutomationProperties.SetAutomationId(installLine, "RuntimeManager_Component_" + component.Id + "_Install_Status_Text");
+                    runningJob.StatusLine = installLine;
+                    body.Children.Add(installLine);
+                }
+
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-                if (component.Actions.Contains("install"))
-                    actions.Children.Add(ActionButton(component.Detected ? "Install / update…" : "Install with PaRuX…", () => InstallAsync(component), "RuntimeManager_Component_" + component.Id + "_Install_Button"));
+                if (component.Actions.Contains("install") && !installing)
+                    actions.Children.Add(ActionButton(component.Detected ? "Install / update…" : "Install with PaRuX…", () => InstallAsync(component), "RuntimeManager_Component_" + component.Id + "_Install_Button", busyText: T("Checking…", "Controllo…")));
                 if (component.Actions.Contains("rollback") && updater?.PreviousTag is { Length: > 0 } previousTag)
                     actions.Children.Add(ActionButton("Roll back to " + updater.Previous, async () =>
                     {
                         string backend = Backend(component.Id)!;
-                        await RuntimeManagerClient.Current.RollbackAsync(backend, previousTag, null, CancellationToken.None, updater.PreviousToolkit);
-                        _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + updater.Previous + ".";
-                        await RefreshAsync();
+                        SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
+                        try
+                        {
+                            await RuntimeManagerClient.Current.RollbackAsync(backend, previousTag, null, CancellationToken.None, updater.PreviousToolkit, autoUnload: true);
+                            _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + updater.Previous + ".";
+                            await RefreshAsync();
+                        }
+                        finally { SetBusy(false, _status.Text); }
                     }, "RuntimeManager_Component_" + component.Id + "_RollbackPrevious_Button"));
                 if (component.Actions.Contains("rollback"))
-                    actions.Children.Add(ActionButton("Rollback…", () => RollbackAsync(component), "RuntimeManager_Component_" + component.Id + "_Rollback_Button"));
+                    actions.Children.Add(ActionButton("Rollback…", () => RollbackAsync(component), "RuntimeManager_Component_" + component.Id + "_Rollback_Button", busyText: T("Checking…", "Controllo…")));
                 if (component.Actions.Contains("locate") || component.Actions.Contains("relocate"))
                     actions.Children.Add(ActionButton(component.Actions.Contains("relocate") ? "Change location…" : "Locate existing…", () => LocateAsync(component), "RuntimeManager_Component_" + component.Id + "_Locate_Button"));
                 if (component.Actions.Contains("remove"))
@@ -574,26 +644,209 @@ namespace PaRuX.Views
                         await RuntimeManagerClient.Current.UnskipAsync(component.Id, CancellationToken.None);
                         await RefreshAsync();
                     }, "RuntimeManager_Component_" + component.Id + "_Unskip_Button"));
+                if (installing && runningJob != null)
+                {
+                    InstallJob ownJob = runningJob;
+                    actions.Children.Add(ActionButton(T("Cancel install", "Annulla installazione"), () => CancelInstallJobAsync(ownJob), "RuntimeManager_Component_" + component.Id + "_CancelInstall_Button"));
+                }
                 if (actions.Children.Count > 0) body.Children.Add(actions);
                 _components.Children.Add(card);
+                if (component.Id == "comfyui")
+                {
+                    _components.Children.Add(_ggufHost);
+                    RenderGgufCard();
+                }
             }
         }
 
-        private Button ActionButton(string label, Func<Task> action, string? automationId = null)
+        private async Task LoadGgufNodeStatusAsync(CancellationToken ct)
+        {
+            try
+            {
+                _ggufNode = await RuntimeManagerClient.Current.GetGgufNodeStatusAsync(ct);
+                _ggufLoadError = null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _ggufNode = null;
+                _ggufLoadError = T("GGUF loader status unavailable: ", "Stato del loader GGUF non disponibile: ") + ex.Message;
+            }
+        }
+
+        private void RenderGgufCard()
+        {
+            string title = T("GGUF loader for media models (ComfyUI-GGUF)", "Loader GGUF per modelli media (ComfyUI-GGUF)");
+            var card = new Border { Padding = new Thickness(14), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10) };
+            var body = new StackPanel { Spacing = 6 };
+            card.Child = body;
+            AutomationProperties.SetAutomationId(card, "RuntimeManager_GgufNode_Card");
+            AutomationProperties.SetName(card, title);
+
+            body.Children.Add(new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+
+            string statusLine = _ggufNode == null
+                ? T("Status not loaded yet.", "Stato non ancora caricato.")
+                : GgufStateText(_ggufNode.State, _ggufNode.Message);
+            var statusText = new TextBlock { Text = statusLine, FontSize = 12, Opacity = 0.76, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(statusText, "RuntimeManager_GgufNode_Status_Text");
+            body.Children.Add(statusText);
+
+            if (!string.IsNullOrWhiteSpace(_ggufLoadError))
+                body.Children.Add(new TextBlock { Text = _ggufLoadError, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            if (!string.IsNullOrWhiteSpace(_ggufNotice))
+                body.Children.Add(new TextBlock { Text = _ggufNotice, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            if (_ggufBusy)
+                body.Children.Add(new ProgressBar { IsIndeterminate = true });
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            if (_ggufNode != null)
+            {
+                switch (_ggufNode.State)
+                {
+                    case "not_installed":
+                        actions.Children.Add(GgufButton(T("Install (needs Internet)", "Installa (richiede Internet)"),
+                            "RuntimeManager_GgufNode_Install_Button", ConfirmAndInstallGgufNodeAsync));
+                        break;
+                    case "installed_unverified":
+                        actions.Children.Add(GgufButton(T("Verify", "Verifica"),
+                            "RuntimeManager_GgufNode_Verify_Button", VerifyGgufNodeAsync));
+                        actions.Children.Add(GgufButton(T("Reinstall", "Reinstalla"),
+                            "RuntimeManager_GgufNode_Install_Button", ConfirmAndInstallGgufNodeAsync));
+                        actions.Children.Add(GgufButton(T("Remove", "Rimuovi"),
+                            "RuntimeManager_GgufNode_Remove_Button", RemoveGgufNodeAsync));
+                        break;
+                    case "verified":
+                        actions.Children.Add(GgufButton(T("Reinstall", "Reinstalla"),
+                            "RuntimeManager_GgufNode_Install_Button", ConfirmAndInstallGgufNodeAsync));
+                        actions.Children.Add(GgufButton(T("Remove", "Rimuovi"),
+                            "RuntimeManager_GgufNode_Remove_Button", RemoveGgufNodeAsync));
+                        break;
+                }
+            }
+            if (actions.Children.Count > 0) body.Children.Add(actions);
+
+            _ggufHost.Content = card;
+        }
+
+        private static string GgufStateText(string state, string message) => state switch
+        {
+            "not_installed" => T("Not installed.", "Non installato."),
+            "installed_unverified" => T("Installed, not verified yet. Restart the media engine (ComfyUI) so it loads the node, then press Verify.",
+                "Installato, non ancora verificato. Riavvia il motore media (ComfyUI) perché carichi il nodo, poi premi Verifica."),
+            "verified" => T("Verified: the running ComfyUI loads the GGUF nodes. GGUF media models are offered in the Model Hub; each workflow is still checked before it runs.",
+                "Verificato: il ComfyUI in esecuzione carica i nodi GGUF. I modelli media GGUF sono proposti nel Model Hub; ogni workflow viene comunque controllato prima dell'esecuzione."),
+            "user_managed" => T("Installed by you; PaRuX will not modify it.", "Installato da te; PaRuX non lo modificherà."),
+            "pin_missing" => T("Not available in this build yet (integrity pin missing).", "Non ancora disponibile in questa build (manca il pin di integrità)."),
+            "runtime_not_managed" => T("Install the PaRuX media engine first.", "Installa prima il motore media di PaRuX."),
+            _ => string.IsNullOrWhiteSpace(message) ? state : state + " · " + message
+        };
+
+        private Button GgufButton(string label, string automationId, Func<Task> action)
+        {
+            var button = new Button { Content = label, FontSize = 12, IsEnabled = !_ggufBusy };
+            AutomationProperties.SetAutomationId(button, automationId);
+            button.Click += async (_, _) => await action();
+            return button;
+        }
+
+        private async Task ConfirmAndInstallGgufNodeAsync()
+        {
+            if (_ggufBusy) return;
+            var dialog = new ContentDialog
+            {
+                Title = T("Install the GGUF loader for media models?", "Installare il loader GGUF per i modelli media?"),
+                Content = T(
+                    "PaRuX will download the pinned open-source ComfyUI-GGUF node (Apache-2.0) from GitHub and the gguf Python package from PyPI. It installs only into PaRuX's own ComfyUI, and you can remove it later from this card.",
+                    "PaRuX scaricherà il nodo open source ComfyUI-GGUF, fissato a una versione precisa (Apache-2.0), da GitHub e il pacchetto Python gguf da PyPI. Viene installato solo nel ComfyUI di PaRuX e potrai rimuoverlo in seguito da questa scheda."),
+                PrimaryButtonText = T("Install", "Installa"),
+                CloseButtonText = T("Cancel", "Annulla"),
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = XamlRoot
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            await RunGgufOperationAsync(async () =>
+                (await RuntimeManagerClient.Current.InstallGgufNodeAsync(CancellationToken.None)).Message);
+        }
+
+        private Task VerifyGgufNodeAsync() =>
+            RunGgufOperationAsync(async () =>
+                (await RuntimeManagerClient.Current.VerifyGgufNodeAsync(CancellationToken.None)).Message);
+
+        private Task RemoveGgufNodeAsync() =>
+            RunGgufOperationAsync(async () =>
+                (await RuntimeManagerClient.Current.UninstallGgufNodeAsync(CancellationToken.None)).Message);
+
+        /// <summary>Runs one GGUF node operation with the card disabled, shows its outcome or error on the card, and then
+        /// reloads the node status. Errors never leave the card silently unchanged.</summary>
+        private async Task RunGgufOperationAsync(Func<Task<string>> operation)
+        {
+            if (_ggufBusy) return;
+            _ggufBusy = true;
+            _ggufNotice = null;
+            RenderGgufCard();
+            try
+            {
+                string message = await operation();
+                _ggufNotice = string.IsNullOrWhiteSpace(message) ? null : message;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _ggufNotice = ex.Message;
+            }
+            finally
+            {
+                await LoadGgufNodeStatusAsync(CancellationToken.None);
+                _ggufBusy = false;
+                RenderGgufCard();
+            }
+        }
+
+        private Button ActionButton(string label, Func<Task> action, string? automationId = null, string? busyText = null)
         {
             var button = new Button { Content = label, FontSize = 12 };
             if (automationId != null) AutomationProperties.SetAutomationId(button, automationId);
             button.Click += async (_, _) =>
             {
-                try { await action(); }
+                try
+                {
+                    if (busyText != null)
+                        await RunButtonBusyAsync(button, busyText, action);
+                    else
+                        await action();
+                }
                 catch (Exception ex) { _status.Text = ex.Message; SetBusy(false, _status.Text); }
             };
             return button;
         }
 
+        private static async Task RunButtonBusyAsync(Button button, string busyText, Func<Task> action)
+        {
+            object? originalContent = button.Content;
+            bool wasEnabled = button.IsEnabled;
+            button.IsEnabled = false;
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            panel.Children.Add(new ProgressRing { IsActive = true, Width = 14, Height = 14 });
+            panel.Children.Add(new TextBlock { Text = busyText, VerticalAlignment = VerticalAlignment.Center });
+            button.Content = panel;
+            try
+            {
+                await action();
+            }
+            finally
+            {
+                button.Content = originalContent;
+                button.IsEnabled = wasEnabled;
+            }
+        }
+
         private async Task InstallAsync(ComponentStatus component)
         {
             string backend = Backend(component.Id) ?? throw new InvalidOperationException("This component has no PaRuX-managed installer.");
+            if (_installJobs.ContainsKey(component.Id))
+            {
+                _status.Text = T("An install for this component is already running.", "Un'installazione per questo componente è già in corso.");
+                return;
+            }
             SetBusy(true, "Loading available builds for " + component.DisplayName + "…");
             List<RuntimeBuildOption> options = await RuntimeManagerClient.Current.GetAvailableBuildsAsync(backend, CancellationToken.None);
             if (options.Count == 0) throw new InvalidOperationException("No compatible Windows builds are currently available.");
@@ -601,27 +854,41 @@ namespace PaRuX.Views
             RuntimeBuildOption? selected = await PickBuildAsync("Install / update " + component.DisplayName, options, preferRecommended: true);
             if (selected == null) { SetBusy(false, "Install cancelled."); return; }
 
-            _operationCts?.Cancel();
-            _operationCts?.Dispose();
-            _operationCts = new CancellationTokenSource();
-            CancellationToken ct = _operationCts.Token;
-            RuntimeInstallStatus started = await RuntimeManagerClient.Current.StartInstallAsync(backend, selected.Tag, selected.Variant, ct);
-            _activeInstallId = started.Id;
+            // Each install is its own job with its own token and wait loop, so starting another card's install
+            // never cancels this one's status wait. The server queues installs; a queued job says so on its card.
+            var job = new InstallJob { Status = T("Starting install…", "Avvio dell'installazione…") };
+            _installJobs[component.Id] = job;
+            CancellationToken ct = job.Cts.Token;
             try
             {
+                Render(_lastComponents);
+                SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
+                RuntimeInstallStatus started = await RuntimeManagerClient.Current.StartInstallAsync(backend, selected.Tag, selected.Variant, ct, autoUnload: true);
+                job.InstallId = started.Id;
+                if (started.Stage == "queued") job.Status = QueuedInstallText;
+                _activeInstallId ??= started.Id;
+                ShowInstallStatus(job);
+                SetBusy(true, string.Empty);
                 RuntimeInstallStatus final = await RuntimeManagerClient.Current.WaitForInstallAsync(started.Id, progress =>
                 {
                     _dispatcher.TryEnqueue(() =>
                     {
+                        bool queued = progress.Stage == "queued";
                         var presentation = InstallProgressPresenter.Present(progress, component.DisplayName);
-                        _progress.IsIndeterminate = presentation.IsIndeterminate;
-                        if (presentation.Fraction.HasValue)
+                        if (queued)
+                            _progress.IsIndeterminate = true;
+                        else
                         {
-                            _progress.Minimum = 0;
-                            _progress.Maximum = 1;
-                            _progress.Value = presentation.Fraction.Value;
+                            _progress.IsIndeterminate = presentation.IsIndeterminate;
+                            if (presentation.Fraction.HasValue)
+                            {
+                                _progress.Minimum = 0;
+                                _progress.Maximum = 1;
+                                _progress.Value = presentation.Fraction.Value;
+                            }
                         }
-                        _status.Text = presentation.FullText;
+                        job.Status = queued ? QueuedInstallText : presentation.FullText;
+                        ShowInstallStatus(job);
                     });
                 }, ct);
                 if (final.Stage != "completed")
@@ -643,10 +910,21 @@ namespace PaRuX.Views
             }
             finally
             {
-                _activeInstallId = null;
+                _installJobs.Remove(component.Id);
+                if (job.InstallId != null && _activeInstallId == job.InstallId) _activeInstallId = null;
+                _activeInstallId ??= _installJobs.Values.Select(other => other.InstallId).FirstOrDefault(id => id != null);
                 SetBusy(false, _status.Text);
                 await RefreshAsync();
             }
+        }
+
+        private static string QueuedInstallText => T("Queued: waits for the current install to finish.", "In coda: attende il termine dell'installazione in corso.");
+
+        /// <summary>Shows a job's status on its card, and in the activity bar when that job is the one the bar follows.</summary>
+        private void ShowInstallStatus(InstallJob job)
+        {
+            if (job.StatusLine != null) job.StatusLine.Text = job.Status;
+            if (job.InstallId != null && _activeInstallId == job.InstallId) _status.Text = job.Status;
         }
 
         private async Task RollbackAsync(ComponentStatus component)
@@ -655,9 +933,14 @@ namespace PaRuX.Views
             List<RuntimeBuildOption> installed = await RuntimeManagerClient.Current.GetInstalledBuildsAsync(backend, CancellationToken.None);
             RuntimeBuildOption? target = await PickBuildAsync("Rollback " + component.DisplayName, installed.Where(x => !x.IsActive).ToList(), preferRecommended: false);
             if (target == null) return;
-            await RuntimeManagerClient.Current.RollbackAsync(backend, target.Tag, target.Variant, CancellationToken.None);
-            _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + target.Tag + (string.IsNullOrWhiteSpace(target.Variant) ? string.Empty : " / " + target.Variant) + ".";
-            await RefreshAsync();
+            SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
+            try
+            {
+                await RuntimeManagerClient.Current.RollbackAsync(backend, target.Tag, target.Variant, CancellationToken.None, autoUnload: true);
+                _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + target.Tag + (string.IsNullOrWhiteSpace(target.Variant) ? string.Empty : " / " + target.Variant) + ".";
+                await RefreshAsync();
+            }
+            finally { SetBusy(false, _status.Text); }
         }
 
         private async Task<RuntimeBuildOption?> PickBuildAsync(string title, IReadOnlyList<RuntimeBuildOption> options, bool preferRecommended)
@@ -721,21 +1004,44 @@ namespace PaRuX.Views
         private async Task CancelActiveInstallAsync()
         {
             string? id = _activeInstallId;
-            if (id == null) { _status.Text = T("No Runtime Manager install is active in this view.", "Nessuna installazione di Runtime Manager è attiva in questa vista."); return; }
+            InstallJob? job = id == null ? null : _installJobs.Values.FirstOrDefault(candidate => candidate.InstallId == id);
+            if (job == null) { _status.Text = T("No Runtime Manager install is active in this view.", "Nessuna installazione di Runtime Manager è attiva in questa vista."); return; }
+            await CancelInstallJobAsync(job);
+        }
+
+        /// <summary>Cancels one job: asks the server to stop it (or drop it from the queue), then ends this job's own wait loop.</summary>
+        private async Task CancelInstallJobAsync(InstallJob job)
+        {
             try
             {
-                await RuntimeManagerClient.Current.CancelInstallAsync(id, CancellationToken.None);
-                _operationCts?.Cancel();
-                _status.Text = T("Cancellation requested.", "Annullamento richiesto.");
+                if (job.InstallId != null)
+                    await RuntimeManagerClient.Current.CancelInstallAsync(job.InstallId, CancellationToken.None);
+                job.Cts.Cancel();
+                job.Status = T("Cancellation requested.", "Annullamento richiesto.");
+                ShowInstallStatus(job);
             }
             catch (Exception ex) { _status.Text = T("Cancellation failed: ", "Annullamento non riuscito: ") + ex.Message; }
         }
 
         private void SetBusy(bool busy, string message)
         {
-            _progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-            if (!busy) _progress.IsIndeterminate = true;
+            // While any install job from this view is running, the progress bar and Cancel stay visible even if
+            // an unrelated refresh finishes first.
+            bool showBusy = busy || _installJobs.Count > 0;
+            _progress.Visibility = showBusy ? Visibility.Visible : Visibility.Collapsed;
+            _cancelInstallButton.Visibility = showBusy && _activeInstallId != null
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            if (!showBusy) _progress.IsIndeterminate = true;
             if (!string.IsNullOrWhiteSpace(message)) _status.Text = message;
+            UpdateActivityBarVisibility();
+        }
+
+        private void UpdateActivityBarVisibility()
+        {
+            _activityBar.Visibility = _progress.Visibility == Visibility.Visible || !string.IsNullOrWhiteSpace(_status.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private static string SelectedTag(ComboBox combo, string fallback) =>

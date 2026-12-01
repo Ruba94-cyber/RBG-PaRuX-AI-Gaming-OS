@@ -73,8 +73,10 @@ public static class FirstModelAdvisor
         {
             long ramBytes = Math.Max(0, hardware?.RamTotalBytes ?? accelerator.SystemRamBytes);
             bool sharedMemoryPrimary = accelerator.AcceleratorEligible && accelerator.SharedMemoryPrimary;
-            long usableRamBytes = Math.Max(0, accelerator.UsableSystemRamBytes
-                ?? RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ramBytes));
+            long usableRamBytes = Math.Min(
+                ResolveUsableSystemRamBytes(ramBytes, hardware?.RamAvailableBytes),
+                Math.Max(0, accelerator.UsableSystemRamBytes
+                    ?? RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ramBytes)));
             long acceleratorMemoryBytes = !accelerator.AcceleratorEligible
                 ? 0
                 : sharedMemoryPrimary
@@ -106,7 +108,7 @@ public static class FirstModelAdvisor
         long hostRam = Math.Max(0, hardware?.RamTotalBytes ?? 0);
         return AdviseCore(vram, hostRam, gpuName,
             sharedMemoryPrimary: false,
-            usableSystemRamOverride: RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(hostRam),
+            usableSystemRamOverride: ResolveUsableSystemRamBytes(hostRam, hardware?.RamAvailableBytes),
             physicalGpuPresent: vram > 0,
             acceleratorEligible: true,
             null);
@@ -142,7 +144,9 @@ public static class FirstModelAdvisor
             Math.Max(0, context.Status.RamTotalBytes),
             profile.AdapterName ?? string.Empty,
             profile.AcceleratorEligible && profile.SharedMemoryPrimary,
-            profile.UsableSystemRamBytes,
+            Math.Min(
+                ResolveUsableSystemRamBytes(context.Status.RamTotalBytes, context.Status.RamAvailableBytes),
+                profile.UsableSystemRamBytes),
             profile.GpuPresent,
             profile.AcceleratorEligible,
             context);
@@ -159,6 +163,21 @@ public static class FirstModelAdvisor
                 Runtime = runtime,
                 Catalog = catalog
             });
+
+    private static long ResolveUsableSystemRamBytes(long totalRamBytes, long? liveAvailableRamBytes)
+    {
+        long conservativeTotalBudget = RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(Math.Max(0, totalRamBytes));
+        // Windows available RAM already includes reclaimable standby memory. Cap the conservative
+        // total-RAM budget with that live snapshot; do not subtract the reserve a second time.
+        // Missing/zero samples retain the conservative total-RAM estimate for older callers.
+        return liveAvailableRamBytes is > 0
+            ? Math.Min(conservativeTotalBudget, liveAvailableRamBytes.Value)
+            : conservativeTotalBudget;
+    }
+
+    private static string DescribeMemorySnapshot(long? liveAvailableRamBytes) => liveAvailableRamBytes is > 0
+        ? $" Current available system RAM is {Gb(liveAvailableRamBytes.Value)} at this snapshot; the advisor has no live commit-headroom sample, so load-time memory admission can still reject a model."
+        : string.Empty;
 
     private static FirstModelAdvice AdviseCore(
         long vram,
@@ -247,11 +266,11 @@ public static class FirstModelAdvisor
         // 3. Live Hugging Face discovery candidates (non-ignored, active, sized GGUFs).
         if (context?.DiscoveryCatalog?.Candidates != null)
         {
+            // Evaluate every active cached candidate before ranking. A popularity/RepoId pre-slice
+            // can hide a newer or less popular model that is the only one fitting this machine.
+            // The discovery catalog is already bounded by ModelDiscoveryCatalogStore.
             foreach (ModelDiscoveryCandidate disc in context.DiscoveryCatalog.Candidates
-                         .Where(c => c.Disposition == "active" && c.DeclaredSizeBytes is > 0)
-                         .OrderByDescending(c => c.DiscoveryCohorts.Contains("popular") ? 1 : 0)
-                         .ThenBy(c => c.RepoId, StringComparer.OrdinalIgnoreCase)
-                         .Take(40))
+                         .Where(c => c.Disposition == "active" && c.DeclaredSizeBytes is > 0))
             {
                 string quant = GgufFileNaming.QuantizationOrUnknown(disc.RepoFilePath);
                 if (string.Equals(quant, "unknown", StringComparison.OrdinalIgnoreCase)) continue;
@@ -278,7 +297,9 @@ public static class FirstModelAdvisor
                     EstimatedSizeBytes = disc.DeclaredSizeBytes!.Value,
                     SourceKind = "discovered",
                     DeclaredLicense = disc.DeclaredLicense,
-                    HasVisionProjector = caps.Contains(ModelCapabilityIds.Vision),
+                    // Discovery intentionally excludes mmproj companion files; a vision tag alone
+                    // cannot prove that the paired projector is available.
+                    HasVisionProjector = false,
                     SizeBasis = "exact_hf_listing",
                     RequiredBackend = "text"
                 };
@@ -295,7 +316,9 @@ public static class FirstModelAdvisor
             .ThenByDescending(c => c.Model.EstimatedSizeBytes)
             .ToList();
 
-        FirstModelCandidate? best = ordered.FirstOrDefault(c => c.Rank > 0);
+        FirstModelCandidate? best = ordered.FirstOrDefault(c => c.Rank > 0
+                && c.Model.ContentProfileId != ModelContentProfileIds.Uncensored)
+            ?? ordered.FirstOrDefault(c => c.Rank > 0);
         List<FirstModelCapabilityGroup> groups = BuildCapabilityGroups(ordered, context);
         List<FirstModelTierAlternative> generalAlternatives = groups
             .FirstOrDefault(g => g.CapabilityId == ModelCapabilityIds.GeneralChat && g.ContentProfileId == ModelContentProfileIds.Standard)
@@ -306,7 +329,8 @@ public static class FirstModelAdvisor
         return new FirstModelAdvice
         {
             HardwareSummary = DescribeHardware(
-                vram, ram, gpuName, sharedMemoryPrimary, physicalGpuPresent || vram > 0, acceleratorEligible),
+                vram, ram, gpuName, sharedMemoryPrimary, physicalGpuPresent || vram > 0, acceleratorEligible)
+                + DescribeMemorySnapshot(context?.Status?.RamAvailableBytes),
             GpuDetected = physicalGpuPresent || vram > 0,
             VramBytes = vram,
             RamBytes = ram,
@@ -361,7 +385,9 @@ public static class FirstModelAdvisor
         (string backendStatus, string? backendMsg) = EvaluateBackend(model, isStoreEdition, context);
 
         string reason = (isInstalled ? "Locally available on disk. " : string.Empty)
-            + Explain(suitability, model, vram, ram, gpuName, runtimeMemoryFactor, sharedMemoryPrimary);
+            + Explain(suitability, model, vram, ram, gpuName, runtimeMemoryFactor, sharedMemoryPrimary,
+                usableSystemRamOverride ?? RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ram),
+                context?.Status?.RamAvailableBytes);
 
         string requirements = BuildRequirementsSummary(model, isStoreEdition);
         string tradeoffs = BuildTradeoffsSummary(model, suitability, diskStatus, isInstalled);
@@ -489,6 +515,8 @@ public static class FirstModelAdvisor
         if (!string.IsNullOrWhiteSpace(model.QuantHint)) parts.Add(model.QuantHint);
         if (model.EstimatedSizeBytes > 0) parts.Add(Gb(model.EstimatedSizeBytes));
         if (model.HasVisionProjector) parts.Add("mmproj projector");
+        else if (model.CapabilityIds.Contains(ModelCapabilityIds.Vision, StringComparer.Ordinal))
+            parts.Add("mmproj projector not verified");
         if (isStoreEdition && model.RequiredBackend is "comfyui" or "speech")
             parts.Add("Store: external runtime locate required if missing");
         return string.Join(" · ", parts);
@@ -554,33 +582,38 @@ public static class FirstModelAdvisor
     private static List<FirstModelCapabilityGroup> BuildCapabilityGroups(
         List<FirstModelCandidate> candidates, FirstModelAdvisorContext? context)
     {
-        var groups = new List<FirstModelCapabilityGroup>
+        var groups = new List<FirstModelCapabilityGroup>();
+        foreach (string lane in new[] { ModelContentProfileIds.Standard, ModelContentProfileIds.Uncensored })
         {
-            BuildTextGroup(ModelCapabilityIds.GeneralChat, "General chat", ModelContentProfileIds.Standard,
-                "Hardware-fit shortlist only. Quality and sustained speed for this exact file/runtime/task have not been validated."),
-            BuildTextGroup(ModelCapabilityIds.Reasoning, "Multi-step reasoning", ModelContentProfileIds.Standard,
-                "Reasoning-focused candidates are not winners until fixed reasoning tasks and reliability are measured."),
-            BuildTextGroup(ModelCapabilityIds.Coding, "Coding", ModelContentProfileIds.Standard,
-                "Code-specialist candidates require passing the same tests and patch tasks as the incumbent."),
-            BuildDocumentsRagGroup(candidates, context),
-            BuildTextGroup(ModelCapabilityIds.Vision, "Image understanding (vision)", ModelContentProfileIds.Standard,
-                "Vision-language candidates require a paired mmproj projector; visual quality is not measured here."),
-            BuildTextGroup(ModelCapabilityIds.GeneralChat, "General chat — uncensored preference", ModelContentProfileIds.Uncensored,
-                "This is an explicit content preference, not a capability score or default. PaRuX safety controls still apply."),
-            BuildMediaGroup(ModelCapabilityIds.ImageGenerate, "Image generation",
-                "Workflow-compatible checkpoint candidates; same-prompt image quality and generation time are not yet compared.", context),
-            BuildMediaGroup(ModelCapabilityIds.ImageEdit, "Image editing",
-                "Workflow-compatible editing candidates; edit fidelity and generation time are not yet compared.", context),
-            BuildMediaGroup(ModelCapabilityIds.VideoGenerate, "Video generation",
+            string suffix = lane == ModelContentProfileIds.Uncensored ? " — uncensored" : string.Empty;
+            string laneNote = lane == ModelContentProfileIds.Uncensored
+                ? "Explicit uncensored content preference; PaRuX safety controls still apply."
+                : "Hardware-fit shortlist only. Quality and sustained speed for this exact file/runtime/task have not been validated.";
+
+            groups.Add(BuildTextGroup(ModelCapabilityIds.GeneralChat, "General chat" + suffix, lane, laneNote));
+            groups.Add(BuildTextGroup(ModelCapabilityIds.Reasoning, "Multi-step reasoning" + suffix, lane,
+                lane == ModelContentProfileIds.Uncensored
+                    ? "Uncensored reasoning candidates; evaluate correctness on fixed tasks."
+                    : "Reasoning-focused candidates are not winners until fixed reasoning tasks and reliability are measured."));
+            groups.Add(BuildTextGroup(ModelCapabilityIds.Coding, "Coding" + suffix, lane,
+                lane == ModelContentProfileIds.Uncensored
+                    ? "Uncensored code-specialist candidates; evaluate on real coding tests."
+                    : "Code-specialist candidates require passing the same tests and patch tasks as the incumbent."));
+            groups.Add(BuildDocumentsRagGroup(candidates, context, lane));
+            groups.Add(BuildTextGroup(ModelCapabilityIds.Vision, "Image understanding (vision)" + suffix, lane,
+                "Vision-language candidates require a paired mmproj projector; visual quality is not measured here."));
+            groups.Add(BuildMediaGroup(ModelCapabilityIds.ImageGenerate, "Image generation" + suffix, lane,
+                "Workflow-compatible checkpoint candidates; same-prompt image quality and generation time are not yet compared.", context));
+            groups.Add(BuildMediaGroup(ModelCapabilityIds.ImageEdit, "Image editing" + suffix, lane,
+                "Workflow-compatible editing candidates; edit fidelity and generation time are not yet compared.", context));
+            groups.Add(BuildMediaGroup(ModelCapabilityIds.VideoGenerate, "Video generation" + suffix, lane,
                 context?.MediaCatalogue != null
                     ? "Workflow-compatible video checkpoint candidates; generation speed depends heavily on VRAM and clip length."
                     : "No supported video candidate with matching local quality/performance evidence is in this starter catalog.",
-                context)
-        };
-
-        if (context?.MediaCatalogue != null)
-        {
-            groups.Add(BuildAudioGroup(context));
+                context));
+            groups.Add(BuildAudioTranscribeGroup(context, lane));
+            groups.Add(BuildAudioSpeakGroup(context, lane));
+            groups.Add(BuildAudioMusicGroup(context, lane));
         }
 
         return groups;
@@ -610,17 +643,19 @@ public static class FirstModelAdvisor
     }
 
     private static FirstModelCapabilityGroup BuildDocumentsRagGroup(
-        List<FirstModelCandidate> candidates, FirstModelAdvisorContext? context)
+        List<FirstModelCandidate> candidates, FirstModelAdvisorContext? context, string contentProfileId)
     {
         List<FirstModelCandidate> ragCandidates = candidates
-            .Where(c => c.Model.ContentProfileId == ModelContentProfileIds.Standard
+            .Where(c => c.Model.ContentProfileId == contentProfileId
                 && c.Model.CapabilityIds.Contains(ModelCapabilityIds.DocumentsRag, StringComparer.Ordinal))
             .OrderByDescending(c => c.Rank)
             .ThenBy(c => c.Model.EstimatedSizeBytes)
             .ToList();
 
         var alternatives = BuildAlternatives(ragCandidates, context?.IsStoreEdition ?? false);
-        if (context?.OnnxRetrievalInstalled == true && alternatives.All(a => a.Tier != "installed"))
+        if (contentProfileId == ModelContentProfileIds.Standard
+            && context?.OnnxRetrievalInstalled == true
+            && alternatives.All(a => a.Tier != "installed"))
         {
             alternatives.Insert(0, new FirstModelTierAlternative
             {
@@ -639,17 +674,21 @@ public static class FirstModelAdvisor
         return new FirstModelCapabilityGroup
         {
             CapabilityId = ModelCapabilityIds.DocumentsRag,
-            Title = "Documents & RAG (embeddings / rerankers)",
-            ContentProfileId = ModelContentProfileIds.Standard,
+            Title = contentProfileId == ModelContentProfileIds.Uncensored
+                ? "Documents & RAG — uncensored"
+                : "Documents & RAG (embeddings / rerankers)",
+            ContentProfileId = contentProfileId,
             EvidenceState = ModelAdviceEvidenceStates.Provisional,
-            EvidenceNote = "Document retrieval uses local ONNX embeddings/rerankers by default; GGUF embedders are optional alternatives.",
+            EvidenceNote = contentProfileId == ModelContentProfileIds.Uncensored
+                ? "Uncensored QA models tagged for document retrieval; local ONNX embeddings remain standard."
+                : "Document retrieval uses local ONNX embeddings/rerankers by default; GGUF embedders are optional alternatives.",
             TextCandidates = ragCandidates,
             Alternatives = alternatives
         };
     }
 
     private static FirstModelCapabilityGroup BuildMediaGroup(
-        string capabilityId, string title, string evidenceNote, FirstModelAdvisorContext? context)
+        string capabilityId, string title, string contentProfileId, string evidenceNote, FirstModelAdvisorContext? context)
     {
         if (context?.MediaCatalogue == null)
         {
@@ -657,30 +696,60 @@ public static class FirstModelAdvisor
             {
                 CapabilityId = capabilityId,
                 Title = title,
+                ContentProfileId = contentProfileId,
                 EvidenceState = ModelAdviceEvidenceStates.Provisional,
                 EvidenceNote = evidenceNote,
-                MediaCandidates = RecommendedCheckpointsService.List
-                    .Where(candidate => string.Equals(candidate.CapabilityId, capabilityId, StringComparison.Ordinal))
-                    .ToList()
+                MediaCandidates = contentProfileId == ModelContentProfileIds.Standard
+                    ? RecommendedCheckpointsService.List
+                        .Where(candidate => string.Equals(candidate.CapabilityId, capabilityId, StringComparison.Ordinal))
+                        .ToList()
+                    : new List<RecommendedCheckpoint>()
             };
         }
 
-        List<RecommendedCheckpoint> checkpoints = new();
-        foreach (MediaCatalogueFamily fam in context.MediaCatalogue.Families
+        List<RecommendedCheckpoint> checkpoints = CollectMediaCheckpoints(context.MediaCatalogue, capabilityId, contentProfileId);
+        if (capabilityId == ModelCapabilityIds.VideoGenerate && checkpoints.Count == 0)
+        {
+            evidenceNote = "No supported video candidate with matching local quality/performance evidence is in this starter catalog.";
+        }
+        bool storeBlocks = context.IsStoreEdition && !context.ComfyUiInstalled;
+        List<FirstModelTierAlternative> alternatives = BuildMediaAlternatives(checkpoints, storeBlocks, "Requires ComfyUI runtime.", "Store edition: requires locating an existing ComfyUI installation.");
+
+        return new FirstModelCapabilityGroup
+        {
+            CapabilityId = capabilityId,
+            Title = title,
+            ContentProfileId = contentProfileId,
+            EvidenceState = ModelAdviceEvidenceStates.Provisional,
+            EvidenceNote = evidenceNote,
+            MediaCandidates = checkpoints,
+            Alternatives = alternatives
+        };
+    }
+
+    private static List<RecommendedCheckpoint> CollectMediaCheckpoints(
+        MediaCatalogue catalogue, string capabilityId, string contentProfileId)
+    {
+        var checkpoints = new List<RecommendedCheckpoint>();
+        string checkpointType = capabilityId switch
+        {
+            ModelCapabilityIds.ImageEdit => "edit",
+            ModelCapabilityIds.VideoGenerate => "video",
+            ModelCapabilityIds.AudioMusic => "music",
+            ModelCapabilityIds.AudioSpeak => "speech-tts",
+            ModelCapabilityIds.AudioTranscribe => "speech-stt",
+            _ => "image"
+        };
+        foreach (MediaCatalogueFamily fam in catalogue.Families
                      .Where(f => f.IsSupported && string.Equals(f.Capability, capabilityId, StringComparison.Ordinal)))
         {
-            foreach (MediaCatalogueVariant v in fam.Variants.Where(v => v.Lane == "standard" && !string.IsNullOrWhiteSpace(v.Repository)))
+            foreach (MediaCatalogueVariant v in fam.Variants.Where(v => v.Lane == contentProfileId && !string.IsNullOrWhiteSpace(v.Repository)))
             {
                 checkpoints.Add(new RecommendedCheckpoint
                 {
                     Id = v.Id,
                     Title = v.Title,
-                    Type = capabilityId switch
-                    {
-                        ModelCapabilityIds.ImageEdit => "edit",
-                        ModelCapabilityIds.VideoGenerate => "video",
-                        _ => "image"
-                    },
+                    Type = checkpointType,
                     CapabilityId = capabilityId,
                     Description = v.BaseCompat,
                     HuggingFaceRepoId = v.Repository!,
@@ -690,114 +759,163 @@ public static class FirstModelAdvisor
                 });
             }
         }
+        return checkpoints;
+    }
 
+    private static List<FirstModelTierAlternative> BuildMediaAlternatives(
+        List<RecommendedCheckpoint> checkpoints, bool storeBlocks, string runtimeNote, string storeTradeoff)
+    {
         var alternatives = new List<FirstModelTierAlternative>();
-        bool storeBlocks = context.IsStoreEdition && !context.ComfyUiInstalled;
-        if (checkpoints.Count > 0)
-        {
-            var orderedBySize = checkpoints.OrderBy(c => c.EstimatedSizeBytes > 0 ? c.EstimatedSizeBytes : long.MaxValue).ToList();
-            RecommendedCheckpoint fastPick = orderedBySize.First();
-            RecommendedCheckpoint qualityPick = orderedBySize.Last();
-            RecommendedCheckpoint balancedPick = orderedBySize[orderedBySize.Count / 2];
+        if (checkpoints.Count == 0) return alternatives;
 
+        var orderedBySize = checkpoints.OrderBy(c => c.EstimatedSizeBytes > 0 ? c.EstimatedSizeBytes : long.MaxValue).ToList();
+        RecommendedCheckpoint fastPick = orderedBySize.First();
+        RecommendedCheckpoint qualityPick = orderedBySize.Last();
+        RecommendedCheckpoint balancedPick = orderedBySize[orderedBySize.Count / 2];
+
+        alternatives.Add(new FirstModelTierAlternative
+        {
+            Tier = "fast",
+            CandidateId = fastPick.Id,
+            Title = fastPick.Title,
+            Reason = $"Smallest supported checkpoint ({Gb(fastPick.EstimatedSizeBytes)}) for faster loading and lower VRAM demand.",
+            Tradeoff = storeBlocks ? storeTradeoff : "Smaller precision/footprint.",
+            EstimateConfidence = fastPick.EstimatedSizeBytes > 0 ? "medium" : "low",
+            IsAvailableInCurrentEdition = !storeBlocks
+        });
+        if (balancedPick.Id != fastPick.Id)
+        {
             alternatives.Add(new FirstModelTierAlternative
             {
-                Tier = "fast",
-                CandidateId = fastPick.Id,
-                Title = fastPick.Title,
-                Reason = $"Smallest supported checkpoint ({Gb(fastPick.EstimatedSizeBytes)}) for faster loading and lower VRAM demand.",
-                Tradeoff = storeBlocks ? "Store edition: requires locating an existing ComfyUI installation." : "Smaller precision/footprint.",
-                EstimateConfidence = fastPick.EstimatedSizeBytes > 0 ? "medium" : "low",
+                Tier = "balanced",
+                CandidateId = balancedPick.Id,
+                Title = balancedPick.Title,
+                Reason = $"Balanced supported checkpoint ({Gb(balancedPick.EstimatedSizeBytes)}).",
+                Tradeoff = storeBlocks ? storeTradeoff : runtimeNote,
+                EstimateConfidence = balancedPick.EstimatedSizeBytes > 0 ? "medium" : "low",
                 IsAvailableInCurrentEdition = !storeBlocks
             });
-            if (balancedPick.Id != fastPick.Id)
+        }
+        if (qualityPick.Id != fastPick.Id && qualityPick.Id != balancedPick.Id)
+        {
+            alternatives.Add(new FirstModelTierAlternative
             {
-                alternatives.Add(new FirstModelTierAlternative
-                {
-                    Tier = "balanced",
-                    CandidateId = balancedPick.Id,
-                    Title = balancedPick.Title,
-                    Reason = $"Balanced supported checkpoint ({Gb(balancedPick.EstimatedSizeBytes)}).",
-                    Tradeoff = storeBlocks ? "Store edition: requires locating an existing ComfyUI installation." : "Requires ComfyUI runtime.",
-                    EstimateConfidence = balancedPick.EstimatedSizeBytes > 0 ? "medium" : "low",
-                    IsAvailableInCurrentEdition = !storeBlocks
-                });
-            }
-            if (qualityPick.Id != fastPick.Id && qualityPick.Id != balancedPick.Id)
+                Tier = "quality",
+                CandidateId = qualityPick.Id,
+                Title = qualityPick.Title,
+                Reason = $"Largest supported checkpoint ({Gb(qualityPick.EstimatedSizeBytes)}) for higher capacity.",
+                Tradeoff = storeBlocks ? storeTradeoff : "Higher VRAM/RAM requirement and longer generation time.",
+                EstimateConfidence = qualityPick.EstimatedSizeBytes > 0 ? "medium" : "low",
+                IsAvailableInCurrentEdition = !storeBlocks
+            });
+        }
+        return alternatives;
+    }
+
+    private static FirstModelCapabilityGroup BuildAudioTranscribeGroup(FirstModelAdvisorContext? context, string contentProfileId)
+    {
+        bool storeBlocked = context is { IsStoreEdition: true, SpeechEngineInstalled: false };
+        bool installed = context?.SpeechEngineInstalled ?? false;
+        List<RecommendedCheckpoint> checkpoints = context?.MediaCatalogue != null
+            ? CollectMediaCheckpoints(context.MediaCatalogue, ModelCapabilityIds.AudioTranscribe, contentProfileId)
+            : new List<RecommendedCheckpoint>();
+
+        var alts = BuildMediaAlternatives(checkpoints, storeBlocked, "Runs on local Speech runtime.", "Microsoft Store edition: locate an existing Speech runtime.");
+        if (contentProfileId == ModelContentProfileIds.Standard)
+        {
+            alts.Insert(0, new FirstModelTierAlternative
             {
-                alternatives.Add(new FirstModelTierAlternative
-                {
-                    Tier = "quality",
-                    CandidateId = qualityPick.Id,
-                    Title = qualityPick.Title,
-                    Reason = $"Largest supported checkpoint ({Gb(qualityPick.EstimatedSizeBytes)}) for higher capacity.",
-                    Tradeoff = "Higher VRAM/RAM requirement and longer generation time.",
-                    EstimateConfidence = qualityPick.EstimatedSizeBytes > 0 ? "medium" : "low",
-                    IsAvailableInCurrentEdition = !storeBlocks
-                });
-            }
+                Tier = installed ? "installed" : "fast",
+                CandidateId = "engine:parakeet-stt",
+                Title = "Parakeet TDT 0.6B v3 (Speech-to-Text)",
+                Reason = "Built-in local speech transcription engine.",
+                Tradeoff = storeBlocked ? "Microsoft Store edition: locate an existing Speech runtime." : "Dedicated local STT engine.",
+                EstimateConfidence = "high",
+                IsInstalled = installed,
+                IsAvailableInCurrentEdition = !storeBlocked
+            });
         }
 
         return new FirstModelCapabilityGroup
         {
-            CapabilityId = capabilityId,
-            Title = title,
+            CapabilityId = ModelCapabilityIds.AudioTranscribe,
+            Title = contentProfileId == ModelContentProfileIds.Uncensored ? "Speech-to-Text (STT) — uncensored" : "Speech-to-Text (STT)",
+            ContentProfileId = contentProfileId,
             EvidenceState = ModelAdviceEvidenceStates.Provisional,
-            EvidenceNote = evidenceNote,
+            EvidenceNote = "PaRuX transcribes speech locally using Parakeet TDT 0.6B v3 or Whisper Large v3 Turbo.",
             MediaCandidates = checkpoints,
-            Alternatives = alternatives
+            Alternatives = alts
         };
     }
 
-    private static FirstModelCapabilityGroup BuildAudioGroup(FirstModelAdvisorContext context)
+    private static FirstModelCapabilityGroup BuildAudioSpeakGroup(FirstModelAdvisorContext? context, string contentProfileId)
     {
-        bool storeSpeechBlocked = context.IsStoreEdition && !context.SpeechEngineInstalled;
-        bool storeComfyBlocked = context.IsStoreEdition && !context.ComfyUiInstalled;
+        bool storeBlocked = context is { IsStoreEdition: true, SpeechEngineInstalled: false };
+        bool installed = context?.SpeechEngineInstalled ?? false;
+        List<RecommendedCheckpoint> checkpoints = context?.MediaCatalogue != null
+            ? CollectMediaCheckpoints(context.MediaCatalogue, ModelCapabilityIds.AudioSpeak, contentProfileId)
+            : new List<RecommendedCheckpoint>();
 
-        var alts = new List<FirstModelTierAlternative>
+        var alts = BuildMediaAlternatives(checkpoints, storeBlocked, "Runs on local Speech runtime.", "Microsoft Store edition: locate an existing Speech runtime.");
+        if (contentProfileId == ModelContentProfileIds.Standard)
         {
-            new()
+            alts.Insert(0, new FirstModelTierAlternative
             {
-                Tier = "fast",
-                CandidateId = "engine:parakeet-stt",
-                Title = "Parakeet TDT 0.6B v3 (Speech-to-Text)",
-                Reason = "Built-in local speech transcription engine.",
-                Tradeoff = storeSpeechBlocked ? "Microsoft Store edition: locate an existing Speech runtime." : "Fixed engine model (not swappable in Model Hub).",
-                EstimateConfidence = "high",
-                IsInstalled = context.SpeechEngineInstalled,
-                IsAvailableInCurrentEdition = !storeSpeechBlocked
-            },
-            new()
-            {
-                Tier = "balanced",
+                Tier = installed ? "installed" : "balanced",
                 CandidateId = "engine:kokoro-tts",
                 Title = "Kokoro-82M (Text-to-Speech)",
                 Reason = "Built-in local neural voice synthesis engine.",
-                Tradeoff = storeSpeechBlocked ? "Microsoft Store edition: locate an existing Speech runtime." : "Fixed engine model (not swappable in Model Hub).",
+                Tradeoff = storeBlocked ? "Microsoft Store edition: locate an existing Speech runtime." : "Dedicated local TTS engine.",
                 EstimateConfidence = "high",
-                IsInstalled = context.SpeechEngineInstalled,
-                IsAvailableInCurrentEdition = !storeSpeechBlocked
-            },
-            new()
+                IsInstalled = installed,
+                IsAvailableInCurrentEdition = !storeBlocked
+            });
+        }
+
+        return new FirstModelCapabilityGroup
+        {
+            CapabilityId = ModelCapabilityIds.AudioSpeak,
+            Title = contentProfileId == ModelContentProfileIds.Uncensored ? "Text-to-Speech (TTS) — uncensored" : "Text-to-Speech (TTS)",
+            ContentProfileId = contentProfileId,
+            EvidenceState = ModelAdviceEvidenceStates.Provisional,
+            EvidenceNote = "PaRuX synthesizes local speech using Kokoro-82M v1.0.",
+            MediaCandidates = checkpoints,
+            Alternatives = alts
+        };
+    }
+
+    private static FirstModelCapabilityGroup BuildAudioMusicGroup(FirstModelAdvisorContext? context, string contentProfileId)
+    {
+        bool storeBlocked = context is { IsStoreEdition: true, ComfyUiInstalled: false };
+        bool installed = context?.ComfyUiInstalled ?? false;
+        List<RecommendedCheckpoint> checkpoints = context?.MediaCatalogue != null
+            ? CollectMediaCheckpoints(context.MediaCatalogue, ModelCapabilityIds.AudioMusic, contentProfileId)
+            : new List<RecommendedCheckpoint>();
+
+        var alts = BuildMediaAlternatives(checkpoints, storeBlocked, "Requires ComfyUI runtime.", "Microsoft Store edition: locate an existing ComfyUI installation.");
+        if (contentProfileId == ModelContentProfileIds.Standard && alts.All(a => a.CandidateId != "ace-step-1.5-turbo"))
+        {
+            alts.Add(new FirstModelTierAlternative
             {
                 Tier = "quality",
                 CandidateId = "engine:ace-step-1.5-turbo",
                 Title = "ACE-Step 1.5 Turbo (Music Generation)",
                 Reason = "Built-in ComfyUI music generation workflow (Create > Music).",
-                Tradeoff = storeComfyBlocked ? "Microsoft Store edition: locate an existing ComfyUI installation." : "Requires ComfyUI runtime.",
+                Tradeoff = storeBlocked ? "Microsoft Store edition: locate an existing ComfyUI installation." : "Requires ComfyUI runtime.",
                 EstimateConfidence = "medium",
-                IsInstalled = context.ComfyUiInstalled,
-                IsAvailableInCurrentEdition = !storeComfyBlocked
-            }
-        };
+                IsInstalled = installed,
+                IsAvailableInCurrentEdition = !storeBlocked
+            });
+        }
 
         return new FirstModelCapabilityGroup
         {
             CapabilityId = ModelCapabilityIds.AudioMusic,
-            Title = "Audio (speech & music)",
-            ContentProfileId = ModelContentProfileIds.Standard,
+            Title = contentProfileId == ModelContentProfileIds.Uncensored ? "Music generation — uncensored" : "Music generation",
+            ContentProfileId = contentProfileId,
             EvidenceState = ModelAdviceEvidenceStates.Provisional,
-            EvidenceNote = "PaRuX uses dedicated local engines for STT (Parakeet), TTS (Kokoro), and Music (ACE-Step 1.5 Turbo).",
+            EvidenceNote = "PaRuX generates full-length music locally using ACE-Step 1.5 Turbo through ComfyUI.",
+            MediaCandidates = checkpoints,
             Alternatives = alts
         };
     }
@@ -899,9 +1017,6 @@ public static class FirstModelAdvisor
         if (baseRank == 0) return 0;
 
         bool generalPurpose = model.CapabilityIds.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal);
-        bool uncensored = model.ContentProfileId == ModelContentProfileIds.Uncensored;
-
-        if (uncensored) return baseRank - 60;
         return generalPurpose ? baseRank + 20 : baseRank;
     }
 
@@ -941,7 +1056,7 @@ public static class FirstModelAdvisor
 
     private static string Explain(
         ModelSuitability suitability, RecommendedModel model, long vram, long ram, string gpuName,
-        double runtimeMemoryFactor, bool sharedMemoryPrimary)
+        double runtimeMemoryFactor, bool sharedMemoryPrimary, long usableSystemRamBytes, long? liveAvailableRamBytes)
     {
         string size = Gb(model.EstimatedSizeBytes);
         string gpu = string.IsNullOrWhiteSpace(gpuName) ? "your GPU" : gpuName;
@@ -961,13 +1076,16 @@ public static class FirstModelAdvisor
                     : $"more than {gpu}'s {Gb(vram)} of video memory, so part of it runs in system RAM. ")
                 + "Actual throughput depends on the runtime and offload ratio; PaRuX has no matching local benchmark unless shown separately.",
             ModelSuitability.CpuOnly =>
-                $"About {size} of weights, {needed} with runtime overhead, which fits in system RAM "
-                + $"({Gb(ram)} total) and runs on the processor without GPU acceleration.",
+                $"About {size} of weights, {needed} with runtime overhead, which fits the conservative system RAM budget "
+                + $"({Gb(usableSystemRamBytes)} usable of {Gb(ram)} total) and runs on the processor without GPU acceleration."
+                + (liveAvailableRamBytes is > 0 ? $" Windows reported {Gb(liveAvailableRamBytes.Value)} available at the latest snapshot." : string.Empty),
             ModelSuitability.TooLarge =>
-                $"About {size} of weights, {needed} with runtime overhead - more than this machine can "
-                + (sharedMemoryPrimary
-                    ? "hold within the shared-memory limit and conservative usable system RAM together."
-                    : "hold in video memory and RAM together. It would swap to disk."),
+                liveAvailableRamBytes is > 0 && usableSystemRamBytes < RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ram)
+                    ? $"About {size} of weights, {needed} with runtime overhead, exceeding the current conservative RAM headroom ({Gb(usableSystemRamBytes)} usable; {Gb(liveAvailableRamBytes.Value)} reported available at the latest snapshot, {Gb(ram)} total). The snapshot can change before load."
+                    : $"About {size} of weights, {needed} with runtime overhead - more than this machine can "
+                      + (sharedMemoryPrimary
+                          ? "hold within the shared-memory limit and conservative usable system RAM together."
+                          : "hold in video memory and RAM together. It would swap to disk."),
             _ => "PaRuX could not size this model for your hardware."
         };
     }

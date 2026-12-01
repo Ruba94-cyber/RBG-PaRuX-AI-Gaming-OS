@@ -120,7 +120,8 @@ internal sealed class PostDownloadOptimizationHandler : IModelDownloadCompletion
     {
         if (!PostDownloadOptimizationQueue.Qualifies(modelPath)) return false;
         _queue.Enqueue(modelPath);
-        string id = _tuning?.Queued("text", modelPath, label, workload, "Starts shortly if the PC is idle") ?? string.Empty;
+        string id = _tuning?.Queued("text", modelPath, label, workload,
+            "Starts automatically after ~2 min idle (no active generation, AC power, Gaming Mode off)") ?? string.Empty;
         if (_tuning is not null && _repoIdFor is not null && _listRepoFiles is not null)
             _ = Task.Run(() => ProposeDraftHeadAsync(modelPath, id));
         return true;

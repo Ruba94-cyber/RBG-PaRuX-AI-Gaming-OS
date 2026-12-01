@@ -14,6 +14,7 @@ internal sealed class AutoMaintenanceDependencies
     /// <summary>True when any text role already has an override/assignment.</summary>
     public required Func<bool> HasRoleAssignment { get; init; }
     public required Func<CancellationToken, Task<ModelDiscoveryRefreshResult>> RefreshDiscovery { get; init; }
+    public Func<CancellationToken, CancellationToken, Task<ModelDiscoveryRefreshResult>>? RefreshDiscoveryWithInternetToken { get; init; }
     /// <summary>Current discovery candidates (read-only).</summary>
     public required Func<IReadOnlyList<ModelDiscoveryCandidate>> DiscoveryCandidates { get; init; }
     /// <summary>Newer-build observations for installed text backends (read-only network listing; downloads nothing).</summary>
@@ -29,13 +30,20 @@ internal sealed class AutoMaintenanceDependencies
     public ManagedRuntimeUpdater? MediaRuntimeUpdater { get; init; }
     /// <summary>"Optimize media engine for this PC": manual button, and idle auto-run when AutoOptimizeMedia is on.</summary>
     public ComfyMediaOptimizer? MediaOptimizer { get; init; }
+    /// <summary>Test seam for the local media optimizer tick.</summary>
+    public Func<bool, CancellationToken, Task>? TickMediaOptimizer { get; init; }
     /// <summary>Optional read-only suggestions of better-fitting media models ("media_candidate" proposals). Never downloads.</summary>
     public Func<IReadOnlyList<MaintenanceProposal>>? SuggestMedia { get; init; }
     /// <summary>Refreshes the Hugging Face media discovery catalogue (proposals only, never a download). Optional.</summary>
     public Func<CancellationToken, Task<MediaDiscoveryRefreshResultDto>>? RefreshMediaDiscovery { get; init; }
+    public Func<CancellationToken, CancellationToken, Task<MediaDiscoveryRefreshResultDto>>? RefreshMediaDiscoveryWithInternetToken { get; init; }
     /// <summary>True on battery, false on AC, null when unknown. Scheduled media discovery is skipped on battery.</summary>
     public Func<bool?>? IsOnBattery { get; init; }
     public required Func<bool> IsGamingActive { get; init; }
+    /// <summary>Global user-controlled network switch. Defaults on for older/test compositions.</summary>
+    public Func<bool> IsInternetEnabled { get; init; } = () => true;
+    /// <summary>Token cancelled when the global Internet switch turns off; linked only around discovery I/O.</summary>
+    public Func<CancellationToken> InternetSwitchOffToken { get; init; } = () => CancellationToken.None;
     public Func<DateTime> UtcNow { get; init; } = () => DateTime.UtcNow;
 }
 
@@ -98,9 +106,9 @@ internal sealed class AutoMaintenanceService
         bool keep = GetState().Settings.KeepRuntimesUpdated;
         RuntimeUpdateRunResult text = updater is null
             ? new RuntimeUpdateRunResult("none", new[] { "runtime updater unavailable" }, Array.Empty<string>())
-            : await updater.RunAsync(keep, force, ct).ConfigureAwait(false);
+            : await RunRuntimeUpdaterAsync(updater, keep, force, ct).ConfigureAwait(false);
         if (_deps.MediaRuntimeUpdater is not { } media) return text;
-        RuntimeUpdateRunResult m = await media.RunAsync(keep, force, ct).ConfigureAwait(false);
+        RuntimeUpdateRunResult m = await RunRuntimeUpdaterAsync(media, keep, force, ct).ConfigureAwait(false);
         return new RuntimeUpdateRunResult(WorseOutcome(text.Outcome, m.Outcome),
             text.Steps.Concat(m.Steps.Select(x => "media: " + x)).ToList(), text.NeedsUserBackends.Concat(m.NeedsUserBackends).ToList());
     }
@@ -120,16 +128,18 @@ internal sealed class AutoMaintenanceService
     {
         AutoMaintenanceSettings settings = GetState().Settings;
         if (!settings.Enabled || _deps.IsGamingActive()) return;
-        if (settings.KeepRuntimesUpdated)
+        if (IsNetworkAllowed() && settings.KeepRuntimesUpdated)
             foreach (ManagedRuntimeUpdater? updater in new[] { _deps.RuntimeUpdater, _deps.MediaRuntimeUpdater })
             {
                 if (updater is null) continue;
-                if (updater.HasPendingActivation()) await updater.CompletePendingAsync(ct).ConfigureAwait(false);
-                else if (updater.IsRetryDue()) await updater.RunAsync(true, false, ct).ConfigureAwait(false);
+                if (updater.HasPendingActivation()) await CompletePendingRuntimeAsync(updater, ct).ConfigureAwait(false);
+                else if (updater.IsRetryDue()) await RunRuntimeUpdaterAsync(updater, true, false, ct).ConfigureAwait(false);
             }
         // Opt-in idle optimisation of the media engine; it checks idleness, Gaming and its own failure backoff.
         // With the setting off a queued checkpoint is reported as skipped instead of waiting forever.
-        if (_deps.MediaOptimizer is { } optimizer)
+        if (_deps.TickMediaOptimizer is { } tickMedia)
+            await tickMedia(settings.AutoOptimizeMedia, ct).ConfigureAwait(false);
+        else if (_deps.MediaOptimizer is { } optimizer)
             await optimizer.TickAsync(settings.AutoOptimizeMedia, ct).ConfigureAwait(false);
     }
 
@@ -244,11 +254,14 @@ internal sealed class AutoMaintenanceService
                 if (!assignFailed) state.Fingerprint = current;
             }
 
-            // Online catalog checks and downloads are background network use: they run only with the person's consent
-            // (the runtime-update switch) or when the person starts the check by hand.
-            bool online = trigger == "manual" || state.Settings.KeepRuntimesUpdated;
+            // Discovery refresh only updates cached metadata. It may run on the scheduled maintenance interval
+            // without runtime-update consent, but never ranks/promotes candidates in that path.
+            bool internetAllowed = IsNetworkAllowed();
+            bool online = internetAllowed && (trigger == "manual" || state.Settings.KeepRuntimesUpdated);
             if (online)
                 await RefreshAndProposeAsync(report, state, snapshot, current, ct, e => failed |= e).ConfigureAwait(false);
+            else if (trigger != "manual" && state.Settings.Enabled && internetAllowed)
+                await RefreshDiscoveryMetadataOnlyAsync(report, ct, e => failed |= e).ConfigureAwait(false);
             else
                 report.Changes.Add("online_checks: skipped (background downloads and catalog checks are off; run a manual check or allow them in Settings)");
             ProposeRuntimeUpdates(report);
@@ -261,8 +274,8 @@ internal sealed class AutoMaintenanceService
             {
                 try
                 {
-                    RuntimeUpdateRunResult update = await updater.RunAsync(state.Settings.KeepRuntimesUpdated,
-                        force: false, ct).ConfigureAwait(false);
+                    RuntimeUpdateRunResult update = await RunRuntimeUpdaterAsync(updater,
+                        state.Settings.KeepRuntimesUpdated, force: false, ct).ConfigureAwait(false);
                     report.RuntimeUpdateOutcome = update.Outcome;
                     foreach (string b in update.NeedsUserBackends) needsUser.Add(b);
                     if (update.Outcome is not ("disabled" or "busy"))
@@ -281,7 +294,8 @@ internal sealed class AutoMaintenanceService
             {
                 try
                 {
-                    RuntimeUpdateRunResult mu = await mediaUpdater.RunAsync(state.Settings.KeepRuntimesUpdated, force: false, ct).ConfigureAwait(false);
+                    RuntimeUpdateRunResult mu = await RunRuntimeUpdaterAsync(mediaUpdater,
+                        state.Settings.KeepRuntimesUpdated, force: false, ct).ConfigureAwait(false);
                     if (mu.Outcome is not ("disabled" or "busy" or "none"))
                         foreach (string step in mu.Steps.Take(MaxItems)) report.Changes.Add(Clip("media_runtime_update: " + step));
                     runtimeChanged |= mu.Outcome is "updated" or "rolled_back" or "rejected" or "needs_user";
@@ -290,10 +304,12 @@ internal sealed class AutoMaintenanceService
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { report.Errors.Add("media_runtime_update: " + Clip(ex.Message)); }
             }
-            if (online)
+            if (online && IsNetworkAllowed())
                 await ProposeRuntimeBuildsAsync(report, ct, e => failed |= e, autoRuntimes, needsUser).ConfigureAwait(false);
-            await ProposeBackendSuggestionsAsync(report, ct).ConfigureAwait(false);
-            if (online)
+            if (IsNetworkAllowed()) await ProposeBackendSuggestionsAsync(report, ct).ConfigureAwait(false);
+            // Media discovery is metadata-only and must not depend on runtime-update consent.
+            // Its own cooldown prevents extra probes; the Internet switch token cancels in-flight I/O.
+            if (IsNetworkAllowed())
                 await RefreshMediaDiscoveryAsync(report, trigger, ct).ConfigureAwait(false);
             ProposeMediaSuggestions(report);
 
@@ -346,9 +362,10 @@ internal sealed class AutoMaintenanceService
     {
         try
         {
-            ModelDiscoveryRefreshResult result = await _deps.RefreshDiscovery(ct).ConfigureAwait(false);
+            ModelDiscoveryRefreshResult result = await RefreshDiscoveryWithInternetTokenAsync(ct).ConfigureAwait(false);
             report.DiscoveryOutcome = Clip(result.Outcome + (result.ErrorCode is null ? "" : ":" + result.ErrorCode));
             if (result.Outcome == "failed" || result.ErrorCode is not null) markFailed(true);
+            if (result.Outcome == "cancelled_internet_off") return;
             if (fingerprint is null) return; // cannot rank without a hardware fingerprint
             var proposals = MaintenanceCandidateRanker.Rank(
                 _deps.DiscoveryCandidates(), _deps.ListInstalledModels(), fingerprint, snapshot?.Runtime, state.ProposedCandidates);
@@ -371,6 +388,69 @@ internal sealed class AutoMaintenanceService
             markFailed(true);
             report.Errors.Add("discovery: " + Clip(ex.Message));
         }
+    }
+
+    private async Task RefreshDiscoveryMetadataOnlyAsync(MaintenanceReport report, CancellationToken ct, Action<bool> markFailed)
+    {
+        try
+        {
+            ModelDiscoveryRefreshResult result = await RefreshDiscoveryWithInternetTokenAsync(ct).ConfigureAwait(false);
+            report.DiscoveryOutcome = Clip(result.Outcome + (result.ErrorCode is null ? "" : ":" + result.ErrorCode));
+            report.Changes.Add(result.Outcome == "refreshed"
+                ? "model_discovery: metadata refreshed; candidate proposals require a manual check"
+                : result.Outcome == "cancelled_internet_off"
+                    ? "model_discovery: refresh cancelled when Internet was switched off; cached catalog retained"
+                    : Clip("model_discovery: refresh " + result.Outcome + "; cached catalog retained"));
+            if (result.Outcome == "failed" || result.ErrorCode is not null) markFailed(true);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            markFailed(true);
+            report.Errors.Add("discovery: " + Clip(ex.Message));
+        }
+    }
+
+    private async Task<ModelDiscoveryRefreshResult> RefreshDiscoveryWithInternetTokenAsync(CancellationToken ct)
+    {
+        CancellationToken internetOff = _deps.InternetSwitchOffToken();
+        if (_deps.RefreshDiscoveryWithInternetToken is { } refreshWithInternetToken)
+            return await refreshWithInternetToken(ct, internetOff).ConfigureAwait(false);
+        if (!internetOff.CanBeCanceled) return await _deps.RefreshDiscovery(ct).ConfigureAwait(false);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct, internetOff);
+        try { return await _deps.RefreshDiscovery(linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (internetOff.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // The network switch changed during discovery. This is not a host shutdown or user cancellation:
+            // retain the catalog, report the interrupted refresh, and let local maintenance continue.
+            return new ModelDiscoveryRefreshResult { Outcome = "cancelled_internet_off", ReasonCode = "internet_disabled" };
+        }
+    }
+
+    private bool IsNetworkAllowed() => _deps.IsInternetEnabled() && !ModelNetworkPolicy.IsOffline();
+
+    private async Task<RuntimeUpdateRunResult> RunRuntimeUpdaterAsync(
+        ManagedRuntimeUpdater updater, bool consented, bool force, CancellationToken ct)
+    {
+        if (!IsNetworkAllowed())
+            return new RuntimeUpdateRunResult("disabled", new[] { "Internet is disabled; runtime update deferred." }, Array.Empty<string>());
+
+        CancellationToken internetOff = _deps.InternetSwitchOffToken();
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct, internetOff);
+        try { return await updater.RunAsync(consented, force, linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (internetOff.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            return new RuntimeUpdateRunResult("cancelled_internet_off",
+                new[] { "Runtime update cancelled when Internet was switched off." }, Array.Empty<string>());
+        }
+    }
+
+    private async Task CompletePendingRuntimeAsync(ManagedRuntimeUpdater updater, CancellationToken ct)
+    {
+        CancellationToken internetOff = _deps.InternetSwitchOffToken();
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct, internetOff);
+        try { await updater.CompletePendingAsync(linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (internetOff.IsCancellationRequested && !ct.IsCancellationRequested) { }
     }
 
     private static int NonCandidateCount(MaintenanceReport report) =>
@@ -420,12 +500,24 @@ internal sealed class AutoMaintenanceService
         }
         try
         {
-            MediaDiscoveryRefreshResultDto r = await _deps.RefreshMediaDiscovery(ct).ConfigureAwait(false);
-            if (r.Outcome is "offline_cached" or "failed_cached")
+            MediaDiscoveryRefreshResultDto r = await RefreshMediaDiscoveryWithInternetTokenAsync(ct).ConfigureAwait(false);
+            if (r.Outcome is "offline_cached" or "failed_cached" or "cancelled_internet_off")
                 report.Changes.Add(Clip("media_discovery: " + r.Outcome + " (" + r.ErrorCode + "), using the last known list"));
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { report.Changes.Add(Clip("media_discovery: " + ex.GetType().Name)); }
+    }
+
+    private async Task<MediaDiscoveryRefreshResultDto> RefreshMediaDiscoveryWithInternetTokenAsync(CancellationToken ct)
+    {
+        CancellationToken internetOff = _deps.InternetSwitchOffToken();
+        if (_deps.RefreshMediaDiscoveryWithInternetToken is { } refresh)
+            return await refresh(ct, internetOff).ConfigureAwait(false);
+        if (!internetOff.CanBeCanceled) return await _deps.RefreshMediaDiscovery!(ct).ConfigureAwait(false);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct, internetOff);
+        try { return await _deps.RefreshMediaDiscovery!(linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (internetOff.IsCancellationRequested && !ct.IsCancellationRequested)
+        { return new MediaDiscoveryRefreshResultDto { Outcome = "cancelled_internet_off", ErrorCode = "internet_disabled" }; }
     }
 
     private void ProposeMediaSuggestions(MaintenanceReport report)

@@ -36,6 +36,12 @@ namespace PaRuX.Views
         private readonly TextBlock _discoveryRefreshStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75 };
         private string? _discoveryRefreshPausedReason;
         private readonly ProgressBar _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
+        private readonly Border _activityBar = new Border
+        {
+            Padding = new Thickness(16, 10, 16, 10),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Visibility = Visibility.Collapsed
+        };
         private readonly Border _capabilityAcquireCard = new Border
         {
             Visibility = Visibility.Collapsed,
@@ -286,6 +292,28 @@ namespace PaRuX.Views
         private UIElement BuildUi()
         {
             var root = new Grid();
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            if (Application.Current.Resources.TryGetValue("PaRuXSurfaceSubtleBrush", out object? bg) && bg is Microsoft.UI.Xaml.Media.Brush bgBrush)
+                _activityBar.Background = bgBrush;
+            if (Application.Current.Resources.TryGetValue("PaRuXStrokeBrush", out object? border) && border is Microsoft.UI.Xaml.Media.Brush borderBrush)
+                _activityBar.BorderBrush = borderBrush;
+
+            _status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateActivityBarVisibility());
+            _status.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => UpdateActivityBarVisibility());
+
+            var barInner = new StackPanel { Spacing = 6, MaxWidth = 1180, HorizontalAlignment = HorizontalAlignment.Stretch };
+            barInner.Children.Add(_busy);
+            var barStatusRow = new Grid { ColumnSpacing = 12 };
+            barStatusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _status.VerticalAlignment = VerticalAlignment.Center;
+            barStatusRow.Children.Add(_status);
+            barInner.Children.Add(barStatusRow);
+            _activityBar.Child = barInner;
+            Grid.SetRow(_activityBar, 0);
+            root.Children.Add(_activityBar);
+
             var scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -302,6 +330,7 @@ namespace PaRuX.Views
             };
             var body = new StackPanel { Spacing = 18 };
             scroll.Content = outer;
+            Grid.SetRow(scroll, 1);
             root.Children.Add(scroll);
 
             outer.Children.Add(new TextBlock
@@ -796,6 +825,7 @@ namespace PaRuX.Views
             body.Children.Add(_searchSection);
             body.Children.Add(_installedSection);
             BuildHubTabs(outer, body);
+            UpdateActivityBarVisibility();
             return root;
         }
 
@@ -5399,6 +5429,15 @@ namespace PaRuX.Views
         {
             _busy.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
             if (!string.IsNullOrWhiteSpace(message)) _status.Text = message;
+            UpdateActivityBarVisibility();
+        }
+
+        private void UpdateActivityBarVisibility()
+        {
+            bool showStatus = _status.Visibility == Visibility.Visible && !string.IsNullOrWhiteSpace(_status.Text);
+            _activityBar.Visibility = _busy.Visibility == Visibility.Visible || showStatus
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private static int FilePreference(string name, string? hint)

@@ -59,6 +59,11 @@ namespace PaRuX.Services
         public Task<MediaDiscoveryResponse> GetDiscoveryAsync(CancellationToken ct) =>
             SendAsync<MediaDiscoveryResponse>(HttpMethod.Get, "/api/v1/media/discovery", null, ct);
 
+        /// <summary>Explicit read-only upstream Hugging Face search; Core may persist a metadata-only cache, but never downloads or activates a checkpoint.</summary>
+        public Task<MediaDiscoverySearchResponse> SearchDiscoveryAsync(string query, string lane, CancellationToken ct) =>
+            SendAsync<MediaDiscoverySearchResponse>(HttpMethod.Get,
+                "/api/v1/media/discovery/search?query=" + Uri.EscapeDataString(query.Trim()) + "&lane=" + Uri.EscapeDataString(lane), null, ct, SlowHttp);
+
         /// <summary>Explicit user refresh of the discovered list. Lists models only; never downloads one.</summary>
         public Task<MediaDiscoveryRefreshResultDto> RefreshDiscoveryAsync(CancellationToken ct) =>
             SendAsync<MediaDiscoveryRefreshResultDto>(HttpMethod.Post, "/api/v1/media/discovery/refresh", null, ct, SlowHttp);

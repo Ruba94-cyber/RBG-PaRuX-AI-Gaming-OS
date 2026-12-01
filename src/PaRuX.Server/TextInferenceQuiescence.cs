@@ -271,6 +271,32 @@ public static class TextInferenceQuiescence
         return new Restore(() => _listenerOwnerReader = previous);
     }
 
+    private static Func<int, string?>? _processNameReader;
+    private static readonly string[] TextRuntimeProcessNames = { "llama-server", "koboldcpp", "vllm", "python", "pythonw" };
+
+    internal static IDisposable OverrideProcessNamesForTests(Func<int, string?> reader)
+    {
+        Func<int, string?>? previous = _processNameReader;
+        _processNameReader = reader;
+        return new Restore(() => _processNameReader = previous);
+    }
+
+    /// <summary>True only when the owner's process name is readable and is neither this process nor any executable a
+    /// managed text runtime runs as (python covers vLLM-style launches). Anything unreadable is treated as possibly ours.</summary>
+    private static bool IsKnownForeignProcess(int pid)
+    {
+        if (pid == Environment.ProcessId) return false;
+        string? name;
+        try
+        {
+            if (_processNameReader is { } reader) name = reader(pid);
+            else { using var p = System.Diagnostics.Process.GetProcessById(pid); name = p.ProcessName; }
+        }
+        catch { return false; }
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        return !TextRuntimeProcessNames.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase));
+    }
+
     private sealed class Restore : IDisposable
     {
         private readonly Action _restore;
@@ -288,10 +314,15 @@ public static class TextInferenceQuiescence
     {
         try
         {
-            if (_listenerOwnerReader is { } reader) return reader(port).Any(pid => pid > 0);
-            if (!OperatingSystem.IsWindows())
+            IReadOnlyList<int> owners;
+            if (_listenerOwnerReader is { } reader) owners = reader(port);
+            else if (!OperatingSystem.IsWindows())
                 return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(endpoint => endpoint.Port == port);
-            return ManagedListenerOwnership.FindListenerOwners(port).Any(pid => pid > 0);
+            else owners = ManagedListenerOwnership.FindListenerOwners(port);
+            // A live owner that is provably not a text runtime (another app sitting silently on the preferred port before
+            // PaRuX ever launched its runtime there) cannot hold a PaRuX chat: the launcher itself skips such a busy port.
+            // Only a readable, known-foreign process name counts as foreign; unreadable identity stays fail-closed.
+            return owners.Where(pid => pid > 0).Any(pid => !IsKnownForeignProcess(pid));
         }
         catch
         {

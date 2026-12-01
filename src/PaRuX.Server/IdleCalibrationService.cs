@@ -50,13 +50,16 @@ internal sealed class IdleCalibrationDependencies
 internal sealed class IdleCalibrationService
 {
     internal static readonly TimeSpan DefaultIdleThreshold = TimeSpan.FromMinutes(10);
-    /// <summary>A new model's first calibration waits only this short grace for a quiet machine, so its first real use is already tuned.</summary>
-    internal static readonly TimeSpan FreshModelIdleThreshold = TimeSpan.FromSeconds(20);
+    /// <summary>A new model's first calibration waits at least 2 minutes for a quiet machine, protecting first-message latency.</summary>
+    internal static readonly TimeSpan FreshModelIdleThreshold = TimeSpan.FromSeconds(120);
+    /// <summary>Minimum server uptime before idle calibration can stop a warmed text model.</summary>
+    internal static readonly TimeSpan MinimumUptimeBeforeCalibration = TimeSpan.FromSeconds(120);
     internal const int GpuBusyPercent = 15;
 
     private readonly IdleCalibrationDependencies _deps;
     private readonly GenerationActivityTracker _activity;
     private readonly IdleCalibrationRegistry _registry;
+    private readonly DateTime _startedUtc;
     private readonly object _gate = new();
     private string? _runId;
     private string? _runKey;
@@ -74,6 +77,7 @@ internal sealed class IdleCalibrationService
         _deps = deps;
         _activity = activity;
         _registry = registry;
+        _startedUtc = _deps.UtcNow();
         IdleThreshold = idleThreshold ?? DefaultIdleThreshold;
         _activity.Started += OnForegroundActivity;
     }
@@ -147,6 +151,43 @@ internal sealed class IdleCalibrationService
         return decision;
     }
 
+    /// <summary>Starts calibration immediately on user request ("Tune now"), bypassing the idle/uptime wait while still respecting Gaming Mode.</summary>
+    internal async Task<string> RunNowAsync(CancellationToken ct)
+    {
+        string decision = await EvaluateRunNowAsync(ct).ConfigureAwait(false);
+        if (_deps.Tuning is { } tuning && decision is "gaming" or "no_runtime")
+            tuning.Waiting(WaitingText(decision));
+        LastDecision = decision;
+        LastDecisionUtc = _deps.UtcNow();
+        return decision;
+    }
+
+    private async Task<string> EvaluateRunNowAsync(CancellationToken ct)
+    {
+        if (HasActiveRun())
+            return ReapActiveRun() ? "finished" : "running";
+        // A manual request may bypass the idle, battery, and GPU gates, but it must
+        // never start a calibration while a user generation is in flight.
+        if (_activity.ActiveRequests > 0) return "not_idle";
+        if (_deps.IsGamingActive()) return "gaming";
+        CalibrationEnvironment? env = await _deps.Environment(ct).ConfigureAwait(false);
+        if (env is null) return "no_runtime";
+
+        DateTime now = _deps.UtcNow();
+        List<CalibrationTarget> targets = _deps.Targets().OrderByDescending(t => IsFresh(t.ModelPath)).ToList();
+        foreach (CalibrationTarget target in targets)
+        {
+            string? modelId = _deps.ModelId(target.ModelPath);
+            if (modelId is null) continue;
+            lock (_gate) _declined.Remove(target.ModelPath);
+            string label = Path.GetFileNameWithoutExtension(target.ModelPath);
+            string workload = RuntimePerformanceTuner.NormalizeWorkload(target.Workload);
+            string key = IdleCalibrationRegistry.KeyOf(modelId, env.HardwareKey, env.RuntimeTag, workload);
+            return StartTarget(target, key, label, workload, "manual", now);
+        }
+        return "nothing_due";
+    }
+
     private async Task<string> EvaluateAsync(CancellationToken ct)
     {
         AutoMaintenanceSettings settings = _deps.Settings();
@@ -163,23 +204,25 @@ internal sealed class IdleCalibrationService
         }
         if (!enabled) return "disabled";
         if (_deps.IsGamingActive()) return "gaming";
+        // Surface immediate safety blockers even during the startup protection
+        // window; callers need to know why tuning is paused (battery/GPU) rather
+        // than seeing the generic uptime/idle response.
+        if (_deps.IsOnBattery() == true) return "on_battery";
+        int? earlyGpu = await _deps.GpuUtilizationPercent(ct).ConfigureAwait(false);
+        if (earlyGpu is >= GpuBusyPercent)
+        {
+            _activity.Touch();
+            return "gpu_busy";
+        }
+        DateTime now = _deps.UtcNow();
+        if (now - _startedUtc < MinimumUptimeBeforeCalibration) return "not_idle";
         List<CalibrationTarget> targets = _deps.Targets().Where(t => !IsDeclined(t.ModelPath)).ToList();
         bool anyFresh = targets.Any(t => IsFresh(t.ModelPath));
         TimeSpan needed = anyFresh && FreshModelIdleThreshold < IdleThreshold ? FreshModelIdleThreshold : IdleThreshold;
         if (!_activity.IsIdle(needed)) return "not_idle";
-        if (_deps.IsOnBattery() == true) return "on_battery";
-
-        int? gpu = await _deps.GpuUtilizationPercent(ct).ConfigureAwait(false);
-        if (gpu is >= GpuBusyPercent)
-        {
-            // Something else is using the GPU (a game, ComfyUI, another model server): that is activity too.
-            _activity.Touch();
-            return "gpu_busy";
-        }
-
         CalibrationEnvironment? env = await _deps.Environment(ct).ConfigureAwait(false);
         if (env is null) return "no_runtime";
-        DateTime now = _deps.UtcNow();
+        now = _deps.UtcNow();
         TimeSpan retry = TimeSpan.FromHours(Math.Max(1, settings.IntervalHours));
         bool waitedForIdle = false;
         foreach (CalibrationTarget target in targets)
@@ -210,31 +253,36 @@ internal sealed class IdleCalibrationService
             // Only a fresh model may start after the short grace; any other model still needs the full idle period.
             if (!fresh && !_activity.IsIdle(IdleThreshold)) { waitedForIdle = true; continue; }
 
-            try
-            {
-                RuntimeOptimizationRun run = _deps.Start(new RuntimeOptimizationRequest
-                {
-                    ModelPath = target.ModelPath,
-                    Label = "auto-calibration",
-                    Workload = workload,
-                    IncludeSpeculative = true,
-                    IncludeMultiGpu = true,
-                    SustainedValidation = true,
-                    Trigger = "idle"
-                });
-                string? tuningId = _deps.Tuning?.Running("text", target.ModelPath, label, workload,
-                    "Measuring the fastest settings (KV cache, context, speculative decoding) on this PC");
-                lock (_gate) { _runId = run.Id; _runKey = key; _runLabel = label; _runWorkload = workload; _cancelReason = null; _runPath = target.ModelPath; _runTuningId = tuningId; }
-                return "started:" + label + ":" + workload;
-            }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidOperationException)
-            {
-                _registry.MarkFailed(key, label, workload, ex.Message, now);
-                if (_deps.Tuning is { } t2) t2.Failed(t2.Queued("text", target.ModelPath, label, workload), "Could not start: " + ex.Message);
-                return "start_failed:" + label;
-            }
+            return StartTarget(target, key, label, workload, "idle", now);
         }
         return waitedForIdle ? "not_idle" : "nothing_due";
+    }
+
+    private string StartTarget(CalibrationTarget target, string key, string label, string workload, string trigger, DateTime now)
+    {
+        try
+        {
+            RuntimeOptimizationRun run = _deps.Start(new RuntimeOptimizationRequest
+            {
+                ModelPath = target.ModelPath,
+                Label = trigger == "manual" ? "manual-calibration" : "auto-calibration",
+                Workload = workload,
+                IncludeSpeculative = true,
+                IncludeMultiGpu = true,
+                SustainedValidation = true,
+                Trigger = trigger
+            });
+            string? tuningId = _deps.Tuning?.Running("text", target.ModelPath, label, workload,
+                "Measuring the fastest settings (KV cache, context, speculative decoding) on this PC");
+            lock (_gate) { _runId = run.Id; _runKey = key; _runLabel = label; _runWorkload = workload; _cancelReason = null; _runPath = target.ModelPath; _runTuningId = tuningId; }
+            return "started:" + label + ":" + workload;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidOperationException)
+        {
+            _registry.MarkFailed(key, label, workload, ex.Message, now);
+            if (_deps.Tuning is { } t2) t2.Failed(t2.Queued("text", target.ModelPath, label, workload), "Could not start: " + ex.Message);
+            return "start_failed:" + label;
+        }
     }
 
     private bool IsDeclined(string path) { lock (_gate) return _declined.Contains(path); }

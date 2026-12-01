@@ -73,6 +73,9 @@ internal sealed class UiTestApplication : IDisposable
     internal string[] ExplicitDiscoveryRepositoryIds => _bootstrapAuthFixture?.ExplicitDiscoveryRepositoryIds
         ?? Array.Empty<string>();
     internal int DiscoveryCatalogGetCount => _bootstrapAuthFixture?.DiscoveryCatalogGetCount ?? 0;
+    internal string[] MediaSearchLanes => _bootstrapAuthFixture?.MediaSearchLanes ?? Array.Empty<string>();
+    internal string[] MediaRequestDiagnostics => _bootstrapAuthFixture?.MediaRequestDiagnostics ?? Array.Empty<string>();
+    internal int MediaDownloadPostCount => _bootstrapAuthFixture?.MediaDownloadPostCount ?? 0;
     internal Task SpeechFirstAudio => (_bootstrapAuthFixture ?? throw new InvalidOperationException("No speech fixture is active.")).SpeechFirstAudio;
     internal Task SpeechFirstCancellation => (_bootstrapAuthFixture ?? throw new InvalidOperationException("No speech fixture is active.")).SpeechFirstCancellation;
     internal Task SpeechFollowupDone => (_bootstrapAuthFixture ?? throw new InvalidOperationException("No speech fixture is active.")).SpeechFollowupDone;
@@ -108,6 +111,7 @@ internal sealed class UiTestApplication : IDisposable
         bool enableStaleBootstrapRecoveryFixture = false,
         bool enableConversationSyncRedirectFixture = false,
         bool enableExplicitDiscoveryHttpFixture = false,
+        bool enableMediaSearchFixture = false,
         int explicitDiscoveryHttpStatus = 200,
         int explicitDiscoveryHttpDelayMs = 0,
         bool enableCompletedCodingTaskCardFixture = false,
@@ -116,6 +120,7 @@ internal sealed class UiTestApplication : IDisposable
         string? restartDataRoot = null,
         IReadOnlyDictionary<string, string>? extraEnvironment = null,
         bool enableRuntimeActionRefusalFixture = false,
+        bool enableAudioModelHubFixture = false,
         string? uiLanguage = null)
     {
         string isolatedRoot = Path.Combine(Repository.Root, ".ai", "artifacts", "ui-data");
@@ -146,15 +151,17 @@ internal sealed class UiTestApplication : IDisposable
         bool bootstrapUsesFixtureServerIdentity = enableBootstrapAuthenticationFixture
             || enableBootstrapRedirectFixture || enableConversationSyncRedirectFixture
             || enableExplicitDiscoveryHttpFixture || enableSpeechCancellationFixture || enableRuntimeActionRefusalFixture;
+        bootstrapUsesFixtureServerIdentity |= enableMediaSearchFixture;
         if (bootstrapUsesFixtureServerIdentity || enableBootstrapIdentityMismatchFixture
             || enableStaleBootstrapRecoveryFixture || enableConversationSyncRedirectFixture)
         {
             _bootstrapAuthFixture = new BootstrapAuthStubServer(
                 acceptCredentials: enableBootstrapIdentityMismatchFixture || enableConversationSyncRedirectFixture
-                    || enableExplicitDiscoveryHttpFixture || enableSpeechCancellationFixture,
+                    || enableExplicitDiscoveryHttpFixture || enableMediaSearchFixture || enableSpeechCancellationFixture,
                 redirectBootstrapProbe: enableBootstrapRedirectFixture,
                 redirectConversationPush: enableConversationSyncRedirectFixture,
                 explicitDiscoveryFixture: enableExplicitDiscoveryHttpFixture,
+                mediaSearchFixture: enableMediaSearchFixture,
                 explicitDiscoveryStatus: explicitDiscoveryHttpStatus,
                 explicitDiscoveryDelayMs: explicitDiscoveryHttpDelayMs,
                 speechCancellationFixture: enableSpeechCancellationFixture,
@@ -229,10 +236,13 @@ internal sealed class UiTestApplication : IDisposable
         enableUiFixtures |= enableStaleBootstrapRecoveryFixture;
         enableUiFixtures |= enableConversationSyncRedirectFixture;
         enableUiFixtures |= enableExplicitDiscoveryHttpFixture;
+        enableUiFixtures |= enableMediaSearchFixture;
+        enableUiFixtures |= enableAudioModelHubFixture;
         enableUiFixtures |= enableCompletedCodingTaskCardFixture;
         enableUiFixtures |= enableCompletedCodingTaskApplyFixture;
         start.Environment["PARUX_UI_TEST_ISOLATED"] = "1";
         start.Environment["PARUX_UI_TESTS"] = enableUiFixtures ? "1" : "0";
+        start.Environment["PARUX_UI_TEST_AUDIO_MODEL_HUB"] = enableAudioModelHubFixture ? "1" : "0";
         start.Environment["PARUX_UI_TEST_CODING_TASK_CARD"] = enableCompletedCodingTaskApplyFixture
             ? "completed-apply" : enableCompletedCodingTaskCardFixture ? "completed" : string.Empty;
         start.Environment["PARUX_UI_TEST_CODING_APPLY_REPOSITORY"] = CompletedCodingApplyRepositoryRoot ?? string.Empty;
@@ -241,7 +251,7 @@ internal sealed class UiTestApplication : IDisposable
         start.Environment["PARUX_UI_TEST_MODEL_ROUTING"] = modelRoutingFixture ?? string.Empty;
         if (enableModelLicenseConsentFixture || enableCandidateEvaluationFixture || enableCandidateStagingFixture
             || enableCandidateIgnoreFixture || enableCandidateUtilityPolicyFixture
-            || enableCandidateLicensePreflightRejectionFixture || enableExplicitDiscoveryHttpFixture)
+            || enableCandidateLicensePreflightRejectionFixture || enableExplicitDiscoveryHttpFixture || enableMediaSearchFixture)
             start.Environment["PARUX_UI_TEST_INITIAL_PAGE"] = "modelhub";
         start.Environment["PARUX_UI_TEST_CANDIDATE_EVALUATION"] =
             enableCandidateEvaluationFixture || enableCandidateIgnoreFixture || enableCandidateUtilityPolicyFixture

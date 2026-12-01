@@ -102,6 +102,19 @@ public sealed class PadButtonEngine
         LastPressEdges = Array.Empty<string>();
     }
 
+    /// <summary>
+    /// Call when the active profile or mode changes while this device stays open. Every control still held is marked
+    /// ignore-until-released and any pending tap/hold state is dropped, so neither the tap on its release nor its hold can fire
+    /// in the new mode; only a fresh press after release acts. Same threading as <see cref="Feed"/> (the poll thread).
+    /// </summary>
+    public void Rearm()
+    {
+        foreach (string c in _since.Keys) _ignoreUntilReleased.Add(c);
+        _since.Clear();
+        _holdFired.Clear();
+        LastPressEdges = Array.Empty<string>();
+    }
+
     public IReadOnlyList<PadButtonBinding> Feed(IReadOnlyCollection<string> pressed, long nowMs)
     {
         var fired = new List<PadButtonBinding>();

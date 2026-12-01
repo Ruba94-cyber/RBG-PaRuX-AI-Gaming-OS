@@ -59,7 +59,18 @@ public sealed class SmartRouterService : IRoleRouter
     }
 
     private const int MaxDecisionHistory = 50;
+    private static readonly TimeSpan FitMemoTtl = TimeSpan.FromSeconds(30);
+    private const int MaxFitMemoEntries = 256;
+
+    private readonly record struct HardwareFitMemoKey(
+        string NormalizedPath,
+        long FileLength,
+        long LastWriteUtcTicks,
+        bool GpuDetected,
+        long RoutingInputsStamp);
+
     private readonly RouteDecisionMemo _memo = new();
+    private readonly ConcurrentDictionary<HardwareFitMemoKey, (DateTime CachedUtc, HardwareFitEstimate? Estimate)> _fitMemo = new();
 
     /// <summary>Replaceable in tests: the change stamp of every persisted input of an AUTO decision.</summary>
     internal Func<long>? RoutingStampOverride { get; set; }
@@ -68,7 +79,85 @@ public sealed class SmartRouterService : IRoleRouter
     internal RouteDecisionMemo DecisionMemo => _memo;
 
     /// <summary>Drops every remembered AUTO selection, e.g. after a model, role or profile change the stamp cannot see.</summary>
-    public void InvalidateRouteMemo() => _memo.Invalidate();
+    public void InvalidateRouteMemo()
+    {
+        _memo.Invalidate();
+        _fitMemo.Clear();
+    }
+
+    internal void InvalidateFitMemo() => _fitMemo.Clear();
+
+    /// <summary>
+    /// Pre-warms the GGUF header metadata cache for known standard/managed candidates in the background
+    /// so Turn 1 candidate scoring pays zero synchronous GGUF file reads.
+    /// </summary>
+    internal static void PrewarmCandidateMetadata()
+    {
+        try
+        {
+            var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            var candidates = new List<string>();
+            void Add(string? p)
+            {
+                if (string.IsNullOrWhiteSpace(p)) return;
+                try
+                {
+                    string full = Path.GetFullPath(p);
+                    if (seen.Add(full) && File.Exists(full))
+                        candidates.Add(full);
+                }
+                catch { }
+            }
+
+            foreach (string p in LocalAiPaths.ListCandidates("standard")) Add(p);
+            foreach (string p in ManagedLibraryCandidateExpander.Expand(candidates, ModelDownloadService.ModelsDirectory)) Add(p);
+            Add(LocalAiPaths.StandardModel);
+            Add(LocalAiPaths.SmallModel);
+            Add(LocalAiPaths.UncensoredModel);
+
+            foreach (string path in candidates)
+            {
+                try { PaRuX.Intelligence.GgufMetadataReader.Read(path); }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
+    internal async Task<HardwareFitEstimate?> EstimateHardwareFitMemoizedAsync(
+        string path,
+        bool gpuDetected,
+        long routingInputsStamp,
+        CancellationToken ct)
+    {
+        HardwareFitMemoKey? key = null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Exists)
+            {
+                string normalized = OperatingSystem.IsWindows() ? info.FullName.ToLowerInvariant() : info.FullName;
+                key = new HardwareFitMemoKey(normalized, info.Length, info.LastWriteTimeUtc.Ticks, gpuDetected, routingInputsStamp);
+                if (_fitMemo.TryGetValue(key.Value, out var cached)
+                    && DateTime.UtcNow - cached.CachedUtc < FitMemoTtl)
+                {
+                    return cached.Estimate;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            key = null;
+        }
+
+        HardwareFitEstimate? estimate = await _runtimeManager.EstimateHardwareFitAsync(path, ct).ConfigureAwait(false);
+        if (key is { } memoKey)
+        {
+            if (_fitMemo.Count >= MaxFitMemoEntries) _fitMemo.Clear();
+            _fitMemo[memoKey] = (DateTime.UtcNow, estimate);
+        }
+        return estimate;
+    }
 
     private long ComputeRoutingStamp() => RoutingStampOverride?.Invoke() ?? RoutingStamp.Combine(
         LocalAiPaths.RoutingInputsStamp(),
@@ -159,10 +248,12 @@ public sealed class SmartRouterService : IRoleRouter
         // admission check immediately before launch to handle subsequent RAM changes.
         bool corporateAuto = CorporateMode.IsActive && includeManagedLibrary;
         SystemRamSnapshot? corporateRam = corporateAuto ? _runtimeManager.SampleCorporateAutoRam() : null;
+        long fitInputsStamp = corporateAuto ? 0 : LocalAiPaths.RoutingInputsStamp();
         // Outside the corporate AUTO path the per-candidate fit estimates are independent (GGUF header read plus a
         // cached VRAM/RAM sample), so with several candidates they run concurrently on the first-token path.
         Task<HardwareFitEstimate?>[] fitTasks = !corporateAuto && paths.Count > 1
-            ? paths.Select(p => Task.Run(() => _runtimeManager.EstimateHardwareFitAsync(p, ct), ct)).ToArray()
+            ? paths.Select(p => Task.Run(() => EstimateHardwareFitMemoizedAsync(
+                p, status.GpuDetected, fitInputsStamp, ct), ct)).ToArray()
             : Array.Empty<Task<HardwareFitEstimate?>>();
 
         var results = new List<CandidateEvidenceDto>();
@@ -183,7 +274,8 @@ public sealed class SmartRouterService : IRoleRouter
                 ? _runtimeManager.EstimateCorporateAutoFit(path, corporateRam)
                 : fitTasks.Length > 0
                     ? await fitTasks[pathIndex].ConfigureAwait(false)
-                    : await _runtimeManager.EstimateHardwareFitAsync(path, ct);
+                    : await EstimateHardwareFitMemoizedAsync(
+                        path, status.GpuDetected, fitInputsStamp, ct).ConfigureAwait(false);
 
             bool isCurrentlyLoaded = status.ActiveModelPath != null && PathsEqual(status.ActiveModelPath, path)
                 && string.Equals(status.ActiveRole, normalizedRole, StringComparison.OrdinalIgnoreCase);
@@ -258,10 +350,12 @@ public sealed class SmartRouterService : IRoleRouter
             }
             if (releasedIdle > 0)
             {
+                _fitMemo.Clear();
                 await Task.Delay(TimeSpan.FromMilliseconds(150), ct).ConfigureAwait(false);
                 foreach (CandidateEvidenceDto c in results)
                 {
-                    HardwareFitEstimate? again = await _runtimeManager.EstimateHardwareFitAsync(c.FilePath, ct).ConfigureAwait(false);
+                    HardwareFitEstimate? again = await EstimateHardwareFitMemoizedAsync(
+                        c.FilePath, status.GpuDetected, fitInputsStamp, ct).ConfigureAwait(false);
                     c.HardwareCompatible = ResolveCandidateCompatibility(c.IsCurrentlyLoaded, again?.Compatible);
                     c.EstimatedNeededMib = again?.NeededMib;
                     c.AvailableMib = again?.AvailableMib;

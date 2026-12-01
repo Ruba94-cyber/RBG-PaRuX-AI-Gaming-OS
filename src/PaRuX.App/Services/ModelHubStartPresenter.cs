@@ -7,7 +7,7 @@ namespace PaRuX.Services;
 
 public enum StartReadiness { Checking, Ready, NeedsSetup, Installing, Problem }
 
-public enum StartStepState { Unknown, Done, Todo, Running, Failed, Blocked }
+public enum StartStepState { Unknown, Done, Todo, Running, Queued, Failed, Blocked }
 
 public enum StartActionKind
 {
@@ -128,7 +128,7 @@ public static class ModelHubStartPresenter
         StartReadiness readiness =
             states.Length == 0 || states.Any(s => s == StartStepState.Unknown) ? StartReadiness.Checking
             : states.Any(s => s is StartStepState.Blocked or StartStepState.Failed) ? StartReadiness.Problem
-            : states.Any(s => s == StartStepState.Running) ? StartReadiness.Installing
+            : states.Any(s => s is StartStepState.Running or StartStepState.Queued) ? StartReadiness.Installing
             : states.All(s => s == StartStepState.Done) ? StartReadiness.Ready
             : StartReadiness.NeedsSetup;
 
@@ -141,10 +141,12 @@ public static class ModelHubStartPresenter
         {
             StartReadiness.Ready => it ? "Pronto" : "Ready",
             StartReadiness.Checking => it ? "Controllo…" : "Checking…",
-            StartReadiness.Installing => (modelState == StartStepState.Running && engineState != StartStepState.Running
-                    ? (it ? "Download" : "Downloading")
-                    : (it ? "Installazione" : "Installing"))
-                + (progress.HasValue && !indeterminate ? " " + Percent(progress.Value) : "…"),
+            StartReadiness.Installing => engineState == StartStepState.Queued
+                ? (it ? "In coda…" : "Queued…")
+                : (modelState == StartStepState.Running && engineState != StartStepState.Running
+                        ? (it ? "Download" : "Downloading")
+                        : (it ? "Installazione" : "Installing"))
+                    + (progress.HasValue && !indeterminate ? " " + Percent(progress.Value) : "…"),
             StartReadiness.Problem => engineState == StartStepState.Blocked
                 ? (it ? "Non disponibile su questo PC" : "Not available on this PC")
                 : (it ? "Serve attenzione" : "Needs attention"),
@@ -163,6 +165,7 @@ public static class ModelHubStartPresenter
         return (e.State ?? string.Empty).ToLowerInvariant() switch
         {
             "running" => StartStepState.Running,
+            "queued" or "waiting" => StartStepState.Queued,
             "failed" => StartStepState.Failed,
             "blocked" => StartStepState.Blocked,
             _ => StartStepState.Todo
@@ -185,6 +188,7 @@ public static class ModelHubStartPresenter
             StartStepState.Done => it ? "Installato" : "Installed",
             StartStepState.Running => (it ? "Installazione in corso" : "Installing now")
                 + (e.Indeterminate ? "…" : " · " + Percent(e.Progress)),
+            StartStepState.Queued => it ? "In coda — partirà automaticamente" : "Queued — starts automatically",
             StartStepState.Failed => string.IsNullOrWhiteSpace(e.Error)
                 ? (it ? "Installazione interrotta" : "Setup stopped")
                 : e.Error!,
@@ -227,6 +231,8 @@ public static class ModelHubStartPresenter
                 return (new StartAction(StartActionKind.None, it ? "Controllo…" : "Checking…", false), null);
             case StartStepState.Running:
                 return (new StartAction(StartActionKind.CancelEngine, it ? "Annulla installazione" : "Cancel installation"), null);
+            case StartStepState.Queued:
+                return (new StartAction(StartActionKind.None, it ? "In coda…" : "Queued…", false), null);
             case StartStepState.Blocked:
                 return (new StartAction(StartActionKind.None, it ? "Non disponibile" : "Not available", false), null);
             case StartStepState.Todo:

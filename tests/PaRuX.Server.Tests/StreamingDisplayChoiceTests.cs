@@ -1,0 +1,144 @@
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+/// <summary>
+/// Pure rules for the streaming screen and mode: which TV is used, the consent gate, the known fallbacks and their order and limit.
+/// Synthetic TV entries only; nothing here touches a real display.
+/// </summary>
+public sealed class StreamingDisplayChoiceTests
+{
+    private static readonly StreamingDisplayMode Hz120 = StreamingDisplayMode.Options.First(m => m.Value == "120");
+    private static readonly StreamingDisplayMode Uhd = StreamingDisplayMode.Options.First(m => m.Value == "3840x2160");
+
+    private static ConsoleTvEntry Tv(string stable, bool selected = true, string? lastDisplay = null, string? name = null) => new()
+    {
+        StableId = stable,
+        Name = name ?? "TV " + stable,
+        LastDisplayId = lastDisplay ?? (@"\\.\DISPLAY" + stable),
+        Selected = selected,
+        LastSeenUtc = new DateTime(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc),
+    };
+
+    [Fact]
+    public void NoTvSelected_NoDisplayChange()
+    {
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(Array.Empty<ConsoleTvEntry>(), null, Hz120, displayChangeConsent: true);
+
+        Assert.False(choice.AllowDisplayChange);
+        Assert.Null(choice.Display);
+        Assert.Empty(choice.KnownDisplays);
+    }
+
+    [Fact]
+    public void UnselectedEntries_AreIgnored()
+    {
+        var tvs = new List<ConsoleTvEntry?> { Tv("A", selected: false), null, Tv("", selected: true) };
+
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(tvs, "A", Hz120, displayChangeConsent: true);
+
+        Assert.False(choice.AllowDisplayChange);
+        Assert.Null(choice.Display);
+        Assert.Empty(choice.KnownDisplays);
+    }
+
+    [Fact]
+    public void ChosenTvWithModeAndConsent_SendsDisplayWithStableId_AndKnownExcludesChosen()
+    {
+        var tvs = new List<ConsoleTvEntry?> { Tv("A"), Tv("B"), Tv("C") };
+
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(tvs, "B", Hz120, displayChangeConsent: true);
+
+        Assert.True(choice.AllowDisplayChange);
+        Assert.NotNull(choice.Display);
+        Assert.Equal("RefreshRate", choice.Display!.Kind);
+        Assert.Equal("120", choice.Display.Value);
+        Assert.Equal("B", choice.Display.StableId);
+        Assert.Equal(@"\\.\DISPLAYB", choice.Display.DisplayId);
+        Assert.DoesNotContain(choice.KnownDisplays, k => k.StableId == "B");
+        Assert.Equal(new[] { "A", "C" }, choice.KnownDisplays.Select(k => k.StableId).ToArray());
+    }
+
+    [Fact]
+    public void ResolutionMode_UsesWxHValue()
+    {
+        var tvs = new List<ConsoleTvEntry?> { Tv("A") };
+
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(tvs, "A", Uhd, displayChangeConsent: true);
+
+        Assert.True(choice.AllowDisplayChange);
+        Assert.Equal("Resolution", choice.Display!.Kind);
+        Assert.Equal("3840x2160", choice.Display.Value);
+    }
+
+    [Fact]
+    public void ModeNull_NoDisplayChange_EvenWithConsentAndTv()
+    {
+        var tvs = new List<ConsoleTvEntry?> { Tv("A"), Tv("B") };
+
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(tvs, "A", mode: null, displayChangeConsent: true);
+
+        Assert.False(choice.AllowDisplayChange);
+        Assert.Null(choice.Display);
+        Assert.Equal(new[] { "B" }, choice.KnownDisplays.Select(k => k.StableId).ToArray());
+    }
+
+    [Fact]
+    public void NoConsent_NoDisplayChange_EvenWithTvAndMode()
+    {
+        var tvs = new List<ConsoleTvEntry?> { Tv("A") };
+
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(tvs, "A", Hz120, displayChangeConsent: false);
+
+        Assert.False(choice.AllowDisplayChange);
+        Assert.Null(choice.Display);
+    }
+
+    [Fact]
+    public void NoChosenScreen_LeavesDisplayUnchanged_AllTvsAreFallbacksInOrder()
+    {
+        var tvs = new List<ConsoleTvEntry?> { Tv("C"), Tv("A"), Tv("B") };
+
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(tvs, chosenStableId: null, Hz120, displayChangeConsent: true);
+
+        Assert.False(choice.AllowDisplayChange);
+        Assert.Null(choice.Display);
+        Assert.Equal(new[] { "C", "A", "B" }, choice.KnownDisplays.Select(k => k.StableId).ToArray());
+    }
+
+    [Fact]
+    public void KnownDisplays_KeepOwnerOrder_AndAreCappedAtEight()
+    {
+        var tvs = new List<ConsoleTvEntry?>();
+        for (int i = 0; i < 12; i++) tvs.Add(Tv("T" + i));
+
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(tvs, "T3", Hz120, displayChangeConsent: true);
+
+        Assert.True(choice.AllowDisplayChange);
+        Assert.Equal(8, choice.KnownDisplays.Count);
+        Assert.Equal(new[] { "T0", "T1", "T2", "T4", "T5", "T6", "T7", "T8" }, choice.KnownDisplays.Select(k => k.StableId).ToArray());
+    }
+
+    [Fact]
+    public void DuplicateStableIds_AreCountedOnce()
+    {
+        var tvs = new List<ConsoleTvEntry?> { Tv("A"), Tv("a"), Tv("B") };
+
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(tvs, "A", Hz120, displayChangeConsent: true);
+
+        Assert.Equal(new[] { "B" }, choice.KnownDisplays.Select(k => k.StableId).ToArray());
+    }
+
+    [Fact]
+    public void MissingLastDisplayId_FallsBackToStableIdAsHint()
+    {
+        var tvs = new List<ConsoleTvEntry?> { Tv("A", lastDisplay: "") };
+
+        StreamingStartChoice choice = StreamingDisplayChoice.Build(tvs, "A", Hz120, displayChangeConsent: true);
+
+        Assert.Equal("A", choice.Display!.DisplayId);
+        Assert.Equal("A", choice.Display.StableId);
+    }
+}

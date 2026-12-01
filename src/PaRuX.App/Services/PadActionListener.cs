@@ -23,7 +23,15 @@ public sealed class PadActionListener : IDisposable
     private DispatcherQueue? _queue;
     private DispatcherQueueTimer? _timer;
     private bool _fast;
+    private bool _profileMonitoring;
+    private PadControllerProfile _profile;
+    private Func<PadControllerProfile>? _profileProvider;
     private DateTime _lastErrorUtc;
+    // Desktop mouse (opt-in): one engine per settings snapshot, fed from the first connected XInput pad.
+    private PadDesktopMouseEngine? _mouse;
+    private PadDesktopMouseSettings? _mouseSettings;
+    private readonly IPadMouseInjector _mouseInjector = new SendInputPadMouseInjector();
+    private long _mouseLastTick;
 
     private PadActionListener()
     {
@@ -35,6 +43,13 @@ public sealed class PadActionListener : IDisposable
     public event Action<PadButtonBinding, string>? ActionFired;
 
     public bool IsRunning => _timer is not null;
+
+    /// <summary>Changes the active action table without changing legacy settings.</summary>
+    public void SetProfileProvider(Func<PadControllerProfile>? provider)
+    {
+        _profileProvider = provider;
+        Reconfigure();
+    }
 
     /// <summary>Settings > Controller buttons learn mode / live view. Setting it (or clearing it) restarts the polling as needed.</summary>
     public void SetObserver(Action<string, IReadOnlyCollection<string>>? observer)
@@ -53,6 +68,8 @@ public sealed class PadActionListener : IDisposable
 
     public void Stop()
     {
+        ReleaseMouse();
+        _mouse = null;
         SettingsStore.Current.Changed -= OnSettingsChanged;
         StopTimer();
         _poller.CloseAll();
@@ -75,8 +92,22 @@ public sealed class PadActionListener : IDisposable
         if (_queue is null) return;
         try
         {
-            _poller.SetBindings(SettingsStore.Current.Data.PadActions.EffectiveBindings, SettingsStore.Current.Data.PadActions.EffectiveHoldMs);
-            if (_poller.WantsToRun) StartTimer(); else StopTimer();
+            _profile = _profileProvider?.Invoke() ?? PadControllerProfile.Desktop;
+            PadActionSettings pad = SettingsStore.Current.Data.PadActions;
+            PadDesktopMouseSettings mouse = (pad.DesktopMouse ?? new PadDesktopMouseSettings()).Normalized();
+            bool mouseOn = pad.Enabled && mouse.Enabled && _profile == PadControllerProfile.Desktop;
+            // A profile or settings change releases anything the mouse engine still holds and re-arms it, so a button held
+            // during the switch neither clicks nor stays pressed.
+            ReleaseMouse();
+            _mouseSettings = mouseOn ? mouse : null;
+            _mouse = mouseOn ? new PadDesktopMouseEngine(mouse) : null;
+            _mouseLastTick = Environment.TickCount64;
+            IReadOnlyList<PadButtonBinding> bindings = pad.EffectiveBindingsFor(_profile);
+            if (mouseOn) bindings = PadDesktopMouseReservations.WithoutMouseControls(bindings, mouse);
+            _poller.SetBindings(bindings, pad.EffectiveHoldMs);
+            _profileMonitoring = _profileProvider is not null
+                && PadControllerProfileResolver.NeedsModeMonitoring(SettingsStore.Current.Data.PadActions);
+            if (_poller.WantsToRun || _profileMonitoring || _mouse is not null) StartTimer(); else StopTimer();
         }
         catch (Exception ex) { Log.Write("PadActions: reconfigure failed: " + ex.GetType().Name + ": " + ex.Message); }
     }
@@ -108,9 +139,19 @@ public sealed class PadActionListener : IDisposable
     {
         try
         {
+            PadControllerProfile profile = _profileProvider?.Invoke() ?? PadControllerProfile.Desktop;
+            if (profile != _profile)
+            {
+                // Reconfigure closes engines and establishes a baseline. Do not sample the
+                // currently-held button in the same tick, or a mode transition could synthesize
+                // an action from a button that was already down.
+                Reconfigure();
+                return;
+            }
             _poller.Poll();
-            if (!_poller.WantsToRun) { StopTimer(); return; }
-            bool fast = _poller.WantsFastTick;
+            bool mouseActive = StepMouse();
+            if (!_poller.WantsToRun && !_profileMonitoring && _mouse is null) { StopTimer(); return; }
+            bool fast = _poller.WantsFastTick || mouseActive;
             if (fast != _fast && _timer is not null)
             {
                 _fast = fast;
@@ -125,6 +166,35 @@ public sealed class PadActionListener : IDisposable
                 Log.Write("PadActions: poll failed: " + ex.GetType().Name + ": " + ex.Message);
             }
         }
+    }
+
+    /// <summary>Moves/clicks/scrolls from the first connected XInput pad while the Desktop mouse is on. Paused (and every
+    /// held button released) while a full-screen window is in front, so a game started outside PaRuX never gets a stray cursor.
+    /// Returns true while a pad is driving the mouse, so the timer runs at the fast rate.</summary>
+    private bool StepMouse()
+    {
+        if (_mouse is null) return false;
+        long now = Environment.TickCount64;
+        double elapsed = now - _mouseLastTick;
+        _mouseLastTick = now;
+        if (ForegroundWindowProbe.IsFullScreenForeground()) { ReleaseMouse(); return false; }
+        Xbox360Report? report = null;
+        for (int slot = 0; slot < 4 && report is null; slot++) report = ReadXInput(slot);
+        if (report is not { } r) { ReleaseMouse(); return false; }
+        IReadOnlyList<PadMouseOutput> outputs = _mouse.Step(r, elapsed);
+        if (outputs.Count > 0) _mouseInjector.Apply(outputs);
+        return true;
+    }
+
+    private void ReleaseMouse()
+    {
+        if (_mouse is null) return;
+        try
+        {
+            IReadOnlyList<PadMouseOutput> release = _mouse.Rearm();
+            if (release.Count > 0) _mouseInjector.Apply(release);
+        }
+        catch (Exception ex) { Log.Write("PadActions: mouse release failed: " + ex.GetType().Name); }
     }
 
     private static IReadOnlyList<PadDeviceInfo> ListRaw() =>

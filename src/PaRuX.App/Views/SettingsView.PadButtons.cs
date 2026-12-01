@@ -28,9 +28,11 @@ public sealed partial class SettingsView
     private sealed record PbPad(string Key, string Label, string? DeviceId, ushort Vid, ushort Pid, int Buttons, bool Hat);
 
     private bool _pbBuilt, _pbSyncing, _pbLearning;
+    private PadControllerProfile _pbProfile = PadControllerProfile.Desktop;
     private string _pbSelectedKey = PadControlId.Any;
     private List<PbPad> _pbPads = new();
     private readonly Dictionary<string, Border> _pbRows = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Control, PadTrigger Trigger), PbArgSlot> _pbArgSlots = new();
     private HashSet<string> _pbPrevPressed = new(StringComparer.Ordinal);
     private DispatcherTimerLite? _pbLearnTimeout;
 
@@ -93,11 +95,17 @@ public sealed partial class SettingsView
     private PadActionSettings PbSettings => SettingsStore.Current.Data.PadActions ??= new PadActionSettings();
 
     private List<PadButtonBinding> PbEditable() =>
-        PadActionSettings.Normalize(PbSettings.Bindings ?? PadActionSettings.DefaultBindings.ToList());
+        PadActionSettings.Normalize(PbSettings.EffectiveBindingsFor(_pbProfile));
 
     private void PbSaveBindings(List<PadButtonBinding> rows)
     {
-        PbSettings.Bindings = PadActionSettings.Normalize(rows);
+        List<PadButtonBinding> normalized = PadActionSettings.Normalize(rows);
+        if (_pbProfile == PadControllerProfile.Desktop)
+        {
+            PbSettings.Bindings = normalized.ToList();
+            PbSettings.DesktopBindings = normalized;
+        }
+        else PbSettings.GamingBindings = normalized;
         SettingsStore.Current.Save();
     }
 
@@ -108,20 +116,56 @@ public sealed partial class SettingsView
             "Choose what every control of a pad does. 'Passes to the game as' remaps what the game sees (needs PaRuX pad forwarding); 'PaRuX action' runs a PaRuX function and works from the raw device while a game runs. Nothing is ever sent into a game.",
             "Scegli cosa fa ogni controllo di un pad. 'Arriva al gioco come' rimappa ciò che vede il gioco (richiede l'inoltro del pad di PaRuX); 'Azione PaRuX' esegue una funzione di PaRuX e funziona dal dispositivo raw anche mentre un gioco è in esecuzione. Nulla viene mai inviato dentro un gioco.");
         _pbSyncing = true;
-        try { PadButtonsEnabledSwitch.IsOn = PbSettings.Enabled; PadButtonsHoldBox.Value = PbSettings.EffectiveHoldMs; }
+        try
+        {
+            PadButtonsEnabledSwitch.IsOn = PbSettings.Enabled; PadButtonsHoldBox.Value = PbSettings.EffectiveHoldMs;
+            PadDesktopMouseSwitch.IsOn = PbSettings.DesktopMouse?.Enabled == true;
+        }
         finally { _pbSyncing = false; }
         PadButtonsHoldBox.Header = PbT("Hold time (ms): how long a button is held for its 'hold' action", "Durata pressione lunga (ms): quanto tenere premuto per l'azione 'lunga'");
         PadButtonsEnabledSwitch.Header = PbT("Use controller buttons for PaRuX actions", "Usa i pulsanti del controller per le azioni di PaRuX");
+        PadDesktopMouseSwitch.Header = PbT("Desktop profile: left stick moves the mouse, right stick scrolls, A/B click",
+            "Profilo Desktop: stick sinistro muove il mouse, stick destro scorre, A/B cliccano");
+        PadDesktopMouseNote.Text = PbT(
+            "Off by default. Works with XInput (Xbox-compatible) pads only. Active only in the Desktop profile, paused while a full-screen window (a game or a video) is in front, and stopped in Gaming/Console. While on, the sticks and the A/B buttons of XInput pads are reserved for the mouse in the Desktop profile, so their Desktop actions do not run.",
+            "Disattivato di default. Funziona solo con pad XInput (compatibili Xbox). Attivo solo nel profilo Desktop, in pausa quando in primo piano c'è una finestra a schermo intero (un gioco o un video) e fermo in Gaming/Console. Quando è attivo, gli stick e i tasti A/B dei pad XInput sono riservati al mouse nel profilo Desktop e le loro azioni Desktop non vengono eseguite.");
         PadButtonsRefreshButton.Content = PbT("Detect pads", "Rileva i pad");
+        PadButtonsProfileCombo.Header = PbT("Controller profile", "Profilo controller");
+        _pbSyncing = true;
+        try
+        {
+            PadButtonsProfileCombo.Items.Clear();
+            PadButtonsProfileCombo.Items.Add(new ComboBoxItem { Content = PbT("Desktop", "Desktop"), Tag = PadControllerProfile.Desktop });
+            PadButtonsProfileCombo.Items.Add(new ComboBoxItem { Content = PbT("Gaming / Console", "Gaming / Console"), Tag = PadControllerProfile.Gaming });
+            PadButtonsProfileCombo.SelectedIndex = (int)_pbProfile;
+        }
+        finally { _pbSyncing = false; }
         PbRebuildPads();
         PbRebuildTable();
         PbRebuildTv();
+    }
+
+    private void PadButtonsProfileCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_pbSyncing) return;
+        if ((PadButtonsProfileCombo.SelectedItem as ComboBoxItem)?.Tag is PadControllerProfile profile && profile != _pbProfile)
+        {
+            _pbProfile = profile;
+            PbRebuildTable();
+        }
     }
 
     private void PadButtonsEnabledSwitch_Toggled(object sender, RoutedEventArgs e)
     {
         if (_pbSyncing) return;
         PbSettings.Enabled = PadButtonsEnabledSwitch.IsOn;
+        SettingsStore.Current.Save();
+    }
+
+    private void PadDesktopMouseSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_pbSyncing) return;
+        PbSettings.DesktopMouse = (PbSettings.DesktopMouse ?? new PadDesktopMouseSettings()) with { Enabled = PadDesktopMouseSwitch.IsOn };
         SettingsStore.Current.Save();
     }
 
@@ -206,6 +250,7 @@ public sealed partial class SettingsView
     {
         PadButtonsTable.Children.Clear();
         _pbRows.Clear();
+        _pbArgSlots.Clear();
         PbPad pad = _pbPads.FirstOrDefault(p => p.Key == _pbSelectedKey) ?? _pbPads[0];
         IReadOnlyList<PadControlInfo> controls = pad.DeviceId is null
             ? PadControlCatalog.ForXInput()
@@ -222,8 +267,10 @@ public sealed partial class SettingsView
 
         var rows = PbEditable();
         string safeKey = PbId(pad.Key);
+        int ci = -1;
         foreach (PadControlInfo c in controls)
         {
+            ci++;
             string ctlId = PbId(c.Id);
             string label = PbItalian ? c.It : c.En;
             string Current(PadTrigger t) =>
@@ -261,7 +308,20 @@ public sealed partial class SettingsView
             Grid.SetColumn(hold, 3);
             grid.Children.Add(hold);
 
-            var border = new Border { Padding = new Thickness(6), CornerRadius = new CornerRadius(4), Child = grid };
+            // Argument boxes (hotkey / program path) sit under the tap and long-press columns; each trigger has its own row index.
+            var argGrid = new Grid { ColumnSpacing = 8 };
+            PbAddColumns(argGrid);
+            PbArgSlot tapArg = PbMakeArgSlot(pad, c.Id, PadTrigger.Tap, ci * 2, label, rows, () => mapping);
+            Grid.SetColumn(tapArg.Root, 2);
+            argGrid.Children.Add(tapArg.Root);
+            PbArgSlot holdArg = PbMakeArgSlot(pad, c.Id, PadTrigger.Hold, ci * 2 + 1, label, rows, () => mapping);
+            Grid.SetColumn(holdArg.Root, 3);
+            argGrid.Children.Add(holdArg.Root);
+
+            var stack = new StackPanel { Spacing = 4 };
+            stack.Children.Add(grid);
+            stack.Children.Add(argGrid);
+            var border = new Border { Padding = new Thickness(6), CornerRadius = new CornerRadius(4), Child = stack };
             _pbRows[c.Id] = border;
             PadButtonsTable.Children.Add(border);
         }
@@ -277,12 +337,169 @@ public sealed partial class SettingsView
     private void PbSetRow(PbPad pad, string control, PadTrigger trigger, string actionKey, PadMapping? mapping)
     {
         var rows = PbEditable();
+        PadButtonBinding? existing = rows.FirstOrDefault(r => r.Device == pad.Key && r.Control == control && r.TriggerKind == trigger);
         rows.RemoveAll(r => r.Device == pad.Key && r.Control == control && r.TriggerKind == trigger);
-        if (PadActionCatalog.TryParse(actionKey, out PadActionId id) && id != PadActionId.None)
-            rows.Add(PadButtonBinding.Make(pad.Key, control, id, trigger));
+        bool known = PadActionCatalog.TryParse(actionKey, out PadActionId id) && id != PadActionId.None;
+        if (!known) id = PadActionId.None;
+        // The argument survives only when the new action also uses it and it is still valid for that action; otherwise it is cleared.
+        string? argument = known && PbUsesArgument(id) && existing?.Argument is { } old && PadExtraActions.IsArgumentValid(actionKey, old) ? old : null;
+        // An invalid row is dropped on load, so a hotkey/run action without a valid argument waits in its argument box instead of being saved.
+        bool pending = known && PbUsesArgument(id) && argument is null;
+        if (known && !pending) rows.Add(PadButtonBinding.Make(pad.Key, control, id, trigger, argument));
         PbSaveBindings(rows);
-        PadButtonsStatus.Text = PbT("Saved.", "Salvato.");
+        if (_pbArgSlots.TryGetValue((control, trigger), out PbArgSlot? slot)) PbApplyArgSlot(slot, id, argument, pending);
+        PadButtonsStatus.Text = pending
+            ? PbT("Enter a valid argument below to save this action.", "Inserisci un argomento valido qui sotto per salvare questa azione.")
+            : PbT("Saved.", "Salvato.");
         PbShowConflicts(pad, mapping, rows);
+    }
+
+    // ---- Argument (hotkey keys / program path) ----------------------------------------------------------------------------------
+
+    /// <summary>Per (control, trigger) argument editor. Built once per table rebuild; its visibility follows the row's action.</summary>
+    private sealed class PbArgSlot
+    {
+        public PbArgSlot(PbPad pad, string control, PadTrigger trigger, Func<PadMapping?> mapping)
+        {
+            Pad = pad; Control = control; Trigger = trigger; Mapping = mapping;
+        }
+        public PbPad Pad { get; }
+        public string Control { get; }
+        public PadTrigger Trigger { get; }
+        public Func<PadMapping?> Mapping { get; }
+        public PadActionId Action { get; set; } = PadActionId.None;
+        public StackPanel Root { get; } = new() { Spacing = 4, Visibility = Visibility.Collapsed };
+        public TextBox Box { get; } = new() { MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Stretch };
+        public Button Browse { get; } = new() { Visibility = Visibility.Collapsed };
+        public TextBlock Caption { get; } = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed };
+    }
+
+    private static bool PbUsesArgument(PadActionId id) => id is PadActionId.SendHotkey or PadActionId.RunProgram;
+
+    private static void PbAddColumns(Grid grid)
+    {
+        for (int i = 0; i < 4; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(i == 0 ? 1.2 : 1.4, GridUnitType.Star) });
+    }
+
+    private PbArgSlot PbMakeArgSlot(PbPad pad, string control, PadTrigger trigger, int rowIndex, string label, List<PadButtonBinding> rows, Func<PadMapping?> mapping)
+    {
+        PadButtonBinding? saved = rows.FirstOrDefault(r => r.Device == pad.Key && r.Control == control && r.TriggerKind == trigger);
+        var slot = new PbArgSlot(pad, control, trigger, mapping);
+        _pbArgSlots[(control, trigger)] = slot;
+
+        AutomationProperties.SetAutomationId(slot.Box, $"Settings_PadButtons_Argument_{rowIndex}");
+        AutomationProperties.SetName(slot.Box, label + " - " + PbT("Argument (keys or program path)", "Argomento (tasti o percorso programma)"));
+        slot.Box.LostFocus += (_, _) => PbArgCommit(slot);
+        slot.Box.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Enter) return;
+            e.Handled = true;
+            PbArgCommit(slot);
+        };
+
+        slot.Browse.Content = PbT("Browse…", "Sfoglia…");
+        AutomationProperties.SetAutomationId(slot.Browse, $"Settings_PadButtons_Browse_{rowIndex}");
+        AutomationProperties.SetName(slot.Browse, label + " - " + PbT("Browse for a program", "Sfoglia per un programma"));
+        slot.Browse.Click += async (_, _) => await PbBrowseAsync(slot);
+
+        var argRow = new Grid { ColumnSpacing = 6 };
+        argRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        argRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(slot.Box, 0);
+        Grid.SetColumn(slot.Browse, 1);
+        argRow.Children.Add(slot.Box);
+        argRow.Children.Add(slot.Browse);
+        slot.Root.Children.Add(argRow);
+        slot.Root.Children.Add(slot.Caption);
+
+        PadActionCatalog.TryParse(saved?.Action ?? "none", out PadActionId current);   // unknown key yields None
+        PbApplyArgSlot(slot, current, saved?.Argument, pending: false);
+        return slot;
+    }
+
+    private void PbApplyArgSlot(PbArgSlot s, PadActionId id, string? argument, bool pending)
+    {
+        s.Action = id;
+        s.Root.Visibility = PbUsesArgument(id) ? Visibility.Visible : Visibility.Collapsed;
+        s.Browse.Visibility = id == PadActionId.RunProgram ? Visibility.Visible : Visibility.Collapsed;
+        s.Box.PlaceholderText = id == PadActionId.RunProgram
+            ? PbT("Full path of a .exe or .lnk", "Percorso completo di un .exe o .lnk")
+            : PbT("e.g. Ctrl+Alt+Tab", "es. Ctrl+Alt+Tab");
+        s.Box.Text = argument ?? string.Empty;
+        PbSetCaption(s, pending ? PbT("Not saved yet: enter a valid value to save this action.", "Non ancora salvato: inserisci un valore valido per salvare questa azione.") : null, pending);
+    }
+
+    private static void PbSetCaption(PbArgSlot s, string? text, bool error)
+    {
+        s.Caption.Text = text ?? string.Empty;
+        s.Caption.Foreground = new SolidColorBrush(error ? Microsoft.UI.Colors.Red : Microsoft.UI.Colors.Gray);
+        s.Caption.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>Why a hotkey or program path cannot be saved yet (null when it is valid). Reasons are shown inline, never silently dropped.</summary>
+    private static string? PbArgumentProblem(PadActionId id, string text)
+    {
+        if (id == PadActionId.SendHotkey)
+        {
+            if (text.Length == 0) return PbT("Enter the keys, for example Ctrl+Alt+Tab.", "Inserisci i tasti, ad esempio Ctrl+Alt+Tab.");
+            if (text.Length > PadExtraActions.MaxArgumentLength) return PbT("Too long (maximum 260 characters).", "Troppo lungo (massimo 260 caratteri).");
+            return PadExtraActions.TryParseHotkey(text, out _) ? null
+                : PbT("Not a valid shortcut: use key names joined by + (1 to 4 keys, no repeats, at least one key that is not Ctrl, Alt, Shift or Win).",
+                      "Scorciatoia non valida: usa i nomi dei tasti uniti da + (da 1 a 4 tasti, senza ripetizioni, almeno un tasto che non sia Ctrl, Alt, Shift o Win).");
+        }
+        if (text.Length == 0) return PbT("Enter the full path of a .exe or .lnk file.", "Inserisci il percorso completo di un file .exe o .lnk.");
+        return PadExtraActions.IsRunPathSyntaxValid(text) ? null
+            : PbT("Must be a full path to a .exe or .lnk file (no quotes, no arguments, no relative paths).",
+                  "Deve essere il percorso completo di un file .exe o .lnk (senza virgolette, senza argomenti, senza percorsi relativi).");
+    }
+
+    /// <summary>Validates and saves the argument of one (control, trigger) row. Called on LostFocus, Enter and after Browse. Invalid input is never saved.</summary>
+    private void PbArgCommit(PbArgSlot s)
+    {
+        if (_pbSyncing || !PbUsesArgument(s.Action)) return;
+        string text = s.Box.Text.Trim();
+        var rows = PbEditable();
+        PadButtonBinding? saved = rows.FirstOrDefault(r => r.Device == s.Pad.Key && r.Control == s.Control && r.TriggerKind == s.Trigger);
+        if (saved is not null && saved.ActionId == s.Action && string.Equals(saved.Argument ?? string.Empty, text, StringComparison.Ordinal))
+        {
+            PbSetCaption(s, null, error: false);
+            return;
+        }
+        string? problem = PbArgumentProblem(s.Action, text);
+        if (problem is not null)
+        {
+            PbSetCaption(s, problem, error: true);
+            return;
+        }
+        rows.RemoveAll(r => r.Device == s.Pad.Key && r.Control == s.Control && r.TriggerKind == s.Trigger);
+        rows.Add(PadButtonBinding.Make(s.Pad.Key, s.Control, s.Action, s.Trigger, text));
+        PbSaveBindings(rows);
+        // Existence is checked again when the button is pressed; a missing file is only a hint here, the row is still saved.
+        string? hint = s.Action == PadActionId.RunProgram && !PadExtraActions.IsRunPathUsable(text)
+            ? PbT("Saved. The file is not found right now; PaRuX checks it again when the button is pressed.", "Salvato. Il file non è stato trovato ora; PaRuX lo ricontrolla quando si preme il pulsante.")
+            : null;
+        PbSetCaption(s, hint, error: false);
+        PadButtonsStatus.Text = PbT("Saved.", "Salvato.");
+        PbShowConflicts(s.Pad, s.Mapping(), rows);
+    }
+
+    private async System.Threading.Tasks.Task PbBrowseAsync(PbArgSlot s)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.ComputerFolder };
+            picker.FileTypeFilter.Add(".exe");
+            picker.FileTypeFilter.Add(".lnk");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+            Windows.Storage.StorageFile? file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            s.Box.Text = file.Path;
+            PbArgCommit(s);
+        }
+        catch (Exception)
+        {
+            PbSetCaption(s, PbT("The file picker is not available.", "Il selettore di file non è disponibile."), error: true);
+        }
     }
 
     /// <summary>Flags (never drops) conflicting assignments: duplicate rows, pad-specific rows overriding 'any pad', two buttons feeding the

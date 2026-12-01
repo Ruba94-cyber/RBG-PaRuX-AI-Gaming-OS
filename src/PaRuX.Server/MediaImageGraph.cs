@@ -45,11 +45,27 @@ internal static class MediaImageGraph
 
     internal static void ApplySampling(JsonObject request, MediaSamplingHint hint)
     {
-        if (request["prompt"]?[SamplerNode]?["inputs"] is not JsonObject inputs) return;
+        if (FindSamplerInputs(request["prompt"] as JsonObject) is not JsonObject inputs) return;
         if (hint.Steps is { } steps) inputs["steps"] = steps;
         if (hint.Cfg is { } cfg) inputs["cfg"] = cfg;
         if (hint.Sampler is { } sampler) inputs["sampler_name"] = sampler;
         if (hint.Scheduler is { } scheduler) inputs["scheduler"] = scheduler;
+    }
+
+    /// <summary>The sampler the hint belongs to: node "8" when it really is a KSampler (the shared contract), otherwise the first
+    /// KSampler-class node by numeric id. Real finding 2026-11-30: in the Qwen-Image 2.1 template node "8" is VAEDecode and the
+    /// sampler is "7", so the Turbo hint (8 steps, CFG 1) was silently written onto VAEDecode and ignored by ComfyUI.</summary>
+    internal static JsonObject? FindSamplerInputs(JsonObject? prompt)
+    {
+        if (prompt is null) return null;
+        static bool IsSampler(JsonNode? node) =>
+            node?["class_type"]?.GetValue<string>() is { } c && c.StartsWith("KSampler", StringComparison.Ordinal);
+        if (IsSampler(prompt[SamplerNode]) && prompt[SamplerNode]?["inputs"] is JsonObject contract) return contract;
+        foreach (var (_, node) in prompt
+                     .OrderBy(p => int.TryParse(p.Key, out int n) ? n : int.MaxValue)
+                     .ThenBy(p => p.Key, StringComparer.Ordinal))
+            if (IsSampler(node) && node?["inputs"] is JsonObject inputs) return inputs;
+        return null;
     }
 
     /// <summary>Tag-trained checkpoints (Pony, NoobAI, Animagine) are steered by quality tags their card asks for; the catalogue entry

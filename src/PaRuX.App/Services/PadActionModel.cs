@@ -24,7 +24,11 @@ public enum PadActionId
     SwitchPlaynite,
     // Append only: action ids are persisted indirectly through the stable string keys below.
     LaunchPlayniteConsole,
-    LaunchPlayniteDesktop
+    LaunchPlayniteDesktop,
+    OnScreenKeyboard,
+    SendHotkey,
+    RunProgram,
+    CloseForegroundWindow
 }
 
 public sealed record PadActionInfo(PadActionId Id, string Key, string En, string It, bool NeedsLocalAi, bool Available)
@@ -48,6 +52,10 @@ public static class PadActionCatalog
         new PadActionInfo(PadActionId.SwitchPlaynite, "switchPlaynite", "Switch Playnite Console / Desktop", "Passa Playnite tra Console e Desktop", false, true),
         new PadActionInfo(PadActionId.LaunchPlayniteConsole, "playniteConsole", "Open Playnite in Console (Fullscreen)", "Apri Playnite in modalità Console (schermo intero)", false, true),
         new PadActionInfo(PadActionId.LaunchPlayniteDesktop, "playniteDesktop", "Open Playnite in Desktop mode", "Apri Playnite in modalità Desktop", false, true),
+        new PadActionInfo(PadActionId.OnScreenKeyboard, "osk", "Show the on-screen keyboard", "Mostra la tastiera su schermo", false, true),
+        new PadActionInfo(PadActionId.SendHotkey, "hotkey", "Send a keyboard shortcut (set the keys in Argument, e.g. Ctrl+Alt+Tab)", "Invia una scorciatoia da tastiera (tasti nell'argomento, es. Ctrl+Alt+Tab)", false, true),
+        new PadActionInfo(PadActionId.RunProgram, "run", "Run a program (set a full path to an .exe or .lnk in Argument)", "Avvia un programma (percorso completo di un .exe o .lnk nell'argomento)", false, true),
+        new PadActionInfo(PadActionId.CloseForegroundWindow, "close_window", "Close the focused window (press twice to confirm)", "Chiudi la finestra attiva (premi due volte per confermare)", false, true),
     };
 
     public static PadActionInfo Get(PadActionId id) => All.First(a => a.Id == id);
@@ -124,7 +132,8 @@ public static class PadControlId
 }
 
 /// <summary>One persisted rule: on this pad (or any pad), this control, tapped or held, runs this PaRuX action.</summary>
-public sealed record PadButtonBinding(string Device, string Control, string Action, string Trigger = "tap")
+/// <summary>Optional <c>Argument</c>: a hotkey combo for "hotkey" ("Ctrl+Alt+Tab") or a full program path for "run". Ignored by other actions.</summary>
+public sealed record PadButtonBinding(string Device, string Control, string Action, string Trigger = "tap", string? Argument = null)
 {
     public PadActionId ActionId => PadActionCatalog.TryParse(Action, out var id) ? id : PadActionId.None;
     public PadTrigger TriggerKind => string.Equals(Trigger, "hold", StringComparison.Ordinal) ? PadTrigger.Hold : PadTrigger.Tap;
@@ -132,14 +141,30 @@ public sealed record PadButtonBinding(string Device, string Control, string Acti
     /// <summary>True when every field is well formed; an invalid binding is dropped on load.</summary>
     public bool IsValid() =>
         PadControlId.IsValidDeviceKey(Device) && PadControlId.IsValid(Control)
-        && PadActionCatalog.TryParse(Action, out _) && (Trigger is "tap" or "hold");
+        && PadActionCatalog.TryParse(Action, out _) && (Trigger is "tap" or "hold")
+        && PadExtraActions.IsArgumentValid(Action, Argument);
 
-    public static PadButtonBinding Make(string device, string control, PadActionId action, PadTrigger trigger = PadTrigger.Tap) =>
-        new(device, control, PadActionCatalog.KeyOf(action), trigger == PadTrigger.Hold ? "hold" : "tap");
+    public static PadButtonBinding Make(string device, string control, PadActionId action, PadTrigger trigger = PadTrigger.Tap, string? argument = null) =>
+        new(device, control, PadActionCatalog.KeyOf(action), trigger == PadTrigger.Hold ? "hold" : "tap", argument);
 }
 
 /// <summary>A flagged problem in the binding table (shown in the Settings UI, never silently dropped).</summary>
 public sealed record PadBindingConflict(string Device, string Control, string Trigger, string Message);
+
+/// <summary>Which controller action table is active. Desktop is also the legacy compatibility profile.</summary>
+public enum PadControllerProfile { Desktop, Gaming }
+
+public static class PadControllerProfileResolver
+{
+    public static PadControllerProfile Resolve(bool gamingActive, bool consoleMode) =>
+        gamingActive || consoleMode ? PadControllerProfile.Gaming : PadControllerProfile.Desktop;
+
+    /// <summary>Whether the listener must stay alive to notice a future profile transition.</summary>
+    public static bool NeedsModeMonitoring(PadActionSettings settings) => settings.Enabled
+        && (settings.EffectiveBindingsFor(PadControllerProfile.Desktop).Count > 0
+            || settings.EffectiveBindingsFor(PadControllerProfile.Gaming).Count > 0
+            || settings.DesktopMouse?.Enabled == true);
+}
 
 /// <summary>Everything about controller buttons that is persisted in <c>AppSettings.PadActions</c>.</summary>
 [JsonConverter(typeof(PadActionSettingsJsonConverter))]
@@ -166,8 +191,15 @@ public sealed class PadActionSettings
     /// <summary>Owner-edited table. Null means "never edited": the built-in defaults apply. An empty list means "owner cleared everything".</summary>
     public List<PadButtonBinding>? Bindings { get; set; }
 
+    /// <summary>Optional profile-specific tables. Null means inherit the legacy <see cref="Bindings"/> table.</summary>
+    public List<PadButtonBinding>? DesktopBindings { get; set; }
+    public List<PadButtonBinding>? GamingBindings { get; set; }
+
     /// <summary>Console/TV navigation overrides on top of the built-in defaults: control id to <see cref="TvAction"/> key. Null = defaults.</summary>
     public Dictionary<string, string>? Tv { get; set; }
+
+    /// <summary>Desktop profile only: left stick moves the mouse, right stick scrolls, chosen buttons click. Off by default.</summary>
+    public PadDesktopMouseSettings DesktopMouse { get; set; } = new();
 
     /// <summary>Built-in defaults: only a Google Stadia pad (VID 18D1 PID 9400) has any; every other pad is unbound.
     /// Raw indexes measured on a real Stadia pad: Guide 8, Assistant 11, Capture 12.</summary>
@@ -179,7 +211,14 @@ public sealed class PadActionSettings
     };
 
     public IReadOnlyList<PadButtonBinding> EffectiveBindings =>
-        Enabled ? Normalize(Bindings ?? DefaultBindings.ToList()) : new List<PadButtonBinding>();
+        EffectiveBindingsFor(PadControllerProfile.Desktop);
+
+    public IReadOnlyList<PadButtonBinding> EffectiveBindingsFor(PadControllerProfile profile)
+    {
+        if (!Enabled) return Array.Empty<PadButtonBinding>();
+        List<PadButtonBinding>? selected = profile == PadControllerProfile.Gaming ? GamingBindings : DesktopBindings;
+        return Normalize(selected ?? Bindings ?? DefaultBindings.ToList());
+    }
 
     public ConsoleNavigationBindings EffectiveTv => ConsoleNavigationBindings.FromStored(Tv);
 
@@ -219,6 +258,7 @@ public sealed class PadActionSettings
     {
         Version = Version, Enabled = Enabled, HoldMsOverride = HoldMsOverride,
         Bindings = Bindings?.ToList(),
+        DesktopBindings = DesktopBindings?.ToList(), GamingBindings = GamingBindings?.ToList(),
         Tv = Tv is null ? null : new Dictionary<string, string>(Tv)
     };
 }
@@ -250,8 +290,17 @@ internal sealed class PadActionSettingsJsonConverter : JsonConverter<PadActionSe
                     case "bindings":
                         if (p.Value.ValueKind == JsonValueKind.Array) result.Bindings = ReadBindings(p.Value);
                         break;
+                    case "desktopbindings":
+                        if (p.Value.ValueKind == JsonValueKind.Array) result.DesktopBindings = ReadBindings(p.Value);
+                        break;
+                    case "gamingbindings":
+                        if (p.Value.ValueKind == JsonValueKind.Array) result.GamingBindings = ReadBindings(p.Value);
+                        break;
                     case "tv":
                         if (p.Value.ValueKind == JsonValueKind.Object) result.Tv = ReadTv(p.Value);
+                        break;
+                    case "desktopmouse":
+                        if (p.Value.ValueKind == JsonValueKind.Object) result.DesktopMouse = ReadDesktopMouse(p.Value);
                         break;
                 }
             }
@@ -263,6 +312,17 @@ internal sealed class PadActionSettingsJsonConverter : JsonConverter<PadActionSe
         return result;
     }
 
+    private static PadDesktopMouseSettings ReadDesktopMouse(JsonElement obj)
+    {
+        var d = new PadDesktopMouseSettings();
+        bool Flag(string name, bool fallback) => obj.TryGetProperty(name, out JsonElement v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : fallback;
+        double Num(string name, double fallback) => obj.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double x) ? x : fallback;
+        ushort Mask(string name, ushort fallback) => obj.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number && v.TryGetUInt16(out ushort m) ? m : fallback;
+        return new PadDesktopMouseSettings(Flag("enabled", d.Enabled), Num("deadzone", d.Deadzone), Num("maxSpeedPxPerSec", d.MaxSpeedPxPerSec),
+            Num("exponent", d.Exponent), Num("scrollLinesPerSec", d.ScrollLinesPerSec), Mask("leftClickButton", d.LeftClickButton),
+            Mask("rightClickButton", d.RightClickButton), Mask("middleClickButton", d.MiddleClickButton)).Normalized();
+    }
+
     private static List<PadButtonBinding> ReadBindings(JsonElement array)
     {
         var rows = new List<PadButtonBinding?>();
@@ -271,7 +331,7 @@ internal sealed class PadActionSettingsJsonConverter : JsonConverter<PadActionSe
         {
             if (++seen > PadActionSettings.MaxBindings * 2) break;   // bounded work even for a hostile file
             if (e.ValueKind != JsonValueKind.Object) continue;
-            rows.Add(new PadButtonBinding(Str(e, "device"), Str(e, "control"), Str(e, "action"), Str(e, "trigger", "tap")));
+            rows.Add(new PadButtonBinding(Str(e, "device"), Str(e, "control"), Str(e, "action"), Str(e, "trigger", "tap"), OptArgument(e)));
         }
         return PadActionSettings.Normalize(rows);
     }
@@ -300,6 +360,19 @@ internal sealed class PadActionSettingsJsonConverter : JsonConverter<PadActionSe
         return fallback;
     }
 
+    /// <summary>The optional "argument" of a binding. Absent, blank or over-long values read as null (old files have none).</summary>
+    private static string? OptArgument(JsonElement e)
+    {
+        foreach (JsonProperty p in e.EnumerateObject())
+        {
+            if (!string.Equals(p.Name, "argument", StringComparison.OrdinalIgnoreCase) || p.Value.ValueKind != JsonValueKind.String) continue;
+            string? s = p.Value.GetString();
+            if (string.IsNullOrWhiteSpace(s) || s.Length > PadExtraActions.MaxArgumentLength) return null;
+            return s;
+        }
+        return null;
+    }
+
     public override void Write(Utf8JsonWriter writer, PadActionSettings value, JsonSerializerOptions options)
     {
         writer.WriteStartObject();
@@ -309,18 +382,10 @@ internal sealed class PadActionSettingsJsonConverter : JsonConverter<PadActionSe
             writer.WriteNumber("holdMs", Math.Clamp(hold, PadActionSettings.MinHoldMs, PadActionSettings.MaxHoldMs));
         if (value.Bindings is not null)
         {
-            writer.WriteStartArray("bindings");
-            foreach (PadButtonBinding b in PadActionSettings.Normalize(value.Bindings))
-            {
-                writer.WriteStartObject();
-                writer.WriteString("device", b.Device);
-                writer.WriteString("control", b.Control);
-                writer.WriteString("action", b.Action);
-                writer.WriteString("trigger", b.Trigger);
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
+            WriteBindings(writer, "bindings", value.Bindings);
         }
+        if (value.DesktopBindings is not null) WriteBindings(writer, "desktopBindings", value.DesktopBindings);
+        if (value.GamingBindings is not null) WriteBindings(writer, "gamingBindings", value.GamingBindings);
         if (value.Tv is not null)
         {
             writer.WriteStartObject("tv");
@@ -329,7 +394,31 @@ internal sealed class PadActionSettingsJsonConverter : JsonConverter<PadActionSe
                     writer.WriteString(control, action);
             writer.WriteEndObject();
         }
+        PadDesktopMouseSettings m = (value.DesktopMouse ?? new PadDesktopMouseSettings()).Normalized();
+        writer.WriteStartObject("desktopMouse");
+        writer.WriteBoolean("enabled", m.Enabled);
+        writer.WriteNumber("deadzone", m.Deadzone);
+        writer.WriteNumber("maxSpeedPxPerSec", m.MaxSpeedPxPerSec);
+        writer.WriteNumber("exponent", m.Exponent);
+        writer.WriteNumber("scrollLinesPerSec", m.ScrollLinesPerSec);
+        writer.WriteNumber("leftClickButton", m.LeftClickButton);
+        writer.WriteNumber("rightClickButton", m.RightClickButton);
+        writer.WriteNumber("middleClickButton", m.MiddleClickButton);
         writer.WriteEndObject();
+        writer.WriteEndObject();
+    }
+
+    private static void WriteBindings(Utf8JsonWriter writer, string name, IEnumerable<PadButtonBinding> bindings)
+    {
+        writer.WriteStartArray(name);
+        foreach (PadButtonBinding b in PadActionSettings.Normalize(bindings))
+        {
+            writer.WriteStartObject(); writer.WriteString("device", b.Device); writer.WriteString("control", b.Control);
+            writer.WriteString("action", b.Action); writer.WriteString("trigger", b.Trigger);
+            if (!string.IsNullOrEmpty(b.Argument)) writer.WriteString("argument", b.Argument);   // omitted when empty: old readers see the same file
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
     }
 }
 

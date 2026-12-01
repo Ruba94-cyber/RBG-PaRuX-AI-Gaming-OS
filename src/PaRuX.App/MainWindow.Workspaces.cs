@@ -87,6 +87,22 @@ namespace PaRuX
             ModelHubPage.ShowDiscoverTab();
         }
 
+        /// <summary>Opens Settings directly on the speech/audio engine section.</summary>
+        public void ShowSpeechAudioSettings()
+        {
+            ShowSettings();
+            SettingsPage.ShowMediaGenerationSection();
+        }
+
+        /// <summary>Opens Create directly on its Music tab.</summary>
+        public void ShowMusicCreate()
+        {
+            ShowStudioWorkspace(StudioWorkspace.Create);
+            if (EnsurePage(StudioWorkspace.Create) is CreateWorkspaceView createView)
+                createView.ShowMusicMode();
+            NotifyLazyPageShown(StudioWorkspace.Create);
+        }
+
         /// <summary>Switches between the Simple and Advanced interface (used by the confirmed "change setting from chat" card). Returns false when the switch is unavailable (Corporate or Gaming).</summary>
         public bool TrySetInterfaceMode(bool advanced)
         {

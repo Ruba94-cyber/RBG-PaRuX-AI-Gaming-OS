@@ -433,6 +433,7 @@ namespace PaRuX.Views
         private async Task LaunchAsync(string mode, bool fromRequest)
         {
             if (_busy) return;
+            App.MainWin?.SetPlayniteConsoleLauncherActive(mode == PlayniteModes.Console);
             Show(Page.Home);
             if (_status is null) await RefreshAsync();
             if (_status?.Component is not { Detected: true, Skipped: false })
@@ -484,7 +485,12 @@ namespace PaRuX.Views
             SetMessage(start ? T("Starting streaming mode...", "Avvio la modalità streaming...") : T("Stopping streaming mode and restoring the display...", "Fermo la modalità streaming e ripristino lo schermo..."));
             try
             {
-                var result = start ? await PlayniteClient.Current.StartStreamingAsync(allowStartSunshine: false, _lifetime.Token)
+                // Same saved choice as Settings > Streaming: screen, mode and the owner's consent (off by default = no display change).
+                var data = SettingsStore.Current.Data;
+                StreamingDisplayMode? mode = StreamingDisplayMode.Options.FirstOrDefault(o => o.Kind == data.StreamingModeKind && o.Value == data.StreamingModeValue);
+                StreamingStartChoice choice = StreamingDisplayChoice.Build(data.ConsoleTvs,
+                    string.IsNullOrWhiteSpace(data.StreamingScreenStableId) ? null : data.StreamingScreenStableId, mode, data.StreamingDisplayConsent);
+                var result = start ? await PlayniteClient.Current.StartStreamingAsync(false, choice, choice.AllowDisplayChange, _lifetime.Token)
                                    : await PlayniteClient.Current.StopStreamingAsync(_lifetime.Token);
                 string text = result.Error ?? T("Streaming mode updated.", "Modalità streaming aggiornata.");
                 if (result.Succeeded && result.Value.ValueKind == JsonValueKind.Object && result.Value.TryGetProperty("message", out JsonElement m) && m.GetString() is { Length: > 0 } msg) text = msg;

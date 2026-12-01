@@ -158,6 +158,76 @@ public sealed class FirstModelAdvisorTests
     }
 
     [Fact]
+    public void A_fitting_discovered_candidate_after_the_old_popularity_slice_is_still_ranked()
+    {
+        var discovered = Enumerable.Range(0, 40)
+            .Select(index => new ModelDiscoveryCandidate
+            {
+                Key = $"candidate-{index:00}",
+                RepoId = $"org/a{index:00}-large",
+                Revision = new string('a', 40),
+                RepoFilePath = "large.Q4_K_M.gguf",
+                DeclaredSizeBytes = 20 * Gb,
+                DiscoveryCohorts = new List<string> { "popular" }
+            })
+            .Append(new ModelDiscoveryCandidate
+            {
+                Key = "candidate-fitting-after-cutoff",
+                RepoId = "org/z-fit-llama-8b",
+                Revision = new string('b', 40),
+                RepoFilePath = "llama-8b.Q4_K_M.gguf",
+                DeclaredSizeBytes = 2 * Gb,
+                DiscoveryCohorts = new List<string> { "new" }
+            })
+            .ToList();
+
+        FirstModelAdvice advice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+        {
+            Status = new RuntimeManagerStatus { RamTotalBytes = 8 * Gb },
+            Inventory = new GpuInventoryStatus { Available = true, Source = "test-no-gpu" },
+            DiscoveryCatalog = new ModelDiscoveryCatalog { Candidates = discovered }
+        });
+
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates,
+            item => item.Model.Id.StartsWith("disc:", StringComparison.Ordinal)
+                && item.Model.HuggingFaceRepoId == "org/z-fit-llama-8b");
+        Assert.Equal(nameof(ModelSuitability.CpuOnly), candidate.Suitability);
+        Assert.True(candidate.Rank > 0);
+    }
+
+    [Fact]
+    public void Discovered_vision_candidate_stays_visible_but_declares_projector_unverified()
+    {
+        FirstModelAdvice advice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+        {
+            Status = new RuntimeManagerStatus { RamTotalBytes = 8 * Gb },
+            Inventory = new GpuInventoryStatus { Available = true, Source = "test-no-gpu" },
+            DiscoveryCatalog = new ModelDiscoveryCatalog
+            {
+                Candidates = new List<ModelDiscoveryCandidate>
+                {
+                    new()
+                    {
+                        Key = "candidate-vision-no-projector",
+                        RepoId = "org/llava-vision-8b",
+                        Revision = new string('c', 40),
+                        RepoFilePath = "llava-vision-8b.Q4_K_M.gguf",
+                        DeclaredSizeBytes = 2 * Gb,
+                        DiscoveryCohorts = new List<string> { "new" }
+                    }
+                }
+            }
+        });
+
+        FirstModelCandidate candidate = Assert.Single(
+            advice.CapabilityGroups.Single(group => group.CapabilityId == ModelCapabilityIds.Vision
+                && group.ContentProfileId == ModelContentProfileIds.Standard).TextCandidates,
+            item => item.Model.HuggingFaceRepoId == "org/llava-vision-8b");
+        Assert.False(candidate.Model.HasVisionProjector);
+        Assert.Contains("mmproj projector not verified", candidate.RequirementsSummary, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Every_candidate_explains_itself_in_a_sentence()
     {
         FirstModelAdvice advice = FirstModelAdvisor.Advise(16 * Gb, 32 * Gb, "NVIDIA GeForce RTX 5080");
@@ -388,7 +458,7 @@ public sealed class FirstModelAdvisorTests
     {
         FirstModelAdvice advice = FirstModelAdvisor.Advise(16 * Gb, 32 * Gb, "NVIDIA GeForce RTX 5080");
 
-        FirstModelCapabilityGroup Group(string capability, string profile = "") =>
+        FirstModelCapabilityGroup Group(string capability, string profile = ModelContentProfileIds.Standard) =>
             advice.CapabilityGroups.Single(group => group.CapabilityId == capability
                 && group.ContentProfileId == profile);
 

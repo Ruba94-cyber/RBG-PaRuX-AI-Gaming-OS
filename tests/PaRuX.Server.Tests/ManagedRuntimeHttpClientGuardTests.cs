@@ -26,6 +26,8 @@ public sealed class ManagedRuntimeHttpClientGuardTests
             "Read-only huggingface.co repository listing for add-your-own checkpoints (https, fixed host, no prompt content); never contacts a managed runtime endpoint."),
         ("Program.cs", "new HttpClient { Timeout = TimeSpan.FromMinutes(12) }, SupportAppPolicy.ManagedRoot",
             "Support-app installer: downloads one pinned release asset (fixed https URL, SHA-256 verified, explicit consent) into the managed folder; never contacts a managed runtime endpoint and carries no prompt content."),
+        ("Program.cs", "/* ComfyUI-GGUF pinned archive */",
+            "Downloads one pinned GitHub archive (fixed https codeload URL, SHA-256 verified before extraction, explicit consent) for the ComfyUI-GGUF node; never contacts a managed runtime endpoint and carries no prompt content."),
         ("TextInferenceQuiescence.cs", "private static readonly HttpClient Http = new()",
             "Prompt-free /slots and /v1/models probes, including llama.cpp router child ports owned by descendants of the launched runtime."),
     };

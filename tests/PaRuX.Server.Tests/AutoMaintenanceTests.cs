@@ -18,7 +18,12 @@ public sealed class AutoMaintenanceTests : IDisposable
         public List<ManagedModelInfo> Installed = new();
         public bool RoleAssigned;
         public bool Gaming;
-        public int AssignCalls, ListCalls, RefreshCalls, DownloadCalls;
+        public bool InternetEnabled = true;
+        public CancellationTokenSource InternetSwitchOff = new();
+        public Func<CancellationToken, Task<ModelDiscoveryRefreshResult>>? RefreshOverride;
+        public Func<CancellationToken, Task<MediaDiscoveryRefreshResultDto>>? MediaRefreshOverride;
+        public int AssignCalls, ListCalls, RefreshCalls, MediaRefreshCalls, DownloadCalls;
+        public int MediaOptimizerTicks;
         public Exception? ProbeFailure, RefreshFailure;
         public List<ModelDiscoveryCandidate> Candidates = new();
         public List<ModelDiscoveryCandidate> AddedOnRefresh = new();
@@ -58,15 +63,26 @@ public sealed class AutoMaintenanceTests : IDisposable
         RefreshDiscovery = _ =>
         {
             f.RefreshCalls++;
+            if (f.RefreshOverride is not null) return f.RefreshOverride(_);
             if (f.RefreshFailure is not null) return Task.FromException<ModelDiscoveryRefreshResult>(f.RefreshFailure);
             f.Candidates.AddRange(f.AddedOnRefresh);
             f.AddedOnRefresh.Clear();
             return Task.FromResult(new ModelDiscoveryRefreshResult { Outcome = "refreshed" });
         },
+        RefreshMediaDiscovery = ct =>
+        {
+            f.MediaRefreshCalls++;
+            return f.MediaRefreshOverride is not null
+                ? f.MediaRefreshOverride(ct)
+                : Task.FromResult(new MediaDiscoveryRefreshResultDto { Outcome = "ok" });
+        },
         DiscoveryCandidates = () => f.Candidates.ToArray(),
         CheckRuntimeUpdates = _ => Task.FromResult<IReadOnlyList<RuntimeUpdateObservation>>(f.RuntimeBuilds),
         PendingManagedRuntimeUpdates = () => f.RuntimeUpdates,
+        IsInternetEnabled = () => f.InternetEnabled,
+        InternetSwitchOffToken = () => f.InternetSwitchOff.Token,
         IsGamingActive = () => f.Gaming,
+        TickMediaOptimizer = (_, _) => { f.MediaOptimizerTicks++; return Task.CompletedTask; },
         UtcNow = () => _now
     });
 
@@ -186,6 +202,93 @@ public sealed class AutoMaintenanceTests : IDisposable
         Assert.Null(svc.NextDueUtc());
         Assert.NotEqual("skipped_disabled", (await svc.RunAsync("manual", default)).Outcome);
         Assert.Equal(1, f.RefreshCalls);
+    }
+
+    [Fact]
+    public async Task Scheduled_maintenance_refreshes_model_metadata_without_runtime_consent_or_candidate_proposals()
+    {
+        var f = new Fakes();
+        f.AddedOnRefresh.Add(Cand("hf:new/model", "new/model-GGUF", 5L << 30));
+        var svc = MakeUnconsented(f);
+
+        MaintenanceReport report = await svc.RunAsync("interval", default);
+
+        Assert.Equal(1, f.RefreshCalls);
+        Assert.Equal("refreshed", report.DiscoveryOutcome);
+        Assert.Contains(report.Changes, c => c.Contains("metadata refreshed", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Proposals, p => p.Kind is "new_candidate" or "candidate_needs_runtime_update");
+        Assert.False(svc.GetState().Settings.KeepRuntimesUpdated);
+    }
+
+    [Fact]
+    public async Task Scheduled_maintenance_refreshes_media_metadata_without_runtime_consent()
+    {
+        var f = new Fakes();
+        var svc = MakeUnconsented(f);
+
+        await svc.RunAsync("interval", default);
+
+        Assert.Equal(1, f.MediaRefreshCalls);
+        Assert.False(svc.GetState().Settings.KeepRuntimesUpdated);
+    }
+
+    [Fact]
+    public async Task Turning_internet_off_cancels_media_metadata_refresh_without_persisting_a_failure()
+    {
+        var f = new Fakes();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.MediaRefreshOverride = async ct =>
+        {
+            entered.TrySetResult(true);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new MediaDiscoveryRefreshResultDto { Outcome = "ok" };
+        };
+        Task<MaintenanceReport> run = MakeUnconsented(f).RunAsync("interval", default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        f.InternetSwitchOff.Cancel();
+
+        MaintenanceReport report = await run;
+        Assert.Contains(report.Changes, c => c.Contains("cancelled_internet_off", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Errors, c => c.Contains("media_discovery", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Scheduled_discovery_respects_internet_switch_and_offline_policy()
+    {
+        var f = new Fakes { InternetEnabled = false };
+        await MakeUnconsented(f).RunAsync("interval", default);
+        Assert.Equal(0, f.RefreshCalls);
+
+        f.InternetEnabled = true;
+        using (ModelNetworkPolicy.OverrideForTests(offline: true))
+            await MakeUnconsented(f).RunAsync("interval", default);
+        Assert.Equal(0, f.RefreshCalls);
+    }
+
+    [Fact]
+    public async Task Turning_internet_off_cancels_discovery_and_continues_local_maintenance()
+    {
+        var f = new Fakes();
+        f.RuntimeUpdates.Add(("local-update", "available update remains pending"));
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.RefreshOverride = async ct =>
+        {
+            entered.TrySetResult(true);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new ModelDiscoveryRefreshResult { Outcome = "refreshed" };
+        };
+        Task<MaintenanceReport> run = MakeUnconsented(f).RunAsync("interval", default);
+
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        f.InternetEnabled = false;
+        f.InternetSwitchOff.Cancel();
+
+        MaintenanceReport report = await run;
+        Assert.Equal(1, f.RefreshCalls);
+        Assert.Equal("cancelled_internet_off", report.DiscoveryOutcome);
+        Assert.Contains(report.Changes, c => c.Contains("cached catalog retained", StringComparison.Ordinal));
+        Assert.Contains(report.Proposals, p => p.Key == "local-update");
+        Assert.DoesNotContain(report.Errors, e => e.Contains("cancelled", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -347,5 +450,16 @@ public sealed class AutoMaintenanceTests : IDisposable
         await host.StopAsync(default);
         Assert.Equal(1, f.RefreshCalls);
         Assert.Equal("startup", svc.GetState().LastReport!.Trigger);
+    }
+
+    [Fact]
+    public async Task Offline_tick_still_runs_local_media_optimizer()
+    {
+        var f = new Fakes { InternetEnabled = false };
+        AutoMaintenanceService svc = Make(f);
+
+        await svc.TickRuntimeUpdateAsync(default);
+
+        Assert.Equal(1, f.MediaOptimizerTicks);
     }
 }

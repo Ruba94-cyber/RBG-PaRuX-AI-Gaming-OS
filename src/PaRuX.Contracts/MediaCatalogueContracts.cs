@@ -83,6 +83,47 @@ public sealed class MediaDiscoveryResponse
     public List<MediaCatalogueEntryDto> Candidates { get; set; } = new();
 }
 
+/// <summary>GET /api/v1/media/discovery/search: explicit read-only upstream Hugging Face search; persists metadata-only cache locally and never downloads.</summary>
+public sealed class MediaDiscoverySearchResponse
+{
+    public string Status { get; set; } = "ok";
+    public string Message { get; set; } = string.Empty;
+    public List<MediaDiscoverySearchCandidateDto> Candidates { get; set; } = new();
+}
+
+public sealed class MediaDiscoverySearchCandidateDto
+{
+    public string Key { get; set; } = string.Empty;
+    public string RepoId { get; set; } = string.Empty;
+    public string Revision { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    /// <summary>Server-derived revision-pinned Hugging Face resolve URL; never accepted from the client.</summary>
+    public string DownloadUrl { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public string? Sha256 { get; set; }
+    public string Capability { get; set; } = string.Empty;
+    public string Lane { get; set; } = "standard";
+    public string? LaneEvidence { get; set; }
+    public string RegistryFamilyId { get; set; } = string.Empty;
+    public string Precision { get; set; } = "unknown";
+    public double ParametersBillion { get; set; }
+    public string License { get; set; } = string.Empty;
+    public bool Downloadable { get; set; }
+    public long Downloads { get; set; }
+    public long Likes { get; set; }
+    public DateTime? LastModifiedUtc { get; set; }
+    /// <summary>Why PaRuX cannot run this file yet (format/loader not verified). Null when the family loader is supported.
+    /// A blocked result is listed for information only and is never offered for download.</summary>
+    public string? ExecutionBlockedReason { get; set; }
+}
+
+public static class MediaCatalogueActionPolicy
+{
+    public static bool CanInstallAutomatically(string? support, bool downloadable) =>
+        downloadable && string.Equals(support, "supported", StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>POST /api/v1/media/discovery/refresh outcome.</summary>
 public sealed class MediaDiscoveryRefreshResultDto
 {

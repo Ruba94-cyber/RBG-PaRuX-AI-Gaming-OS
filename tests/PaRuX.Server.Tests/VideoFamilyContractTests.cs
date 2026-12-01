@@ -222,11 +222,14 @@ public sealed class VideoFamilyContractTests
         VideoFamilyContracts.All.SelectMany(contract =>
         {
             RegistryFamily family = VideoFamilyContracts.RegistryFamilyOf(contract);
-            return new[]
-            {
-                new object[] { contract.FamilyId, false },
-                new object[] { contract.FamilyId, true }
-            };
+            // A text-only family (VideoStartImageMode.None) has no start-image graph; its refusal is tested in Wan14BTwoExpertTests.
+            return contract.StartImageMode == VideoStartImageMode.None
+                ? new[] { new object[] { contract.FamilyId, false } }
+                : new[]
+                {
+                    new object[] { contract.FamilyId, false },
+                    new object[] { contract.FamilyId, true }
+                };
         });
 
     [Theory]
@@ -265,7 +268,9 @@ public sealed class VideoFamilyContractTests
         Assert.Equal(480, (int?)graph[contract.Height[0].Node]!["inputs"]![contract.Height[0].Input]);
         Assert.Equal(17, (int?)graph[contract.Length[0].Node]!["inputs"]![contract.Length[0].Input]);
         Assert.Equal(11, (int?)graph[contract.Steps[0].Node]!["inputs"]![contract.Steps[0].Input]);
-        Assert.All(contract.Fps, f => Assert.Equal(12.0, (double?)graph[f.Node]!["inputs"]![f.Input]));
+        // A family with a native frame rate (Wan 2.2 14B: 16 fps) is written at that rate whatever the job asked for.
+        double expectedFps = contract.NativeFps > 0 ? contract.NativeFps : 12.0;
+        Assert.All(contract.Fps, f => Assert.Equal(expectedFps, (double?)graph[f.Node]!["inputs"]![f.Input]));
         Assert.Equal("LocalAI_videos/PaRuX_0123456789abcdef0123456789abcdef_clip_3",
             (string?)graph[contract.FilenamePrefix.Node]!["inputs"]![contract.FilenamePrefix.Input]);
 

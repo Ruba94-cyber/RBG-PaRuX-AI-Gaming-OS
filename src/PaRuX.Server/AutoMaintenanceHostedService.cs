@@ -108,6 +108,7 @@ internal static class AutoMaintenanceComposition
         ResolvedTextRuntime? resolved = null;
 
         LocalAiProcessManager processManager = sp.GetRequiredService<LocalAiProcessManager>();
+        MediaSetupService? mediaSetup = sp.GetService<MediaSetupService>();
         var runtimeUpdater = new ManagedRuntimeUpdater(new ManagedRuntimeUpdateStore(), new ManagedRuntimeUpdateHost(
             processManager, installer, inventory,
             sp.GetService<ILlamaServerPerformanceProbe>() ?? new LlamaServerPerformanceProbe(processManager),
@@ -143,6 +144,7 @@ internal static class AutoMaintenanceComposition
                 IsGamingActive = () => localRuntime.GamingMode,
                 IsBusy = () =>
                 {
+                    if (mediaSetup?.IsBusy == true) return true;
                     MediaExecutionCoordinator.Status s = MediaExecutionCoordinator.Current.Snapshot();
                     return s.ActiveOwner != null || s.ActiveTextReaders != 0;
                 },
@@ -152,6 +154,7 @@ internal static class AutoMaintenanceComposition
             onFinished: async () => { if (!localRuntime.GamingMode) await localRuntime.RestoreDefaultTextExclusivelyAsync(CancellationToken.None).ConfigureAwait(false); });
         mediaOptimizer.Tuning = sp.GetRequiredService<ModelTuningTracker>();
         mediaOptimizer.IsOnBattery = SystemPower.IsOnBattery;
+        mediaOptimizer.IsSetupBusy = () => mediaSetup?.IsBusy == true;
         ManagedRuntimeLaunchObserver.Handler = (dir, ok, msg) =>
         {
             runtimeUpdater.ObserveLaunch(dir, ok, msg);
@@ -186,6 +189,7 @@ internal static class AutoMaintenanceComposition
             AutoAssign = (installed, snap) => ModelRoleAutoAssigner.AutoAssignRoles(installed, snap.RuntimeStatus, snap.Gpu),
             HasRoleAssignment = () => LocalAiPaths.KnownTextRoles.Any(r => LocalAiPaths.GetRoleOverride(r) is not null),
             RefreshDiscovery = ct => discovery.RefreshAsync(ct),
+            RefreshDiscoveryWithInternetToken = (ct, internetOff) => discovery.RefreshAsync(ct, internetOff),
             DiscoveryCandidates = () => discovery.GetCatalog().Candidates.ToList(),
             CheckRuntimeUpdates = async ct =>
             {
@@ -208,7 +212,10 @@ internal static class AutoMaintenanceComposition
             SuggestBackends = ct => sp.GetRequiredService<RuntimeSuggestionService>().ProposalsAsync(ct),
             SuggestMedia = MediaMaintenanceProposals.ProposeLive,
             RefreshMediaDiscovery = ct => sp.GetRequiredService<MediaDiscoveryService>().RefreshAsync(force: false, ct),
+            RefreshMediaDiscoveryWithInternetToken = (ct, internetOff) => sp.GetRequiredService<MediaDiscoveryService>().RefreshAsync(force: false, ct, internetOff),
             IsOnBattery = SystemPower.IsOnBattery,
+            IsInternetEnabled = () => sp.GetRequiredService<InternetSettingsService>().GetEnabled(),
+            InternetSwitchOffToken = () => sp.GetRequiredService<InternetSettingsService>().SwitchOffToken,
             IsGamingActive = () => localRuntime.GamingMode
         });
     }
@@ -307,6 +314,12 @@ internal static class AutoMaintenanceEndpoints
             ModelTuningItemDto? item = string.IsNullOrWhiteSpace(request?.Id) ? null : tuning.Get(request!.Id);
             if (item is null || ModelTuningStates.IsTerminal(item.State)) return Results.NotFound(new { cancelled = false });
             return Results.Ok(new { cancelled = CancelTuning(item, tuning, calibration, maintenance) });
+        }).RequireDesktopOwner();
+
+        app.MapPost("/api/v1/models/tuning/run-now", async (IdleCalibrationService calibration, CancellationToken ct) =>
+        {
+            string decision = await calibration.RunNowAsync(ct).ConfigureAwait(false);
+            return decision == "running" ? Results.Conflict(new { decision }) : Results.Accepted("/api/v1/models/tuning", new { decision });
         }).RequireDesktopOwner();
 
         app.MapGet("/api/v1/maintenance/settings",(AutoMaintenanceService service) =>

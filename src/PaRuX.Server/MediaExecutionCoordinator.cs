@@ -134,6 +134,30 @@ public sealed class MediaExecutionCoordinator
         }
     }
 
+    /// <summary>
+    /// Attempts to reserve the GPU for a short runtime maintenance transition. Unlike a queued
+    /// media job, maintenance fails immediately when any text/media work is active or queued, so
+    /// an installer never overtakes an Engine Race or generation request.
+    /// </summary>
+    internal bool TryAcquireMaintenance(string owner, out Lease? lease)
+    {
+        string normalized = ValidateOwner(owner);
+        lock (_gate)
+        {
+            if (_activeMediaOwner != null || _activeText != 0 || _waitingMedia != 0)
+            {
+                lease = null;
+                return false;
+            }
+
+            _activeMediaOwner = normalized;
+            _activeMediaSinceUtc = DateTime.UtcNow;
+            lease = new Lease(this, normalized, LeaseKind.Media);
+            SignalStateChangedUnderLock();
+            return true;
+        }
+    }
+
     public async ValueTask<Lease> AcquireTextAsync(string owner, CancellationToken cancellationToken)
     {
         string normalized = ValidateOwner(owner);

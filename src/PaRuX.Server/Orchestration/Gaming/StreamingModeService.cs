@@ -1,3 +1,5 @@
+using PaRuX.Contracts;
+
 namespace PaRuX.Server.Orchestration.Gaming;
 
 internal enum StreamingState { Idle, Starting, Active, Stopping, Failed }
@@ -7,10 +9,22 @@ internal sealed record SunshineProbe(bool Installed, bool Running);
 /// <summary>A process PaRuX itself started. Only such a handle may ever be stopped by PaRuX.</summary>
 internal sealed record OwnedProcessHandle(int Pid, DateTime StartedUtc);
 
-internal sealed record StreamingDisplayTarget(string DisplayId, DisplayChangeKind Kind, string Value);
+/// <summary>
+/// A monitor identity. <see cref="StableId"/> is the EDID-derived identifier from the topology; <see cref="DisplayId"/> is the
+/// Windows device name, which changes with ports and arrangement and is therefore only a hint unless no StableId is known.
+/// </summary>
+internal sealed record StreamingDisplayCandidate(string DisplayId, string? StableId = null);
 
-/// <summary>Explicit consent flags. Nothing is started or changed unless the matching flag is true.</summary>
-internal sealed record StreamingStartRequest(bool AllowStartSunshine, StreamingDisplayTarget? Display, bool AllowDisplayChange);
+internal sealed record StreamingDisplayTarget(string DisplayId, DisplayChangeKind Kind, string Value, string? StableId = null);
+
+/// <summary>Explicit consent flags. Nothing is started or changed unless the matching flag is true.
+/// <see cref="KnownDisplays"/> is the owner's ordered list of TVs to try when the chosen display is not connected.</summary>
+internal sealed record StreamingStartRequest(bool AllowStartSunshine, StreamingDisplayTarget? Display, bool AllowDisplayChange,
+    IReadOnlyList<StreamingDisplayCandidate>? KnownDisplays = null);
+
+internal enum StreamingTargetOutcome { Requested, Fallback, NotConnected }
+
+internal sealed record StreamingTargetDecision(StreamingTargetOutcome Outcome, StreamingDisplayCandidate? Chosen, string Reason);
 
 internal sealed record StreamingStep(string Name, StreamingStepOutcome Outcome, string Detail);
 
@@ -48,10 +62,77 @@ internal sealed class StreamingModeService
     private StreamingState _state = StreamingState.Idle;
     private string _message = "Streaming mode is off.";
     private OwnedProcessHandle? _owned;
+    private readonly Func<IReadOnlyList<StreamingDisplayCandidate>>? _connectedProbe;
 
-    public StreamingModeService(IStreamingHost host, IStreamingDisplayController display, DisplayChangeJournal journal, TimeSpan stepTimeout)
+    /// <param name="connectedProbe">
+    /// Optional identity-verified view of connected monitors (see <see cref="FromTopology"/>). Without it, only the requested
+    /// Windows display name is checked (via the display seam) and known-display fallback is not possible, because a name alone
+    /// cannot prove which monitor is which.
+    /// </param>
+    public StreamingModeService(IStreamingHost host, IStreamingDisplayController display, DisplayChangeJournal journal, TimeSpan stepTimeout,
+        Func<IReadOnlyList<StreamingDisplayCandidate>>? connectedProbe = null)
     {
-        _host = host; _display = display; _journal = journal; _stepTimeout = stepTimeout;
+        _host = host; _display = display; _journal = journal; _stepTimeout = stepTimeout; _connectedProbe = connectedProbe;
+    }
+
+    /// <summary>Pure decision: which connected monitor to use for a streaming display change. Never picks an arbitrary monitor.</summary>
+    /// <remarks>
+    /// Order: the requested monitor if connected; otherwise the first connected owner-known monitor in owner order; otherwise
+    /// <see cref="StreamingTargetOutcome.NotConnected"/> (the caller must then leave the topology unchanged). When the requested
+    /// monitor carries a StableId, only a StableId match counts, so an identical-named TV or a Windows name reused by another
+    /// monitor is never taken for it.
+    /// </remarks>
+    internal static StreamingTargetDecision ChooseTarget(IReadOnlyList<StreamingDisplayCandidate> connected, StreamingDisplayCandidate requested,
+        IReadOnlyList<StreamingDisplayCandidate> known)
+    {
+        StreamingDisplayCandidate? hit = MatchConnected(connected, requested);
+        if (hit is not null)
+            return new(StreamingTargetOutcome.Requested, hit, "Chosen display is connected.");
+        bool verified = connected.Any(c => !string.IsNullOrWhiteSpace(c.StableId));
+        foreach (StreamingDisplayCandidate k in known)
+        {
+            if (verified && string.IsNullOrWhiteSpace(k.StableId)) continue; // a bare name could be a different monitor
+            StreamingDisplayCandidate? m = MatchConnected(connected, k);
+            if (m is not null)
+                return new(StreamingTargetOutcome.Fallback, m, $"Chosen display is not connected; using known display '{m.DisplayId}' instead.");
+        }
+        return new(StreamingTargetOutcome.NotConnected, null, "Chosen display is not connected or could not be identified; display left unchanged.");
+    }
+
+    private static StreamingDisplayCandidate? MatchConnected(IReadOnlyList<StreamingDisplayCandidate> connected, StreamingDisplayCandidate wanted)
+    {
+        bool verifiedTopology = connected.Any(c => !string.IsNullOrWhiteSpace(c.StableId));
+        if (!string.IsNullOrWhiteSpace(wanted.StableId))
+        {
+            if (verifiedTopology)
+                return connected.FirstOrDefault(c => string.Equals(c.StableId, wanted.StableId, StringComparison.OrdinalIgnoreCase));
+            // Name-only view (topology unsupported): no identity can be checked, so the Windows name is all there is.
+            return connected.FirstOrDefault(c => string.Equals(c.DisplayId, wanted.DisplayId, StringComparison.OrdinalIgnoreCase));
+        }
+        // An entry without a StableId cannot be told apart from a monitor that reused its Windows name: on a verified topology it
+        // is never used as a fallback (the requested display itself still matches by name, as the owner chose it explicitly).
+        return connected.FirstOrDefault(c => string.Equals(c.DisplayId, wanted.DisplayId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Identity-verified connected monitors from the Windows topology snapshot (empty when topology is unsupported).</summary>
+    internal static IReadOnlyList<StreamingDisplayCandidate> FromTopology(GamingDisplaySnapshotDto snapshot) =>
+        !snapshot.Supported ? Array.Empty<StreamingDisplayCandidate>()
+            : snapshot.Displays.Select(d => new StreamingDisplayCandidate(d.DisplayId, d.StableId)).ToArray();
+
+    private IReadOnlyList<StreamingDisplayCandidate> ConnectedNow(StreamingDisplayTarget requested)
+    {
+        if (_connectedProbe is not null)
+        {
+            IReadOnlyList<StreamingDisplayCandidate> verified = Array.Empty<StreamingDisplayCandidate>();
+            try { verified = _connectedProbe(); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) { }
+            // An unsupported or failed topology read proves nothing: fall back to the name-only check below instead of refusing.
+            if (verified.Count > 0) return verified;
+        }
+        // Name-only check: the requested Windows name is connected if the display seam can read it. No identity is claimed.
+        return _display.Read(requested.DisplayId, requested.Kind) is null
+            ? Array.Empty<StreamingDisplayCandidate>()
+            : new[] { new StreamingDisplayCandidate(requested.DisplayId) };
     }
 
     public StreamingStatus Status()
@@ -86,6 +167,20 @@ internal sealed class StreamingModeService
         }
         try
         {
+            // 0. Display target: decided before anything starts. A missing monitor with no connected owner-known fallback stops here.
+            StreamingTargetDecision? decision = null;
+            StreamingDisplayTarget? target = null;
+            if (request.Display is not null && request.AllowDisplayChange)
+            {
+                StreamingDisplayTarget requested = request.Display;
+                decision = ChooseTarget(ConnectedNow(requested),
+                    new StreamingDisplayCandidate(requested.DisplayId, requested.StableId),
+                    request.KnownDisplays ?? Array.Empty<StreamingDisplayCandidate>());
+                if (decision.Outcome == StreamingTargetOutcome.NotConnected)
+                    return await FailAsync(decision.Reason, "display", StreamingStepOutcome.Failed);
+                target = requested with { DisplayId = decision.Chosen!.DisplayId };
+            }
+
             // 1. Sunshine: never installed, never configured, never adopted for stopping.
             SunshineProbe probe = _host.ProbeSunshine();
             if (!probe.Installed)
@@ -108,7 +203,8 @@ internal sealed class StreamingModeService
                 AddStep("display", StreamingStepOutcome.Skipped, "Display change not applied: no consent given.");
             else
             {
-                StreamingDisplayTarget t = request.Display;
+                StreamingDisplayTarget t = target!;
+                if (decision!.Outcome == StreamingTargetOutcome.Fallback) AddStep("display-target", StreamingStepOutcome.Done, decision.Reason);
                 string? previous = _display.Read(t.DisplayId, t.Kind);
                 if (previous is null)
                     return await FailAsync("The current display value could not be read, so it cannot be restored; nothing was changed.", "display", StreamingStepOutcome.Failed);

@@ -5,10 +5,14 @@ using Microsoft.Extensions.Logging;
 
 namespace PaRuX.Server.Orchestration.Gaming;
 
-internal sealed record StreamingDisplayRequest(string? DisplayId, string? Kind, string? Value);
+internal sealed record StreamingDisplayRequest(string? DisplayId, string? Kind, string? Value, string? StableId = null);
+
+/// <summary>An owner-known display (for example a chosen TV) to try, in order, when the requested one is not connected.</summary>
+internal sealed record StreamingKnownDisplayRequest(string? DisplayId, string? StableId);
 
 /// <summary>Both consent flags must be present in the request; a missing flag is a 400, never an implied yes or no.</summary>
-internal sealed record StreamingStartApiRequest(bool? AllowStartSunshine, bool? AllowDisplayChange, StreamingDisplayRequest? Display);
+internal sealed record StreamingStartApiRequest(bool? AllowStartSunshine, bool? AllowDisplayChange, StreamingDisplayRequest? Display,
+    IReadOnlyList<StreamingKnownDisplayRequest>? KnownDisplays = null);
 
 internal sealed record StreamingStepDto(string Name, string Outcome, string Detail);
 
@@ -41,7 +45,8 @@ internal static class StreamingEndpoints
             try
             {
                 StreamingStatus status = await streaming.StartAsync(
-                    new StreamingStartRequest(request.AllowStartSunshine == true, target, request.AllowDisplayChange == true), ct);
+                    new StreamingStartRequest(request.AllowStartSunshine == true, target, request.AllowDisplayChange == true,
+                        ParseKnown(request.KnownDisplays)), ct);
                 // A failed start has already been rolled back and is reported honestly with its step list.
                 return status.State == StreamingState.Failed ? Results.Json(ToDto(status), statusCode: StatusCodes.Status409Conflict) : Results.Ok(ToDto(status));
             }
@@ -65,9 +70,20 @@ internal static class StreamingEndpoints
         if (!Enum.TryParse(d.Kind, ignoreCase: true, out DisplayChangeKind kind) || !Enum.IsDefined(kind)
             || !d.Kind!.All(char.IsLetter)) { error = "display.kind must be Resolution or RefreshRate."; return false; }
         if (kind == DisplayChangeKind.Hdr) { error = "HDR control is not implemented."; return false; }
-        target = new StreamingDisplayTarget(id, kind, value);
+        string? stable = string.IsNullOrWhiteSpace(d.StableId) ? null : d.StableId.Trim();
+        if (stable is { Length: > 128 }) { error = "display.stableId is too long."; return false; }
+        target = new StreamingDisplayTarget(id, kind, value, stable);
         return true;
     }
+
+    /// <summary>At most 8 known displays; entries without a usable id are dropped (never an error: they are only fallbacks).</summary>
+    internal static IReadOnlyList<StreamingDisplayCandidate> ParseKnown(IReadOnlyList<StreamingKnownDisplayRequest>? known) =>
+        (known ?? Array.Empty<StreamingKnownDisplayRequest>())
+            .Where(k => k is not null && !string.IsNullOrWhiteSpace(k.DisplayId) && k.DisplayId!.Trim().Length <= 64
+                && (k.StableId is null || k.StableId.Trim().Length <= 128))
+            .Take(8)
+            .Select(k => new StreamingDisplayCandidate(k.DisplayId!.Trim(), string.IsNullOrWhiteSpace(k.StableId) ? null : k.StableId.Trim()))
+            .ToArray();
 
     internal static StreamingStatusDto ToDto(StreamingStatus s) => new(
         s.State.ToString(), s.Message, s.SunshineOwnedByPaRuX, s.DisplayRestorePending,

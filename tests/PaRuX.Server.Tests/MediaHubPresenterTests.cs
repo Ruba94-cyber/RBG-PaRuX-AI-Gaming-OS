@@ -10,7 +10,6 @@ public sealed class MediaHubPresenterTests
 {
     private const long Gib = 1024L * 1024 * 1024;
 
-    // A 16 GB card: Z-Image bf16 fits, Qwen-Image fp8 (about 20 GB) needs offloading, so the best fit stays Z-Image.
     private static MediaCatalogueResponse Catalogue(params string[] installed) => Catalogue(16, installed);
 
     private static MediaCatalogueResponse Catalogue(int vramGb, params string[] installed) =>
@@ -47,9 +46,9 @@ public sealed class MediaHubPresenterTests
         MediaHubCapabilityModel img = model.Single(m => m.CapabilityId == "image.generate");
         Assert.NotNull(img.Best);
         Assert.True(img.Best!.IsBest);
-        Assert.Equal("z-image-turbo-bf16", img.Best.VariantId);
+        Assert.Equal("qwen-image-2.1-int8", img.Best.VariantId);
         Assert.Contains("Fits this GPU", img.Best.Subtitle);
-        Assert.Contains("Apache-2.0", img.Best.Subtitle);
+        Assert.Contains(img.Best.Entry.License, img.Best.Subtitle);
         Assert.Contains("declared tier, not measured", img.Best.Subtitle);
         Assert.StartsWith("Best fit for this PC", img.Best.Reason);
         Assert.DoesNotContain(img.Alternatives, a => a.VariantId == img.Best.VariantId);
@@ -79,8 +78,16 @@ public sealed class MediaHubPresenterTests
             Assert.Equal("uncensored", c.Entry.Lane);
             Assert.Contains(c.Entry.Evidence, line => line.StartsWith("lane: uncensored (", StringComparison.Ordinal));
         });
-        Assert.All(model.Where(m => m.CapabilityId != "image.generate"),
-            m => { Assert.Null(m.Best); Assert.Empty(m.Alternatives); Assert.Contains("uncensored", m.EmptyMessage); });
+        foreach (MediaHubCapabilityModel capability in model)
+        {
+            IEnumerable<MediaHubCard> cards = capability.Alternatives.Concat(capability.Best is { } best ? new[] { best } : Array.Empty<MediaHubCard>());
+            Assert.All(cards, card =>
+            {
+                Assert.Equal("uncensored", card.Entry.Lane);
+                Assert.Contains(card.Entry.Evidence, line => line.StartsWith("lane: uncensored (", StringComparison.Ordinal));
+            });
+            if (!cards.Any()) Assert.Contains("uncensored", capability.EmptyMessage);
+        }
     }
 
     [Fact]
@@ -99,17 +106,18 @@ public sealed class MediaHubPresenterTests
     public void Download_adapter_feeds_the_existing_consent_lane_with_the_exact_repository_file()
     {
         var model = MediaHubPresenter.Build(Catalogue(), "standard");
-        RecommendedCheckpoint dl = MediaHubPresenter.ToDownload(model.Single(m => m.CapabilityId == "image.generate").Best!.Entry)!;
-        Assert.Equal("Comfy-Org/z_image_turbo", dl.HuggingFaceRepoId);
-        Assert.Equal("z_image_turbo_bf16.safetensors", dl.FileName);
+        MediaCatalogueEntryDto entry = model.Single(m => m.CapabilityId == "image.generate").Best!.Entry;
+        RecommendedCheckpoint dl = MediaHubPresenter.ToDownload(entry)!;
+        Assert.Equal(entry.Repository, dl.HuggingFaceRepoId);
+        Assert.Equal(entry.FileName, dl.FileName);
         Assert.Equal("image", dl.Type);
-        Assert.Equal(12_309_866_400, dl.EstimatedSizeBytes);
+        Assert.Equal(entry.SizeBytes, dl.EstimatedSizeBytes);
         Assert.Matches("^[0-9a-f]{40}$", dl.Revision);
         Assert.Matches("^[0-9a-f]{64}$", dl.Sha256);
-        Assert.Equal("Apache-2.0", dl.License);
+        Assert.Equal(entry.License, dl.License);
         // The catalogue pins the commit the size was listed at, so the Hub downloads exactly those bytes.
-        Assert.Matches("^https://huggingface.co/Comfy-Org/z_image_turbo/resolve/[0-9a-f]{40}/", dl.DownloadUrl);
-        Assert.StartsWith("https://huggingface.co/Comfy-Org/z_image_turbo/resolve/" + dl.Revision + "/", dl.DownloadUrl);
+        Assert.Matches("^https://huggingface.co/" + System.Text.RegularExpressions.Regex.Escape(entry.Repository) + "/resolve/[0-9a-f]{40}/", dl.DownloadUrl);
+        Assert.StartsWith("https://huggingface.co/" + entry.Repository + "/resolve/" + dl.Revision + "/", dl.DownloadUrl);
     }
 
     [Fact]

@@ -452,7 +452,8 @@ public sealed class ManagedRuntimeUpdaterTests : IDisposable
     // ---- integration with the maintenance pass --------------------------------------------------------------------
 
     private AutoMaintenanceService MakeMaintenance(FakeHost h, List<RuntimeUpdateObservation> observations, out ManagedRuntimeUpdater updater,
-        Action? onDiscovery = null, Action? onBuildCheck = null)
+        Action? onDiscovery = null, Action? onBuildCheck = null, Func<bool>? internetEnabled = null,
+        Func<CancellationToken>? internetSwitchOffToken = null)
     {
         updater = Make(h);
         var service = new AutoMaintenanceService(new AutoMaintenanceStore(_dir), new AutoMaintenanceDependencies
@@ -467,6 +468,8 @@ public sealed class ManagedRuntimeUpdaterTests : IDisposable
             PendingManagedRuntimeUpdates = () => new List<(string, string)>(),
             IsGamingActive = () => h.Gaming,
             RuntimeUpdater = updater,
+            IsInternetEnabled = internetEnabled ?? (() => true),
+            InternetSwitchOffToken = internetSwitchOffToken ?? (() => CancellationToken.None),
             UtcNow = () => _now
         });
         // These tests exercise the opted-in path; background downloads are OFF until the person consents.
@@ -572,7 +575,7 @@ public sealed class ManagedRuntimeUpdaterTests : IDisposable
     }
 
     [Fact]
-    public async Task Without_consent_scheduled_maintenance_makes_no_online_request_but_a_manual_check_still_does()
+    public async Task Without_consent_scheduled_maintenance_refreshes_metadata_but_makes_no_runtime_request()
     {
         FakeHost h = HostWithCatalog(Cand("b200", "13.1"));
         int discovery = 0, builds = 0;
@@ -580,14 +583,14 @@ public sealed class ManagedRuntimeUpdaterTests : IDisposable
         AutoMaintenanceService svc = MakeMaintenance(h, obs, out _, () => discovery++, () => builds++);
         svc.UpdateSettings(null, null, keepRuntimesUpdated: false);
         MaintenanceReport scheduled = await svc.RunAsync("startup", default);
-        Assert.Equal(0, discovery);
+        Assert.Equal(1, discovery); // metadata discovery is allowed without runtime-download consent
         Assert.Equal(0, builds);
         Assert.Equal("disabled", scheduled.RuntimeUpdateOutcome);
         Assert.Empty(h.Activations);
         Assert.DoesNotContain(h.Calls, c => c.StartsWith("stage:", StringComparison.Ordinal));
 
         await svc.RunAsync("manual", default);
-        Assert.Equal(1, discovery);
+        Assert.Equal(2, discovery);
         Assert.Equal(1, builds);
         Assert.Empty(h.Activations);   // a manual check proposes; it never downloads without consent
     }
@@ -608,5 +611,42 @@ public sealed class ManagedRuntimeUpdaterTests : IDisposable
         svc.UpdateSettings(null, null, keepRuntimesUpdated: true);
         await svc.TickRuntimeUpdateAsync(default);
         Assert.Equal("b200", h.Active.Tag);
+    }
+
+    [Fact]
+    public async Task Runtime_update_now_is_blocked_by_master_internet_switch()
+    {
+        FakeHost h = HostWithCatalog(Cand("b200", "13.1"));
+        var obs = new List<RuntimeUpdateObservation>();
+        bool internet = false;
+        AutoMaintenanceService svc = MakeMaintenance(h, obs, out _, internetEnabled: () => internet);
+
+        RuntimeUpdateRunResult result = await svc.RunRuntimeUpdateAsync(force: true, default);
+
+        Assert.Equal("disabled", result.Outcome);
+        Assert.Empty(h.Calls);
+        Assert.Equal("b100", h.Active.Tag);
+    }
+
+    [Fact]
+    public async Task Runtime_update_is_cancelled_when_master_internet_switch_goes_off()
+    {
+        FakeHost h = HostWithCatalog(Cand("b200", "13.1"));
+        var enteredStage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.StageHang = async () => { enteredStage.SetResult(); await releaseStage.Task; };
+        using var internetOff = new CancellationTokenSource();
+        AutoMaintenanceService svc = MakeMaintenance(h, new List<RuntimeUpdateObservation>(), out _,
+            internetEnabled: () => true, internetSwitchOffToken: () => internetOff.Token);
+
+        Task<RuntimeUpdateRunResult> running = svc.RunRuntimeUpdateAsync(force: true, default);
+        await enteredStage.Task;
+        internetOff.Cancel();
+        releaseStage.SetResult();
+        RuntimeUpdateRunResult result = await running;
+
+        Assert.Equal("cancelled_internet_off", result.Outcome);
+        Assert.Equal("b100", h.Active.Tag);
+        Assert.Empty(h.Activations);
     }
 }

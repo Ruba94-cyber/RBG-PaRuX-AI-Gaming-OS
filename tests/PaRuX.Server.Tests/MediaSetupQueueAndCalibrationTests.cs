@@ -1,0 +1,512 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "parux-c-tests-" + Guid.NewGuid().ToString("N"));
+
+    public MediaSetupQueueAndCalibrationTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
+    }
+
+    // ---- C1: MediaSetupService FIFO queue & shared ComfyUI -----------------------------------------------------
+
+    [Fact]
+    public async Task MediaSetupService_queues_multiple_engines_FIFO_and_skips_shared_comfy_steps()
+    {
+        var executed = new List<(string Type, string StepId)>();
+        bool comfyInstalled = false;
+        var imageGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var videoGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var installedTypes = new HashSet<string>(StringComparer.Ordinal);
+
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (type, _) =>
+            {
+                bool ready = installedTypes.Contains(type);
+                var steps = new List<MediaSetupStep>
+                {
+                    comfyInstalled
+                        ? new(MediaSetupPlanner.ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Done, 0, "Installed.")
+                        : new(MediaSetupPlanner.ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Pending, 100, "Install ComfyUI"),
+                    ready
+                        ? new(MediaSetupPlanner.CheckpointStepIdFor(type), type + " model", MediaSetupStepState.Done, 0, "Installed.")
+                        : new(MediaSetupPlanner.CheckpointStepIdFor(type), type + " model", MediaSetupStepState.Pending, 100, "Download model")
+                };
+                return new MediaSetupPlan(steps);
+            },
+            StepOverride = async (step, type, ct) =>
+            {
+                executed.Add((type, step.Id));
+                if (type == "image" && step.Id == MediaSetupPlanner.ComfyStepId)
+                {
+                    await imageGate.Task.WaitAsync(ct);
+                    comfyInstalled = true;
+                }
+                else if (type == "image" && step.Id == MediaSetupPlanner.CheckpointStepIdFor("image"))
+                {
+                    installedTypes.Add("image");
+                }
+                else if (type == "video")
+                {
+                    await videoGate.Task.WaitAsync(ct);
+                    installedTypes.Add("video");
+                }
+                else if (type == "edit")
+                {
+                    installedTypes.Add("edit");
+                    allDone.TrySetResult();
+                }
+            }
+        };
+
+        Assert.False(service.IsBusy);
+
+        MediaSetupStatus imageStart = service.Start("image");
+        Assert.Equal("running", imageStart.State);
+        Assert.True(service.IsBusy);
+
+        MediaSetupStatus videoStart = service.Start("video");
+        Assert.Equal("queued", videoStart.State);
+        Assert.Contains("Queued — starts automatically after image finishes.", videoStart.Message);
+
+        // Duplicate Start("video") while queued does not re-enqueue.
+        MediaSetupStatus videoAgain = service.Start("video");
+        Assert.Equal("queued", videoAgain.State);
+
+        MediaSetupStatus editStart = service.Start("edit");
+        Assert.Equal("queued", editStart.State);
+
+        // Start("image") while image is active returns current running status.
+        MediaSetupStatus imageAgain = service.Start("image");
+        Assert.Equal("running", imageAgain.State);
+
+        // GetStatus reports queued with shared ComfyUI note for video, and leaves unqueued speech as idle.
+        MediaSetupStatus videoStatus = service.GetStatus("video");
+        Assert.Equal("queued", videoStatus.State);
+        Assert.Contains("ComfyUI", videoStatus.Message);
+        Assert.NotEqual("queued", service.GetStatus("speech").State);
+        Assert.NotEqual("waiting", service.GetStatus("speech").State);
+
+        // Release image -> video runs next (skipping ComfyUI because image installed it) -> edit runs next.
+        imageGate.SetResult();
+        await Task.Delay(50);
+        videoGate.SetResult();
+        await allDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Wait briefly for RunAsync finally block to finish clearing IsBusy.
+        for (int i = 0; i < 50 && service.IsBusy; i++) await Task.Delay(20);
+        Assert.False(service.IsBusy);
+
+        Assert.Equal(new[]
+        {
+            ("image", MediaSetupPlanner.ComfyStepId),
+            ("image", MediaSetupPlanner.CheckpointStepIdFor("image")),
+            ("video", MediaSetupPlanner.CheckpointStepIdFor("video")),
+            ("edit", MediaSetupPlanner.CheckpointStepIdFor("edit"))
+        }, executed);
+    }
+
+    [Fact]
+    public async Task MediaSetupService_cancel_removes_queued_item_without_stopping_active_run()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executed = new List<string>();
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (type, _) => new MediaSetupPlan(new[]
+            {
+                executed.Contains(type)
+                    ? new MediaSetupStep("s-" + type, type, MediaSetupStepState.Done, 0, "Done")
+                    : new MediaSetupStep("s-" + type, type, MediaSetupStepState.Pending, 100, "Pending")
+            }),
+            StepOverride = async (_, type, ct) =>
+            {
+                if (type == "image") await gate.Task.WaitAsync(ct);
+                executed.Add(type);
+            }
+        };
+
+        service.Start("image");
+        Assert.Equal("queued", service.Start("video").State);
+        service.Cancel("video");
+
+        Assert.NotEqual("queued", service.GetStatus("video").State);
+        Assert.Equal("running", service.GetStatus("image").State);
+
+        gate.SetResult();
+        for (int i = 0; i < 50 && service.IsBusy; i++) await Task.Delay(20);
+        Assert.False(service.IsBusy);
+        Assert.Equal(new[] { "image" }, executed);
+    }
+
+    [Fact]
+    public async Task MediaSetupService_start_issued_while_active_run_finishes_is_not_stranded_in_queue()
+    {
+        // Regression: the drain used to leave the queue empty while the run task was still incomplete, so a Start that
+        // observed "running" enqueued its type after the last drain and nothing ever started it.
+        var imageGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var videoRan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executed = new List<string>();
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (type, _) => new MediaSetupPlan(new[]
+            {
+                new MediaSetupStep("s-" + type, type, MediaSetupStepState.Pending, 100, "Pending")
+            }),
+            StepOverride = async (_, type, ct) =>
+            {
+                if (type == "image") await imageGate.Task.WaitAsync(ct);
+                lock (executed) executed.Add(type);
+                if (type == "video") videoRan.TrySetResult();
+            }
+        };
+
+        Assert.Equal("running", service.Start("image").State);
+
+        // Release the active run and immediately issue Start for another type, racing the run's completion and drain.
+        imageGate.SetResult();
+        string racing = service.Start("video").State;
+        Assert.Contains(racing, new[] { "queued", "running" });
+
+        await videoRan.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        for (int i = 0; i < 100 && service.IsBusy; i++) await Task.Delay(20);
+        Assert.False(service.IsBusy);
+        lock (executed) Assert.Equal(new[] { "image", "video" }, executed);
+    }
+
+    [Fact]
+    public void StartPresenter_and_MediaEngineHubPresenter_handle_queued_and_unqueued_cards()
+    {
+        var model = new StartModelInput(true, null, "Model", 1000, "fits", true, false, 0, false);
+        var queuedEn = ModelHubStartPresenter.Build(new[]
+        {
+            new StartCapabilityInput("video", new StartEngineInput("Video engine", true, false, "queued", 1000, 0, false, null), model),
+            new StartCapabilityInput("edit", new StartEngineInput("Edit engine", true, false, "idle", 1000, 0, false, null), model)
+        }, italian: false);
+
+        Assert.Equal(StartReadiness.Installing, queuedEn[0].Readiness);
+        Assert.Equal(StartStepState.Queued, queuedEn[0].Steps[0].State);
+        Assert.Equal("Queued…", queuedEn[0].StatusText);
+        Assert.False(queuedEn[0].Primary.Enabled);
+
+        Assert.Equal(StartReadiness.NeedsSetup, queuedEn[1].Readiness);
+        Assert.Equal(StartStepState.Todo, queuedEn[1].Steps[0].State);
+        Assert.True(queuedEn[1].Primary.Enabled);
+        Assert.Equal(StartActionKind.InstallEngine, queuedEn[1].Primary.Kind);
+
+        var queuedIt = ModelHubStartPresenter.Build(new[]
+        {
+            new StartCapabilityInput("video", new StartEngineInput("Motore video", true, false, "waiting", 1000, 0, false, null), model)
+        }, italian: true).Single();
+        Assert.Equal(StartReadiness.Installing, queuedIt.Readiness);
+        Assert.Equal("In coda…", queuedIt.StatusText);
+        Assert.False(queuedIt.Primary.Enabled);
+
+        MediaEngineDefinition videoDef = MediaEngineHubPresenter.Engines.First(e => e.Type == "video");
+        MediaEngineHubCard hubQueued = MediaEngineHubPresenter.Present(videoDef, new MediaSetupStatus
+        {
+            State = "queued",
+            Ready = false,
+            Message = "Queued — starts automatically after image finishes."
+        });
+        Assert.Equal("Queued", hubQueued.StatusLine);
+        Assert.Equal("Queued", hubQueued.ButtonLabel);
+        Assert.False(hubQueued.ButtonEnabled);
+        Assert.Contains("after image finishes", hubQueued.Detail);
+
+        MediaEngineHubCard hubIdle = MediaEngineHubPresenter.Present(videoDef, new MediaSetupStatus { State = "idle", Ready = false });
+        Assert.Equal("Install", hubIdle.ButtonLabel);
+        Assert.True(hubIdle.ButtonEnabled);
+    }
+
+    // ---- C2: ComfyMediaOptimizer setup-busy & missing-model guards ---------------------------------------------
+
+    private sealed class FakeComfyHarness : IComfyCalibrationHarness
+    {
+        public bool Gaming, Busy;
+        public ComfyEngineSnapshot Snapshot = null!;
+        public int RunCalls;
+
+        public bool IsGamingActive() => Gaming;
+        public bool IsBusy() => Busy;
+        public Task<ComfyEngineSnapshot> InspectAsync(CancellationToken ct) => Task.FromResult(Snapshot);
+        public Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct)
+        {
+            RunCalls++;
+            var samples = new List<ComfyRunSample>
+            {
+                new(ComfyMediaOptimizer.SeedFor(0), 10.0, "0.png"),
+                new(ComfyMediaOptimizer.SeedFor(1), 5.0, "1.png")
+            };
+            return Task.FromResult(new ComfyCandidateRun(samples, 4L << 30, 2.0));
+        }
+        public Task<ComfyImageComparison> CompareAsync(string referenceImage, string candidateImage, CancellationToken ct) =>
+            Task.FromResult(new ComfyImageComparison(true, 1.0));
+    }
+
+    private static ComfyCapabilities AllCaps => ComfyHelpParser.Parse("--enable-dynamic-vram --reserve-vram X --cuda-malloc");
+
+    private static ComfyEngineSnapshot SnapshotWithModel(long diffusionBytes, bool hasCompleteModel) =>
+        new("hw1", "0.44.0", "2.14.1+cu130", diffusionBytes > 0 ? "m1" : "unknown", diffusionBytes > 0 ? "model" : "unknown",
+            new ComfyGpuFacts("NVIDIA GeForce RTX 5080", 16L << 30, 15L << 30, 12.0, "617.14", true, true),
+            new ComfyModelFootprint(diffusionBytes, 4L << 30, 335_000_000, 1024, 1024),
+            new ComfyEnvironmentFacts(true, false, false, false),
+            AllCaps,
+            hasCompleteModel);
+
+    [Fact]
+    public async Task ComfyMediaOptimizer_skips_while_setup_is_busy_and_when_no_complete_model_without_24h_backoff()
+    {
+        DateTime now = new(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc);
+        var harness = new FakeComfyHarness { Snapshot = SnapshotWithModel(0, hasCompleteModel: false) };
+        var store = new ComfyOptimizationStore(_dir);
+        var hist = new LocalBenchmarkHistoryStore(_dir);
+        var tuning = new ModelTuningTracker(() => now);
+        bool setupBusy = true;
+        var opt = new ComfyMediaOptimizer(harness, store, hist, () => now)
+        {
+            Tuning = tuning,
+            IsSetupBusy = () => setupBusy
+        };
+
+        opt.QueueCheckpoint("C:/models/z.safetensors", "z");
+        now = now.AddSeconds(5);
+        // Inside CheckpointGrace: updates Tuning waiting message with countdown.
+        Assert.Null(await opt.TickAsync(true, default));
+        Assert.Contains("Waiting: media engine setup is in progress", tuning.Snapshot().Items.Single().Reason);
+
+        // RunAsync while setup busy defers cleanly without calling harness.
+        ComfyOptimizationRecord deferred = await opt.RunAsync(true, default);
+        Assert.Equal("deferred", deferred.Outcome);
+        Assert.Equal(0, harness.RunCalls);
+
+        setupBusy = false;
+        now = now.AddSeconds(30);
+        // No complete model on disk -> skips cleanly, no failure, no 24h backoff.
+        Assert.Null(await opt.TickAsync(true, default));
+        Assert.Equal(0, harness.RunCalls);
+        ComfyOptimizationRecord notApplicable = await opt.RunAsync(false, default);
+        Assert.Equal("not_applicable", notApplicable.Outcome);
+        Assert.Equal(0, harness.RunCalls);
+
+        // Now a complete model is installed -> runs on the very next tick (proving _lastFailureUtc was NOT set!).
+        harness.Snapshot = SnapshotWithModel(4L << 30, hasCompleteModel: true);
+        ComfyOptimizationRecord? ran = await opt.TickAsync(true, default);
+        Assert.NotNull(ran);
+        Assert.True(harness.RunCalls > 0);
+    }
+
+    // ---- C2: Non-Z-Image model calibration selection in ComfyCalibrationHarness -------------------------------
+
+    private void WriteDummyFile(string relativePath, int sizeBytes = 1024)
+    {
+        string path = Path.Combine(_dir, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, new byte[sizeBytes]);
+    }
+
+    private static void WriteSafetensorsHeader(string path, params string[] tensorNames)
+    {
+        var entries = tensorNames.Select((name, i) =>
+            "\"" + name + "\":{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[" + i + "," + (i + 1) + "]}");
+        byte[] header = Encoding.UTF8.GetBytes("{" + string.Join(",", entries) + "}");
+        byte[] file = new byte[sizeof(ulong) + header.Length + tensorNames.Length];
+        BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(0, sizeof(ulong)), (ulong)header.Length);
+        header.CopyTo(file, sizeof(ulong));
+        File.WriteAllBytes(path, file);
+    }
+
+    private ComfyCalibrationHarness NewHarness() => new(new ComfyHarnessOptions
+    {
+        PythonExe = Path.Combine(_dir, "python.exe"),
+        MainPy = Path.Combine(_dir, "main.py"),
+        WorkingDirectory = _dir,
+        DataRoot = Path.Combine(_dir, "cal-data")
+    });
+
+    [Fact]
+    public void Harness_returns_null_when_no_complete_model_and_selects_non_zimage_families_with_exact_filenames()
+    {
+        ComfyCalibrationHarness harness = NewHarness();
+
+        // Empty models folder -> null target (never hardcodes missing z_image_turbo_nvfp4.safetensors).
+        Assert.Null(harness.ResolveCalibrationTarget());
+
+        // Z-Image without companions -> still null.
+        WriteDummyFile("models/diffusion_models/z_image_turbo_bf16.safetensors");
+        Assert.Null(harness.ResolveCalibrationTarget());
+
+        // Add SDXL checkpoint (requires no external companions) -> selects sdxl-checkpoint-api.json with exact filename.
+        WriteDummyFile("models/checkpoints/sd_xl_base_1.0.safetensors");
+        var sdxl = harness.ResolveCalibrationTarget();
+        Assert.NotNull(sdxl);
+        Assert.Equal("sdxl", sdxl!.FamilyId);
+        Assert.Equal("sdxl-checkpoint-api.json", sdxl.TemplateFile);
+        Assert.Equal("sd_xl_base_1.0.safetensors", sdxl.Workflow["prompt"]!["1"]!["inputs"]!["ckpt_name"]!.GetValue<string>());
+
+        // Remove SDXL, add Flux2-Klein + companions -> builds lightweight t2i workflow without LoadImage.
+        File.Delete(Path.Combine(_dir, "models/checkpoints/sd_xl_base_1.0.safetensors"));
+        WriteDummyFile("models/diffusion_models/flux-2-klein-4b.safetensors");
+        WriteDummyFile("models/text_encoders/qwen_3_4b.safetensors");
+        WriteDummyFile("models/vae/flux2-vae.safetensors");
+        var klein = harness.ResolveCalibrationTarget();
+        Assert.NotNull(klein);
+        Assert.Equal("flux2-klein", klein!.FamilyId);
+        Assert.Null(klein.Workflow["prompt"]!["4"]); // LoadImage removed for lightweight calibration
+        string saveNode = ComfyCalibrationHarness.PatchWorkflowForRun((JsonObject)klein.Workflow["prompt"]!, 42, 0, Path.Combine(_dir, "cal-data"));
+        Assert.Equal("19", saveNode);
+        Assert.Equal(42L, klein.Workflow["prompt"]!["13"]!["inputs"]!["noise_seed"]!.GetValue<long>());
+
+        // Add ae.safetensors so Z-Image is now complete -> Z-Image wins with exact bf16 filename.
+        WriteDummyFile("models/vae/ae.safetensors");
+        var zImage = harness.ResolveCalibrationTarget();
+        Assert.NotNull(zImage);
+        Assert.Equal("z-image", zImage!.FamilyId);
+        Assert.Equal("z-image-smoke-api.json", zImage.TemplateFile);
+        Assert.Equal("z_image_turbo_bf16.safetensors", zImage.Workflow["prompt"]!["1"]!["inputs"]!["unet_name"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Harness_prefers_active_sdxl_override_over_available_zimage_but_defaults_to_zimage()
+    {
+        string previousDataRoot = PaRuXDataRoot.Path;
+        string isolatedDataRoot = Path.Combine(_dir, "override-data");
+        PaRuXDataRoot.UseForTests(isolatedDataRoot);
+        using IDisposable rootScope = LocalAiPaths.UseRootForTests(Path.Combine(_dir, "override-root"));
+        try
+        {
+            Directory.CreateDirectory(LocalAiPaths.CheckpointsPath);
+            Directory.CreateDirectory(LocalAiPaths.DiffusionModelsPath);
+            string modelsRoot = Path.Combine(LocalAiPaths.ComfyApp, "models");
+            Directory.CreateDirectory(Path.Combine(modelsRoot, "text_encoders"));
+            Directory.CreateDirectory(Path.Combine(modelsRoot, "vae"));
+            WriteSafetensorsHeader(Path.Combine(LocalAiPaths.CheckpointsPath, "sd_xl_base_1.0.safetensors"),
+                "model.diffusion_model.input_blocks.0.0.weight",
+                "conditioner.embedders.0.transformer.text_model.embeddings.position_embedding.weight",
+                "conditioner.embedders.1.model.ln_final.bias",
+                "first_stage_model.encoder.conv_in.weight");
+            WriteSafetensorsHeader(Path.Combine(LocalAiPaths.DiffusionModelsPath, "z_image_turbo_bf16.safetensors"),
+                "noise_refiner.0.w", "context_refiner.0.w", "cap_embedder.0.w", "x_embedder.w");
+            File.WriteAllBytes(Path.Combine(modelsRoot, "text_encoders", "qwen_3_4b.safetensors"), new byte[1024]);
+            File.WriteAllBytes(Path.Combine(modelsRoot, "vae", "ae.safetensors"), new byte[1024]);
+
+            var harness = new ComfyCalibrationHarness(new ComfyHarnessOptions
+            {
+                PythonExe = Path.Combine(_dir, "python.exe"),
+                MainPy = Path.Combine(_dir, "main.py"),
+                WorkingDirectory = _dir,
+                DataRoot = Path.Combine(_dir, "cal-data"),
+                ModelRoots = new[] { modelsRoot }
+            });
+
+            // An active override must identify the measured workload even when the default family is installed.
+            LocalAiPaths.SetMediaCheckpointOverride("image", "sd_xl_base_1.0.safetensors");
+            ComfyCalibrationHarness.CalibrationWorkflowTarget? overridden = harness.ResolveCalibrationTarget();
+            Assert.NotNull(overridden);
+            Assert.Equal("sdxl", overridden!.FamilyId);
+            Assert.Equal("sdxl-checkpoint-api.json", overridden.TemplateFile);
+
+            LocalAiPaths.ClearMediaCheckpointOverride("image");
+            ComfyCalibrationHarness.CalibrationWorkflowTarget? defaultTarget = harness.ResolveCalibrationTarget();
+            Assert.NotNull(defaultTarget);
+            Assert.Equal("z-image", defaultTarget!.FamilyId);
+            Assert.Equal("z-image-smoke-api.json", defaultTarget.TemplateFile);
+        }
+        finally
+        {
+            PaRuXDataRoot.UseForTests(previousDataRoot);
+        }
+    }
+
+    // ---- C3: ModelTuningPresenter EN+IT & IdleCalibrationService 120s threshold / RunNowAsync ------------------
+
+    [Fact]
+    public void ModelTuningPresenter_localizes_EN_and_IT_and_explains_queued_state_clearly()
+    {
+        DateTime now = new(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc);
+        var queued = new ModelTuningStatusDto
+        {
+            Items = new List<ModelTuningItemDto>
+            {
+                new()
+                {
+                    Id = "media|z|w",
+                    Kind = "media",
+                    ModelLabel = "z_image_turbo",
+                    State = ModelTuningStates.Queued,
+                    Reason = "Starts shortly if the PC is idle",
+                    UpdatedUtc = now
+                }
+            }
+        };
+
+        ModelTuningViewModel en = ModelTuningPresenter.Present(queued, now, italian: false);
+        Assert.True(en.Visible);
+        Assert.True(en.CanRunNow);
+        Assert.Equal("media", en.Kind);
+        Assert.Contains("no download", en.Detail);
+        Assert.Contains("~20s idle", en.Detail);
+
+        ModelTuningViewModel it = ModelTuningPresenter.Present(queued, now, italian: true);
+        Assert.True(it.Visible);
+        Assert.True(it.CanRunNow);
+        Assert.StartsWith("Ottimizzazione per il tuo PC:", it.Title);
+        Assert.Contains("In coda", it.Title);
+        Assert.Contains("nessun download", it.Detail);
+        Assert.Contains("Parte automaticamente dopo ~20s di inattività", it.Detail);
+        Assert.Contains("non scarica", ModelTuningPresenter.GetSettingsExplanation(italian: true).ToLowerInvariant());
+    }
+
+    [Fact]
+    public async Task IdleCalibrationService_enforces_120s_fresh_threshold_and_supports_RunNowAsync()
+    {
+        DateTime now = new(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc);
+        string modelPath = Path.Combine(_dir, "model.gguf");
+        File.WriteAllBytes(modelPath, new byte[4096]);
+        var activity = new GenerationActivityTracker(() => now);
+        var registry = new IdleCalibrationRegistry(Path.Combine(_dir, "reg"));
+        var started = new List<RuntimeOptimizationRequest>();
+
+        var deps = new IdleCalibrationDependencies
+        {
+            UtcNow = () => now,
+            Settings = () => new AutoMaintenanceSettings { Enabled = true, CalibrateWhenIdle = true, IntervalHours = 24 },
+            IsGamingActive = () => false,
+            IsOnBattery = () => false,
+            GpuUtilizationPercent = _ => Task.FromResult<int?>(0),
+            Targets = () => new[] { new CalibrationTarget(modelPath, "chat") },
+            HasFreshModel = () => true,
+            IsFreshModel = _ => true,
+            Environment = _ => Task.FromResult<CalibrationEnvironment?>(new CalibrationEnvironment("text-cuda", "b1", "gpu1")),
+            Start = req => { started.Add(req); return new RuntimeOptimizationRun { Id = "r1", Status = "running", Trigger = req.Trigger, Workload = req.Workload, ModelPath = req.ModelPath }; },
+            Get = _ => null,
+            Cancel = _ => true
+        };
+        var svc = new IdleCalibrationService(deps, activity, registry, TimeSpan.FromMinutes(10));
+        Assert.Equal(TimeSpan.FromSeconds(120), IdleCalibrationService.FreshModelIdleThreshold);
+
+        // At 30s uptime/idle it must NOT start yet (120s protection).
+        now = now.AddSeconds(30);
+        Assert.Equal("not_idle", await svc.TickAsync(default));
+        Assert.Empty(started);
+
+        // Manual RunNowAsync bypasses the 120s wait and starts immediately.
+        string runNow = await svc.RunNowAsync(default);
+        Assert.StartsWith("started:", runNow);
+        Assert.Single(started);
+        Assert.Equal("manual", started[0].Trigger);
+    }
+}

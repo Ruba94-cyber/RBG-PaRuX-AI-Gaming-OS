@@ -355,6 +355,9 @@ namespace PaRuX.Views
                 RefreshVisibleSettingsCategory();
         }
 
+        /// <summary>Opens the media engine settings (used by Model Hub speech handoff).</summary>
+        internal void ShowMediaGenerationSection() => SelectSettingsCategory("Media Generation");
+
         private void SettingsCompactCategoryPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_syncingCompactSettingsCategory) return;

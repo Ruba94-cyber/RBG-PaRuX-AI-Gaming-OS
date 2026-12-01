@@ -30,6 +30,12 @@ internal static class MediaCheckpointResolution
     /// <summary>Node that loads the diffusion model in every media template. Each template is patched there.</summary>
     public const string UnetNode = "1";
 
+    internal const string GgufUnavailableMessage = "GGUF diffusion models are not supported yet: PaRuX cannot verify the required ComfyUI-GGUF node and workflow. Choose a supported safetensors model.";
+
+    internal static bool IsGguf(string? path) => path is not null
+        && (path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".gguf.partial", StringComparison.OrdinalIgnoreCase));
+
     public static string TemplatePathFor(string type) => type switch
     {
         "image" => LocalAiPaths.ImageWorkflowTemplate,
@@ -49,6 +55,7 @@ internal static class MediaCheckpointResolution
         MediaCheckpointEffective effective = ApplyCapabilityMode(type, ResolveBase(type), forJob: true);
         if (effective.Routing is { IsRefusal: true } refusal)
             throw new MediaRoutingRefusedException(refusal.Capability, refusal.RefusalCode!, refusal.Trace, refusal.Explanation);
+        if (IsGguf(effective.File) && !ComfyGgufNodeService.VerifiedForGates()) throw new InvalidDataException(GgufUnavailableMessage);
         return WithFamily(type, effective);
     }
 
@@ -264,8 +271,28 @@ internal static class MediaCheckpointResolution
     public static void EnsureFamilyAllowed(string type, string filePath, out MediaDependencyError? refusal)
     {
         refusal = null;
+        if (IsGguf(filePath) && !ComfyGgufNodeService.VerifiedForGates())
+        {
+            refusal = BuildFamilyRefusal("checkpoint_gguf_unsupported", filePath, GgufUnavailableMessage,
+                "Choose a supported .safetensors model.");
+            throw new InvalidDataException(GgufUnavailableMessage);
+        }
         MediaCompanionRegistry registry = MediaCompanionRegistry.Shipped;
         IReadOnlyList<RegistryFamily> allowed = registry.SupportedFor(type);
+        if (IsGguf(filePath))
+        {
+            // A GGUF has no safetensors header: identify the family from its name, and only for diffusion (UNet) families
+            // that the GGUF loader serves. Anything else stays refused.
+            MediaFamilyDetection hint = MediaFamilyDetector.DetectByNameHint(Path.GetFileName(filePath), registry, null);
+            RegistryFamily? fam = hint.FamilyId is null ? null : allowed.FirstOrDefault(f => f.Id == hint.FamilyId);
+            if (fam is null || fam.MainLoader?.Folder == "checkpoints")
+            {
+                string message = "PaRuX could not match this GGUF file to a " + type + " diffusion model it can load with the GGUF loader.";
+                refusal = BuildFamilyRefusal("checkpoint_gguf_family_unidentified", filePath, message, "Choose a supported model.");
+                throw new InvalidDataException(message);
+            }
+            return;
+        }
         if (allowed.Count == 0)
             throw new InvalidDataException("PaRuX has no workflow for the " + type + " type, so no checkpoint can be assigned to it.");
 

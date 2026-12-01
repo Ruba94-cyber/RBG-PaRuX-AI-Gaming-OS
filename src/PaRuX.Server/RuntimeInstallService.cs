@@ -28,10 +28,34 @@ public sealed class RuntimeInstallService
         public Action? Changed;
         /// <summary>Stage-only installs: the CUDA toolkit folder the build was staged under.</summary>
         public string? StagedToolkit;
+        /// <summary>The caller asked for a resident runtime to be unloaded before this job changes it. Kept across resume.</summary>
+        public bool AutoUnload;
+        /// <summary>Model path of the text runtime this job unloaded; reloaded once the job ends (text only).</summary>
+        public string? UnloadedTextModelPath;
+        /// <summary>Text lifecycle version right after the auto-unload; any later start/stop means the owner acted.</summary>
+        public long UnloadedAtTextVersion;
         public Entry(RuntimeInstallStatus status, Func<CancellationTokenSource> cancellationTokenSourceFactory)
         {
             Status = status;
             Cancellation = cancellationTokenSourceFactory();
+        }
+    }
+
+    private sealed class RuntimeMaintenanceLease : IDisposable
+    {
+        private IDisposable? _activityLease;
+        private MediaExecutionCoordinator.Lease? _coordinatorLease;
+
+        public RuntimeMaintenanceLease(IDisposable? activityLease, MediaExecutionCoordinator.Lease coordinatorLease)
+        {
+            _activityLease = activityLease;
+            _coordinatorLease = coordinatorLease;
+        }
+
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref _coordinatorLease, null)?.Dispose();
+            Interlocked.Exchange(ref _activityLease, null)?.Dispose();
         }
     }
 
@@ -43,12 +67,24 @@ public sealed class RuntimeInstallService
     private readonly Func<Uri, bool>? _isTrustedDownloadUri;
     private readonly Action<IReadOnlyList<RuntimeInstallStatus>>? _saveJobSnapshot;
     private readonly Func<CancellationTokenSource> _cancellationTokenSourceFactory;
+    private readonly Func<GenerationActivityTracker?> _getGenerationActivityTracker;
+    private readonly Func<int?> _getTextProcessId;
+    private readonly Func<bool> _stopText;
+    private readonly Func<int?> _getMediaProcessId;
+    private readonly Func<bool> _stopMedia;
+    private readonly Func<string?> _getActiveMediaOwner;
+    private readonly TimeSpan _autoUnloadTimeout;
+    private readonly Func<string?> _getActiveTextModelPath;
+    private readonly Func<bool> _isGamingActive;
+    private readonly Func<string, CancellationToken, Task<LocalAiProcessManager.RuntimeResult>> _reloadTextModel;
+    private readonly Func<long> _textLifecycleVersion;
     private readonly ConcurrentDictionary<string, Entry> _jobs = new();
     private readonly SemaphoreSlim _installGate = new(1, 1);
     private readonly object _persistGate = new();
 
-    public RuntimeInstallService(LocalAiProcessManager process, HttpClient? httpClient = null)
-        : this(process, httpClient, new GpuInventoryService(), new ComfyRuntimeStore(), null) { }
+    public RuntimeInstallService(LocalAiProcessManager process, HttpClient? httpClient = null, IServiceProvider? services = null)
+        : this(process, httpClient, new GpuInventoryService(), new ComfyRuntimeStore(), null,
+            generationActivity: services?.GetService<GenerationActivityTracker>()) { }
 
     internal RuntimeInstallService(
         LocalAiProcessManager process,
@@ -58,8 +94,20 @@ public sealed class RuntimeInstallService
         RuntimeUpdateRegressionGuard? regressionGuard = null,
         Func<Uri, bool>? isTrustedDownloadUri = null,
         Action<IReadOnlyList<RuntimeInstallStatus>>? saveJobSnapshot = null,
-        Func<CancellationTokenSource>? cancellationTokenSourceFactory = null)
+        Func<CancellationTokenSource>? cancellationTokenSourceFactory = null,
+        GenerationActivityTracker? generationActivity = null,
+        Func<int?>? getTextProcessId = null,
+        Func<bool>? stopText = null,
+        Func<int?>? getMediaProcessId = null,
+        Func<bool>? stopMedia = null,
+        Func<string?>? getActiveMediaOwner = null,
+        TimeSpan? autoUnloadTimeout = null,
+        Func<string?>? getActiveTextModelPath = null,
+        Func<bool>? isGamingActive = null,
+        Func<string, CancellationToken, Task<LocalAiProcessManager.RuntimeResult>>? reloadTextModel = null,
+        Func<long>? textLifecycleVersion = null)
     {
+        _textLifecycleVersion = textLifecycleVersion ?? (() => _process.TextLifecycleVersion);
         _process = process;
         _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
         _gpu = gpuInventory;
@@ -68,6 +116,17 @@ public sealed class RuntimeInstallService
         _isTrustedDownloadUri = isTrustedDownloadUri;
         _saveJobSnapshot = saveJobSnapshot;
         _cancellationTokenSourceFactory = cancellationTokenSourceFactory ?? (() => new CancellationTokenSource());
+        _getGenerationActivityTracker = () => generationActivity;
+        _getTextProcessId = getTextProcessId ?? (() => _process.GetTextProcessId());
+        _stopText = stopText ?? (() => _process.StopText());
+        _getMediaProcessId = getMediaProcessId ?? (() => _process.GetMediaProcessId());
+        _stopMedia = stopMedia ?? (() => _process.StopMedia());
+        _getActiveMediaOwner = getActiveMediaOwner ?? (() => MediaExecutionCoordinator.Current.Snapshot().ActiveOwner);
+        _autoUnloadTimeout = autoUnloadTimeout ?? TimeSpan.FromSeconds(5);
+        // Defaults come from the process manager, so the production wiring in Program.cs needs no change.
+        _getActiveTextModelPath = getActiveTextModelPath ?? (() => _process.GetActiveTextModelPath());
+        _isGamingActive = isGamingActive ?? (() => _process.GamingActive);
+        _reloadTextModel = reloadTextModel ?? ((path, ct) => _process.StartTextAsync(ct, modelPathOverride: path));
         if (_http.DefaultRequestHeaders.UserAgent.Count == 0)
             _http.DefaultRequestHeaders.UserAgent.ParseAdd("PaRuX-RuntimeManager/1.0");
         LoadPersistedJobs();
@@ -242,7 +301,7 @@ public sealed class RuntimeInstallService
             throw new InvalidDataException("backend and tag are required.");
         ValidateBackend(request.Backend);
         ValidateReleaseTag(request.Tag);
-        EnsureBackendIdle(request.Backend);
+        using IDisposable? maintenance = EnsureBackendIdle(request.Backend, request.AutoUnload);
 
         if (request.Backend == MediaBackend)
         {
@@ -257,30 +316,127 @@ public sealed class RuntimeInstallService
             request.Backend == "text-cuda" ? request.CudaToolkit : null);
     }
 
-    public void ResetToDefault(string backend)
+    public void ResetToDefault(string backend, bool autoUnload = false)
     {
         ValidateBackend(backend);
-        EnsureBackendIdle(backend);
+        using IDisposable? maintenance = EnsureBackendIdle(backend, autoUnload);
         if (backend == MediaBackend)
             throw new InvalidDataException(
                 "media-comfyui has no fixed upstream default tag. Use rollback with tag \"legacy\" to restore the pre-managed portable build when it is available.");
         LocalAiPaths.ClearActiveRuntimeBuildTag(backend);
     }
 
-    private void EnsureBackendIdle(string backend)
+    /// <param name="unload">false = admission only: every check runs and the leases are held and released, but a loaded
+    /// runtime is left running. Callers use it before a job is persisted, so a failed save never leaves a model unloaded.</param>
+    /// <param name="entry">When a text model is unloaded, its path is recorded here so the job can reload it afterwards.</param>
+    private IDisposable? EnsureBackendIdle(string backend, bool autoUnload = false, bool unload = true, Entry? entry = null)
     {
         if (backend == MediaBackend)
         {
-            if (_process.GetMediaProcessId() != null)
-                throw new InvalidOperationException(
-                    "ComfyUI is currently running. Stop media generation first before changing the active ComfyUI build.");
-            return;
+            if (!MediaExecutionCoordinator.Current.TryAcquireMaintenance("runtime-maintenance:comfyui", out MediaExecutionCoordinator.Lease? mediaMaintenance))
+            {
+                string? activeOwner = _getActiveMediaOwner();
+                throw new InvalidOperationException(activeOwner != null
+                    ? "A media generation job is currently running. Wait for it to finish before updating ComfyUI."
+                    : "A media or text generation is active or queued. Wait for it to finish before changing the ComfyUI runtime.");
+            }
+
+            try
+            {
+                if (_getMediaProcessId() != null)
+                {
+                    if (!autoUnload)
+                        throw new InvalidOperationException(
+                            "ComfyUI is currently running. Stop media generation first before changing the active ComfyUI build.");
+                    if (unload)
+                    {
+                        _stopMedia();
+                        WaitForProcessExit(_getMediaProcessId, _autoUnloadTimeout);
+                        if (_getMediaProcessId() != null)
+                            throw new InvalidOperationException(
+                                "ComfyUI is still running and could not be unloaded automatically. Stop it in Runtime Manager before updating.");
+                    }
+                }
+
+                return mediaMaintenance;
+            }
+            catch
+            {
+                mediaMaintenance.Dispose();
+                throw;
+            }
         }
 
-        if (_process.GetTextProcessId() != null)
+        GenerationActivityTracker? activity = _getGenerationActivityTracker();
+        IDisposable? activityMaintenance = null;
+        if (activity != null)
+        {
+            if (!activity.TryBeginMaintenance(out activityMaintenance))
+            {
+                if (activity.ActiveRequests > 0)
+                    throw new InvalidOperationException(
+                        "A chat response is currently generating. Wait for it to finish or cancel it before updating the runtime.");
+                throw new InvalidOperationException("Another runtime update is in progress. Retry after it finishes.");
+            }
+        }
+        else if (autoUnload)
+        {
             throw new InvalidOperationException(
-                "A text model is currently loaded. Unload it first (POST /api/v1/models/library/unload) before changing the active "
-                + backend + " runtime build.");
+                "The runtime cannot be unloaded safely because generation activity tracking is unavailable.");
+        }
+
+        MediaExecutionCoordinator.Lease? coordinatorMaintenance = null;
+        try
+        {
+            if (!MediaExecutionCoordinator.Current.TryAcquireMaintenance(
+                    "runtime-maintenance:text", out coordinatorMaintenance))
+                throw new InvalidOperationException(
+                    "A text or media runtime operation is active or queued. Wait for it to finish before updating the runtime.");
+
+            if (_getTextProcessId() != null)
+            {
+                if (!autoUnload)
+                    throw new InvalidOperationException(
+                        "A text model is currently loaded. Unload it first (POST /api/v1/models/library/unload) before changing the active "
+                        + backend + " runtime build.");
+                if (unload)
+                {
+                    // Read before the stop: StopText clears the active-model record.
+                    string? loadedModelPath = _getActiveTextModelPath();
+                    _stopText();
+                    WaitForProcessExit(_getTextProcessId, _autoUnloadTimeout);
+                    if (_getTextProcessId() != null)
+                        throw new InvalidOperationException(
+                            "A text model is still loaded and could not be unloaded automatically. Unload it first (POST /api/v1/models/library/unload) before changing the active "
+                            + backend + " runtime build.");
+                    if (entry != null)
+                    {
+                        entry.UnloadedTextModelPath = loadedModelPath;
+                        entry.UnloadedAtTextVersion = _textLifecycleVersion();
+                    }
+                }
+            }
+            return new RuntimeMaintenanceLease(activityMaintenance, coordinatorMaintenance!);
+        }
+        catch
+        {
+            coordinatorMaintenance?.Dispose();
+            activityMaintenance?.Dispose();
+            throw;
+        }
+    }
+
+    private static void WaitForProcessExit(Func<int?> getProcessId, TimeSpan timeout)
+    {
+        if (getProcessId() == null) return;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (getProcessId() != null)
+        {
+            // The final sleep is clipped to what is left of the bound, so the wait never overruns it by a poll interval.
+            TimeSpan remaining = timeout - clock.Elapsed;
+            if (remaining <= TimeSpan.Zero) return;
+            Thread.Sleep(remaining < TimeSpan.FromMilliseconds(100) ? remaining : TimeSpan.FromMilliseconds(100));
+        }
     }
 
     public RuntimeInstallStatus CreateInstall(RuntimeInstallRequest request)
@@ -290,7 +446,8 @@ public sealed class RuntimeInstallService
             throw new InvalidDataException("backend and tag are required.");
         ValidateBackend(request.Backend);
         ValidateReleaseTag(request.Tag);
-        EnsureBackendIdle(request.Backend);
+        // Admission only: the runtime is unloaded after the job is persisted, never before.
+        using (EnsureBackendIdle(request.Backend, request.AutoUnload, unload: false)) { }
 
         string? normalizedVariant = null;
         if (request.Backend == MediaBackend && !string.IsNullOrWhiteSpace(request.Variant))
@@ -303,7 +460,8 @@ public sealed class RuntimeInstallService
         {
             Backend = request.Backend,
             Tag = request.Tag,
-            Variant = normalizedVariant
+            Variant = normalizedVariant,
+            AutoUnload = request.AutoUnload
         };
         var status = new RuntimeInstallStatus
         {
@@ -314,7 +472,7 @@ public sealed class RuntimeInstallService
             CreatedUtc = DateTime.UtcNow,
             UpdatedUtc = DateTime.UtcNow
         };
-        var entry = new Entry(status, _cancellationTokenSourceFactory) { Changed = PersistJobs };
+        var entry = new Entry(status, _cancellationTokenSourceFactory) { Changed = PersistJobs, AutoUnload = request.AutoUnload };
 
         // A new managed-runtime transfer must be recoverable before it is allowed to start.
         // Serialize admission with snapshot persistence so concurrent starts cannot create
@@ -334,6 +492,20 @@ public sealed class RuntimeInstallService
             }
             if (!persisted)
                 throw new IOException("The runtime install could not start because its job state could not be saved.");
+        }
+
+        // The job is recorded, so the resident runtime may now be unloaded. If the unload is refused, the job is withdrawn
+        // and the caller gets the same error as before the reorder.
+        try
+        {
+            using (EnsureBackendIdle(normalizedRequest.Backend, request.AutoUnload, unload: true, entry: entry)) { }
+        }
+        catch
+        {
+            _jobs.TryRemove(status.Id, out _);
+            entry.Cancellation.Dispose();
+            PersistJobs();
+            throw;
         }
 
         _ = Task.Run(() => RunInstallAsync(entry, normalizedRequest));
@@ -356,7 +528,10 @@ public sealed class RuntimeInstallService
             try
             {
                 if (_saveJobSnapshot is null)
+                {
+                    SaveAutoUnloadFlags();
                     RuntimeInstallJobStore.Save(LocalAiPaths.RuntimeInstallJobsFile, snapshot);
+                }
                 else
                     _saveJobSnapshot(snapshot);
                 return true;
@@ -374,12 +549,46 @@ public sealed class RuntimeInstallService
     private void LoadPersistedJobs()
     {
         bool changed = false;
+        HashSet<string> autoUnloadIds = LoadAutoUnloadFlags();
         foreach (RuntimeInstallStatus job in RuntimeInstallJobStore.Load(LocalAiPaths.RuntimeInstallJobsFile))
         {
             changed |= RuntimeInstallJobStore.MarkInterruptedIfUnfinished(job);
-            _jobs[job.Id] = new Entry(job, _cancellationTokenSourceFactory) { Changed = PersistJobs };
+            _jobs[job.Id] = new Entry(job, _cancellationTokenSourceFactory)
+            {
+                Changed = PersistJobs,
+                AutoUnload = autoUnloadIds.Contains(job.Id)
+            };
         }
         if (changed) PersistJobs();
+    }
+
+    private static string AutoUnloadFlagsFile => LocalAiPaths.RuntimeInstallJobsFile + ".autounload.json";
+
+    /// <summary>Records which jobs asked for auto-unload, so a job resumed after a Core restart keeps that choice. It sits beside
+    /// the job file because RuntimeInstallStatus belongs to the contracts project, which this service does not own.</summary>
+    private void SaveAutoUnloadFlags()
+    {
+        string path = AutoUnloadFlagsFile;
+        string[] ids = _jobs.Where(pair => pair.Value.AutoUnload).Select(pair => pair.Key).ToArray();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temporary = path + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(ids));
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    private static HashSet<string> LoadAutoUnloadFlags()
+    {
+        try
+        {
+            string path = AutoUnloadFlagsFile;
+            if (!File.Exists(path)) return new HashSet<string>(StringComparer.Ordinal);
+            return new HashSet<string>(JsonSerializer.Deserialize<List<string>>(File.ReadAllText(path)) ?? [], StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            Console.Error.WriteLine("Runtime install auto-unload flags could not be read: " + ex.Message);
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
     }
 
     public IReadOnlyList<RuntimeInstallStatus> ListJobs() =>
@@ -425,10 +634,13 @@ public sealed class RuntimeInstallService
                     ?? throw new InvalidDataException("Unknown ComfyUI portable variant \"" + variant + "\".");
             else if (backend != MediaBackend)
                 RejectTextVariant(variant);
-            EnsureBackendIdle(backend);
+            // Admission only, with the flag the original job was created with. The unload itself happens in RunInstallAsync,
+            // after the queued state is saved, so a failed save cannot leave the model unloaded.
+            using (EnsureBackendIdle(backend, entry.AutoUnload, unload: false)) { }
 
             previousStatus = Snapshot(entry);
-            request = new RuntimeInstallRequest { Backend = backend, Tag = tag, Variant = variant };
+            request = new RuntimeInstallRequest { Backend = backend, Tag = tag, Variant = variant, AutoUnload = entry.AutoUnload };
+            entry.UnloadedTextModelPath = null;
             replacedCancellation = entry.Cancellation;
             entry.Cancellation = _cancellationTokenSourceFactory();
             entry.Status.Variant = variant;
@@ -474,7 +686,7 @@ public sealed class RuntimeInstallService
         {
             await _installGate.WaitAsync(entry.Cancellation.Token);
             entered = true;
-            EnsureBackendIdle(request.Backend);
+            using (EnsureBackendIdle(request.Backend, request.AutoUnload, unload: true, entry: entry)) { }
             if (request.Backend == MediaBackend)
                 await RunComfyInstallAsync(entry, request);
             else
@@ -486,6 +698,66 @@ public sealed class RuntimeInstallService
         {
             if (entered) _installGate.Release();
         }
+
+        // Runs after the install gate is released and the job has reached its final stage, whatever that stage is.
+        await RestoreUnloadedTextModelAsync(entry, request.Backend);
+    }
+
+    /// <summary>Reloads the text model that auto-unload stopped for this job. It runs only when nothing else has started a text
+    /// runtime, no other runtime operation is active, and Gaming is off. Every outcome is recorded on the job; nothing is thrown.</summary>
+    private async Task RestoreUnloadedTextModelAsync(Entry entry, string backend)
+    {
+        string? modelPath;
+        long unloadedAt;
+        lock (entry.Gate)
+        {
+            modelPath = entry.UnloadedTextModelPath;
+            unloadedAt = entry.UnloadedAtTextVersion;
+            entry.UnloadedTextModelPath = null;
+        }
+        if (string.IsNullOrWhiteSpace(modelPath) || backend == MediaBackend) return;
+
+        string? note;
+        try
+        {
+            if (_textLifecycleVersion() != unloadedAt)
+                note = "The previous text model was not reloaded because a text model was started or unloaded during the update.";
+            else if (_isGamingActive())
+                note = "The previous text model was not reloaded because Gaming is active. Load it again when Gaming ends.";
+            else if (_getTextProcessId() != null)
+                note = "The previous text model was not reloaded because another text model is now loaded.";
+            else if (_getActiveMediaOwner() != null)
+                note = "The previous text model was not reloaded because another runtime operation is active. Load it again from Model Hub.";
+            else
+            {
+                using var reloadTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+                LocalAiProcessManager.RuntimeResult result = await _reloadTextModel(modelPath, reloadTimeout.Token);
+                note = result.Success
+                    ? "The previous text model was reloaded."
+                    : "The previous text model could not be reloaded: " + result.Message;
+            }
+        }
+        catch (Exception ex)
+        {
+            note = "The previous text model could not be reloaded: " + ex.Message;
+        }
+        AppendJobNote(entry, note);
+    }
+
+    private static void AppendJobNote(Entry entry, string note)
+    {
+        lock (entry.Gate)
+        {
+            // A failed or cancelled job reports through Error; a completed one through its performance message.
+            if (entry.Status.Stage is "failed" or "cancelled")
+                entry.Status.Error = string.IsNullOrEmpty(entry.Status.Error) ? note : entry.Status.Error + " " + note;
+            else
+                entry.Status.PerformanceMessage = string.IsNullOrEmpty(entry.Status.PerformanceMessage)
+                    ? note
+                    : entry.Status.PerformanceMessage + " " + note;
+            entry.Status.UpdatedUtc = DateTime.UtcNow;
+        }
+        entry.Changed?.Invoke();
     }
 
     /// <summary>
@@ -559,7 +831,7 @@ public sealed class RuntimeInstallService
         {
             try
             {
-                EnsureBackendIdle(request.Backend);
+                using IDisposable? maintenance = EnsureBackendIdle(request.Backend, request.AutoUnload);
                 SetStage(entry, "performance-check");
                 RuntimeRegressionEvidenceDto evidence = await _regressionGuard.EvaluateAsync(
                     request.Backend, originalTag, request.Tag, entry.Cancellation.Token);
@@ -633,7 +905,7 @@ public sealed class RuntimeInstallService
                 await SafeArchiveExtractor.ExtractAsync(cudaDependenciesZipPath, exeDir, entry.Cancellation.Token);
             MakeExecutable(exeDir);
 
-            if (!stageOnly) EnsureBackendIdle(request.Backend);
+            using IDisposable? maintenance = stageOnly ? null : EnsureBackendIdle(request.Backend, request.AutoUnload);
             SetStage(entry, "swapping");
             string? installedToolkit = isCuda
                 ? LocalAiPaths.ParseCudaToolkit(asset.Name) ?? LocalAiPaths.DefaultCudaToolkit
@@ -712,7 +984,7 @@ public sealed class RuntimeInstallService
             var alreadyInstalled = new ComfyBuildIdentity(request.Tag, preselected);
             try
             {
-                EnsureBackendIdle(MediaBackend);
+                using IDisposable? installedBuildMaintenance = EnsureBackendIdle(MediaBackend, request.AutoUnload);
                 if (_comfyStore.TryActivateInstalled(alreadyInstalled))
                 {
                     lock (entry.Gate) entry.Status.Variant = preselected;
@@ -746,7 +1018,7 @@ public sealed class RuntimeInstallService
 
             if (!stageOnly)
             {
-                EnsureBackendIdle(MediaBackend);
+                using IDisposable? downloadedBuildMaintenance = EnsureBackendIdle(MediaBackend, request.AutoUnload);
                 if (_comfyStore.TryActivateInstalled(identity))
                 {
                     MarkComfyManagedBestEffort();
@@ -774,7 +1046,7 @@ public sealed class RuntimeInstallService
                 Complete(entry);
                 return;
             }
-            EnsureBackendIdle(MediaBackend);
+            using IDisposable? swapMaintenance = EnsureBackendIdle(MediaBackend, request.AutoUnload);
             SetStage(entry, "swapping");
             _comfyStore.ActivateExtracted(portableRoot, identity);
             MarkComfyManagedBestEffort();

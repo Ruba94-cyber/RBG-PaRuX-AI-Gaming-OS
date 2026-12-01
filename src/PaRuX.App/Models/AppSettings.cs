@@ -85,6 +85,15 @@ namespace PaRuX.Models
         public List<ConsoleDisplayAssignment> ConsoleDisplays { get; set; } = new();
         public string ConsoleTargetDisplayId { get; set; } = string.Empty;
 
+        /// <summary>Streaming: StableId of the TV to switch to while streaming; empty = leave the display unchanged.</summary>
+        public string StreamingScreenStableId { get; set; } = string.Empty;
+        /// <summary>Streaming: "RefreshRate", "Resolution" or empty (no mode change).</summary>
+        public string StreamingModeKind { get; set; } = string.Empty;
+        /// <summary>Streaming: "120", "3840x2160" ... matching <see cref="StreamingModeKind"/>.</summary>
+        public string StreamingModeValue { get; set; } = string.Empty;
+        /// <summary>Streaming: the owner allowed PaRuX to change that display while streaming (restored on stop). Off by default.</summary>
+        public bool StreamingDisplayConsent { get; set; }
+
         /// <summary>Monitors the owner has seen (connected now or in the past) with the ones chosen as TV (<see cref="ConsoleTvEntry.Selected"/>).
         /// Identified by a hash of the monitor's EDID identity, so a TV is recognised again on any port. A Console start looks for ANY selected
         /// TV that is connected. <see cref="ConsoleDisplays"/> and <see cref="ConsoleTargetDisplayId"/> are derived from this list at each

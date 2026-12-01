@@ -50,25 +50,54 @@ internal static class MediaDiscoveryPolicy
 
     /// <summary>A file called model.safetensors would collide with every other such file in the managed checkpoint folder and make
     /// "installed" ambiguous, so discovery does not offer it.</summary>
+    /// <summary>Why a discovered media file cannot run in PaRuX's managed ComfyUI yet, or null when its family loader is supported.
+    /// Search results keep these files visible (so the owner knows they exist) but never offer them for download.</summary>
+    internal static string? LiveExecutionBlock(string path, string? precision)
+    {
+        string name = Path.GetFileName(path ?? string.Empty);
+        string lower = (path ?? string.Empty).ToLowerInvariant();
+        if (name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && !ComfyGgufNodeService.VerifiedForGates())
+            return "GGUF media models cannot run yet: the ComfyUI-GGUF loader is not installed and verified in the PaRuX-managed ComfyUI.";
+        if (lower.Contains("mlx", StringComparison.Ordinal))
+            return "MLX files are for Apple silicon and do not load in ComfyUI on Windows.";
+        if (lower.Contains("convrot", StringComparison.Ordinal))
+            return "INT8 ConvRot weights need a custom loader that PaRuX has not verified.";
+        if (name.Equals("diffusion_pytorch_model.safetensors", StringComparison.OrdinalIgnoreCase))
+            return "Diffusers-format component, not a single-file checkpoint that PaRuX workflows load.";
+        if (string.IsNullOrWhiteSpace(precision) || precision.Equals("unknown", StringComparison.OrdinalIgnoreCase))
+            return "The weight format could not be identified, so PaRuX cannot confirm it loads.";
+        return null;
+    }
+
     internal static bool IsGenericFileName(string fileName) =>
         GenericName.IsMatch(Path.GetFileNameWithoutExtension(fileName));
 
-    private static readonly Regex ShardName = new(@"-\d{3,6}-of-\d{3,6}\.safetensors$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ShardName = new(@"-\d{3,6}-of-\d{3,6}\.(safetensors|gguf)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>Safetensors files worth a header read: big enough to be a checkpoint, small enough to be usable, not obviously an adapter.</summary>
-    internal static IReadOnlyList<MediaRepoFile> SelectCheckpointFiles(IEnumerable<MediaRepoFile> files, out string? skipReason)
+    /// <summary>Safetensors and GGUF diffusion checkpoint files worth inspecting: big enough to be a checkpoint, small enough
+    /// to be usable, not a projector or shard.</summary>
+    internal static IReadOnlyList<MediaRepoFile> SelectCheckpointFiles(
+        IEnumerable<MediaRepoFile> files, out string? skipReason, string? pipelineTag = null, bool allowPipelineGenericNames = false)
     {
         skipReason = null;
-        var all = files.Where(f => f.Path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)).ToList();
+        var all = files.Where(f =>
+            (f.Path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+             || f.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+            && !Path.GetFileName(f.Path).StartsWith("mmproj", StringComparison.OrdinalIgnoreCase)).ToList();
         if (all.Count == 0) { skipReason = "no_safetensors_file"; return Array.Empty<MediaRepoFile>(); }
-        // "model-00001-of-00005.safetensors" is one slice of a multi-file checkpoint: alone it is not a runnable model, and PaRuX loads
-        // single-file checkpoints only (a live check found Qwen-Image repositories shipped only as shards).
+        // "model-00001-of-00005.safetensors" is one slice of a multi-file checkpoint: alone it is not a runnable model.
         all.RemoveAll(f => ShardName.IsMatch(f.Path));
         if (all.Count == 0) { skipReason = "sharded_checkpoint"; return Array.Empty<MediaRepoFile>(); }
         var sized = all.Where(f => f.SizeBytes >= MinFileBytes && f.SizeBytes <= MaxFileBytes).ToList();
         if (sized.Count == 0) { skipReason = all.Any(f => f.SizeBytes > MaxFileBytes) ? "file_too_large" : "no_checkpoint_sized_file"; return sized; }
-        var usable = sized.Where(f => !IsGenericFileName(f.Path[(f.Path.LastIndexOf('/') + 1)..])
-            && f.Path.All(c => c < 128 && (char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or '/' or '+' or '(' or ')'))).ToList();
+        bool hasClearPipeline = CapabilitiesForPipelineTag(pipelineTag).Count > 0;
+        var usable = sized.Where(f =>
+        {
+            string fileName = f.Path[(f.Path.LastIndexOf('/') + 1)..];
+            bool genericAllowed = hasClearPipeline && (allowPipelineGenericNames || f.Path.Contains('/', StringComparison.Ordinal));
+            return (genericAllowed || !IsGenericFileName(fileName))
+                && f.Path.All(c => c < 128 && (char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or '/' or '+' or '(' or ')'));
+        }).ToList();
         if (usable.Count == 0) { skipReason = "generic_or_unsafe_file_name"; return usable; }
         return usable.OrderByDescending(f => f.SizeBytes).Take(MaxFilesPerRepo).ToList();
     }

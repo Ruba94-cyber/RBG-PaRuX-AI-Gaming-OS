@@ -52,6 +52,37 @@ public sealed class MediaDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public void Search_result_uses_pinned_server_url_preserves_lane_and_requires_sha_for_download()
+    {
+        MediaDiscoveredCandidate candidate = Cand("owner/repo", "checkpoint.safetensors", 42, lane: "uncensored", rev: 'a');
+        candidate.Sha256 = Sha('b');
+
+        MediaDiscoverySearchCandidateDto dto = MediaDiscoveryEndpoints.SearchDto(candidate);
+
+        Assert.Equal("uncensored", dto.Lane);
+        Assert.Equal("https://huggingface.co/owner/repo/resolve/" + Rev('a') + "/split/checkpoint.safetensors", dto.DownloadUrl);
+        Assert.True(dto.Downloadable);
+
+        candidate.Sha256 = null;
+        dto = MediaDiscoveryEndpoints.SearchDto(candidate);
+        Assert.False(dto.Downloadable);
+        Assert.Null(dto.Sha256);
+
+        candidate.Sha256 = "sha256:not-a-valid-hash";
+        dto = MediaDiscoveryEndpoints.SearchDto(candidate);
+        Assert.False(dto.Downloadable);
+        Assert.Null(dto.Sha256);
+    }
+
+    [Fact]
+    public void Resolver_only_search_result_can_download_with_consent_but_cannot_install_automatically()
+    {
+        Assert.False(MediaCatalogueActionPolicy.CanInstallAutomatically("resolver_only", downloadable: true));
+        Assert.True(MediaCatalogueActionPolicy.CanInstallAutomatically("supported", downloadable: true));
+        Assert.False(MediaCatalogueActionPolicy.CanInstallAutomatically("supported", downloadable: false));
+    }
+
+    [Fact]
     public void Tree_parser_keeps_files_and_only_valid_lfs_sha()
     {
         List<MediaRepoFile> files = HuggingFaceMediaDiscoveryProvider.ParseTree(TreeJson);
@@ -200,30 +231,45 @@ public sealed class MediaDiscoveryTests : IDisposable
         public Dictionary<string, string?> Cards = new();
         public string? ETag = "W/\"abc\"";
         public Exception? SearchFailure;
+        public Func<CancellationToken, Task>? BeforeSearch;
+        public List<MediaRepoSummary>? SearchByText;
+        public Func<string, CancellationToken, Task>? BeforeTree;
         public int SearchCalls, TreeCalls, HeaderCalls, CardCalls, NotModifiedServed;
         public List<string> TreeRepos = new();
+        public int MaxConcurrentTrees;
+        private int _activeTrees;
 
-        public Task<MediaSearchPage> SearchAsync(MediaSearchQuery query, string? knownETag, CancellationToken ct)
+        public async Task<MediaSearchPage> SearchAsync(MediaSearchQuery query, string? knownETag, CancellationToken ct)
         {
-            SearchCalls++;
+            Interlocked.Increment(ref SearchCalls);
+            if (BeforeSearch is not null) await BeforeSearch(ct);
             if (SearchFailure is not null) throw SearchFailure;
-            if (knownETag is not null && knownETag == ETag) { NotModifiedServed++; return Task.FromResult(new MediaSearchPage(true, knownETag, Array.Empty<MediaRepoSummary>())); }
+            if (!string.IsNullOrEmpty(query.Search) && SearchByText is not null) return new MediaSearchPage(false, null, SearchByText);
+            if (knownETag is not null && knownETag == ETag) { NotModifiedServed++; return new MediaSearchPage(true, knownETag, Array.Empty<MediaRepoSummary>()); }
             List<MediaRepoSummary> repos = query.Sort == "downloads" && query.Filters.Length == 1 && SearchByTag.TryGetValue(query.PipelineTag, out var l) ? l : new();
-            return Task.FromResult(new MediaSearchPage(false, ETag, repos));
+            return new MediaSearchPage(false, ETag, repos);
         }
 
-        public Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct)
+        public async Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct)
         {
-            TreeCalls++; TreeRepos.Add(repoId);
-            return Task.FromResult<IReadOnlyList<MediaRepoFile>>(Trees.GetValueOrDefault(repoId) ?? new List<MediaRepoFile>());
+            Interlocked.Increment(ref TreeCalls);
+            lock (TreeRepos) TreeRepos.Add(repoId);
+            int active = Interlocked.Increment(ref _activeTrees);
+            lock (TreeRepos) MaxConcurrentTrees = Math.Max(MaxConcurrentTrees, active);
+            try
+            {
+                if (BeforeTree is not null) await BeforeTree(repoId, ct);
+                return Trees.GetValueOrDefault(repoId) ?? new List<MediaRepoFile>();
+            }
+            finally { Interlocked.Decrement(ref _activeTrees); }
         }
 
         public Task<string?> GetModelCardAsync(string repoId, string revision, CancellationToken ct)
-        { CardCalls++; return Task.FromResult(Cards.GetValueOrDefault(repoId)); }
+        { Interlocked.Increment(ref CardCalls); return Task.FromResult(Cards.GetValueOrDefault(repoId)); }
 
         public Task<SafetensorsHeader> ReadSafetensorsHeaderAsync(string repoId, string revision, string path, long fileBytes, CancellationToken ct)
         {
-            HeaderCalls++;
+            Interlocked.Increment(ref HeaderCalls);
             if (Headers.TryGetValue(repoId + ":" + path, out SafetensorsHeader? header)
                 || Headers.TryGetValue(repoId, out header)) return Task.FromResult(header);
             string[] names = HeaderTensors.GetValueOrDefault(repoId + ":" + path) ?? HeaderTensors.GetValueOrDefault(repoId) ?? UnknownTensors;
@@ -251,6 +297,215 @@ public sealed class MediaDiscoveryTests : IDisposable
         var store = new MediaDiscoveryStore(_dir);
         var svc = new MediaDiscoveryService(fake, store, MediaCompanionRegistry.Shipped, () => t, () => gaming, (_, _) => Task.CompletedTask);
         return (svc, fake, store, () => t, d => t += d);
+    }
+
+    [Fact]
+    public async Task Live_search_requires_internet_master_and_switch_off_does_not_persist_or_block_retry()
+    {
+        var fake = new FakeProvider();
+        var store = new MediaDiscoveryStore(_dir);
+        var internet = new InternetSettingsService(Path.Combine(_dir, "internet"));
+        var svc = new MediaDiscoveryService(fake, store, MediaCompanionRegistry.Shipped, internetSettings: internet);
+
+        MediaDiscoveryService.LiveSearchResult disabled = await svc.SearchLiveDetailedAsync("flux", default);
+        Assert.Equal("internet_disabled", disabled.Status);
+        Assert.Empty(disabled.Candidates);
+        Assert.Equal(0, fake.SearchCalls);
+
+        internet.SetEnabled(true);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.BeforeSearch = async token =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        };
+        Task<MediaDiscoveryService.LiveSearchResult> inFlight = svc.SearchLiveDetailedAsync("flux", default);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        internet.SetEnabled(false);
+        MediaDiscoveryService.LiveSearchResult cancelled = await inFlight.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("cancelled_internet_off", cancelled.Status);
+        Assert.Empty(store.Load().Candidates);
+        Assert.Null(store.Load().LastAttemptUtc);
+        Assert.Null(store.Load().LastErrorCode);
+
+        internet.SetEnabled(true);
+        fake.BeforeSearch = null;
+        int callsBeforeRetry = fake.SearchCalls;
+        Assert.Empty(await svc.SearchLiveAsync("flux", default));
+        Assert.True(fake.SearchCalls > callsBeforeRetry);
+        Assert.Empty(store.Load().Candidates);
+        Assert.Null(store.Load().LastAttemptUtc);
+    }
+
+    private (MediaDiscoveryService Svc, FakeProvider Fake, MediaDiscoveryStore Store) MakeLive(TimeSpan budget)
+    {
+        var fake = new FakeProvider();
+        var store = new MediaDiscoveryStore(_dir);
+        var internet = new InternetSettingsService(Path.Combine(_dir, "internet-live"));
+        internet.SetEnabled(true);
+        var svc = new MediaDiscoveryService(fake, store, MediaCompanionRegistry.Shipped, () => Now, () => false,
+            (_, _) => Task.CompletedTask, internet, budget);
+        return (svc, fake, store);
+    }
+
+    private static List<MediaRepoSummary> ManyZImageRepos(FakeProvider fake, int count, string relevantId)
+    {
+        var repos = new List<MediaRepoSummary>();
+        for (int i = 0; i < count; i++)
+        {
+            string id = i == count - 1 ? relevantId : "noise/z-image-variant-" + i;
+            repos.Add(Repo(id, downloads: 1_000_000 - i * 1000));
+            fake.Trees[id] = OneFile("z_image_turbo_bf16.safetensors");
+            fake.HeaderTensors[id] = ZImageTensors;
+        }
+        return repos;
+    }
+
+    [Fact]
+    public async Task Live_search_inspects_a_bounded_relevant_subset_in_parallel_and_reuses_the_answer_for_the_other_lane()
+    {
+        var (svc, fake, _) = MakeLive(TimeSpan.FromSeconds(30));
+        fake.SearchByText = ManyZImageRepos(fake, 40, "exact/zimage-turbo-special");
+        fake.BeforeTree = (_, ct) => Task.Delay(50, ct);
+
+        MediaDiscoveryService.LiveSearchResult first = await svc.SearchLiveDetailedAsync("zimage turbo special", default);
+
+        Assert.Equal("ok", first.Status);
+        Assert.Equal(MediaDiscoveryService.MaxLiveInspections, fake.TreeCalls);
+        Assert.Contains("exact/zimage-turbo-special", fake.TreeRepos); // least downloaded, closest name: inspected
+        Assert.InRange(fake.MaxConcurrentTrees, 2, MediaDiscoveryService.LiveInspectionParallelism);
+        Assert.Contains("40 matched", first.Message, StringComparison.Ordinal);
+        int searches = fake.SearchCalls, trees = fake.TreeCalls;
+
+        MediaDiscoveryService.LiveSearchResult second = await svc.SearchLiveDetailedAsync("ZImage Turbo Special ", default);
+        Assert.Same(first, second);
+        Assert.Equal(searches, fake.SearchCalls);
+        Assert.Equal(trees, fake.TreeCalls);
+    }
+
+    [Fact]
+    public async Task Live_search_deadline_returns_verified_partial_results_marked_incomplete_not_empty()
+    {
+        var (svc, fake, store) = MakeLive(TimeSpan.FromMilliseconds(800));
+        fake.SearchByText = ManyZImageRepos(fake, 6, "fast/z-image-quick");
+        fake.BeforeTree = (repo, ct) => repo == "fast/z-image-quick" ? Task.CompletedTask : Task.Delay(Timeout.InfiniteTimeSpan, ct);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        MediaDiscoveryService.LiveSearchResult result = await svc.SearchLiveDetailedAsync("z-image quick", default).WaitAsync(TimeSpan.FromSeconds(10));
+        sw.Stop();
+
+        Assert.Equal("partial_timeout", result.Status);
+        Assert.StartsWith("Search incomplete", result.Message, StringComparison.Ordinal);
+        Assert.Equal(new[] { "fast/z-image-quick" }, result.Candidates.Select(c => c.RepoId).Distinct().ToArray());
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "deadline must bound the search: " + sw.Elapsed);
+        Assert.Contains(store.Load().Candidates, c => c.RepoId == "fast/z-image-quick");
+
+        // An incomplete answer is never reused: the next search runs again.
+        int searches = fake.SearchCalls;
+        await svc.SearchLiveDetailedAsync("z-image quick", default).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(fake.SearchCalls > searches);
+    }
+
+    [Fact]
+    public async Task Live_search_deadline_with_nothing_verified_reports_search_timeout()
+    {
+        var (svc, fake, store) = MakeLive(TimeSpan.FromMilliseconds(500));
+        fake.SearchByText = ManyZImageRepos(fake, 3, "slow/z-image");
+        fake.BeforeTree = (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct);
+
+        MediaDiscoveryService.LiveSearchResult result = await svc.SearchLiveDetailedAsync("z-image", default).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal("search_timeout", result.Status);
+        Assert.Contains("not a \"no results\" answer", result.Message, StringComparison.Ordinal);
+        Assert.Empty(result.Candidates);
+        Assert.Empty(store.Load().Candidates);
+    }
+
+    [Fact]
+    public async Task Live_search_hanging_search_request_times_out_and_caller_cancellation_still_propagates()
+    {
+        var (svc, fake, _) = MakeLive(TimeSpan.FromMilliseconds(400));
+        fake.BeforeSearch = ct => Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        MediaDiscoveryService.LiveSearchResult timedOut = await svc.SearchLiveDetailedAsync("qwen-image 2.1", default).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("search_timeout", timedOut.Status);
+
+        var (svc2, fake2, _) = MakeLive(TimeSpan.FromSeconds(30));
+        fake2.BeforeSearch = ct => Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => svc2.SearchLiveDetailedAsync("qwen-image 2.1", cts.Token));
+    }
+
+    [Fact]
+    public async Task Live_search_unreadable_repositories_are_reported_as_incomplete()
+    {
+        var (svc, fake, _) = MakeLive(TimeSpan.FromSeconds(30));
+        fake.SearchByText = ManyZImageRepos(fake, 3, "broken/z-image");
+        fake.BeforeTree = (_, _) => throw new MediaDiscoveryFetchException("server_error");
+
+        MediaDiscoveryService.LiveSearchResult result = await svc.SearchLiveDetailedAsync("z-image", default);
+
+        Assert.Equal("search_incomplete", result.Status);
+        Assert.Contains("3 repositories could not be read", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Live_search_failure_of_the_search_request_is_not_an_empty_answer()
+    {
+        var (svc, fake, _) = MakeLive(TimeSpan.FromSeconds(30));
+        fake.SearchFailure = new MediaDiscoveryFetchException("rate_limited");
+        MediaDiscoveryService.LiveSearchResult result = await svc.SearchLiveDetailedAsync("flux", default);
+        Assert.Equal("search_failed", result.Status);
+        Assert.Contains("rate_limited", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Live_search_rejects_blank_queries_before_touching_hugging_face()
+    {
+        var (svc, fake, _, _, _) = Make();
+        Assert.Empty(await svc.SearchLiveAsync(" ", default));
+        Assert.Equal(0, fake.SearchCalls);
+    }
+
+    [Fact]
+    public void Live_media_search_remains_desktop_only_for_paired_sessions()
+    {
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", "/api/v1/media/discovery/search"));
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", "/api/v1/media/discovery/search?query=flux"));
+    }
+
+    [Fact]
+    public async Task Manual_refresh_switch_off_does_not_persist_failure_or_cooldown_and_can_retry()
+    {
+        var fake = new FakeProvider();
+        var store = new MediaDiscoveryStore(_dir);
+        var internet = new InternetSettingsService(Path.Combine(_dir, "internet"));
+        internet.SetEnabled(true);
+        var svc = new MediaDiscoveryService(fake, store, MediaCompanionRegistry.Shipped, internetSettings: internet);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.BeforeSearch = async token =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        };
+
+        Task<MediaDiscoveryRefreshResultDto> inFlight = svc.RefreshAsync(false, default, internet.SwitchOffToken);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        internet.SetEnabled(false);
+        MediaDiscoveryRefreshResultDto cancelled = await inFlight.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("cancelled_internet_off", cancelled.Outcome);
+        Assert.Null(store.Load().LastAttemptUtc);
+        Assert.Null(store.Load().LastSuccessUtc);
+        Assert.Null(store.Load().LastErrorCode);
+        Assert.Null(store.Load().NextRefreshUtc);
+        Assert.Empty(store.Load().Candidates);
+
+        internet.SetEnabled(true);
+        fake.BeforeSearch = null;
+        int callsBeforeRetry = fake.SearchCalls;
+        MediaDiscoveryRefreshResultDto retried = await svc.RefreshAsync(false, default, internet.SwitchOffToken);
+        Assert.Equal("ok", retried.Outcome);
+        Assert.True(fake.SearchCalls > callsBeforeRetry);
+        Assert.NotNull(store.Load().LastAttemptUtc);
     }
 
     private static FakeProvider Seed(FakeProvider f)
@@ -783,6 +1038,29 @@ public sealed class MediaDiscoveryTests : IDisposable
         MediaFamilyDetection det = MediaFamilyDetector.Detect(header, MediaCompanionRegistry.Shipped);
         Console.WriteLine($"LIVE header: {header.Tensors.Count} tensors, family={det.FamilyId}, precision={MediaDiscoveryService.DominantPrecision(header)}, params={MediaDiscoveryService.ParameterBillions(header)}B");
         Assert.Equal("z-image", det.FamilyId);
+    }
+
+    [LiveFact]
+    public async Task Live_keyword_search_qwen_image_2_1_finishes_within_the_budget_for_both_lanes()
+    {
+        var internet = new InternetSettingsService(Path.Combine(_dir, "internet-live-real"));
+        internet.SetEnabled(true);
+        var svc = new MediaDiscoveryService(new HuggingFaceMediaDiscoveryProvider(), new MediaDiscoveryStore(_dir), MediaCompanionRegistry.Shipped,
+            internetSettings: internet);
+        foreach (string query in new[] { "Qwen-Image-2.1", "z-image turbo" })
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            MediaDiscoveryService.LiveSearchResult r = await svc.SearchLiveDetailedAsync(query, default);
+            long firstMs = sw.ElapsedMilliseconds;
+            sw.Restart();
+            MediaDiscoveryService.LiveSearchResult again = await svc.SearchLiveDetailedAsync(query, default); // the other lane asks the same query
+            long secondMs = sw.ElapsedMilliseconds;
+            Console.WriteLine($"LIVE search '{query}': status={r.Status} ms={firstMs} second={again.Status} ms={secondMs} msg={r.Message}");
+            foreach (var c in r.Candidates)
+                Console.WriteLine($"LIVE hit {c.Lane} {c.Capability} {c.RegistryFamilyId} {c.RepoId} {c.Path} {c.SizeBytes / 1e9:0.0}GB {c.Precision}");
+            Assert.True(firstMs < (MediaDiscoveryService.LiveSearchBudget + TimeSpan.FromSeconds(5)).TotalMilliseconds, "search must finish within its budget");
+            Assert.NotEqual("search_failed", r.Status);
+        }
     }
 
     [LiveFact]

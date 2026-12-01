@@ -124,6 +124,37 @@ public sealed class MediaExecutionCoordinatorTests
     }
 
     [Fact]
+    public async Task Runtime_maintenance_reserves_gpu_and_fails_when_generation_is_active_or_queued()
+    {
+        var coordinator = new MediaExecutionCoordinator();
+        MediaExecutionCoordinator.Lease reader = await coordinator.AcquireTextAsync("text-active", CancellationToken.None);
+        try
+        {
+            Assert.False(coordinator.TryAcquireMaintenance("runtime-maintenance:test", out _));
+        }
+        finally
+        {
+            reader.Dispose();
+        }
+
+        Assert.True(coordinator.TryAcquireMaintenance("runtime-maintenance:test", out MediaExecutionCoordinator.Lease? maintenance));
+        Task<MediaExecutionCoordinator.Lease> queuedReader;
+        try
+        {
+            Assert.Equal("runtime-maintenance:test", coordinator.Snapshot().ActiveOwner);
+            Assert.False(coordinator.TryAcquireMaintenance("runtime-maintenance:other", out _));
+            queuedReader = coordinator.AcquireTextAsync("text-queued", CancellationToken.None).AsTask();
+            await Task.Delay(25);
+            Assert.False(queuedReader.IsCompleted);
+        }
+        finally
+        {
+            maintenance!.Dispose();
+        }
+        (await queuedReader.WaitAsync(TimeSpan.FromSeconds(2))).Dispose();
+    }
+
+    [Fact]
     public async Task Context_reader_can_acquire_transition_writer_without_self_deadlock()
     {
         var coordinator = new MediaExecutionCoordinator();

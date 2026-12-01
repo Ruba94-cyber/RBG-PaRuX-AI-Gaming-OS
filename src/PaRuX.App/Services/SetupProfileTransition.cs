@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -112,18 +113,21 @@ public static class SetupProfileTransition
         var applied = new List<SetupTransitionStep>();
         SetupTransitionStep? failed = null;
         string failure = string.Empty;
+        bool italian = string.Equals(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, "it", StringComparison.Ordinal);
         foreach (SetupTransitionStep step in plan.Steps)
         {
             try
             {
                 ct.ThrowIfCancellationRequested();
-                if (!await run(step, ct).ConfigureAwait(false)) { failed = step; failure = "the step reported a failure"; break; }
+                if (!await run(step, ct).ConfigureAwait(false)) { failed = step; failure = italian ? "il passaggio ha segnalato un errore" : "the step reported a failure"; break; }
                 applied.Add(step);
             }
             catch (Exception ex)
             {
                 failed = step;
-                failure = ex is OperationCanceledException ? "cancelled" : ex.GetType().Name;
+                failure = ex is OperationCanceledException
+                    ? (italian ? "annullato" : "cancelled")
+                    : (italian ? "eccezione " : string.Empty) + ex.GetType().Name;
                 break;
             }
         }
@@ -143,8 +147,12 @@ public static class SetupProfileTransition
             catch { complete = false; }
         }
 
-        string message = "Could not switch (" + failed.Service + " " + failed.Kind.ToString().ToLowerInvariant() + ": " + failure + "). "
-            + (complete ? "Everything was put back as it was." : "Some services could not be put back; restart PaRuX to settle them.");
+        string message = italian
+            ? "Impossibile cambiare (" + (failed.Service switch { SetupService.LocalAi => "IA locale", SetupService.Gaming => "Gaming", _ => "agenti in background" })
+                + " " + (failed.Kind == SetupStepKind.Start ? "avvio" : "arresto") + ": " + failure + "). "
+                + (complete ? "Tutto è stato ripristinato com'era." : "Alcuni servizi non sono stati ripristinati; riavvia PaRuX per sistemarli.")
+            : "Could not switch (" + failed.Service + " " + failed.Kind.ToString().ToLowerInvariant() + ": " + failure + "). "
+                + (complete ? "Everything was put back as it was." : "Some services could not be put back; restart PaRuX to settle them.");
         return new SetupTransitionResult(false, previous, applied, rolledBack, failed, complete, message);
     }
 }

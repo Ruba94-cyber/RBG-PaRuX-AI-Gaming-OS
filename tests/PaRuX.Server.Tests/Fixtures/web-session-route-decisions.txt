@@ -195,6 +195,8 @@ DENY GET /api/v1/media/comfy-workflows
 DENY GET /api/v1/media/comfy-workflows/{id}
 DENY GET /api/v1/media/companions
 DENY GET /api/v1/media/discovery
+DENY GET /api/v1/media/discovery/search
+DENY GET /api/v1/media/gguf-node
 DENY GET /api/v1/media/lane
 DENY GET /api/v1/media/loras
 DENY GET /api/v1/media/loras/install/{id}
@@ -497,6 +499,9 @@ DENY POST /api/v1/media/comfy-workflows
 DENY POST /api/v1/media/comfy-workflows/preview
 DENY POST /api/v1/media/companions/fetch
 DENY POST /api/v1/media/discovery/refresh
+DENY POST /api/v1/media/gguf-node/install
+DENY POST /api/v1/media/gguf-node/uninstall
+DENY POST /api/v1/media/gguf-node/verify
 DENY POST /api/v1/media/lane
 DENY POST /api/v1/media/loras/install
 DENY POST /api/v1/media/loras/install/{id}/cancel
@@ -542,6 +547,7 @@ DENY POST /api/v1/models/roles/{role}
 DENY POST /api/v1/models/roles/{role}/adapter
 DENY POST /api/v1/models/roles/{role}/reset
 DENY POST /api/v1/models/tuning/cancel
+DENY POST /api/v1/models/tuning/run-now
 DENY POST /api/v1/music/generate
 DENY POST /api/v1/orchestrator/coding-tasks
 DENY POST /api/v1/orchestrator/schedule

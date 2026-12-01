@@ -112,14 +112,14 @@ public sealed class ComfyWorkflowRunner
             refinedPrompt = MediaImageGraph.WithPromptPrefix(refinedPrompt, effective);
             string path = await SubmitAndWaitAsync(MediaCheckpointResolution.TemplatePathFor(effective), request =>
             {
-                SetIn(request, "4", "text", refinedPrompt);
-                SetIn(request, "8", "seed", seed);
+                SetIn(request, "4", effective.FamilyId == "qwen-image-2.1" ? "prompt" : "text", refinedPrompt);
+                SetIn(request, effective.FamilyId == "qwen-image-2.1" ? "7" : "8", "seed", seed);
                 SetIn(request, "6", "width", width);
                 SetIn(request, "6", "height", height);
-                SetIn(request, "10", "filename_prefix", "LocalAI_images/AI_Studio");
+                SetIn(request, effective.FamilyId == "qwen-image-2.1" ? "9" : "10", "filename_prefix", "LocalAI_images/AI_Studio");
                 ApplyResolvedCheckpoint(request, effective);
                 MediaLoraStack.Inject(request, loraStack.Loras);
-            }, saveNode: "10", timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "image");
+            }, saveNode: effective.FamilyId == "qwen-image-2.1" ? "9" : "10", timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "image");
             return new MediaResult(path, seed, width, height, 0, 0, 0);
         }
         finally { TriggerBackgroundTextRestore(); }
@@ -310,11 +310,12 @@ public sealed class ComfyWorkflowRunner
             string refinedPrompt = await RefineUnlessReviewedAsync(skipPromptRefinement, prompt, RefinePromptAsync, ct);
             // One resolution per job picks the checkpoint AND the video family of that checkpoint (its graph and node contract).
             MediaCheckpointEffective effective = MediaCheckpointResolution.ResolveForJob("video");
-            VideoFamilyContract contract = VideoFamilyContracts.For(effective);
-            RegistryFamily videoFamily = VideoFamilyContracts.RegistryFamilyOf(contract);
+            VideoFamilyContract contract = ResolveVideoContract(effective);
+            RegistryFamily videoFamily = ResolveVideoRegistryFamily(effective, contract);
             (width, height) = contract.FitSize(width, height);
             int requestedFrames = Math.Max(1, (int)Math.Ceiling(durationSeconds * fps));
             int[] clipFrameCounts = contract.PlanClipFrameCounts(requestedFrames);
+            EnsureClipPlanRunnable(contract, clipFrameCounts, startImage != null, fps);
             (string videoPrompt, long[] clipSeeds) = BuildVideoPlanAndNotifyObserver(refinedPrompt, seed, clipFrameCounts.Length);
             VideoFamilyObserver.Value?.Invoke(contract.FamilyId);
             VideoClipPlanObserver.Value?.Invoke(jobId, videoPrompt, requestedFrames, clipFrameCounts);
@@ -336,6 +337,7 @@ public sealed class ComfyWorkflowRunner
                 {
                     contract.ApplyClip(request, clipSettings);
                     contract.ApplyCheckpoint(request, effective);
+                    ApplyGgufLoaderIfNeeded(request, effective);
                 }, saveNode: contract.OutputNode, timeout: TimeSpan.FromMinutes(25), ct, clipProgress,
                     (filename, subfolder) => ValidateOwnedWanClipOutput(filename, subfolder, jobId, i + 1),
                     submittedClientIds: clientIds, mediaType: "video", videoClipIndex: i);
@@ -551,7 +553,41 @@ public sealed class ComfyWorkflowRunner
     {
         // The family's own loader input (unet_name, or ckpt_name for a single-file checkpoint) plus its catalogue sampler hints.
         MediaImageGraph.ApplyEffective(request, effective);
+        ApplyGgufLoaderIfNeeded(request, effective);
     }
+
+    internal static void ApplyGgufLoaderIfNeeded(JsonObject request, MediaCheckpointEffective effective)
+    {
+        if (!effective.IsOverridden || !effective.File.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) return;
+        if (!ComfyGgufNodeService.VerifiedForGates())
+            throw new InvalidDataException(MediaCheckpointResolution.GgufUnavailableMessage);
+        if (request["prompt"]?[effective.LoaderNode] is not JsonObject loaderNode) return;
+        loaderNode["class_type"] = "UnetLoaderGGUF";
+        loaderNode["inputs"] = new JsonObject { ["unet_name"] = effective.File };
+    }
+
+    // Wan 2.2 14B has its own two-expert contract (VideoFamilyContracts.Wan14B); it is never run on the 5B graph.
+    private static VideoFamilyContract ResolveVideoContract(MediaCheckpointEffective effective) =>
+        VideoFamilyContracts.For(effective);
+
+    /// <summary>A text-only family (no image input) cannot continue a clip from the previous one's last frame or start from
+    /// the user's image, so such a job must fit one clip and carry no start image. Refused before anything is queued.</summary>
+    internal static void EnsureClipPlanRunnable(VideoFamilyContract contract, int[] clipFrameCounts, bool hasStartImage, int fps)
+    {
+        if (!contract.IsSingleTextClipOnly) return;
+        if (hasStartImage)
+            throw new InvalidOperationException("The active video model (" + contract.FamilyId
+                + ") is text-to-video only and cannot start from an image. Remove the start image or choose Wan 2.2 5B or LTX-Video.");
+        if (clipFrameCounts.Length > 1)
+            throw new InvalidOperationException("The active video model (" + contract.FamilyId + ") makes one clip of at most "
+                + contract.MaxClipFrames + " frames (about "
+                + (contract.MaxClipFrames / (double)Math.Max(1, fps)).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+                + " s at " + fps + " fps) on this PC and cannot join clips. Shorten the duration or choose Wan 2.2 5B or LTX-Video.");
+    }
+
+    private static RegistryFamily ResolveVideoRegistryFamily(MediaCheckpointEffective effective, VideoFamilyContract contract) =>
+        (effective.FamilyId is not null ? MediaCompanionRegistry.Shipped.FindFamily(effective.FamilyId) : null)
+        ?? VideoFamilyContracts.RegistryFamilyOf(contract);
 
     internal static string? ModelSelectionReasonForProvenance(MediaJobRequest request)
     {
@@ -597,7 +633,7 @@ public sealed class ComfyWorkflowRunner
 
             string? inputName = classElement.GetString() switch
             {
-                "UNETLoader" => "unet_name",
+                "UNETLoader" or "UnetLoaderGGUF" => "unet_name",
                 "CheckpointLoaderSimple" => "ckpt_name",
                 "UpscaleModelLoader" => "model_name",
                 "LoraLoader" or "LoraLoaderModelOnly" => "lora_name",
@@ -613,7 +649,7 @@ public sealed class ComfyWorkflowRunner
 
             string? fileName = model.GetString();
             if (string.IsNullOrWhiteSpace(fileName)) continue;
-            if (classElement.GetString() is "UNETLoader" or "CheckpointLoaderSimple" or "UpscaleModelLoader")
+            if (classElement.GetString() is "UNETLoader" or "UnetLoaderGGUF" or "CheckpointLoaderSimple" or "UpscaleModelLoader")
                 return fileName;
             first ??= fileName;
         }
@@ -823,6 +859,7 @@ public sealed class ComfyWorkflowRunner
     internal async Task<string> SubmitAndWaitAsync(string templatePath, Action<JsonObject> mutate, string saveNode, TimeSpan timeout, CancellationToken ct, IProgress<int>? progressPercent = null, Func<string, string, string>? validateSavedOutput = null, List<string>? submittedClientIds = null, string? mediaType = null, int? videoClipIndex = null)
     {
         ConfigAssets.EnsureAll();
+        if (!File.Exists(templatePath)) ConfigAssets.Ensure(Path.GetFileName(templatePath));
         if (!File.Exists(templatePath)) throw new InvalidOperationException("Missing workflow template: " + templatePath);
         JsonObject request = (JsonObject)JsonNode.Parse(await File.ReadAllTextAsync(templatePath, ct))!;
         string clientId = "parux-" + Guid.NewGuid().ToString("N");

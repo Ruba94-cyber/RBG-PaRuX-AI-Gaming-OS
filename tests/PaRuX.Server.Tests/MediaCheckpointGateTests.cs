@@ -98,6 +98,20 @@ public sealed class MediaCheckpointGateTests : IDisposable
     }
 
     [Fact]
+    public void Gguf_diffusion_is_refused_before_activation_or_download_completion()
+    {
+        foreach (string file in new[] { "qwen-image.gguf", "qwen-image.gguf.partial" })
+        {
+            MediaDependencyError? refusal = null;
+            InvalidDataException error = Assert.Throws<InvalidDataException>(
+                () => MediaCheckpointResolution.EnsureFamilyAllowed("image", Path.Combine(_dir, file), out refusal));
+            Assert.Contains("ComfyUI-GGUF", error.Message);
+            Assert.Equal("checkpoint_gguf_unsupported", refusal!.Reason);
+            Assert.Contains("safetensors", refusal.NextAction);
+        }
+    }
+
+    [Fact]
     public void A_file_whose_family_cannot_be_identified_is_refused_for_the_workflow()
     {
         string path = Path.Combine(_dir, "unknown.safetensors");

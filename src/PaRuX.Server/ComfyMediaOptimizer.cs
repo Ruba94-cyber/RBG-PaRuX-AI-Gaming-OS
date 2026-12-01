@@ -8,7 +8,8 @@ namespace PaRuX.Server;
 /// <summary>Everything the calibration needs to know about this PC + install, read once per run.</summary>
 internal sealed record ComfyEngineSnapshot(
     string HardwareDigest, string ComfyVersion, string TorchVersion, string ModelId, string ModelLabel,
-    ComfyGpuFacts Gpu, ComfyModelFootprint Footprint, ComfyEnvironmentFacts Env, ComfyCapabilities Caps)
+    ComfyGpuFacts Gpu, ComfyModelFootprint Footprint, ComfyEnvironmentFacts Env, ComfyCapabilities Caps,
+    bool HasCompleteModel = true)
 {
     /// <summary>Hardware + ComfyUI + PyTorch: what a launch can know before any job names a model.</summary>
     internal string StackKey => HardwareDigest + "|comfy-" + ComfyVersion + "|torch-" + TorchVersion;
@@ -32,6 +33,8 @@ internal interface IComfyCalibrationHarness
     /// <paramref name="warmRuns"/> times warm with distinct seeds, samples peak VRAM, always stops the process it started.</summary>
     Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct);
     Task<ComfyImageComparison> CompareAsync(string referenceImage, string candidateImage, CancellationToken ct);
+    /// <summary>Why the selected media model cannot be calibrated (null when no model was selected or it resolved).</summary>
+    string? TargetRefusal => null;
 }
 
 internal sealed class ComfyCandidateResult
@@ -214,6 +217,8 @@ internal sealed class ComfyMediaOptimizer
     internal ModelTuningTracker? Tuning { get; set; }
     /// <summary>True on battery, false on AC, null when unknown. Automatic runs wait while on battery.</summary>
     internal Func<bool?> IsOnBattery { get; set; } = () => null;
+    /// <summary>True while guided media setup/install is active; calibration never runs concurrently with setup.</summary>
+    internal Func<bool> IsSetupBusy { get; set; } = () => false;
     /// <summary>A just-downloaded checkpoint waits only this short grace (and a quiet GPU) before its measurement starts.</summary>
     internal static readonly TimeSpan CheckpointGrace = TimeSpan.FromSeconds(20);
     internal const string AlreadyTunedPrefix = "Already optimised";
@@ -226,7 +231,8 @@ internal sealed class ComfyMediaOptimizer
     /// <summary>A media checkpoint finished downloading/activating: it joins the tuning queue and the visible tuning state.</summary>
     internal void QueueCheckpoint(string path, string label)
     {
-        Tuning?.Queued("media", path, label, WorkloadId, "Starts shortly if the PC is idle");
+        Tuning?.Queued("media", path, label, WorkloadId,
+            "Starts automatically after ~20s idle (no active generation, AC power, Gaming Mode off)");
         lock (_pendingGate)
         {
             _pending.RemoveAll(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase));
@@ -377,12 +383,33 @@ internal sealed class ComfyMediaOptimizer
                 return null;
             }
             if (_harness.IsGamingActive()) { Tuning?.Waiting("Paused: Gaming Mode is on"); return null; }
+            if (IsSetupBusy()) { Tuning?.Waiting("Waiting: media engine setup is in progress"); return null; }
             if (_harness.IsBusy()) { Tuning?.Waiting("Waiting: the GPU is busy with a generation"); return null; }
             if (IsOnBattery() == true) { Tuning?.Waiting("Paused: running on battery"); return null; }
-            if (pending.Count > 0 && _now() - pending.Max(p => p.QueuedUtc) < CheckpointGrace) return null;
-            if (_now() - _lastFailureUtc < FailureBackoff) return null;
+            DateTime now = _now();
+            if (pending.Count > 0 && now - pending.Max(p => p.QueuedUtc) < CheckpointGrace)
+            {
+                int remaining = Math.Max(1, (int)Math.Ceiling((CheckpointGrace - (now - pending.Max(p => p.QueuedUtc))).TotalSeconds));
+                Tuning?.Waiting($"Starts automatically in ~{remaining}s if idle (no active generation, AC power, Gaming Mode off)");
+                return null;
+            }
+            if (now - _lastFailureUtc < FailureBackoff)
+            {
+                TimeSpan remaining = FailureBackoff - (now - _lastFailureUtc);
+                string window = remaining.TotalHours >= 1
+                    ? $"{Math.Max(1, (int)Math.Ceiling(remaining.TotalHours))}h"
+                    : $"{Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes))}m";
+                Tuning?.Waiting($"Paused after an earlier error; automatic retry in ~{window}");
+                return null;
+            }
             if (_gate.CurrentCount == 0) return null;
             ComfyEngineSnapshot snap = await _harness.InspectAsync(ct).ConfigureAwait(false);
+            if (snap.Footprint.DiffusionBytes <= 0 || !snap.HasCompleteModel)
+            {
+                string skipReason = _harness.TargetRefusal ?? "No complete supported media model and companion files are installed yet.";
+                ResolvePending((t, id, _) => t.Skipped(id, skipReason));
+                return null;
+            }
             if (!snap.Env.TorchHasCuda || !snap.Gpu.IsNvidia)
             {
                 _lastFacts = FactsOf(snap);
@@ -520,6 +547,8 @@ internal sealed class ComfyMediaOptimizer
             SetStatus("inspecting", "Reading this PC and the installed ComfyUI", 0, 0, started);
             if (_harness.IsGamingActive())
                 return Finish(new ComfyOptimizationRecord { Outcome = "deferred", Summary = "Gaming Mode is on: media optimisation waits." }, persist: false);
+            if (IsSetupBusy())
+                return Finish(new ComfyOptimizationRecord { Outcome = "deferred", Summary = "Media engine setup is in progress: media optimisation waits." }, persist: false);
 
             ComfyEngineSnapshot snap = await _harness.InspectAsync(ct).ConfigureAwait(false);
             _lastFacts = FactsOf(snap);
@@ -534,6 +563,12 @@ internal sealed class ComfyMediaOptimizer
                 record.Summary = !snap.Env.TorchHasCuda
                     ? "This ComfyUI's PyTorch has no CUDA support (it would render on the CPU). Repair or update the media engine first; nothing was tuned."
                     : "No NVIDIA GPU: the media engine tuning applies to NVIDIA GPUs only.";
+                return Finish(record, persist: false);
+            }
+            if (snap.Footprint.DiffusionBytes <= 0 || !snap.HasCompleteModel)
+            {
+                record.Outcome = "not_applicable";
+                record.Summary = _harness.TargetRefusal ?? "No complete supported media model and companion files are installed yet; nothing was tuned.";
                 return Finish(record, persist: false);
             }
             if (!force && _store.Find(snap.Fingerprint) is { Outcome: "improved" or "no_improvement" } existing)
@@ -722,7 +757,51 @@ internal static class ComfyLaunchArguments
         if (caps is not null)
             foreach (string a in r.ChosenArguments.Where(a => a.StartsWith("--", StringComparison.Ordinal)))
                 if (!caps.Supports(a)) return new Resolution(Legacy, null, "default");
+        // SEC-F01: a stored record is a file in the state folder; one that names a network/exposure flag is never applied.
+        if (ContainsNetworkFlag(r.ChosenArguments)) return new Resolution(Legacy, null, "default");
         return new Resolution(r.ChosenArguments, r.Fingerprint, "measured");
+    }
+
+    /// <summary>
+    /// SEC-F01: ComfyUI has no API key, so its only boundary is that PaRuX binds it to loopback. These flags change who can reach
+    /// it (or what it serves), and PaRuX pins them itself; no tuning, stored or extra argument list may carry one. argparse
+    /// accepts unambiguous prefixes ("--lis") and "--flag=value", so both forms are matched.
+    /// </summary>
+    internal static readonly string[] NetworkFlags =
+    {
+        "--listen", "--port", "--enable-cors-header", "--tls-keyfile", "--tls-certfile",
+        "--front-end-root", "--front-end-version", "--multi-user", "--enable-manager"
+    };
+
+    /// <summary>The only bind address PaRuX ever gives ComfyUI.</summary>
+    internal const string LoopbackListen = "127.0.0.1";
+
+    internal static bool IsNetworkFlag(string argument)
+    {
+        if (!argument.StartsWith("--", StringComparison.Ordinal) || argument.Length < 3) return false;
+        int eq = argument.IndexOf('=');
+        string name = eq < 0 ? argument : argument[..eq];
+        return NetworkFlags.Any(f => f.StartsWith(name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static bool ContainsNetworkFlag(IEnumerable<string> arguments) => arguments.Any(IsNetworkFlag);
+
+    /// <summary>
+    /// The managed ComfyUI command line: main script, loopback bind, fixed port, then tuning flags. Tuning flags that name a
+    /// network/exposure option are replaced by <see cref="Legacy"/> as a whole (dropping just the flag would leave its value as a
+    /// stray argument), so the result always has exactly one <c>--listen 127.0.0.1</c>.
+    /// </summary>
+    internal static List<string> ForManagedLaunch(string mainPy, int port, IEnumerable<string> tuning)
+    {
+        IReadOnlyList<string> flags = tuning.ToList();
+        if (ContainsNetworkFlag(flags)) flags = Legacy;
+        var list = new List<string>
+        {
+            "-s", mainPy, "--windows-standalone-build", "--listen", LoopbackListen,
+            "--port", port.ToString(CultureInfo.InvariantCulture), "--disable-auto-launch", "--preview-method", "none"
+        };
+        list.AddRange(flags);
+        return list;
     }
 
     /// <summary>Launch-time lookup for the managed ComfyUI: cheap (file reads only), never throws, defaults on any doubt.</summary>

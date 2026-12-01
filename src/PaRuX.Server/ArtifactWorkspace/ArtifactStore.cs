@@ -399,8 +399,8 @@ FROM artifacts WHERE id = $id;";
             using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
             destination.Open();
             source.BackupDatabase(destination);
-            destination.Close();
-            SqliteConnection.ClearAllPools();
+            PaRuX.Server.SqlitePoolIsolation.ReleaseBackupDestination(destination);
+            SqliteConnection.ClearPool(source);
         }
     }
 

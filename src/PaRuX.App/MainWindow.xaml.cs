@@ -840,9 +840,23 @@ namespace PaRuX
             PlayPageEntrance(ChatPage);
         }
 
+        private InfoBar? _settingsErrorBanner;
+
         public void ShowSettings()
         {
             if (FirstRunSetupScreenOpen) return;
+            PaRuX.Views.SettingsView settingsPage;
+            try
+            {
+                settingsPage = SettingsPage;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Settings page could not be created: " + ex.GetType().Name + ": " + ex.Message + "\n" + ex);
+                ShowSettingsErrorBanner(ex);
+                return;
+            }
+            if (_settingsErrorBanner != null) _settingsErrorBanner.IsOpen = false;
             SetNavPaneVisible(true);
             SelectWorkspaceNavigationItem(SettingsNavItem);
             // Workspace pages are siblings in the shell Grid, not a Frame. Hide the previous
@@ -850,13 +864,41 @@ namespace PaRuX
             // trees paint during the animation and Model Hub text/cards bleed through Settings.
             HideAllWorkspacePages();
             if (ChatPageIfCreated is { } chatPage) chatPage.Visibility = Visibility.Collapsed;
-            SettingsPage.Visibility = Visibility.Visible;
+            settingsPage.Visibility = Visibility.Visible;
             if (OnboardingPageIfCreated is { } onboardingPage) onboardingPage.Visibility = Visibility.Collapsed;
             // Settings is part of the main shell; hiding the always-on-top bubble prevents
             // its separate HWND from being composited over the category rail/content area.
             App.BubbleWin?.HideBubble();
-            SettingsPage.OnShown();
-            PlayPageEntrance(SettingsPage);
+            try
+            {
+                settingsPage.OnShown();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Settings page failed while opening: " + ex.GetType().Name + ": " + ex.Message + "\n" + ex);
+                ShowSettingsErrorBanner(ex);
+            }
+            PlayPageEntrance(settingsPage);
+        }
+
+        private void ShowSettingsErrorBanner(Exception ex)
+        {
+            if (OnboardingReturnBanner?.Parent is not Panel bannerHost) return;
+            if (_settingsErrorBanner == null)
+            {
+                _settingsErrorBanner = new InfoBar
+                {
+                    Severity = InfoBarSeverity.Error,
+                    IsClosable = true,
+                    Title = T("Settings could not be opened", "Impossibile aprire le impostazioni"),
+                };
+                AutomationProperties.SetAutomationId(_settingsErrorBanner, "MainWindow_SettingsError_Banner");
+                bannerHost.Children.Add(_settingsErrorBanner);
+            }
+            _settingsErrorBanner.Message = T(
+                "Details were written to the PaRuX log: ",
+                "I dettagli sono stati scritti nel log di PaRuX: ") + ex.Message;
+            _settingsErrorBanner.IsOpen = true;
         }
 
         /// <summary>First run only - see the OnboardingPage.Completed wiring in

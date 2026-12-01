@@ -6,14 +6,20 @@ namespace PaRuX.Server;
 /// Finds media checkpoints on Hugging Face that PaRuX can actually run, the way chat-model discovery finds GGUF candidates.
 /// A repository is kept only when it is public, not gated, has a declared redistributable licence, and at least one of its listed
 /// .safetensors files has a header that matches a SUPPORTED family of the companion registry (only the header is read, with HTTP
-/// Range requests). Results are publisher-declared metadata persisted in a versioned catalogue; nothing is downloaded.
+/// Range requests). Results are publisher-declared metadata persisted in a versioned catalogue; the live search downloads no model files.
 /// Offline or rate-limited runs keep serving the last catalogue.
 /// </summary>
 internal sealed class MediaDiscoveryService
 {
+    internal sealed record LiveSearchResult(string Status, string Message, IReadOnlyList<MediaDiscoveredCandidate> Candidates);
     internal static readonly TimeSpan SuccessCooldown = TimeSpan.FromHours(6);
     internal static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan ManualMinimumInterval = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan LiveSearchBudget = TimeSpan.FromSeconds(25);
+    internal static readonly TimeSpan LiveResultReuse = TimeSpan.FromMinutes(5);
+    internal const int MaxLiveInspections = 12;
+    internal const int LiveInspectionParallelism = 4;
+    internal const int MaxLiveQueryVariants = 4;
     internal static readonly TimeSpan CandidateRetention = TimeSpan.FromDays(30);
     internal static readonly TimeSpan InspectionReuse = TimeSpan.FromDays(7);
     internal const int MaxRepositoryInspections = 40;
@@ -40,20 +46,230 @@ internal sealed class MediaDiscoveryService
     private readonly Func<DateTime> _utcNow;
     private readonly Func<bool>? _isGamingActive;
     private readonly Func<TimeSpan, CancellationToken, Task> _pause;
+    private readonly InternetSettingsService? _internetSettings;
+    private readonly TimeSpan _liveSearchBudget;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Dictionary<string, (DateTime At, LiveSearchResult Result)> _liveCache = new(StringComparer.Ordinal);
 
     internal MediaDiscoveryService(IMediaDiscoveryProvider provider, MediaDiscoveryStore store, MediaCompanionRegistry registry,
-        Func<DateTime>? utcNow = null, Func<bool>? isGamingActive = null, Func<TimeSpan, CancellationToken, Task>? pause = null)
+        Func<DateTime>? utcNow = null, Func<bool>? isGamingActive = null, Func<TimeSpan, CancellationToken, Task>? pause = null,
+        InternetSettingsService? internetSettings = null, TimeSpan? liveSearchBudget = null)
     {
         _provider = provider; _store = store; _registry = registry;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _isGamingActive = isGamingActive;
         _pause = pause ?? ((d, ct) => Task.Delay(d, ct));
+        _internetSettings = internetSettings;
+        _liveSearchBudget = liveSearchBudget ?? LiveSearchBudget;
     }
 
     internal MediaDiscoveryCatalog GetCatalog() => _store.Load();
 
-    internal async Task<MediaDiscoveryRefreshResultDto> RefreshAsync(bool force, CancellationToken ct)
+    /// <summary>
+    /// Live keyword search against Hugging Face for diffusion/image/video checkpoints (.safetensors and .gguf),
+    /// bypassing the 40-repository feed cap and 6-hour cooldown.
+    /// </summary>
+    internal async Task<IReadOnlyList<MediaDiscoveredCandidate>> SearchLiveAsync(string query, CancellationToken ct)
+    {
+        return (await SearchLiveDetailedAsync(query, ct).ConfigureAwait(false)).Candidates;
+    }
+
+    internal async Task<LiveSearchResult> SearchLiveDetailedAsync(string query, CancellationToken ct)
+    {
+        InternetSettingsService? internet = _internetSettings;
+        if (string.IsNullOrWhiteSpace(query)) return new("empty", "Enter a search query.", Array.Empty<MediaDiscoveredCandidate>());
+        if (internet?.GetEnabled() != true) return new("internet_disabled", "Internet access is disabled.", Array.Empty<MediaDiscoveredCandidate>());
+        if (ModelNetworkPolicy.IsOffline()) return new("offline", "Offline mode is active.", Array.Empty<MediaDiscoveredCandidate>());
+        if (_isGamingActive?.Invoke() == true) return new("skipped_gaming", "Media discovery is paused during Gaming mode.", Array.Empty<MediaDiscoveredCandidate>());
+
+        string cacheKey = query.Trim().ToLowerInvariant();
+        DateTime now = _utcNow();
+        lock (_liveCache)
+        {
+            // Both lanes ask for the same query back to back: reuse a COMPLETE answer for a few minutes instead of searching twice.
+            if (_liveCache.TryGetValue(cacheKey, out var cached) && now >= cached.At && now - cached.At < LiveResultReuse)
+                return cached.Result;
+        }
+
+        CancellationToken internetSwitchOffToken = internet.SwitchOffToken;
+        using var budget = new CancellationTokenSource(_liveSearchBudget);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, internetSwitchOffToken, budget.Token);
+        bool BudgetExpired() => budget.IsCancellationRequested && !ct.IsCancellationRequested && !internetSwitchOffToken.IsCancellationRequested;
+        static LiveSearchResult InternetOff() =>
+            new("cancelled_internet_off", "Search cancelled when Internet access was switched off.", Array.Empty<MediaDiscoveredCandidate>());
+
+        // Phase 1: one search request per query variant (stops as soon as enough repositories are known).
+        List<(MediaRepoSummary Repo, string Tag)> eligible;
+        try { eligible = await CollectLiveRepositoriesAsync(query, linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (internetSwitchOffToken.IsCancellationRequested && !ct.IsCancellationRequested) { return InternetOff(); }
+        catch (OperationCanceledException) when (BudgetExpired())
+        {
+            return new("search_timeout", "Search incomplete: Hugging Face did not answer within the time limit. This is not a \"no results\" answer; try again.",
+                Array.Empty<MediaDiscoveredCandidate>());
+        }
+        catch (MediaDiscoveryFetchException ex)
+        {
+            return new("search_failed", "Search incomplete: Hugging Face could not be queried (" + ex.Code + "). This is not a \"no results\" answer.",
+                Array.Empty<MediaDiscoveredCandidate>());
+        }
+
+        if (eligible.Count == 0)
+            return Remember(cacheKey, now, new("empty", "No runnable media checkpoints matched the query.", Array.Empty<MediaDiscoveredCandidate>()));
+
+        // Phase 2: inspect only the most relevant repositories, a few at a time, all under the same global deadline.
+        // The old loop inspected every search hit (up to 50) one after another, so a popular query never finished.
+        var toInspect = eligible.Take(MaxLiveInspections).ToList();
+        var found = new System.Collections.Concurrent.ConcurrentBag<MediaDiscoveredCandidate>();
+        int inspected = 0, failed = 0;
+        bool timedOut = false;
+        try
+        {
+            await Parallel.ForEachAsync(toInspect,
+                new ParallelOptions { MaxDegreeOfParallelism = LiveInspectionParallelism, CancellationToken = linked.Token },
+                async (item, token) =>
+                {
+                    try
+                    {
+                        (List<MediaDiscoveredCandidate> accepted, _) = await InspectAsync(
+                            item.Repo, item.Tag, now, token, allowPipelineGenericNames: true).ConfigureAwait(false);
+                        foreach (MediaDiscoveredCandidate c in accepted) found.Add(c);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    // Any other per-repository failure (bad JSON, I/O, an unexpected HTTP error) costs only that repository:
+                    // the results already verified are kept and the answer is reported as incomplete.
+                    catch (Exception ex) when (ex is not OutOfMemoryException) { Interlocked.Increment(ref failed); }
+                    Interlocked.Increment(ref inspected);
+                }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (internetSwitchOffToken.IsCancellationRequested && !ct.IsCancellationRequested) { return InternetOff(); }
+        catch (OperationCanceledException) when (BudgetExpired()) { timedOut = true; }
+
+        List<MediaDiscoveredCandidate> results = found.OrderByDescending(c => c.Downloads).ThenBy(c => c.Key, StringComparer.Ordinal).ToList();
+        if (results.Count > 0) await TryPersistLiveResultsAsync(results, now, ct).ConfigureAwait(false);
+
+        int done = Volatile.Read(ref inspected);
+        int failures = Volatile.Read(ref failed);
+        string scope = done + " of " + toInspect.Count + " repositories checked"
+            + (eligible.Count > toInspect.Count ? " (" + eligible.Count + " matched; refine the query to check the others)" : string.Empty);
+        if (timedOut)
+            return results.Count > 0
+                ? new("partial_timeout", "Search incomplete: time limit reached, " + scope + ". The results shown are verified, but others may be missing.", results)
+                : new("search_timeout", "Search incomplete: time limit reached, " + scope + ". This is not a \"no results\" answer; try again or refine the query.", results);
+        if (failures > 0)
+            return results.Count > 0
+                ? new("partial", "Search incomplete: " + failures + " repositories could not be read, " + scope + ".", results)
+                : new("search_incomplete", "Search incomplete: " + failures + " repositories could not be read, " + scope + ". This is not a \"no results\" answer.", results);
+        return Remember(cacheKey, now, results.Count == 0
+            ? new("empty", "No runnable media checkpoints matched the query (" + scope + ").", results)
+            : new("ok", scope + ".", results));
+    }
+
+    private LiveSearchResult Remember(string key, DateTime now, LiveSearchResult result)
+    {
+        lock (_liveCache)
+        {
+            if (_liveCache.Count >= 16)
+                foreach (string stale in _liveCache.OrderBy(kv => kv.Value.At).Take(_liveCache.Count - 15).Select(kv => kv.Key).ToList())
+                    _liveCache.Remove(stale);
+            _liveCache[key] = (now, result);
+        }
+        return result;
+    }
+
+    private async Task<List<(MediaRepoSummary Repo, string Tag)>> CollectLiveRepositoriesAsync(string query, CancellationToken ct)
+    {
+        IReadOnlyList<string> queryVariants = ModelDownloadService.BuildSearchQueryVariants(query);
+        var byRepo = new Dictionary<string, MediaRepoSummary>(StringComparer.OrdinalIgnoreCase);
+        foreach (string variant in queryVariants.Take(MaxLiveQueryVariants))
+        {
+            ct.ThrowIfCancellationRequested();
+            MediaSearchPage page;
+            try
+            {
+                page = await _provider.SearchAsync(
+                    new MediaSearchQuery(string.Empty, "downloads", Array.Empty<string>(), 1, variant), knownETag: null, ct).ConfigureAwait(false);
+            }
+            // A later spelling variant failing must not throw away what the earlier variants already found.
+            catch (MediaDiscoveryFetchException) when (byRepo.Count > 0) { break; }
+            foreach (MediaRepoSummary repo in page.Repos) byRepo.TryAdd(repo.Id, repo);
+            if (byRepo.Count >= 3) break;
+        }
+
+        static string Normalize(string s) => System.Text.RegularExpressions.Regex.Replace(s.ToLowerInvariant(), "[^a-z0-9.]+", string.Empty);
+        string[] tokens = System.Text.RegularExpressions.Regex.Split(query.ToLowerInvariant(), "[^a-z0-9.]+")
+            .Select(Normalize).Where(t => t.Length > 0).Distinct().ToArray();
+        string joined = Normalize(query);
+        var eligible = new List<(MediaRepoSummary Repo, string Tag, int Score)>();
+        foreach (MediaRepoSummary repo in byRepo.Values)
+        {
+            if (MediaDiscoveryPolicy.RepoRefusal(repo) is not null) continue;
+            if (string.IsNullOrEmpty(repo.Sha) || repo.Sha.Length != 40) continue;
+            string? tag = repo.PipelineTag;
+            if (string.IsNullOrWhiteSpace(tag) || MediaDiscoveryPolicy.CapabilitiesForPipelineTag(tag).Count == 0) tag = InferPipelineTagFromRepo(repo);
+            if (string.IsNullOrWhiteSpace(tag) || MediaDiscoveryPolicy.CapabilitiesForPipelineTag(tag).Count == 0) continue;
+            string id = Normalize(repo.Id);
+            int score = (joined.Length > 0 && id.Contains(joined, StringComparison.Ordinal) ? 100 : 0)
+                + tokens.Count(t => id.Contains(t, StringComparison.Ordinal));
+            eligible.Add((repo, tag, score));
+        }
+        return eligible.OrderByDescending(e => e.Score).ThenByDescending(e => e.Repo.Downloads)
+            .Select(e => (e.Repo, e.Tag)).ToList();
+    }
+
+    /// <summary>Saves verified live results into the catalogue when the store is free. A long feed refresh holds the store gate;
+    /// the search then returns its results without waiting for it (they are still shown, only not remembered).</summary>
+    private async Task TryPersistLiveResultsAsync(IReadOnlyList<MediaDiscoveredCandidate> found, DateTime now, CancellationToken ct)
+    {
+        if (!await _gate.WaitAsync(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false)) return;
+        try
+        {
+            MediaDiscoveryCatalog catalog = _store.Load();
+            foreach (MediaDiscoveredCandidate c in found)
+            {
+                catalog.Candidates.RemoveAll(existing =>
+                    string.Equals(existing.RepoId, c.RepoId, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(existing.Path, c.Path, StringComparison.OrdinalIgnoreCase));
+                catalog.Candidates.Add(c);
+            }
+            Prune(catalog, now);
+            ct.ThrowIfCancellationRequested();
+            _store.Save(catalog);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { }
+        finally { _gate.Release(); }
+    }
+
+    private static string? InferPipelineTagFromRepo(MediaRepoSummary repo)
+    {
+        string text = (repo.Id + " " + string.Join(' ', repo.Tags)).ToLowerInvariant();
+        if (text.Contains("image-to-image", StringComparison.Ordinal) || text.Contains("image-edit", StringComparison.Ordinal))
+            return "image-to-image";
+        if (text.Contains("image-to-video", StringComparison.Ordinal) || text.Contains("image-text-to-video", StringComparison.Ordinal))
+            return "image-to-video";
+        if (text.Contains("text-to-video", StringComparison.Ordinal) || text.Contains("wan2.2", StringComparison.Ordinal) || text.Contains("ltx-video", StringComparison.Ordinal))
+            return "text-to-video";
+        if (text.Contains("text-to-image", StringComparison.Ordinal) || text.Contains("qwen-image", StringComparison.Ordinal)
+            || text.Contains("z-image", StringComparison.Ordinal) || text.Contains("flux", StringComparison.Ordinal)
+            || text.Contains("sdxl", StringComparison.Ordinal) || text.Contains("chroma", StringComparison.Ordinal))
+            return "text-to-image";
+        return null;
+    }
+
+    internal Task<MediaDiscoveryRefreshResultDto> RefreshAsync(bool force, CancellationToken ct) =>
+        RefreshAsync(force, ct, _internetSettings?.SwitchOffToken ?? CancellationToken.None);
+
+    internal async Task<MediaDiscoveryRefreshResultDto> RefreshAsync(bool force, CancellationToken ct,
+        CancellationToken internetSwitchOffToken)
+    {
+        if (_internetSettings?.GetEnabled() == false)
+            return new MediaDiscoveryRefreshResultDto { Outcome = "cancelled_internet_off", ErrorCode = "internet_disabled", Message = "Media discovery requires Internet access to be enabled." };
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct, internetSwitchOffToken);
+        try { return await RefreshCoreAsync(force, linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (internetSwitchOffToken.IsCancellationRequested && !ct.IsCancellationRequested)
+        { return new MediaDiscoveryRefreshResultDto { Outcome = "cancelled_internet_off", ErrorCode = "internet_disabled", Message = "Media discovery cancelled when Internet was switched off." }; }
+    }
+
+    private async Task<MediaDiscoveryRefreshResultDto> RefreshCoreAsync(bool force, CancellationToken ct)
     {
         if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false))
             return new MediaDiscoveryRefreshResultDto { Outcome = "busy", Message = "A media discovery refresh is already running." };
@@ -201,7 +417,7 @@ internal sealed class MediaDiscoveryService
     }
 
     private async Task<(List<MediaDiscoveredCandidate> Accepted, string Outcome)> InspectAsync(
-        MediaRepoSummary repo, string pipelineTag, DateTime now, CancellationToken ct)
+        MediaRepoSummary repo, string pipelineTag, DateTime now, CancellationToken ct, bool allowPipelineGenericNames = false)
     {
         var accepted = new List<MediaDiscoveredCandidate>();
         string revision = repo.Sha!;
@@ -209,14 +425,28 @@ internal sealed class MediaDiscoveryService
         try { tree = await _provider.ListFilesAsync(repo.Id, revision, ct).ConfigureAwait(false); }
         catch (MediaDiscoveryFetchException ex) when (ex.Code is not ("offline" or "rate_limited" or "timeout" or "server_error")) { return (accepted, "rejected:listing_" + ex.Code); }
 
-        IReadOnlyList<MediaRepoFile> files = MediaDiscoveryPolicy.SelectCheckpointFiles(tree, out string? skip);
+        IReadOnlyList<MediaRepoFile> files = MediaDiscoveryPolicy.SelectCheckpointFiles(tree, out string? skip, pipelineTag, allowPipelineGenericNames);
         if (files.Count == 0) return (accepted, "rejected:" + (skip ?? "no_checkpoint_file"));
 
         string lastReason = "no_runnable_family";
-        var hits = new List<(MediaRepoFile File, RegistryFamily Family, string Capability, MediaFamilyDetection Detection, SafetensorsHeader Header)>();
+        var hits = new List<(MediaRepoFile File, RegistryFamily Family, string Capability, string Precision, double ParametersBillion)>();
         foreach (MediaRepoFile file in files)
         {
             if (hits.Count >= MediaDiscoveryPolicy.MaxCandidatesPerRepo) break;
+            if (file.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+            {
+                MediaFamilyDetection ggufDet = MediaFamilyDetector.DetectByNameHint(repo.Id + " " + file.Path, _registry, pipelineTag);
+                if (ggufDet.FamilyId is null) { lastReason = "family_unidentified"; continue; }
+                RegistryFamily ggufFamily = _registry.Families.First(f => f.Id == ggufDet.FamilyId);
+                if (!ggufFamily.IsSupported) { lastReason = "family_not_supported:" + ggufFamily.Id; continue; }
+                string? ggufCap = MediaDiscoveryPolicy.ResolveCapability(ggufFamily, pipelineTag);
+                if (ggufCap is null) { lastReason = "family_does_not_run_" + pipelineTag; continue; }
+                string quant = PaRuX.Intelligence.GgufFileNaming.QuantizationOrUnknown(file.Path);
+                string precision = quant.Equals("unknown", StringComparison.OrdinalIgnoreCase) ? "q4_k_m" : quant.ToLowerInvariant();
+                hits.Add((file, ggufFamily, ggufCap, precision, 0));
+                continue;
+            }
+
             SafetensorsHeader header;
             try { header = await _provider.ReadSafetensorsHeaderAsync(repo.Id, revision, file.Path, file.SizeBytes, ct).ConfigureAwait(false); }
             catch (MediaDiscoveryFetchException ex) when (ex.Code is not ("offline" or "rate_limited" or "timeout" or "server_error")) { lastReason = "header_" + ex.Code; continue; }
@@ -227,7 +457,7 @@ internal sealed class MediaDiscoveryService
             if (!family.IsSupported) { lastReason = "family_not_supported:" + family.Id; continue; }
             string? capability = MediaDiscoveryPolicy.ResolveCapability(family, pipelineTag);
             if (capability is null) { lastReason = "family_does_not_run_" + pipelineTag; continue; }
-            hits.Add((file, family, capability, det, header));
+            hits.Add((file, family, capability, DominantPrecision(header), ParameterBillions(header)));
         }
         if (hits.Count == 0) return (accepted, "rejected:" + lastReason);
 
@@ -246,7 +476,7 @@ internal sealed class MediaDiscoveryService
                 Key = MediaDiscoveredCandidate.MakeKey(repo.Id, revision, h.File.Path), RepoId = repo.Id, Revision = revision,
                 Path = h.File.Path, FileName = fileName, SizeBytes = h.File.SizeBytes, Sha256 = h.File.Sha256,
                 Capability = h.Capability, Lane = lane, LaneEvidence = lane == "uncensored" ? evidence : null,
-                RegistryFamilyId = h.Family.Id, Precision = DominantPrecision(h.Header), ParametersBillion = ParameterBillions(h.Header),
+                RegistryFamilyId = h.Family.Id, Precision = h.Precision, ParametersBillion = h.ParametersBillion,
                 License = license.Length > 256 ? license[..256] : license, Downloads = repo.Downloads, Likes = repo.Likes,
                 LastModifiedUtc = repo.LastModifiedUtc, Tags = repo.Tags.Take(32).ToList(), Strengths = strengths.ToList(),
                 FirstSeenUtc = now, LastSeenUtc = now

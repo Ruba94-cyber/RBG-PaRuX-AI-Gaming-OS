@@ -1328,9 +1328,16 @@
                         <TextBlock x:Name="PadButtonsIntro" TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" />
                         <ToggleSwitch x:Name="PadButtonsEnabledSwitch" Header="Use controller buttons for PaRuX actions" loc:Loc.ItHeader="Usa i pulsanti del controller per le azioni di PaRuX" IsOn="True"
                             AutomationProperties.AutomationId="Settings_PadButtons_Enabled_Toggle" Toggled="PadButtonsEnabledSwitch_Toggled" />
+                        <ToggleSwitch x:Name="PadDesktopMouseSwitch" Header="Desktop profile: left stick moves the mouse, right stick scrolls, A/B click"
+                            loc:Loc.ItHeader="Profilo Desktop: stick sinistro muove il mouse, stick destro scorre, A/B cliccano" IsOn="False"
+                            AutomationProperties.AutomationId="Settings_PadButtons_DesktopMouse_Toggle" Toggled="PadDesktopMouseSwitch_Toggled" />
+                        <TextBlock x:Name="PadDesktopMouseNote" TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}"
+                            AutomationProperties.AutomationId="Settings_PadButtons_DesktopMouse_Note" />
                         <NumberBox x:Name="PadButtonsHoldBox" Width="200" Header="Hold time (ms)" loc:Loc.ItHeader="Durata pressione lunga (ms)"
                             Minimum="300" Maximum="3000" SmallChange="100" LargeChange="300" Value="600" SpinButtonPlacementMode="Inline"
                             AutomationProperties.AutomationId="Settings_PadButtons_HoldMs_Box" ValueChanged="PadButtonsHoldBox_ValueChanged" />
+                        <ComboBox x:Name="PadButtonsProfileCombo" MinWidth="360" Header="Controller profile" loc:Loc.ItHeader="Profilo controller"
+                            AutomationProperties.AutomationId="Settings_PadButtons_Profile_Combo" SelectionChanged="PadButtonsProfileCombo_SelectionChanged" />
                         <ComboBox x:Name="PadButtonsPadCombo" MinWidth="360" Header="Pad" loc:Loc.ItHeader="Controller"
                             AutomationProperties.AutomationId="Settings_PadButtons_Pad_Combo" SelectionChanged="PadButtonsPadCombo_SelectionChanged" />
                         <StackPanel Orientation="Horizontal" Spacing="10">

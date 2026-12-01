@@ -36,3 +36,4 @@ Views/CreateWorkspaceView.Result.cs|1|USER-ACTION|Opens a generated result file 
 Views/MediaGalleryView.cs|2|USER-ACTION|Opens a gallery item or reveals it in Explorer on an explicit click.
 Views/SettingsView.xaml.cs|1|USER-ACTION|Opens a .glb in the user's own Blender on an explicit click; the PaRuX 3D generation child lives in the server (ThreedService, gated).
 Views/UpdateManagerView.cs|1|USER-ACTION|Starts the app's own verified updater helper (UAC) on an explicit user action.
+Services/PadExtraActions.cs|2|USER-ACTION|Controller button the owner bound: opens the Windows on-screen keyboard or a program the owner chose (.exe/.lnk, absolute local path). Not an AI workload; MainWindow.PadActions refuses hotkeys/close-window while Gaming and runs these only from a Gaming-table row.

@@ -59,8 +59,9 @@ public sealed class PadActionPoller
     /// <summary>True when the poller has any reason to run (a binding or an observer). When false the host stops its timer completely.</summary>
     public bool WantsToRun => _bindings.Count > 0 || Observer is not null;
 
-    /// <summary>True when a device is open, so the host should tick at the fast rate; otherwise a slow scan rate is enough.</summary>
-    public bool WantsFastTick => _devices.Count > 0;
+    /// <summary>True when a raw device or an XInput slot is open, so the host should tick at the fast rate (a tap lasts ~100 ms and
+    /// would be missed at the slow rate); otherwise a slow scan rate is enough.</summary>
+    public bool WantsFastTick => _devices.Count > 0 || Array.Exists(_slots, s => s is not null);
 
     public void SetBindings(IReadOnlyList<PadButtonBinding> bindings, long holdMs = PadButtonEngine.HoldMs)
     {

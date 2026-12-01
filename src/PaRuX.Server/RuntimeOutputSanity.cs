@@ -17,7 +17,7 @@ internal static class RuntimeOutputSanity
     /// <summary>The fixed question. Short, answerable by any chat model, and its reply is never shown to the user.</summary>
     internal const string Question = "What is two plus two? Reply with the digit only.";
 
-    internal const int MaxReplyTokens = 64;
+    internal const int MaxReplyTokens = 8;
     internal const int MaxReplyCharacters = 2000;
     internal const int MaxRepeatedCharacterRun = 12;
 
@@ -108,6 +108,8 @@ internal static class RuntimeOutputSanity
             max_tokens = MaxReplyTokens,
             temperature = 0,
             stream = false,
+            enable_thinking = false,
+            reasoning_budget = 0,
             chat_template_kwargs = new { enable_thinking = false }
         });
 
@@ -146,4 +148,236 @@ internal static class RuntimeOutputSanity
 
     private static string? StringProperty(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+}
+
+/// <summary>
+/// Persistent + in-memory cache of verified runtime/model sanity probe results so normal startup
+/// does not pay a blocking "What is two plus two?" inference round-trip for an already-verified
+/// runtime build and unmodified GGUF file.
+/// </summary>
+internal static class RuntimeSanityCache
+{
+    internal const string CacheFileName = "runtime-sanity-cache.json";
+    private const int MaxEntries = 128;
+
+    internal readonly record struct Key(
+        string RuntimeTag,
+        string NormalizedModelPath,
+        long FileSizeBytes,
+        long LastWriteUtcTicks,
+        string Backend);
+
+    private sealed class PersistedEntry
+    {
+        public string RuntimeTag { get; set; } = string.Empty;
+        public string NormalizedModelPath { get; set; } = string.Empty;
+        public long FileSizeBytes { get; set; }
+        public long LastWriteUtcTicks { get; set; }
+        public string Backend { get; set; } = string.Empty;
+        public long VerifiedAtUtcTicks { get; set; }
+    }
+
+    private sealed class PersistedStore
+    {
+        public List<PersistedEntry> Entries { get; set; } = new();
+    }
+
+    private sealed class StateCache
+    {
+        public long DiskFileTicks { get; set; } = -1;
+        public Dictionary<Key, long> Entries { get; } = new();
+    }
+
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, StateCache> ByStateDir = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    internal static bool TryCreateKey(string? runtimeDirectory, string? modelPath, out Key key)
+    {
+        key = default;
+        if (string.IsNullOrWhiteSpace(runtimeDirectory) || string.IsNullOrWhiteSpace(modelPath))
+            return false;
+
+        try
+        {
+            var file = new FileInfo(modelPath);
+            if (!file.Exists) return false;
+
+            string normalizedModel = NormalizeModelPath(file.FullName);
+            (string backend, string runtimeTag) = ResolveRuntimeIdentity(runtimeDirectory);
+            key = new Key(runtimeTag, normalizedModel, file.Length, file.LastWriteTimeUtc.Ticks, backend);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool IsVerified(Key key)
+    {
+        string stateDir = NormalizeDirectory(LocalAiPaths.StateDir);
+        string cacheFile = Path.Combine(stateDir, CacheFileName);
+        lock (Gate)
+        {
+            StateCache cache = GetOrLoadLocked(stateDir, cacheFile);
+            return cache.Entries.ContainsKey(key);
+        }
+    }
+
+    internal static void MarkVerified(Key key)
+    {
+        string stateDir = NormalizeDirectory(LocalAiPaths.StateDir);
+        string cacheFile = Path.Combine(stateDir, CacheFileName);
+        lock (Gate)
+        {
+            StateCache cache = GetOrLoadLocked(stateDir, cacheFile);
+            cache.Entries[key] = DateTime.UtcNow.Ticks;
+            while (cache.Entries.Count > MaxEntries)
+            {
+                Key oldest = cache.Entries.OrderBy(kv => kv.Value).First().Key;
+                cache.Entries.Remove(oldest);
+            }
+            PersistLocked(stateDir, cacheFile, cache);
+        }
+    }
+
+    internal static void Invalidate(bool deleteDiskFile = false)
+    {
+        string stateDir = NormalizeDirectory(LocalAiPaths.StateDir);
+        string cacheFile = Path.Combine(stateDir, CacheFileName);
+        lock (Gate)
+        {
+            ByStateDir.Remove(stateDir);
+            if (deleteDiskFile)
+            {
+                try { if (File.Exists(cacheFile)) File.Delete(cacheFile); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    private static StateCache GetOrLoadLocked(string stateDir, string cacheFile)
+    {
+        long diskTicks = ReadFileTicks(cacheFile);
+        if (ByStateDir.TryGetValue(stateDir, out StateCache? existing) && existing.DiskFileTicks == diskTicks)
+            return existing;
+
+        var loaded = new StateCache { DiskFileTicks = diskTicks };
+        if (diskTicks >= 0)
+        {
+            try
+            {
+                string json = File.ReadAllText(cacheFile);
+                PersistedStore? store = JsonSerializer.Deserialize<PersistedStore>(json, JsonOptions);
+                if (store?.Entries != null)
+                {
+                    foreach (PersistedEntry e in store.Entries)
+                    {
+                        if (string.IsNullOrWhiteSpace(e.RuntimeTag)
+                            || string.IsNullOrWhiteSpace(e.NormalizedModelPath)
+                            || string.IsNullOrWhiteSpace(e.Backend)
+                            || e.FileSizeBytes < 0)
+                            continue;
+                        var key = new Key(
+                            e.RuntimeTag,
+                            NormalizeModelPath(e.NormalizedModelPath),
+                            e.FileSizeBytes,
+                            e.LastWriteUtcTicks,
+                            e.Backend);
+                        loaded.Entries[key] = e.VerifiedAtUtcTicks;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+            {
+                loaded.Entries.Clear();
+            }
+        }
+
+        ByStateDir[stateDir] = loaded;
+        return loaded;
+    }
+
+    private static void PersistLocked(string stateDir, string cacheFile, StateCache cache)
+    {
+        try
+        {
+            Directory.CreateDirectory(stateDir);
+            var store = new PersistedStore
+            {
+                Entries = cache.Entries
+                    .OrderByDescending(kv => kv.Value)
+                    .Take(MaxEntries)
+                    .Select(kv => new PersistedEntry
+                    {
+                        RuntimeTag = kv.Key.RuntimeTag,
+                        NormalizedModelPath = kv.Key.NormalizedModelPath,
+                        FileSizeBytes = kv.Key.FileSizeBytes,
+                        LastWriteUtcTicks = kv.Key.LastWriteUtcTicks,
+                        Backend = kv.Key.Backend,
+                        VerifiedAtUtcTicks = kv.Value
+                    })
+                    .ToList()
+            };
+            string temp = Path.Combine(stateDir, CacheFileName + "." + Guid.NewGuid().ToString("N") + ".tmp");
+            File.WriteAllText(temp, JsonSerializer.Serialize(store, JsonOptions), Encoding.UTF8);
+            File.Move(temp, cacheFile, overwrite: true);
+            cache.DiskFileTicks = ReadFileTicks(cacheFile);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Best-effort persistence; in-memory entry remains valid for this process.
+        }
+    }
+
+    private static long ReadFileTicks(string cacheFile)
+    {
+        try
+        {
+            var info = new FileInfo(cacheFile);
+            return info.Exists ? info.LastWriteTimeUtc.Ticks : -1;
+        }
+        catch { return -1; }
+    }
+
+    private static (string Backend, string RuntimeTag) ResolveRuntimeIdentity(string runtimeDirectory)
+    {
+        string trimmed = Path.GetFullPath(runtimeDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string folder = Path.GetFileName(trimmed);
+        if (LocalAiPaths.TryParseRuntimeFolder("text-cuda", folder, out string? cudaTag, out string? toolkit)
+            && !string.IsNullOrWhiteSpace(cudaTag))
+        {
+            string tag = string.IsNullOrWhiteSpace(toolkit) ? cudaTag : cudaTag + "-cuda" + toolkit;
+            return ("text-cuda", tag);
+        }
+        if (LocalAiPaths.TryParseRuntimeFolder("text-vulkan", folder, out string? vulkanTag, out _)
+            && !string.IsNullOrWhiteSpace(vulkanTag))
+        {
+            return ("text-vulkan", vulkanTag);
+        }
+        const string cpuPrefix = "llama.cpp-";
+        const string cpuSuffix = "-cpu";
+        if (folder.StartsWith(cpuPrefix, StringComparison.OrdinalIgnoreCase)
+            && folder.EndsWith(cpuSuffix, StringComparison.OrdinalIgnoreCase)
+            && folder.Length > cpuPrefix.Length + cpuSuffix.Length)
+        {
+            return ("text-cpu", folder[cpuPrefix.Length..^cpuSuffix.Length]);
+        }
+        string backend = TextLaunchDescriptor.BackendForRuntimeDirectory(trimmed) ?? "custom";
+        return (backend, string.IsNullOrWhiteSpace(folder) ? "unknown" : folder);
+    }
+
+    private static string NormalizeModelPath(string path)
+    {
+        string full = Path.GetFullPath(path);
+        return OperatingSystem.IsWindows() ? full.ToLowerInvariant() : full;
+    }
+
+    private static string NormalizeDirectory(string path)
+    {
+        string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return OperatingSystem.IsWindows() ? full.ToLowerInvariant() : full;
+    }
 }

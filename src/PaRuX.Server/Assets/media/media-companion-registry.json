@@ -209,7 +209,9 @@
           "folder": "text_encoders",
           "fileName": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
           "clipType": "wan",
-          "sharedWith": [],
+          "sharedWith": [
+            "wan2.2-14b"
+          ],
           "source": {
             "repository": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
             "path": "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
@@ -230,6 +232,108 @@
             "revision": "ee6f4a40737a995bf5818954cfce6d59443b0f04",
             "sizeBytes": 1409400960,
             "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+          },
+          "license": "apache-2.0"
+        }
+      ]
+    },
+    {
+      "id": "wan2.2-14b",
+      "displayName": "Wan 2.2 T2V 14B",
+      "support": "supported",
+      "pipelines": [
+        "video"
+      ],
+      "templateFile": "wan-video-14b-api.json",
+      "mainLoader": {
+        "node": "1",
+        "classType": "UNETLoader",
+        "input": "unet_name",
+        "folder": "diffusion_models"
+      },
+      "requiredNodes": [
+        "UNETLoader",
+        "CLIPLoader",
+        "VAELoader",
+        "CLIPTextEncode",
+        "EmptyHunyuanLatentVideo",
+        "ModelSamplingSD3",
+        "KSamplerAdvanced",
+        "VAEDecode",
+        "CreateVideo",
+        "SaveVideo"
+      ],
+      "signature": {
+        "requiredStems": [
+          "blocks.",
+          "patch_embedding.",
+          "text_embedding.",
+          "time_embedding.",
+          "head.head."
+        ],
+        "forbiddenStems": [
+          "img_emb.",
+          "audio_injector.",
+          "casual_audio_encoder."
+        ],
+        "shapeChecks": [
+          {
+            "tensor": "patch_embedding.weight",
+            "dim": 0,
+            "equals": 5120
+          },
+          {
+            "tensor": "patch_embedding.weight",
+            "dim": 1,
+            "equals": 16
+          }
+        ]
+      },
+      "companions": [
+        {
+          "role": "text_encoder",
+          "folder": "text_encoders",
+          "fileName": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+          "clipType": "wan",
+          "sharedWith": [
+            "wan2.2-ti2v-5b"
+          ],
+          "source": {
+            "repository": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+            "path": "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+            "revision": "ee6f4a40737a995bf5818954cfce6d59443b0f04",
+            "sizeBytes": 6735906897,
+            "sha256": "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68"
+          },
+          "license": "apache-2.0"
+        },
+        {
+          "role": "vae",
+          "folder": "vae",
+          "fileName": "wan_2.1_vae.safetensors",
+          "sharedWith": [],
+          "notes": "The 14B experts use the 16-channel Wan 2.1 VAE; the 48-channel wan2.2_vae of the 5B model cannot decode their latents.",
+          "source": {
+            "repository": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+            "path": "split_files/vae/wan_2.1_vae.safetensors",
+            "revision": "ee6f4a40737a995bf5818954cfce6d59443b0f04",
+            "sizeBytes": 253815318,
+            "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b"
+          },
+          "license": "apache-2.0"
+        },
+        {
+          "role": "diffusion_model",
+          "folder": "diffusion_models",
+          "fileName": "wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors",
+          "sharedWith": [],
+          "notes": "Low-noise expert: the second KSamplerAdvanced pass (steps N/2..N) after the high-noise expert the user selects.",
+          "source": {
+            "repository": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+            "path": "split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors",
+            "revision": "ee6f4a40737a995bf5818954cfce6d59443b0f04",
+            "sizeBytes": 14293923632,
+            "sha256": "e71b96d7c82e638694c5e7fb98fac4bfb0e4ddc5fbbb4b1df40da8f0f1278a97"
           },
           "license": "apache-2.0"
         }
@@ -308,9 +412,25 @@
       "id": "flux1",
       "displayName": "FLUX.1 (schnell, dev)",
       "support": "resolver_only",
-      "reason": "PaRuX runs FLUX.1 schnell only as the single-file checkpoint (family flux1-schnell). The split-file layout (separate diffusion model, two text encoders and VAE) has no workflow template, so nothing in this list can be installed or run by PaRuX.",
+      "reason": "The split FLUX.1 workflow needs a validated dual text encoder configuration; the current loader type is unavailable.",
       "pipelines": [],
-      "requiredNodes": [],
+      "templateFile": "flux1-api.json",
+      "mainLoader": {
+        "node": "1",
+        "classType": "UNETLoader",
+        "input": "unet_name",
+        "folder": "diffusion_models"
+      },
+      "requiredNodes": [
+        "UNETLoader",
+        "CLIPLoader",
+        "VAELoader",
+        "CLIPTextEncode",
+        "EmptySD3LatentImage",
+        "KSampler",
+        "VAEDecode",
+        "SaveImage"
+      ],
       "signature": {
         "requiredStems": [
           "double_blocks.",
@@ -346,25 +466,83 @@
           "sharedWith": [],
           "source": {
             "repository": "comfyanonymous/flux_text_encoders",
-            "path": null,
-            "revision": null,
-            "sizeBytes": null,
-            "sha256": null
-          }
-        },
+            "path": "t5xxl_fp8_e4m3fn.safetensors",
+            "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
+            "sizeBytes": 4893934904,
+            "sha256": "7d330da4816157540d6bb7838bf63a0f02f573fc48ca4d8de34bb0cbfd514f09"
+          },
+          "license": "apache-2.0"
+        }
+      ]
+    },
+    {
+      "id": "qwen-image-2.1",
+      "displayName": "Qwen-Image 2.1",
+      "support": "supported",
+      "pipelines": [
+        "image"
+      ],
+      "templateFile": "qwen-image-2.1-api.json",
+      "mainLoader": {
+        "node": "1",
+        "classType": "UNETLoader",
+        "input": "unet_name",
+        "folder": "diffusion_models"
+      },
+      "requiredNodes": [
+        "UNETLoader",
+        "CLIPLoader",
+        "VAELoader",
+        "TextEncodeQwenImage21",
+        "EmptyLatentImage",
+        "KSampler",
+        "VAEDecode",
+        "SaveImage"
+      ],
+      "signature": {
+        "requiredStems": [
+          "transformer_blocks.",
+          "time_text_embed.",
+          "txt_in.text_norm.",
+          "img_in.",
+          "modulation."
+        ],
+        "forbiddenStems": [
+          "double_blocks.",
+          "single_blocks.",
+          "txt_norm."
+        ],
+        "shapeChecks": []
+      },
+      "companions": [
         {
           "role": "text_encoder",
           "folder": "text_encoders",
-          "fileName": "clip_l.safetensors",
-          "clipType": "flux",
+          "fileName": "qwen3vl_8b_int8_convrot.safetensors",
+          "clipType": "qwen_image",
           "sharedWith": [],
           "source": {
-            "repository": "comfyanonymous/flux_text_encoders",
-            "path": null,
-            "revision": null,
-            "sizeBytes": null,
-            "sha256": null
-          }
+            "repository": "Comfy-Org/Qwen-Image-2.1",
+            "path": "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+            "revision": "aacf31a6d48e707f352ecba714cee0680da3479b",
+            "sizeBytes": 9350798360,
+            "sha256": "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f"
+          },
+          "license": "qwen-research"
+        },
+        {
+          "role": "vae",
+          "folder": "vae",
+          "fileName": "qwen_image_2.1_vae_bf16.safetensors",
+          "sharedWith": [],
+          "source": {
+            "repository": "Comfy-Org/Qwen-Image-2.1",
+            "path": "vae/qwen_image_2.1_vae_bf16.safetensors",
+            "revision": "aacf31a6d48e707f352ecba714cee0680da3479b",
+            "sizeBytes": 675509688,
+            "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9"
+          },
+          "license": "qwen-research"
         }
       ]
     },

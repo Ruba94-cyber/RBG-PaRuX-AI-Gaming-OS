@@ -339,6 +339,44 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         };
     }
 
+    internal static IReadOnlyList<string> BuildSearchQueryVariants(string query)
+    {
+        string trimmed = (query ?? string.Empty).Trim();
+        if (trimmed.Length == 0) return Array.Empty<string>();
+
+        var variants = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return;
+            string clean = System.Text.RegularExpressions.Regex.Replace(s.Trim(), @"\s+", " ");
+            if (clean.Length > 0 && seen.Add(clean)) variants.Add(clean);
+        }
+
+        Add(trimmed);
+
+        // Split known glued model prefixes (e.g. "qwenimage2.1" -> "qwen-image 2.1", "qwen image 2.1").
+        string splitKnown = System.Text.RegularExpressions.Regex.Replace(
+            trimmed,
+            @"(?i)(qwen|zimage|flux|wan|llama|deepseek|gemma|mistral|kokoro|parakeet|whisper|acestep|chroma)(?=[a-z])",
+            "$1 ");
+        splitKnown = System.Text.RegularExpressions.Regex.Replace(splitKnown, @"([a-zA-Z])(\d)", "$1 $2");
+        splitKnown = System.Text.RegularExpressions.Regex.Replace(splitKnown, @"([a-z])([A-Z])", "$1 $2");
+
+        string hyphenated = System.Text.RegularExpressions.Regex.Replace(splitKnown.Trim(), @"\s+", "-");
+        // Keep trailing version numbers space-separated in the hyphenated variant ("qwen-image 2.1").
+        string hyphenBaseSpaceVer = System.Text.RegularExpressions.Regex.Replace(hyphenated, @"-(\d+(?:\.\d+)*)$", " $1");
+        Add(hyphenBaseSpaceVer);
+        Add(splitKnown);
+
+        // If query ends with a version/size suffix, also offer the base model name ("qwen-image", "qwen image").
+        string noTrailingVer = System.Text.RegularExpressions.Regex.Replace(hyphenBaseSpaceVer, @"\s+\d+(?:\.\d+)*$", string.Empty);
+        Add(noTrailingVer);
+        Add(noTrailingVer.Replace('-', ' '));
+
+        return variants.Take(4).ToList();
+    }
+
     public async Task<List<ModelSearchResult>> SearchAsync(string query, int limit, CancellationToken ct, string? sort = null)
     {
         if (string.IsNullOrWhiteSpace(query)) return new List<ModelSearchResult>();
@@ -347,22 +385,75 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         limit = Math.Clamp(limit <= 0 ? 15 : limit, 1, 50);
         string? sortKey = NormalizeSearchSort(sort);
 
-        string url = "https://huggingface.co/api/models?search=" + Uri.EscapeDataString(query)
-            + "&filter=gguf&limit=" + limit + "&full=true"
-            + (sortKey == null ? string.Empty : "&sort=" + sortKey + "&direction=-1");
-        using HttpRequestMessage request = new(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd("PaRuX/1.0");
-        using HttpResponseMessage response = await _http.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
-        await using Stream stream = await response.Content.ReadAsStreamAsync(ct);
-        List<HfModel>? models = await JsonSerializer.DeserializeAsync<List<HfModel>>(stream, JsonOptions, ct);
-        if (models == null) return new List<ModelSearchResult>();
+        IReadOnlyList<string> queryVariants = BuildSearchQueryVariants(query);
+        var byRepo = new Dictionary<string, HfModel>(StringComparer.OrdinalIgnoreCase);
+        var orderedModels = new List<HfModel>();
+
+        foreach (string variantQuery in queryVariants)
+        {
+            string url = "https://huggingface.co/api/models?search=" + Uri.EscapeDataString(variantQuery)
+                + "&limit=" + limit + "&full=true&blobs=true"
+                + (sortKey == null ? string.Empty : "&sort=" + sortKey + "&direction=-1");
+            using HttpRequestMessage request = new(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd("PaRuX/1.0");
+            using HttpResponseMessage response = await _http.SendAsync(request, ct);
+            response.EnsureSuccessStatusCode();
+            await using Stream stream = await response.Content.ReadAsStreamAsync(ct);
+            List<HfModel>? batch = await JsonSerializer.DeserializeAsync<List<HfModel>>(stream, JsonOptions, ct);
+            if (batch != null)
+            {
+                foreach (HfModel m in batch)
+                {
+                    if (!string.IsNullOrWhiteSpace(m.Id) && byRepo.TryAdd(m.Id, m))
+                        orderedModels.Add(m);
+                }
+            }
+            if (orderedModels.Count >= 3 || orderedModels.Count >= limit) break;
+        }
+
+        // Best-effort detail size hydration when HF search endpoint omits blob sizes on siblings.
+        var toHydrate = orderedModels
+            .Where(m => HasAnyWeightFile(m.Siblings) && (m.Siblings ?? new List<HfSibling>())
+                .Where(s => IsSearchWeightFile(s.RFilename))
+                .All(s => (s.Size ?? s.Lfs?.Size ?? 0) <= 0))
+            .Take(6)
+            .ToList();
+        if (toHydrate.Count > 0)
+        {
+            using var gate = new SemaphoreSlim(4, 4);
+            await Task.WhenAll(toHydrate.Select(async m =>
+            {
+                await gate.WaitAsync(ct);
+                try
+                {
+                    string detailUrl = "https://huggingface.co/api/models/" + m.Id + "?blobs=true";
+                    using var detailReq = new HttpRequestMessage(HttpMethod.Get, detailUrl);
+                    detailReq.Headers.UserAgent.ParseAdd("PaRuX/1.0");
+                    using HttpResponseMessage detailResp = await _http.SendAsync(detailReq, ct);
+                    if (!detailResp.IsSuccessStatusCode) return;
+                    await using Stream ds = await detailResp.Content.ReadAsStreamAsync(ct);
+                    HfModelDetail? detail = await JsonSerializer.DeserializeAsync<HfModelDetail>(ds, JsonOptions, ct);
+                    if (detail != null && string.Equals(detail.Id, m.Id, StringComparison.OrdinalIgnoreCase) && detail.Siblings is { Count: > 0 })
+                    {
+                        m.Siblings = detail.Siblings;
+                        if (string.IsNullOrWhiteSpace(m.PipelineTag)) m.PipelineTag = detail.PipelineTag;
+                        if ((m.Tags == null || m.Tags.Count == 0) && detail.Tags != null) m.Tags = detail.Tags;
+                    }
+                }
+                catch { /* best-effort hydration; search still succeeds without per-repo sizes */ }
+                finally { gate.Release(); }
+            }));
+        }
 
         var results = new List<ModelSearchResult>();
-        foreach (HfModel model in models)
+        foreach (HfModel model in orderedModels)
         {
-            List<ModelFileOption> ggufFiles = (model.Siblings ?? new List<HfSibling>())
-                .Where(s => s.RFilename.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+            List<HfSibling> weightSiblings = (model.Siblings ?? new List<HfSibling>())
+                .Where(s => IsSearchWeightFile(s.RFilename))
+                .ToList();
+            if (weightSiblings.Count == 0) continue;
+
+            List<ModelFileOption> files = weightSiblings
                 .Select(s => new ModelFileOption
                 {
                     // The source may be nested inside the HF repo, but PaRuX's local managed
@@ -374,7 +465,13 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                 })
                 .Where(option => !string.IsNullOrWhiteSpace(option.FileName))
                 .ToList();
-            if (ggufFiles.Count == 0) continue;
+            if (files.Count == 0) continue;
+
+            List<HfSibling> ggufSiblings = weightSiblings
+                .Where(s => s.RFilename.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            IEnumerable<string> classifierTags = (model.Tags ?? Enumerable.Empty<string>())
+                .Concat(string.IsNullOrWhiteSpace(model.PipelineTag) ? Enumerable.Empty<string>() : new[] { model.PipelineTag! });
 
             string author = model.Id.Contains('/') ? model.Id[..model.Id.IndexOf('/')] : string.Empty;
             results.Add(new ModelSearchResult
@@ -383,16 +480,17 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                 Author = author,
                 Downloads = model.Downloads,
                 Likes = model.Likes,
-                GgufFiles = ggufFiles,
+                GgufFiles = files,
                 // Grouped on the repository path, not the bare file name: a quant can sit in a folder
                 // ("Q4_K_M/model-00001-of-00002.gguf") and the parts of one set share that folder.
-                QuantChoices = ModelDownloadPlanner.BuildQuantChoices(
-                    (model.Siblings ?? new List<HfSibling>())
-                        .Where(s => s.RFilename.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
-                        .Select(s => new GgufSplitSetGrouper.Entry(
-                            s.RFilename.Replace('\\', '/'), s.Size ?? s.Lfs?.Size ?? 0, null))),
-                Category = ModelCategoryClassifier.Classify(model.Id, ggufFiles.Select(f => f.FileName), model.Tags)
+                QuantChoices = ggufSiblings.Count > 0
+                    ? ModelDownloadPlanner.BuildQuantChoices(
+                        ggufSiblings.Select(s => new GgufSplitSetGrouper.Entry(
+                            s.RFilename.Replace('\\', '/'), s.Size ?? s.Lfs?.Size ?? 0, null)))
+                    : new List<ModelQuantChoice>(),
+                Category = ModelCategoryClassifier.Classify(model.Id, files.Select(f => f.FileName), classifierTags)
             });
+            if (results.Count >= limit) break;
         }
 
         // Sorted here too, so the order holds even when the server ignores the parameter.
@@ -403,6 +501,16 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             _ => results
         };
     }
+
+    private static bool IsSearchWeightFile(string path) =>
+        path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".nemo", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".pth", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasAnyWeightFile(List<HfSibling>? siblings) =>
+        siblings != null && siblings.Any(s => IsSearchWeightFile(s.RFilename));
 
     public Task<AiStorageBudgetStatus> GetBudgetAsync(long additionalBytes = 0) =>
         AiStorageBudget.GetStatusAsync(additionalBytes, ModelsDirectory, _destinationSpaceProvider);
@@ -2681,7 +2789,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             // migration/"Install" step reports why; nothing is replaced or deleted.
             try
             {
-                MediaPlacementResult placed = MediaCheckpointPlacement.PlaceMainModel(finalPath);
+                MediaPlacementResult placed = MediaCheckpointPlacement.PlaceMainModel(finalPath, forceMediaPlacement: true);
                 if (placed.Installed && File.Exists(placed.Path)) publishedPath = placed.Path;
                 else if (placed.Outcome == MediaPlacementOutcome.Failed) System.Diagnostics.Trace.TraceWarning("Media checkpoint placement: " + placed.Message);
             }
@@ -2800,6 +2908,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
         [JsonPropertyName("downloads")] public int Downloads { get; set; }
         [JsonPropertyName("likes")] public int Likes { get; set; }
+        [JsonPropertyName("pipeline_tag")] public string? PipelineTag { get; set; }
         [JsonPropertyName("siblings")] public List<HfSibling>? Siblings { get; set; }
         [JsonPropertyName("tags")] public List<string>? Tags { get; set; }
     }

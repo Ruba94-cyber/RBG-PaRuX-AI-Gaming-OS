@@ -59,10 +59,10 @@ public static class ComfyWorkflowImporter
     {
         // shipped templates
         "CFGGuider", "CLIPLoader", "CLIPTextEncode", "ConditioningZeroOut", "CreateVideo", "EmptyFlux2LatentImage",
-        "EmptySD3LatentImage", "Flux2Scheduler", "GetImageSize", "ImageScaleToTotalPixels", "ImageUpscaleWithModel", "KSampler",
+        "EmptyLatentImage", "EmptySD3LatentImage", "Flux2Scheduler", "GetImageSize", "ImageScaleToTotalPixels", "ImageUpscaleWithModel", "KSampler",
         "KSamplerSelect", "LoadImage", "ModelSamplingAuraFlow", "ModelSamplingSD3", "RandomNoise", "ReferenceLatent",
         "SamplerCustomAdvanced", "SaveImage", "SaveVideo", "UNETLoader", "UpscaleModelLoader", "VAEDecode", "VAEEncode",
-        "VAELoader", "Wan22ImageToVideoLatent",
+        "VAELoader", "Wan22ImageToVideoLatent", "TextEncodeQwenImage21",
         // standard core
         "CheckpointLoaderSimple", "EmptyLatentImage", "KSamplerAdvanced", "LoraLoader", "LoraLoaderModelOnly", "CLIPSetLastLayer",
         "DualCLIPLoader", "ConditioningCombine", "ConditioningConcat", "ConditioningSetTimestepRange", "FluxGuidance", "BasicGuider",
@@ -261,6 +261,9 @@ public static class ComfyWorkflowImporter
                     case "text" when cls == "CLIPTextEncode" && text != null:
                         string kind = negatives.Contains(id) ? "negative_prompt" : "prompt";
                         Add(result, key, id, field, kind, "string", kind == "prompt" ? "Prompt" : "Negative prompt", text, null, null, null);
+                        break;
+                    case "prompt" when cls == "TextEncodeQwenImage21" && text != null:
+                        Add(result, key, id, field, "prompt", "string", "Prompt", text, null, null, null);
                         break;
                     case "seed" or "noise_seed" when isNumber:
                         Add(result, key, id, field, "seed", "int", "Seed", v.ToJsonString(), 0, long.MaxValue, null); break;

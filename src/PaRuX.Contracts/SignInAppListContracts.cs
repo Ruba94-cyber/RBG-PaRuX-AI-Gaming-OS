@@ -22,7 +22,9 @@ public sealed record SignInAppEntry(
     string? Args = null,
     string? Aumid = null,
     string? Process = null,
-    bool SkipInConsole = false);
+    bool SkipInConsole = false,
+    bool SkipOnDesktop = false,
+    IReadOnlyList<string>? RequiredDeviceIds = null);
 
 /// <summary>A validated list. Off by default; PaRuX only ever launches this list and never edits third-party startup entries.</summary>
 public sealed record SignInAppList(
@@ -36,7 +38,7 @@ public sealed record SignInAppList(
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum SignInAppOutcome
 {
-    Launched, SkippedAlreadyRunning, SkippedConsoleMode, SkippedGamingActive,
+    Launched, SkippedAlreadyRunning, SkippedConsoleMode, SkippedDesktopMode, SkippedRequiredDeviceMissing, SkippedGamingActive,
     SkippedInvalid, Failed, Cancelled,
 }
 

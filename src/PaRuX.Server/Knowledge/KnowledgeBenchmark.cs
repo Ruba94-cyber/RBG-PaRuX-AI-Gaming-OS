@@ -160,7 +160,7 @@ public static class KnowledgeBenchmark
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (string mode in KnowledgeRetrievalModes.All) PaRuX.Server.SqlitePoolIsolation.ClearDatabasePools(Path.Combine(work, mode, "bench-" + mode + ".db"));
             try { Directory.Delete(work, true); } catch (Exception) { /* a temp folder left behind holds only synthetic text */ }
         }
     }

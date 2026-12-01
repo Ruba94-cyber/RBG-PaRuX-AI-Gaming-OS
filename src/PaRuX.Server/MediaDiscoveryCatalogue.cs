@@ -129,6 +129,16 @@ internal static class MediaDiscoveryProposals
 /// <summary>The effective catalogue (curated + discovered) for live code paths, rebuilt only when the discovery file changes.</summary>
 internal static class MediaDiscoveryLive
 {
+    internal static bool IsDiscoveryUsable(
+        (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) status,
+        DateTime? nowUtc = null, Func<bool>? internetEnabled = null)
+    {
+        if (ModelNetworkPolicy.IsOffline() || !(internetEnabled ?? (() => new InternetSettingsService().GetEnabled()))()) return false;
+        DateTime now = nowUtc ?? DateTime.UtcNow;
+        return status.Error is null && status.LastSuccess is { } last
+            && last <= now && now - last <= TimeSpan.FromHours(24);
+    }
+
     [ThreadStatic] private static string? _directory;
     /// <summary>Test seam: replaces the state directory the discovery file is read from.</summary>
     internal static string? DirectoryOverride { get => _directory; set => _directory = value; }
@@ -177,9 +187,26 @@ internal static class MediaDiscoveryLive
 
 internal static class MediaDiscoveryEndpoints
 {
+    internal static MediaDiscoverySearchCandidateDto SearchDto(MediaDiscoveredCandidate c)
+    {
+        string? sha = ModelDiscoveryIdentity.NormalizeSha256(c.Sha256);
+        var dto = new MediaDiscoverySearchCandidateDto
+        {
+        Key = c.Key, RepoId = c.RepoId, Revision = c.Revision, Path = c.Path,
+        Title = c.FileName, DownloadUrl = ModelDiscoveryIdentity.PinnedUrl(c.RepoId, c.Revision, c.Path),
+        SizeBytes = c.SizeBytes,
+        Capability = c.Capability, Lane = c.Lane, LaneEvidence = c.LaneEvidence,
+        RegistryFamilyId = c.RegistryFamilyId, Precision = c.Precision, ParametersBillion = c.ParametersBillion,
+        License = c.License, Sha256 = sha, Downloads = c.Downloads, Likes = c.Likes, LastModifiedUtc = c.LastModifiedUtc,
+        ExecutionBlockedReason = MediaDiscoveryPolicy.LiveExecutionBlock(c.Path, c.Precision),
+        };
+        dto.Downloadable = c.SizeBytes > 0 && sha is not null && dto.ExecutionBlockedReason is null;
+        return dto;
+    }
+
     internal static void Map(WebApplication app)
     {
-        app.MapGet("/api/v1/media/discovery", (string? lane) =>
+        app.MapGet("/api/v1/media/discovery", (string? lane, InternetSettingsService internet) =>
         {
             var (hw, summary, digest) = MediaCatalogueLive.DetectHardware();
             var status = MediaDiscoveryLive.Status();
@@ -190,26 +217,45 @@ internal static class MediaDiscoveryEndpoints
                 Status = status.Status, HardwareSummary = summary
             };
             string? laneFilter = lane is null ? null : string.Equals(lane, "uncensored", StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
+            bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(status, internetEnabled: internet.GetEnabled);
             MediaCatalogueResponse full = MediaCatalogueView.Build(effective, hw, summary, laneFilter ?? "standard", MediaCatalogueLive.InstalledFiles(),
-                _ => null, null);
+                _ => null, null, discoveredUsable);
             foreach (MediaCatalogueCapabilityDto cap in full.Capabilities)
                 foreach (MediaCatalogueEntryDto e in cap.Entries.Where(e => e.Discovered && (laneFilter is null || e.Lane == laneFilter)))
                     response.Candidates.Add(e);
             return Results.Ok(response);
         });
 
-        app.MapPost("/api/v1/media/discovery/refresh", async (MediaDiscoveryService discovery, CancellationToken ct) =>
+        app.MapPost("/api/v1/media/discovery/refresh", async (MediaDiscoveryService discovery, InternetSettingsService internet, CancellationToken ct) =>
         {
             try
             {
-                MediaDiscoveryRefreshResultDto result = await discovery.RefreshAsync(force: true, ct);
-                return result.Outcome is "ok" or "cooldown" or "offline_cached" or "failed_cached" or "skipped_gaming" or "busy"
+                MediaDiscoveryRefreshResultDto result = await discovery.RefreshAsync(force: true, ct, internet.SwitchOffToken);
+                return result.Outcome is "ok" or "cooldown" or "offline_cached" or "failed_cached" or "skipped_gaming" or "busy" or "cancelled_internet_off"
                     ? Results.Ok(result) : Results.Json(result, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
             catch (InvalidDataException)
             {
                 return Results.Conflict(new { error = "The media discovery catalogue needs repair before it can be refreshed." });
             }
+        }).RequireDesktopOwner();
+
+        app.MapGet("/api/v1/media/discovery/search", async (string? query, string? lane, MediaDiscoveryService discovery, CancellationToken ct) =>
+        {
+            string q = (query ?? string.Empty).Trim();
+            if (q.Length is < 2 or > 100)
+                return Results.BadRequest(new { error = "Query must contain between 2 and 100 characters." });
+            MediaDiscoveryService.LiveSearchResult result = await discovery.SearchLiveDetailedAsync(q, ct);
+            string selectedLane = string.Equals(lane, "uncensored", StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
+            IReadOnlyList<MediaDiscoveredCandidate> candidates = result.Candidates.Where(c => string.Equals(c.Lane, selectedLane, StringComparison.OrdinalIgnoreCase)).ToList();
+            return Results.Ok(new MediaDiscoverySearchResponse
+            {
+                Status = result.Status,
+                Message = result.Status == "ok" && candidates.Count == 0
+                    ? "No runnable media checkpoints matched the selected lane (" + (result.Candidates.Count - candidates.Count) + " in the other lane)."
+                    : result.Message,
+                Candidates = candidates.Select(SearchDto).ToList()
+            });
         }).RequireDesktopOwner();
     }
 }

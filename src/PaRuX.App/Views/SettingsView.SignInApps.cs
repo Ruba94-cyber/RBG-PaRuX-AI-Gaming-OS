@@ -25,17 +25,17 @@ namespace PaRuX.Views
         private TextBlock? _signInRunText;
         private ToggleSwitch? _signInEnabled;
         private NumberBox? _signInSpacing, _signInDesktopDelay, _signInReadyTimeout, _signInConsoleDelay, _signInModeWait;
-        private TextBox? _signInName, _signInPath, _signInArgs, _signInAumid, _signInProcess;
+        private TextBox? _signInName, _signInPath, _signInArgs, _signInAumid, _signInProcess, _signInRequiredDevices;
         private ComboBox? _signInKind;
-        private CheckBox? _signInSkipConsole;
+        private CheckBox? _signInSkipConsole, _signInSkipDesktop;
         private SignInAppListStatus? _signInState;
         private bool _signInLoading;
 
         private StackPanel BuildSignInAppListSection()
         {
             StackPanel section = OwnerSection("Gaming & AI Sharing", T("AFTER SIGN-IN APPS", "APP DOPO L'ACCESSO"),
-                T("Apps PaRuX starts for you once after you sign in to Windows, in this order, spaced apart. Off until you turn it on. PaRuX only starts the apps listed here: it never changes Windows startup entries (Run keys, Startup folder) or other programs' startup settings. Nothing starts while Gaming is on; apps marked \"Skip in Console / TV\" are skipped while Console / TV mode is active.",
-                  "App che PaRuX avvia per te una sola volta dopo l'accesso a Windows, in quest'ordine e a intervalli. Disattivato finché non lo attivi. PaRuX avvia solo le app elencate qui: non modifica mai le voci di avvio di Windows (chiavi Run, cartella Esecuzione automatica) né le impostazioni di avvio di altri programmi. Nulla parte mentre il Gaming è attivo; le app con \"Salta in Console / TV\" vengono saltate mentre la modalità Console / TV è attiva."),
+                T("Apps PaRuX starts once after Windows sign-in, in order and with spacing. Off until enabled. PaRuX only starts the apps listed here and never changes other Windows startup entries. Nothing starts while Gaming is on. Set each app to Desktop only, Console / TV only or both; optional device ID fragments require every listed device to be connected.",
+                  "App che PaRuX avvia una volta dopo l'accesso a Windows, in ordine e a intervalli. Disattivato finché non lo attivi. PaRuX avvia solo le app elencate qui e non modifica le altre voci di avvio di Windows. Nulla parte mentre il Gaming è attivo. Puoi scegliere Desktop, solo Console / TV o entrambe; gli ID dei dispositivi sono facoltativi e devono essere tutti collegati."),
                 out _signInList, out _signInStatus, SignInIdPrefix,
                 (T("Refresh", "Aggiorna"), () => _ = RefreshSignInAppsAsync()),
                 (T("Run now", "Avvia ora"), () => _ = RunSignInAppsNowAsync()),
@@ -84,6 +84,13 @@ namespace PaRuX.Views
             _signInProcess = Field(T("Already-running check: process name (optional)", "Controllo già in esecuzione: nome processo (facoltativo)"), "Process");
             _signInSkipConsole = new CheckBox { Content = T("Skip in Console / TV", "Salta in Console / TV") };
             AutomationProperties.SetAutomationId(_signInSkipConsole, SignInIdPrefix + "_SkipConsole_Check");
+            _signInSkipDesktop = new CheckBox { Content = T("Skip on Desktop (Console only)", "Salta sul Desktop (solo Console)") };
+            AutomationProperties.SetAutomationId(_signInSkipDesktop, SignInIdPrefix + "_SkipDesktop_Check");
+            _signInRequiredDevices = Field(T("Required connected device IDs (one per line; all required)", "ID dei dispositivi richiesti (uno per riga; servono tutti)"), "RequiredDeviceIds");
+            _signInRequiredDevices.AcceptsReturn = true;
+            _signInRequiredDevices.TextWrapping = TextWrapping.Wrap;
+            _signInRequiredDevices.MinHeight = 72;
+            _signInRequiredDevices.PlaceholderText = T("Example: USB\\VID_1532&PID_0099", "Esempio: USB\\VID_1532&PID_0099");
             var add = new Button { Content = T("Add to list", "Aggiungi all'elenco") };
             AutomationProperties.SetAutomationId(add, SignInIdPrefix + "_Add_Button");
             add.Click += async (_, _) => await AddSignInAppAsync();
@@ -95,6 +102,8 @@ namespace PaRuX.Views
             card.Children.Add(_signInAumid);
             card.Children.Add(_signInProcess);
             card.Children.Add(_signInSkipConsole);
+            card.Children.Add(_signInSkipDesktop);
+            card.Children.Add(_signInRequiredDevices);
             card.Children.Add(add);
 
             card.Children.Add(new TextBlock
@@ -177,6 +186,12 @@ namespace PaRuX.Views
             string target = e.Kind == SignInAppKind.Exe ? (e.Path ?? "") + (string.IsNullOrEmpty(e.Args) ? "" : " " + e.Args) : e.Aumid ?? "";
             row.Children.Add(Line((index + 1) + ". " + e.Name + " · " + (e.Kind == SignInAppKind.Exe ? T("Program", "Programma") : T("Store app", "App dello Store"))));
             row.Children.Add(Line(target, 0.65));
+            if (e.SkipInConsole || e.SkipOnDesktop)
+                row.Children.Add(Line(e.SkipInConsole && e.SkipOnDesktop
+                    ? T("Mode: skipped on Desktop and Console / TV", "Modalità: saltata su Desktop e Console / TV")
+                    : e.SkipInConsole ? T("Mode: Desktop only", "Modalità: solo Desktop") : T("Mode: Console / TV only", "Modalità: solo Console / TV"), 0.75));
+            if (e.RequiredDeviceIds is { Count: > 0 })
+                row.Children.Add(Line(T("Requires all: ", "Richiede tutti: ") + string.Join(", ", e.RequiredDeviceIds), 0.75));
             if (item.Problem is not null)
                 row.Children.Add(Line(T("Cannot start: ", "Non può partire: ") + item.Problem, 0.9));
 
@@ -184,6 +199,9 @@ namespace PaRuX.Views
             var skip = new CheckBox { Content = T("Skip in Console / TV", "Salta in Console / TV"), IsChecked = e.SkipInConsole };
             AutomationProperties.SetAutomationId(skip, SignInIdPrefix + "_Skip_" + index);
             skip.Click += async (_, _) => await MutateSignInAppsAsync(list => list[index] = list[index] with { SkipInConsole = skip.IsChecked == true });
+            var skipDesktop = new CheckBox { Content = T("Skip on Desktop", "Salta sul Desktop"), IsChecked = e.SkipOnDesktop };
+            AutomationProperties.SetAutomationId(skipDesktop, SignInIdPrefix + "_SkipDesktop_" + index);
+            skipDesktop.Click += async (_, _) => await MutateSignInAppsAsync(list => list[index] = list[index] with { SkipOnDesktop = skipDesktop.IsChecked == true });
             var up = new Button { Content = T("Move up", "Su"), IsEnabled = index > 0 };
             var down = new Button { Content = T("Move down", "Giù"), IsEnabled = index < apps.Count - 1 };
             var remove = new Button { Content = T("Remove", "Rimuovi") };
@@ -194,6 +212,7 @@ namespace PaRuX.Views
             down.Click += async (_, _) => await MutateSignInAppsAsync(list => { (list[index + 1], list[index]) = (list[index], list[index + 1]); });
             remove.Click += async (_, _) => await MutateSignInAppsAsync(list => list.RemoveAt(index));
             buttons.Children.Add(skip);
+            buttons.Children.Add(skipDesktop);
             buttons.Children.Add(up);
             buttons.Children.Add(down);
             buttons.Children.Add(remove);
@@ -244,16 +263,23 @@ namespace PaRuX.Views
                 appx ? null : _signInArgs!.Text.Trim(),
                 appx ? _signInAumid!.Text.Trim() : null,
                 _signInProcess!.Text.Trim(),
-                _signInSkipConsole!.IsChecked == true);
+                _signInSkipConsole!.IsChecked == true,
+                _signInSkipDesktop!.IsChecked == true,
+                ParseRequiredDeviceIds(_signInRequiredDevices!.Text));
             List<SignInAppEntry> list = _signInState.Apps.Select(a => a.Entry).ToList();
             list.Add(entry);
             await SaveSignInAppsAsync(apps: list);
             if (_signInStatus.Text == T("Saved.", "Salvato."))
             {
-                _signInName.Text = _signInPath!.Text = _signInArgs!.Text = _signInAumid!.Text = _signInProcess!.Text = string.Empty;
+                _signInName.Text = _signInPath!.Text = _signInArgs!.Text = _signInAumid!.Text = _signInProcess!.Text = _signInRequiredDevices!.Text = string.Empty;
                 _signInSkipConsole.IsChecked = false;
+                _signInSkipDesktop.IsChecked = false;
             }
         }
+
+        private static IReadOnlyList<string> ParseRequiredDeviceIds(string? text) =>
+            (text ?? string.Empty).Split(['\r', '\n', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
         private async Task BrowseSignInExeAsync()
         {
@@ -341,6 +367,8 @@ namespace PaRuX.Views
             SignInAppOutcome.Launched => T("started", "avviata"),
             SignInAppOutcome.SkippedAlreadyRunning => T("already running", "già in esecuzione"),
             SignInAppOutcome.SkippedConsoleMode => T("skipped (Console / TV)", "saltata (Console / TV)"),
+            SignInAppOutcome.SkippedDesktopMode => T("skipped (Desktop)", "saltata (Desktop)"),
+            SignInAppOutcome.SkippedRequiredDeviceMissing => T("skipped (required device not connected)", "saltata (dispositivo richiesto non collegato)"),
             SignInAppOutcome.SkippedGamingActive => T("skipped (Gaming)", "saltata (Gaming)"),
             SignInAppOutcome.SkippedInvalid => T("skipped (cannot start)", "saltata (non può partire)"),
             SignInAppOutcome.Failed => T("failed", "non riuscita"),

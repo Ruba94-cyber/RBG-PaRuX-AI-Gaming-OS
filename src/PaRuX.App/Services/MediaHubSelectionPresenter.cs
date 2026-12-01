@@ -100,9 +100,11 @@ public static class MediaEngineHubPresenter
 
         MediaSetupCardModel card = MediaSetupPresenter.Present(status, engine.Title);
         bool running = status.State == "running";
+        bool queued = status.State == "queued";
         string statusLine = status.State switch
         {
             "running" => "Installing",
+            "queued" => "Queued",
             "failed" => "Setup stopped",
             "cancelled" => "Setup cancelled",
             "blocked" => "Not available on this PC",
@@ -112,14 +114,16 @@ public static class MediaEngineHubPresenter
         // The Create card words every button "Set up <label>"; in the Hub the engine's own title is already the card heading.
         string button = running ? "Cancel" : status.State switch
         {
+            "queued" => "Queued",
             "failed" => "Try again",
             "cancelled" => "Resume",
             "blocked" or "waiting" => "Install",
             _ => "Install"
         };
-        bool enabled = card.ButtonEnabled && status.State is not ("blocked" or "waiting");
+        string detail = queued && !string.IsNullOrWhiteSpace(status.Message) ? status.Message : card.Detail;
+        bool enabled = card.ButtonEnabled && status.State is not ("blocked" or "waiting" or "queued");
         return new MediaEngineHubCard(engine.Type, engine.Title, AutomationIdFor(engine.Type), false, statusLine,
-            size, license, card.Detail, button, enabled, running, card.ShowProgress, card.Progress, card.Indeterminate);
+            size, license, detail, button, enabled, running, card.ShowProgress, card.Progress, card.Indeterminate);
     }
 
     internal static string SizeLine(MediaSetupStatus status)

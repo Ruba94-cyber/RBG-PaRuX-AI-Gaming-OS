@@ -103,11 +103,35 @@ internal static class MediaCompanionGraph
                 case "vae":
                     SetLoaderInput(prompt, "VAELoader", "vae_name", resolved.FileName, null);
                     break;
+                case "diffusion_model":
+                    SetSecondExpert(prompt, family, resolved.FileName);
+                    break;
                 default:
                     throw new InvalidDataException("The workflow does not support the registered companion role " + declared.Role + ".");
             }
         }
 
+    }
+
+    /// <summary>A two-expert family (Wan 2.2 14B) loads its second expert in the one UNETLoader that is not the main loader.</summary>
+    private static void SetSecondExpert(JsonObject prompt, RegistryFamily family, string fileName)
+    {
+        string mainNode = family.MainLoader?.Node
+            ?? throw new InvalidDataException("A family with a second diffusion model must declare its main loader.");
+        JsonObject[] others = prompt
+            .Where(pair => !string.Equals(pair.Key, mainNode, StringComparison.Ordinal) && pair.Value is JsonObject node
+                && string.Equals((string?)node["class_type"], "UNETLoader", StringComparison.Ordinal))
+            .Select(pair => (JsonObject)pair.Value!)
+            .ToArray();
+        if (others.Length != 1)
+            throw new InvalidDataException("The workflow must contain exactly one second-expert UNETLoader node.");
+        // Both experts share one tensor layout, so the header cannot tell them apart: refuse the second expert as the main one.
+        if (string.Equals((string?)prompt[mainNode]?["inputs"]?[family.MainLoader!.Input], fileName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The selected checkpoint " + fileName + " is the second (low-noise) expert of "
+                + family.DisplayName + ". Select the high-noise expert; PaRuX loads the low-noise one beside it.");
+        JsonObject inputs = others[0]["inputs"] as JsonObject
+            ?? throw new InvalidDataException("The workflow second-expert UNETLoader node has no inputs.");
+        inputs["unet_name"] = fileName;
     }
 
     private static void SetLoaderInput(

@@ -261,7 +261,7 @@ namespace PaRuX.Services
             bool compactNextProtocolRetry = false;
             bool structuredFallbackReported = false;
             bool contextBudgetReported = false;
-            bool contextTooSmallReported = false;
+            var contextTooSmallNotice = new CodingContextTooSmallNotice();
             bool contextRaiseAttempted = false;
             bool exactTokenProbeReported = false;
             int consecutiveNarrationResponses = 0;
@@ -312,8 +312,15 @@ namespace PaRuX.Services
 
             // Every result that can reach the verifier carries the executed checks: the verifier gates
             // "pass" on real exit codes, so a paused attempt must not lose them.
+            void EmitPendingContextNote()
+            {
+                string? note = contextTooSmallNotice.TakeFinal();
+                if (note != null) onStep?.Invoke(note);
+            }
+
             CodingAgentResult Finish(CodingAgentResult result)
             {
+                if (result.InfrastructureBlocked || result.StopKind != CodingAgentStopReason.None) EmitPendingContextNote();
                 result.ExecutedChecks = checkpoint.ExecutedChecks.Select(check => new CodingExecutedCheckRecord
                     { Command = check.Command, ExitCode = check.ExitCode, Scope = check.Scope }).ToList();
                 return result;
@@ -384,12 +391,12 @@ namespace PaRuX.Services
                             repositoryCharacters / 2);
                         onStep?.Invoke("Retrying the empty model response once with compacted repository and recent-evidence context.");
                     }
-                    if (!contextTooSmallReported && budgetReflectsCodingModel && CodingAgentPromptBudgetPolicy.IsContextTooSmall(
+                    if (budgetReflectsCodingModel && CodingAgentPromptBudgetPolicy.IsContextTooSmall(
                             promptContextTokens, task.Length, fixedPromptCharacters,
                             recentEvidenceCharacters, generationReserve))
                     {
-                        contextTooSmallReported = true;
-                        onStep?.Invoke("Context too small for this agent: " + contextBudget.ContextTokens
+                        // Deferred: the automatic context increase may still recover the run. Emitted only if the run ends without recovering.
+                        contextTooSmallNotice.Record("Context too small for this agent: " + contextBudget.ContextTokens
                             + " tokens cannot hold the protocol (" + fixedPromptCharacters
                             + " chars), the evidence and a " + generationReserve
                             + "-token generation reserve. Raise this model's physical context window in "
@@ -790,6 +797,7 @@ namespace PaRuX.Services
                         SaveCheckpoint(step);
                         if (!retryProtocol)
                         {
+                            EmitPendingContextNote();
                             return Finish(new CodingAgentResult
                             {
                                 StepsTaken = step,
@@ -1413,6 +1421,7 @@ namespace PaRuX.Services
 
                     if (consecutiveNonProgress >= ProgressStopSteps)
                     {
+                        EmitPendingContextNote();
                         return Finish(new CodingAgentResult
                         {
                             StepsTaken = step,
@@ -1425,6 +1434,7 @@ namespace PaRuX.Services
 
                 SaveCheckpoint(MaxSteps);
                 onStep?.Invoke("Reached the runaway safety ceiling. Execution evidence was checkpointed instead of discarded.");
+                EmitPendingContextNote();
                 return Finish(new CodingAgentResult
                 {
                     StepsTaken = MaxSteps,

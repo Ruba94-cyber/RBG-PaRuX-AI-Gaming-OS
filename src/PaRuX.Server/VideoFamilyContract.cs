@@ -11,7 +11,9 @@ internal enum VideoStartImageMode
     /// <summary>The text-to-video template takes it: a LoadImage node is added and linked to <see cref="VideoFamilyContract.StartImageLatent"/>.</summary>
     AttachToLatent,
     /// <summary>The family ships a second template that already holds a LoadImage node (<see cref="VideoFamilyContract.StartImageLoadNode"/>).</summary>
-    SeparateTemplate
+    SeparateTemplate,
+    /// <summary>Text-to-video only: the graph takes no image, so a user start image and multi-clip continuity are refused.</summary>
+    None
 }
 
 /// <summary>What one clip of a video job is made of, so the runner can fill any family's graph.</summary>
@@ -46,8 +48,18 @@ internal sealed record VideoFamilyContract(
     int SizeMultiple,
     VideoStartImageMode StartImageMode,
     VideoNodeInput StartImageLatent,
-    string? StartImageLoadNode)
+    string? StartImageLoadNode,
+    IReadOnlyList<VideoNodeInput>? StepSplit = null,
+    int MaxPixels = 0,
+    int NativeFps = 0)
 {
+    /// <summary>The step at which a two-expert graph hands over from the first sampler to the second (half the steps, as in
+    /// the official Wan 2.2 14B template). Written to every <see cref="StepSplit"/> input.</summary>
+    internal static int SplitStepFor(int steps) => Math.Max(1, steps / 2);
+
+    /// <summary>True when one job of this family can only be one clip without a start image (see <see cref="VideoStartImageMode.None"/>).</summary>
+    internal bool IsSingleTextClipOnly => StartImageMode == VideoStartImageMode.None;
+
     /// <summary>The nearest legal clip length at or above <paramref name="requested"/>: 1 + quantum*n, within the family's range.</summary>
     internal int NormalizeFrameCount(int requested)
     {
@@ -71,10 +83,19 @@ internal sealed record VideoFamilyContract(
         return counts.ToArray();
     }
 
-    /// <summary>The size the graph is given: rounded down to the family's multiple. Identity for a multiple of 1.</summary>
-    internal (int Width, int Height) FitSize(int width, int height) =>
-        SizeMultiple <= 1 ? (width, height)
+    /// <summary>The size the graph is given: scaled down (aspect kept) to the family's pixel cap when it declares one, then
+    /// rounded down to the family's multiple. Identity for a multiple of 1 and no cap.</summary>
+    internal (int Width, int Height) FitSize(int width, int height)
+    {
+        if (MaxPixels > 0 && (long)width * height > MaxPixels)
+        {
+            double scale = Math.Sqrt(MaxPixels / ((double)width * height));
+            width = Math.Max(1, (int)Math.Floor(width * scale));
+            height = Math.Max(1, (int)Math.Floor(height * scale));
+        }
+        return SizeMultiple <= 1 ? (width, height)
             : (Math.Max(SizeMultiple, width - width % SizeMultiple), Math.Max(SizeMultiple, height - height % SizeMultiple));
+    }
 
     /// <summary>Fills the family graph for one clip. The checkpoint file is patched separately (<see cref="ApplyCheckpoint"/>).</summary>
     internal void ApplyClip(JsonObject request, VideoClipSettings clip)
@@ -85,7 +106,9 @@ internal sealed record VideoFamilyContract(
         Set(request, Height, clip.Height);
         Set(request, Length, clip.FrameCount);
         Set(request, Steps, clip.Steps);
-        Set(request, Fps, (double)clip.Fps);
+        if (StepSplit is { Count: > 0 }) Set(request, StepSplit, SplitStepFor(clip.Steps));
+        // A family trained at a fixed frame rate (Wan 2.2 14B: 16 fps) is written at that rate; otherwise motion plays too fast.
+        Set(request, Fps, (double)(NativeFps > 0 ? NativeFps : clip.Fps));
         Set(request, new[] { FilenamePrefix }, "LocalAI_videos/PaRuX_" + clip.JobId + "_clip_" + (clip.ClipIndex + 1));
         if (clip.StartImageName != null) ApplyStartImage(request, clip.StartImageName);
     }
@@ -99,6 +122,8 @@ internal sealed record VideoFamilyContract(
 
     internal string? ApplyStartImage(JsonObject request, string uploadedImageName)
     {
+        if (StartImageMode == VideoStartImageMode.None)
+            throw new InvalidOperationException(FamilyId + " is text-to-video only and cannot start from an image.");
         if (StartImageMode == VideoStartImageMode.AttachToLatent)
             return ComfyWorkflowRunner.AddWanStartImage(request, uploadedImageName);
         Set(request, new[] { new VideoNodeInput(StartImageLoadNode!, "image") }, uploadedImageName);
@@ -164,7 +189,30 @@ internal static class VideoFamilyContracts
         StartImageMode: VideoStartImageMode.SeparateTemplate, StartImageLatent: new VideoNodeInput("6", "image"),
         StartImageLoadNode: "14");
 
-    internal static IReadOnlyList<VideoFamilyContract> All { get; } = new[] { Wan, Ltx };
+    /// <summary>Wan 2.2 T2V A14B: the official two-expert graph. The high-noise expert (node 1, the checkpoint the user picks)
+    /// denoises steps 0..N/2 and hands its leftover noise to the low-noise expert (node 12) for N/2..N; both samplers share the
+    /// seed and the step count. It uses the 16-channel Wan 2.1 VAE and an empty latent (no image input), so it is text-only:
+    /// one clip per job, no start image. Clip length and size are capped to what was measured to keep at least 6 GB of RAM free
+    /// on a 16 GB GPU / 26 GB-RAM PC (2026-12-01, two-pass graph): 640x352x17 passed (min 8.4 GB free); 832x480x33 fell under
+    /// 6 GB and was stopped. Raise the cap only with a new passing measurement.</summary>
+    internal static readonly VideoFamilyContract Wan14B = new(
+        FamilyId: "wan2.2-14b",
+        LoaderNode: "1", LoaderClass: "UNETLoader", LoaderInput: "unet_name",
+        Prompt: One("4", "text"),
+        Seed: new[] { new VideoNodeInput("8", "noise_seed"), new VideoNodeInput("14", "noise_seed") },
+        Width: One("6", "width"), Height: One("6", "height"), Length: One("6", "length"),
+        Steps: new[] { new VideoNodeInput("8", "steps"), new VideoNodeInput("14", "steps") },
+        Fps: One("10", "fps"),
+        FilenamePrefix: new VideoNodeInput("11", "filename_prefix"), OutputNode: "11",
+        MinClipFrames: 5, MaxClipFrames: 17, FrameQuantum: 4, SizeMultiple: 16,
+        // No start-image input exists in this graph; the latent slot is never read in None mode.
+        StartImageMode: VideoStartImageMode.None, StartImageLatent: default,
+        StartImageLoadNode: null,
+        StepSplit: new[] { new VideoNodeInput("8", "end_at_step"), new VideoNodeInput("14", "start_at_step") },
+        MaxPixels: 640 * 352,
+        NativeFps: 16);
+
+    internal static IReadOnlyList<VideoFamilyContract> All { get; } = new[] { Wan, Ltx, Wan14B };
 
     internal static VideoFamilyContract? ForFamilyId(string? familyId) =>
         All.FirstOrDefault(contract => string.Equals(contract.FamilyId, familyId, StringComparison.Ordinal));

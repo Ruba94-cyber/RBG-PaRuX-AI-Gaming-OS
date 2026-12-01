@@ -152,6 +152,15 @@ public sealed class GamesToolsViewContractTests
     }
 
     [Fact]
+    public void Pad_action_policy_receives_the_live_playnite_console_handoff_state()
+    {
+        string actions = Read("src", "PaRuX.App", "MainWindow.PadActions.cs");
+        Assert.Contains("GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()", actions, StringComparison.Ordinal);
+        Assert.Contains("new PadActionContext(gamingActive, _playniteConsoleHandoffActive, GamesWorkspaceVisible())", actions, StringComparison.Ordinal);
+        Assert.DoesNotContain("new PadActionContext(GamingManager.Current.IsActive, false, GamesWorkspaceVisible())", actions, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Native_library_views_are_gone_and_every_kept_game_function_stays_reachable()
     {
         // Gaming-removal step 4: the native library UI is deleted (not just hidden).

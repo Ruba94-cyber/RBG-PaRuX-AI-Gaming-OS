@@ -207,6 +207,12 @@ builder.Services.AddSingleton<BackupService>();
 builder.Services.AddSingleton<WebSearchSettingsService>();
 builder.Services.AddSingleton<WebSearchService>();
 builder.Services.AddSingleton<InternetSettingsService>();
+builder.Services.AddSingleton(sp => new ComfyGgufNodeService(new ComfyGgufNodeOptions(
+    LocalAiPaths.ComfyRoot,
+    sp.GetRequiredService<InternetSettingsService>().GetEnabled,
+    ModelNetworkPolicy.IsOffline,
+    () => sp.GetRequiredService<LocalAiProcessManager>().GamingActive,
+    new HttpClient { Timeout = TimeSpan.FromMinutes(2) } /* ComfyUI-GGUF pinned archive */)));
 builder.Services.AddSingleton<ResearchEngineService>();
 builder.Services.AddSingleton<PresentationService>();
 builder.Services.AddSingleton<SkillRegistryService>();
@@ -282,7 +288,8 @@ builder.Services.AddSingleton<LoraInstallJobs>(services => new LoraInstallJobs(s
 builder.Services.AddSingleton(_ => new ModelDiscoveryCatalogStore());
 builder.Services.AddSingleton<IMediaDiscoveryProvider>(_ => new HuggingFaceMediaDiscoveryProvider());
 builder.Services.AddSingleton(sp => new MediaDiscoveryService(sp.GetRequiredService<IMediaDiscoveryProvider>(),
-    new MediaDiscoveryStore(), MediaCompanionRegistry.Shipped, isGamingActive: () => sp.GetRequiredService<LocalRuntimeService>().GamingMode));
+    new MediaDiscoveryStore(), MediaCompanionRegistry.Shipped, isGamingActive: () => sp.GetRequiredService<LocalRuntimeService>().GamingMode,
+    internetSettings: sp.GetRequiredService<InternetSettingsService>()));
 builder.Services.AddSingleton(_ => new ModelDiscoveryPolicyStore());
 builder.Services.AddSingleton(services => new ModelDiscoveryService(
     services.GetRequiredService<IModelDiscoveryProvider>(),
@@ -467,7 +474,9 @@ builder.Services.AddSingleton(sp => new DisplayChangeJournal(
     Path.Combine(Path.GetDirectoryName(LocalAiPaths.GameMarkerFile)!, "display-change-journal.json")));
 builder.Services.AddSingleton(sp => new StreamingModeService(
     sp.GetRequiredService<IStreamingHost>(), sp.GetRequiredService<IStreamingDisplayController>(),
-    sp.GetRequiredService<DisplayChangeJournal>(), TimeSpan.FromSeconds(20)));
+    sp.GetRequiredService<DisplayChangeJournal>(), TimeSpan.FromSeconds(20),
+    // Identity-verified connected monitors: a chosen display that is not connected is never replaced by an arbitrary one.
+    () => StreamingModeService.FromTopology(sp.GetRequiredService<GamingDisplayTopologyService>().Snapshot())));
 builder.Services.AddSingleton<IPowerPlanApi, WindowsPowerPlanApi>();
 builder.Services.AddSingleton(sp => new PowerProfileService(sp.GetRequiredService<IPowerPlanApi>(),
     Path.Combine(Path.GetDirectoryName(LocalAiPaths.GameMarkerFile)!, "power-profile-journal.json")));
@@ -612,8 +621,19 @@ app.Use(async (context, next) =>
 {
     if (GenerationActivityTracker.IsGenerationRequest(context.Request.Method, context.Request.Path))
     {
-        using IDisposable lease = context.RequestServices.GetRequiredService<GenerationActivityTracker>().Begin();
-        await next();
+        GenerationActivityTracker tracker = context.RequestServices.GetRequiredService<GenerationActivityTracker>();
+        if (!tracker.TryBegin(out IDisposable? lease))
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            context.Response.Headers.RetryAfter = "1";
+            await context.Response.WriteAsJsonAsync(new
+            {
+                error = new { message = "A runtime update is in progress. Retry the generation request shortly." }
+            });
+            return;
+        }
+        using (lease)
+            await next();
         return;
     }
     await next();
@@ -3375,6 +3395,22 @@ app.MapPost("/api/v1/models/roles/auto-assign", async (
 AutoMaintenanceEndpoints.Map(app);
 MediaCatalogueEndpoints.Map(app);
 MediaDiscoveryEndpoints.Map(app);
+ComfyGgufNodeEndpoints.Map(app);
+{
+    // GGUF media stays blocked in every static check until PaRuX's own ComfyUI-GGUF copy is installed and verified.
+    ComfyGgufNodeService gguf = app.Services.GetRequiredService<ComfyGgufNodeService>();
+    // Cached for a few seconds: the gate is read on hot paths (catalogue rows, selection) and Status() reads disk.
+    object ggufGate = new();
+    (DateTime At, bool Value) ggufCache = (DateTime.MinValue, false);
+    ComfyGgufNodeService.VerifiedForGates = () =>
+    {
+        lock (ggufGate)
+        {
+            if (DateTime.UtcNow - ggufCache.At > TimeSpan.FromSeconds(5)) ggufCache = (DateTime.UtcNow, gguf.IsVerified);
+            return ggufCache.Value;
+        }
+    };
+}
 MediaLaneEndpoints.Map(app);
 RuntimeSuggestionEndpoints.Map(app);
 
@@ -4055,9 +4091,9 @@ app.MapPost("/api/v1/runtime/builds/rollback", (RuntimeRollbackRequest request, 
     catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
 }).RequireDesktopOwner();
 
-app.MapPost("/api/v1/runtime/builds/reset", (string backend, RuntimeInstallService installer) =>
+app.MapPost("/api/v1/runtime/builds/reset", (string backend, bool? autoUnload, RuntimeInstallService installer) =>
 {
-    try { installer.ResetToDefault(backend); return Results.Ok(new { backend, activeTag = LocalAiPaths.DefaultRuntimeBuildTag(backend) }); }
+    try { installer.ResetToDefault(backend, autoUnload ?? false); return Results.Ok(new { backend, activeTag = LocalAiPaths.DefaultRuntimeBuildTag(backend) }); }
     catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
     catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
 }).RequireDesktopOwner();

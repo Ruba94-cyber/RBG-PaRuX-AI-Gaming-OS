@@ -15,6 +15,7 @@ namespace PaRuX.Services
 
         private static readonly HttpClient Http = PaRuXServerController.CreateControlPlaneClient(TimeSpan.FromMinutes(35));
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        private const string GgufNodeRoute = "/api/v1/media/gguf-node";
 
         private RuntimeManagerClient() { }
 
@@ -53,9 +54,9 @@ namespace PaRuX.Services
             SendAsync<List<RuntimeBuildOption>>(HttpMethod.Get,
                 "/api/v1/runtime/builds/installed?backend=" + Uri.EscapeDataString(backend), null, ct);
 
-        public Task<RuntimeInstallStatus> StartInstallAsync(string backend, string tag, string? variant, CancellationToken ct) =>
+        public Task<RuntimeInstallStatus> StartInstallAsync(string backend, string tag, string? variant, CancellationToken ct, bool autoUnload = false) =>
             SendAsync<RuntimeInstallStatus>(HttpMethod.Post, "/api/v1/runtime/builds/install",
-                new RuntimeInstallRequest { Backend = backend, Tag = tag, Variant = variant }, ct);
+                new RuntimeInstallRequest { Backend = backend, Tag = tag, Variant = variant, AutoUnload = autoUnload }, ct);
 
         public Task<List<RuntimeInstallStatus>> ListInstallsAsync(CancellationToken ct) =>
             SendAsync<List<RuntimeInstallStatus>>(HttpMethod.Get, "/api/v1/runtime/builds/install", null, ct);
@@ -82,9 +83,14 @@ namespace PaRuX.Services
             SendNoContentAsync(HttpMethod.Post,
                 "/api/v1/runtime/builds/install/" + Uri.EscapeDataString(id) + "/cancel", null, ct);
 
-        public Task RollbackAsync(string backend, string tag, string? variant, CancellationToken ct, string? cudaToolkit = null) =>
+        public Task RollbackAsync(string backend, string tag, string? variant, CancellationToken ct, string? cudaToolkit = null, bool autoUnload = false) =>
             SendNoContentAsync(HttpMethod.Post, "/api/v1/runtime/builds/rollback",
-                new RuntimeRollbackRequest { Backend = backend, Tag = tag, Variant = variant, CudaToolkit = cudaToolkit }, ct);
+                new RuntimeRollbackRequest { Backend = backend, Tag = tag, Variant = variant, CudaToolkit = cudaToolkit, AutoUnload = autoUnload }, ct);
+
+        public Task ResetToDefaultAsync(string backend, CancellationToken ct, bool autoUnload = false) =>
+            SendNoContentAsync(HttpMethod.Post,
+                "/api/v1/runtime/builds/reset?backend=" + Uri.EscapeDataString(backend) + (autoUnload ? "&autoUnload=true" : string.Empty),
+                null, ct);
 
         // ---- PaRuX Inference Performance Engine ----
 
@@ -184,7 +190,21 @@ namespace PaRuX.Services
             SendAsync<RuntimeBackendRaceResult>(HttpMethod.Post,
                 "/api/v1/runtime/performance/backend-race", request, ct);
 
-        private static async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
+        public Task<GgufNodeStatusDto> GetGgufNodeStatusAsync(CancellationToken ct) =>
+            SendAsync<GgufNodeStatusDto>(HttpMethod.Get, GgufNodeRoute, null, ct);
+
+        /// <summary>Installs the pinned ComfyUI-GGUF node. The server requires explicit consent, which this client always sends
+        /// after the view has shown the consent dialog.</summary>
+        public Task<GgufNodeOperationDto> InstallGgufNodeAsync(CancellationToken ct) =>
+            SendAsync<GgufNodeOperationDto>(HttpMethod.Post, GgufNodeRoute + "/install", new { consent = true }, ct, operationResult: true);
+
+        public Task<GgufNodeOperationDto> VerifyGgufNodeAsync(CancellationToken ct) =>
+            SendAsync<GgufNodeOperationDto>(HttpMethod.Post, GgufNodeRoute + "/verify", null, ct, operationResult: true);
+
+        public Task<GgufNodeOperationDto> UninstallGgufNodeAsync(CancellationToken ct) =>
+            SendAsync<GgufNodeOperationDto>(HttpMethod.Post, GgufNodeRoute + "/uninstall", null, ct, operationResult: true);
+
+        private static async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct, bool operationResult = false)
         {
             ServerBootstrap bootstrap = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(method, bootstrap.Endpoint.TrimEnd('/') + path);
@@ -192,7 +212,7 @@ namespace PaRuX.Services
             if (body != null) request.Content = JsonContent.Create(body);
             using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
-                throw await ToExceptionAsync(response, ct).ConfigureAwait(false);
+                throw await ToExceptionAsync(response, ct, operationResult).ConfigureAwait(false);
             T? value = await response.Content.ReadFromJsonAsync<T>(JsonOptions, ct).ConfigureAwait(false);
             if (value == null) throw new LocalAiException("PaRuX Core returned an empty Runtime Manager response.");
             return value;
@@ -209,10 +229,54 @@ namespace PaRuX.Services
                 throw await ToExceptionAsync(response, ct).ConfigureAwait(false);
         }
 
-        private static async Task<Exception> ToExceptionAsync(HttpResponseMessage response, CancellationToken ct)
+        private static async Task<Exception> ToExceptionAsync(HttpResponseMessage response, CancellationToken ct, bool operationResult = false)
         {
             string detail = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            string? parsedError = TryExtractErrorMessage(detail, operationResult);
+            if (!string.IsNullOrWhiteSpace(parsedError))
+                return new LocalAiException(parsedError);
             return new LocalAiException("Runtime Manager request failed (" + (int)response.StatusCode + "): " + detail);
         }
+
+        /// <param name="operationResult">True for GGUF node operations: a failed operation answers 409 with an operation
+        /// result whose human-readable text is in "message" rather than "error".</param>
+        private static string? TryExtractErrorMessage(string detail, bool operationResult = false)
+        {
+            if (string.IsNullOrWhiteSpace(detail)) return null;
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(detail);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    if (doc.RootElement.TryGetProperty("error", out JsonElement errorProp) && errorProp.ValueKind == JsonValueKind.String)
+                        return errorProp.GetString();
+                    if (doc.RootElement.TryGetProperty("detail", out JsonElement detailProp) && detailProp.ValueKind == JsonValueKind.String)
+                        return detailProp.GetString();
+                    if (operationResult && doc.RootElement.TryGetProperty("message", out JsonElement messageProp) && messageProp.ValueKind == JsonValueKind.String)
+                        return messageProp.GetString();
+                }
+            }
+            catch (JsonException) { }
+            return null;
+        }
+    }
+
+    /// <summary>Status of the PaRuX-managed ComfyUI-GGUF node. State: not_installed, installed_unverified, verified,
+    /// user_managed, pin_missing or runtime_not_managed.</summary>
+    public sealed class GgufNodeStatusDto
+    {
+        public string State { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
+        public string? Commit { get; set; }
+        public string? PinCommit { get; set; }
+    }
+
+    /// <summary>Result of a GGUF node install, verify or uninstall.</summary>
+    public sealed class GgufNodeOperationDto
+    {
+        public bool Success { get; set; }
+        public string Outcome { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
+        public GgufNodeStatusDto Status { get; set; } = new GgufNodeStatusDto();
     }
 }

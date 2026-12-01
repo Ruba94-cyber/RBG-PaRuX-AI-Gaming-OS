@@ -219,7 +219,11 @@ public sealed class LocalRuntimeService
             if (await _process.IsTextHealthyAsync(cancellationToken).ConfigureAwait(false))
             {
                 MediaExecutionCoordinator.Status residentScheduling = MediaExecutionCoordinator.Current.Snapshot();
-                if (residentScheduling.ActiveOwner == null && residentScheduling.Waiting == 0) return;
+                if (residentScheduling.ActiveOwner == null && residentScheduling.Waiting == 0)
+                {
+                    _process.ScheduleStartupCachePrewarm();
+                    return;
+                }
 
                 await MediaExecutionCoordinator.Current
                     .WaitForMediaAvailabilityAsync(cancellationToken).ConfigureAwait(false);
@@ -250,7 +254,11 @@ public sealed class LocalRuntimeService
             if (!result.Success) throw new InvalidOperationException(result.Message);
 
             MediaExecutionCoordinator.Status scheduling = MediaExecutionCoordinator.Current.Snapshot();
-            if (scheduling.ActiveOwner == null && scheduling.Waiting == 0) return;
+            if (scheduling.ActiveOwner == null && scheduling.Waiting == 0)
+            {
+                _process.ScheduleStartupCachePrewarm();
+                return;
+            }
 
             await MediaExecutionCoordinator.Current
                 .WaitForMediaAvailabilityAsync(cancellationToken).ConfigureAwait(false);
@@ -536,6 +544,7 @@ public sealed class LocalRuntimeService
         }
 
         LocalAiProcessManager.RuntimeResult result = await _process.RunActionAsync(action, cancellationToken).ConfigureAwait(false);
+        if (result.Success && normalized == "ensure") _process.ScheduleStartupCachePrewarm();
         // The marker changed; the request-refusing cancellation must follow it now, not at the guard's next poll,
         // or the first request after GameStop is refused as "Gaming Mode activated" while status says it is off.
         if (result.Success && normalized == "gamestop") SetGamingState(false);

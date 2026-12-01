@@ -39,8 +39,8 @@ public sealed class OnboardingBackgroundDownloadsChoiceTests
         BackgroundDownloadsChoiceView v = BackgroundDownloadsChoice.Build(true, false);
         Assert.True(v.IsOn);
         Assert.NotEqual(v.ExplanationEn, v.ExplanationIt);
-        foreach (string needle in new[] { "online catalogs", "download", "never downloads models", "Gaming", "Settings" }) Assert.Contains(needle, v.ExplanationEn);
-        foreach (string needle in new[] { "cataloghi online", "scaricare", "mai modelli", "Gaming", "Impostazioni" }) Assert.Contains(needle, v.ExplanationIt);
+        foreach (string needle in new[] { "runtime catalogs", "download", "never downloads models", "Gaming", "Settings" }) Assert.Contains(needle, v.ExplanationEn);
+        foreach (string needle in new[] { "cataloghi dei runtime", "scaricare", "mai modelli", "Gaming", "Impostazioni" }) Assert.Contains(needle, v.ExplanationIt);
         Assert.Contains("Off by default", v.ExplanationEn);
         Assert.Contains("Spento per impostazione predefinita", v.ExplanationIt);
     }

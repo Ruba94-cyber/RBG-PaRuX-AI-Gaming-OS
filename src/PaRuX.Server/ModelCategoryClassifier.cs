@@ -38,7 +38,16 @@ public static class ModelCategoryClassifier
     public const string Abliterated = "abliterated";
     /// <summary>Speech/audio GGUF families (speech recognition, text-to-speech). The Model Hub lists them; the text runtime does not run them.</summary>
     public const string Audio = "audio";
+    public const string Image = "image";
+    public const string ImageEdit = "image-edit";
+    public const string Video = "video";
+    public const string SpeechStt = "speech-stt";
+    public const string SpeechTts = "speech-tts";
+    public const string Music = "music";
     public const string General = "general";
+
+    private static readonly string[] UncensoredMarkers =
+        { "uncensored", "abliterated", "-abliterate", "-obliterated", "nsfw", "unfiltered", "not-for-all-audiences" };
 
     // Order matters: checked top to bottom, first match wins. More specific/rarer families are
     // checked first so a name that happens to contain multiple keywords lands on the more
@@ -47,15 +56,26 @@ public static class ModelCategoryClassifier
     {
         (Reranker, new[] { "reranker", "rerank", "cross-encoder" }),
         (Embedding, new[] { "embed", "embedding", "bge-", "gte-", "e5-", "nomic-embed", "sentence-transformer" }),
+        (ImageEdit, new[] { "image-to-image", "qwen-image-edit", "flux-2-klein", "flux2-klein", "-kontext", "-inpaint" }),
+        (Image, new[] { "text-to-image", "qwen-image", "z-image", "flux1", "flux-1", "flux.1", "-sdxl", "sdxl-", "sd-xl", "chroma1", "stable-diffusion", "diffusion-single-file" }),
+        (Video, new[] { "text-to-video", "image-to-video", "image-text-to-video", "wan2.2", "wan-2.2", "ltx-video", "ltxv", "hunyuan-video", "cogvideo", "mochi" }),
+        (SpeechStt, new[] { "automatic-speech-recognition", "parakeet", "-whisper", "whisper-", "-stt-", "-stt." }),
+        (SpeechTts, new[] { "text-to-speech", "kokoro", "orpheus", "-tts-", "-tts.", "piper-", "chatterbox" }),
+        (Music, new[] { "text-to-audio", "ace-step", "acestep", "musicgen", "audiogen", "-music-" }),
         // Boundary-aware: a keyword carries the dash that starts its token, so "decoder", "decode" and "vllm"
         // do not match coding or vision by accident.
         (Coding, new[] { "-coder", "-code-", "-code.", "-codeqwen", "-codegemma", "codellama", "starcoder", "codegen", "codestral", "devstral" }),
-        (Audio, new[] { "-whisper", "-tts-", "-tts.", "orpheus", "kokoro", "-audio-", "-audio.", "musicgen", "parakeet", "ace-step" }),
         (Abliterated, new[] { "abliterated", "-abliterate", "-obliterated" }),
-        (UncensoredRoleplay, new[] { "uncensored", "nsfw", "roleplay" }),
-        (Vision, new[] { "-vision-", "-vision.", "-vl-", "-vl.", "llava", "multimodal", "moondream", "vlm", "pixtral", "minicpm-v", "qwen3.5", "qwen3.8", "gemma-3", "gemma-4" }),
+        (UncensoredRoleplay, new[] { "uncensored", "nsfw", "unfiltered", "roleplay", "not-for-all-audiences" }),
+        (Vision, new[] { "-vision-", "-vision.", "-vl-", "-vl.", "llava", "multimodal", "moondream", "vlm", "pixtral", "minicpm-v", "image-text-to-text", "qwen3.5", "qwen3.8", "gemma-3", "gemma-4" }),
         (Reasoning, new[] { "reasoning", "-r1", "-r1-", "thinking", "-qwq", "magistral", "o1-preview", "o1-mini" }),
     };
+
+    public static bool IsUncensored(string repoId, IEnumerable<string> fileNames, IEnumerable<string>? tags)
+    {
+        string haystack = BuildHaystack(repoId, fileNames, tags);
+        return UncensoredMarkers.Any(k => haystack.Contains(k, StringComparison.Ordinal));
+    }
 
     public static string Classify(string repoId, IEnumerable<string> ggufFileNames, IEnumerable<string>? tags)
     {

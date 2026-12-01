@@ -449,4 +449,27 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("if (preferredIndex >= 0 && preferredIndex < picker.Items.Count)", variants, StringComparison.Ordinal);
         Assert.Contains("dialog.IsPrimaryButtonEnabled = picker.SelectedItem", variants, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Model_hub_audio_capabilities_route_to_their_real_surfaces()
+    {
+        string discover = Read("src", "PaRuX.App", "Views", "ModelHubView.Discover.cs");
+        string workspaces = Read("src", "PaRuX.App", "MainWindow.Workspaces.cs");
+        string createTabs = Read("src", "PaRuX.App", "Views", "CreateWorkspaceView.Tabs.cs");
+        string settings = Read("src", "PaRuX.App", "Views", "SettingsView.xaml.cs");
+
+        Assert.Contains("\"audio:\" + group.CapabilityId + \":\"", discover, StringComparison.Ordinal);
+        Assert.Contains("if (capability == ModelCapabilityIds.AudioMusic)", discover, StringComparison.Ordinal);
+        Assert.Contains("App.MainWin?.ShowMusicCreate();", discover, StringComparison.Ordinal);
+        Assert.Contains("ModelCapabilityIds.AudioSpeak or ModelCapabilityIds.AudioTranscribe", discover, StringComparison.Ordinal);
+        Assert.Contains("App.MainWin?.ShowSpeechAudioSettings();", discover, StringComparison.Ordinal);
+        Assert.Contains("public void ShowMusicCreate()", workspaces, StringComparison.Ordinal);
+        Assert.Contains("createView.ShowMusicMode();", workspaces, StringComparison.Ordinal);
+        Assert.Contains("public void ShowSpeechAudioSettings()", workspaces, StringComparison.Ordinal);
+        Assert.Contains("SettingsPage.ShowMediaGenerationSection();", workspaces, StringComparison.Ordinal);
+        Assert.Contains("public void ShowMusicMode()", createTabs, StringComparison.Ordinal);
+        Assert.Contains("SelectMode(\"Music\")", createTabs, StringComparison.Ordinal);
+        Assert.Contains("ShowMediaGenerationSection()", settings, StringComparison.Ordinal);
+        Assert.Contains("SelectSettingsCategory(\"Media Generation\")", settings, StringComparison.Ordinal);
+    }
 }

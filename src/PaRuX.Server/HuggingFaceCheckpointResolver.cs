@@ -39,15 +39,19 @@ public sealed class HuggingFaceCheckpointResolver
 
         string path = (filePath ?? string.Empty).Trim().Replace('\\', '/').TrimStart('/');
         if (path.Length == 0 || path.Length > 400)
-            throw new InvalidDataException("Enter the path of a .safetensors file inside the repository.");
+            throw new InvalidDataException("Enter the path of a .safetensors or .gguf file inside the repository.");
         string[] segments = path.Split('/');
         foreach (string segment in segments)
         {
             if (segment.Length == 0 || segment is "." or ".." || !segment.All(IsSafePathChar))
                 throw new InvalidDataException("The file path may only contain letters, digits, - _ . + ( ) and / and no \"..\" segments.");
         }
-        if (!path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Only .safetensors checkpoints can be added here.");
+        bool gguf = path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase);
+        if (!path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) && !gguf)
+            throw new InvalidDataException("Only .safetensors or .gguf checkpoints can be added here.");
+        // A GGUF media file is only worth downloading once PaRuX's ComfyUI-GGUF node is installed and verified.
+        if (gguf && !ComfyGgufNodeService.VerifiedForGates())
+            throw new InvalidDataException(MediaCheckpointResolution.GgufUnavailableMessage);
         if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(segments[^1]))
             throw new InvalidDataException("The file name is not a valid managed model file name.");
         return (parts[0] + "/" + parts[1], path);

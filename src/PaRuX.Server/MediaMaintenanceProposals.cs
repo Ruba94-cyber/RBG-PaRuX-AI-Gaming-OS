@@ -50,6 +50,8 @@ internal static class MediaMaintenanceProposals
         {
             var (hw, _, digest) = MediaCatalogueLive.DetectHardware();
             MediaCatalogue catalogue = MediaDiscoveryLive.Effective();
+            var discovery = MediaDiscoveryLive.Status();
+            bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(discovery);
             ISet<string> installed = MediaCatalogueLive.InstalledFiles();
             Func<string, Func<string, double?>> speed = cap => MediaCatalogueLive.SpeedLookup(cap, digest);
             // Curated proposals keep their rank; a discovered one only fills a capability that has none. Standard lane unless the
@@ -58,7 +60,8 @@ internal static class MediaMaintenanceProposals
                 .Where(p => !IsDiscoveredKey(catalogue, p.Key)).ToList();
             string lane = string.Equals(MediaContentLaneStore.Get(), MediaContentLanes.Uncensored, StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
             var covered = new HashSet<string>(curated.Select(p => p.Capability ?? string.Empty));
-            curated.AddRange(MediaDiscoveryProposals.Propose(catalogue, hw, installed, speed, lane, covered, new HashSet<string>()));
+            if (discoveredUsable)
+                curated.AddRange(MediaDiscoveryProposals.Propose(catalogue, hw, installed, speed, lane, covered, new HashSet<string>()));
             return curated;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return Array.Empty<MaintenanceProposal>(); }

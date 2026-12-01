@@ -58,7 +58,10 @@ public sealed class SignInAppListPersistenceTests : IDisposable
         var store = NewStore();
         var settings = new SignInAppListSettings(7, 11, 33, 4, 9);
         var (state, error) = store.Save(new SignInAppListSaveRequest(true, settings,
-            [ExeEntry("B", Exe("b.exe")), new("Store", SignInAppKind.Appx, Aumid: GoodAumid), ExeEntry("A", Exe("a.exe")) with { SkipInConsole = true, Args = "--min" }]));
+            [ExeEntry("B", Exe("b.exe")), new("Store", SignInAppKind.Appx, Aumid: GoodAumid), ExeEntry("A", Exe("a.exe")) with
+            {
+                SkipInConsole = true, SkipOnDesktop = true, RequiredDeviceIds = [" USB\\VID_1532&PID_0099 ", "USB\\VID_1532&PID_02E3"], Args = "--min"
+            }]));
         Assert.Null(error);
         Assert.NotNull(state);
 
@@ -68,6 +71,8 @@ public sealed class SignInAppListPersistenceTests : IDisposable
         Assert.Equal(["B", "Store", "A"], back.List.Apps.Select(a => a.Name).ToArray());
         Assert.Equal(SignInAppKind.Appx, back.List.Apps[1].Kind);
         Assert.True(back.List.Apps[2].SkipInConsole);
+        Assert.True(back.List.Apps[2].SkipOnDesktop);
+        Assert.Equal(["USB\\VID_1532&PID_0099", "USB\\VID_1532&PID_02E3"], back.List.Apps[2].RequiredDeviceIds);
         Assert.Equal("--min", back.List.Apps[2].Args);
     }
 

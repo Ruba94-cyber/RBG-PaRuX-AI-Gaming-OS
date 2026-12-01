@@ -5,7 +5,9 @@ internal sealed record MediaEvaluatedVariant(
     MediaCatalogueFamily Family, MediaCatalogueVariant Variant, MediaFitResult Fit, bool Installed, bool Eligible, double? LastJobSeconds)
 {
     /// <summary>Only a variant PaRuX can actually run, that is not too large, is ever auto-selectable.</summary>
-    internal bool Selectable => Family.IsSupported && Fit.Class != MediaFitClass.TooLarge;
+    internal bool Selectable => Family.IsSupported
+        && (!MediaCheckpointResolution.IsGguf(Variant.FileName) || ComfyGgufNodeService.VerifiedForGates())
+        && Fit.Class != MediaFitClass.TooLarge;
 }
 
 internal sealed record MediaSelection(
@@ -28,13 +30,28 @@ internal static class MediaSelectionEngine
         ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null)
     {
         MediaCatalogueCapability cap = catalogue.CapabilityOf(family.Capability)!;
+        // A family that caps its own jobs (Wan 2.2 14B: 832x480, 33 frames) is estimated for that job, not the capability default.
+        MediaJobShape job = family.DefaultJob ?? cap.DefaultJob;
         var input = new MediaFitInput(family.Capability, variant.Precision, family.ParametersBillion, variant.SizeBytes,
             (long)(family.TextEncoderGb * 1024 * 1024 * 1024), (long)(family.VaeGb * 1024 * 1024 * 1024),
-            cap.DefaultJob.Megapixels, cap.DefaultJob.Frames, cap.DefaultJob.Seconds);
-        MediaFitResult fit = MediaFitEstimator.Estimate(input, hw);
+            job.Megapixels, job.Frames, job.Seconds);
+        MediaFitResult fit = ApplyHardwareFloor(MediaFitEstimator.Estimate(input, hw), family.MinimumHardware, hw);
         bool installed = installedFiles.Contains(variant.FileName);
         bool ok = installed && (eligible?.Invoke(variant.FileName) ?? true);
         return new MediaEvaluatedVariant(family, variant, fit, installed, ok, installed ? lastJobSeconds(variant.FileName) : null);
+    }
+
+    /// <summary>A measured family floor overrides the arithmetic estimate: below it the family is TooLarge, whatever the sum says.
+    /// Unknown hardware stays as estimated (fit is not claimed either way).</summary>
+    internal static MediaFitResult ApplyHardwareFloor(MediaFitResult fit, MediaHardwareFloor? floor, MediaHardware hw)
+    {
+        if (floor is null || fit.Class == MediaFitClass.TooLarge) return fit;
+        const double gib = 1024.0 * 1024 * 1024;
+        if (floor.VramGb is { } minVram && hw.VramBytes is { } vram && vram < minVram * gib)
+            return fit with { Class = MediaFitClass.TooLarge, Reason = $"Needs a GPU with at least {minVram:0.#} GB of video memory ({floor.Evidence}); this PC has {vram / gib:0.#} GB." };
+        if (floor.RamGb is { } minRam && hw.RamBytes is { } ram && ram < minRam * gib)
+            return fit with { Class = MediaFitClass.TooLarge, Reason = $"Needs at least {minRam:0.#} GB of system RAM ({floor.Evidence}); this PC has {ram / gib:0.#} GB." };
+        return fit;
     }
 
     private static int FitRank(MediaFitClass c) => c switch
@@ -45,6 +62,10 @@ internal static class MediaSelectionEngine
     internal static int Compare(MediaEvaluatedVariant a, MediaEvaluatedVariant b)
     {
         int c = a.Selectable.CompareTo(b.Selectable) * -1;
+        if (c != 0) return c;
+        // An opt-in family (catalogue "autoSelect": false, e.g. Wan 2.2 14B: one short text-only clip) never outranks a
+        // family that can run the capability's default job; it is still listed and runnable when chosen explicitly.
+        c = b.Family.AutoSelect.CompareTo(a.Family.AutoSelect);
         if (c != 0) return c;
         c = FitRank(a.Fit.Class).CompareTo(FitRank(b.Fit.Class));
         if (c != 0) return c;
@@ -59,7 +80,8 @@ internal static class MediaSelectionEngine
 
     internal static MediaSelection Select(
         MediaCatalogue catalogue, string capability, string lane, MediaHardware hw,
-        ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null)
+        ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
+        bool discoveredUsable = true)
     {
         var all = catalogue.VariantsFor(capability)
             .Select(x => Evaluate(catalogue, x.Family, x.Variant, hw, installedFiles, lastJobSeconds, eligible))
@@ -68,7 +90,9 @@ internal static class MediaSelectionEngine
         var trace = new List<string>();
 
         MediaEvaluatedVariant? Best(string l, bool installedOnly) => all.FirstOrDefault(v =>
-            v.Variant.Lane == l && v.Selectable && (!installedOnly || (v.Installed && v.Eligible)));
+            v.Variant.Lane == l && v.Selectable
+            && (!v.Variant.IsDiscovered || discoveredUsable || v.Installed)
+            && (!installedOnly || (v.Installed && v.Eligible)));
 
         MediaEvaluatedVariant? recommended = Best(lane, false);
         if (recommended is null) trace.Add($"no_{lane}_variant_runnable_on_this_pc");
@@ -100,7 +124,13 @@ internal static class MediaSelectionEngine
     internal static string ReasonFor(MediaEvaluatedVariant v, bool isRecommended)
     {
         string head = isRecommended ? "Best fit for this PC: " : string.Empty;
-        string run = v.Family.IsSupported ? "PaRuX can run it." : "Listed only; PaRuX cannot run it yet.";
+        string run = MediaCheckpointResolution.IsGguf(v.Variant.FileName)
+            ? MediaCheckpointResolution.GgufUnavailableMessage
+            : !v.Family.IsSupported
+            ? "PaRuX cannot run this family yet: " + (v.Family.Reason ?? "workflow unavailable") + "."
+            : v.Variant.IsDiscovered
+                ? "Discovered candidate; verify workflow compatibility."
+                : "PaRuX can run it.";
         if (v.Variant.Discovery is { } d)
             return $"{head}{v.Fit.Reason} Found on Hugging Face ({MediaDiscoveryCatalogue.N(d.Downloads)} downloads, {MediaDiscoveryCatalogue.N(d.Likes)} likes as published): {d.SourceLabel}, no tier claimed. {run}";
         return $"{head}{v.Fit.Reason} Declared tier {v.Variant.Tier} of 5 (declared, not measured). {run}";

@@ -51,6 +51,10 @@
     <Compile Include="..\..\src\PaRuX.App\Services\PadActionModel.cs" Link="Linked\PadActionModel.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PadLogicalButtons.cs" Link="Linked\PadLogicalButtons.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PadActionEngine.cs" Link="Linked\PadActionEngine.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\PadDesktopMouse.cs" Link="Linked\PadDesktopMouse.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\PadDesktopMouseWiring.cs" Link="Linked\PadDesktopMouseWiring.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\StreamingDisplayChoice.cs" Link="Linked\StreamingDisplayChoice.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\PadExtraActions.cs" Link="Linked\PadExtraActions.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PadActionPolicy.cs" Link="Linked\PadActionPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PadActionPoller.cs" Link="Linked\PadActionPoller.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ConversationMarkdown.cs" Link="Linked\ConversationMarkdown.cs" />
@@ -154,6 +158,8 @@
     <Compile Include="..\..\src\PaRuX.App\Services\CodingContextBudgetPolicy.cs" Link="CodingAgent\CodingContextBudgetPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CodingContextBudgetCache.cs" Link="CodingAgent\CodingContextBudgetCache.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CodingAgentPromptBudgetPolicy.cs" Link="CodingAgent\CodingAgentPromptBudgetPolicy.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\CodingContextTooSmallNotice.cs" Link="CodingAgent\CodingContextTooSmallNotice.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\McpServerPresetCatalog.cs" Link="Services\McpServerPresetCatalog.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CodingAgentStopReason.cs" Link="CodingAgent\CodingAgentStopReason.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MarkdownTableParser.cs" Link="CodingAgent\MarkdownTableParser.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MarkdownBlockSplitter.cs" Link="CodingAgent\MarkdownBlockSplitter.cs" />

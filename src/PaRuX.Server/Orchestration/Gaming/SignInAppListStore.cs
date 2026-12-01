@@ -89,6 +89,7 @@ public sealed class SignInAppListStore
         Args = NullIfBlank(e.Args),
         Aumid = NullIfBlank(e.Aumid),
         Process = NullIfBlank(e.Process),
+        RequiredDeviceIds = SignInAppListPolicy.NormalizeRequiredDeviceIds(e.RequiredDeviceIds),
     };
 
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

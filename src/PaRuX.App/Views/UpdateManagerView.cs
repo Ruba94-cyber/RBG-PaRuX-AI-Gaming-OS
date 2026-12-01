@@ -30,6 +30,17 @@ namespace PaRuX.Views
         private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap };
         private readonly ProgressBar _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
+        private readonly Border _activityBar = new Border
+        {
+            Padding = new Thickness(16, 10, 16, 10),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Visibility = Visibility.Collapsed
+        };
+        private readonly Button _cancelButton = new Button
+        {
+            Content = T("Cancel", "Annulla"),
+            Visibility = Visibility.Collapsed
+        };
         private readonly StackPanel _app = new StackPanel { Spacing = 8 };
         private readonly StackPanel _components = new StackPanel { Spacing = 10 };
         private readonly StackPanel _models = new StackPanel { Spacing = 8 };
@@ -48,6 +59,32 @@ namespace PaRuX.Views
 
         private UIElement BuildUi()
         {
+            var root = new Grid();
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            if (Application.Current.Resources.TryGetValue("PaRuXSurfaceSubtleBrush", out object? bg) && bg is Microsoft.UI.Xaml.Media.Brush bgBrush)
+                _activityBar.Background = bgBrush;
+            if (Application.Current.Resources.TryGetValue("PaRuXStrokeBrush", out object? border) && border is Microsoft.UI.Xaml.Media.Brush borderBrush)
+                _activityBar.BorderBrush = borderBrush;
+
+            _cancelButton.Click += async (_, _) => await CancelActiveOperationAsync();
+            _status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateActivityBarVisibility());
+
+            var barInner = new StackPanel { Spacing = 6, MaxWidth = 1050, HorizontalAlignment = HorizontalAlignment.Stretch };
+            barInner.Children.Add(_busy);
+            var barStatusRow = new Grid { ColumnSpacing = 12 };
+            barStatusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            barStatusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _status.VerticalAlignment = VerticalAlignment.Center;
+            barStatusRow.Children.Add(_status);
+            Grid.SetColumn(_cancelButton, 1);
+            barStatusRow.Children.Add(_cancelButton);
+            barInner.Children.Add(barStatusRow);
+            _activityBar.Child = barInner;
+            Grid.SetRow(_activityBar, 0);
+            root.Children.Add(_activityBar);
+
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var body = new StackPanel
             {
@@ -57,13 +94,15 @@ namespace PaRuX.Views
                 HorizontalAlignment = HorizontalAlignment.Center
             };
             scroll.Content = body;
+            Grid.SetRow(scroll, 1);
+            root.Children.Add(scroll);
 
             var titleRow = new Grid { ColumnSpacing = 8 };
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             titleRow.Children.Add(new TextBlock { Text = T("Update Manager", "Update Manager"), FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             var refresh = new Button { Content = T("Check again", "Controlla di nuovo") };
-            refresh.Click += async (_, _) => await RefreshAsync();
+            refresh.Click += async (_, _) => await RunButtonBusyAsync(refresh, T("Checking…", "Controllo…"), RefreshAsync);
             Grid.SetColumn(refresh, 1); titleRow.Children.Add(refresh);
             body.Children.Add(titleRow);
             body.Children.Add(new TextBlock
@@ -73,12 +112,10 @@ namespace PaRuX.Views
                 Opacity = 0.78
             });
             body.Children.Add(GuidanceUi.Intro(WorkspaceGuideIds.Updates));
-            body.Children.Add(_busy);
-            body.Children.Add(_status);
             body.Children.Add(Section("PARUX APPLICATION", _app));
             body.Children.Add(Section("MANAGED RUNTIMES & COMPONENTS", _components));
             body.Children.Add(Section("MODEL CONTENT", _models));
-            return scroll;
+            return root;
         }
 
         private async Task RefreshAsync()
@@ -327,12 +364,12 @@ namespace PaRuX.Views
                 {
                     var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                     var update = new Button { Content = T("Check / update…", "Controlla / aggiorna…") };
-                    update.Click += async (_, _) => await CheckRuntimeBuildsAsync(component, backend);
+                    update.Click += async (_, _) => await RunButtonBusyAsync(update, T("Checking…", "Controllo…"), () => CheckRuntimeBuildsAsync(component, backend));
                     if (PaRuX.Contracts.StoreEditionPolicy.AllowsExecutableDownloads) actions.Children.Add(update);
                     if (component.Actions.Contains("rollback"))
                     {
                         var rollback = new Button { Content = T("Rollback…", "Ripristina la versione precedente…") };
-                        rollback.Click += async (_, _) => await RollbackAsync(component, backend);
+                        rollback.Click += async (_, _) => await RunButtonBusyAsync(rollback, T("Checking…", "Controllo…"), () => RollbackAsync(component, backend));
                         actions.Children.Add(rollback);
                     }
                     body.Children.Add(actions);
@@ -401,8 +438,10 @@ namespace PaRuX.Views
             _operation?.Dispose();
             _operation = new CancellationTokenSource();
             CancellationToken ct = _operation.Token;
-            RuntimeInstallStatus started = await RuntimeManagerClient.Current.StartInstallAsync(build.Backend, build.Tag, build.Variant ?? string.Empty, ct);
+            SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
+            RuntimeInstallStatus started = await RuntimeManagerClient.Current.StartInstallAsync(build.Backend, build.Tag, build.Variant ?? string.Empty, ct, autoUnload: true);
             _activeInstallId = started.Id;
+            SetBusy(true);
             try
             {
                 RuntimeInstallStatus final = await RuntimeManagerClient.Current.WaitForInstallAsync(started.Id, progress =>
@@ -453,11 +492,13 @@ namespace PaRuX.Views
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not RuntimeBuildOption selected) return;
-                await RuntimeManagerClient.Current.RollbackAsync(backend, selected.Tag, selected.Variant ?? string.Empty, CancellationToken.None);
+                SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
+                await RuntimeManagerClient.Current.RollbackAsync(backend, selected.Tag, selected.Variant ?? string.Empty, CancellationToken.None, autoUnload: true);
                 _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + selected.Tag + ".";
                 await RefreshComponentsAsync();
             }
             catch (Exception ex) { _status.Text = T("Rollback failed: ", "Ripristino non riuscito: ") + ex.Message; }
+            finally { SetBusy(false); }
         }
 
         private async Task RefreshModelsAsync()
@@ -520,11 +561,57 @@ namespace PaRuX.Views
             return new Border { Padding = new Thickness(16), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = panel };
         }
 
+        private async Task CancelActiveOperationAsync()
+        {
+            try
+            {
+                if (_activeInstallId != null)
+                    await RuntimeManagerClient.Current.CancelInstallAsync(_activeInstallId, CancellationToken.None);
+                _operation?.Cancel();
+                _status.Text = T("Cancellation requested.", "Annullamento richiesto.");
+            }
+            catch (Exception ex)
+            {
+                _status.Text = T("Cancellation failed: ", "Annullamento non riuscito: ") + ex.Message;
+            }
+        }
+
+        private static async Task RunButtonBusyAsync(Button button, string busyText, Func<Task> action)
+        {
+            object? originalContent = button.Content;
+            bool wasEnabled = button.IsEnabled;
+            button.IsEnabled = false;
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            panel.Children.Add(new ProgressRing { IsActive = true, Width = 14, Height = 14 });
+            panel.Children.Add(new TextBlock { Text = busyText, VerticalAlignment = VerticalAlignment.Center });
+            button.Content = panel;
+            try
+            {
+                await action();
+            }
+            finally
+            {
+                button.Content = originalContent;
+                button.IsEnabled = wasEnabled;
+            }
+        }
+
         private void SetBusy(bool busy, string? text = null)
         {
             _busy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            _cancelButton.Visibility = busy && (_operation != null || _activeInstallId != null)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             if (!busy) _busy.IsIndeterminate = true;
             if (!string.IsNullOrWhiteSpace(text)) _status.Text = text;
+            UpdateActivityBarVisibility();
+        }
+
+        private void UpdateActivityBarVisibility()
+        {
+            _activityBar.Visibility = _busy.Visibility == Visibility.Visible || !string.IsNullOrWhiteSpace(_status.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private static string FormatBytes(long value)

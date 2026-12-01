@@ -344,14 +344,15 @@ namespace PaRuX.Views
             }
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             bool downloaded = _supportState?.Apps.Any(a => a.Entry.CatalogId == c.Id) == true;
+            bool alreadyInstalledOnSystem = redist is { State: RedistState.Installed };
             if (c.Kind == SupportAppKind.Driver)
             {
                 // A kernel driver is never downloaded, started or removed from this page.
-                if (redist is not { State: RedistState.Installed } && c.NoDownloadReason is { } driverWhy) box.Children.Add(Line(driverWhy.For(UiText.IsItalian), 0.75));
+                if (!alreadyInstalledOnSystem && c.NoDownloadReason is { } driverWhy) box.Children.Add(Line(driverWhy.For(UiText.IsItalian), 0.75));
                 box.Children.Add(Line(T("License: ", "Licenza: ") + c.License + " - " + c.ProjectUrl, 0.6));
                 return box;
             }
-            if (c.Download is { } d && !downloaded)
+            if (c.Download is { } d && !downloaded && !alreadyInstalledOnSystem)
             {
                 bool bundled = redist?.BundledPayloadAvailable == true;
                 var get = new Button { Content = bundled
@@ -368,7 +369,7 @@ namespace PaRuX.Views
                 rm.Click += async (_, _) => await SupportActionAsync(ct => Task.FromResult(default(SupportAppStatus)!), () => SupportAppClient.Current.RemoveAsync(c.Id, CancellationToken.None));
                 buttons.Children.Add(rm);
             }
-            else if (c.NoDownloadReason is { } why)
+            else if (!alreadyInstalledOnSystem && c.NoDownloadReason is { } why)
                 box.Children.Add(Line(why.For(UiText.IsItalian), 0.75));
             var locate = new Button { Content = T("Locate my copy...", "Indica la mia copia...") };
             AutomationProperties.SetAutomationId(locate, SupportIdPrefix + "_Locate_" + c.Id + "_Button");

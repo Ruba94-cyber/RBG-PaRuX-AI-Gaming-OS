@@ -746,6 +746,43 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", "/api/v1/models/discovery/refresh-explicit"));
     }
 
+    [Fact]
+    public async Task Explicit_refresh_stales_old_revisions_only_for_the_targeted_repository()
+    {
+        DateTime now = _start;
+        ModelDiscoveryCandidate oldTarget = Candidate(7, 'a');
+        oldTarget.FirstSeenUtc = now.AddDays(-2);
+        oldTarget.LastSeenUtc = now.AddDays(-1);
+        ModelDiscoveryCandidate unrelated = Candidate(8, 'a');
+        unrelated.FirstSeenUtc = now.AddDays(-2);
+        unrelated.LastSeenUtc = now.AddDays(-1);
+        ModelDiscoveryCandidate ignoredTarget = Candidate(7, 'c');
+        ignoredTarget.FirstSeenUtc = now.AddDays(-3);
+        ignoredTarget.LastSeenUtc = now.AddDays(-2);
+        ignoredTarget.Disposition = "ignored";
+        ignoredTarget.IgnoredUtc = now.AddDays(-1);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        store.Save(new ModelDiscoveryCatalog
+        {
+            Candidates = new List<ModelDiscoveryCandidate> { oldTarget, ignoredTarget, unrelated },
+            LastSuccessUtc = now.AddDays(-1),
+            LastAttemptUtc = now.AddDays(-1)
+        });
+
+        ModelDiscoveryCandidate latestTarget = Candidate(7, 'b');
+        var service = new ModelDiscoveryService(new ExplicitProvider(latestTarget), store, () => now);
+        ModelDiscoveryRefreshResult result = await service.RefreshExplicitAsync(
+            new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = new List<string> { oldTarget.RepoId } },
+            CancellationToken.None);
+
+        Assert.Equal("refreshed", result.Outcome);
+        ModelDiscoveryCatalog catalog = service.GetCatalog();
+        Assert.Equal("stale", catalog.Candidates.Single(candidate => candidate.Key == oldTarget.Key).Disposition);
+        Assert.Equal("active", catalog.Candidates.Single(candidate => candidate.Key == latestTarget.Key).Disposition);
+        Assert.Equal("ignored", catalog.Candidates.Single(candidate => candidate.Key == ignoredTarget.Key).Disposition);
+        Assert.Equal("active", catalog.Candidates.Single(candidate => candidate.Key == unrelated.Key).Disposition);
+    }
+
     [Theory]
     [InlineData("org/target", "org/target")]
     [InlineData("org/target", "ORG/Target")]
@@ -964,6 +1001,40 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Internet_switch_off_cancellation_preserves_catalog_and_retry_state()
+    {
+        ModelDiscoveryCandidate old = Candidate(1);
+        old.FirstSeenUtc = _start.AddDays(-2);
+        old.LastSeenUtc = _start.AddDays(-1);
+        var nextRefresh = _start.AddMinutes(-17);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        store.Save(new ModelDiscoveryCatalog
+        {
+            Candidates = new List<ModelDiscoveryCandidate> { old },
+            LastAttemptUtc = _start.AddDays(-1), LastSuccessUtc = _start.AddDays(-1),
+            NextRefreshUtc = nextRefresh, LastErrorCode = "prior_error"
+        });
+        var provider = new BlockingExplicitProvider();
+        var service = new ModelDiscoveryService(provider, store, () => _start);
+        using var callerCancellation = new CancellationTokenSource();
+        using var internetSwitchOff = new CancellationTokenSource();
+
+        Task<ModelDiscoveryRefreshResult> refresh = service.RefreshAsync(callerCancellation.Token, internetSwitchOff.Token);
+        await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        internetSwitchOff.Cancel();
+
+        ModelDiscoveryRefreshResult result = await refresh;
+        Assert.Equal("cancelled_internet_off", result.Outcome);
+        Assert.Null(result.ErrorCode);
+        ModelDiscoveryCatalog after = store.Load();
+        Assert.Equal(old.Key, Assert.Single(after.Candidates).Key);
+        Assert.Equal(_start.AddDays(-1), after.LastSuccessUtc);
+        Assert.Equal(_start.AddDays(-1), after.LastAttemptUtc);
+        Assert.Equal(nextRefresh, after.NextRefreshUtc);
+        Assert.Equal("prior_error", after.LastErrorCode);
+    }
+
+    [Fact]
     public async Task Explicit_refresh_rejects_provider_without_capability_and_invalid_input_without_http()
     {
         var provider = new MutableProvider();
@@ -1154,8 +1225,12 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
     private sealed class BlockingExplicitProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
     {
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<ModelDiscoveryCandidate>>(Array.Empty<ModelDiscoveryCandidate>());
+        public async Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken ct)
+        {
+            Entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return Array.Empty<ModelDiscoveryCandidate>();
+        }
         public async Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverExplicitAsync(
             IReadOnlyList<string> repositoryIds, CancellationToken ct)
         {

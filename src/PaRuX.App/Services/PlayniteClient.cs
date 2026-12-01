@@ -1,5 +1,6 @@
 using System;
 using System.Net.Http;
+using System.Linq;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
@@ -96,6 +97,24 @@ namespace PaRuX.Services
         public Task<GamingCallResult<JsonElement>> StartStreamingAsync(bool allowStartSunshine, CancellationToken ct = default) =>
             SendAsync<JsonElement>(HttpMethod.Post, "/api/v1/gaming/streaming/start",
                 new { allowStartSunshine, allowDisplayChange = false }, ct);
+
+        /// <summary>
+        /// Streaming start with the owner's chosen screen and mode. A display change is sent only when the owner consented
+        /// (<paramref name="allowDisplayChange"/>) and the choice actually has a display; otherwise the display is left unchanged.
+        /// A refusal (for example "Chosen display is not connected ...") comes back in <see cref="GamingCallResult{T}.Error"/>.
+        /// </summary>
+        public Task<GamingCallResult<JsonElement>> StartStreamingAsync(bool allowStartSunshine, StreamingStartChoice choice, bool allowDisplayChange,
+            CancellationToken ct = default)
+        {
+            bool change = allowDisplayChange && choice.AllowDisplayChange && choice.Display is not null;
+            StreamingDisplayPayload? d = change ? choice.Display : null;
+            object? display = d is null ? null : new { displayId = d.DisplayId, kind = d.Kind, value = d.Value, stableId = d.StableId };
+            object[] known = choice.KnownDisplays
+                .Select(k => (object)new { displayId = k.DisplayId, stableId = k.StableId })
+                .ToArray();
+            return SendAsync<JsonElement>(HttpMethod.Post, "/api/v1/gaming/streaming/start",
+                new { allowStartSunshine, allowDisplayChange = change, display, knownDisplays = known }, ct);
+        }
 
         public Task<GamingCallResult<JsonElement>> StopStreamingAsync(CancellationToken ct = default) =>
             SendAsync<JsonElement>(HttpMethod.Post, "/api/v1/gaming/streaming/stop", null, ct);

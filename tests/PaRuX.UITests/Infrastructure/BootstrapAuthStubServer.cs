@@ -16,6 +16,7 @@ internal sealed class BootstrapAuthStubServer : IDisposable
     private readonly bool _redirectBootstrapProbe;
     private readonly bool _redirectConversationPush;
     private readonly bool _explicitDiscoveryFixture;
+    private readonly bool _mediaSearchFixture;
     private readonly bool _speechCancellationFixture;
     private readonly bool _runtimeActionRefusalFixture;
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _runtimeActions = new();
@@ -26,6 +27,9 @@ internal sealed class BootstrapAuthStubServer : IDisposable
     private int _discoveryCatalogGetCount;
     private int _explicitDiscoveryRefreshed;
     private string[] _explicitDiscoveryRepositoryIds = Array.Empty<string>();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _mediaSearchLanes = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _mediaRequestDiagnostics = new();
+    private int _mediaDownloadPostCount;
     private int _redirectedRequestCount;
     private int _conversationPushRequestCount;
     private int _identityRequestCount;
@@ -50,6 +54,10 @@ internal sealed class BootstrapAuthStubServer : IDisposable
     internal string? RedirectedToken => Volatile.Read(ref _redirectedToken);
     internal int ExplicitDiscoveryPostCount => Volatile.Read(ref _explicitDiscoveryPostCount);
     internal string[] ExplicitDiscoveryRepositoryIds => Volatile.Read(ref _explicitDiscoveryRepositoryIds);
+    internal string[] MediaSearchLanes => _mediaSearchLanes.ToArray();
+    /// <summary>Media fixture request evidence without tokens, headers, or payloads.</summary>
+    internal string[] MediaRequestDiagnostics => _mediaRequestDiagnostics.ToArray();
+    internal int MediaDownloadPostCount => Volatile.Read(ref _mediaDownloadPostCount);
     internal int DiscoveryCatalogGetCount => Volatile.Read(ref _discoveryCatalogGetCount);
     internal Task SpeechFirstAudio => _speechFirstAudio.Task;
     internal Task SpeechFirstCancellation => _speechFirstCancellation.Task;
@@ -68,6 +76,7 @@ internal sealed class BootstrapAuthStubServer : IDisposable
 
     internal BootstrapAuthStubServer(bool acceptCredentials = false, bool redirectBootstrapProbe = false,
         bool redirectConversationPush = false, bool explicitDiscoveryFixture = false,
+        bool mediaSearchFixture = false,
         int explicitDiscoveryStatus = 200, int explicitDiscoveryDelayMs = 0,
         bool speechCancellationFixture = false, bool runtimeActionRefusalFixture = false)
     {
@@ -77,6 +86,7 @@ internal sealed class BootstrapAuthStubServer : IDisposable
         _redirectBootstrapProbe = redirectBootstrapProbe;
         _redirectConversationPush = redirectConversationPush;
         _explicitDiscoveryFixture = explicitDiscoveryFixture;
+        _mediaSearchFixture = mediaSearchFixture;
         _speechCancellationFixture = speechCancellationFixture;
         _explicitDiscoveryStatus = explicitDiscoveryStatus;
         _listener.Start();
@@ -292,7 +302,45 @@ internal sealed class BootstrapAuthStubServer : IDisposable
                 }
             }
 
+            if (_mediaSearchFixture && !redirectTarget && token == "stale-test-token")
+            {
+                string path = requestLine?.Split(' ').Skip(1).FirstOrDefault() ?? string.Empty;
+                if (requestLine?.StartsWith("POST /api/v1/models/downloads ", StringComparison.Ordinal) == true)
+                {
+                    Interlocked.Increment(ref _mediaDownloadPostCount);
+                    RecordMediaRequest(requestLine, 401);
+                    await WriteJsonAsync(stream, 401, "{\"error\":\"fixture download must not be reached\"}");
+                    return;
+                }
+                if (requestLine?.StartsWith("GET ", StringComparison.Ordinal) == true
+                    && path.StartsWith("/api/v1/media/catalogue", StringComparison.Ordinal))
+                {
+                    RecordMediaRequest(requestLine, 200);
+                    await WriteJsonAsync(stream, 200, MediaCatalogueFixture());
+                    return;
+                }
+                if (requestLine?.StartsWith("GET ", StringComparison.Ordinal) == true
+                    && path.StartsWith("/api/v1/media/discovery/search", StringComparison.Ordinal))
+                {
+                    string lane = path.Contains("lane=uncensored", StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
+                    _mediaSearchLanes.Enqueue(lane);
+                    RecordMediaRequest(requestLine, 200);
+                    await WriteJsonAsync(stream, 200, MediaSearchFixture(lane));
+                    return;
+                }
+                // RefreshAllAsync probes several unrelated read-only resources in parallel. Keep
+                // those fixture probes authenticated and harmless so the media catalogue route
+                // can be observed instead of being masked by a synthetic 401.
+                if (requestLine?.StartsWith("GET ", StringComparison.Ordinal) == true)
+                {
+                    RecordMediaRequest(requestLine, 200);
+                    await WriteJsonAsync(stream, 200, "[]");
+                    return;
+                }
+            }
+
             int status = identity && acceptCredentials ? 200 : 401;
+            RecordMediaRequest(requestLine, status);
             string reason = status == 200 ? "OK" : "Unauthorized";
             byte[] body = Encoding.UTF8.GetBytes(status == 200 ? "{}" : "{\"error\":\"Unauthorized\"}");
             byte[] responseHeader = Encoding.ASCII.GetBytes(
@@ -304,6 +352,43 @@ internal sealed class BootstrapAuthStubServer : IDisposable
             await stream.WriteAsync(body);
         }
     }
+
+    private void RecordMediaRequest(string? requestLine, int status)
+    {
+        string path = requestLine?.Split(' ').Skip(1).FirstOrDefault() ?? string.Empty;
+        if (path.StartsWith("/api/v1/media/", StringComparison.Ordinal))
+        {
+            string method = requestLine?.Split(' ').FirstOrDefault() ?? "?";
+            _mediaRequestDiagnostics.Enqueue(method + " " + path + " -> " + status.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static string MediaCatalogueFixture() => JsonSerializer.Serialize(new
+    {
+        catalogueVersion = 1, hardwareSummary = "fixture GPU",
+        discoveryStatus = "never_refreshed",
+        capabilities = new[] { new
+        {
+            capabilityId = "image.generate", label = "Image generation",
+            automaticExplanation = "Fixture only", automaticFile = (string?)null,
+            entries = Array.Empty<object>()
+        } }
+    });
+
+    private static string MediaSearchFixture(string lane) => JsonSerializer.Serialize(new
+    {
+        status = "ok", message = "",
+        candidates = new[] { new
+        {
+            key = "fixture-" + lane, repoId = "fixture/media-search", revision = new string('a', 40),
+            path = "checkpoints/fixture.safetensors", downloadUrl = "https://huggingface.co/fixture/media-search/resolve/" + new string('a', 40) + "/checkpoints/fixture.safetensors",
+            title = "Fixture " + lane + " checkpoint", sizeBytes = 250_000_000L,
+            sha256 = new string('b', 64), capability = "image.generate", lane,
+            laneEvidence = lane == "uncensored" ? "uncensored" : (string?)null,
+            registryFamilyId = "fixture-family", precision = "fp16", parametersBillion = 1.0,
+            license = "qwen-research", downloadable = true, downloads = 1L, likes = 1L, lastModifiedUtc = (DateTime?)null
+        } }
+    });
 
     private async Task StreamSpeechAsync(NetworkStream stream, StreamReader reader, string requestId, int call)
     {

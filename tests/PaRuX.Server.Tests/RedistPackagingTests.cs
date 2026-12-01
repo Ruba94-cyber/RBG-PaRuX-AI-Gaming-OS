@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration.Gaming;
 using Xunit;
@@ -298,6 +299,160 @@ public sealed class RedistPackagingTests : IDisposable
         string block = RedistBlock();
         foreach (RedistLockComponent c in Lock())
             Assert.Contains($"<Feature Id=\"{c.MsiFeature}\"", block);
+    }
+
+    [Fact]
+    public void Already_installed_detection_searches_and_optional_dialog_skip_or_disable_are_wired()
+    {
+        string block = RedistBlock();
+        foreach (string prop in new[]
+        {
+            "VIGEMBUS_SERVICE", "VIGEMBUS_PARUX",
+            "HIDHIDE_SERVICE", "HIDHIDE_PARUX",
+            "SUNSHINE_SERVICE", "SUNSHINE_UNINSTALL", "SUNSHINE_EXE",
+        })
+        {
+            Assert.Contains($"<Property Id=\"{prop}\" Secure=\"yes\">", block);
+        }
+
+        Assert.Contains("Key=\"SYSTEM\\CurrentControlSet\\Services\\ViGEmBus\" Name=\"ImagePath\" Type=\"raw\" Bitness=\"always64\"", Regex.Replace(block, @"\s+", " "));
+        Assert.Contains("Key=\"SOFTWARE\\Ruba94-cyber\\PaRuX\\Redist\\vigembus\" Name=\"InstalledByPaRuX\" Type=\"raw\" Bitness=\"always64\"", Regex.Replace(block, @"\s+", " "));
+        Assert.Contains("Key=\"SYSTEM\\CurrentControlSet\\Services\\HidHide\" Name=\"ImagePath\" Type=\"raw\" Bitness=\"always64\"", Regex.Replace(block, @"\s+", " "));
+        Assert.Contains("Key=\"SOFTWARE\\Ruba94-cyber\\PaRuX\\Redist\\hidhide\" Name=\"InstalledByPaRuX\" Type=\"raw\" Bitness=\"always64\"", Regex.Replace(block, @"\s+", " "));
+        Assert.Contains("Key=\"SYSTEM\\CurrentControlSet\\Services\\SunshineService\" Name=\"ImagePath\" Type=\"raw\" Bitness=\"always64\"", Regex.Replace(block, @"\s+", " "));
+        Assert.Contains("Key=\"SOFTWARE\\LizardByte\\Sunshine\" Type=\"raw\" Bitness=\"always64\"", Regex.Replace(block, @"\s+", " "));
+        Assert.Contains("<FileSearch Id=\"SunshineExeSearch\" Name=\"sunshine.exe\" />", block);
+
+        Assert.Contains("DisableCondition=\"(VIGEMBUS_SERVICE OR VIGEMBUS_PARUX) AND (HIDHIDE_SERVICE OR HIDHIDE_PARUX)\"", block);
+        Assert.Contains("DisableCondition=\"SUNSHINE_SERVICE OR SUNSHINE_UNINSTALL OR SUNSHINE_EXE\"", block);
+        Assert.Contains("Already installed on this PC.", block);
+        Assert.Contains("You can also manage optional components later from PaRuX Settings.", block);
+        Assert.DoesNotContain("You can add them later with Change", block);
+
+        // Wizard skips PaRuXOptionalDlg when both drivers and Sunshine are already present.
+        Assert.Contains("<Publish Dialog=\"PaRuXShortcutsDlg\" Control=\"Next\" Event=\"NewDialog\" Value=\"PaRuXOptionalDlg\"", block);
+        Assert.Contains("<Publish Dialog=\"VerifyReadyDlg\" Control=\"Back\" Event=\"NewDialog\" Value=\"PaRuXOptionalDlg\"", block);
+        Assert.Contains("<Publish Dialog=\"PaRuXOptionalDlg\" Control=\"Back\" Event=\"NewDialog\" Value=\"PaRuXShortcutsDlg\" />", block);
+    }
+
+    [Fact]
+    public void Independent_desktop_and_start_menu_shortcuts_work_in_both_redist_and_NoRedist_builds()
+    {
+        string wxs = Wxs();
+        string withoutBlock = Regex.Replace(wxs, @"<\?if \$\(IncludeRedist\) = 1\?>.*?<\?endif\?>", string.Empty, RegexOptions.Singleline);
+
+        Assert.Contains("<Property Id=\"PARUX_SHORTCUT_STARTMENU\" Secure=\"yes\" />", withoutBlock);
+        Assert.Contains("<Property Id=\"PARUX_SHORTCUT_DESKTOP\" Secure=\"yes\" />", withoutBlock);
+        Assert.Contains("<Component Id=\"PaRuXInstallDirRegComponent\" Bitness=\"always64\">", withoutBlock);
+        Assert.Contains("Name=\"InstallDir\"", withoutBlock);
+        Assert.Contains("<Component Id=\"PaRuXStartMenuComponent\" Bitness=\"always64\" Condition=\"PARUX_SHORTCUT_STARTMENU = &quot;1&quot;\">", withoutBlock);
+        Assert.Contains("<StandardDirectory Id=\"DesktopFolder\">", withoutBlock);
+        Assert.Contains("<Component Id=\"PaRuXDesktopComponent\" Bitness=\"always64\" Condition=\"PARUX_SHORTCUT_DESKTOP = &quot;1&quot;\">", withoutBlock);
+        Assert.Contains("<Shortcut", withoutBlock);
+        Assert.Contains("Id=\"PaRuXDesktopShortcut\"", withoutBlock);
+        Assert.Contains("Key=\"Software\\Ruba94-cyber\\PaRuX\\Shortcuts\"", withoutBlock);
+        Assert.Contains("Name=\"StartMenu\"", withoutBlock);
+        Assert.Contains("Name=\"Desktop\"", withoutBlock);
+
+        Assert.Contains("<Dialog Id=\"PaRuXShortcutsDlg\"", withoutBlock);
+        Assert.Contains("Property=\"PARUX_SHORTCUT_STARTMENU\"", withoutBlock);
+        Assert.Contains("Property=\"PARUX_SHORTCUT_DESKTOP\"", withoutBlock);
+        Assert.Contains("Choose Desktop, Start Menu, both, or uncheck both for no shortcuts.", withoutBlock);
+        Assert.Contains("<Publish Dialog=\"InstallDirDlg\" Control=\"Next\" Event=\"NewDialog\" Value=\"PaRuXShortcutsDlg\"", withoutBlock);
+        Assert.Contains("<Publish Dialog=\"PaRuXShortcutsDlg\" Control=\"Next\" Event=\"NewDialog\" Value=\"VerifyReadyDlg\"", withoutBlock);
+        Assert.Contains("<Publish Dialog=\"VerifyReadyDlg\" Control=\"Back\" Event=\"NewDialog\" Value=\"PaRuXShortcutsDlg\"", withoutBlock);
+
+        // When IncludeRedist = 1, PaRuXMainPayload must also reference PaRuXInstallDirRegComponent and PaRuXDesktopComponent.
+        string mainPayload = Regex.Match(RedistBlock(), @"<ComponentGroup Id=""PaRuXMainPayload"".*?</ComponentGroup>", RegexOptions.Singleline).Value;
+        Assert.Contains("<ComponentRef Id=\"PaRuXInstallDirRegComponent\" />", mainPayload);
+        Assert.Contains("<ComponentRef Id=\"PaRuXDesktopComponent\" />", mainPayload);
+    }
+
+    private static XElement ById(XDocument doc, XNamespace ns, string element, string id) =>
+        doc.Descendants(ns + element).Single(e => (string?)e.Attribute("Id") == id);
+
+    [Fact]
+    public void Shortcut_choice_comes_from_the_command_line_then_the_remembered_HKLM_value_then_on()
+    {
+        XNamespace ns = "http://wixtoolset.org/schemas/v4/wxs";
+        XDocument doc = XDocument.Parse(Wxs());
+        foreach (var (publicId, remembered, valueName) in new[]
+                 {
+                     ("PARUX_SHORTCUT_STARTMENU", "PARUX_REMEMBERED_STARTMENU", "ShortcutStartMenu"),
+                     ("PARUX_SHORTCUT_DESKTOP", "PARUX_REMEMBERED_DESKTOP", "ShortcutDesktop"),
+                 })
+        {
+            // The public property has no table default: a default would make "set on the command line" indistinguishable from "default".
+            XElement pub = ById(doc, ns, "Property", publicId);
+            Assert.Null(pub.Attribute("Value"));
+            Assert.Empty(pub.Elements());
+
+            // The remembered value lands in its own property (WiX: search properties must be all-uppercase/public), never in the
+            // PARUX_SHORTCUT_* property itself, so no registry search can overwrite a command-line value.
+            Assert.Equal(remembered.ToUpperInvariant(), remembered);
+            XElement rem = ById(doc, ns, "Property", remembered);
+            Assert.Equal("1", (string?)rem.Attribute("Value"));
+            XElement search = Assert.Single(rem.Elements(ns + "RegistrySearch"));
+            Assert.Equal("HKLM", (string?)search.Attribute("Root"));
+            Assert.Equal(@"Software\Ruba94-cyber\PaRuX", (string?)search.Attribute("Key"));
+            Assert.Equal(valueName, (string?)search.Attribute("Name"));
+
+            // Copied in only while the public property is still empty, and only after AppSearch.
+            XElement seed = doc.Descendants(ns + "SetProperty").Single(e => (string?)e.Attribute("Id") == publicId);
+            Assert.Equal($"[{remembered}]", (string?)seed.Attribute("Value"));
+            Assert.Equal($"NOT {publicId}", (string?)seed.Attribute("Condition"));
+            Assert.Equal("AppSearch", (string?)seed.Attribute("After"));
+            // "first": once, in the UI sequence when there is a UI. Running again in the execute sequence would turn an unchecked
+            // (empty) box back into the remembered "1".
+            Assert.Equal("first", (string?)seed.Attribute("Sequence"));
+        }
+    }
+
+    [Fact]
+    public void The_shortcut_choice_is_written_to_HKLM_unconditionally_so_a_declined_shortcut_is_remembered_for_upgrades_and_repairs()
+    {
+        XNamespace ns = "http://wixtoolset.org/schemas/v4/wxs";
+        XDocument doc = XDocument.Parse(Wxs());
+        XElement comp = ById(doc, ns, "Component", "PaRuXShortcutChoiceComponent");
+        Assert.Null(comp.Attribute("Condition"));   // "0" must be recorded too
+        List<XElement> values = comp.Elements(ns + "RegistryValue").ToList();
+        foreach (var (name, prop, record) in new[]
+                 {
+                     ("ShortcutStartMenu", "PARUX_SHORTCUT_STARTMENU", "PARUX_STARTMENU_RECORD"),
+                     ("ShortcutDesktop", "PARUX_SHORTCUT_DESKTOP", "PARUX_DESKTOP_RECORD"),
+                 })
+        {
+            XElement v = values.Single(e => (string?)e.Attribute("Name") == name);
+            Assert.Equal("HKLM", (string?)v.Attribute("Root"));
+            Assert.Equal(@"Software\Ruba94-cyber\PaRuX", (string?)v.Attribute("Key"));
+            Assert.Equal($"[{record}]", (string?)v.Attribute("Value"));
+            // An unchecked box is an EMPTY property: the record must be an explicit "1" or "0", never empty.
+            List<XElement> setters = doc.Descendants(ns + "SetProperty").Where(e => (string?)e.Attribute("Id") == record).ToList();
+            Assert.Equal(2, setters.Count);
+            Assert.Equal($"{prop} = \"1\"", (string?)setters.Single(e => (string?)e.Attribute("Value") == "1").Attribute("Condition"));
+            Assert.Equal($"NOT ({prop} = \"1\")", (string?)setters.Single(e => (string?)e.Attribute("Value") == "0").Attribute("Condition"));
+            Assert.All(setters, e => Assert.Equal("execute", (string?)e.Attribute("Sequence")));
+        }
+        Assert.Equal(1, values.Count(e => (string?)e.Attribute("KeyPath") == "yes"));
+        Assert.Contains(ById(doc, ns, "ComponentGroup", "PaRuXMainPayload").Elements(ns + "ComponentRef"),
+            e => (string?)e.Attribute("Id") == "PaRuXShortcutChoiceComponent");
+    }
+
+    [Fact]
+    public void The_two_Next_publishes_on_the_shortcuts_page_have_exact_complementary_conditions()
+    {
+        XNamespace ns = "http://wixtoolset.org/schemas/v4/wxs";
+        XDocument doc = XDocument.Parse(Wxs());
+        Dictionary<string, string?> next = doc.Descendants(ns + "Publish")
+            .Where(e => (string?)e.Attribute("Dialog") == "PaRuXShortcutsDlg"
+                        && (string?)e.Attribute("Control") == "Next"
+                        && (string?)e.Attribute("Event") == "NewDialog")
+            .ToDictionary(e => (string)e.Attribute("Value")!, e => (string?)e.Attribute("Condition"));
+        Assert.Equal(2, next.Count);
+        // Each target is chosen by its own condition, so MSI's ordering of NewDialog events does not decide.
+        const string skip = "((VIGEMBUS_SERVICE OR VIGEMBUS_PARUX) AND (HIDHIDE_SERVICE OR HIDHIDE_PARUX) AND (SUNSHINE_SERVICE OR SUNSHINE_UNINSTALL OR SUNSHINE_EXE))";
+        Assert.Equal(skip, next["VerifyReadyDlg"]);
+        Assert.Equal("NOT " + skip, next["PaRuXOptionalDlg"]);
     }
 
     // ---------------- catalog, detection, ownership ----------------

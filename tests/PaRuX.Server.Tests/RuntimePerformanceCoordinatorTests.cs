@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
 
@@ -13,6 +14,18 @@ namespace PaRuX.Server.Tests;
 /// </summary>
 public sealed class RuntimePerformanceCoordinatorTests
 {
+    private sealed class RecordingProbe : ILlamaPerformanceProbe
+    {
+        public int Calls;
+
+        public Task<LlamaPerformanceProbeMeasurement> RunAsync(
+            string modelPath, LlamaPerformanceProfileDto profile, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Calls);
+            return Task.FromResult(new LlamaPerformanceProbeMeasurement(1, 1, "text-vulkan", "test", 0));
+        }
+    }
+
     [Fact]
     public async Task A_second_independent_acquire_succeeds_after_the_first_lease_is_disposed()
     {
@@ -44,5 +57,24 @@ public sealed class RuntimePerformanceCoordinatorTests
         Task completed = await Task.WhenAny(innerAcquire, Task.Delay(TimeSpan.FromSeconds(5)));
         Assert.Same(innerAcquire, completed);
         await innerAcquire;
+    }
+
+    [Fact]
+    public async Task Coordinated_probe_acquires_performance_lane_while_media_maintenance_is_reserved()
+    {
+        var gpuCoordinator = new MediaExecutionCoordinator();
+        Assert.True(gpuCoordinator.TryAcquireMaintenance("runtime-maintenance:text", out MediaExecutionCoordinator.Lease? maintenance));
+        try
+        {
+            var inner = new RecordingProbe();
+            var coordinated = new CoordinatedLlamaPerformanceProbe(inner);
+            await coordinated.RunAsync("model.gguf", new LlamaPerformanceProfileDto(), CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, inner.Calls);
+        }
+        finally
+        {
+            maintenance!.Dispose();
+        }
     }
 }

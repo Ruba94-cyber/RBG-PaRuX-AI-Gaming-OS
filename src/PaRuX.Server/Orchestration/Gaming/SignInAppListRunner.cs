@@ -50,11 +50,11 @@ public sealed class SignInAppListRunner : IDisposable
     private volatile bool _consoleActive;
 
     public SignInAppListRunner(SignInAppListStore store, ISignInAppLauncher launcher, Func<bool> gamingActive,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null, Func<IReadOnlyCollection<string>>? presentDeviceIds = null)
     {
         _store = store;
         _gamingActive = gamingActive;
-        _service = new SignInAppListService(launcher, gamingActive, () => _consoleActive, delay);
+        _service = new SignInAppListService(launcher, gamingActive, () => _consoleActive, delay, presentDeviceIds);
     }
 
     /// <summary>The shell's real Console/TV state, as last reported.</summary>

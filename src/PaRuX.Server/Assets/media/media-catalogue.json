@@ -7,7 +7,8 @@
     { "id": "image.edit", "label": "Image editing", "defaultJob": { "megapixels": 1.0, "frames": 1, "seconds": 0 } },
     { "id": "video.generate", "label": "Video generation", "defaultJob": { "megapixels": 0.5, "frames": 81, "seconds": 0 } },
     { "id": "audio.music", "label": "Music generation", "defaultJob": { "megapixels": 0, "frames": 1, "seconds": 60 } },
-    { "id": "audio.speak", "label": "Speech synthesis", "defaultJob": { "megapixels": 0, "frames": 1, "seconds": 30 } }
+    { "id": "audio.speak", "label": "Speech synthesis", "defaultJob": { "megapixels": 0, "frames": 1, "seconds": 30 } },
+    { "id": "audio.transcribe", "label": "Speech transcription", "defaultJob": { "megapixels": 0, "frames": 1, "seconds": 60 } }
   ],
   "families": [
     {
@@ -67,14 +68,54 @@
       ]
     },
     {
-      "id": "qwen-image-gguf", "displayName": "Qwen-Image (GGUF)", "capability": "image.generate", "support": "resolver_only",
-      "reason": "The GGUF build needs a GGUF loader node that PaRuX does not install or validate, so it is listed only; the supported Qwen-Image fp8 checkpoint covers the same model.",
-      "registryFamily": null, "parametersBillion": 20.0, "textEncoderGb": 8.8, "vaeGb": 0.24,
+      "id": "qwen-image-2.1", "displayName": "Qwen-Image 2.1", "capability": "image.generate", "support": "supported",
+      "registryFamily": "qwen-image-2.1", "parametersBillion": 7.0, "textEncoderGb": 8.8, "vaeGb": 0.63,
+      "strengths": ["photoreal", "text-rendering", "fast"],
+      "variants": [
+        { "id": "qwen-image-2.1-int8", "title": "Qwen-Image 2.1 (int8)", "lane": "standard", "precision": "int8",
+          "repository": "Comfy-Org/Qwen-Image-2.1", "path": "diffusion_models/qwen_image_2.1_int8_convrot.safetensors", "revision": "aacf31a6d48e707f352ecba714cee0680da3479b", "fileName": "qwen_image_2.1_int8_convrot.safetensors",
+          "sha256": "cb74113cb03faecd79611b01fd7fd642f0aa60d6f0b95086abee214d75eaa57d", "sizeBytes": 7256783064, "sizeBasis": "exact_listing", "license": "Qwen Research License (qwen-research)", "tier": 4, "listingVerified": true,
+          "baseCompat": "Qwen-Image 2.1 text-to-image graph with the qwen3vl_8b_int8_convrot text encoder and qwen_image_2.1_vae_bf16." },
+        { "id": "qwen-image-2.1-turbo-int8", "title": "Qwen-Image 2.1 Turbo (int8, 8-step)", "lane": "standard", "precision": "int8",
+          "repository": "Comfy-Org/Qwen-Image-2.1", "path": "diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors", "revision": "aacf31a6d48e707f352ecba714cee0680da3479b", "fileName": "qwen_image_2.1_turbo_int8_convrot.safetensors",
+          "sha256": "8144a0182964aa8403ad6dbc011db837304167d235161b9aabaa8532e967314c", "sizeBytes": 7256787829, "sizeBasis": "exact_listing", "license": "Qwen Research License (qwen-research)", "tier": 4, "listingVerified": true,
+          "sampling": { "steps": 8, "cfg": 1.0, "sampler": "euler", "scheduler": "simple" },
+          "baseCompat": "Step-distilled 8-step Qwen-Image 2.1 Turbo build sharing the qwen3vl_8b text encoder and qwen_image_2.1_vae_bf16." },
+        { "id": "qwen-image-2.1-uncensored-fp8", "title": "Qwen-Image 2.1 Uncensored Omni (fp8)", "lane": "uncensored",
+          "laneEvidence": "Repository README & tags (chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized): tagged \"uncensored\" and states \"The checkpoints and example code do not add a prompt filter or output safety checker.\"",
+          "precision": "fp8",
+          "repository": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized", "path": "qwen-image-2.1-step90000-FP8-comfy.safetensors", "revision": "af0343c259513913de8056af85819c70f627d681", "fileName": "qwen-image-2.1-step90000-FP8-comfy.safetensors",
+          "sha256": "ff341f9485d8f8e57ea4dbb4817eac5f8fddfd3c95299b20b66e691732cd698e", "sizeBytes": 7116789419, "sizeBasis": "exact_listing", "license": "Qwen Research License (qwen-research)", "tier": 5, "listingVerified": true,
+          "baseCompat": "Uncensored Qwen-Image 2.1 Omni fine-tune in ComfyUI fp8 format with the qwen3vl_8b text encoder and qwen_image_2.1_vae_bf16." },
+        { "id": "qwen-image-2.1-uncensored-nvfp4", "title": "Qwen-Image 2.1 Uncensored Omni (nvfp4)", "lane": "uncensored",
+          "laneEvidence": "Repository README & tags (chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized): tagged \"uncensored\" and states \"The checkpoints and example code do not add a prompt filter or output safety checker.\"",
+          "precision": "nvfp4",
+          "repository": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized", "path": "qwen-image-2.1-step90000-NVFP4-comfy.safetensors", "revision": "af0343c259513913de8056af85819c70f627d681", "fileName": "qwen-image-2.1-step90000-NVFP4-comfy.safetensors",
+          "sha256": "e6e2ff44754101ef769a345e525a9d4c4f491535093b2ee42cebd09d43b8eecd", "sizeBytes": 4197574792, "sizeBasis": "exact_listing", "license": "Qwen Research License (qwen-research)", "tier": 4, "listingVerified": true,
+          "baseCompat": "Compact NVFP4 build of Qwen-Image 2.1 Uncensored Omni (~4.2 GB) for 8 GB+ cards." },
+        { "id": "qwen-image-2.1-uncensored-q4km", "title": "Qwen-Image 2.1 Uncensored Omni (GGUF Q4_K_M)", "lane": "uncensored",
+          "laneEvidence": "Repository README & tags (chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized): tagged \"uncensored\" and states \"The checkpoints and example code do not add a prompt filter or output safety checker.\"",
+          "precision": "q4_k_m",
+          "repository": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized", "path": "qwen-image-2.1-step90000-Q4_K_M.gguf", "revision": "af0343c259513913de8056af85819c70f627d681", "fileName": "qwen-image-2.1-step90000-Q4_K_M.gguf",
+          "sha256": "05be65dea694885d0e81e783b172e68cf8d6a36a1143f778138df31f0cc81c3d", "sizeBytes": 4474346272, "sizeBasis": "exact_listing", "license": "Qwen Research License (qwen-research)", "tier": 4, "listingVerified": true,
+          "baseCompat": "GGUF Q4_K_M build of Qwen-Image 2.1 Uncensored Omni, loaded through ComfyUI's UnetLoaderGGUF." },
+        { "id": "qwen-image-2.1-turbo-uncensored-q4k", "title": "Qwen-Image 2.1 Turbo Uncensored (GGUF Q4_K)", "lane": "uncensored",
+          "laneEvidence": "Repository README & tags (AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF): titled \"How to Run Qwen-Image-2.1-Turbo Without Refusals Locally\" with refusal-direction abliteration.",
+          "precision": "q4_k_m",
+          "repository": "AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF", "path": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf", "revision": "881a778e306c44920e42536def3e52c3a3ecc7cd", "fileName": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf",
+          "sha256": "8123f36d2b3e562deef164dffdae33bdb1d152797ad10bb630827eaa7bce795d", "sizeBytes": 5287517120, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 4, "listingVerified": true,
+          "baseCompat": "Abliterated Qwen-Image 2.1 Turbo GGUF build." }
+      ]
+    },
+    {
+      "id": "qwen-image-gguf", "displayName": "Qwen-Image (GGUF)", "capability": "image.generate", "support": "supported",
+      "registryFamily": "qwen-image", "parametersBillion": 20.0, "textEncoderGb": 8.8, "vaeGb": 0.24,
+      "strengths": ["text-rendering", "illustration", "photoreal"],
       "variants": [
         { "id": "qwen-image-q4km", "title": "Qwen-Image (GGUF Q4_K_M)", "lane": "standard", "precision": "q4_k_m",
-          "repository": "QuantStack/Qwen-Image-GGUF", "path": "Qwen_Image-Q4_K_M.gguf", "fileName": "Qwen_Image-Q4_K_M.gguf",
-          "sizeBytes": null, "sizeBasis": "derived_from_parameters", "license": "Apache-2.0", "tier": 4, "listingVerified": false,
-          "baseCompat": "Needs a GGUF loader node and the qwen_2.5_vl_7b text encoder." }
+          "repository": "QuantStack/Qwen-Image-GGUF", "path": "Qwen_Image-Q4_K_M.gguf", "revision": "257f261fa92593bed760aa6fa3f7921a49fea00f", "fileName": "Qwen_Image-Q4_K_M.gguf",
+          "sha256": "645473886d7dbb0103f84c563c798f7b0867293d919752d4d6be6a432b0bc988", "sizeBytes": 13065746976, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 4, "listingVerified": true,
+          "baseCompat": "Runs on the Qwen-Image workflow using UnetLoaderGGUF with the qwen_2.5_vl_7b text encoder and qwen_image_vae." }
       ]
     },
     {
@@ -85,33 +126,56 @@
         { "id": "qwen-image-edit-fp8", "title": "Qwen-Image-Edit (fp8)", "lane": "standard", "precision": "fp8",
           "repository": "Comfy-Org/Qwen-Image-Edit_ComfyUI", "path": "split_files/diffusion_models/qwen_image_edit_fp8_e4m3fn.safetensors", "revision": "f68ace85e60b4a02a323e394253731947657b7d2", "fileName": "qwen_image_edit_fp8_e4m3fn.safetensors",
           "sha256": "393c6743d1de2e9031b5197027b36116f2096958ccc0223526d34e1860266021", "sizeBytes": 20430635136, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 5, "listingVerified": true,
-          "baseCompat": "Qwen-Image-Edit instruction-edit graph (source image scaled to 1 megapixel, 20 steps, CFG 2.5) with the same qwen_2.5_vl_7b_fp8_scaled text encoder and qwen_image_vae as Qwen-Image, so installing both shares those two files. PaRuX cannot tell these weights from Qwen-Image's by their header: assign this file to editing, not the text-to-image checkpoint. About 20 GB of weights, offloaded to system RAM on a 16 GB card (slower; not yet timed on this PC)." }
+          "baseCompat": "Qwen-Image-Edit instruction-edit graph (source image scaled to 1 megapixel, 20 steps, CFG 2.5) with the same qwen_2.5_vl_7b_fp8_scaled text encoder and qwen_image_vae as Qwen-Image, so installing both shares those two files. PaRuX cannot tell these weights from Qwen-Image's by their header: assign this file to editing, not the text-to-image checkpoint. About 20 GB of weights, offloaded to system RAM on a 16 GB card (slower; not yet timed on this PC)." },
+        { "id": "qwen-image-edit-2511-uncensored-q4km", "title": "Qwen-Image-Edit 2511 Uncensored (GGUF Q4_K_M)", "lane": "uncensored",
+          "laneEvidence": "Repository README & tags (ChrisColeTech/qwen-image-edit-uncensored-GGUF): tagged \"not-for-all-audiences\" and titled \"Qwen-Image-Edit 2511 GGUF (Turbo LoRA + NSFW LoRA baked-in)\".",
+          "precision": "q4_k_m",
+          "repository": "ChrisColeTech/qwen-image-edit-uncensored-GGUF", "path": "split/diffusion_models/qwen-image-edit-2511-uncensored-Q4_K_M.gguf", "revision": "e457782c5687631f44e457134d7bbbb7daf6f072", "fileName": "qwen-image-edit-2511-uncensored-Q4_K_M.gguf",
+          "sha256": "2d3f0a77fc6ca7590f43f33901213601bc4b2d0706afc14d05b1f9c3b90f2d7f", "sizeBytes": 11657701984, "sizeBasis": "exact_listing", "license": "Qwen Research License (see repository card)", "tier": 4, "listingVerified": true,
+          "baseCompat": "Uncensored Qwen-Image-Edit 2511 GGUF build with Turbo LoRA baked in, running on Qwen-Image-Edit via UnetLoaderGGUF." }
       ]
     },
     {
-      "id": "wan2.2-14b", "displayName": "Wan 2.2 14B (T2V / I2V / S2V)", "capability": "video.generate", "support": "resolver_only",
-      "reason": "No Wan 2.2 14B workflow template (two-expert sampling, GGUF loader, audio-driven S2V) could be validated against a real ComfyUI in this build, so PaRuX does not run it yet.",
-      "registryFamily": null, "parametersBillion": 14.0, "textEncoderGb": 6.7, "vaeGb": 0.25,
+      "id": "wan2.2-t2v-14b", "displayName": "Wan 2.2 T2V 14B (two experts)", "capability": "video.generate", "support": "supported",
+      "registryFamily": "wan2.2-14b", "parametersBillion": 14.0, "textEncoderGb": 6.7, "vaeGb": 0.25,
+      "strengths": ["cinematic"],
+      "minimumHardware": { "vramGb": 15.5, "ramGb": 24.0, "evidence": "measured on a 16 GB RTX 5080 with 26 GB RAM: the two-expert graph ran at 640x352x17 (peak 15.5 GB VRAM, 8.4 GB RAM left free); 832x480x33 fell under 6 GB of free RAM" },
+      "defaultJob": { "megapixels": 0.23, "frames": 17, "seconds": 0 },
+      "autoSelect": false,
+      "variants": [
+        { "id": "wan2.2-t2v-14b-fp8", "title": "Wan 2.2 T2V 14B (fp8, high- and low-noise experts)", "lane": "standard", "precision": "fp8",
+          "repository": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged", "path": "split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors", "revision": "ee6f4a40737a995bf5818954cfce6d59443b0f04", "fileName": "wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors",
+          "additionalFiles": [ "split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors" ],
+          "sha256": "cad711ae211c8b23455ec68cd6a190a33a3d874234a77eb57266d73f8f0e6c9f", "sizeBytes": 14293923632, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 5, "listingVerified": true,
+          "baseCompat": "Runs on the Wan 2.2 14B text-to-video two-expert workflow (high-noise expert steps 0..N/2, low-noise expert N/2..N) with umt5_xxl_fp8_e4m3fn_scaled and the 16-channel wan_2.1_vae. The low-noise expert (14.3 GB) is a second required download. Text-to-video only: one clip of up to 17 frames at up to 640x352 per job (the size measured to fit a 16 GB GPU with 26 GB RAM), no start image." }
+      ]
+    },
+    {
+      "id": "wan2.2-14b", "displayName": "Wan 2.2 14B (I2V / S2V)", "capability": "video.generate", "support": "resolver_only",
+      "reason": "PaRuX runs only the Wan 2.2 14B text-to-video experts; the image- and audio-conditioned variants need graphs it does not ship yet.",
+      "parametersBillion": 14.0, "textEncoderGb": 6.7, "vaeGb": 0.25,
       "strengths": ["cinematic"],
       "variants": [
         { "id": "wan2.2-i2v-14b-fp8", "title": "Wan 2.2 I2V 14B (fp8, high-noise expert)", "lane": "standard", "precision": "fp8",
           "repository": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged", "path": "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "revision": "ee6f4a40737a995bf5818954cfce6d59443b0f04", "fileName": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
           "additionalFiles": [ "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors" ],
-          "sizeBytes": null, "sizeBasis": "derived_from_parameters", "license": "Apache-2.0", "tier": 5, "listingVerified": false,
-          "baseCompat": "Two experts run one after the other; both files are needed. Size shown is for one expert." },
-        { "id": "wan2.2-t2v-14b-fp8", "title": "Wan 2.2 T2V 14B (fp8, high-noise expert)", "lane": "standard", "precision": "fp8",
-          "repository": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged", "path": "split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors", "revision": "ee6f4a40737a995bf5818954cfce6d59443b0f04", "fileName": "wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors",
-          "additionalFiles": [ "split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors" ],
-          "sizeBytes": null, "sizeBasis": "derived_from_parameters", "license": "Apache-2.0", "tier": 5, "listingVerified": false,
-          "baseCompat": "Two experts run one after the other; both files are needed. Size shown is for one expert." },
+          "sha256": "6122e79d55e0f235698d11d657f3b196c5273c830da00b2b013c5a048d5e6a42", "sizeBytes": 14294742832, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 5, "listingVerified": true,
+          "baseCompat": "Needs a Wan 2.2 14B image-to-video graph (umt5_xxl_fp8_e4m3fn_scaled, the 16-channel wan_2.1_vae, both experts), which PaRuX does not ship yet." },
         { "id": "wan2.2-i2v-14b-q4km", "title": "Wan 2.2 I2V 14B (GGUF Q4_K_M, high-noise expert)", "lane": "standard", "precision": "q4_k_m",
-          "repository": "QuantStack/Wan2.2-I2V-A14B-GGUF", "path": "HighNoise/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf", "fileName": "Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf",
-          "sizeBytes": null, "sizeBasis": "derived_from_parameters", "license": "Apache-2.0", "tier": 4, "listingVerified": false,
-          "baseCompat": "Needs a GGUF loader node and the matching low-noise expert." },
+          "repository": "QuantStack/Wan2.2-I2V-A14B-GGUF", "path": "HighNoise/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf", "revision": "6c6717459277b9cd1f72579d78a0fd62a79e57dc", "fileName": "Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf",
+          "sha256": "836250abfaa3411694e2c9cf3a0cc18265329d5156d81aa116d5366b0f8f02e7", "sizeBytes": 9651728896, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 4, "listingVerified": true,
+          "baseCompat": "Image-to-video GGUF build (UnetLoaderGGUF); needs a Wan 2.2 14B image-to-video graph with both experts and the 16-channel wan_2.1_vae, which PaRuX does not ship yet." },
         { "id": "wan2.2-s2v-14b-fp8", "title": "Wan 2.2 S2V 14B (audio-driven, fp8)", "lane": "standard", "precision": "fp8",
           "repository": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged", "path": "split_files/diffusion_models/wan2.2_s2v_14B_fp8_scaled.safetensors", "revision": "ee6f4a40737a995bf5818954cfce6d59443b0f04", "fileName": "wan2.2_s2v_14B_fp8_scaled.safetensors",
-          "sizeBytes": null, "sizeBasis": "derived_from_parameters", "license": "Apache-2.0", "tier": 5, "listingVerified": false,
-          "baseCompat": "Needs an audio encoder in addition to the text encoder and VAE." }
+          "sha256": "140e75af5534ac3d91e710d9df756f7032addd64b341ba2c1c70e3e6da9aa216", "sizeBytes": 16394832474, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 5, "listingVerified": true,
+          "baseCompat": "Audio-driven single model; needs a Wan 2.2 S2V graph (audio encoder, umt5_xxl_fp8_e4m3fn_scaled, the 16-channel wan_2.1_vae), which PaRuX does not ship yet." },
+        { "id": "wan2.2-i2v-14b-uncensored", "title": "Wan 2.2 I2V 14B Uncensored (fp8)", "lane": "uncensored",
+          "laneEvidence": "Repository README (rzgar/wan2.2-i2v-A14B-Uncensored-base): \"Understands short, simple, and uncensored prompts out of the box\" and explicitly documents uncensored prompting.",
+          "precision": "fp8",
+          "repository": "rzgar/wan2.2-i2v-A14B-Uncensored-base", "path": "Wan2.2_I2V_High_R1.safetensors", "revision": "44bd071cc0917cd6350d4592c291214dd8f60d19", "fileName": "Wan2.2_I2V_High_R1.safetensors",
+          "additionalFiles": [ "Wan2.2_I2V_Low_R1.safetensors" ],
+          "sha256": "f0d7e6ace6b16d945588124bd384afa9b74f004c8f537d7176ac86a62a370cd1", "sizeBytes": 14548610448, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 4, "listingVerified": true,
+          "baseCompat": "Uncensored Wan 2.2 14B merge for image-to-video; needs a Wan 2.2 14B image-to-video graph with umt5_xxl_fp8_e4m3fn_scaled and the 16-channel wan_2.1_vae, which PaRuX does not ship yet." }
       ]
     },
     {
@@ -126,25 +190,40 @@
       ]
     },
     {
-      "id": "ace-step", "displayName": "ACE-Step 3.5B", "capability": "audio.music", "support": "resolver_only",
-      "reason": "Music generation in PaRuX uses the built-in ACE-Step 1.5 Turbo workflow from Create > Music; this older v1 3.5B entry is informational only.",
+      "id": "ace-step", "displayName": "ACE-Step 1.5 Turbo", "capability": "audio.music", "support": "resolver_only",
+      "reason": "Install the music engine from Create; Model Hub does not yet manage music model installation.",
       "registryFamily": null, "parametersBillion": 3.5, "textEncoderGb": 0.0, "vaeGb": 0.0,
       "variants": [
-        { "id": "ace-step-v1-3.5b", "title": "ACE-Step v1 3.5B", "lane": "standard", "precision": "bf16",
-          "repository": "Comfy-Org/ACE-Step_ComfyUI_repackaged", "path": "all_in_one/ace_step_v1_3.5b.safetensors", "fileName": "ace_step_v1_3.5b.safetensors",
-          "sizeBytes": null, "sizeBasis": "derived_from_parameters", "license": "Apache-2.0", "tier": 3, "listingVerified": false,
-          "baseCompat": "All-in-one checkpoint (model, text encoder and music VAE)." }
+        { "id": "ace-step-1.5-turbo", "title": "ACE-Step 1.5 Turbo (all-in-one)", "lane": "standard", "precision": "bf16",
+          "repository": "Comfy-Org/ace_step_1.5_ComfyUI_files", "path": "checkpoints/ace_step_1.5_turbo_aio.safetensors", "revision": "6707deb277e9e0907fd9c14ce6b6f1d695c6a3fc", "fileName": "ace_step_1.5_turbo_aio.safetensors",
+          "sha256": "67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc", "sizeBytes": 10025478736, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 4, "listingVerified": true,
+          "baseCompat": "All-in-one ComfyUI music generation checkpoint (model, text/lyrics encoder and audio VAE) used by Create > Music." }
       ]
     },
     {
-      "id": "kokoro-82m", "displayName": "Kokoro 82M", "capability": "audio.speak", "support": "resolver_only",
-      "reason": "PaRuX speech engines are managed from the Speech settings, not through ComfyUI media routing, so this entry is informational only.",
+      "id": "kokoro-82m", "displayName": "Kokoro 82M (Text-to-Speech)", "capability": "audio.speak", "support": "resolver_only",
+      "reason": "Set up the Speech engine; its Kokoro weights are managed by the engine, not by Model Hub.",
       "registryFamily": null, "parametersBillion": 0.082, "textEncoderGb": 0.0, "vaeGb": 0.0,
       "variants": [
         { "id": "kokoro-82m-v1", "title": "Kokoro 82M v1.0", "lane": "standard", "precision": "fp32",
-          "repository": "hexgrad/Kokoro-82M", "path": "kokoro-v1_0.pth", "fileName": "kokoro-v1_0.pth",
-          "sizeBytes": null, "sizeBasis": "derived_from_parameters", "license": "Apache-2.0", "tier": 3, "listingVerified": false,
-          "baseCompat": "Small enough for any PC; runs outside ComfyUI." }
+          "repository": "hexgrad/Kokoro-82M", "path": "kokoro-v1_0.pth", "revision": "f3ff3571791e39611d31c381e3a41a3af07b4987", "fileName": "kokoro-v1_0.pth",
+          "sha256": "496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4", "sizeBytes": 327212226, "sizeBasis": "exact_listing", "license": "Apache-2.0", "tier": 4, "listingVerified": true,
+          "baseCompat": "Runs locally through PaRuX's managed Speech engine (Kokoro TTS)." }
+      ]
+    },
+    {
+      "id": "parakeet-tdt", "displayName": "Speech-to-Text (Parakeet & Whisper)", "capability": "audio.transcribe", "support": "resolver_only",
+      "reason": "The Speech engine manages Parakeet; Model Hub cannot install or select these transcription models yet.",
+      "registryFamily": null, "parametersBillion": 0.6, "textEncoderGb": 0.0, "vaeGb": 0.0,
+      "variants": [
+        { "id": "parakeet-tdt-0.6b-v3", "title": "Parakeet TDT 0.6B v3 (Speech-to-Text)", "lane": "standard", "precision": "fp32",
+          "repository": "nvidia/parakeet-tdt-0.6b-v3", "path": "parakeet-tdt-0.6b-v3.nemo", "revision": "541d1f99c6b0c3cd0b11a95167540bb8edefd82b", "fileName": "parakeet-tdt-0.6b-v3.nemo",
+          "sha256": "3cbdc85877e668ca7b82d0d56770eb1fac76691f55d6b97545e8d61ca588d10d", "sizeBytes": 2509332480, "sizeBasis": "exact_listing", "license": "CC-BY-4.0", "tier": 4, "listingVerified": true,
+          "baseCompat": "Runs locally through PaRuX's managed Speech-to-Text engine (Parakeet TDT)." },
+        { "id": "whisper-large-v3-turbo", "title": "Whisper Large v3 Turbo (Speech-to-Text)", "lane": "standard", "precision": "fp16",
+          "repository": "openai/whisper-large-v3-turbo", "path": "model.safetensors", "revision": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9", "fileName": "model.safetensors",
+          "sha256": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1", "sizeBytes": 1617824864, "sizeBasis": "exact_listing", "license": "MIT", "tier": 4, "listingVerified": true,
+          "baseCompat": "Multilingual Whisper Large v3 Turbo speech-to-text checkpoint." }
       ]
     },
     {

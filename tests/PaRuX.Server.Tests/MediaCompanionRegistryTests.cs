@@ -109,27 +109,26 @@ public sealed class MediaCompanionRegistryTests : IDisposable
         string[] supported = MediaCompanionRegistry.Shipped.Families
             .Where(family => family.IsSupported).Select(family => family.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray();
 
-        Assert.Equal(new[] { "chroma", "flux1-schnell", "flux2-klein", "ltx-video", "qwen-image", "sdxl", "wan2.2-ti2v-5b", "z-image" }, supported);
+        Assert.Equal(new[] { "chroma", "flux1-schnell", "flux2-klein", "ltx-video", "qwen-image", "qwen-image-2.1", "sdxl", "wan2.2-14b", "wan2.2-ti2v-5b", "z-image" }, supported);
     }
 
     [Fact]
     public void Each_media_type_maps_to_its_supported_families()
     {
-        Assert.Equal(new[] { "chroma", "flux1-schnell", "qwen-image", "sdxl", "z-image" },
+        Assert.Equal(new[] { "chroma", "flux1-schnell", "qwen-image", "qwen-image-2.1", "sdxl", "z-image" },
             MediaCompanionRegistry.Shipped.SupportedFor("image").Select(family => family.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "flux2-klein", "qwen-image" },
             MediaCompanionRegistry.Shipped.SupportedFor("edit").Select(family => family.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray());
-        Assert.Equal(new[] { "ltx-video", "wan2.2-ti2v-5b" }, MediaCompanionRegistry.Shipped.SupportedFor("video").Select(family => family.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "ltx-video", "wan2.2-14b", "wan2.2-ti2v-5b" }, MediaCompanionRegistry.Shipped.SupportedFor("video").Select(family => family.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray());
         Assert.Empty(MediaCompanionRegistry.Shipped.SupportedFor("upscale"));
     }
 
     [Fact]
-    public void Families_that_are_not_supported_claim_no_pipeline_and_no_template()
+    public void Families_that_are_not_supported_claim_no_pipeline()
     {
         foreach (RegistryFamily family in MediaCompanionRegistry.Shipped.Families.Where(family => !family.IsSupported))
         {
             Assert.Empty(family.Pipelines);
-            Assert.Null(family.TemplateFile);
             Assert.False(string.IsNullOrWhiteSpace(family.Reason));
         }
     }

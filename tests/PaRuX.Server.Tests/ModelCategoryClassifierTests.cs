@@ -95,8 +95,8 @@ public sealed class ModelCategoryClassifierTests
     [Theory]
     [InlineData("mlabonne/Llama-3.1-8B-Instruct-abliterated-GGUF", "llama-3.1-8b-instruct-abliterated.q4_k_m.gguf", ModelCategoryClassifier.Abliterated)]
     [InlineData("TheDrummer/Cydonia-24B-Uncensored-GGUF", "cydonia-24b-uncensored-q4_k_m.gguf", ModelCategoryClassifier.UncensoredRoleplay)]
-    [InlineData("ggerganov/whisper.cpp-GGUF", "ggml-whisper-large-v3-q5_0.gguf", ModelCategoryClassifier.Audio)]
-    [InlineData("lex-au/Orpheus-3b-FT-Q8_0.gguf", "orpheus-3b-0.1-ft-q8_0.gguf", ModelCategoryClassifier.Audio)]
+    [InlineData("ggerganov/whisper.cpp-GGUF", "ggml-whisper-large-v3-q5_0.gguf", ModelCategoryClassifier.SpeechStt)]
+    [InlineData("lex-au/Orpheus-3b-FT-Q8_0.gguf", "orpheus-3b-0.1-ft-q8_0.gguf", ModelCategoryClassifier.SpeechTts)]
     [InlineData("bartowski/QwQ-32B-GGUF", "qwq-32b-q4_k_m.gguf", ModelCategoryClassifier.Reasoning)]
     [InlineData("bartowski/Llama-3.2-3B-Instruct-GGUF", "llama-3.2-3b-instruct-q4_k_m.gguf", ModelCategoryClassifier.General)]
     public void Splits_abliterated_audio_and_reasoning_families_without_catching_ordinary_chat_models(
