@@ -35,15 +35,23 @@ public sealed class StreamingModeServiceTests : IDisposable
         public readonly Dictionary<string, string> Values = new() { ["D1|Hdr"] = "off", ["D1|RefreshRate"] = "60" };
         public bool FailApply, FailRestore, MonitorGone, Hang;
         public Action? OnApply;
+        public Action? BeforeApply, BeforeRestore;
+        public bool MutateBeforeReject;
         public string? Read(string id, DisplayChangeKind k) => Values.TryGetValue(id + "|" + k, out string? v) ? v : null;
         public bool Apply(string id, DisplayChangeKind k, string v)
         {
+            BeforeApply?.Invoke();
             if (Hang) Thread.Sleep(2000);
-            if (FailApply) return false;
+            if (FailApply)
+            {
+                if (MutateBeforeReject) Values[id + "|" + k] = v;
+                return false;
+            }
             Values[id + "|" + k] = v; OnApply?.Invoke(); return true;
         }
         public RestoreOutcome Restore(DisplayJournalEntry e)
         {
+            BeforeRestore?.Invoke();
             if (MonitorGone) return RestoreOutcome.NotApplicable;
             if (FailRestore) return RestoreOutcome.Failed;
             Values[e.DisplayId + "|" + e.Kind] = e.PreviousValue;
@@ -168,14 +176,72 @@ public sealed class StreamingModeServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task DisplayApplyTimeout_RestoresFromJournal_AndStopsOwnedSunshine()
+    public async Task DisplayApplyTimeout_KeepsJournalUntilLateDriverCallCanBeUndone()
     {
         var (svc, host, disp, journal) = Make(150);
-        disp.Hang = true;
-        StreamingStatus s = await svc.StartAsync(Req(), CancellationToken.None);
-        Assert.Equal(StreamingState.Failed, s.State);
+        using var release = new ManualResetEventSlim();
+        using var applied = new ManualResetEventSlim();
+        disp.BeforeApply = () => release.Wait(TimeSpan.FromSeconds(5));
+        disp.OnApply = () => applied.Set();
+        try
+        {
+            StreamingStatus s = await svc.StartAsync(Req(), CancellationToken.None);
+            Assert.Equal(StreamingState.Failed, s.State);
+            Assert.True(s.DisplayRestorePending);
+            Assert.Single(journal.Pending());
+            Assert.Contains("stop 4242", host.Log);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StartAsync(Req(), default));
+        }
+        finally { release.Set(); }
+        Assert.True(applied.Wait(TimeSpan.FromSeconds(5)));
+        StreamingStatus stopped = await svc.StopAsync();
+        if (stopped.DisplayRestorePending)
+        {
+            // The fake signal fires just before the Task returns; a retry must
+            // not race that last instruction or falsely clear the journal.
+            for (int i = 0; i < 50 && stopped.DisplayRestorePending; i++)
+            {
+                await Task.Delay(20);
+                stopped = await svc.StopAsync();
+            }
+        }
+        Assert.Equal(StreamingState.Idle, stopped.State);
+        Assert.Equal("off", disp.Values["D1|Hdr"]);
         Assert.Empty(journal.Pending());
-        Assert.Contains("stop 4242", host.Log);
+    }
+
+    [Fact]
+    public async Task Driver_rejection_after_mutation_still_restores_original_display_value()
+    {
+        var (svc, _, disp, journal) = Make();
+        disp.FailApply = true;
+        disp.MutateBeforeReject = true;
+        StreamingStatus s = await svc.StartAsync(Req(), default);
+        Assert.Equal(StreamingState.Failed, s.State);
+        Assert.Equal("off", disp.Values["D1|Hdr"]);
+        Assert.Empty(journal.Pending());
+    }
+
+    [Fact]
+    public async Task Restore_timeout_does_not_launch_a_second_concurrent_restore()
+    {
+        var (svc, _, disp, journal) = Make(100);
+        await svc.StartAsync(Req(), default);
+        using var release = new ManualResetEventSlim();
+        int calls = 0;
+        disp.BeforeRestore = () => { Interlocked.Increment(ref calls); release.Wait(TimeSpan.FromSeconds(5)); };
+        try
+        {
+            Assert.True((await svc.StopAsync()).DisplayRestorePending);
+            Assert.True((await svc.StopAsync()).DisplayRestorePending);
+            Assert.Equal(1, Volatile.Read(ref calls));
+            Assert.Single(journal.Pending());
+        }
+        finally { release.Set(); }
+        var final = await svc.StopAsync();
+        Assert.Equal(StreamingState.Idle, final.State);
+        Assert.Empty(journal.Pending());
+        Assert.Equal(1, calls);
     }
 
     [Fact]
@@ -262,6 +328,20 @@ public sealed class StreamingModeServiceTests : IDisposable
         Assert.True(r.JournalWasCorrupt);
         Assert.False(r.Clean);
         Assert.Contains(Directory.GetFiles(_dir), f => f.Contains(".corrupt-"));
+    }
+
+    [Fact]
+    public void Journal_rejects_duplicate_and_invalid_entries_without_overwriting_restore_point()
+    {
+        var journal = new DisplayChangeJournal(JournalPath);
+        var original = new DisplayJournalEntry("one", DisplayChangeKind.Hdr, "D1", "off", "on",
+            DateTime.UtcNow, "streaming-mode", "tv-A");
+        journal.Begin(original);
+        Assert.Throws<InvalidOperationException>(() => journal.Begin(original));
+        Assert.Throws<InvalidOperationException>(() => journal.Begin(original with { Id = "two", PreviousValue = new string('x', 513) }));
+        Assert.Equal(original, Assert.Single(journal.Pending()));
+        Assert.True(journal.Complete(original.Id));
+        Assert.Empty(journal.Pending());
     }
 
     [Fact]
