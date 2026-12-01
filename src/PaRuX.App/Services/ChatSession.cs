@@ -19,6 +19,7 @@ namespace PaRuX.Services
         public static ChatSession Current { get; } = new ChatSession();
 
         private CancellationTokenSource? _cts;
+        private readonly object _persistGate = new object();
 
         public Conversation Conversation { get; private set; } = new Conversation();
 
@@ -260,16 +261,19 @@ namespace PaRuX.Services
 
         private void PersistConversation(Conversation c, bool localCheckpoint)
         {
-            if (c == null) return;
-            if (c.IsIncognito) return;
-            if (c.Messages.Count == 0) return;
-            if (string.IsNullOrWhiteSpace(c.ProjectId) && !string.IsNullOrWhiteSpace(ProjectWorkspaceSession.Current.ProjectId))
-                c.ProjectId = ProjectWorkspaceSession.Current.ProjectId;
-            c.Title = c.Title == "New chat" || string.IsNullOrWhiteSpace(c.Title)
-                ? HistoryStore.DeriveTitle(c)
-                : c.Title;
-            if (HistoryStore.Save(c, localCheckpoint) && !localCheckpoint && ReferenceEquals(c, Conversation))
-                ConversationPersisted?.Invoke();
+            bool notify = false;
+            lock (_persistGate)
+            {
+                if (c == null || !ReferenceEquals(c, Conversation) || c.IsIncognito || c.Messages.Count == 0)
+                    return;
+                if (string.IsNullOrWhiteSpace(c.ProjectId) && !string.IsNullOrWhiteSpace(ProjectWorkspaceSession.Current.ProjectId))
+                    c.ProjectId = ProjectWorkspaceSession.Current.ProjectId;
+                c.Title = c.Title == "New chat" || string.IsNullOrWhiteSpace(c.Title)
+                    ? HistoryStore.DeriveTitle(c)
+                    : c.Title;
+                notify = HistoryStore.Save(c, localCheckpoint) && !localCheckpoint;
+            }
+            if (notify && ReferenceEquals(c, Conversation)) ConversationPersisted?.Invoke();
         }
 
         // Synchronous, throttled local SQLite checkpoints: no queued writes can
@@ -656,6 +660,8 @@ namespace PaRuX.Services
                 Status = null;
                 RaiseState();
 
+                cts.Token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(turnConversation, Conversation)) throw new OperationCanceledException();
                 List<ChatMessage> historyThroughTarget = turnConversation.Messages.Take(index + 1).ToList();
                 await ChatClient.Current.ContinueAsync(
                     historyThroughTarget,
@@ -1268,7 +1274,9 @@ namespace PaRuX.Services
                         Status = T("Analyzing visual media locally…", "Analisi dei contenuti visivi in corso localmente…");
                         RaiseState();
                     }
-                    var history = Conversation.Messages.Where(m => !ReferenceEquals(m, reply)).ToList();
+                    cts.Token.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(turnConversation, Conversation)) throw new OperationCanceledException();
+                    var history = turnConversation.Messages.Where(m => !ReferenceEquals(m, reply)).ToList();
                     string? forcedSkillId = oneShotSkillId ?? ForcedSkillId;
                     // Streamed text is appended to the message's own lazy builder (no per-token full-string copy);
                     // "fresh" means the next fragment starts the reply over (first attempt, or after a consent retry).
@@ -1276,7 +1284,7 @@ namespace PaRuX.Services
                     bool reasoningFresh = true;
                     bool computerUseConsent = false;
                     bool computerUseDeclined = false;
-                    string? modalityTask = Conversation.Messages.LastOrDefault(m => m.Role == "user")?.Content;
+                    string? modalityTask = turnConversation.Messages.LastOrDefault(m => m.Role == "user")?.Content;
                     // The intent step already knows this is a Computer Use request: ask before anything is sent.
                     if (ModalityIntent.IsComputerUse(modalityTask))
                     {
@@ -1296,6 +1304,8 @@ namespace PaRuX.Services
                     {
                     try
                     {
+                    cts.Token.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(turnConversation, Conversation)) throw new OperationCanceledException();
                     await ChatClient.Current.StreamAsync(
                         history,
                         RouterService.SystemPrompt(route) ?? string.Empty,
