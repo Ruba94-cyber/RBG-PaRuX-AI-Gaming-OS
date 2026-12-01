@@ -62,5 +62,15 @@ namespace PaRuX.Models
         public string? ParentMessageId { get; set; }
 
         public List<ConversationBranch> Branches { get; set; } = new List<ConversationBranch>();
+
+        /// <summary>Only on a detached, reopened document, never on a live conversation or during serialization.</summary>
+        public void RecoverInterruptedText()
+        {
+            foreach (ChatMessage message in Messages ?? new List<ChatMessage>())
+                message.RecoverInterruptedText();
+            foreach (ConversationBranch branch in Branches ?? new List<ConversationBranch>())
+                foreach (ChatMessage message in branch.Messages ?? new List<ChatMessage>())
+                    message.RecoverInterruptedText();
+        }
     }
 }
