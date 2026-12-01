@@ -44,6 +44,7 @@ internal interface IStreamingDisplayController : IDisplayChangeRestorer
 {
     string? Read(string displayId, DisplayChangeKind kind);
     bool Apply(string displayId, DisplayChangeKind kind, string value);
+    bool ApplyJournaled(DisplayJournalEntry entry) => Apply(entry.DisplayId, entry.Kind, entry.AppliedValue);
 }
 
 /// <summary>
@@ -196,6 +197,10 @@ internal sealed class StreamingModeService
                     request.KnownDisplays ?? Array.Empty<StreamingDisplayCandidate>());
                 if (decision.Outcome == StreamingTargetOutcome.NotConnected)
                     return await FailAsync(decision.Reason, "display", StreamingStepOutcome.Failed);
+                if (requested.Kind == DisplayChangeKind.Hdr && requested.StableId is not null &&
+                    (decision.Outcome != StreamingTargetOutcome.Requested ||
+                     !string.Equals(requested.StableId, decision.Chosen!.StableId, StringComparison.OrdinalIgnoreCase)))
+                    return await FailAsync("HDR requires the selected monitor's verified identity; no fallback display is changed.", "display", StreamingStepOutcome.Failed);
                 target = requested with { DisplayId = decision.Chosen!.DisplayId, StableId = decision.Chosen.StableId };
             }
 
@@ -231,12 +236,13 @@ internal sealed class StreamingModeService
                 if (previous is null)
                     return await FailAsync("The current display value could not be read, so it cannot be restored; nothing was changed.", "display", StreamingStepOutcome.Failed);
                 string id = Guid.NewGuid().ToString("N");
-                _journal.Begin(new DisplayJournalEntry(id, t.Kind, t.DisplayId, previous, t.Value, DateTime.UtcNow, JournalOwner, t.StableId));
+                var entry = new DisplayJournalEntry(id, t.Kind, t.DisplayId, previous, t.Value, DateTime.UtcNow, JournalOwner, t.StableId);
+                _journal.Begin(entry);
                 ct.ThrowIfCancellationRequested();
                 _pendingApply = Task.Run(() =>
                 {
                     if (t.StableId is not null && _connectedProbe is not null && !IsSameConnectedMonitor(t)) return false;
-                    return _display.Apply(t.DisplayId, t.Kind, t.Value);
+                    return _display.ApplyJournaled(entry);
                 }, CancellationToken.None);
                 bool ok = await _pendingApply.WaitAsync(_stepTimeout, ct).ConfigureAwait(false);
                 _pendingApply = null;
