@@ -38,8 +38,33 @@ namespace PaRuX.Models
 
         public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
 
-        /// <summary>True while this message is still being streamed. Not persisted meaningfully.</summary>
+        /// <summary>True while this message is still being streamed. Text checkpoints persist this flag until completion.</summary>
         public bool IsStreaming { get; set; }
+
+        /// <summary>Stable identity of a checkpointed text generation; absent for older replies and media/agent jobs.</summary>
+        public string? TextGenerationId { get; set; }
+
+        /// <summary>Null for a completed reply; cancelled, failed or restart for incomplete text. Never part of model content.</summary>
+        public string? TextInterruption { get; set; }
+
+        public bool RecoverInterruptedText()
+        {
+            if (Role != "assistant" || !IsStreaming || string.IsNullOrEmpty(TextGenerationId)) return false;
+            IsStreaming = false;
+            TextInterruption = "restart";
+            return true;
+        }
+
+        // A checkpoint is not a new conversation branch. Only the same
+        // generation, with unchanged earlier turns and monotonic text, qualifies.
+        public static bool IsTextCheckpointExtension(ChatMessage previous, ChatMessage next) =>
+            previous.Role == "assistant" && next.Role == "assistant" &&
+            !string.IsNullOrEmpty(previous.TextGenerationId) &&
+            previous.TextGenerationId == next.TextGenerationId &&
+            (previous.IsStreaming || previous.TextInterruption != null) &&
+            next.Content.StartsWith(previous.Content, StringComparison.Ordinal) &&
+            next.Reasoning.StartsWith(previous.Reasoning, StringComparison.Ordinal) &&
+            (previous.Attachments?.Count ?? 0) == 0 && (next.Attachments?.Count ?? 0) == 0;
 
         /// <summary>Set when the turn failed, so the UI can style it as an error.</summary>
         public bool IsError { get; set; }
