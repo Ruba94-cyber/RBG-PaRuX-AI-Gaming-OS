@@ -4444,10 +4444,24 @@ app.MapPost("/api/v1/group-chat", (GroupChatRequest request, GroupChatService gr
     if (runtime.GamingMode) return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
     try { return Results.Accepted("/api/v1/group-chat", groupChat.Create(request)); }
     catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    { return Results.Problem("Local group chat history could not be saved.", statusCode: 503); }
 }).RequireDesktopOwner();
 
+app.MapGet("/api/v1/group-chat", (GroupChatService groupChat) =>
+    Results.Ok(groupChat.History())).RequireDesktopOwner();
+
 app.MapGet("/api/v1/group-chat/{id}", (string id, GroupChatService groupChat) =>
-    groupChat.Get(id) is { } status ? Results.Ok(status) : Results.NotFound(new { error = "Group chat run not found" }));
+    groupChat.Get(id) is { } status ? Results.Ok(status) : Results.NotFound(new { error = "Group chat run not found" })).RequireDesktopOwner();
+
+app.MapDelete("/api/v1/group-chat/{id}", (string id, GroupChatService groupChat) =>
+{
+    try { return groupChat.Delete(id) ? Results.NoContent() : Results.NotFound(new { error = "Group chat run not found" }); }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    { return Results.Problem("Local group chat history could not be deleted.", statusCode: 503); }
+}).RequireDesktopOwner();
 
 app.MapPost("/api/v1/group-chat/{id}/regenerate/{index}", (string id, int index, GroupChatService groupChat, LocalRuntimeService runtime) =>
 {
@@ -4456,6 +4470,8 @@ app.MapPost("/api/v1/group-chat/{id}/regenerate/{index}", (string id, int index,
     catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
     catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
     catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    { return Results.Problem("Local group chat history could not be saved.", statusCode: 503); }
 }).RequireDesktopOwner();
 
 app.MapPost("/api/v1/group-chat/{id}/cancel", (string id, GroupChatService groupChat) =>
