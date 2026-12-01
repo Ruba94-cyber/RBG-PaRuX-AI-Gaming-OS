@@ -55,6 +55,7 @@ namespace PaRuX.Services
         {
             // JSON round trip: the shape the history store persists, so future fields clone without extra code.
             ChatMessage clone = JsonSerializer.Deserialize<ChatMessage>(JsonSerializer.Serialize(message)) ?? new ChatMessage();
+            clone.RecoverInterruptedText();
             clone.IsStreaming = false;
             return clone;
         }
