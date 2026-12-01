@@ -35,6 +35,18 @@ public sealed class ChatTokenUsageTests
     }
 
     [Fact]
+    public void Provider_counts_cannot_overflow_into_negative_totals()
+    {
+        var usage = new ChatTokenUsage { PromptTokens = int.MaxValue, CompletionTokens = 1 };
+        Assert.Null(usage.TotalTokens);
+        var parsed = ChatTokenUsageParser.TryParse(
+            "{\"timings\":{\"prompt_n\":2147483647,\"cache_n\":1,\"predicted_n\":2}}");
+        Assert.NotNull(parsed);
+        Assert.Null(parsed!.PromptTokens);
+        Assert.Equal(2, parsed.CompletionTokens);
+    }
+
+    [Fact]
     public void Merging_the_two_final_frames_keeps_server_counts_and_speed()
     {
         ChatTokenUsage merged = ChatTokenUsageParser.Merge(ChatTokenUsageParser.TryParse(TimingsFrame), ChatTokenUsageParser.TryParse(UsageFrame)!);
