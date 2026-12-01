@@ -26,6 +26,12 @@ namespace PaRuX.Services
         public Task<GroupChatStatus> StartAsync(GroupChatRequest request, CancellationToken ct) =>
             SendAsync<GroupChatStatus>(HttpMethod.Post, "/api/v1/group-chat", request, ct);
 
+        public Task<List<GroupChatHistoryItem>> GetHistoryAsync(CancellationToken ct) =>
+            SendAsync<List<GroupChatHistoryItem>>(HttpMethod.Get, "/api/v1/group-chat", null, ct);
+
+        public Task DeleteAsync(string id, CancellationToken ct) =>
+            SendNoContentAsync(HttpMethod.Delete, "/api/v1/group-chat/" + Uri.EscapeDataString(id), null, ct);
+
         public Task<GroupChatStatus> GetStatusAsync(string id, CancellationToken ct) =>
             SendAsync<GroupChatStatus>(HttpMethod.Get, "/api/v1/group-chat/" + Uri.EscapeDataString(id), null, ct);
 
