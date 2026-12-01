@@ -55,15 +55,17 @@ public sealed class SupportAppProcessHost : ISupportAppHost
         try
         {
             using Process p = Process.GetProcessById(process.Pid);
-            if (process.StartUtc is DateTime expected && SafeStart(p) is DateTime actual && Math.Abs((actual - expected).TotalSeconds) > 2) return false;
             if (p.HasExited) return true;
+            if (!SupportAppPolicy.CanStopExactProcess(process,
+                new SupportAppProcess(p.Id, SafePath(p), SafeStart(p)))) return false;
             p.CloseMainWindow();
             if (!p.WaitForExit(3000)) { p.Kill(); p.WaitForExit(3000); }
             return p.HasExited;
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        catch (ArgumentException) { return true; } // PID no longer exists.
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
         {
-            return true;   // already gone
+            return false; // Access denied or identity unavailable is not proof of exit.
         }
     }
 
@@ -170,7 +172,9 @@ public sealed class SupportAppRunner
         bool replaced = false;
         if (decision == SupportAppStartDecision.ReplaceStale)
         {
-            foreach (SupportAppProcess p in running) _host.Stop(p);
+            foreach (SupportAppProcess p in running)
+                if (!_host.Stop(p))
+                    return Done(SupportAppOutcome.Failed, "could not safely stop the older copy");
             replaced = true;
         }
 
