@@ -893,8 +893,8 @@ app.Use(async (context, next) =>
     await next();
 });
 
-// Roles: the owner can narrow a paired device or a browser session to read-only. The desktop owner and API keys are not affected
-// (an API key is already limited to the provider endpoints). The default role is exactly what these principals could already do.
+// Roles narrow authenticated devices/browser sessions before the mobile control plane. Corporate requires explicit grants;
+// Standard retains its legacy default. Desktop owner and provider-only API keys remain outside device-role assignment.
 app.Use((context, next) => PrincipalRoleStore.EnforceAsync(context, context.RequestServices.GetRequiredService<PrincipalRoleStore>(), next));
 
 // Android/paired-device control-plane routes deliberately sit behind the exact same global auth
