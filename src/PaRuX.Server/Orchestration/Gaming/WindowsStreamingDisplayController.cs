@@ -7,25 +7,38 @@ namespace PaRuX.Server.Orchestration.Gaming;
 /// Streaming display adapter over the existing <see cref="IDisplayModeApi"/> (EnumDisplaySettings / ChangeDisplaySettingsEx).
 /// Changes are session-temporary (never written to the monitor's saved defaults), driver-tested first, and limited to
 /// monitors in the current topology. The journaled previous value is the complete previous mode, so a restore puts back
-/// exactly what was there. HDR is NOT implemented: no documented safe API exists in this repository, so Hdr reads as
-/// unavailable and the streaming service refuses to change it.
+/// exactly what was there. HDR uses a separate Windows 11 24H2+ HDR-only
+/// setter, with verified stable identity and a write-ahead restore point.
 /// </summary>
 internal sealed class WindowsStreamingDisplayController : IStreamingDisplayController
 {
     private readonly IDisplayModeApi _api;
     private readonly GamingDisplayTopologyService _topology;
+    private readonly Func<string, string?> _readHdr;
+    private readonly Func<string, string, string, bool> _setHdr;
 
-    public WindowsStreamingDisplayController(IDisplayModeApi api, GamingDisplayTopologyService topology)
+    public WindowsStreamingDisplayController(IDisplayModeApi api, GamingDisplayTopologyService topology,
+        Func<string, string?>? readHdr = null, Func<string, string, string, bool>? setHdr = null)
     {
         _api = api; _topology = topology;
+        _readHdr = readHdr ?? GamingHdrDisplayProbe.ReadTransactionalHdr;
+        _setHdr = setHdr ?? GamingHdrDisplayProbe.TrySetTransactionalHdr;
     }
 
     public string? Read(string displayId, DisplayChangeKind kind)
     {
-        if (kind is not (DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate)) return null;
         try
         {
             if (!InTopology(displayId)) return null;
+            if (kind == DisplayChangeKind.Hdr)
+            {
+                var snapshot = _topology.Snapshot();
+                var matches = snapshot.Displays.Where(d => string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (!snapshot.Supported || matches.Length != 1 || string.IsNullOrWhiteSpace(matches[0].StableId) ||
+                    !string.Equals(ResolveStableMonitor(matches[0].StableId), displayId, StringComparison.OrdinalIgnoreCase)) return null;
+                return _readHdr(displayId);
+            }
+            if (kind is not (DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate)) return null;
             DisplayModeEntry? current = _api.Current(displayId);
             return current is null ? null : Encode(current);
         }
@@ -51,8 +64,59 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
         catch (Exception ex) when (IsApiFailure(ex)) { return false; }
     }
 
+    public bool ApplyJournaled(DisplayJournalEntry entry)
+    {
+        if (entry.Kind != DisplayChangeKind.Hdr) return Apply(entry.DisplayId, entry.Kind, entry.AppliedValue);
+        if (entry.PreviousValue is not ("on" or "off") || entry.AppliedValue is not ("on" or "off") ||
+            !string.Equals(entry.Owner, StreamingModeService.JournalOwner, StringComparison.Ordinal)) return false;
+        try
+        {
+            string? id = ResolveStableMonitor(entry.StableId);
+            if (id is null || !string.Equals(id, entry.DisplayId, StringComparison.OrdinalIgnoreCase)) return false;
+            if (_readHdr(id) != entry.PreviousValue ||
+                !string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase)) return false;
+            return _setHdr(id, entry.PreviousValue, entry.AppliedValue) &&
+                string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase) &&
+                _readHdr(id) == entry.AppliedValue;
+        }
+        catch (Exception ex) when (IsApiFailure(ex)) { return false; }
+    }
+
+    private string? ResolveStableMonitor(string? stableId)
+    {
+        if (string.IsNullOrWhiteSpace(stableId)) return null;
+        GamingDisplaySnapshotDto snapshot = _topology.Snapshot();
+        if (!snapshot.Supported) return null;
+        var matches = snapshot.Displays.Where(d => string.Equals(d.StableId, stableId, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return matches.Length == 1 ? matches[0].DisplayId : null;
+    }
+
+    private RestoreOutcome RestoreHdr(DisplayJournalEntry entry)
+    {
+        if (entry.PreviousValue is not ("on" or "off") || entry.AppliedValue is not ("on" or "off") ||
+            !string.Equals(entry.Owner, StreamingModeService.JournalOwner, StringComparison.Ordinal))
+            return RestoreOutcome.Failed;
+        try
+        {
+            string? id = ResolveStableMonitor(entry.StableId);
+            if (id is null) return RestoreOutcome.Failed;
+            string? current = _readHdr(id);
+            if (current == entry.PreviousValue)
+                return string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase)
+                    ? RestoreOutcome.Restored : RestoreOutcome.Failed;
+            if (current != entry.AppliedValue ||
+                !string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase))
+                return RestoreOutcome.Failed;
+            return _setHdr(id, current, entry.PreviousValue) &&
+                string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase) &&
+                _readHdr(id) == entry.PreviousValue ? RestoreOutcome.Restored : RestoreOutcome.Failed;
+        }
+        catch (Exception ex) when (IsApiFailure(ex)) { return RestoreOutcome.Failed; }
+    }
+
     public RestoreOutcome Restore(DisplayJournalEntry entry)
     {
+        if (entry.Kind == DisplayChangeKind.Hdr) return RestoreHdr(entry);
         if (entry.Kind is not (DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate)) return RestoreOutcome.Failed;
         DisplayModeEntry? previous = Decode(entry.PreviousValue);
         if (previous is null) return RestoreOutcome.Failed;
