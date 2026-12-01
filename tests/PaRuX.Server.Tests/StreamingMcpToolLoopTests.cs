@@ -142,7 +142,8 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
         .Select(t => JsonNode.Parse(t[6..])!);
 
     private static string Text(Harness h) => string.Concat(Payloads(h)
-        .Select(p => p["choices"]?[0]?["delta"]?["content"]?.GetValue<string>()));
+        .Select(p => p["choices"] is JsonArray { Count: > 0 } choices
+            ? choices[0]?["delta"]?["content"]?.GetValue<string>() : null));
 
     [Fact]
     public async Task First_chunk_reaches_the_client_before_the_upstream_finishes()
@@ -173,7 +174,77 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
         await RunAsync(h);
 
         Assert.Contains(h.Frames, f => f.Text.Contains("\"reasoning_content\":\"thinking\""));
-        Assert.Contains(h.Frames, f => f.Text.Contains("\"finish_reason\":\"stop\"") && f.Text.Contains("completion_tokens"));
+        Assert.Contains(h.Frames, f => f.Text.Contains("\"finish_reason\":\"stop\""));
+        JsonNode usage = Assert.Single(Payloads(h).Where(p => p["usage"] != null));
+        Assert.Equal(7, usage["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Contains("completion_tokens", h.Frames[^2].Text);
+    }
+
+    private static string Usage(int? prompt, int? completion)
+    {
+        var usage = new JsonObject();
+        if (prompt is int p) usage["prompt_tokens"] = p;
+        if (completion is int c) usage["completion_tokens"] = c;
+        return "data: " + new JsonObject { ["choices"] = new JsonArray(), ["usage"] = usage }.ToJsonString();
+    }
+
+    private static string Timings(int prompt, int cached, int completion) =>
+        "data: " + new JsonObject
+        {
+            ["choices"] = new JsonArray(),
+            ["timings"] = new JsonObject { ["prompt_n"] = prompt, ["cache_n"] = cached,
+                ["predicted_n"] = completion, ["predicted_per_second"] = 20.0 }
+        }.ToJsonString();
+
+    [Fact]
+    public async Task Tool_reply_reports_cumulative_provider_usage_once_not_per_round()
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, ToolDelta(0, "a", "lookup", "{}")),
+            new Step(0, Finish("tool_calls")), new Step(0, Usage(100, 8)),
+            new Step(0, Timings(50, 40, 6)), // later timings disagree; explicit usage wins
+            new Step(0, "data: [DONE]")
+        });
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, Timings(70, 50, 11)), new Step(0, Usage(120, 12)),
+            new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode final = Assert.Single(Payloads(h).Where(p => p["usage"] != null));
+        Assert.Equal(220, final["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(20, final["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(240, final["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Equal(90, final["timings"]!["cache_n"]!.GetValue<int>());
+        Assert.Null(final["timings"]!["predicted_per_second"]);
+        Assert.Single(Payloads(h).Where(p => p["timings"] != null));
+        Assert.Contains("total_tokens", h.Frames[^2].Text);
+        Assert.Equal("Result.", Text(h));
+    }
+
+    [Fact]
+    public async Task Missing_round_count_is_not_reported_as_a_complete_total()
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, ToolDelta(0, "a", "lookup", "{}")),
+            new Step(0, Finish("tool_calls")), new Step(0, "data: [DONE]")
+        });
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, Usage(120, 12)), new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+        JsonNode final = Assert.Single(Payloads(h).Where(p => p["usage"] != null));
+        Assert.Null(final["usage"]!["prompt_tokens"]);
+        Assert.Null(final["usage"]!["total_tokens"]);
+        Assert.Equal(19, final["usage"]!["completion_tokens"]!.GetValue<int>());
     }
 
     [Fact]
