@@ -18,7 +18,8 @@ public sealed record ChatTokenUsage
     public double? CompletionTokensPerSecond { get; init; }
     public double? PromptTokensPerSecond { get; init; }
 
-    public int? TotalTokens => PromptTokens is { } p && CompletionTokens is { } c ? p + c : null;
+    public int? TotalTokens => PromptTokens is { } p && CompletionTokens is { } c
+        && p >= 0 && c >= 0 && (long)p + c <= int.MaxValue ? p + c : null;
     public bool HasAnyData => PromptTokens != null || CompletionTokens != null || CompletionTokensPerSecond != null;
 }
 
@@ -53,7 +54,8 @@ public static class ChatTokenUsageParser
                 int? promptN = ReadCount(timings, "prompt_n");
                 cached = ReadCount(timings, "cache_n");
                 // llama.cpp reports only the freshly evaluated prompt tokens in prompt_n; the cached prefix is separate.
-                if (promptN != null) timingsPrompt = promptN.Value + (cached ?? 0);
+                if (promptN is int p && (long)p + (cached ?? 0) <= int.MaxValue)
+                    timingsPrompt = p + (cached ?? 0);
                 timingsCompletion = ReadCount(timings, "predicted_n");
                 genSpeed = ReadRate(timings, "predicted_per_second");
                 promptSpeed = ReadRate(timings, "prompt_per_second");
@@ -128,8 +130,8 @@ public static class ChatTokenUsageFormatter
         if (summary.RepliesWithUsage == 0)
         {
             sb.Append(italian
-                ? "Nessun dato sull'uso dei token: il server del modello non ne ha riportati per le risposte di questa chat (succede con provider esterni e con i turni che usano strumenti)."
-                : "No token usage yet: the model server reported none for the replies in this chat (this happens with external providers and with tool-using turns).");
+                ? "Nessun dato sull'uso dei token: il server del modello non ne ha riportati per le risposte di questa chat (alcuni provider non inviano i conteggi)."
+                : "No token usage yet: the model server reported none for the replies in this chat (some providers do not send counts).");
             return sb.ToString();
         }
         string? lastLine = FormatLine(last, italian);
