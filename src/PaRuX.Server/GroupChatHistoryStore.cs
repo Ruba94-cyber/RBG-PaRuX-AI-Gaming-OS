@@ -53,11 +53,12 @@ internal sealed class GroupChatHistoryStore
             {
                 using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
                 {
-                    if (!LocalFileProtection.RestrictToCurrentUser(temp))
-                        throw new IOException("Could not protect group chat history file.");
+                    // The newly created file inherits the owner-only directory ACL.
                     stream.Write(data);
                     stream.Flush(flushToDisk: true);
                 }
+                if (!LocalFileProtection.RestrictToCurrentUser(temp))
+                    throw new IOException("Could not protect group chat history file.");
                 File.Move(temp, path, overwrite: !create);
             }
             finally
@@ -72,6 +73,14 @@ internal sealed class GroupChatHistoryStore
         lock (_gate)
         {
             EnsureDirectory();
+            // A crash before atomic publication may leave an uncommitted temp.
+            // These have no durable identity and must not be loaded as history.
+            foreach (string temp in Directory.EnumerateFiles(_directory, "*.tmp").Take(MaxRuns))
+            {
+                if (!ValidId(Path.GetFileNameWithoutExtension(temp))) continue;
+                try { CheckFile(temp); File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
             var records = new List<Record>();
             foreach (string file in Directory.EnumerateFiles(_directory, "*.json").Take(MaxRuns))
             {
