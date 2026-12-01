@@ -121,7 +121,7 @@ public sealed class ChatProxyService
 
         // Document chat: deterministic lookup / explicit "not enough information" are answered here without a model; otherwise
         // the normal pipeline runs with the passages and a grounding instruction.
-        bool documentMode = request.Documents is { Enabled: true };
+        bool documentMode = !request.ContinueFinalMessage && request.Documents is { Enabled: true };
         if (documentMode)
         {
             string documentQuestion = request.Messages.LastOrDefault(m => m.Role == "user")?.Content ?? string.Empty;
@@ -323,7 +323,7 @@ public sealed class ChatProxyService
             sources = DisplaySources(context.Pack);
             // Document questions are answered from the cited passages only. Tool definitions (about 1,200 tokens) add nothing there and, on a
             // 2,048-token window chosen under memory pressure, left no room for the passages and the reply.
-            mcpTools = documentMode ? new JsonArray() : context.ToolSchemas;
+            mcpTools = documentMode || request.ContinueFinalMessage ? new JsonArray() : context.ToolSchemas;
         }
 
         // Workbook review is available only to the local desktop owner and a scoped conversation.
