@@ -91,8 +91,8 @@ namespace PaRuX.Views
         private StackPanel BuildRolesSection()
         {
             StackPanel section = OwnerSection("Privacy & Network", T("DEVICE ACCESS", "ACCESSO DEI DISPOSITIVI"),
-                T("Choose what each paired phone or tablet may do. Read only means it can look at chats and status but cannot send messages, start work or change anything. This PC always has full access.",
-                  "Scegli cosa può fare ogni telefono o tablet abbinato. Sola lettura significa che può guardare chat e stato ma non inviare messaggi, avviare attività né cambiare nulla. Questo PC ha sempre accesso completo."),
+                T("Choose Operator, Viewer or Blocked for each paired device. Existing endpoint restrictions always apply; Corporate Viewer can read basic status only. The desktop owner cannot be assigned a device role.",
+                  "Scegli Operator, Viewer o Bloccato per ogni dispositivo abbinato. Le restrizioni API restano valide; in Corporate Viewer può leggere solo lo stato di base. Il ruolo del proprietario desktop non può essere modificato."),
                 out _rolesList, out _rolesStatus, "Settings_Roles",
                 (T("Refresh", "Aggiorna"), () => _ = RefreshRolesAsync()));
             AutomationProperties.SetAutomationId(section, "Settings_Roles_Section");
@@ -106,28 +106,51 @@ namespace PaRuX.Views
             try
             {
                 RemoteAccessStatus remote = await OwnerRecordsClient.Current.RemoteStatusAsync(CancellationToken.None);
+                PrincipalRolePolicyStatus policy = await OwnerRecordsClient.Current.GetRolePolicyAsync(CancellationToken.None);
                 List<PrincipalRoleEntry> roles = await OwnerRecordsClient.Current.ListRolesAsync(CancellationToken.None);
                 _rolesList.Children.Clear();
+                _rolesStatus.Text = !policy.StoreHealthy
+                    ? T("Role policy unreadable; remote access blocked. Restore a valid file and restart Core.",
+                        "Policy ruoli illeggibile; accessi remoti bloccati. Ripristina un file valido e riavvia Core.")
+                    : policy.Corporate
+                        ? T("Corporate: remote principals are blocked until explicitly authorized. Viewer can read basic status only.",
+                            "Corporate: accessi remoti bloccati fino ad autorizzazione esplicita. Viewer può leggere solo lo stato di base.")
+                        : T("Standard: existing device permissions remain the default.", "Standard: i permessi esistenti dei dispositivi restano predefiniti.");
                 if (remote.Devices.Count == 0) _rolesList.Children.Add(Line(T("No paired devices.", "Nessun dispositivo abbinato."), 0.7));
                 foreach (PairedDeviceInfo device in remote.Devices)
                 {
                     string principal = "device:" + device.Id;
-                    string current = roles.FirstOrDefault(r => r.PrincipalId == principal)?.Role ?? PrincipalRoles.Operator;
+                    string current = policy.StoreHealthy
+                        ? roles.FirstOrDefault(r => r.PrincipalId == principal)?.Role ?? policy.DefaultRole
+                        : PrincipalRoles.Blocked;
                     var row = new Grid { ColumnSpacing = 8 };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     row.Children.Add(Line(device.Name));
-                    var choice = new ComboBox { MinWidth = 180 };
+                    var choice = new ComboBox { MinWidth = 180, IsEnabled = policy.StoreHealthy };
                     AutomationProperties.SetName(choice, T("Access for ", "Accesso per ") + device.Name);
                     AutomationProperties.SetAutomationId(choice, "Settings_Roles_Device_" + device.Id);
-                    choice.Items.Add(new ComboBoxItem { Content = T("Full access", "Accesso completo"), Tag = PrincipalRoles.Operator });
-                    choice.Items.Add(new ComboBoxItem { Content = T("Read only", "Sola lettura"), Tag = PrincipalRoles.Viewer });
-                    choice.SelectedIndex = current == PrincipalRoles.Viewer ? 1 : 0;
+                    choice.Items.Add(new ComboBoxItem { Content = T("Operator (device permissions)", "Operator (permessi dispositivo)"), Tag = PrincipalRoles.Operator });
+                    choice.Items.Add(new ComboBoxItem { Content = policy.Corporate ? T("Viewer (status only)", "Viewer (solo stato)") : T("Read only", "Sola lettura"), Tag = PrincipalRoles.Viewer });
+                    choice.Items.Add(new ComboBoxItem { Content = T("Blocked", "Bloccato"), Tag = PrincipalRoles.Blocked });
+                    choice.SelectedIndex = current switch { PrincipalRoles.Operator => 0, PrincipalRoles.Viewer => 1, _ => 2 };
                     choice.SelectionChanged += async (_, _) =>
                     {
                         if (choice.SelectedItem is not ComboBoxItem { Tag: string role }) return;
-                        try { await OwnerRecordsClient.Current.SetRoleAsync(principal, role, CancellationToken.None); _rolesStatus!.Text = T("Saved.", "Salvato."); }
-                        catch (Exception ex) { _rolesStatus!.Text = T("Could not save: ", "Impossibile salvare: ") + ex.Message; }
+                        choice.IsEnabled = false;
+                        try
+                        {
+                            await OwnerRecordsClient.Current.SetRoleAsync(principal, role, CancellationToken.None);
+                            current = role;
+                            _rolesStatus!.Text = T("Saved.", "Salvato.");
+                        }
+                        catch (Exception ex)
+                        {
+                            // Refresh from Core instead of showing an uncommitted grant.
+                            await RefreshRolesAsync();
+                            _rolesStatus!.Text = T("Could not save: ", "Impossibile salvare: ") + ex.Message;
+                        }
+                        finally { choice.IsEnabled = policy.StoreHealthy; }
                     };
                     Grid.SetColumn(choice, 1);
                     row.Children.Add(choice);
