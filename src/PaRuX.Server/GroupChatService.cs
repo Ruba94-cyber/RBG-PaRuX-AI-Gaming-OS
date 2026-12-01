@@ -164,7 +164,7 @@ public sealed class GroupChatService
         };
         if (string.IsNullOrWhiteSpace(path)) throw new InvalidDataException(which + ": no model path was resolved.");
         if (!File.Exists(path)) throw new InvalidDataException(which + ": file not found: " + path);
-        return path;
+        return Path.GetFullPath(path);
     }
 
     /// <summary>
@@ -192,6 +192,8 @@ public sealed class GroupChatService
             string oldStatus = entry.Status.Status, oldStage = entry.Status.Stage;
             string? oldError = entry.Status.Error;
             DateTime oldUpdated = entry.Status.UpdatedUtc;
+            bool oldSaved = entry.Status.HistorySaved;
+            entry.Status.HistorySaved = true;
             entry.Status.Status = "queued";
             entry.Status.Stage = "Queued";
             entry.Status.Error = null;
@@ -201,6 +203,7 @@ public sealed class GroupChatService
             {
                 entry.Status.Status = oldStatus; entry.Status.Stage = oldStage;
                 entry.Status.Error = oldError; entry.Status.UpdatedUtc = oldUpdated;
+                entry.Status.HistorySaved = oldSaved;
                 throw;
             }
             entry.Cancellation.Dispose();
@@ -288,9 +291,21 @@ public sealed class GroupChatService
     public GroupChatStatus? Get(string id) =>
         _runs.TryGetValue(id, out Entry? entry) ? Snapshot(entry) : null;
 
-    public IReadOnlyList<GroupChatHistoryItem> History() => List().Select(s => new GroupChatHistoryItem(
-        s.Id, Truncate(s.Prompt.Replace('\r', ' ').Replace('\n', ' '), 100), s.Status,
-        s.CreatedUtc, s.UpdatedUtc, s.Turns.Count, s.ParticipantLabels.Count, s.HistorySaved)).ToList();
+    public IReadOnlyList<GroupChatHistoryItem> History()
+    {
+        var items = new List<GroupChatHistoryItem>();
+        foreach (Entry entry in _runs.Values)
+        {
+            lock (entry.Gate)
+            {
+                if (entry.Deleted) continue;
+                GroupChatStatus s = entry.Status;
+                items.Add(new(s.Id, Truncate(entry.Prompt.Replace('\r', ' ').Replace('\n', ' '), 100),
+                    s.Status, s.CreatedUtc, s.UpdatedUtc, s.Turns.Count, entry.Participants.Count, s.HistorySaved));
+            }
+        }
+        return items.OrderByDescending(x => x.UpdatedUtc).ToList();
+    }
 
     public bool Delete(string id)
     {
