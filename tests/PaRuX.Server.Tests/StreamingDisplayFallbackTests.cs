@@ -92,7 +92,7 @@ public sealed class StreamingDisplayFallbackTests : IDisposable
 
     private sealed class FakeDisplay : IStreamingDisplayController
     {
-        public readonly Dictionary<string, string> Values = new() { ["DISPLAY1|Hdr"] = "off", ["DISPLAY2|Hdr"] = "off", ["DISPLAY1|Resolution"] = "1920x1080" };
+        public readonly Dictionary<string, string> Values = new() { ["DISPLAY1|Hdr"] = "off", ["DISPLAY2|Hdr"] = "off", ["DISPLAY1|Resolution"] = "1920x1080", ["DISPLAY2|Resolution"] = "1920x1080" };
         public bool FailApply;
         public string? Read(string id, DisplayChangeKind k) => Values.TryGetValue(id + "|" + k, out string? v) ? v : null;
         public bool Apply(string id, DisplayChangeKind k, string v)
@@ -131,14 +131,26 @@ public sealed class StreamingDisplayFallbackTests : IDisposable
     public async Task Start_RequestedNotConnected_KnownConnected_ChangesOnlyFallbackDisplay()
     {
         var (svc, _, disp, journal) = Make(() => new[] { C("DISPLAY2", "tvB") });
-        var target = new StreamingDisplayTarget("DISPLAY1", DisplayChangeKind.Hdr, "on", "tvA");
+        var target = new StreamingDisplayTarget("DISPLAY1", DisplayChangeKind.Resolution, "3840x2160", "tvA");
         StreamingStatus s = await svc.StartAsync(Req(target, new[] { C("DISPLAY2", "tvB") }), CancellationToken.None);
         Assert.Equal(StreamingState.Active, s.State);
-        Assert.Equal("off", disp.Values["DISPLAY1|Hdr"]);
-        Assert.Equal("on", disp.Values["DISPLAY2|Hdr"]);
+        Assert.Equal("1920x1080", disp.Values["DISPLAY1|Resolution"]);
+        Assert.Equal("3840x2160", disp.Values["DISPLAY2|Resolution"]);
         Assert.Equal("DISPLAY2", journal.Pending()[0].DisplayId);
         Assert.Equal("tvB", journal.Pending()[0].StableId);
         Assert.Contains(s.Steps, x => x.Name == "display-target" && x.Detail.Contains("known display 'DISPLAY2'"));
+    }
+
+    [Fact]
+    public async Task Hdr_never_changes_fallback_monitor_even_if_known()
+    {
+        var (svc, host, disp, journal) = Make(() => new[] { C("DISPLAY2", "tvB") });
+        var target = new StreamingDisplayTarget("DISPLAY1", DisplayChangeKind.Hdr, "on", "tvA");
+        var result = await svc.StartAsync(Req(target, new[] { C("DISPLAY2", "tvB") }), default);
+        Assert.Equal(StreamingState.Failed, result.State);
+        Assert.Empty(host.Log);
+        Assert.Empty(journal.Pending());
+        Assert.Equal("off", disp.Values["DISPLAY2|Hdr"]);
     }
 
     [Fact]
