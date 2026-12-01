@@ -21,6 +21,102 @@ namespace PaRuX.Views
     {
         private string? _groupChatLastId;
         private bool _groupChatRegenerating;
+        private bool _groupHistoryOpening;
+
+        private async void GroupChatHistory_Click(object sender, RoutedEventArgs e)
+        {
+            if (_groupHistoryOpening || !GroupChatRunButton.IsEnabled || _groupChatRegenerating) return;
+            _groupHistoryOpening = true;
+            GroupChatRunButton.IsEnabled = false;
+            try
+            {
+                List<GroupChatHistoryItem> items = await GroupChatClient.Current.GetHistoryAsync(CancellationToken.None);
+                if (items.Count == 0)
+                {
+                    GroupChatStageText.Text = T("No saved group chats.", "Nessuna chat di gruppo salvata.");
+                    return;
+                }
+                var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 340 };
+                foreach (var item in items)
+                {
+                    var row = new StackPanel { Spacing = 3 };
+                    row.Children.Add(new TextBlock { Text = item.Title, TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = item.CreatedUtc.ToLocalTime().ToString("g") + " · " + item.Status + " · " +
+                            item.CompletedSpeakers + "/" + item.TotalSpeakers + (!item.HistorySaved ? T(" · not fully saved", " · salvataggio incompleto") : ""),
+                        Opacity = 0.75, TextWrapping = TextWrapping.Wrap
+                    });
+                    list.Items.Add(new ListViewItem { Tag = item, Content = row });
+                }
+                list.SelectedIndex = 0;
+                AutomationProperties.SetAutomationId(list, "Settings_GroupChat_History_List");
+                var dialog = new ContentDialog
+                {
+                    Title = T("Group chat history", "Cronologia chat di gruppo"),
+                    Content = list, PrimaryButtonText = T("Open", "Apri"),
+                    SecondaryButtonText = T("Delete…", "Elimina…"), CloseButtonText = T("Close", "Chiudi"),
+                    DefaultButton = ContentDialogButton.Primary, XamlRoot = XamlRoot
+                };
+                void RefreshButtons()
+                {
+                    var selected = (list.SelectedItem as ListViewItem)?.Tag as GroupChatHistoryItem;
+                    dialog.IsPrimaryButtonEnabled = selected != null;
+                    dialog.IsSecondaryButtonEnabled = selected?.Status is "completed" or "failed" or "cancelled";
+                }
+                list.SelectionChanged += (_, _) => RefreshButtons();
+                RefreshButtons();
+                var result = await dialog.ShowAsync();
+                if ((list.SelectedItem as ListViewItem)?.Tag is not GroupChatHistoryItem chosen) return;
+                if (result == ContentDialogResult.Secondary)
+                {
+                    var confirm = new ContentDialog
+                    {
+                        Title = T("Delete this saved group chat?", "Eliminare questa chat di gruppo salvata?"),
+                        Content = chosen.Title, PrimaryButtonText = T("Delete", "Elimina"),
+                        CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
+                    };
+                    if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+                    await GroupChatClient.Current.DeleteAsync(chosen.Id, CancellationToken.None);
+                    if (_groupChatLastId == chosen.Id)
+                    {
+                        _groupChatLastId = null;
+                        GroupChatResultsList.Children.Clear();
+                    }
+                    GroupChatStageText.Text = T("Saved group chat deleted.", "Chat di gruppo salvata eliminata.");
+                    return;
+                }
+                if (result != ContentDialogResult.Primary) return;
+                var status = await GroupChatClient.Current.GetStatusAsync(chosen.Id, CancellationToken.None);
+                _groupChatLastId = status.Id;
+                GroupChatPromptBox.Text = status.Prompt;
+                GroupChatSharedContextBox.Text = status.SharedContext;
+                GroupChatStageText.Text = status.Stage;
+                RenderGroupChatTurns(status);
+                if (!IsTerminalGroupChat(status))
+                {
+                    _groupChatRunId = status.Id;
+                    GroupChatCancelButton.IsEnabled = true;
+                    GroupChatCancelButton.Visibility = Visibility.Visible;
+                    GroupChatProgress.IsActive = true;
+                    GroupChatProgress.Visibility = Visibility.Visible;
+                    await PollGroupChatAsync(status.Id);
+                }
+            }
+            catch (Exception ex)
+            {
+                GroupChatStageText.Text = T("Could not open history: ", "Impossibile aprire la cronologia: ") + ex.Message;
+            }
+            finally
+            {
+                _groupHistoryOpening = false;
+                _groupChatRunId = null;
+                GroupChatCancelButton.Visibility = Visibility.Collapsed;
+                GroupChatProgress.IsActive = false;
+                GroupChatProgress.Visibility = Visibility.Collapsed;
+                GroupChatRunButton.IsEnabled = true;
+            }
+        }
 
         private static bool IsTerminalGroupChat(GroupChatStatus status) => status.Status is "completed" or "failed" or "cancelled";
 
@@ -30,6 +126,21 @@ namespace PaRuX.Views
             GroupChatResultsList.Children.Clear();
             bool italian = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
             bool canRegenerate = IsTerminalGroupChat(status) && !_groupChatRegenerating;
+            if (status.ParticipantLabels.Count > 0)
+                GroupChatResultsList.Children.Add(new TextBlock
+                {
+                    Text = T("Participants: ", "Partecipanti: ") + string.Join(" → ", status.ParticipantLabels),
+                    TextWrapping = TextWrapping.Wrap, Opacity = 0.8
+                });
+            if (!status.HistorySaved)
+                GroupChatResultsList.Children.Add(new TextBlock
+                {
+                    Text = T("Local history could not be fully saved; keep a copy of these results.",
+                        "Cronologia locale non salvata completamente; conserva una copia dei risultati."),
+                    TextWrapping = TextWrapping.Wrap
+                });
+            if (IsTerminalGroupChat(status) && status.Status != "completed" && !string.IsNullOrWhiteSpace(status.Error))
+                GroupChatResultsList.Children.Add(new TextBlock { Text = status.Error, TextWrapping = TextWrapping.Wrap });
             for (int i = 0; i < status.Turns.Count; i++)
             {
                 GroupChatTurn turn = status.Turns[i];
@@ -51,6 +162,18 @@ namespace PaRuX.Views
                     block.Children.Add(again);
                 }
                 GroupChatResultsList.Children.Add(block);
+            }
+            if (canRegenerate && status.Turns.Count < status.ParticipantLabels.Count)
+            {
+                int next = status.Turns.Count;
+                var resume = new Button
+                {
+                    Content = T("Generate next missing speaker: ", "Genera il prossimo speaker mancante: ") + status.ParticipantLabels[next],
+                    HorizontalAlignment = HorizontalAlignment.Left
+                };
+                AutomationProperties.SetAutomationId(resume, "Settings_GroupChat_ResumeNext_Button");
+                resume.Click += async (_, _) => await RegenerateGroupChatSpeakerAsync(next);
+                GroupChatResultsList.Children.Add(resume);
             }
             if (status.Verdict != null)
             {
@@ -79,7 +202,7 @@ namespace PaRuX.Views
         private async Task RegenerateGroupChatSpeakerAsync(int index)
         {
             string? id = _groupChatLastId;
-            if (id == null || _groupChatRegenerating) return;
+            if (id == null || _groupChatRegenerating || _groupHistoryOpening || !GroupChatRunButton.IsEnabled) return;
             _groupChatRegenerating = true;
             GroupChatRunButton.IsEnabled = false;
             GroupChatProgress.IsActive = true;
