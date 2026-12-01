@@ -382,7 +382,13 @@ namespace PaRuX.Views
         {
             _stScreen = new ComboBox { Header = T("Streaming screen", "Schermo per lo streaming"), MinWidth = 260 };
             AutomationProperties.SetAutomationId(_stScreen, "Settings_Streaming_Screen_Combo");
-            _stScreen.SelectionChanged += (_, _) => { if (!_plApplying && _stScreen.SelectedItem is ComboBoxItem it) _streamScreenStableId = it.Tag as string; };
+            _stScreen.SelectionChanged += (_, _) =>
+            {
+                if (_plApplying || _stScreen.SelectedItem is not ComboBoxItem it) return;
+                if (_streamMode?.Kind == "Hdr" && !string.Equals(_streamScreenStableId, it.Tag as string, StringComparison.OrdinalIgnoreCase))
+                    ResetHdrConsent();
+                _streamScreenStableId = it.Tag as string;
+            };
             card.Children.Insert(card.Children.Count - 1, _stScreen);
 
             _stMode = new ComboBox { Header = T("Mode while streaming", "Modalità durante lo streaming"), MinWidth = 260 };
@@ -390,7 +396,13 @@ namespace PaRuX.Views
             foreach (StreamingDisplayMode mode in StreamingDisplayMode.Options)
                 _stMode.Items.Add(new ComboBoxItem { Content = T(mode.LabelEn, mode.LabelIt), Tag = mode });
             AutomationProperties.SetAutomationId(_stMode, "Settings_Streaming_Mode_Combo");
-            _stMode.SelectionChanged += (_, _) => { if (_stMode.SelectedItem is ComboBoxItem it) _streamMode = it.Tag as StreamingDisplayMode; };
+            _stMode.SelectionChanged += (_, _) =>
+            {
+                if (_plApplying || _stMode.SelectedItem is not ComboBoxItem it) return;
+                var next = it.Tag as StreamingDisplayMode;
+                if (next != _streamMode && (next?.Kind == "Hdr" || _streamMode?.Kind == "Hdr")) ResetHdrConsent();
+                _streamMode = next;
+            };
             card.Children.Insert(card.Children.Count - 1, _stMode);
 
             _stConsent = new CheckBox
@@ -405,6 +417,12 @@ namespace PaRuX.Views
             card.Children.Insert(card.Children.Count - 1, _stConsent);
 
             RebuildStreamingScreenItems();
+        }
+
+        private void ResetHdrConsent()
+        {
+            _streamConsentGiven = false;
+            if (_stConsent is not null) _stConsent.IsChecked = false;
         }
 
         /// <summary>Refills the screen list from the TVs the owner selected, keeping the session choice when that TV is still there.</summary>
