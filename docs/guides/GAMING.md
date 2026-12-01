@@ -102,9 +102,21 @@ resolution/Hz mutation is disabled until a coordinated crash-safe restore
 can preserve color state. The existing SDR mode-change feature still uses
 its 15-second confirm/revert transaction.
 
-Automatic HDR toggle/restore, Windows Auto HDR, VRR, 10-bit output, tone
-mapping and Sunshine/Moonlight HDR streaming are NOT implemented by these
-changes. Physical TV/eGPU/controller testing is still pending. See
+**Streaming HDR (experimental, source implemented):** in Settings → Playnite /
+Streaming, select a known TV and choose HDR on or HDR off, then explicitly enable
+display-change consent. Changing the selected TV or HDR mode resets that consent.
+Windows 11 24H2 (build 26100) or later, a unique stable monitor identity, and
+consistent native SDR/HDR user state are required. WCG-active, WCG-enabled,
+policy-limited, mirrored or unknown color states are refused. No fallback TV is
+changed for an HDR request. A durable journal is written before the HDR-specific
+CCD setter; the service verifies readback, then restores the original state on
+Stop or startup recovery. If Windows is still processing a timed-out request or
+the original TV is disconnected, the journal remains pending; reconnect the
+same TV and use Stop again. The API does not use the legacy Advanced Color setter.
+This changes Windows HDR only; it does not configure Sunshine/Moonlight HDR
+encoding, enable Windows Auto HDR, change VRR, guarantee 10-bit output or perform
+tone mapping. Per-game readiness remains read-only. Physical TV/eGPU/controller
+testing and native Windows acceptance are still pending. See
 [HDR & Playnite comparison](../validation/GAMING_HDR_PLAYNITE_PARITY.md)
 and [post-launch policy](../validation/GAMING_POST_LAUNCH_OWNED_WINDOW.md).
 
@@ -121,7 +133,8 @@ and [post-launch policy](../validation/GAMING_POST_LAUNCH_OWNED_WINDOW.md).
 | Controller input | Read-only detection; physical button presses NOT RUN (hardware-presence tests are simulated) |
 | Console TV routing and per-game monitor selection | Source implemented; selected-TV mode editor and HDR/WCG indication not Windows-verified |
 | HDR/WCG read-only detection and per-game System/Prefer/Require | Source implemented, physical TV and native x64 CCD acceptance NOT RUN |
-| Automatic HDR ON/OFF, crash-safe restore, VRR and HDR streaming | MISSING; tracked in issue #11 |
+| Streaming HDR ON/OFF and crash-safe restore | Source + synthetic regression tests; Windows 11 24H2+, SDR/HDR only, physical acceptance NOT RUN |
+| Per-game automatic HDR, VRR and end-to-end HDR streaming | Still open; tracked in issue #11 |
 
 PaRuX does not bypass DRM, anti-cheat or store terms, and does not provide game piracy sources.
 Console / TV presentation: [CONSOLE_MODE.md](CONSOLE_MODE.md). Problems: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
