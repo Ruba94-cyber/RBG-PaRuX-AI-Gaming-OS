@@ -373,7 +373,7 @@ namespace PaRuX.Views
                 box.Children.Add(Line(why.For(UiText.IsItalian), 0.75));
             var locate = new Button { Content = T("Locate my copy...", "Indica la mia copia...") };
             AutomationProperties.SetAutomationId(locate, SupportIdPrefix + "_Locate_" + c.Id + "_Button");
-            locate.Click += async (_, _) => await AddSupportAppAsync(c.Name);
+            locate.Click += async (_, _) => await AddSupportAppAsync(c.Name, c.Id);
             buttons.Children.Add(locate);
             box.Children.Add(buttons);
             if (c.Download is { } src) box.Children.Add(Line(T("Source: ", "Fonte: ") + src.SourcePage, 0.6));
@@ -425,7 +425,7 @@ namespace PaRuX.Views
             catch (Exception ex) { _supportStatus!.Text = ex.Message; }
         }
 
-        private async Task AddSupportAppAsync(string? suggestedName)
+        private async Task AddSupportAppAsync(string? suggestedName, string? catalogId = null)
         {
             try
             {
@@ -435,7 +435,10 @@ namespace PaRuX.Views
                 Windows.Storage.StorageFile? file = await picker.PickSingleFileAsync();
                 if (file == null || _supportState == null) return;
                 string name = suggestedName ?? Path.GetFileNameWithoutExtension(file.Path);
-                var entry = new SupportAppEntry("app-" + Guid.NewGuid().ToString("N")[..12], name, file.Path);
+                // A located copy stays USER_MANAGED: do not mark it as a downloaded CatalogId.
+                // XOutput follows Console by default; the owner can still uncheck the option.
+                var entry = new SupportAppEntry("app-" + Guid.NewGuid().ToString("N")[..12], name, file.Path,
+                    StopWithConsole: SupportAppCatalog.DefaultStopWithConsole(catalogId));
                 var apps = _supportState.Apps.Select(a => a.Entry).Append(entry).ToList();
                 await SaveSupportAppsAsync(_supportState.Enabled, apps);
             }
