@@ -62,6 +62,11 @@ internal sealed class StreamingModeService
     private StreamingState _state = StreamingState.Idle;
     private string _message = "Streaming mode is off.";
     private OwnedProcessHandle? _owned;
+    // WaitAsync bounds the caller's wait, not a synchronous native driver call.
+    // Retain the task and its write-ahead record until the call really finishes.
+    private Task<bool>? _pendingApply;
+    private (string Id, Task<RestoreOutcome> Work)? _pendingRestore;
+    private bool _recovering;
     private readonly Func<IReadOnlyList<StreamingDisplayCandidate>>? _connectedProbe;
 
     /// <param name="connectedProbe">
@@ -144,15 +149,26 @@ internal sealed class StreamingModeService
     /// <summary>Call at app start: restores display changes a crashed streaming session left behind.</summary>
     public DisplayRecoveryReport RecoverAfterCrash()
     {
-        DisplayRecoveryReport report = _journal.RecoverAfterCrash(_display, JournalOwner);
         lock (_gate)
         {
-            if (report.Restored + report.Discarded + report.Failed > 0 || report.JournalWasCorrupt)
-                _message = report.Clean
-                    ? "Display settings left by an interrupted streaming session were restored."
-                    : "Some display settings from an interrupted streaming session could not be restored yet; they stay recorded and will be retried.";
+            if (_recovering || _state is StreamingState.Starting or StreamingState.Active or StreamingState.Stopping ||
+                _pendingApply != null || _pendingRestore != null || _owned != null)
+                return new DisplayRecoveryReport(0, 0, 1, false);
+            _recovering = true;
         }
-        return report;
+        try
+        {
+            DisplayRecoveryReport report = _journal.RecoverAfterCrash(_display, JournalOwner);
+            lock (_gate)
+            {
+                if (report.Restored + report.Discarded + report.Failed > 0 || report.JournalWasCorrupt)
+                    _message = report.Clean
+                        ? "Display settings left by an interrupted streaming session were restored."
+                        : "Some display settings from an interrupted streaming session could not be restored yet; review recovery.";
+            }
+            return report;
+        }
+        finally { lock (_gate) _recovering = false; }
     }
 
     public async Task<StreamingStatus> StartAsync(StreamingStartRequest request, CancellationToken ct)
@@ -161,12 +177,14 @@ internal sealed class StreamingModeService
         {
             if (_state is StreamingState.Starting or StreamingState.Active or StreamingState.Stopping)
                 throw new InvalidOperationException("Streaming mode is already " + _state.ToString().ToLowerInvariant() + ".");
-            if (_journal.Pending(JournalOwner).Count > 0)
-                throw new InvalidOperationException("Display settings from a previous session are still waiting to be restored.");
+            if (_recovering || _pendingApply != null || _pendingRestore != null || _owned != null ||
+                _journal.Pending(JournalOwner).Count > 0)
+                throw new InvalidOperationException("A previous session still has pending recovery. Use Stop before starting again.");
             _state = StreamingState.Starting; _steps.Clear(); _owned = null; _message = "Starting streaming mode.";
         }
         try
         {
+            ct.ThrowIfCancellationRequested();
             // 0. Display target: decided before anything starts. A missing monitor with no connected owner-known fallback stops here.
             StreamingTargetDecision? decision = null;
             StreamingDisplayTarget? target = null;
@@ -178,7 +196,7 @@ internal sealed class StreamingModeService
                     request.KnownDisplays ?? Array.Empty<StreamingDisplayCandidate>());
                 if (decision.Outcome == StreamingTargetOutcome.NotConnected)
                     return await FailAsync(decision.Reason, "display", StreamingStepOutcome.Failed);
-                target = requested with { DisplayId = decision.Chosen!.DisplayId };
+                target = requested with { DisplayId = decision.Chosen!.DisplayId, StableId = decision.Chosen.StableId };
             }
 
             // 1. Sunshine: never installed, never configured, never adopted for stopping.
@@ -205,24 +223,31 @@ internal sealed class StreamingModeService
             {
                 StreamingDisplayTarget t = target!;
                 if (decision!.Outcome == StreamingTargetOutcome.Fallback) AddStep("display-target", StreamingStepOutcome.Done, decision.Reason);
+                ct.ThrowIfCancellationRequested();
+                if (t.StableId is not null && _connectedProbe is not null &&
+                    !IsSameConnectedMonitor(t))
+                    return await FailAsync("The chosen monitor changed before applying the display setting.", "display", StreamingStepOutcome.Failed);
                 string? previous = _display.Read(t.DisplayId, t.Kind);
                 if (previous is null)
                     return await FailAsync("The current display value could not be read, so it cannot be restored; nothing was changed.", "display", StreamingStepOutcome.Failed);
                 string id = Guid.NewGuid().ToString("N");
-                _journal.Begin(new DisplayJournalEntry(id, t.Kind, t.DisplayId, previous, t.Value, DateTime.UtcNow, JournalOwner));
-                bool ok = await Task.Run(() => _display.Apply(t.DisplayId, t.Kind, t.Value), CancellationToken.None)
-                    .WaitAsync(_stepTimeout, ct).ConfigureAwait(false);
-                if (!ok)
+                _journal.Begin(new DisplayJournalEntry(id, t.Kind, t.DisplayId, previous, t.Value, DateTime.UtcNow, JournalOwner, t.StableId));
+                ct.ThrowIfCancellationRequested();
+                _pendingApply = Task.Run(() =>
                 {
-                    _journal.Complete(id);
-                    return await FailAsync("Windows rejected the display change; nothing was changed.", "display", StreamingStepOutcome.Failed);
-                }
+                    if (t.StableId is not null && _connectedProbe is not null && !IsSameConnectedMonitor(t)) return false;
+                    return _display.Apply(t.DisplayId, t.Kind, t.Value);
+                }, CancellationToken.None);
+                bool ok = await _pendingApply.WaitAsync(_stepTimeout, ct).ConfigureAwait(false);
+                _pendingApply = null;
+                if (!ok)
+                    return await FailAsync("Windows rejected or could not verify the display change.", "display", StreamingStepOutcome.Failed);
                 AddStep("display", StreamingStepOutcome.Done, "Display changed; it will be restored when streaming mode stops.");
             }
             lock (_gate) { _state = StreamingState.Active; _message = "Streaming mode is active."; }
         }
-        catch (OperationCanceledException) { return await FailAsync("Streaming start was cancelled; changes were rolled back.", "start", StreamingStepOutcome.Cancelled); }
-        catch (TimeoutException) { return await FailAsync("A streaming step timed out; changes were rolled back.", "start", StreamingStepOutcome.TimedOut); }
+        catch (OperationCanceledException) { return await FailAsync("Streaming start was cancelled.", "start", StreamingStepOutcome.Cancelled); }
+        catch (TimeoutException) { return await FailAsync("A streaming step timed out.", "start", StreamingStepOutcome.TimedOut); }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
             or System.ComponentModel.Win32Exception) { return await FailAsync("Streaming start failed: " + ex.Message, "start", StreamingStepOutcome.Failed); }
         return Status();
@@ -233,7 +258,8 @@ internal sealed class StreamingModeService
     {
         lock (_gate)
         {
-            if (_state == StreamingState.Stopping) throw new InvalidOperationException("Streaming mode is already stopping.");
+            if (_recovering || _state is StreamingState.Starting or StreamingState.Stopping)
+                throw new InvalidOperationException("A streaming start, stop or recovery is still in progress.");
             _state = StreamingState.Stopping; _message = "Stopping streaming mode.";
         }
         bool clean = await RollbackAsync().ConfigureAwait(false);
@@ -262,13 +288,53 @@ internal sealed class StreamingModeService
     private async Task<bool> RollbackAsync()
     {
         bool clean = true;
+        if (_pendingApply is { } apply)
+        {
+            if (!apply.IsCompleted)
+            {
+                clean = false;
+                AddStep("restore", StreamingStepOutcome.TimedOut,
+                    "Windows is still applying the display change. The restore point is retained; use Stop again when the driver responds.");
+            }
+            else
+            {
+                // A failed native call can still have changed a setting. Observe
+                // the task and restore regardless of its success result.
+                try { await apply.ConfigureAwait(false); }
+                catch (Exception) { }
+                _pendingApply = null;
+            }
+        }
+        if (_pendingApply == null)
         foreach (DisplayJournalEntry e in _journal.Pending(JournalOwner).Reverse())
         {
             RestoreOutcome r;
-            try { r = await Task.Run(() => _display.Restore(e)).WaitAsync(_stepTimeout).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or IOException) { r = RestoreOutcome.Failed; }
-            if (r == RestoreOutcome.Failed) { clean = false; AddStep("restore", StreamingStepOutcome.Failed, "Could not restore " + e.Kind + " on " + e.DisplayId + "."); }
-            else { _journal.Complete(e.Id); AddStep("restore", StreamingStepOutcome.Done, "Restored " + e.Kind + " on " + e.DisplayId + "."); }
+            try
+            {
+                if (_pendingRestore is { } pending && pending.Id != e.Id)
+                {
+                    clean = false;
+                    break;
+                }
+                _pendingRestore ??= (e.Id, Task.Run(() => _display.Restore(e)));
+                r = await _pendingRestore.Value.Work.WaitAsync(_stepTimeout).ConfigureAwait(false);
+                _pendingRestore = null;
+            }
+            catch (TimeoutException)
+            {
+                clean = false;
+                AddStep("restore", StreamingStepOutcome.TimedOut, "Windows is still restoring the display; use Stop again later.");
+                break;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            { _pendingRestore = null; r = RestoreOutcome.Failed; }
+            if (r == RestoreOutcome.Failed || !_journal.Complete(e.Id))
+            {
+                clean = false;
+                AddStep("restore", StreamingStepOutcome.Failed, "Could not complete restoration of " + e.Kind + " on " + e.DisplayId + ".");
+                break; // do not undo an older change before its newer dependency
+            }
+            AddStep("restore", StreamingStepOutcome.Done, "Restored " + e.Kind + " on " + e.DisplayId + ".");
         }
         OwnedProcessHandle? owned;
         lock (_gate) owned = _owned;
@@ -281,6 +347,13 @@ internal sealed class StreamingModeService
             else { clean = false; AddStep("sunshine-stop", StreamingStepOutcome.Failed, "Could not stop the Sunshine process PaRuX started."); }
         }
         return clean;
+    }
+
+    private bool IsSameConnectedMonitor(StreamingDisplayTarget target)
+    {
+        IReadOnlyList<StreamingDisplayCandidate> connected = _connectedProbe!();
+        var matches = connected.Where(c => string.Equals(c.StableId, target.StableId, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return matches.Length == 1 && string.Equals(matches[0].DisplayId, target.DisplayId, StringComparison.OrdinalIgnoreCase);
     }
 
     private void AddStep(string name, StreamingStepOutcome outcome, string detail)
