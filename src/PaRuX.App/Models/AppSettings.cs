@@ -87,7 +87,7 @@ namespace PaRuX.Models
 
         /// <summary>Streaming: StableId of the TV to switch to while streaming; empty = leave the display unchanged.</summary>
         public string StreamingScreenStableId { get; set; } = string.Empty;
-        /// <summary>Streaming: "RefreshRate", "Resolution" or empty (no mode change).</summary>
+        /// <summary>Streaming: "RefreshRate", "Resolution", "Hdr" or empty (no mode change).</summary>
         public string StreamingModeKind { get; set; } = string.Empty;
         /// <summary>Streaming: "120", "3840x2160" ... matching <see cref="StreamingModeKind"/>.</summary>
         public string StreamingModeValue { get; set; } = string.Empty;
