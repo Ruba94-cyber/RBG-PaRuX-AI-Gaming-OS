@@ -64,7 +64,7 @@ internal fun ChatMediaResultCard(job: MediaJobStatus, stale: Boolean,
                     Text(stringResource(R.string.chat_media_open_result))
                 }
                 if (client != null && (stale || !ChatMediaResultPolicy.isTerminal(job.status))) {
-                    TextButton(onClick = onRefresh) { Text(stringResource(R.string.jobs_model_refresh_status)) }
+                    TextButton(onClick = onRefresh) { Text(stringResource(R.string.chat_media_refresh)) }
                 }
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_dismiss)) }
             }
@@ -100,7 +100,7 @@ private fun ChatMediaPreview(url: String, kind: String, client: PaRuXHttpClient.
                     AsyncImage(
                         model = remember(url, client) { ImageRequest.Builder(context).data(url)
                             .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED)
-                            .networkCachePolicy(CachePolicy.DISABLED).size(1280).build() },
+                            .size(1280).build() },
                         imageLoader = loader,
                         contentDescription = stringResource(R.string.chat_media_result_title),
                         contentScale = ContentScale.Fit,
