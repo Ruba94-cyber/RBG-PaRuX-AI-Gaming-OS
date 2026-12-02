@@ -90,6 +90,39 @@ public sealed class SqlitePoolIsolationTests
         Assert.Contains("Data Source=" + path + ";Mode=ReadOnly;Cache=Shared", variants);
     }
 
+    [Fact]
+    public void Structured_builder_preserves_an_ordinary_database_name_with_punctuation_and_unicode()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "parux-sqlite-names-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "rapporti; été 2026.db");
+        try
+        {
+            string connectionString = SqlitePoolIsolation.BuildConnectionString(path,
+                SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared, pooling: false);
+            var parsed = new SqliteConnectionStringBuilder(connectionString);
+            Assert.Equal(path, parsed.DataSource);
+            Assert.Equal(SqliteOpenMode.ReadWriteCreate, parsed.Mode);
+            Assert.Equal(SqliteCacheMode.Shared, parsed.Cache);
+            Assert.False(parsed.Pooling);
+            Assert.All(SqlitePoolIsolation.ConnectionStringsFor(path), variant =>
+                Assert.Equal(path, new SqliteConnectionStringBuilder(variant).DataSource));
+
+            using (var database = new SqliteConnection(connectionString))
+            {
+                database.Open();
+                using var command = database.CreateCommand();
+                command.CommandText = "CREATE TABLE actual_database_probe (value INTEGER);";
+                command.ExecuteNonQuery();
+            }
+            Assert.Equal(path, Assert.Single(Directory.GetFiles(directory)));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void AssertUnrelatedPoolRetained(string connectionString)
     {
         using var unrelated = new SqliteConnection(connectionString);

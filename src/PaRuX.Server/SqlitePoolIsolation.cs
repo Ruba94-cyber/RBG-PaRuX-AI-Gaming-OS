@@ -36,15 +36,24 @@ internal static class SqlitePoolIsolation
         }
     }
 
-    internal static IReadOnlyList<string> ConnectionStringsFor(string databasePath) => new[]
+    internal static string BuildConnectionString(
+        string databasePath, SqliteOpenMode? mode = null, SqliteCacheMode? cache = null, bool? pooling = null)
     {
-        "Data Source=" + databasePath + ";Mode=ReadWriteCreate;Cache=Shared",
-        "Data Source=" + databasePath + ";Mode=ReadWriteCreate",
-        "Data Source=" + databasePath + ";Mode=ReadWrite;Cache=Shared",
-        "Data Source=" + databasePath + ";Mode=ReadWrite",
-        "Data Source=" + databasePath + ";Mode=ReadOnly;Cache=Shared",
-        "Data Source=" + databasePath + ";Mode=ReadOnly",
-        "Data Source=" + databasePath + ";Cache=Shared",
-        "Data Source=" + databasePath
-    };
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        var builder = new SqliteConnectionStringBuilder { DataSource = databasePath };
+        if (mode.HasValue) builder.Mode = mode.Value;
+        if (cache.HasValue) builder.Cache = cache.Value;
+        if (pooling.HasValue) builder.Pooling = pooling.Value;
+        return builder.ConnectionString;
+    }
+
+    internal static IReadOnlyList<string> ConnectionStringsFor(string databasePath)
+    {
+        SqliteOpenMode?[] modes = [SqliteOpenMode.ReadWriteCreate, SqliteOpenMode.ReadWrite, SqliteOpenMode.ReadOnly, null];
+        return modes.SelectMany(mode => new[]
+        {
+            BuildConnectionString(databasePath, mode, SqliteCacheMode.Shared),
+            BuildConnectionString(databasePath, mode)
+        }).ToArray();
+    }
 }
