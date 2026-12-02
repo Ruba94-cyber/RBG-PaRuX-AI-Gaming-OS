@@ -80,6 +80,13 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    suspend fun listMediaModels(type: String): List<com.parux.android.core.network.MediaJobModelOption> {
+        val client = container.client.value ?: throw IllegalStateException("Core disconnected")
+        val models = client.api.listMediaJobModels(type)
+        if (container.client.value !== client) throw IllegalStateException("Core changed")
+        return models
+    }
+
     fun createJob(type: String, prompt: String, sourceImageBase64: String? = null,
                   options: MediaAdvancedOptions = MediaAdvancedOptions(), onAccepted: () -> Unit = {}) {
         if (_state.value.isSubmitting) return
@@ -97,6 +104,8 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
                 // dialog. A network failure must leave the prompt and image
                 // selection available for a conscious retry.
                 onAccepted()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // describe() keeps the Core's own (sanitized) reason for an HTTP refusal instead of "HTTP 503".
                 _state.value = _state.value.copy(submissionError =
