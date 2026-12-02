@@ -69,6 +69,51 @@ public sealed class VramProbeTimeoutTests
     }
 
     [Fact]
+    public async Task Pre_cancelled_query_never_invokes_the_hardware_runner()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var runner = new ScriptedNvidiaSmi((_, _, _) => Task.FromResult(ScriptedNvidiaSmi.Exit(0, stdout: "4096")));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => NvidiaSmiProbe.QueryAsync(
+            runner.Run, Candidates, NvidiaSmiProbe.TotalMemoryArguments, TimeSpan.FromSeconds(10), cancellation.Token));
+        Assert.Equal(0, runner.Calls);
+    }
+
+    [Fact]
+    public async Task Successful_result_at_caller_cancellation_is_not_returned_as_measurement()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var runner = new ScriptedNvidiaSmi((_, _, _) =>
+        {
+            cancellation.Cancel();
+            return Task.FromResult(ScriptedNvidiaSmi.Exit(0, stdout: "4096"));
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => NvidiaSmiProbe.QueryAsync(
+            runner.Run, Candidates, NvidiaSmiProbe.TotalMemoryArguments, TimeSpan.FromSeconds(10), cancellation.Token));
+        Assert.Equal(1, runner.Calls);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(NvidiaSmiProbe.MaxOutputCharacters)]
+    [InlineData(NvidiaSmiProbe.MaxOutputCharacters + 1)]
+    public async Task Measurement_output_is_complete_or_refused_without_exceeding_its_bound(int length)
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var output = new StringReader(new string('0', length));
+        if (length <= NvidiaSmiProbe.MaxOutputCharacters)
+        {
+            Assert.Equal(length, (await NvidiaSmiProbe.ReadBoundedOutputAsync(output, cancellation)).Length);
+            Assert.False(cancellation.IsCancellationRequested);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => NvidiaSmiProbe.ReadBoundedOutputAsync(output, cancellation));
+            Assert.True(cancellation.IsCancellationRequested);
+        }
+    }
+
+    [Fact]
     public async Task A_candidate_that_cannot_start_falls_through_to_the_next_candidate()
     {
         var runner = new ScriptedNvidiaSmi((candidate, arguments, ct) => Task.FromResult(
@@ -113,12 +158,15 @@ public sealed class VramProbeTimeoutTests
     [Fact]
     public async Task A_real_process_that_outlives_the_deadline_is_abandoned_promptly()
     {
-        // ping -n 30 keeps the real child alive for roughly 30 seconds. The deadline must return long before.
-        string cmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+        // The inert child would live for roughly 30 seconds. The deadline must return long before.
+        string cmd = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe")
+            : "/bin/sleep";
+        string arguments = OperatingSystem.IsWindows() ? "/d /c ping -n 30 127.0.0.1" : "30";
         var clock = Stopwatch.StartNew();
 
         NvidiaSmiProbe.NvidiaSmiRun run = await NvidiaSmiProbe.InvokeAsync(
-            NvidiaSmiProbe.RunProcessAsync, cmd, "/d /c ping -n 30 127.0.0.1",
+            NvidiaSmiProbe.RunProcessAsync, cmd, arguments,
             TimeSpan.FromMilliseconds(500), CancellationToken.None);
 
         clock.Stop();

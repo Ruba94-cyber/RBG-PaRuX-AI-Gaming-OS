@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 
 namespace PaRuX.Server;
 
@@ -14,6 +15,7 @@ internal static class NvidiaSmiProbe
 {
     /// <summary>Upper bound for one nvidia-smi invocation, including process start-up.</summary>
     internal static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(1500);
+    internal const int MaxOutputCharacters = 64 * 1024;
 
     internal const string TotalMemoryArguments = "--query-gpu=memory.total --format=csv,noheader,nounits";
     internal const string UsedMemoryArguments = "--query-gpu=memory.used --format=csv,noheader,nounits";
@@ -47,6 +49,7 @@ internal static class NvidiaSmiProbe
         Runner runner, IEnumerable<string> candidates, string arguments, TimeSpan timeout, CancellationToken ct,
         TimeProvider? timeProvider = null)
     {
+        ct.ThrowIfCancellationRequested();
         var failures = new List<string>();
         foreach (string candidate in candidates)
         {
@@ -80,6 +83,7 @@ internal static class NvidiaSmiProbe
         Runner runner, string candidate, string arguments, TimeSpan timeout, CancellationToken ct,
         TimeProvider? timeProvider = null)
     {
+        ct.ThrowIfCancellationRequested();
         using CancellationTokenSource? deadline = timeProvider is null
             ? null
             : new CancellationTokenSource(timeout, timeProvider);
@@ -94,13 +98,19 @@ internal static class NvidiaSmiProbe
         Task finished = await Task.WhenAny(work, expired.Task).ConfigureAwait(false);
         if (finished != work)
         {
+            // Observe a late fault even when the wait ended because the caller cancelled.
+            _ = work.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             ct.ThrowIfCancellationRequested();
-            work.ContinueWith(static task => { _ = task.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
             return new NvidiaSmiRun(null, string.Empty, string.Empty, null, TimedOut: true);
         }
         try
         {
-            return await work.ConfigureAwait(false);
+            NvidiaSmiRun result = await work.ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return bound.IsCancellationRequested
+                ? new NvidiaSmiRun(null, string.Empty, string.Empty, null, TimedOut: true)
+                : result;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && bound.IsCancellationRequested)
         {
@@ -113,6 +123,7 @@ internal static class NvidiaSmiProbe
     /// <summary>Starts nvidia-smi and collects its output. Cancellation kills the whole process tree.</summary>
     internal static async Task<NvidiaSmiRun> RunProcessAsync(string candidate, string arguments, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         Process? process = null;
         try
         {
@@ -130,9 +141,12 @@ internal static class NvidiaSmiProbe
             process = Process.Start(psi);
             if (process == null) return new NvidiaSmiRun(null, string.Empty, string.Empty, "failed to start", false);
 
-            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
-            Task<string> stderrTask = process.StandardError.ReadToEndAsync(ct);
-            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            using var reads = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task<string> stdoutTask = ReadBoundedOutputAsync(process.StandardOutput, reads);
+            Task<string> stderrTask = ReadBoundedOutputAsync(process.StandardError, reads);
+            // Observe both pipes, even when the process or a sibling pipe fails.
+            await Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync(reads.Token)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             string stdout = await stdoutTask.ConfigureAwait(false);
             string stderr = await stderrTask.ConfigureAwait(false);
             return new NvidiaSmiRun(process.ExitCode, stdout, stderr, null, false);
@@ -149,6 +163,30 @@ internal static class NvidiaSmiProbe
             return new NvidiaSmiRun(null, string.Empty, string.Empty, ex.Message, false);
         }
         finally { process?.Dispose(); }
+    }
+
+    internal static async Task<string> ReadBoundedOutputAsync(TextReader reader, CancellationTokenSource reads)
+    {
+        try
+        {
+            char[] block = new char[2048];
+            var result = new StringBuilder();
+            while (true)
+            {
+                int limit = Math.Min(block.Length, MaxOutputCharacters + 1 - result.Length);
+                int length = await reader.ReadAsync(block.AsMemory(0, limit), reads.Token).ConfigureAwait(false);
+                if (length == 0) return result.ToString();
+                if (length > MaxOutputCharacters - result.Length)
+                    throw new InvalidDataException("The hardware probe returned more output than allowed.");
+                result.Append(block, 0, length);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException)
+        {
+            // An incomplete read is not a measurement. Release the other pipe and exit wait.
+            await reads.CancelAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <summary>
