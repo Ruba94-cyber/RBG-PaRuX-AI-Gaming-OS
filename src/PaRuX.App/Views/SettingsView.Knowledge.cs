@@ -293,6 +293,100 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(benchResult, "Settings_Rag_Benchmark_Result");
             benchResult.Text = KT("Runs a short test on a built-in synthetic corpus (no personal documents) and compares keyword, meaning and hybrid search.",
                 "Esegue un breve test su un corpus sintetico incluso (nessun documento personale) e confronta ricerca per parole chiave, per significato e ibrida.");
+            var annCompare = new Button { Content = KT("Compare HNSW acceleration", "Confronta accelerazione HNSW") };
+            var annRelease = new Button { Content = KT("Use exact search", "Usa ricerca esatta") };
+            var annRefresh = new Button { Content = KT("Refresh ANN status", "Aggiorna stato ANN") };
+            var annCancel = new Button { Content = KT("Cancel comparison", "Annulla confronto"), Visibility = Visibility.Collapsed };
+            var annNote = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            ApplyCaptionStyle(annNote);
+            AutomationProperties.SetAutomationId(annCompare, "Settings_Rag_AnnCompare_Button");
+            AutomationProperties.SetAutomationId(annRelease, "Settings_Rag_AnnRelease_Button");
+            AutomationProperties.SetAutomationId(annRefresh, "Settings_Rag_AnnRefresh_Button");
+            AutomationProperties.SetAutomationId(annCancel, "Settings_Rag_AnnCancel_Button");
+            AutomationProperties.SetAutomationId(annNote, "Settings_Rag_Ann_Status");
+            CancellationTokenSource? annCts = null;
+
+            void ShowAnn(KnowledgeAnnView status)
+            {
+                annNote.Text = (status.Active
+                    ? KT("HNSW calibrated for the current enabled sources; candidate count ", "HNSW calibrato per le fonti attive; numero candidati ")
+                        + status.TopK + " · " + status.Vectors + KT(" vectors", " vettori")
+                    : KT("Exact search remains active.", "Resta attiva la ricerca esatta."))
+                    + (status.RecallAtK is double recall ? "\n" + KT("Sample recall: ", "Richiamo sul campione: ") + recall.ToString("P1") : "")
+                    + (status.Speedup is double speed ? " · " + KT("Index-only speedup: ", "Accelerazione del solo indice: ") + speed.ToString("0.00") + "×" : "")
+                    + "\n" + status.Reason;
+            }
+
+            async Task RefreshAnn()
+            {
+                try { ShowAnn(await KnowledgeClient.Current.GetAnnAsync(CancellationToken.None)); }
+                catch (Exception ex) { annNote.Text = KT("ANN status unavailable: ", "Stato ANN non disponibile: ") + ex.Message; }
+            }
+
+            annRefresh.Click += async (_, _) => await RefreshAnn();
+            annRelease.Click += async (_, _) =>
+            {
+                try { await KnowledgeClient.Current.ReleaseAnnAsync(CancellationToken.None); await RefreshAnn(); }
+                catch (Exception ex) { annNote.Text = ex.Message; }
+            };
+            annCancel.Click += (_, _) => annCts?.Cancel();
+            annCompare.Click += async (_, _) =>
+            {
+                if (annCts != null || XamlRoot == null) return;
+                annCompare.IsEnabled = false;
+                try
+                {
+                    var questions = new TextBox
+                    {
+                        Header = KT("5–24 representative queries, one per line", "5–24 domande rappresentative, una per riga"),
+                        AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, MaxHeight = 220, MaxLength = 24024
+                    };
+                    var count = new ComboBox { Header = KT("Semantic candidate count (K)", "Numero candidati semantici (K)") };
+                    foreach (int k in new[] { 10, 20, 30, 48, 60, 90, 120, 150 }) count.Items.Add(k);
+                    count.SelectedItem = 30;
+                    var body = new StackPanel { Spacing = 8 };
+                    body.Children.Add(new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = KT("Compare against exact retrieval on the enabled local sources. The graph stays in RAM; it is used only for the calibrated K and source scope. No questions are stored by this comparison.",
+                            "Confronta la ricerca esatta sulle fonti locali abilitate. Il grafo resta in RAM e viene usato solo per il K e l'ambito calibrati. Il confronto non salva le domande.")
+                    });
+                    body.Children.Add(questions);
+                    body.Children.Add(count);
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = XamlRoot, Title = KT("Local ANN comparison", "Confronto ANN locale"),
+                        Content = body, PrimaryButtonText = KT("Compare", "Confronta"),
+                        CloseButtonText = KT("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Primary
+                    };
+                    if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                    string[] lines = questions.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Select(q => q.Trim()).Where(q => q.Length > 0).ToArray();
+                    questions.Text = string.Empty;
+                    if (lines.Length is < 5 or > 24 || lines.Any(q => q.Length > 1000) ||
+                        lines.Distinct(StringComparer.OrdinalIgnoreCase).Count() != lines.Length)
+                    {
+                        annNote.Text = KT("Enter 5–24 distinct queries, each no longer than 1000 characters.",
+                            "Inserisci 5–24 domande diverse, ciascuna non oltre 1000 caratteri.");
+                        return;
+                    }
+                    using var cts = new CancellationTokenSource();
+                    annCts = cts;
+                    annCancel.Visibility = Visibility.Visible;
+                    annRelease.IsEnabled = annRefresh.IsEnabled = false;
+                    annNote.Text = KT("Comparing local indexes…", "Confronto degli indici locali…");
+                    ShowAnn(await KnowledgeClient.Current.CompareAnnAsync(lines, (int)count.SelectedItem, cts.Token));
+                }
+                catch (OperationCanceledException) { annNote.Text = KT("Comparison cancelled. Refresh status to check the active index.", "Confronto annullato. Aggiorna lo stato per verificare l'indice attivo."); }
+                catch (Exception ex) { annNote.Text = KT("Comparison unavailable: ", "Confronto non disponibile: ") + ex.Message; }
+                finally
+                {
+                    annCts = null;
+                    annCancel.Visibility = Visibility.Collapsed;
+                    annCompare.IsEnabled = annRelease.IsEnabled = annRefresh.IsEnabled = true;
+                }
+            };
+            Unloaded += (_, _) => annCts?.Cancel();
             DispatcherTimer? poll = null;
 
             static string RecoveryText(KnowledgeRetrievalPlanView plan)
@@ -447,7 +541,9 @@ namespace PaRuX.Views
 
             try { Apply(await KnowledgeClient.Current.GetRetrievalPlanAsync(workspace, CancellationToken.None)); }
             catch (Exception ex) { Log.Write("BuildRetrievalControlsAsync failed: " + ex.Message); note.Text = KT("Search status unavailable: ", "Stato della ricerca non disponibile: ") + ex.Message; loading = false; }
-            return new UIElement[] { embedder, mode, note, reembed, cancel, reembedStatus, bench, benchResult };
+            await RefreshAnn();
+            return new UIElement[] { embedder, mode, note, reembed, cancel, reembedStatus, bench, benchResult,
+                annCompare, annCancel, annRelease, annRefresh, annNote };
         }
     }
 }
