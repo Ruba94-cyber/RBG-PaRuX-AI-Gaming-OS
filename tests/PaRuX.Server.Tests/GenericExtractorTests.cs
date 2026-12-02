@@ -362,6 +362,32 @@ public sealed class GenericExtractorTests : IDisposable
     }
 
     [Fact]
+    public void SevenZip_lists_and_reads_multiple_entries_with_virtual_citations()
+    {
+        const string archiveName = "notes.7z";
+        // Valid 7z generated from two synthetic text files using libarchive.
+        // Keep the 7z bytes inline so the regression never needs an archiver installed.
+        byte[] archive = Convert.FromBase64String(
+            "N3q8ryccAAP/20TotAAAAAAAAAAgAAAAAAAAALhBsBUAEYgG55oIw6zmB9G/HwPS6HI8H104Hiz61j+fQl6I9g2rMRtVSr0b" +
+            "4oNL5y6YbjkIgheWoIe9JJjHcBFK47k/NCv3vhB2f/7FpIAAAIEzB64P0oDrvUDAkNNDxOH56LIAWSk2gkumQWawsSOI7xls" +
+            "OOS+zIwmanIwxOWBOsOFSEmMogTQLKrgOzWA38wVQRDGORD8+8rRVpNqxrzK8kIXHfdoPkfGCr3B3abRH1P//1tUAAAXBksB" +
+            "CWkABwsBAAEjAwEBBV0AAIAADHYKASK7Kj0AAA==");
+        File.WriteAllBytes(P(archiveName), archive);
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Equal(DocumentTier.Structured, doc.Tier);
+        Assert.False(doc.Truncated);
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "notes.7z!docs/readme.md > Scope"
+            && s.Text.Contains("Water the basil on Fridays."));
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "notes.7z!docs/log.txt (line 1)"
+            && s.Text.Contains("Blue notebook on the second shelf."));
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "notes.7z > contents"
+            && s.Text.Contains("docs/readme.md") && s.Text.Contains("docs/log.txt"));
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
     public void Corrupt_archives_fail_without_leaking_content()
     {
         File.WriteAllBytes(P("c.7z"), Encoding.ASCII.GetBytes("7z not really SECRET-PAYLOAD"));
