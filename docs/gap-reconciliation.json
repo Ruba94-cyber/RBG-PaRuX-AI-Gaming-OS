@@ -2,9 +2,9 @@
   {
     "id": "AUD-20261201-d869c309eb1eae64",
     "status": "SOURCE VERIFIED",
-    "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
-    "evidence": "MediaNegativePrompt, MediaJobModelSelection, Android MediaAdvancedOptions and current request DTOs exist.",
-    "next_action": "Validate current Android build and paired-device generation against the real Windows runtime."
+    "review_commit": "0ddd71f12df99195a9c0af5d57698b5efadb1b95",
+    "evidence": "Core media options are wired to Android. The Android Gradle Debug unit suite compiled and ran 101/101 tests using JDK 17; chat history also restores the newest linked media in saved chats.",
+    "next_action": "Verify paired-device generation and persistence against the real Windows runtime and complete the media-only entry path."
   },
   {
     "id": "AUD-20261201-e69f14278789f5c0",
@@ -23,9 +23,9 @@
   {
     "id": "AUD-20261201-7a518fb8577d0d0e",
     "status": "SOURCE VERIFIED",
-    "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
-    "evidence": "GameSaveLocationHints has a built-in title table and is consumed by GameSaveBackupService and GameSaveBackupPanel.",
-    "next_action": "Run synthetic save/restore tests and real Windows folder selection and restore acceptance before closure."
+    "review_commit": "8766987d74a505384d43b267287649feec3bc6fd",
+    "evidence": "GameSaveLocationHints uses built-in exact-title paths, bounds directory traversal and reports capped counts. 17/17 Linux tests include hints, backup and restore checks.",
+    "next_action": "Verify Windows folder selection, reachability and restore on disposable known-title fixture profiles."
   },
   {
     "id": "AUD-20261201-63ff6fdf9eae9137",
@@ -40,5 +40,26 @@
     "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
     "evidence": "The canonical plan records the intentional Standard Portable discontinuation; Corporate Portable remains a required distribution.",
     "next_action": "Preserve the historical record and verify the supported mandatory MSI, Corporate Portable and Android scopes."
+  },
+  {
+    "id": "AUD-20261201-f4372daa1f4e8642",
+    "status": "CLOSED",
+    "review_commit": "876f7cbc5ad1ebf2857bb1dd955ab4e81ff7db01",
+    "evidence": "OnnxIdleUnloadConcurrencyTests exercise both managed lease paths with real ONNX execution using synthetic safe graphs. Both retrieval services publish the completion timestamp before releasing the inference lease; selected Linux suite 33/33.",
+    "next_action": "No further action for this deterministic regression row. Native Windows with real model weights remains a separate acceptance item."
+  },
+  {
+    "id": "AUD-20261201-6962830a5923d562",
+    "status": "OPEN",
+    "review_commit": "f2a183399bec2d45fe373cf3e39d8fedd45f56d2",
+    "evidence": "Valid synthetic 7z archive proves extraction, virtual citations and no outside writes in a selected 27/27 Linux suite. This closes only the 7z fixture sub-item.",
+    "next_action": "Review remaining grouped legacy Office, MSG, RAR, nested OOXML/PDF, and full RAG acceptance separately."
+  },
+  {
+    "id": "AUD-20261201-f776967798346999",
+    "status": "OPEN",
+    "review_commit": "2f4f404bfbde105613cb800e6da96a871b4296b8",
+    "evidence": "Server repo indexing now uses a bounded C# syntax reader with accurate declaration identifiers and line numbers, while non-C# languages and incomplete source retain lexical fallback. RepoIndex selected tests 70/70, including incremental parity.",
+    "next_action": "Extend AST or language-server parity where still required for other languages and validate full native coding workflows."
   }
 ]
