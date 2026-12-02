@@ -30,6 +30,7 @@ internal static class GameSaveLocationHints
 {
     internal const int MaxHints = 8;
     internal const int MaxCountedFiles = 500;
+    internal const int MaxVisitedEntries = 1024;
     internal const int MaxNameLength = 120;
 
     // Well-known titles whose save folder name differs from the title. Relative to the named root; checked for existence only,
@@ -64,9 +65,9 @@ internal static class GameSaveLocationHints
             try { full = Path.GetFullPath(path); } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return; }
             if (!seen.Add(full.TrimEnd(Path.DirectorySeparatorChar))) return;
             if (!GameSaveBackupService.IsBackupableFolder(full)) return;
-            (int files, DateTime? newest) = Inspect(full);
+            (int files, bool capped, DateTime? newest) = Inspect(full);
             if (files == 0) return;
-            found.Add(new GameSaveHintDto(full, source, files, files >= MaxCountedFiles, newest));
+            found.Add(new GameSaveHintDto(full, source, files, capped, newest));
         }
 
         string? name = CleanName(gameName);
@@ -76,7 +77,8 @@ internal static class GameSaveLocationHints
             foreach ((string known, string root, string relative) in KnownTitles)
             {
                 if (relative.Length == 0 || known != key) continue;
-                Consider(Combine(RootOf(roots, root), relative), "known-title");
+                // Only the built-in catalog paths contain nested Windows separators.
+                Consider(Combine(RootOf(roots, root), relative.Split('\\')), "known-title");
             }
             Consider(Combine(roots.Documents, @"My Games", name), "documents");
             Consider(Combine(roots.Documents, name), "documents");
@@ -126,7 +128,7 @@ internal static class GameSaveLocationHints
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
         string name = new string(raw.Trim().Where(c => !char.IsControl(c) && !Path.GetInvalidFileNameChars().Contains(c)
-            && c is not (':' or '™' or '®' or '©')).ToArray()).Trim().TrimEnd('.', ' ');
+            && c is not (':' or '/' or '\\' or '<' or '>' or '"' or '|' or '?' or '*' or '™' or '®' or '©')).ToArray()).Trim().TrimEnd('.', ' ');
         if (name.Length == 0 || name.Length > MaxNameLength || name is "." or "..") return null;
         return name;
     }
@@ -134,9 +136,10 @@ internal static class GameSaveLocationHints
     private static string Normalize(string name) =>
         string.Join(' ', name.ToLowerInvariant().Split(new[] { ' ', '-', '_' }, StringSplitOptions.RemoveEmptyEntries));
 
-    private static (int Files, DateTime? NewestUtc) Inspect(string folder)
+    internal static (int Files, bool Capped, DateTime? NewestUtc) Inspect(string folder)
     {
         int files = 0;
+        int visited = 0;
         DateTime? newest = null;
         var pending = new Stack<(string Path, int Depth)>();
         pending.Push((folder, 0));
@@ -145,19 +148,25 @@ internal static class GameSaveLocationHints
             while (pending.Count > 0 && files < MaxCountedFiles)
             {
                 (string current, int depth) = pending.Pop();
-                foreach (string file in Directory.EnumerateFiles(current))
+                foreach (string entry in Directory.EnumerateFileSystemEntries(current))
                 {
+                    if (++visited > MaxVisitedEntries) return (files, true, newest);
+                    var attributes = File.GetAttributes(entry);
+                    if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if ((attributes & FileAttributes.Directory) != 0)
+                    {
+                        if (depth < 3) pending.Push((entry, depth + 1));
+                        continue;
+                    }
                     files++;
-                    DateTime written = File.GetLastWriteTimeUtc(file);
+                    DateTime written = File.GetLastWriteTimeUtc(entry);
                     if (newest is null || written > newest) newest = written;
-                    if (files >= MaxCountedFiles) break;
+                    if (files >= MaxCountedFiles) return (files, true, newest);
                 }
-                if (depth >= 3) continue;
-                foreach (string child in Directory.EnumerateDirectories(current))
-                    if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0) pending.Push((child, depth + 1));
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a partly unreadable folder still counts what was read */ }
-        return (files, newest);
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { return (files, true, newest); } // a partial read must not advertise an exact count
+        return (files, false, newest);
     }
 }

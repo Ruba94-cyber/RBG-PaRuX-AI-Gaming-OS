@@ -27,7 +27,7 @@ public sealed class GameSaveLocationHintsTests : IDisposable
 
     private string Save(string relativeToRoot, int files = 2)
     {
-        string folder = Path.Combine(_root, relativeToRoot);
+        string folder = Path.Combine(new[] { _root }.Concat(relativeToRoot.Split('\\')).ToArray());
         Directory.CreateDirectory(folder);
         for (int i = 0; i < files; i++) File.WriteAllText(Path.Combine(folder, "slot" + i + ".sav"), "synthetic " + i);
         return folder;
@@ -129,6 +129,19 @@ public sealed class GameSaveLocationHintsTests : IDisposable
         Assert.Equal(GameSaveLocationHints.MaxCountedFiles, hint.Files);
         Assert.True(hint.FilesCapped);
         Assert.Equal(GameSaveLocationHints.MaxCountedFiles + 25, Directory.GetFiles(big).Length); // nothing was removed
+    }
+
+    [Fact]
+    public void A_wide_tree_is_capped_even_when_it_contains_few_files()
+    {
+        string folder = Save(@"Documents\Wide Game", files: 1);
+        for (int i = 0; i < GameSaveLocationHints.MaxVisitedEntries; i++)
+            Directory.CreateDirectory(Path.Combine(folder, "empty" + i));
+        // Enumeration order is not guaranteed, so the file may lie past the scan budget.
+        var observed = GameSaveLocationHints.Inspect(folder);
+        Assert.True(observed.Capped);
+        Assert.InRange(observed.Files, 0, 1);
+        Assert.Equal(GameSaveLocationHints.MaxVisitedEntries, Directory.GetDirectories(folder).Length);
     }
 
     [Fact]
