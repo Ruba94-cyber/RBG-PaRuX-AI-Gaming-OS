@@ -87,6 +87,27 @@ class LocalizationResourcesTest {
         }
     }
 
+    @Test
+    fun mediaGalleryLocalizesEmptyStateSaveAndShareIncludingSafeFailures() {
+        val gallery = File(source, "ui/media/MediaScreen.kt").readText()
+        val required = setOf(
+            "media_empty_hint", "media_save_success", "media_save_failed", "media_save_failed_detail",
+            "media_share_chooser", "media_share_failed", "media_share_failed_detail",
+            "media_transfer_disconnected", "media_transfer_http", "media_transfer_empty",
+            "media_save_destination_create", "media_save_destination_open", "media_transfer_too_large"
+        )
+        val defaultsByName = defaults.associateBy { it.name }
+        val italianByName = read(File(res, "values-it/strings.xml")).associateBy { it.name }
+        for (key in required) {
+            assertTrue("Media gallery does not use " + key, "R.string." + key in gallery)
+            assertTrue("Missing default media gallery label: " + key, defaultsByName.getValue(key).value.isNotBlank())
+            assertTrue("Missing Italian media gallery label: " + key, italianByName.getValue(key).value.isNotBlank())
+        }
+        assertEquals("Qui trovi le immagini e i video che generi o ricevi.", italianByName.getValue("media_empty_hint").value)
+        assertEquals("Condividi contenuto multimediale con", italianByName.getValue("media_share_chooser").value)
+        assertTrue("Do not display arbitrary exception messages in the media gallery", "e.message" !in gallery)
+    }
+
     /**
      * Screens that already read their text from resources. A hard-coded literal in a Text(...), contentDescription or title there
      * fails the build; the remaining screens are tracked by a count that may only go down.

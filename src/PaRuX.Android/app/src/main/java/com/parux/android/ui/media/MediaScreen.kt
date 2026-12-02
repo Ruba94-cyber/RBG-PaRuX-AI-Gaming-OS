@@ -56,6 +56,7 @@ import com.parux.android.core.AppContainer
 import com.parux.android.core.network.MediaJobStatus
 import com.parux.android.ui.jobs.JobsViewModel
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,7 +83,7 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
             ) {
                 Text(stringResource(R.string.media_empty), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Images and videos you generate or receive show up here.",
+                    stringResource(R.string.media_empty_hint),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -189,14 +190,14 @@ private suspend fun saveToGallery(context: Context, job: MediaJobStatus, contain
     val asset = job.asset ?: return
     try {
         withContext(Dispatchers.IO) {
-            val client = container.client.value ?: error("PaRuX is not connected.")
+            val client = container.client.value ?: throw MediaTransferFailure(R.string.media_transfer_disconnected)
             val request = Request.Builder()
                 .url("${client.endpoint.trimEnd('/')}/api/v1/media/${job.id}")
                 .get()
                 .build()
             client.okHttp.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("PaRuX returned HTTP ${response.code}.")
-                val body = response.body ?: error("PaRuX returned an empty media response.")
+                if (!response.isSuccessful) throw MediaTransferFailure(R.string.media_transfer_http, response.code)
+                val body = response.body ?: throw MediaTransferFailure(R.string.media_transfer_empty)
                 rejectOversizedDownload(body.contentLength())
                 val isVideo = job.type == "video"
                 val mediaType = response.header("Content-Type")?.substringBefore(';')
@@ -211,11 +212,11 @@ private suspend fun saveToGallery(context: Context, job: MediaJobStatus, contain
                 val collection = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                     else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                 val uri = context.contentResolver.insert(collection, values)
-                    ?: error("Android could not create the media destination.")
+                    ?: throw MediaTransferFailure(R.string.media_save_destination_create)
                 try {
                     context.contentResolver.openOutputStream(uri)?.use { output ->
                         body.byteStream().use { input -> copyBounded(input, output) }
-                    } ?: error("Android could not open the media destination.")
+                    } ?: throw MediaTransferFailure(R.string.media_save_destination_open)
                 } catch (e: Exception) {
                     try { context.contentResolver.delete(uri, null, null) } catch (_: Exception) { }
                     throw e
@@ -224,11 +225,16 @@ private suspend fun saveToGallery(context: Context, job: MediaJobStatus, contain
         }
         Toast.makeText(
             context,
-            "Saved to ${if (job.type == "video") "Movies/PaRuX" else "Pictures/PaRuX"}",
+            context.getString(R.string.media_save_success),
             Toast.LENGTH_SHORT
         ).show()
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
-        Toast.makeText(context, "Couldn't save: ${e.message}", Toast.LENGTH_SHORT).show()
+        val detail = (e as? MediaTransferFailure)?.localized(context)
+        val message = if (detail == null) context.getString(R.string.media_save_failed)
+            else context.getString(R.string.media_save_failed_detail, detail)
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -236,7 +242,7 @@ private suspend fun shareMedia(context: Context, job: MediaJobStatus, container:
     val asset = job.asset ?: return
     try {
         val staged = withContext(Dispatchers.IO) {
-            val client = container.client.value ?: error("PaRuX is not connected.")
+            val client = container.client.value ?: throw MediaTransferFailure(R.string.media_transfer_disconnected)
             val shareRoot = File(context.cacheDir, "shared-media").apply { mkdirs() }
             val cacheFile = File(shareRoot, safeMediaName(asset.fileName, job.id))
             val request = Request.Builder()
@@ -244,8 +250,8 @@ private suspend fun shareMedia(context: Context, job: MediaJobStatus, container:
                 .get()
                 .build()
             client.okHttp.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("PaRuX returned HTTP ${response.code}.")
-                val body = response.body ?: error("PaRuX returned an empty media response.")
+                if (!response.isSuccessful) throw MediaTransferFailure(R.string.media_transfer_http, response.code)
+                val body = response.body ?: throw MediaTransferFailure(R.string.media_transfer_empty)
                 rejectOversizedDownload(body.contentLength())
                 cacheFile.outputStream().use { output ->
                     body.byteStream().use { input -> copyBounded(input, output) }
@@ -262,9 +268,14 @@ private suspend fun shareMedia(context: Context, job: MediaJobStatus, container:
             putExtra(android.content.Intent.EXTRA_STREAM, uri)
             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(android.content.Intent.createChooser(intent, "Share via"))
+        context.startActivity(android.content.Intent.createChooser(intent, context.getString(R.string.media_share_chooser)))
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
-        Toast.makeText(context, "Couldn't share: ${e.message}", Toast.LENGTH_SHORT).show()
+        val detail = (e as? MediaTransferFailure)?.localized(context)
+        val message = if (detail == null) context.getString(R.string.media_share_failed)
+            else context.getString(R.string.media_share_failed_detail, detail)
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -273,9 +284,19 @@ private fun safeMediaName(fileName: String, jobId: String): String =
         .takeIf { it.isNotBlank() && it !in setOf(".", "..") }
         ?: "parux-$jobId"
 
+/** Only known, safe details reach the UI; arbitrary exceptions may contain paths or URLs. */
+private class MediaTransferFailure(
+    @androidx.annotation.StringRes private val detailResource: Int,
+    private vararg val detailArguments: Any,
+) : Exception() {
+    fun localized(context: Context): String = context.getString(detailResource, *detailArguments)
+}
+
+private fun mediaTooLarge() = MediaTransferFailure(R.string.media_transfer_too_large, MAX_MEDIA_DOWNLOAD_BYTES / (1024 * 1024))
+
 private fun rejectOversizedDownload(contentLength: Long) {
     if (contentLength > MAX_MEDIA_DOWNLOAD_BYTES) {
-        error("Media is larger than the Android ${MAX_MEDIA_DOWNLOAD_BYTES / (1024 * 1024)} MB safety limit.")
+        throw mediaTooLarge()
     }
 }
 
@@ -286,7 +307,7 @@ private fun copyBounded(input: java.io.InputStream, output: java.io.OutputStream
         val read = input.read(buffer)
         if (read < 0) return
         total += read
-        if (total > MAX_MEDIA_DOWNLOAD_BYTES) error("Media exceeded the Android download safety limit.")
+        if (total > MAX_MEDIA_DOWNLOAD_BYTES) throw mediaTooLarge()
         output.write(buffer, 0, read)
     }
 }
