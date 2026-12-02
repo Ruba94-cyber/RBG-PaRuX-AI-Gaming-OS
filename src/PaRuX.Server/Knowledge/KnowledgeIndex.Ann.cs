@@ -15,7 +15,7 @@ public sealed partial class KnowledgeIndex
     private const int AnnMaximumVectors = 20_000;
     private const int AnnMaximumDimensions = 2048;
     private const long AnnMaximumBuildBytes = 64L * 1024 * 1024;
-    private sealed record AnnSnapshot(string Scope, string Provider, int Dimensions, long Revision,
+    private sealed record AnnSnapshot(string Scope, string Provider, int Dimensions, string Revision,
         HnswVectorIndex Graph, VectorIndexRaceResult Evidence);
     private AnnSnapshot? _ann;
     private string _annReason = "Exact search is the default until a local ANN comparison passes.";
@@ -23,8 +23,8 @@ public sealed partial class KnowledgeIndex
     // Revision is authoritative across connections, including other instances
     // of KnowledgeIndex. A rolled-back transaction also rolls back its revision.
     private static void EnsureAnnRevision(SqliteConnection c) => Exec(c, @"
-CREATE TABLE IF NOT EXISTS kn_vector_revision (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
-INSERT OR IGNORE INTO kn_vector_revision VALUES(1,0);
+CREATE TABLE IF NOT EXISTS kn_vector_revision (id INTEGER PRIMARY KEY CHECK(id=1), epoch TEXT NOT NULL, revision INTEGER NOT NULL);
+INSERT OR IGNORE INTO kn_vector_revision VALUES(1,lower(hex(randomblob(16))),0);
 CREATE TRIGGER IF NOT EXISTS kn_ann_chunk_insert AFTER INSERT ON kn_chunks BEGIN
  UPDATE kn_vector_revision SET revision=revision+1 WHERE id=1; END;
 CREATE TRIGGER IF NOT EXISTS kn_ann_chunk_delete AFTER DELETE ON kn_chunks BEGIN
@@ -38,9 +38,9 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_insert AFTER INSERT ON kn_files BEGIN
 CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_files BEGIN
  UPDATE kn_vector_revision SET revision=revision+1 WHERE id=1; END;");
 
-    private static long AnnRevision(SqliteConnection c) =>
-        Convert.ToInt64(Scalar(c, "SELECT revision FROM kn_vector_revision WHERE id=1;") ??
-            throw new InvalidDataException("Knowledge ANN revision unavailable."));
+    private static string AnnRevision(SqliteConnection c) =>
+        Scalar(c, "SELECT epoch || ':' || revision FROM kn_vector_revision WHERE id=1;") as string ??
+            throw new InvalidDataException("Knowledge ANN revision unavailable.");
 
     private static string AnnScope(IReadOnlyCollection<string>? sources) => sources == null ? "*"
         : JsonSerializer.Serialize(sources.Where(s => !string.IsNullOrWhiteSpace(s))
@@ -121,7 +121,7 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
                     throw new OperationCanceledException("ANN comparison stopped: Gaming, time budget or embedding provider changed.");
             }
             using SqliteConnection c = Open();
-            long revision = AnnRevision(c);
+            string revision = AnnRevision(c);
             var exact = new BruteForceVectorIndex(dims);
             var graph = new HnswVectorIndex(dims);
             using (var cmd = c.CreateCommand())
