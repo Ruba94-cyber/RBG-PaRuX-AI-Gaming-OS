@@ -287,7 +287,6 @@ fun ChatScreen(viewModel: ChatViewModel) {
             loadModels = viewModel::listMediaModels,
             initialPrompt = composerText,
             initialImageBase64 = pendingImage?.base64Data,
-            initialImageName = pendingImage?.fileName,
             submissionHint = stringResource(R.string.chat_media_separate_job)
         )
     }
