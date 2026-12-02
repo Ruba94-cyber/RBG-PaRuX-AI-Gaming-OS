@@ -99,7 +99,7 @@ public sealed class ComfyWorkflowRunner
         bool alreadyReviewed, string prompt, Func<string, CancellationToken, Task<string>> refine, CancellationToken ct) =>
         alreadyReviewed ? Task.FromResult(prompt) : refine(prompt, ct);
 
-    public async Task<MediaResult> RunImageAsync(string prompt, long seed, int width, int height, CancellationToken ct, IProgress<int>? progressPercent = null, bool skipPromptRefinement = false, IReadOnlyList<MediaLoraSelection>? loras = null)
+    public async Task<MediaResult> RunImageAsync(string prompt, long seed, int width, int height, CancellationToken ct, IProgress<int>? progressPercent = null, bool skipPromptRefinement = false, IReadOnlyList<MediaLoraSelection>? loras = null, string? negativePrompt = null)
     {
         await EnsureMediaReadyAsync(ct);
         try
@@ -118,6 +118,7 @@ public sealed class ComfyWorkflowRunner
                 SetIn(request, "6", "height", height);
                 SetIn(request, effective.FamilyId == "qwen-image-2.1" ? "9" : "10", "filename_prefix", "LocalAI_images/AI_Studio");
                 ApplyResolvedCheckpoint(request, effective);
+                MediaNegativePrompt.Apply(request, negativePrompt);
                 MediaLoraStack.Inject(request, loraStack.Loras);
             }, saveNode: effective.FamilyId == "qwen-image-2.1" ? "9" : "10", timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "image");
             return new MediaResult(path, seed, width, height, 0, 0, 0);
