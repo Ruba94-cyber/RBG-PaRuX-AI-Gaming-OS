@@ -650,6 +650,8 @@ public sealed class MediaJobRequest
     /// <summary>Optional shipped catalogue variant ID for this image, video or edit job only.
     /// No path, installation, global activation or fallback is implied.</summary>
     public string? MediaModelId { get; set; }
+    /// <summary>Optional saved chat UUID for an explicit paired Android chat submission.</summary>
+    public string? ConversationId { get; set; }
     public int Width { get; set; } = 1024;
     public int Height { get; set; } = 1024;
     public double DurationSeconds { get; set; } = 5;
@@ -742,6 +744,9 @@ public sealed class MediaJobStatus
     public MediaDependencyError? ErrorDetail { get; set; }
     public DateTime CreatedUtc { get; set; }
     public DateTime UpdatedUtc { get; set; }
+    /// <summary>Receipt-only result of trying to link an accepted job to chat history.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConversationLink { get; set; }
     public MediaAsset? Asset { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public MediaJobProvenance? Provenance { get; set; }

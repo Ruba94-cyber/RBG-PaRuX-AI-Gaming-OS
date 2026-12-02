@@ -18,6 +18,7 @@ public static class MobileControlEndpoints
         // Distinct route (not a query on the legacy full-payload response):
         // older Core versions must return 404, never an unexpectedly huge asset.
         app.MapGet("/api/v2/mobile/media-jobs/{id}", MediaJobStatusEndpoints.GetMetadataById);
+        app.MapGet("/api/v2/mobile/conversations/{conversationId:guid}/media-refs", ConversationMediaEndpoints.List);
 
         // Safe projection only: no local paths, download URLs, installations
         // or global routing mutations cross the paired-device boundary.

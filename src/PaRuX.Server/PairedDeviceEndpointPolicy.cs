@@ -80,6 +80,8 @@ internal static class PairedDeviceEndpointPolicy
         return MatchesOneId(path, "/api/v1/conversations")
             || MatchesOneId(path, "/api/v1/jobs")
             || MatchesOneId(path, "/api/v2/mobile/media-jobs")
+            || (Guid.TryParseExact(ExtractOneId(path, "/api/v2/mobile/conversations", "/media-refs"), "D", out Guid conversationId)
+                && conversationId != Guid.Empty)
             || IsMediaJobPath(path)
             || MatchesOneId(path, "/api/v1/orchestrator/tasks")
             || MatchesOneId(path, "/api/v1/autopilot/runs")

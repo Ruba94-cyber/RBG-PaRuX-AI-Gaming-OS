@@ -15,7 +15,7 @@ namespace PaRuX.Server;
 /// single-user, LAN-only 1.0 where the desktop and the owner's own paired devices
 /// never truly race, but it will silently prefer the later write if they ever do.
 /// </summary>
-public sealed class ConversationStore
+public sealed partial class ConversationStore
 {
     private static readonly object Gate = new();
     private bool _initialized;
@@ -48,7 +48,7 @@ public sealed class ConversationStore
     {
         lock (Gate)
         {
-            if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "conversations")) return;
+            if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "conversations", "conversation_media_refs")) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
 PRAGMA journal_mode=WAL;
@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     updated_utc TEXT NOT NULL,
     document_json TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_conversations_updated ON conversations(updated_utc DESC);";
+CREATE INDEX IF NOT EXISTS ix_conversations_updated ON conversations(updated_utc DESC);" + ConversationMediaSchema;
             command.ExecuteNonQuery();
             _initialized = true;
         }

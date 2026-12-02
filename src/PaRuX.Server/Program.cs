@@ -1237,11 +1237,10 @@ app.MapPost("/api/v1/ai/backends/cloud-fallback/test", async (CloudFallbackServi
     return Results.Ok(await fallback.TestAsync(ct));
 });
 
-app.MapPost("/api/v1/jobs", (MediaJobRequest request, MediaJobService jobs, LocalRuntimeService runtime, HttpContext context) =>
+app.MapPost("/api/v1/jobs", (MediaJobRequest request, MediaJobService jobs, LocalRuntimeService runtime, HttpContext context, ConversationStore conversations) =>
 {
     if (runtime.GamingMode) return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
-    try { return Results.Accepted($"/api/v1/jobs", jobs.Create(request, RequestOwner(context))); }
-    catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    return ConversationMediaEndpoints.AcceptJob(context, request, conversations, () => jobs.Create(request, RequestOwner(context)));
 });
 
 app.MapGet("/api/v1/jobs", (MediaJobService jobs) => Results.Ok(jobs.List()));
