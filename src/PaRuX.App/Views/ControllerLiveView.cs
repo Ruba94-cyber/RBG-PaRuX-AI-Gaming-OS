@@ -32,6 +32,7 @@ namespace PaRuX.Views
         private readonly TextBlock _changed = new() { Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock _hat = new() { Opacity = 0.7 };
         private WindowsRawGamepadSource? _source;
+        private IReadOnlyList<string?>? _buttonLabels;
         private bool[]? _previousButtons;
         private double[]? _previousAxes;
 
@@ -52,8 +53,9 @@ namespace PaRuX.Views
             Unloaded += (_, _) => Stop();
         }
 
-        private static string T(string en, string it) =>
-            CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it" ? it : en;
+        private static bool IsItalian => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
+
+        private static string T(string en, string it) => IsItalian ? it : en;
 
         private static Ellipse Dot() => new() { Width = 14, Height = 14, Fill = new SolidColorBrush(Colors.OrangeRed) };
 
@@ -79,6 +81,10 @@ namespace PaRuX.Views
                 _changed.Text = T("The controller is not available.", "Il controller non è disponibile.");
                 return false;
             }
+            string openedId = _source.DeviceId;
+            var info = WindowsRawGamepadSource.ListDevices().FirstOrDefault(d => string.Equals(d.Id, openedId, StringComparison.Ordinal));
+            _buttonLabels = info is null ? null : ControllerLiveModel.MeasuredButtonLabels(
+                info.VendorId, info.ProductId, info.ButtonCount, info.AxisCount, info.SwitchCount, IsItalian);
             _previousButtons = null;
             _previousAxes = null;
             _changed.Text = T("Press a button or move a stick: the control you touch is named here.",
@@ -91,6 +97,14 @@ namespace PaRuX.Views
         {
             _timer.Stop();
             _source = null;
+            _buttonLabels = null;
+            _chips.Clear();
+            _buttonsPanel.Children.Clear();
+            _bars.Clear();
+            _axisBars.Children.Clear();
+            _hat.Text = string.Empty;
+            Move(_leftDot, (0, 0));
+            Move(_rightDot, (0, 0));
         }
 
         private void Poll()
@@ -111,7 +125,7 @@ namespace PaRuX.Views
             for (int i = 0; i < axes.Length && i < _bars.Count; i++) _bars[i].Value = (axes[i] + 1) * 50;
             _hat.Text = T("Hat / D-pad: ", "Croce direzionale: ")
                 + (state.HatDirection < 0 ? T("centered", "al centro") : state.HatDirection.ToString(CultureInfo.InvariantCulture));
-            string? changed = ControllerLiveModel.DescribeChange(_previousButtons, _previousAxes, buttons, axes);
+            string? changed = ControllerLiveModel.DescribeChange(_previousButtons, _previousAxes, buttons, axes, buttonLabels: _buttonLabels, italian: IsItalian);
             if (changed is not null) _changed.Text = T("Last control touched: ", "Ultimo controllo toccato: ") + changed;
             _previousButtons = buttons;
             _previousAxes = axes;
@@ -128,12 +142,14 @@ namespace PaRuX.Views
         {
             while (_chips.Count < Math.Min(buttonCount, 32))
             {
+                string label = ControllerLiveModel.ButtonIndexLabel(_chips.Count, _buttonLabels);
                 var chip = new Border
                 {
-                    Width = 30, Height = 24, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 4, 4),
+                    MinWidth = 30, Height = 24, Padding = new Thickness(4, 0, 4, 0), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 4, 4),
                     Background = new SolidColorBrush(Idle),
-                    Child = new TextBlock { Text = _chips.Count.ToString(CultureInfo.InvariantCulture), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                    Child = new TextBlock { Text = label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 };
+                AutomationProperties.SetName(chip, T("Button ", "Pulsante ") + label);
                 _chips.Add(chip);
                 _buttonsPanel.Children.Add(chip);
             }
