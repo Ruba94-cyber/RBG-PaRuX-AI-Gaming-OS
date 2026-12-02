@@ -56,6 +56,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(15) };
 
     private readonly string _runtimeRoot;
+    private readonly Action? _inferenceReady;
     private readonly object _loadGate = new();
     private InferenceSession? _session;
     private BertTokenizer? _tokenizer;
@@ -70,7 +71,11 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     /// <summary>Internal so tests can point this at an empty temp directory to exercise the
     /// "engine not installed" fallback path deterministically, independent of whether the real
     /// model happens to already be downloaded on the machine running the tests.</summary>
-    internal EmbeddingService(string runtimeRoot) => _runtimeRoot = runtimeRoot;
+    internal EmbeddingService(string runtimeRoot, Action? inferenceReady = null)
+    {
+        _runtimeRoot = runtimeRoot;
+        _inferenceReady = inferenceReady;
+    }
 
     private static string DefaultRuntimeRoot => Path.Combine(
         PaRuX.Contracts.PaRuXDataRoot.Path, "ai-runtimes", "embeddings");
@@ -161,6 +166,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         {
             if (!TryEnsureLoaded()) return null;
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
+            _inferenceReady?.Invoke(); // Deterministic test seam after the loaded session is protected.
             IReadOnlyList<int> ids = _tokenizer!.EncodeToIds(text, addSpecialTokens: true);
             if (ids.Count == 0) return null;
             if (ids.Count > MaxTokens) ids = ids.Take(MaxTokens).ToList();
@@ -204,8 +210,9 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         }
         finally
         {
-            Interlocked.Decrement(ref _inFlight);
+            // Publish the completion time before an idle check can observe the last lease released.
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
+            Interlocked.Decrement(ref _inFlight);
         }
     }
 

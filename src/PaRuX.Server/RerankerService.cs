@@ -49,6 +49,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     private const int MaxTokensPerSequence = 256;
 
     private readonly string _runtimeRoot;
+    private readonly Action? _inferenceReady;
     private readonly object _loadGate = new();
     private InferenceSession? _session;
     private BertTokenizer? _tokenizer;
@@ -90,7 +91,11 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     /// <summary>Internal so tests can point this at an empty temp directory to exercise the
     /// "engine not installed" fallback path deterministically, matching EmbeddingServiceTests'
     /// own convention.</summary>
-    internal RerankerService(string runtimeRoot) => _runtimeRoot = runtimeRoot;
+    internal RerankerService(string runtimeRoot, Action? inferenceReady = null)
+    {
+        _runtimeRoot = runtimeRoot;
+        _inferenceReady = inferenceReady;
+    }
 
     private static string DefaultRuntimeRoot => Path.Combine(
         PaRuX.Contracts.PaRuXDataRoot.Path, "ai-runtimes", "reranker");
@@ -152,6 +157,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
         {
             if (!TryEnsureLoaded()) return null;
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
+            _inferenceReady?.Invoke(); // Deterministic test seam after the loaded session is protected.
             IReadOnlyList<int> idsA = _tokenizer!.EncodeToIds(query, addSpecialTokens: false);
             IReadOnlyList<int> idsB = _tokenizer!.EncodeToIds(document, addSpecialTokens: false);
             if (idsA.Count > MaxTokensPerSequence) idsA = idsA.Take(MaxTokensPerSequence).ToList();
@@ -191,8 +197,9 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
         {
             // An idle unloader cannot dispose the session until the last
             // inference has fully completed, even when a score failed.
-            Interlocked.Decrement(ref _inFlight);
+            // Publish the completion time before an idle check can observe the last lease released.
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
+            Interlocked.Decrement(ref _inFlight);
         }
     }
 
