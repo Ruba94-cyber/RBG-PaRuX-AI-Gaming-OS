@@ -29,8 +29,16 @@ internal static class MediaNegativePrompt
     {
         if (Normalize(text) == null) return;
         ConfigAssets.EnsureAll();
-        JsonObject graph = JsonNode.Parse(File.ReadAllText(MediaCheckpointResolution.TemplatePathFor(effective)))?.AsObject()
-            ?? throw new InvalidDataException("The selected image workflow is unavailable.");
+        JsonObject graph;
+        try
+        {
+            graph = JsonNode.Parse(File.ReadAllText(MediaCheckpointResolution.TemplatePathFor(effective)))?.AsObject()
+                ?? throw new InvalidDataException("The selected image workflow is unavailable.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            throw new InvalidDataException("The selected image workflow cannot be validated.", ex);
+        }
         MediaImageGraph.ApplyEffective(graph, effective);
         Apply(graph, text);
     }
