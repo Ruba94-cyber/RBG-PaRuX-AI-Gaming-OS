@@ -1,3 +1,11 @@
+## 2026-12-02 — Release-readiness continuation (PARTIAL)
+
+The [Master Gap Register](docs/MASTER_GAP_REGISTER.md) and [Requirements Traceability Matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md) record confirmed current gaps and test evidence without changing this plan's scope. The historical audit exporter supplies stable IDs for 669 source rows, not a counted set of mandatory requirements.
+
+Corporate strict-stage and restart-evidence regressions pass in PowerShell; native clean Windows acceptance remains unrun. Local acceptance now records source-bound test results and fails on empty test reports. The media saved-output Core correction passed 81 selected Linux tests, and 63 VS Code tests passed. These results do not certify WinUI, a Windows package, Playnite, Android pairing or hardware.
+
+Next: validate Android chat history ordering on the app build and paired-device restart path; durable media references are a separate gap. Continue in parallel on supported code and local tests while Windows, Corporate clean machine and physical hardware acceptance are unavailable. No candidate set, signing or new release exists.
+
 **2026-12-01 (release) - `v4.10.0` published (official, signed).** Tag `v4.10.0` @ `28e71912`; tree verified by chunked full server regression (17,163 passed / 1 timing flake fixed and re-run 425/0 / 10 skipped), Release build 0 errors (full `tools/release-gate.ps1` and Android Gradle tests not run). Assets: Authenticode-signed MSI (`F73FDA46DD3A0A7DE82C0E479AE1F1E5091416F8`, 966,209,536 bytes, `SHA-256: 96fe09b88d5f8849d36d999f1bb956b838469e0391630b9905240b5881b54a3a`) + signed update envelope + provenance (MSI payload 1,689 files = provenance), signed APK (`versionCode` 33, `apksigner` v2 verified, `SHA-256: eeaad2f28beb69bfcadb87f7ab5e20f6460518b26e4796e4d809607dfb889285`) + Android provenance, `SHA256SUMS.txt`; Corporate Lite stays at 4.9.0. `scripts/verify-release-assets.ps1 -RequireAndroid -RequireTag -PublishDirectory` PASS; GitHub asset digests equal local hashes. Not verified: MSI install/upgrade on a clean PC, physical controller/TV/Playnite, physical phone.
 
 ## STATO CONSOLIDATO 2026-12-01 (sostituisce gli stati delle voci più vecchie; dettaglio riga per riga: `docs/PLAN_AUDIT_2026-12-01.md`)
