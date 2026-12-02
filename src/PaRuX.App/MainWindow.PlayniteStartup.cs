@@ -97,7 +97,8 @@ public sealed partial class MainWindow
             BeginPlayniteReturnWatchCore(status.Session.PaRuXLaunchedClosedCounter, forceReturn: false,
                 watchExternalClose: watchExternalClose,
                 externalInitiallyRunning: status.Session.PlayniteRunning || status.Component.Running,
-                consoleHandoffWatcher: true, support: support);
+                consoleHandoffWatcher: true, support: support,
+                mayReleaseOnOwnedDesktop: explicitRequest && result.Value.Outcome == "started");
             return ConsolePlayniteStartResult.Fullscreen;
         }
         catch (Exception ex)
@@ -174,7 +175,7 @@ public sealed partial class MainWindow
 
     private void BeginPlayniteReturnWatchCore(long? beforeLaunchCounter, bool forceReturn,
         bool watchExternalClose, bool externalInitiallyRunning, bool consoleHandoffWatcher,
-        ConsoleSupportAppLifecycle.Session? support)
+        ConsoleSupportAppLifecycle.Session? support, bool mayReleaseOnOwnedDesktop = false)
     {
         long consoleEpoch = Volatile.Read(ref _playniteConsoleEpoch);
         if (!consoleHandoffWatcher &&
@@ -197,7 +198,10 @@ public sealed partial class MainWindow
                     () => App.IsShuttingDown || (!consoleHandoffWatcher && consoleEpoch != Volatile.Read(ref _playniteConsoleEpoch)),
                     Log.Write,
                     beforeLaunchCounter, force, watchExternalClose, externalInitiallyRunning,
-                    returnLine, TimeSpan.FromSeconds(3));
+                    returnLine, TimeSpan.FromSeconds(3),
+                    releaseOnOwnedDesktopReplacement: mayReleaseOnOwnedDesktop && support is not null
+                        ? () => support.TryEndAfterStartupAsync(() => CanReturn() && !GamingManager.Current.IsActive)
+                        : null);
                 if (outcome == PlayniteReturnWatchOutcome.Returned && CanReturn())
                     if (!_dispatcher.TryEnqueue(() => { if (CanReturn()) ReturnToPaRuXAfterPlaynite(); }))
                         Log.Write("Playnite return: the UI queue refused the request.");

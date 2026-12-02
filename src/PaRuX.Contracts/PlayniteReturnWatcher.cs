@@ -59,16 +59,48 @@ public static class PlayniteReturnWatcher
         string returnLogLine,
         TimeSpan interval,
         int maxIdle = 40,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<Task<bool>>? releaseOnOwnedDesktopReplacement = null)
     {
+        // Keep the original close counter even when the regular return watcher follows the
+        // replacement. Never infer a replacement from an unknown Console baseline.
+        long? fullscreenBaseline = externalOwned ? null : baseline;
+        long? lastIdleDesktopCounter = null;
+        bool desktopReleaseHandled = false;
+        Task<bool>? pendingDesktopRelease = null;
         bool observedExternalRunning = externalInitiallyRunning;
         int idle = 0;
         bool waitingLogged = false;
         while (!shuttingDown() && !ct.IsCancellationRequested && idle < maxIdle)
         {
+            // Do not wait on support cleanup while deciding whether the frontend closed.
+            // A completed refusal/error can retry on another positive observation.
+            if (pendingDesktopRelease is { IsCompleted: true })
+            {
+                desktopReleaseHandled = await pendingDesktopRelease.ConfigureAwait(false);
+                pendingDesktopRelease = null;
+            }
+
             PlayniteStatusDto? status = await poll(ct).ConfigureAwait(false);
             if (status is not null)
             {
+                if (!desktopReleaseHandled && releaseOnOwnedDesktopReplacement is not null &&
+                    fullscreenBaseline is { } knownCounter)
+                {
+                    PlayniteSessionDto session = status.Session;
+                    long counter = session.PaRuXLaunchedClosedCounter;
+                    if (counter > knownCounter && session.PaRuXLaunchedPlaynite && session.PlayniteRunning &&
+                        session.LaunchedMode == PlayniteModes.Desktop && session.TrackedProcessCount == 0 &&
+                        string.IsNullOrEmpty(session.GameProcessName))
+                    {
+                        // Require two matching live polls. A missing, active-game or other-mode
+                        // sample resets the confirmation rather than implying Console ended.
+                        if (lastIdleDesktopCounter == counter && pendingDesktopRelease is null && !ct.IsCancellationRequested)
+                            pendingDesktopRelease = ObserveDesktopReleaseAsync(releaseOnOwnedDesktopReplacement, log);
+                        lastIdleDesktopCounter = counter;
+                    }
+                    else lastIdleDesktopCounter = null;
+                }
                 baseline ??= status.Session.PaRuXLaunchedClosedCounter;
                 if (externalOwned) observedExternalRunning |= status.Session.PlayniteRunning || status.Component.Running;
                 switch (PlayniteConsoleReturnPolicy.Decide(baseline, status, forceReturn, externalOwned, observedExternalRunning))
@@ -94,10 +126,26 @@ public static class PlayniteReturnWatcher
                 }
                 idle = PlayniteReturnWatchPolicy.HasActiveFrontendOrGames(status) ? 0 : idle + 1;
             }
-            else idle++;
+            else
+            {
+                lastIdleDesktopCounter = null;
+                idle++;
+            }
             try { await delay(interval, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return PlayniteReturnWatchOutcome.Cancelled; }
         }
         return ct.IsCancellationRequested ? PlayniteReturnWatchOutcome.Cancelled : PlayniteReturnWatchOutcome.TimedOut;
+    }
+
+    private static async Task<bool> ObserveDesktopReleaseAsync(Func<Task<bool>> release, Action<string> log)
+    {
+        try { return await release().ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            // Even if the watch settles before this task, own its exception here.
+            try { log("Playnite Console support cleanup could not be completed: " + ex.GetType().Name); }
+            catch { /* A diagnostic callback must not create an unobserved task failure. */ }
+            return false;
+        }
     }
 }

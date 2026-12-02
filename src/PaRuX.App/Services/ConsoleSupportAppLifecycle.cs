@@ -63,6 +63,25 @@ internal sealed class ConsoleSupportAppLifecycle(Action<string> log)
             lock (_endGate) return _ending ??= RunEndAsync();
         }
 
+        // A confirmed Desktop replacement is an early release, not a fully ended
+        // Playnite session. Never enqueue its Stop behind a still-pending Start.
+        public async Task<bool> TryEndAfterStartupAsync(Func<bool> canEndNow)
+        {
+            Task ending;
+            lock (_endGate)
+            {
+                if (_ending is not null) ending = _ending;
+                else
+                {
+                    if (!_startup.IsCompleted || !canEndNow()) return false;
+                    ending = _ending = RunEndAsync();
+                }
+            }
+
+            await ending.ConfigureAwait(false);
+            return true;
+        }
+
         private async Task RunStartAsync(Func<CancellationToken, Task<bool>> preflight, Func<Task> start)
         {
             try

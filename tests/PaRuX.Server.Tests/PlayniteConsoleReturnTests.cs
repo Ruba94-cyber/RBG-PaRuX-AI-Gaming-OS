@@ -8,13 +8,13 @@ public sealed class PlayniteConsoleReturnTests
     private const string Line = "Playnite-first Console handoff: Playnite closed, returning to PaRuX";
 
     private static PlayniteStatusDto Status(long counter, bool ownedAlive = false, bool running = false,
-        bool componentRunning = false, int games = 0, bool returnPref = true) => new()
+        bool componentRunning = false, int games = 0, bool returnPref = true, string? mode = null) => new()
     {
         Settings = new PlayniteSettingsDto { ReturnToPaRuXOnClose = returnPref },
         Component = new PlayniteComponentDto { Running = componentRunning },
         Session = new PlayniteSessionDto
         {
-            PaRuXLaunchedPlaynite = ownedAlive, PlayniteRunning = running,
+            PaRuXLaunchedPlaynite = ownedAlive, PlayniteRunning = running, LaunchedMode = mode,
             TrackedProcessCount = games, PaRuXLaunchedClosedCounter = counter
         }
     };
@@ -80,9 +80,9 @@ public sealed class PlayniteConsoleReturnTests
     }
 
     private static Task<PlayniteReturnWatchOutcome> Run(Script s, long? baseline, bool force = true, bool external = false,
-        bool externalRunning = false, int maxIdle = 40, Func<bool>? shuttingDown = null) =>
+        bool externalRunning = false, int maxIdle = 40, Func<bool>? shuttingDown = null, Func<Task<bool>>? release = null) =>
         PlayniteReturnWatcher.RunAsync(s.Poll, s.Delay, shuttingDown ?? (() => false), s.Log.Add, baseline, force, external,
-            externalRunning, Line, TimeSpan.FromSeconds(3), maxIdle);
+            externalRunning, Line, TimeSpan.FromSeconds(3), maxIdle, releaseOnOwnedDesktopReplacement: release);
 
     [Fact]
     public async Task Closing_fullscreen_returns_once_and_writes_the_return_line()
@@ -108,6 +108,100 @@ public sealed class PlayniteConsoleReturnTests
         var s = new Script(Status(5, ownedAlive: true), Status(6, ownedAlive: true), Status(6, ownedAlive: true), Status(7));
         Assert.Equal(PlayniteReturnWatchOutcome.Returned, await Run(s, 5));
         Assert.Equal(4, s.Polls);
+    }
+
+    [Fact]
+    public async Task Confirmed_owned_Desktop_releases_once_but_keeps_watching_for_the_later_return()
+    {
+        PlayniteStatusDto Desktop(long counter, int games = 0, bool owned = true) =>
+            Status(counter, ownedAlive: owned, running: true, games: games, mode: PlayniteModes.Desktop);
+        var s = new Script(
+            Desktop(5), Desktop(5),                    // Counter unchanged: not the Fullscreen replacement.
+            Desktop(6), null,                          // Unknown resets an isolated positive sample.
+            Desktop(6), Desktop(6, games: 1),          // Tracked game resets the idle confirmation.
+            Desktop(6, owned: false),                  // External Desktop is not an owned replacement.
+            Desktop(6), Desktop(6), Desktop(6), Status(7));
+        var releasePolls = new List<int>();
+
+        Assert.Equal(PlayniteReturnWatchOutcome.Returned, await Run(s, 5, release: () =>
+        {
+            releasePolls.Add(s.Polls);
+            return Task.FromResult(true);
+        }));
+
+        Assert.Equal(new[] { 9 }, releasePolls);
+        Assert.Equal(11, s.Polls);
+        Assert.Equal(new[] { Line }, s.Log);
+    }
+
+    [Fact]
+    public async Task Early_cleanup_deferral_does_not_stop_the_return_watcher()
+    {
+        var desktop = Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+        var s = new Script(desktop, desktop, desktop, Status(7));
+        var attempts = new List<int>();
+        Assert.Equal(PlayniteReturnWatchOutcome.Returned, await Run(s, 5, release: () =>
+        {
+            attempts.Add(s.Polls);
+            return Task.FromResult(s.Polls > 2);
+        }));
+        Assert.Equal(new[] { 2, 3 }, attempts);
+        Assert.Equal(4, s.Polls);
+    }
+
+    [Fact]
+    public async Task Held_early_cleanup_does_not_delay_detection_of_Desktop_close_or_send_another_stop()
+    {
+        var desktop = Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+        var s = new Script(desktop, desktop, desktop, Status(7));
+        var stopReply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int attempts = 0;
+        var watch = Run(s, 5, release: () =>
+        {
+            attempts++;
+            return stopReply.Task;
+        });
+        try
+        {
+            Assert.Equal(PlayniteReturnWatchOutcome.Returned, await watch.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.False(stopReply.Task.IsCompleted);
+            Assert.Equal(1, attempts);
+            Assert.Equal(4, s.Polls);
+            Assert.Equal(new[] { Line }, s.Log);
+        }
+        finally { stopReply.TrySetResult(true); }
+    }
+
+    [Fact]
+    public async Task A_cleanup_failure_is_observed_before_retry()
+    {
+        var desktop = Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+        var s = new Script(desktop, desktop, desktop, Status(7));
+        int attempts = 0;
+        Assert.Equal(PlayniteReturnWatchOutcome.Returned, await Run(s, 5, release: () =>
+            ++attempts == 1
+                ? Task.FromException<bool>(new InvalidOperationException("test"))
+                : Task.FromResult(true)));
+        Assert.Equal(2, attempts);
+        Assert.Contains("Playnite Console support cleanup could not be completed: InvalidOperationException", s.Log);
+        Assert.Equal(Line, s.Log[^1]);
+    }
+
+    [Theory]
+    [InlineData(true, 5)]
+    [InlineData(false, null)]
+    public async Task Desktop_cleanup_does_not_apply_to_external_or_unbound_start(bool external, int? baseline)
+    {
+        var desktop = Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+        var s = new Script(desktop, desktop, Status(7));
+        int releases = 0;
+        Assert.Equal(external ? PlayniteReturnWatchOutcome.SettledNoReturn : PlayniteReturnWatchOutcome.Returned,
+            await Run(s, baseline, external: external, release: () =>
+            {
+                releases++;
+                return Task.FromResult(true);
+            }));
+        Assert.Equal(0, releases);
     }
 
     [Fact]

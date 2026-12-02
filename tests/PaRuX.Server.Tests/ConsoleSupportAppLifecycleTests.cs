@@ -141,6 +141,39 @@ public sealed class ConsoleSupportAppLifecycleTests
     }
 
     [Fact]
+    public async Task Early_release_never_queues_stop_behind_start_or_bypasses_the_live_game_guard()
+    {
+        var lifecycle = new ConsoleSupportAppLifecycle(_ => { });
+        var startReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int stops = 0;
+        var session = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true), () => startReply.Task,
+            () => { Interlocked.Increment(ref stops); return Task.FromResult(true); }));
+
+        Assert.False(await session.TryEndAfterStartupAsync(() => true));
+        Assert.Equal(0, stops);
+        startReply.SetResult();
+
+        // With a live game, the early-release permission cannot become true even as Start settles.
+        Assert.False(await session.TryEndAfterStartupAsync(() => false));
+        Assert.Equal(0, stops);
+        await session.EndAsync().WaitAsync(Timeout);
+        Assert.True(await session.TryEndAfterStartupAsync(() => true));
+        Assert.Equal(1, stops);
+
+        // A synchronous Start makes the second scenario deterministically eligible, so a
+        // false game guard (not an unsettled startup) is what prevents early Stop.
+        var next = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true), NoOp,
+            () => { Interlocked.Increment(ref stops); return Task.FromResult(true); }));
+        Assert.False(await next.TryEndAfterStartupAsync(() => false));
+        Assert.Equal(1, stops);
+        Assert.True(await next.TryEndAfterStartupAsync(() => true));
+        await next.EndAsync().WaitAsync(Timeout);
+        Assert.Equal(2, stops); // The normal close must not issue Stop again.
+    }
+
+    [Fact]
     public void The_console_watch_ends_its_own_session_before_releasing_handoff_admission()
     {
         string view = ReadSource("src", "PaRuX.App", "MainWindow.PlayniteStartup.cs");
@@ -148,6 +181,8 @@ public sealed class ConsoleSupportAppLifecycleTests
         Assert.Contains("_consoleSupportApps.TryBegin(", view);
         Assert.Contains("consoleHandoffWatcher: true, support: support", view);
         Assert.Contains("if (!consoleHandoffWatcher &&", view);
+        Assert.Contains("mayReleaseOnOwnedDesktop: explicitRequest && result.Value.Outcome == \"started\"", view);
+        Assert.Contains("support.TryEndAfterStartupAsync(() => CanReturn() && !GamingManager.Current.IsActive)", view);
         int end = view.IndexOf("await support.EndAsync()", StringComparison.Ordinal);
         int release = view.LastIndexOf("_playniteConsoleHandoffActive = false;", StringComparison.Ordinal);
         Assert.InRange(end, 0, release - 1);
