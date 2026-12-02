@@ -82,3 +82,14 @@ to check the default 90% branch target from covered/total counts. This check
 does not identify the instrumented source or certify test success: pair it with
 an exact source revision, instrumentation scope, and passing TRX evidence.
 Keep raw results local; paths and test details may be sensitive.
+
+## Unsigned Android technical evidence
+
+After building on a clean checkout with `PARUX_SOURCE_COMMIT` set and signing
+variables unset, run `python3 tools/validation-runs/inspect-unsigned-android-apk.py --help`.
+Supply the exact source commit, APK, trusted installed Android SDK build-tools
+and JDK executable. The inspector checks the compiled DEX marker, Android
+application/SDK levels, deliberately absent signature and stable byte length
+and SHA-256. It never signs, installs or uploads the APK. This is not proof
+of published provenance, native pairing or device acceptance: signed builds
+must still pass the existing signed-asset release verifier.
