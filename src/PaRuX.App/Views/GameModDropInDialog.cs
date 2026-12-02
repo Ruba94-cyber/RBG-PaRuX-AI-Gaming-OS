@@ -115,9 +115,9 @@ internal static class GameModDropInDialog
         var confirm = new ContentDialog
         {
             XamlRoot = root,
-            Title = T("Confirm opt-in ZIP mod installation", "Conferma installazione ZIP mod opzionale"),
+            Title = T("Review opt-in ZIP mod installation", "Controlla installazione ZIP mod opzionale"),
             Content = new ScrollViewer { Content = content, MaxHeight = 350 },
-            PrimaryButtonText = T("Place new ZIP", "Aggiungi nuovo ZIP"),
+            PrimaryButtonText = T("Check for conflicts", "Verifica conflitti"),
             CloseButtonText = T("Cancel", "Annulla"),
             DefaultButton = ContentDialogButton.Close
         };
@@ -130,8 +130,54 @@ internal static class GameModDropInDialog
                     "Seleziona l'eseguibile effettivo del gioco e approva entrambe le conferme. Nessun file copiato."));
             return;
         }
+        string selectedGame = gameExe.Text.Trim();
+        var result = await Client.PreviewGameModPackageAsync(new GameModDropInPreviewRequest(
+            bundle.BundlePath, bundle.BundleSha256, folder));
+        if (!result.Succeeded || result.Value is not { } preview ||
+            !GameModDropInReviewPolicy.Matches(bundle.BundleSha256, folder, bundle.RelativeAssetPath,
+                preview.BundleSha256, preview.TargetModFolder, preview.RelativeAssetPath))
+        {
+            await MessageAsync(root, T("Conflict check unavailable", "Verifica conflitti non disponibile"),
+                result.Error ?? T("The reply did not confirm the reviewed ZIP, target folder and asset. No file was copied.",
+                    "La risposta non conferma lo ZIP, la cartella e la risorsa selezionati. Nessun file copiato."));
+            return;
+        }
+
+        string? refusal = preview.State switch
+        {
+            "clear" => null,
+            "duplicate" => T("A verified PaRuX ZIP already applies this image to the selected asset.",
+                "Uno ZIP PaRuX verificato applica già questa immagine alla risorsa selezionata."),
+            "conflict" => T("A verified PaRuX ZIP applies a different image to the same asset. Review installed mods before trying again.",
+                "Uno ZIP PaRuX verificato applica un’immagine diversa alla stessa risorsa. Controlla le mod installate prima di riprovare."),
+            _ => T("PaRuX could not verify all its recorded ZIP mods in this folder. Review installed mods before trying again.",
+                "PaRuX non ha potuto verificare tutti gli ZIP registrati in questa cartella. Controlla le mod installate prima di riprovare.")
+        };
+        if (refusal is not null)
+        {
+            await MessageAsync(root, T("ZIP not installed", "ZIP non installato"), refusal);
+            return;
+        }
+
+        var approve = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = T("Install this ZIP?", "Installare questo ZIP?"),
+            Content = new TextBlock
+            {
+                Text = T("No conflict was found among the ZIP mods recorded by PaRuX in this folder. Other mods and loader compatibility were not checked.",
+                    "Nessun conflitto rilevato tra le mod ZIP registrate da PaRuX in questa cartella. Le altre mod e la compatibilità con il loader non sono state verificate.")
+                    + Environment.NewLine + Environment.NewLine + T("Asset: ", "Risorsa: ") + preview.RelativeAssetPath,
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = T("Place new ZIP", "Aggiungi nuovo ZIP"),
+            CloseButtonText = T("Cancel", "Annulla"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await approve.ShowAsync() != ContentDialogResult.Primary) return;
+
         var installed = await Client.InstallGameModPackageAsync(new GameModDropInInstallRequest(
-            bundle.BundlePath, bundle.BundleSha256, folder, true, true, gameExe.Text.Trim()));
+            bundle.BundlePath, bundle.BundleSha256, folder, true, true, selectedGame));
         await MessageAsync(root, installed.Succeeded
             ? T("ZIP placed in mod folder", "ZIP aggiunto alla cartella mod")
             : T("Install refused", "Installazione rifiutata"),
