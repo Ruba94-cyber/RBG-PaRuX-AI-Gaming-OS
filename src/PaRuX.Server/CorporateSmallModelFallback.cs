@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using PaRuX.Contracts;
@@ -41,20 +42,23 @@ internal static class CorporateSmallModelFallback
     // ---- manifest -----------------------------------------------------------------------------------------------------
 
     /// <summary>docs/MANIFEST.json of the extracted package: next to PaRuXData, else a few levels above the application.</summary>
-    internal static string? LocateManifest(string? dataRoot = null, string? baseDirectory = null)
+    internal static string? LocateManifest(string? dataRoot = null, string? baseDirectory = null, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         try
         {
             string data = dataRoot ?? PaRuXDataRoot.Path;
             string? parent = string.IsNullOrWhiteSpace(data) ? null : Path.GetDirectoryName(Path.GetFullPath(data));
             if (parent != null)
             {
+                ct.ThrowIfCancellationRequested();
                 string candidate = Path.Combine(parent, "docs", "MANIFEST.json");
                 if (File.Exists(candidate)) return candidate;
             }
             string? dir = baseDirectory ?? AppContext.BaseDirectory;
             for (int i = 0; i < 5 && !string.IsNullOrEmpty(dir); i++)
             {
+                ct.ThrowIfCancellationRequested();
                 string candidate = Path.Combine(dir, "docs", "MANIFEST.json");
                 if (File.Exists(candidate)) return candidate;
                 dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
@@ -65,15 +69,19 @@ internal static class CorporateSmallModelFallback
     }
 
     /// <summary>The small models the package declares: <c>alternateModel</c>(+Sha256) and an optional <c>alternateModels</c> array.</summary>
-    internal static IReadOnlyList<AdmittedModel> ReadManifestModels(string? manifestPath)
+    internal static IReadOnlyList<AdmittedModel> ReadManifestModels(string? manifestPath, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var result = new List<AdmittedModel>();
         if (string.IsNullOrWhiteSpace(manifestPath)) return result;
         try
         {
             FileInfo info = new(manifestPath);
             if (!info.Exists || info.Length > 8L * 1024 * 1024) return result;
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(manifestPath).TrimStart('﻿'));
+            ct.ThrowIfCancellationRequested();
+            string text = File.ReadAllText(manifestPath);
+            ct.ThrowIfCancellationRequested();
+            using JsonDocument doc = JsonDocument.Parse(text.TrimStart('﻿'));
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return result;
 
@@ -93,67 +101,138 @@ internal static class CorporateSmallModelFallback
             bool single = root.TryGetProperty("alternateModelIncluded", out JsonElement inc) && inc.ValueKind == JsonValueKind.True;
             if (single) Add(Str(root, "alternateModel"), Str(root, "alternateModelSha256"));
             if (root.TryGetProperty("alternateModels", out JsonElement many) && many.ValueKind == JsonValueKind.Array)
-                foreach (JsonElement item in many.EnumerateArray().Take(8)) Add(Str(item, "name"), Str(item, "sha256"));
+                foreach (JsonElement item in many.EnumerateArray().Take(8))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    Add(Str(item, "name"), Str(item, "sha256"));
+                }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { }
+        ct.ThrowIfCancellationRequested();
         return result;
     }
 
     // ---- candidates ---------------------------------------------------------------------------------------------------
 
     /// <summary>Installed manifest models strictly smaller than the default, largest (best quality) first. No planner here.</summary>
-    internal static IReadOnlyList<string> AdmittedAlternates(
+    internal static async Task<IReadOnlyList<string>> AdmittedAlternatesAsync(
         string defaultModelPath, string modelsDirectory, IReadOnlyList<AdmittedModel> manifest,
-        Func<string, bool> isUsable, Func<string, string?, bool> verifyIntegrity)
+        Func<string, bool> isUsable, Func<string, string?, CancellationToken, Task<bool>> verifyIntegrity, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var found = new List<(string Path, long Size)>();
         try
         {
             if (!File.Exists(defaultModelPath)) return Array.Empty<string>();
+            ct.ThrowIfCancellationRequested();
             long defaultSize = new FileInfo(defaultModelPath).Length;
             string defaultFull = Path.GetFullPath(defaultModelPath);
             foreach (AdmittedModel m in manifest)
             {
+                ct.ThrowIfCancellationRequested();
                 string path = Path.GetFullPath(Path.Combine(modelsDirectory, m.FileName));
                 if (string.Equals(path, defaultFull, StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) continue;
+                ct.ThrowIfCancellationRequested();
                 long size = new FileInfo(path).Length;
                 if (size >= defaultSize) continue;
-                if (!isUsable(path) || !verifyIntegrity(path, m.Sha256)) continue;
+                ct.ThrowIfCancellationRequested();
+                bool usable = isUsable(path);
+                ct.ThrowIfCancellationRequested();
+                if (!usable || !await verifyIntegrity(path, m.Sha256, ct).ConfigureAwait(false)) continue;
+                ct.ThrowIfCancellationRequested();
                 found.Add((path, size));
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            ct.ThrowIfCancellationRequested();
             return Array.Empty<string>();
         }
+        ct.ThrowIfCancellationRequested();
         return found.OrderByDescending(f => f.Size).Select(f => f.Path).ToList();
     }
 
     private static readonly object HashGate = new();
     private static readonly Dictionary<string, (long Length, DateTime Stamp, string Sha)> HashCache = new(StringComparer.OrdinalIgnoreCase);
+    internal const int HashChunkSize = 128 * 1024;
 
     /// <summary>SHA-256 of an installed alternate against the manifest pin (cached per file length and write time). No pin = accepted by name.</summary>
-    internal static bool VerifyAgainstManifest(string path, string? expectedSha256)
+    internal static Task<bool> VerifyAgainstManifestAsync(string path, string? expectedSha256, CancellationToken ct) =>
+        VerifyAgainstManifestAsync(path, expectedSha256, ct, static path =>
+            new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1,
+                FileOptions.Asynchronous | FileOptions.SequentialScan));
+
+    // The opener seam lets a test cancel an actual cold verification deterministically without a real model or disk timing.
+    internal static async Task<bool> VerifyAgainstManifestAsync(
+        string path, string? expectedSha256, CancellationToken ct, Func<string, Stream> openRead)
     {
+        ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(expectedSha256)) return true;
         try
         {
-            FileInfo info = new(path);
+            var info = new FileInfo(path);
+            ct.ThrowIfCancellationRequested();
+            long length = info.Length;
+            DateTime stamp = info.LastWriteTimeUtc;
             lock (HashGate)
-                if (HashCache.TryGetValue(path, out var c) && c.Length == info.Length && c.Stamp == info.LastWriteTimeUtc)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (HashCache.TryGetValue(path, out var c) && c.Length == length && c.Stamp == stamp)
                     return string.Equals(c.Sha, expectedSha256, StringComparison.OrdinalIgnoreCase);
-            using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20);
-            string sha = Convert.ToHexString(SHA256.HashData(fs));
-            lock (HashGate) HashCache[path] = (info.Length, info.LastWriteTimeUtc, sha);
+            }
+            ct.ThrowIfCancellationRequested();
+            using Stream stream = openRead(path);
+            string? sha = await ComputeSha256Async(stream, length, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (sha == null) return false;
+            info.Refresh();
+            ct.ThrowIfCancellationRequested();
+            if (info.Length != length || info.LastWriteTimeUtc != stamp) return false;
+            lock (HashGate)
+            {
+                ct.ThrowIfCancellationRequested();
+                HashCache[path] = (length, stamp, sha);
+            }
             return string.Equals(sha, expectedSha256, StringComparison.OrdinalIgnoreCase);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return false;
+        }
+    }
+
+    private static async Task<string?> ComputeSha256Async(Stream stream, long expectedLength, CancellationToken ct)
+    {
+        long hashed = 0;
+        using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(HashChunkSize);
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                int read = await stream.ReadAsync(buffer.AsMemory(0, HashChunkSize), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (read == 0) break;
+                if (read > expectedLength - hashed) return null;
+                digest.AppendData(buffer, 0, read);
+                hashed += read;
+            }
+            return hashed == expectedLength ? Convert.ToHexString(digest.GetHashAndReset()) : null;
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
     /// <summary>The production candidate list for this package; empty when there is no manifest or nothing qualifies.</summary>
-    internal static IReadOnlyList<string> ResolveForCurrentPackage(string defaultModelPath, Func<string, bool> isUsable) =>
-        AdmittedAlternates(defaultModelPath, Path.GetDirectoryName(Path.GetFullPath(defaultModelPath)) ?? string.Empty,
-            ReadManifestModels(LocateManifest()), isUsable, VerifyAgainstManifest);
+    internal static Task<IReadOnlyList<string>> ResolveForCurrentPackageAsync(string defaultModelPath, Func<string, bool> isUsable,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return AdmittedAlternatesAsync(defaultModelPath,
+            Path.GetDirectoryName(Path.GetFullPath(defaultModelPath)) ?? string.Empty,
+            ReadManifestModels(LocateManifest(ct: ct), ct), isUsable, VerifyAgainstManifestAsync, ct);
+    }
 
     /// <summary>True for the package-pinned starter when the user has not assigned another Chat model.</summary>
     internal static bool IsUnassignedPackageDefault(string modelPath)

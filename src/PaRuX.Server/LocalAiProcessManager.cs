@@ -2097,7 +2097,8 @@ public sealed class LocalAiProcessManager
             if (!smallFallbackEligible) return new RuntimeResult(false, refusal);
             // Bounded (at most CorporateSmallModelFallback.MaxAttempts), planner-admitted, manifest-listed, largest first. A model
             // the planner refuses is never launched; if none fits the refusal above stands, with guidance.
-            IReadOnlyList<string> alternates = CorporateSmallModelFallback.ResolveForCurrentPackage(model, IsUsableCorporateTextGguf);
+            IReadOnlyList<string> alternates = await CorporateSmallModelFallback.ResolveForCurrentPackageAsync(
+                model, IsUsableCorporateTextGguf, ct).ConfigureAwait(false);
             var admittedPlans = new Dictionary<string, (CorporateCpuMemoryPlanner.Plan Plan, double Ceiling)>(StringComparer.OrdinalIgnoreCase);
             CorporateSmallModelFallback.Selection chosen = CorporateSmallModelFallback.Choose(alternates, alt =>
             {

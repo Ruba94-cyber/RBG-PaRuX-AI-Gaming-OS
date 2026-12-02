@@ -1045,8 +1045,8 @@ public sealed class RuntimeManagerService
             // The package default does not fit the memory available now and nobody asked for it by name: try the smaller bundled
             // models the manifest lists (bounded, largest first), each through the same admission as any other model.
             string defaultPath = launchPath;
-            IReadOnlyList<string> alternates = CorporateSmallModelFallback.ResolveForCurrentPackage(
-                defaultPath, p => File.Exists(p) && LooksLikeValidGguf(p));
+            IReadOnlyList<string> alternates = await CorporateSmallModelFallback.ResolveForCurrentPackageAsync(
+                defaultPath, p => File.Exists(p) && LooksLikeValidGguf(p), ct).ConfigureAwait(false);
             CorporateSmallModelFallback.Selection chosen = await CorporateSmallModelFallback.ChooseAsync(alternates,
                 async alt => await CheckHardwareCompatibilityAsync(alt, normalizedRole, ct).ConfigureAwait(false) is null, ct)
                 .ConfigureAwait(false);

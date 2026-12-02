@@ -50,7 +50,7 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
     }
 
     private static readonly Func<string, bool> Usable = _ => true;
-    private static readonly Func<string, string?, bool> NoHash = (_, _) => true;
+    private static readonly Func<string, string?, CancellationToken, Task<bool>> NoHash = (_, _, _) => Task.FromResult(true);
 
     // ---- manifest -------------------------------------------------------------------------------------------------
 
@@ -96,7 +96,7 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
     // ---- candidates -----------------------------------------------------------------------------------------------
 
     [Fact]
-    public void Only_installed_manifest_models_smaller_than_the_default_qualify_largest_first()
+    public async Task Only_installed_manifest_models_smaller_than_the_default_qualify_largest_first()
     {
         string def = Gguf("Qwen3-4B-Q4_K_M.gguf", 400);
         string mid = Gguf("Qwen3-1.7B-Q4_K_M.gguf", 200);
@@ -112,13 +112,13 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
             new CorporateSmallModelFallback.AdmittedModel("Not-installed.gguf", null)
         };
 
-        IReadOnlyList<string> alternates = CorporateSmallModelFallback.AdmittedAlternates(def, _models, manifest, Usable, NoHash);
+        IReadOnlyList<string> alternates = await CorporateSmallModelFallback.AdmittedAlternatesAsync(def, _models, manifest, Usable, NoHash, CancellationToken.None);
 
         Assert.Equal(new[] { mid, small }.Select(Path.GetFullPath), alternates);
     }
 
     [Fact]
-    public void A_model_that_fails_its_pinned_hash_or_header_is_not_a_candidate()
+    public async Task A_model_that_fails_its_pinned_hash_or_header_is_not_a_candidate()
     {
         string def = Gguf("Qwen3-4B-Q4_K_M.gguf", 400);
         string small = Gguf("Qwen3-0.6B-Q8_0.gguf", 100);
@@ -126,9 +126,126 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
         var good = new[] { new CorporateSmallModelFallback.AdmittedModel("Qwen3-0.6B-Q8_0.gguf", goodSha) };
         var bad = new[] { new CorporateSmallModelFallback.AdmittedModel("Qwen3-0.6B-Q8_0.gguf", new string('0', 64)) };
 
-        Assert.Single(CorporateSmallModelFallback.AdmittedAlternates(def, _models, good, Usable, CorporateSmallModelFallback.VerifyAgainstManifest));
-        Assert.Empty(CorporateSmallModelFallback.AdmittedAlternates(def, _models, bad, Usable, CorporateSmallModelFallback.VerifyAgainstManifest));
-        Assert.Empty(CorporateSmallModelFallback.AdmittedAlternates(def, _models, good, _ => false, NoHash));
+        Assert.Single(await CorporateSmallModelFallback.AdmittedAlternatesAsync(def, _models, good, Usable, CorporateSmallModelFallback.VerifyAgainstManifestAsync, CancellationToken.None));
+        Assert.Empty(await CorporateSmallModelFallback.AdmittedAlternatesAsync(def, _models, bad, Usable, CorporateSmallModelFallback.VerifyAgainstManifestAsync, CancellationToken.None));
+        Assert.Empty(await CorporateSmallModelFallback.AdmittedAlternatesAsync(def, _models, good, _ => false, NoHash, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Precancelled_candidate_work_never_opens_manifest_path_header_or_warm_hash()
+    {
+        using var stopped = new CancellationTokenSource();
+        string model = Gguf("Pinned.gguf", 100);
+        string expected = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(model)));
+        Assert.True(await CorporateSmallModelFallback.VerifyAgainstManifestAsync(model, expected, CancellationToken.None));
+        stopped.Cancel();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => CorporateSmallModelFallback.LocateManifest(ct: stopped.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => CorporateSmallModelFallback.ReadManifestModels(null, stopped.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CorporateSmallModelFallback.ResolveForCurrentPackageAsync(
+            model, _ => throw new InvalidOperationException("Header must not be read"), stopped.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CorporateSmallModelFallback.VerifyAgainstManifestAsync(
+            model, expected, stopped.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CorporateSmallModelFallback.VerifyAgainstManifestAsync(
+            model, null, stopped.Token));
+    }
+
+    [Fact]
+    public async Task Stop_during_the_second_bounded_read_never_publishes_a_partial_digest()
+    {
+        string model = Gguf("Cold.gguf", 350);
+        byte[] contents = File.ReadAllBytes(model);
+        string expected = Convert.ToHexString(SHA256.HashData(contents));
+        using var stopped = new CancellationTokenSource();
+        using var source = new StopOnSecondReadStream(contents, stopped);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CorporateSmallModelFallback.VerifyAgainstManifestAsync(
+            model, expected, stopped.Token, _ => source));
+
+        Assert.Equal(2, source.Reads);
+        Assert.Equal(CorporateSmallModelFallback.HashChunkSize, source.LargestRead);
+        Assert.True(await CorporateSmallModelFallback.VerifyAgainstManifestAsync(model, expected, CancellationToken.None));
+        Assert.True(await CorporateSmallModelFallback.VerifyAgainstManifestAsync(model, expected, CancellationToken.None,
+            _ => throw new InvalidOperationException("A complete digest should now be cached")));
+    }
+
+    [Fact]
+    public async Task A_short_or_changed_stream_does_not_supply_a_cached_digest()
+    {
+        string model = Gguf("Changing.gguf", 300);
+        byte[] contents = File.ReadAllBytes(model);
+        string expected = Convert.ToHexString(SHA256.HashData(contents));
+        byte[] partial = contents[..(contents.Length / 2)];
+        string partialSha = Convert.ToHexString(SHA256.HashData(partial));
+
+        Assert.False(await CorporateSmallModelFallback.VerifyAgainstManifestAsync(
+            model, partialSha, CancellationToken.None, _ => new MemoryStream(partial)));
+        Assert.False(await CorporateSmallModelFallback.VerifyAgainstManifestAsync(
+            model, expected, CancellationToken.None, path =>
+            {
+                File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(-5));
+                return new MemoryStream(contents);
+            }));
+        Assert.True(await CorporateSmallModelFallback.VerifyAgainstManifestAsync(model, expected, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Cancellation_after_header_does_not_start_hash_or_return_other_candidates()
+    {
+        string parent = Gguf("Parent.gguf", 400);
+        Gguf("First.gguf", 200);
+        Gguf("Later.gguf", 100);
+        var manifest = new[]
+        {
+            new CorporateSmallModelFallback.AdmittedModel("First.gguf", null),
+            new CorporateSmallModelFallback.AdmittedModel("Later.gguf", null),
+        };
+        using var stopped = new CancellationTokenSource();
+        int headers = 0, hashes = 0;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CorporateSmallModelFallback.AdmittedAlternatesAsync(
+            parent, _models, manifest, _ => { headers++; stopped.Cancel(); return true; },
+            (_, _, _) => { hashes++; return Task.FromResult(true); }, stopped.Token));
+
+        Assert.Equal(1, headers);
+        Assert.Equal(0, hashes);
+    }
+
+    [Fact]
+    public void Both_production_starters_await_fallback_verification_with_their_stop_token()
+    {
+        string manager = ProductionSource("LocalAiProcessManager.cs");
+        Assert.Contains("await CorporateSmallModelFallback.ResolveForCurrentPackageAsync(", manager);
+        Assert.Contains("model, IsUsableCorporateTextGguf, ct).ConfigureAwait(false);", manager);
+        string runtime = ProductionSource("RuntimeManagerService.cs");
+        Assert.Contains("await CorporateSmallModelFallback.ResolveForCurrentPackageAsync(", runtime);
+        Assert.Contains("defaultPath, p => File.Exists(p) && LooksLikeValidGguf(p), ct).ConfigureAwait(false);", runtime);
+    }
+
+    private static string ProductionSource(string fileName)
+    {
+        for (DirectoryInfo? dir = new(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            string path = Path.Combine(dir.FullName, "src", "PaRuX.Server", fileName);
+            if (File.Exists(path)) return File.ReadAllText(path);
+        }
+        throw new FileNotFoundException("Could not locate production source.", fileName);
+    }
+
+    private sealed class StopOnSecondReadStream(byte[] contents, CancellationTokenSource stopped) : MemoryStream(contents)
+    {
+        internal int Reads { get; private set; }
+        internal int LargestRead { get; private set; }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(stopped.Token, cancellationToken);
+            LargestRead = Math.Max(LargestRead, buffer.Length);
+            int count = Read(buffer.Span);
+            // Simulate an in-flight read that finishes after STOP rather than observing it.
+            if (++Reads == 2) stopped.Cancel();
+            return ValueTask.FromResult(count);
+        }
     }
 
     // ---- choice with a fake planner ---------------------------------------------------------------------------------
