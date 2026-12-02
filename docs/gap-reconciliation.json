@@ -17,7 +17,7 @@
     "id": "AUD-20261201-1fddb246f0af0282",
     "status": "SOURCE VERIFIED",
     "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
-    "evidence": "PrincipalRoleStore provides explicit Blocked, Viewer and Operator policy with Corporate default denial.",
+    "evidence": "PrincipalRoleStore provides explicit Blocked, Viewer and Operator policy with Corporate default denial. A fresh Linux selection of audit and role tests ran 44/44.",
     "next_action": "Verify real multi-pair live policy changes and owner controls in the Corporate Windows package."
   },
   {
@@ -51,8 +51,8 @@
   {
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
-    "review_commit": "b802d2b658bf7f60cb82ca59cf0be8b7a1ace596",
-    "evidence": "Bounded, in-memory 7z, nested text PDF and nested DOCX main-body paths produce virtual citations. A standalone runner executed all 32 GenericExtractorTests against the rebuilt production server on Linux, including exact virtual citations, no disk staging, oversize refusal and text-only PDF behavior. The later 168/168 combined Linux xUnit selection also ran the GenericExtractorTests class.",
+    "review_commit": "528d588c1b6159e06628cd04efb13d2f53835743",
+    "evidence": "Bounded, in-memory 7z, nested text PDF and nested DOCX main-body paths produce virtual citations. Conventional nested PPTX slide text now cites the exact package part, not presentation order. Linux production Release build and all 34 extractor test methods against that binary passed; 168 combined Linux xUnit tests previously passed before PPTX.",
     "next_action": "Complete remaining legacy Office, MSG, RAR, other nested OOXML and native end-to-end RAG acceptance."
   },
   {
@@ -110,5 +110,26 @@
     "review_commit": "3bd0b0986be91b1ca4de7be4dd3735d9133afbb5",
     "evidence": "Explicit portable ZIP auto-deployment applies the 8 GiB installer quota during transfer and checks the actual file before hashing or publication; ordinary non-deploy downloads retain their general limit. A real loopback HTTP oversized response was rejected without publish or install. Combined Linux xUnit suite 168/168, including exclusive lease contention and portable filename normalization.",
     "next_action": "Verify the configured Windows transfer path, seeded torrent and exact archive boundary on a disposable native host. Retain the broader historical download and native resource gate separately."
+  },
+  {
+    "id": "AUD-20261201-e82bece0fb55001a",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "3bd0b0986be91b1ca4de7be4dd3735d9133afbb5",
+    "evidence": "The hash-chained local owner audit captures role changes, remote pairing/tunnel, network policy and access-key changes in addition to plugins. Corporate mode does not dispatch events to webhooks. AuditLogServiceTests and PrincipalRoleStoreTests selection 44/44 on Linux.",
+    "next_action": "Validate clean Corporate owner permissions, ACLs, evidence retention and failure behavior under local enterprise restrictions."
+  },
+  {
+    "id": "AUD-20261201-fc1ea3afb65864a5",
+    "status": "OPEN",
+    "review_commit": "3bd0b0986be91b1ca4de7be4dd3735d9133afbb5",
+    "evidence": "A guarded install/remove and receipt-backed inventory for compatible ZIP mods exist. GamesTools links to installed-mods management. A selected group/mod/audit suite ran 49/49 on Linux.",
+    "next_action": "Implement separately consented disable/enable and update where supported, and game-specific compatibility/conflict awareness; verify Windows loader and recovery."
+  },
+  {
+    "id": "AUD-20261201-34be69ef675a2b8a",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "3bd0b0986be91b1ca4de7be4dd3735d9133afbb5",
+    "evidence": "GroupChatHistoryStore persists state and participant metadata. Settings offers recent history and reopen. A selected group/mod/audit suite ran 49/49 on Linux.",
+    "next_action": "Verify the real WinUI history flow across restart with local models and private profile boundaries."
   }
 ]
