@@ -186,6 +186,114 @@ VALUES($s,$p,$p,1,1,'hash','text','2026-01-01'); SELECT last_insert_rowid();";
         Assert.Throws<ArgumentException>(() => reopened.CompareAnn(Enumerable.Repeat("same", 5).ToArray(), 10, scope));
     }
 
+    [Fact]
+    public void Partition_bounds_enclose_simd_scores_for_high_dimensional_vectors()
+    {
+        const int dims = 2048;
+        var random = new Random(73);
+        float[] Make()
+        {
+            var v = Enumerable.Range(0, dims).Select(_ => (float)(random.NextDouble() * 2 - 1)).ToArray();
+            double norm = KnowledgeVectorPartitions.Norm(v);
+            for (int i = 0; i < v.Length; i++) v[i] = (float)(v[i] / norm);
+            return v;
+        }
+        var partitions = new KnowledgeVectorPartitions(dims, 1024 * 1024, 16);
+        var vectors = Enumerable.Range(0, 64).Select(_ => Make()).ToArray();
+        for (int i = 0; i < vectors.Length; i++) Assert.True(partitions.Add(i + 1, vectors[i]));
+        partitions.Seal();
+        Assert.Equal(4, partitions.Ranges.Count);
+        foreach (float[] query in Enumerable.Range(0, 10).Select(_ => Make()))
+        foreach (var range in partitions.Ranges)
+        {
+            double upper = KnowledgeVectorPartitions.UpperBound(range, query, KnowledgeVectorPartitions.Norm(query));
+            for (long id = range.First; id <= range.Last; id++)
+            {
+                var vector = vectors[(int)id - 1];
+                var acc = System.Numerics.Vector<float>.Zero;
+                int width = System.Numerics.Vector<float>.Count;
+                for (int i = 0; i < dims; i += width)
+                    acc += new System.Numerics.Vector<float>(query, i) * new System.Numerics.Vector<float>(vector, i);
+                double score = System.Numerics.Vector.Dot(acc, System.Numerics.Vector<float>.One);
+                Assert.True(score <= upper);
+            }
+        }
+    }
+
+    [Fact]
+    public void Partition_builder_rejects_bad_vectors_and_enforces_metadata_budget()
+    {
+        var partitions = new KnowledgeVectorPartitions(2, 536, 2);
+        Assert.True(partitions.Add(1, new[] { 1f, 0f }));
+        Assert.False(partitions.Add(1, new[] { 1f, 0f }));
+        Assert.False(partitions.Add(2, new[] { float.NaN, 0f }));
+        Assert.False(partitions.Add(2, new[] { 5f, 0f }));
+        Assert.True(partitions.Add(2, new[] { 0f, 1f }));
+        Assert.False(partitions.Add(3, new[] { 1f, 0f }));
+        partitions.Seal();
+        Assert.Single(partitions.Ranges);
+        Assert.Null(partitions.Rank(new[] { float.PositiveInfinity, 0f }));
+        Assert.Null(partitions.Rank(new[] { 1f }));
+    }
+
+    [Fact]
+    [Trait("Category", "Scale")]
+    public void Partition_search_matches_full_scan_over_more_than_100000_scoped_vectors()
+    {
+        using var index = Create();
+        Seed("allowed", 102400, 0);
+        Seed("private", 600, 0);
+        using var c = Open();
+        var partitions = new KnowledgeVectorPartitions(2, 1024 * 1024);
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = @"SELECT k.id,k.embedding FROM kn_chunks k
+JOIN kn_files f ON f.id=k.file_id WHERE f.source_id='allowed' ORDER BY k.id;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var vector = new float[2];
+                Buffer.BlockCopy((byte[])reader.GetValue(1), 0, vector, 0, 8);
+                Assert.True(partitions.Add(reader.GetInt64(0), vector));
+            }
+        }
+        partitions.Seal();
+        Assert.Equal(102400, partitions.Count);
+        Assert.Equal(100, partitions.Ranges.Count);
+        var scope = new[] { "allowed" };
+        foreach (string question in Queries)
+        foreach (int k in new[] { 1, 10, 48 })
+        {
+            float[] query = _embedder.TryEmbed(question);
+            var expected = index.VectorScores(c, query, k, scope, _embedder.Identity.StableKey, -1, default);
+            var actual = index.VectorScores(c, query, k, scope, _embedder.Identity.StableKey, -1, default, partitions);
+            Assert.Equal(expected.ToArray(), actual.ToArray());
+            Assert.All(actual, hit => Assert.InRange(hit.Id, 1L, 102400L));
+        }
+    }
+
+    [Fact]
+    public void Equal_score_candidates_keep_same_order_and_thresholds_as_full_scan()
+    {
+        using var index = Create();
+        Seed("a", 16, 0);
+        using var c = Open();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "UPDATE kn_chunks SET embedding=$v;";
+            cmd.Parameters.AddWithValue("$v", Blob(new[] { 1f, 0f }));
+            cmd.ExecuteNonQuery();
+        }
+        var partitions = new KnowledgeVectorPartitions(2, 4096, 4);
+        for (int i = 1; i <= 16; i++) Assert.True(partitions.Add(i, new[] { 1f, 0f }));
+        partitions.Seal();
+        float[] query = { 1f, 0f };
+        var scope = new[] { "a" };
+        var result = index.VectorScores(c, query, 3, scope, _embedder.Identity.StableKey, 1, default, partitions);
+        Assert.Equal(new long[] { 1, 2, 3 }, result.Select(x => x.Id).ToArray());
+        Assert.Empty(index.VectorScores(c, query, 3, scope, _embedder.Identity.StableKey, 1.1f, default, partitions));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }
