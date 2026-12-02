@@ -51,7 +51,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
         long entryCap = Math.Clamp(sink.Limits.MaxCharacters, 64L << 10, 32L << 20);
         var listing = new List<string>();
         int seen = 0, unsafeNames = 0, links = 0, failed = 0, suspicious = 0, tooDeep = 0;
-        int pdfSizeLimited = 0, pdfPageLimited = 0, pdfWithoutText = 0, docxLimited = 0, pptxLimited = 0, xlsxLimited = 0;
+        int pdfSizeLimited = 0, pdfPageLimited = 0, pdfWithoutText = 0, docxLimited = 0, pptxLimited = 0, xlsxLimited = 0, msgLimited = 0, msgWithoutBody = 0;
         bool stopped = false;
 
         bool Visit(Item it)
@@ -72,14 +72,16 @@ internal sealed class ArchiveExtractor : StreamExtractor
             bool docx = extension.Equals(".docx", StringComparison.OrdinalIgnoreCase);
             bool pptx = extension.Equals(".pptx", StringComparison.OrdinalIgnoreCase);
             bool xlsx = extension.Equals(".xlsx", StringComparison.OrdinalIgnoreCase);
-            bool boundedBinary = pdf || docx || pptx || xlsx;
+            bool msg = extension.Equals(".msg", StringComparison.OrdinalIgnoreCase);
+            bool boundedBinary = pdf || docx || pptx || xlsx || msg;
             if (ex == null && !plain && !boundedBinary) return true;
             void NoteBinaryLimit()
             {
                 if (pdf) pdfSizeLimited++;
                 else if (docx) docxLimited++;
                 else if (pptx) pptxLimited++;
-                else xlsxLimited++;
+                else if (xlsx) xlsxLimited++;
+                else msgLimited++;
             }
             if (ex is ArchiveExtractor && sink.ArchiveDepth >= MaxDepth) { tooDeep++; return true; }
             if (sink.ExpandedBytes >= totalBudget) { sink.Truncated = true; stopped = true; return false; }
@@ -89,6 +91,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
             if (boundedBinary)
             {
                 cap = Math.Min(cap, sink.Limits.MaxStructuredFileBytes);
+                if (msg) cap = Math.Min(cap, CompoundFile.MaxArchiveMessageBytes);
                 if (cap <= 0 || it.Size > cap)
                 {
                     NoteBinaryLimit();
@@ -141,6 +144,12 @@ internal sealed class ArchiveExtractor : StreamExtractor
                 {
                     if (!ArchiveWorkbookTextReader.Read(ms, sink, totalBudget - sink.ExpandedBytes)) { xlsxLimited++; sink.Truncated = true; }
                 }
+                else if (msg)
+                {
+                    var (hasBody, withinLimits) = ArchiveMsgTextReader.Read(ms.ToArray(), sink);
+                    if (!withinLimits) { msgLimited++; sink.Truncated = true; }
+                    else if (!hasBody) msgWithoutBody++;
+                }
                 else (ex ?? new SourceCodeExtractor()).Read(ms, Path.GetFileName(safe), sink);
             }
             catch (OperationCanceledException) { throw; }
@@ -173,6 +182,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
         if (docxLimited > 0) notes.Add(docxLimited + " DOCX entries exceeded the available package or document XML limits");
         if (pptxLimited > 0) notes.Add(pptxLimited + " PPTX entries exceeded the available package or slide XML limits");
         if (xlsxLimited > 0) notes.Add(xlsxLimited + " XLSX entries exceeded the available package, worksheet or shared-string limits");
+        if (msgLimited > 0) notes.Add(msgLimited + " MSG entries exceeded the available message or Unicode text limits");
+        if (msgWithoutBody > 0) notes.Add(msgWithoutBody + " MSG entries had no supported Unicode plain-text body");
         if (pdfPageLimited > 0) notes.Add(pdfPageLimited + " PDF entries exceeded the " + MaxPdfPages + "-page limit");
         if (pdfWithoutText > 0) notes.Add(pdfWithoutText + " PDF entries had no text layer (archive OCR is not used)");
         if (stopped) notes.Add("entry or size limit reached");

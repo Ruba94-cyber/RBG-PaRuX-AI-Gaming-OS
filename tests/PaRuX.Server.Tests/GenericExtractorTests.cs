@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
 using System.Formats.Tar;
@@ -695,6 +696,103 @@ public sealed class GenericExtractorTests : IDisposable
                 new SheetXml.Sheet { Id = book.GetIdOfPart(second), SheetId = 2U, Name = "Extra notes" }));
         }
         return buffer.ToArray();
+    }
+
+    [Fact]
+    public void Nested_msg_indexes_only_root_unicode_plain_text_without_writes()
+    {
+        const string archiveName = "mail.zip";
+        byte[] nested = ZipBytes(("notes/memo.msg", MessageBytes(plainBody: true)));
+        File.WriteAllBytes(P(archiveName), ZipBytes(("nested.zip", nested)));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Equal(DocumentTier.Structured, doc.Tier);
+        Assert.False(doc.Truncated);
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "mail.zip!nested.zip!notes/memo.msg > subject"
+            && s.Text == "Synthetic garden memo");
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "mail.zip!nested.zip!notes/memo.msg > body"
+            && s.Text == "Library meetup on Friday.\nBring the blue notebook.");
+        Assert.DoesNotContain("Attachment-only potting mix", doc.FullText);
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void Archive_msg_without_unicode_plain_body_reports_omission_and_leaves_other_parts_unread()
+    {
+        const string archiveName = "html-mail.zip";
+        File.WriteAllBytes(P(archiveName), ZipBytes(("html.msg", MessageBytes(plainBody: false))));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Contains("Synthetic garden memo", doc.FullText);
+        Assert.Contains("no supported Unicode plain-text body", doc.Note);
+        Assert.DoesNotContain("HTML-only library note", doc.FullText);
+        Assert.DoesNotContain("Attachment-only potting mix", doc.FullText);
+        Assert.DoesNotContain(doc.Segments, s => s.Position.Heading == "html-mail.zip!html.msg > body");
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    // Synthetic MS-CFB v3/MS-OXMSG. One FAT, two directory sectors, one mini-FAT,
+    // a root mini stream with subject and body, and a distinct inert attachment.
+    private static byte[] MessageBytes(bool plainBody)
+    {
+        const uint End = 0xfffffffe, Free = 0xffffffff, FatSector = 0xfffffffd;
+        const int Sector = 512, Mini = 64;
+        byte[] data = new byte[6 * Sector];
+        void U16(int position, ushort value) => BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(position), value);
+        void U32(int position, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(position), value);
+        const int Fat = Sector, Directory = 2 * Sector, MiniFat = 4 * Sector, MiniData = 5 * Sector;
+        byte[] subject = Encoding.Unicode.GetBytes("Synthetic garden memo\0");
+        byte[] body = plainBody ? Encoding.Unicode.GetBytes("Library meetup on Friday.\r\nBring the blue notebook.\0")
+            : Encoding.UTF8.GetBytes("<p>HTML-only library note</p>");
+        byte[] attachment = Encoding.ASCII.GetBytes("Attachment-only potting mix");
+        byte[] messageClass = Encoding.Unicode.GetBytes("IPM.Note\0");
+        string bodyName = plainBody ? "__substg1.0_1000001F" : "__substg1.0_10130102";
+
+        Convert.FromHexString("D0CF11E0A1B11AE1").CopyTo(data, 0);
+        U16(24, 0x003e); U16(26, 3); U16(28, 0xfffe); U16(30, 9); U16(32, 6);
+        U32(44, 1); U32(48, 1); U32(56, 4096); U32(60, 3); U32(64, 1); U32(68, End);
+        for (int i = 0; i < 109; i++) U32(76 + i * 4, Free);
+        U32(76, 0);
+        for (int i = 0; i < Sector / 4; i++) { U32(Fat + i * 4, Free); U32(MiniFat + i * 4, Free); }
+        U32(Fat, FatSector); U32(Fat + 4, 2); U32(Fat + 8, End); U32(Fat + 12, End); U32(Fat + 16, End);
+        U32(MiniFat, End); U32(MiniFat + 4, body.Length > Mini ? 2U : End);
+        U32(MiniFat + 8, body.Length > Mini ? End : Free);
+        U32(MiniFat + 12, End); U32(MiniFat + 16, 5); U32(MiniFat + 20, End);
+        U32(MiniFat + 24, End); U32(MiniFat + 28, End);
+
+        void Entry(int id, string name, byte type, byte colour, uint left, uint right, uint child, uint start, int size)
+        {
+            int p = Directory + id * 128;
+            byte[] unicode = Encoding.Unicode.GetBytes(name + "\0");
+            unicode.CopyTo(data, p); U16(p + 64, (ushort)unicode.Length);
+            data[p + 66] = type; data[p + 67] = colour;
+            U32(p + 68, left); U32(p + 72, right); U32(p + 76, child);
+            U32(p + 116, start); U32(p + 120, (uint)size);
+        }
+        Entry(0, "Root Entry", 5, 1, Free, Free, 2, 4, Sector);
+        Entry(1, "__substg1.0_0037001F", 2, 1, 6, Free, Free, 0, subject.Length);
+        Entry(2, bodyName, 2, 1, 1, 5, Free, 1, body.Length);
+        Entry(3, "__attach_version1.0_#00000000", 1, 0, Free, Free, 4, 0, 0);
+        Entry(4, "__substg1.0_37010102", 2, 1, Free, 7, Free, 3, attachment.Length);
+        Entry(5, "__properties_version1.0", 2, 1, Free, 3, Free, 4, 96);
+        Entry(6, "__substg1.0_001A001F", 2, 0, Free, Free, Free, 6, messageClass.Length);
+        Entry(7, "__properties_version1.0", 2, 0, Free, Free, Free, 7, 40);
+        subject.CopyTo(data, MiniData);
+        body.CopyTo(data, MiniData + Mini);
+        attachment.CopyTo(data, MiniData + 3 * Mini);
+        messageClass.CopyTo(data, MiniData + 6 * Mini);
+        int rootProperties = MiniData + 4 * Mini;
+        U32(rootProperties + 12, 1); U32(rootProperties + 20, 1);
+        void Prop(int p, uint tag, uint value) { U32(p, tag); U32(p + 4, 6); U32(p + 8, value); }
+        Prop(rootProperties + 32, 0x001a001f, (uint)messageClass.Length);
+        Prop(rootProperties + 48, 0x0037001f, (uint)subject.Length);
+        Prop(rootProperties + 64, plainBody ? 0x1000001fU : 0x10130102U, (uint)body.Length);
+        Prop(rootProperties + 80, 0x340d0003, 0x00040000);
+        Prop(MiniData + 7 * Mini + 8, 0x37010102, (uint)attachment.Length);
+        Prop(MiniData + 7 * Mini + 24, 0x37050003, 1); // by-value inert attachment
+        return data;
     }
 
     [Fact]

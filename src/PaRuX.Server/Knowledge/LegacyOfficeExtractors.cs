@@ -11,6 +11,8 @@ namespace PaRuX.Server.Knowledge;
 internal sealed class CompoundFile
 {
     internal const long MaxFileBytes = 256L * 1024 * 1024;
+    internal const long MaxArchiveMessageBytes = 8L * 1024 * 1024;
+    private const long MaxArchiveDirectoryBytes = 1024L * 1024;
     internal static byte[] ReadBounded(string path)
     {
         if (new FileInfo(path).Length > MaxFileBytes) throw new InvalidDataException("File is larger than the 256 MB limit for legacy Office files.");
@@ -29,6 +31,8 @@ internal sealed class CompoundFile
     private readonly uint[] _fat;
     private readonly uint[] _miniFat;
     private byte[]? _miniStream;
+    private readonly bool _boundedArchive;
+    private List<uint>? _boundedMiniMap;
     public IReadOnlyList<Entry> Entries { get; }
     public Entry Root => Entries[0];
 
@@ -43,17 +47,25 @@ internal sealed class CompoundFile
         catch (Exception) { return false; }
     }
 
-    public CompoundFile(byte[] data)
+    public CompoundFile(byte[] data, bool boundedArchive = false)
     {
         _d = data;
+        _boundedArchive = boundedArchive;
         if (data.Length < 512 || data[0] != 0xD0 || data[1] != 0xCF || data[2] != 0x11 || data[3] != 0xE0)
             throw new InvalidDataException("Not an OLE compound file.");
         int sectorShift = U16(30), miniShift = U16(32);
         if (sectorShift is < 7 or > 16 || miniShift is < 4 or > 12) throw new InvalidDataException("Invalid sector size.");
         _sectorSize = 1 << sectorShift; _miniSize = 1 << miniShift;
+        if (_boundedArchive && (data.LongLength > MaxArchiveMessageBytes ||
+            sectorShift is not (9 or 12) || miniShift != 6 || U16(28) != 0xfffe ||
+            U16(26) != (sectorShift == 9 ? 3 : 4) || data.Length % _sectorSize != 0 ||
+            data[4] != 0xA1 || data[5] != 0xB1 || data[6] != 0x1A || data[7] != 0xE1))
+            throw new InvalidDataException("Unsupported archive compound file structure.");
         int numFat = I32(44); uint dirStart = U32(48); _miniCutoff = I32(56);
         uint miniFatStart = U32(60); int numMiniFat = I32(64); uint difatStart = U32(68); int numDifat = I32(72);
-        long maxSectors = Math.Max(1, (data.LongLength - 512) / _sectorSize + 1);
+        long maxSectors = _boundedArchive ? data.LongLength / _sectorSize - 1
+            : Math.Max(1, (data.LongLength - 512) / _sectorSize + 1);
+        if (_boundedArchive && _miniCutoff != 4096) throw new InvalidDataException("Invalid mini stream cutoff.");
         if (numFat < 0 || numFat > maxSectors || numMiniFat < 0 || numMiniFat > maxSectors || numDifat < 0 || numDifat > maxSectors) throw new InvalidDataException("Invalid FAT size.");
 
         var fatSectors = new List<uint>();
@@ -65,6 +77,8 @@ internal sealed class CompoundFile
             for (int i = 0; i < _sectorSize / 4 - 1 && fatSectors.Count < numFat; i++) { uint s = U32(off + i * 4); if (s != FreeSect) fatSectors.Add(s); }
             dif = U32(off + _sectorSize - 4);
         }
+        if (_boundedArchive && (fatSectors.Count != numFat || fatSectors.Distinct().Count() != numFat))
+            throw new InvalidDataException("Invalid archive FAT sectors.");
         var fat = new uint[fatSectors.Count * (_sectorSize / 4)];
         for (int f = 0; f < fatSectors.Count; f++)
         {
@@ -73,7 +87,7 @@ internal sealed class CompoundFile
         }
         _fat = fat;
 
-        byte[] dir = ReadChain(dirStart, long.MaxValue);
+        byte[] dir = _boundedArchive ? ReadBoundedChain(dirStart, null, MaxArchiveDirectoryBytes) : ReadChain(dirStart, long.MaxValue);
         var entries = new List<Entry>();
         for (int p = 0; p + 128 <= dir.Length && entries.Count < 200_000; p += 128)
         {
@@ -89,7 +103,9 @@ internal sealed class CompoundFile
         if (entries.Count == 0 || entries[0].Type != 5) throw new InvalidDataException("Missing root entry.");
         Entries = entries;
 
-        byte[] mf = miniFatStart is EndOfChain or FreeSect ? Array.Empty<byte>() : ReadChain(miniFatStart, long.MaxValue);
+        byte[] mf = _boundedArchive
+            ? ReadBoundedChain(miniFatStart, (long)numMiniFat * _sectorSize, MaxArchiveDirectoryBytes)
+            : miniFatStart is EndOfChain or FreeSect ? Array.Empty<byte>() : ReadChain(miniFatStart, long.MaxValue);
         _miniFat = new uint[mf.Length / 4];
         for (int i = 0; i < _miniFat.Length; i++) _miniFat[i] = BitConverter.ToUInt32(mf, i * 4);
     }
@@ -135,9 +151,73 @@ internal sealed class CompoundFile
         return ms.ToArray();
     }
 
+    private List<uint> BoundedArchiveSectorMap(uint start, long? size, long cap)
+    {
+        cap = Math.Min(cap, _d.LongLength - _sectorSize);
+        if (size < 0 || size > cap) throw new InvalidDataException("Archive compound stream exceeded its size limit.");
+        long need = size.HasValue ? (size.Value + _sectorSize - 1) / _sectorSize : cap / _sectorSize;
+        var sectors = new List<uint>();
+        var seen = new HashSet<uint>();
+        uint sector = start;
+        while (sectors.Count < need && sector != EndOfChain)
+        {
+            if (sector >= _fat.Length || !seen.Add(sector)) throw new InvalidDataException("Invalid archive compound chain.");
+            _ = SectorOffset(sector);
+            sectors.Add(sector);
+            sector = _fat[sector];
+        }
+        if (size.HasValue ? sectors.Count != need : sector != EndOfChain)
+            throw new InvalidDataException("Invalid or oversized archive compound chain.");
+        return sectors;
+    }
+
+    private byte[] ReadBoundedChain(uint start, long? size, long cap)
+    {
+        var sectors = BoundedArchiveSectorMap(start, size, cap);
+        byte[] output = new byte[checked((int)(size ?? (long)sectors.Count * _sectorSize))];
+        int copied = 0;
+        foreach (uint sector in sectors)
+        {
+            int take = Math.Min(_sectorSize, output.Length - copied);
+            Buffer.BlockCopy(_d, (int)SectorOffset(sector), output, copied, take);
+            copied += take;
+        }
+        return output;
+    }
+
+    // Only copy the selected mini-sector contents. Mapping the root regular sectors does
+    // not materialize the whole mini stream, which can include unrelated attachment data.
+    private byte[] ReadBoundedMini(Entry entry)
+    {
+        _boundedMiniMap ??= BoundedArchiveSectorMap(Root.Start, Root.Size, MaxArchiveMessageBytes);
+        byte[] output = new byte[checked((int)entry.Size)];
+        var seen = new HashSet<uint>();
+        int copied = 0;
+        uint sector = entry.Start;
+        while (copied < output.Length)
+        {
+            int take = Math.Min(_miniSize, output.Length - copied);
+            long offset = (long)sector * _miniSize;
+            if (sector >= _miniFat.Length || !seen.Add(sector) || offset + take > Root.Size)
+                throw new InvalidDataException("Invalid archive mini stream chain.");
+            int regularIndex = (int)(offset / _sectorSize);
+            long physical = SectorOffset(_boundedMiniMap[regularIndex]) + offset % _sectorSize;
+            Buffer.BlockCopy(_d, (int)physical, output, copied, take);
+            copied += take;
+            sector = _miniFat[sector];
+        }
+        return output;
+    }
+
     public byte[] ReadStream(Entry e)
     {
         if (e.Type != 2) return Array.Empty<byte>();
+        if (_boundedArchive)
+        {
+            if (e.Size < 0 || e.Size > MaxArchiveMessageBytes) throw new InvalidDataException("Invalid archive compound stream size.");
+            if (e.Size == 0) return Array.Empty<byte>();
+            return e.Size < _miniCutoff ? ReadBoundedMini(e) : ReadBoundedChain(e.Start, e.Size, MaxArchiveMessageBytes);
+        }
         if (e.Size > int.MaxValue / 2) throw new InvalidDataException("Stream too large.");
         return e.Size < _miniCutoff ? ReadMini(e.Start, e.Size) : ReadChain(e.Start, e.Size);
     }
