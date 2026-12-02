@@ -11,9 +11,9 @@ plan records the later signed 4.10.0 release, which does not certify subsequent 
 | Selected automated tests | Linux and Android targeted selections passed, including SQLite quota recovery, nested archive extraction and Model Hub lifecycle. See the traceability matrix for individual evidence boundaries; the mandatory suite is not complete |
 | Critical branch coverage | [Measured scoped Linux baseline](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md) is below the required 90%; no full-candidate coverage claim |
 | Native Windows, Corporate clean PC and Gaming hardware | Not verified on current source; Corporate archive-bound results and a host prerequisite inventory are available |
-| Android companion | Gradle unit tests 102/102; unsigned technical APK built and source verified at `c65dde2c`. Paired-device acceptance, including persistence after restart, has not run |
+| Android companion | Gradle unit tests 102/102; unsigned technical APK rebuilt and source embedded in the APK at `9f472678`. Paired-device acceptance, including persistence after restart, has not run |
 | UX, security audit and performance | No current release-wide sign-off. The .NET Core dependency audit reported no vulnerable NuGet dependencies for the tested package graph; it does not cover WinUI, Android, native assets or product behavior |
-| Artifacts and signing handoff | Technical APK: 4,534,774 bytes; SHA-256 `8d0f275b71c7b9ef4cb011df10e4d71f94c4ae07d1e36a662fb6462b6341a3c4`. No current complete candidate set or signing handoff |
+| Artifacts and signing handoff | Technical APK: 4,534,774 bytes; SHA-256 `45ed769a04a012cd3955b4ac19867ded87e87037c2d7410080456a36a6ae2d4a`. No current complete candidate set or signing handoff |
 
 ## Candidate evidence dashboard
 

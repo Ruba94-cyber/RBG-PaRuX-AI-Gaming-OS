@@ -29,3 +29,15 @@ failing paths and new tests. The same instrumented type patterns now cover
 additional source files added since the baseline, so the denominators are not
 directly comparable. Measured counts were **1,852 / 2,656 branches** (69.73%
 rounded from exact counts, Coverlet console 69.72%). The 90% gate still fails.
+
+## Expanded source and skills coverage
+
+A clean Release build of `98bb9f7eb2685277bebc36824ca8e7efad2b2bb6`
+ran the 13 classes above plus `KnowledgeSkillsTests`, `KnowledgeBrowserToolsTests`
+and `KnowledgeSpreadsheetHeaderTests`. All 16 classes are present in the TRX:
+**414 passed, 0 failed, 0 reported skipped**. The selected instrumented Core
+types had **2,026 / 2,792 branches covered (72.56%)**, below the required
+90%. This source also includes nested Word 97, faster scoped retrieval and the
+real partition comparison fixtures; scope and denominator are not identical
+to earlier runs. No Windows, physical performance or release-wide percentage
+is inferred from this evidence.

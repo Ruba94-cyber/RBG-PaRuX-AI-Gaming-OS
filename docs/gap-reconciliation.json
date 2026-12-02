@@ -3,7 +3,7 @@
     "id": "AUD-20261201-d869c309eb1eae64",
     "status": "SOURCE VERIFIED",
     "review_commit": "c65dde2c5f76e6f4a5f35d3730c8966cddc35ab0",
-    "evidence": "Core media options are wired to Android. The Android Gradle Debug unit suite ran 102/102 tests with JDK 17; saved chats include older media navigation and metadata-only media history. An unsigned APK was built and its embedded source commit checked.",
+    "evidence": "Core media options are wired to Android. The Android Gradle Debug unit suite ran 102/102 tests with JDK 17; saved chats include older media navigation and metadata-only media history. An unsigned APK was built and its embedded source commit checked. Rebuilt unsigned APK and retested all 102 Gradle cases on clean 9f472678; the exact source marker was verified inside classes.dex.",
     "next_action": "Verify paired-device generation and persistence against the real Windows runtime, including app/Core restart, older results and job expiry."
   },
   {
@@ -159,5 +159,12 @@
     "review_commit": "98bb9f7eb2685277bebc36824ca8e7efad2b2bb6",
     "evidence": "Core uses an actually bindable loopback port and publishes it in its discovery bootstrap. Both local CorePortSelectionTests passed using Linux sockets.",
     "next_action": "Verify Windows excluded port ranges and a native shell/Core startup handoff after the preferred port is unavailable."
+  },
+  {
+    "id": "AUD-20261201-901a8cfc1ebe6015",
+    "status": "OPEN",
+    "review_commit": "6b8bee336525a1cceea1f9777e00122d66a5ae58",
+    "evidence": "Local redacted capability discovery is on main; an internal tenant-bound Microsoft PKCE/state transaction now compiles and passes 25 focused tests with no route, network or token storage.",
+    "next_action": "Complete supported public-client exchange, verified tenant/account, protected tokens and revocation, user-facing account center, provider errors, and live delegated acceptance."
   }
 ]
