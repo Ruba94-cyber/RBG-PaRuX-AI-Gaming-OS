@@ -94,7 +94,10 @@ public sealed class MediaGenerationService
         if (type is "custom" or "imported" && string.IsNullOrWhiteSpace(request.CustomWorkflowId))
             throw new InvalidDataException(type + " requires customWorkflowId.");
 
+        MediaNegativePrompt.ValidateRequest(request, type);
         using IDisposable routingScope = MediaRoutingContext.Begin(request.Prompt);
+        if (MediaNegativePrompt.Normalize(request.NegativePrompt) != null)
+            MediaNegativePrompt.ValidateForImage(MediaCheckpointResolution.ResolveForJob("image"), request.NegativePrompt);
         progress?.Report(("Waiting for exclusive media GPU", 1, null));
         await using MediaExecutionCoordinator.Lease executionLease = await MediaExecutionCoordinator.Current
             .AcquireAsync("media:" + type, ct).ConfigureAwait(false);
@@ -153,7 +156,7 @@ public sealed class MediaGenerationService
 
             ComfyWorkflowRunner.MediaResult result = type switch
             {
-                "image" => await _comfy.RunImageAsync(request.Prompt.Trim(), seed, width, height, runCt, liveProgress, skipPromptRefinement: request.PromptAlreadyReviewed, loras: request.Loras),
+                "image" => await _comfy.RunImageAsync(request.Prompt.Trim(), seed, width, height, runCt, liveProgress, skipPromptRefinement: request.PromptAlreadyReviewed, loras: request.Loras, negativePrompt: request.NegativePrompt),
                 "video" => await _comfy.RunVideoAsync(request.Prompt.Trim(), seed, width, height, duration, fps, steps, runCt, liveProgress,
                     skipPromptRefinement: request.PromptAlreadyReviewed,
                     startImage: string.IsNullOrWhiteSpace(request.SourceImageBase64)
