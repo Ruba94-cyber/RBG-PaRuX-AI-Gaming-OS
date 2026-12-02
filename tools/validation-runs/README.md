@@ -108,3 +108,9 @@ The [CycloneDX 1.5](https://cyclonedx.org/docs/1.5/json/) report links the
 declared revision and APK checksum to that Android dependency graph. It does
 not infer release-wide dependency licenses, bytecode kept by R8, trust of a
 self-supplied manifest, or Windows/Corporate contents.
+
+Optional evidence for the same scoped Android BOM:
+`python3 tools/validation-runs/android-maven-license-evidence.py --runtime-sbom <runtime.cdx.json> --gradle-module-cache <GRADLE_USER_HOME>/caches/modules-2/files-2.1`.
+It reports only direct cached POM declarations and hashes the metadata used.
+Missing or ambiguous declarations remain explicit; this does not infer
+inherited licenses, decide obligations, or replace third-party notices.
