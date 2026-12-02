@@ -200,4 +200,46 @@ public sealed class MediaCapabilityRoutingTests : IDisposable
         Assert.NotEmpty(dto.Trace);
         Assert.Equal("live", MediaCapabilityRouting.BuildStatus("coding", new CapabilityModeOverride { Capability = "coding" }).State);
     }
+
+    private static MediaCatalogueVariant StandardZImageVariant() =>
+        MediaCatalogue.Shipped.Families.Single(f => f.Id == "z-image").Variants
+            .First(v => v.Lane == "standard" && v.FileName.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase));
+
+    [Fact]
+    public void Explicit_job_choice_resolves_only_the_requested_variant_and_does_not_change_the_saved_pin()
+    {
+        var variant = StandardZImageVariant();
+        string file = Path.Combine(LocalAiPaths.DiffusionModelsPath, variant.FileName);
+        WriteZImageHeader(file);
+        WriteZImageHeader(Path.Combine(LocalAiPaths.DiffusionModelsPath, "pinned.safetensors"));
+        LocalAiPaths.SetMediaCheckpointOverride("image", "pinned.safetensors");
+        Facts(new() { [variant.FileName] = Good() });
+        MediaCatalogueLive.HardwareOverride = new MediaHardware(128L << 30, 128L << 30);
+
+        var option = Assert.Single(MediaJobModelSelection.List("image"));
+        Assert.Equal(variant.Id, option.Id);
+        var chosen = MediaJobModelSelection.Resolve("image", variant.Id);
+        Assert.NotNull(chosen);
+        Assert.Equal(variant.FileName, chosen!.File);
+        Assert.Equal("z-image", chosen.FamilyId);
+        Assert.Equal("pinned.safetensors", LocalAiPaths.GetMediaCheckpointOverride("image"));
+        Assert.Null(MediaJobModelSelection.Resolve("image", null));
+        Assert.Throws<InvalidDataException>(() => MediaJobModelSelection.Resolve("video", variant.Id));
+        File.Delete(file);
+        Assert.Empty(MediaJobModelSelection.List("image"));
+        Assert.Throws<InvalidDataException>(() => MediaJobModelSelection.Resolve("image", variant.Id));
+        Assert.Equal("pinned.safetensors", LocalAiPaths.GetMediaCheckpointOverride("image"));
+    }
+
+    [Fact]
+    public void Explicit_job_selection_never_overrides_force_or_a_corrupt_routing_policy()
+    {
+        var variant = StandardZImageVariant();
+        SetMode("image.generate", "force", "owner-choice.safetensors");
+        Assert.Empty(MediaJobModelSelection.List("image"));
+        Assert.Throws<InvalidDataException>(() => MediaJobModelSelection.Resolve("image", variant.Id));
+        Directory.CreateDirectory(MediaCapabilityRouting.CapabilityModeRoot!);
+        File.WriteAllText(Path.Combine(MediaCapabilityRouting.CapabilityModeRoot!, "capability-mode-overrides.json"), "{not json");
+        Assert.Throws<InvalidDataException>(() => MediaJobModelSelection.Resolve("image", variant.Id));
+    }
 }
