@@ -73,7 +73,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var voiceJob: Job? = null
     private var streamClient: ChatStreamClient? = null
     private var voiceSpeechStreamClient: SpeechStreamClient? = null
-    private var mediaReceiptClient: PaRuXHttpClient.AuthenticatedClient? = null
+    private var mediaReceiptClient: java.lang.ref.WeakReference<PaRuXHttpClient.AuthenticatedClient>? = null
 
     fun canCreateMedia(): Boolean {
         val s = _state.value
@@ -118,7 +118,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 if (receipt.id.isBlank()) throw IllegalStateException("Missing job receipt")
                 // Even if the UI changed while admission was in flight, the
                 // acknowledged job belongs to the original PC, not the new one.
-                mediaReceiptClient = client
+                mediaReceiptClient = java.lang.ref.WeakReference(client)
                 _state.value = _state.value.copy(mediaReceipt = receipt)
                 if (container.client.value === client && _state.value.current.id == expectedConversation &&
                     !_state.value.incognito) onAccepted()
@@ -134,7 +134,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun receiptMatchesConnection(): Boolean =
-        mediaReceiptClient != null && mediaReceiptClient === container.client.value
+        container.client.value?.let { mediaReceiptClient?.get() === it } == true
 
     fun dismissMediaReceipt() {
         mediaReceiptClient = null
