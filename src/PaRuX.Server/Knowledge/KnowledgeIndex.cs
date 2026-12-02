@@ -732,6 +732,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
         int files, chunks;
         lock (_gate)
         {
+            DropAnn("Knowledge source removed; ANN released.");
             using SqliteConnection c = Open();
             Exec(c, "PRAGMA secure_delete=ON;");
             files = Convert.ToInt32(Scalar(c, "SELECT COUNT(*) FROM kn_files WHERE source_id=$s;", ("$s", sourceId)));
@@ -778,6 +779,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
         bool sidecarsGone = true;
         lock (_gate)
         {
+            DropAnn("Knowledge deletion requested; ANN released.");
             using (SqliteConnection c = Open())
             {
                 Exec(c, "PRAGMA secure_delete=ON;");
