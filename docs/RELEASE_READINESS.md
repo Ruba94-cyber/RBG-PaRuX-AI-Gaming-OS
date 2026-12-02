@@ -1,3 +1,19 @@
+## Current development checkpoint (2026-12-02)
+
+**Not release-ready.** No new unsigned candidate set or Windows acceptance was produced.
+See the [master gap register](MASTER_GAP_REGISTER.md) and [traceability matrix](REQUIREMENTS_TRACEABILITY_MATRIX.md)
+for this tranche. The 4.1.0 material below is historical; the December 1 execution
+plan records the later signed 4.10.0 release, which does not certify subsequent main changes.
+
+| Gate | Current evidence |
+|---|---|
+| Requirements and gap closure | Reconciliation in progress; no full mandatory totals yet |
+| Selected Core and VS Code tests | Linux 81/81 and 63/63 respectively for the documented selections; not the full mandatory suite |
+| Native Windows, Corporate clean PC and Gaming hardware | Not verified on current source |
+| Android companion | History work in progress; current APK/device and persistence acceptance not run |
+| UX, security audit and performance | No current release-wide sign-off |
+| Artifacts and signing handoff | No new candidate manifest or packages |
+
 > **2026-11-25:** the Standard Portable distribution is discontinued; the portable rows and paragraphs below are historical. Distributions: MSI, Corporate Lite (portable), APK.
 
 # Release readiness

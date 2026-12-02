@@ -1,0 +1,22 @@
+# Requirements traceability matrix
+
+Initial confirmed release evidence for the 2 December 2026 tranche. This is
+not the full set of mandatory requirements. Historical tests only support their
+original source and artifact. See the [gap register](MASTER_GAP_REGISTER.md).
+Raw local reports are not for commit or public sharing.
+
+| Requirement | Component / implementation | Acceptance test | Result | Evidence revision |
+|---|---|---|---|---|
+| PRX-COR-001: strict acceptance cannot pass when a required stage is missing or malformed | Corporate evaluator | `tests/corporate/test-grounded-acceptance.ps1` | PASS, PowerShell on Linux | `180ef301` |
+| PRX-COR-002: clean standard-user CPU-only package starts offline and answers from a synthetic corpus | Corporate Windows package | `tests/corporate/measure-corporate-lite.ps1 -ZipPath <bundled-zip> -EnforceAcceptance -UnicodeSpacesPath -ReadOnlyDataRoot` | BLOCKED in available Linux environment | None for current candidate |
+| PRX-QA-001a: missing, failed and zero-test reports cannot pass | TRX parser | `tools/validation-runs/test-trx-evidence.ps1` and actual Linux PASS/FAIL TRX cross-check | PASS | `12d43af0` |
+| PRX-QA-001b: Windows suites generate unique evidence by suite and reject skipped AppContainer execution | Local Windows runner | `tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke -UiSmoke` | NOT RUN on Windows; Linux platform refusal checked | `12d43af0` (source only) |
+| PRX-MEDIA-001: selected artifacts resolve only within saved-output boundaries | Core output validation and recovery | `ComfySavedOutputValidatorTests`, `MediaJobRecoveryTests` | PASS in a selected Linux suite (81/81); Windows NOT RUN | `4ea017b9` |
+| PRX-AND-001: completed non-private turn is available in history after Core restart | Android companion/Core | Pair and send known turn; restart isolated Core with the same data directory; reopen history and verify exact conversation and turns | NOT RUN | Not on main |
+| PRX-AND-002: completed media has an authorized durable conversation reference | Android companion/Core | Reopen after both components restart; verify status/preview and no second submission | NOT RUN | No durable implementation verified |
+| PRX-GAM-001: lifecycle, user theme safety and performance | Playnite/Aniky, resource manager, physical Windows PC | Native lock/rollback, console return, pad/HDR/eGPU, paired FPS baseline and PaRuX runs | BLOCKED on native environment; distinct Linux Playnite lock test failed | No current native evidence |
+| PRX-PKG-001: reproducible installables and signing handoff | Windows MSI, Corporate Portable and Android build | Clean MSI install/upgrade/uninstall, packaged Corporate validation, APK build and device validation | NOT RUN | No candidate artifacts |
+
+Release readiness is **not established**. Coverage and completion percentages
+are unreported until there is a complete, deduplicated eligible denominator
+and mandatory outcomes bound to the candidate source/artifacts.

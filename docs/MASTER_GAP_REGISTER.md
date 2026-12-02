@@ -1,0 +1,29 @@
+# Master gap register
+
+This register supplements the [canonical execution plan](../PARUX_EXECUTION_PLAN.md);
+it does not replace the plan or change release scope. The historical [1 December audit](PLAN_AUDIT_2026-12-01.md)
+contains the detailed pre-baseline inventory. Its 127 MISSING-CODE classifications
+are an audit snapshot, not today's deduplicated count of missing mandatory requirements.
+Reconcile historical rows against source, current scope and tests before importing or closing
+them. Several plan rows describe the same behavior; some were superseded or implemented later.
+
+## Confirmed active register: 2 December 2026
+
+Starting revision: `4e255875f464793b40a1112240df07e7401ed949`.
+The table is an initial confirmed tranche, not a complete backlog.
+
+| ID | Module | Gap / initial state | Priority / severity | Required change, dependencies and verification | Evidence / commit | State |
+|---|---|---|---|---|---|---|
+| PRX-COR-001 | Corporate test harness | Missing or malformed mandated stage results could pass strict evaluation; positive fixture stale / PARTIAL | P0 / high release-gate impact | Require Boolean PASS when required, test missing/false/malformed/true, then run strict package on Windows under PRX-COR-002 | Portable evaluator passed; baseline failed. `180ef3014432a616acae3c43a9083d35c8da1eb5` | CLOSED (evaluator only) |
+| PRX-COR-002 | Corporate package | Current build has no clean-machine evidence / PARTIAL | P0 / high | Windows CPU-only 8–16 GB, non-admin clean profile, model-bearing package, strict offline RAG, Unicode/read-only, recovery and low-memory evidence | NOT RUN; Windows host and candidate package required | BLOCKED |
+| PRX-QA-001 | Validation runner | Filter could exit successfully without usable current-run proof / PARTIAL | P0 / high release-gate impact | Separate run directories and parse test counts from fresh TRX. Preserve skipped counts and require execution for AppContainer smoke | Parser and portable tests PASS; actual passing/failing TRX classified correctly. `12d43af06c212cc85037bd86b2091ab461b26f0c` | IMPLEMENTED; Windows runner NOT RUN |
+| PRX-QA-002 | Release matrix | Matched mandatory-requirement and execution totals not current / PARTIAL | P0 / high | Reconcile current code and scoped tests against the plan; count blocked and failed gates separately | Initial rows below and canonical audit; no completion denominator yet | IN DEVELOPMENT |
+| PRX-MEDIA-001 | Core media recovery | Engine-reported separators interpreted differently across hosts / FAILED | P1 / medium | Use consistent saved-output path handling and match current host containment semantics; test nested outputs and recovery | Focused Linux suite 81 PASS, 0 FAIL, 0 skipped. `4ea017b93e7c16b382d7edf269d22b0cd34a6940` | VERIFIED on Linux; NOT RUN on Windows |
+| PRX-AND-001 | Android text history | Save and refresh unordered; unconfirmed saves silent / PARTIAL | P1 / high | Order writes and refresh, guard session identity, report failures; unit/build then real paired Core restart and history round trip | Source patch prepared, not on main. Linux XML and diff checks only; Android build NOT RUN | IN DEVELOPMENT |
+| PRX-AND-002 | Android media history | Media receipt session-only / PARTIAL | P1 / medium | Persist authorized minimal media references per conversation; test restart, authorization and absence of duplicate submission | Existing polling/preview code is not persistence evidence | PARTIAL |
+| PRX-GAM-001 | Console / Playnite | Native lifecycle and peripherals not accepted on current source / PARTIAL | P0 / high | Windows Playnite and Aniky, owner-managed rules, theme-swap and restore; physical controller, HDR/TV, eGPU; repeat FPS tests with matched conditions | Broad Linux diagnostic 113 PASS / 2 FAIL; media failure corrected in a separate run. Playnite folder-lock behavior remains not verified on Windows | BLOCKED for Windows acceptance |
+| PRX-PKG-001 | MSI / Corporate / Android | No current unsigned candidate set / MISSING | P0 / high | Build supported artifacts, test clean install/upgrade/uninstall or portable lifecycle, produce SBOM, checksums and signing handoff | No candidate artifacts produced in this tranche | MISSING |
+
+Standard Portable was previously discontinued; the current plan lists MSI, Corporate Lite
+portable and Android companion. Do not revive a discontinued distribution or use its historical
+pass as proof for the current candidate. Refer to the [traceability matrix](REQUIREMENTS_TRACEABILITY_MATRIX.md).
