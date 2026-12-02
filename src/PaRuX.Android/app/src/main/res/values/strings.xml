@@ -516,4 +516,6 @@
     <string name="media_duration">Video length</string>
     <string name="media_seconds">%1$d s</string>
     <string name="media_seed">Seed (empty = random)</string>
+    <string name="media_negative_prompt">Negative prompt (optional)</string>
+    <string name="media_negative_prompt_hint">Describe what to avoid. Only compatible image models support negative conditioning; other models will refuse this option. Leave blank for the original workflow.</string>
 </resources>
