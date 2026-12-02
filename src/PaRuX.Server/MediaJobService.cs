@@ -92,6 +92,7 @@ public sealed class MediaJobService
             throw new InvalidDataException(type + " requires sourceImageBase64.");
         if (type == "image" && !string.IsNullOrWhiteSpace(request.CharacterId))
             CharacterStudio.CharacterBindingPolicy.Apply(request, CharacterLookup?.Invoke(request.CharacterId.Trim()));
+        MediaCheckpointEffective? selected = MediaJobModelSelection.Resolve(type, request.MediaModelId);
         // The mask pair and the LoRA stack are checked now, so a bad request fails here and not on the GPU queue.
         if (type == "inpaint")
             MediaInpaintMask.Validate(MediaStartImageValidator.DecodePayload(request.SourceImageBase64), request.MaskImageBase64);
@@ -99,7 +100,7 @@ public sealed class MediaJobService
         {
             if (type is not ("image" or "inpaint"))
                 throw new InvalidDataException("LoRAs can only be used with image and inpaint jobs.");
-            if (type == "image") MediaLoraStack.ResolveOrRefuse(MediaCheckpointResolution.Resolve("image"), request.Loras);
+            if (type == "image") MediaLoraStack.ResolveOrRefuse(selected ?? MediaCheckpointResolution.Resolve("image"), request.Loras);
             else if (MediaLoraStack.Validate(request.Loras, LoraLibrary.List(), null, null) is { Ok: false } bad)
                 throw new InvalidDataException(bad.Reason); // structure only: the family is checked against the Z-Image model when the job runs
         }
@@ -118,7 +119,7 @@ public sealed class MediaJobService
         if (MediaNegativePrompt.Normalize(request.NegativePrompt) != null)
         {
             using var routing = MediaRoutingContext.Begin(request.Prompt);
-            try { MediaNegativePrompt.ValidateForImage(MediaCheckpointResolution.ResolveForJob("image"), request.NegativePrompt); }
+            try { MediaNegativePrompt.ValidateForImage(selected ?? MediaCheckpointResolution.ResolveForJob("image"), request.NegativePrompt); }
             catch (MediaRoutingRefusedException ex) { throw new InvalidDataException(ex.Message, ex); }
         }
 
@@ -412,6 +413,7 @@ public sealed class MediaJobService
         UpdatedUtc = now,
         Prompt = type == "video" ? (request.Prompt ?? string.Empty).Trim() : Clip(request.Prompt ?? string.Empty, 2000),
         CustomWorkflowId = request.CustomWorkflowId,
+        MediaModelId = request.MediaModelId,
         HasSourceImage = !string.IsNullOrWhiteSpace(request.SourceImageBase64),
         Width = MediaGenerationService.NormalizeDimension(request.Width, type == "video" ? 1280 : 1024),
         Height = MediaGenerationService.NormalizeDimension(request.Height, type == "video" ? 720 : 1024),
@@ -443,6 +445,7 @@ public sealed class MediaJobService
                 UpdatedUtc = entry.Status.UpdatedUtc,
                 Prompt = intent.Prompt,
                 CustomWorkflowId = intent.CustomWorkflowId,
+                MediaModelId = intent.MediaModelId,
                 SaveNodeId = intent.SaveNodeId,
                 HasSourceImage = intent.HasSourceImage,
                 Width = intent.Width,
@@ -487,6 +490,7 @@ public sealed class MediaJobService
             Owner = record.Owner,
             Prompt = record.Prompt,
             CustomWorkflowId = record.CustomWorkflowId,
+            MediaModelId = record.MediaModelId,
             SaveNodeId = record.SaveNodeId,
             HasSourceImage = record.HasSourceImage,
             Width = record.Width,
