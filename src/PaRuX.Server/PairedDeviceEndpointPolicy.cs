@@ -74,7 +74,8 @@ internal static class PairedDeviceEndpointPolicy
             "/api/v1/system/stop-all/status",
             "/api/v2/mobile/execution-profile",
             "/api/v2/mobile/observability/dashboard",
-            "/api/v2/mobile/runtime")) return true;
+            "/api/v2/mobile/runtime",
+            "/api/v2/mobile/media-models")) return true;
 
         return MatchesOneId(path, "/api/v1/conversations")
             || MatchesOneId(path, "/api/v1/jobs")
