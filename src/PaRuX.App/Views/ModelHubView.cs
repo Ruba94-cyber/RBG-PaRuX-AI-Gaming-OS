@@ -140,8 +140,7 @@ namespace PaRuX.Views
         private bool _explicitDiscoveryDialogOpen;
         private bool _catalogStale;
         private bool _refreshAfterCandidateIgnore;
-        private CancellationTokenSource? _searchCts;
-        private int _searchGeneration;
+        private readonly ModelHubSearchRequest _searchRequest = new();
         private string? _firstModelHandoffRepoId;
         private string? _firstModelHandoffQuantHint;
         private RuntimeManagerHardwareStatus? _hardware;
@@ -1114,11 +1113,7 @@ namespace PaRuX.Views
             _explicitDiscoveryButton.IsEnabled = true;
         }
 
-        private void InvalidatePendingSearch()
-        {
-            ++_searchGeneration;
-            _searchCts?.Cancel();
-        }
+        private void InvalidatePendingSearch() => _searchRequest.Invalidate();
 
         private static bool IsActive(ModelDownloadStatus job) => ModelDownloadStatusPolicy.IsActive(job.Status);
 
@@ -4383,49 +4378,32 @@ namespace PaRuX.Views
             // manually-triggered search; OnShownSearching invokes us only after its refresh.
             if (_refreshBusy && !expectedRefreshGeneration.HasValue) return;
 
-            ++_searchGeneration;
-            int generation = _searchGeneration;
-            _searchCts?.Cancel();
-            _searchCts?.Dispose();
-            _searchCts = new CancellationTokenSource();
-            CancellationToken ct = _searchCts.Token;
             string query = (_search.Text ?? string.Empty).Trim();
             if (query.Length == 0)
             {
+                InvalidatePendingSearch();
                 _lastSearch.Clear();
                 RenderSearch(Array.Empty<ModelSearchResult>());
                 if (!_refreshBusy) SetBusy(false, T("Enter a repository ID or search term to look for GGUF models.", "Inserisci un ID di repository o un termine di ricerca per cercare modelli GGUF."));
                 return;
             }
             SetBusy(true, T("Searching Hugging Face…", "Ricerca su Hugging Face…"));
-            try
-            {
-                List<ModelSearchResult> results = await ModelDownloadClient.Current.SearchAsync(query, 30, ct);
-                if (!IsCurrentSearch(generation, ct, expectedRefreshGeneration)) return;
-                _lastSearch.Clear();
-                _lastSearch.AddRange(results);
-                List<ModelSearchResult> filtered = FilterSearch();
-                RenderSearch(filtered);
-                _status.Text = results.Count == 0
-                    ? T("No GGUF repositories matched.", "Nessun repository GGUF corrisponde.")
-                    : filtered.Count + T(" shown of ", " mostrati su ") + results.Count + T(" repository result(s).", " risultati di repository.");
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                if (IsCurrentSearch(generation, ct, expectedRefreshGeneration))
-                    _status.Text = UserFailureRecoveryMapper.Map(ex, T("Model search failed", "Ricerca dei modelli non riuscita")).FormatStatusLine();
-            }
-            finally
-            {
-                if (IsCurrentSearch(generation, ct, expectedRefreshGeneration)) SetBusy(false, _status.Text);
-            }
+            await _searchRequest.RunAsync(
+                ct => ModelDownloadClient.Current.SearchAsync(query, 30, ct),
+                results =>
+                {
+                    _lastSearch.Clear();
+                    _lastSearch.AddRange(results);
+                    List<ModelSearchResult> filtered = FilterSearch();
+                    RenderSearch(filtered);
+                    _status.Text = results.Count == 0
+                        ? T("No GGUF repositories matched.", "Nessun repository GGUF corrisponde.")
+                        : filtered.Count + T(" shown of ", " mostrati su ") + results.Count + T(" repository result(s).", " risultati di repository.");
+                },
+                ex => _status.Text = UserFailureRecoveryMapper.Map(ex, T("Model search failed", "Ricerca dei modelli non riuscita")).FormatStatusLine(),
+                () => SetBusy(false, _status.Text),
+                () => !expectedRefreshGeneration.HasValue || expectedRefreshGeneration.Value == _refreshGeneration);
         }
-
-        private bool IsCurrentSearch(int generation, CancellationToken ct, int? expectedRefreshGeneration) =>
-            generation == _searchGeneration
-                && !ct.IsCancellationRequested
-                && (!expectedRefreshGeneration.HasValue || expectedRefreshGeneration.Value == _refreshGeneration);
 
         private List<ModelSearchResult> FilterSearch()
         {
