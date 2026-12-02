@@ -11,7 +11,7 @@ namespace PaRuX.Server.Knowledge;
 internal sealed class CompoundFile
 {
     internal const long MaxFileBytes = 256L * 1024 * 1024;
-    internal const long MaxArchiveMessageBytes = 8L * 1024 * 1024;
+    internal const long MaxArchiveCompoundBytes = 8L * 1024 * 1024;
     private const long MaxArchiveDirectoryBytes = 1024L * 1024;
     internal static byte[] ReadBounded(string path)
     {
@@ -56,7 +56,7 @@ internal sealed class CompoundFile
         int sectorShift = U16(30), miniShift = U16(32);
         if (sectorShift is < 7 or > 16 || miniShift is < 4 or > 12) throw new InvalidDataException("Invalid sector size.");
         _sectorSize = 1 << sectorShift; _miniSize = 1 << miniShift;
-        if (_boundedArchive && (data.LongLength > MaxArchiveMessageBytes ||
+        if (_boundedArchive && (data.LongLength > MaxArchiveCompoundBytes ||
             sectorShift is not (9 or 12) || miniShift != 6 || U16(28) != 0xfffe ||
             U16(26) != (sectorShift == 9 ? 3 : 4) || data.Length % _sectorSize != 0 ||
             data[4] != 0xA1 || data[5] != 0xB1 || data[6] != 0x1A || data[7] != 0xE1))
@@ -189,7 +189,7 @@ internal sealed class CompoundFile
     // not materialize the whole mini stream, which can include unrelated attachment data.
     private byte[] ReadBoundedMini(Entry entry)
     {
-        _boundedMiniMap ??= BoundedArchiveSectorMap(Root.Start, Root.Size, MaxArchiveMessageBytes);
+        _boundedMiniMap ??= BoundedArchiveSectorMap(Root.Start, Root.Size, MaxArchiveCompoundBytes);
         byte[] output = new byte[checked((int)entry.Size)];
         var seen = new HashSet<uint>();
         int copied = 0;
@@ -214,9 +214,9 @@ internal sealed class CompoundFile
         if (e.Type != 2) return Array.Empty<byte>();
         if (_boundedArchive)
         {
-            if (e.Size < 0 || e.Size > MaxArchiveMessageBytes) throw new InvalidDataException("Invalid archive compound stream size.");
+            if (e.Size < 0 || e.Size > MaxArchiveCompoundBytes) throw new InvalidDataException("Invalid archive compound stream size.");
             if (e.Size == 0) return Array.Empty<byte>();
-            return e.Size < _miniCutoff ? ReadBoundedMini(e) : ReadBoundedChain(e.Start, e.Size, MaxArchiveMessageBytes);
+            return e.Size < _miniCutoff ? ReadBoundedMini(e) : ReadBoundedChain(e.Start, e.Size, MaxArchiveCompoundBytes);
         }
         if (e.Size > int.MaxValue / 2) throw new InvalidDataException("Stream too large.");
         return e.Size < _miniCutoff ? ReadMini(e.Start, e.Size) : ReadChain(e.Start, e.Size);

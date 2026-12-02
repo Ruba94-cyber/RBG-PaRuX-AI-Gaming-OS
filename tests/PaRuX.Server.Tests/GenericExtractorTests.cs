@@ -796,6 +796,96 @@ public sealed class GenericExtractorTests : IDisposable
     }
 
     [Fact]
+    public void Nested_word97_indexes_only_the_main_story_without_created_files()
+    {
+        const string archiveName = "library.zip";
+        byte[] nested = ZipBytes(("notes/week.doc", Word97Bytes()));
+        File.WriteAllBytes(P(archiveName), ZipBytes(("nested.zip", nested)));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Equal(DocumentTier.Structured, doc.Tier);
+        Assert.False(doc.Truncated);
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "library.zip!nested.zip!notes/week.doc > main story"
+            && s.Text == "Library notes: mercoledì.");
+        Assert.DoesNotContain("Secondary story only", doc.FullText);
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void Archive_word97_caps_text_and_lists_encryption_flagged_entries_without_reading_them()
+    {
+        const string archiveName = "limited-library.zip";
+        File.WriteAllBytes(P(archiveName), ZipBytes(("locked.doc", Word97Bytes(flaggedEncrypted: true)), ("week.doc", Word97Bytes())));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+        var limited = StructuredDocumentExtractor.Extract(P(archiveName), new ExtractionLimits(MaxCharacters: 20));
+
+        Assert.Contains("locked.doc", doc.FullText); // listing only
+        Assert.DoesNotContain(doc.Segments, s => s.Position.Heading?.StartsWith("limited-library.zip!locked.doc", StringComparison.Ordinal) == true);
+        Assert.Contains("DOC entries used encryption or an unsupported Word layout and were listed only", doc.Note);
+        Assert.True(limited.Truncated);
+        Assert.Contains("DOC entries exceeded the available compound file or main-text limits", limited.Note);
+        Assert.Contains(limited.Segments, s => s.Position.Heading == "limited-library.zip!week.doc > main story" && s.Text.StartsWith("Library notes:", StringComparison.Ordinal));
+        Assert.False(limited.FullText.Contains("mercoledì.", StringComparison.Ordinal));
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    // Synthetic MS-CFB v3 and MS-DOC Word 97 FIB/CLX, with compressed and UTF-16 pieces.
+    private static byte[] Word97Bytes(bool flaggedEncrypted = false)
+    {
+        const uint End = 0xfffffffe, Free = 0xffffffff, FatSector = 0xfffffffd;
+        const int Sector = 512, StreamBytes = 4096;
+        byte[] data = new byte[19 * Sector];
+        void U16(int position, ushort value) => BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(position), value);
+        void U32(int position, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(position), value);
+        const int Directory = Sector, Word = 2 * Sector, Table = 10 * Sector, Fat = 18 * Sector;
+        Convert.FromHexString("D0CF11E0A1B11AE1").CopyTo(data, 0);
+        U16(24, 0x003e); U16(26, 3); U16(28, 0xfffe); U16(30, 9); U16(32, 6);
+        U32(44, 1); U32(48, 0); U32(56, 4096); U32(60, End); U32(68, End);
+        for (int i = 0; i < 109; i++) U32(76 + i * 4, Free);
+        U32(76, 17);
+        for (int i = 0; i < Sector / 4; i++) U32(Fat + i * 4, Free);
+        U32(Fat, End);
+        for (int i = 1; i < 17; i++) U32(Fat + i * 4, i is 8 or 16 ? End : (uint)(i + 1));
+        U32(Fat + 17 * 4, FatSector);
+
+        void Entry(int id, string name, byte type, byte colour, uint left, uint right, uint child, uint start, int size)
+        {
+            int p = Directory + id * 128;
+            byte[] unicode = Encoding.Unicode.GetBytes(name + "\0");
+            unicode.CopyTo(data, p); U16(p + 64, (ushort)unicode.Length);
+            data[p + 66] = type; data[p + 67] = colour;
+            U32(p + 68, left); U32(p + 72, right); U32(p + 76, child);
+            U32(p + 116, start); U32(p + 120, (uint)size);
+        }
+        Entry(0, "Root Entry", 5, 1, Free, Free, 1, End, 0);
+        Entry(1, "WordDocument", 2, 1, 2, Free, Free, 1, StreamBytes);
+        Entry(2, "0Table", 2, 0, Free, Free, Free, 9, StreamBytes);
+        _ = new Guid("00020906-0000-0000-C000-000000000046").TryWriteBytes(data.AsSpan(Directory + 80, 16));
+
+        const string compressed = "Library notes: ", mainUnicode = "mercoledì.\r", secondary = "Secondary story only.\r";
+        const int compressedOffset = 0x400, unicodeOffset = 0x600;
+        Encoding.ASCII.GetBytes(compressed).CopyTo(data, Word + compressedOffset);
+        Encoding.Unicode.GetBytes(mainUnicode + secondary + "\r").CopyTo(data, Word + unicodeOffset);
+        U16(Word, 0xa5ec); U16(Word + 2, 0x00c1); U16(Word + 6, 0x0409);
+        U16(Word + 0x0a, flaggedEncrypted ? (ushort)0x1104 : (ushort)0x1004);
+        U16(Word + 0x0c, 0x00bf);
+        U32(Word + 0x18, compressedOffset);
+        U32(Word + 0x1c, (uint)(unicodeOffset + (mainUnicode.Length + secondary.Length + 1) * 2));
+        U16(Word + 0x20, 14); U16(Word + 0x3e, 22); U32(Word + 0x40, StreamBytes);
+        U32(Word + 0x4c, (uint)(compressed.Length + mainUnicode.Length));
+        U32(Word + 0x50, (uint)secondary.Length);
+        U16(Word + 0x98, 0x005d); U32(Word + 0x01a2, 0); U32(Word + 0x01a6, 33);
+        data[Table] = 2;
+        U32(Table + 1, 28); U32(Table + 5, 0); U32(Table + 9, (uint)compressed.Length);
+        U32(Table + 13, (uint)(compressed.Length + mainUnicode.Length + secondary.Length + 1));
+        U32(Table + 19, 0x40000000U | (uint)(compressedOffset * 2));
+        U32(Table + 27, unicodeOffset);
+        return data;
+    }
+
+    [Fact]
     public void Corrupt_archives_fail_without_leaking_content()
     {
         File.WriteAllBytes(P("c.7z"), Encoding.ASCII.GetBytes("7z not really SECRET-PAYLOAD"));
