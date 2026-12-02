@@ -166,5 +166,47 @@
     "review_commit": "6b8bee336525a1cceea1f9777e00122d66a5ae58",
     "evidence": "Local redacted capability discovery is on main; an internal tenant-bound Microsoft PKCE/state transaction now compiles and passes 25 focused tests with no route, network or token storage.",
     "next_action": "Complete supported public-client exchange, verified tenant/account, protected tokens and revocation, user-facing account center, provider errors, and live delegated acceptance."
+  },
+  {
+    "id": "AUD-20261201-4d12bc22a51525eb",
+    "status": "OPEN",
+    "review_commit": "98bb9f7eb2685277bebc36824ca8e7efad2b2bb6",
+    "evidence": "HNSW or partitioned exact comparison exists, with fallback when the graph budget is exceeded. Real SQLite comparison under a synthetic small budget used 2,050 scoped vectors and three partitions, preserved exact Recall@K.",
+    "next_action": "Run >100,000 chunk latency/quality and memory evidence on the reference low-resource Windows CPU configuration."
+  },
+  {
+    "id": "AUD-20261201-b500cf6253e50a27",
+    "status": "OPEN",
+    "review_commit": "98bb9f7eb2685277bebc36824ca8e7efad2b2bb6",
+    "evidence": "External and embedded torrent transports exist and use common SHA-checked publication. The expanded portable xUnit run exercised 65 GameDownloadTorrentTests.",
+    "next_action": "Run the required seeded peer, installed client, real torrent interruption/restart, and complete supported Windows install handoff."
+  },
+  {
+    "id": "AUD-20261201-c85d21e6c8683c7e",
+    "status": "OPEN",
+    "review_commit": "98bb9f7eb2685277bebc36824ca8e7efad2b2bb6",
+    "evidence": "PlayniteGameSessionTrackerTests and PlayniteLauncherTests ran 38 and 24 cases on Linux fixtures, including scoped tracked game identity. This does not prove OS process tracking.",
+    "next_action": "Run native owned parent/child/grandchild and emulator fixtures, with release/restore observed and unrelated processes untouched."
+  },
+  {
+    "id": "AUD-20261201-88fc7d903671d1c6",
+    "status": "OPEN",
+    "review_commit": "d432a773cdcd164b5951e70ce1022152f642374f",
+    "evidence": "Chat's model picker now exposes accessible active/attention transfer controls, shared Pause/Resume rules and explicit Cancel with exact job refresh. Three source wiring checks and 18 policy checks passed.",
+    "next_action": "Validate WinUI placement, keyboard/controller/UIA, live real transfers and any needed global visibility beyond this Chat surface."
+  },
+  {
+    "id": "AUD-20261201-8afe76e8a280cc4c",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "a3eb975a642b0eccdffd1c1d504d238683ab1295",
+    "evidence": "Production SQLite cleanup uses scoped destination/database pools rather than ClearAllPools. Real temporary SQLite state survived unrelated pool release (2 existing tests, 3 after literal path key test).",
+    "next_action": "Run package-specific Windows replacement/backup tests and migrate remaining raw connection strings where appropriate."
+  },
+  {
+    "id": "AUD-20261201-3a57d710791579db",
+    "status": "OPEN",
+    "review_commit": "96ffbc388a0e88c825fcdadc4d12603bc014e7d8",
+    "evidence": "Internal Microsoft Global Graph adapter supports one bounded read-only inbox metadata page for an exact delegated grant. 29 actual Release tests with controlled HTTP transport passed; no Graph account/API call or route registration.",
+    "next_action": "Wire the real owner-controlled grant, supported token exchange and storage, then perform approved live tenant read acceptance and add the remaining scoped Graph adapters."
   }
 ]
