@@ -524,4 +524,10 @@
     <string name="jobs_model_unavailable">Elenco modelli non disponibile. Il routing del PC resta disponibile.</string>
     <string name="jobs_model_empty">Nessun modello compatibile selezionabile. Resta valida la policy di routing del PC.</string>
     <string name="jobs_model_hint">Sono proposti solo modelli del catalogo compatibili e installati. Il modello predefinito del PC non cambia.</string>
+    <string name="chat_media_create">Genera contenuti dalla bozza</string>
+    <string name="chat_media_accepted">Job %1$s accettato dal PC. Seguilo nella schermata Job; la bozza della chat resta invariata.</string>
+    <string name="chat_media_receipt_other_pc">Un job è stato accettato su una connessione PC precedente. Controlla la schermata Job di quel PC.</string>
+    <string name="chat_media_context_changed">Chat, connessione o modalità AI cambiate. Riapri la generazione per continuare.</string>
+    <string name="chat_media_invalid">Verifica il prompt e l’immagine sorgente richiesta.</string>
+    <string name="chat_media_verify_queue">La bozza è conservata. Controlla la schermata Job del PC prima di riprovare; la richiesta potrebbe essere già stata accettata.</string>
 </resources>
