@@ -293,7 +293,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(benchResult, "Settings_Rag_Benchmark_Result");
             benchResult.Text = KT("Runs a short test on a built-in synthetic corpus (no personal documents) and compares keyword, meaning and hybrid search.",
                 "Esegue un breve test su un corpus sintetico incluso (nessun documento personale) e confronta ricerca per parole chiave, per significato e ibrida.");
-            var annCompare = new Button { Content = KT("Compare HNSW acceleration", "Confronta accelerazione HNSW") };
+            var annCompare = new Button { Content = KT("Compare vector search acceleration", "Confronta accelerazione ricerca vettoriale") };
             var annRelease = new Button { Content = KT("Use exact search", "Usa ricerca esatta") };
             var annRefresh = new Button { Content = KT("Refresh ANN status", "Aggiorna stato ANN") };
             var annCancel = new Button { Content = KT("Cancel comparison", "Annulla confronto"), Visibility = Visibility.Collapsed };
@@ -308,12 +308,18 @@ namespace PaRuX.Views
 
             void ShowAnn(KnowledgeAnnView status)
             {
+                string strategy = status.Strategy == "partitioned-exact"
+                    ? KT("Partitioned exact search", "Ricerca esatta partizionata")
+                    : status.Strategy == "hnsw" ? "HNSW" : KT("Exact search", "Ricerca esatta");
                 annNote.Text = (status.Active
-                    ? KT("HNSW calibrated for the current enabled sources; candidate count ", "HNSW calibrato per le fonti attive; numero candidati ")
+                    ? strategy + KT(" calibrated for enabled sources; candidate count ", " calibrata per le fonti attive; numero candidati ")
                         + status.TopK + " · " + status.Vectors + KT(" vectors", " vettori")
+                        + (status.Partitions > 0 ? " · " + status.Partitions + KT(" partitions", " partizioni") : "")
                     : KT("Exact search remains active.", "Resta attiva la ricerca esatta."))
                     + (status.RecallAtK is double recall ? "\n" + KT("Sample recall: ", "Richiamo sul campione: ") + recall.ToString("P1") : "")
-                    + (status.Speedup is double speed ? " · " + KT("Index-only speedup: ", "Accelerazione del solo indice: ") + speed.ToString("0.00") + "×" : "")
+                    + (status.Speedup is double speed ? " · " + (status.Strategy == "partitioned-exact"
+                        ? KT("SQL vector search speedup: ", "Accelerazione ricerca vettoriale SQL: ")
+                        : KT("Index-only speedup: ", "Accelerazione del solo indice: ")) + speed.ToString("0.00") + "×" : "")
                     + "\n" + status.Reason;
             }
 
@@ -348,8 +354,8 @@ namespace PaRuX.Views
                     body.Children.Add(new TextBlock
                     {
                         TextWrapping = TextWrapping.Wrap,
-                        Text = KT("Compare against exact retrieval on the enabled local sources. The graph stays in RAM; it is used only for the calibrated K and source scope. No questions are stored by this comparison.",
-                            "Confronta la ricerca esatta sulle fonti locali abilitate. Il grafo resta in RAM e viene usato solo per il K e l'ambito calibrati. Il confronto non salva le domande.")
+                        Text = KT("Compare against exact retrieval on enabled local sources. Small corpora use HNSW; large corpora use bounded partition metadata and exact scoring. Only the calibrated K and scope are accelerated; no questions are stored.",
+                            "Confronta la ricerca esatta sulle fonti locali abilitate. I corpus piccoli usano HNSW, quelli grandi metadati di partizione limitati e punteggi esatti. Si accelera solo il K e l'ambito calibrati; le domande non vengono salvate.")
                     });
                     body.Children.Add(questions);
                     body.Children.Add(count);
