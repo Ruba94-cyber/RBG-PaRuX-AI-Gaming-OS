@@ -34,9 +34,9 @@ public sealed class KnowledgeAnnTests : IDisposable
         return b;
     }
 
-    private KnowledgeIndex Create()
+    private KnowledgeIndex Create(KnowledgeIndexOptions? options = null)
     {
-        var index = new KnowledgeIndex(Db, embedder: _embedder);
+        var index = new KnowledgeIndex(Db, options: options, embedder: _embedder);
         index.GamingActive = () => _gaming;
         _ = index.HasFts5; // establish schema and transactional revision triggers
         return index;
@@ -86,6 +86,49 @@ VALUES($s,$p,$p,1,1,'hash','text','2026-01-01'); SELECT last_insert_rowid();";
         Assert.True(graph.Count >= 512);
         Assert.All(probes, p => Assert.Equal(2, p.NormalizedVector.Length));
         return new(probes.Count, k, .98, 2, 1, 2, true, "synthetic policy test");
+    }
+
+    private static KnowledgeIndexOptions PartitionBudget() => new()
+    {
+        // Force the real comparison onto partitions, not injected promotion timings.
+        Plan = KnowledgeResourcePlan.For(KnowledgeProfile.Eco, 4) with
+        {
+            ManagedMemoryBudgetBytes = 512L * 1024
+        }
+    };
+
+    [Fact]
+    public void Under_a_small_budget_real_partitions_match_exact_scoped_scores()
+    {
+        using var index = Create(PartitionBudget());
+        Seed("allowed", 2050, 0);
+        Seed("other", 1050, 0);
+        var scope = new[] { "allowed" };
+
+        KnowledgeAnnStatus measured = index.CompareAnn(Queries, 10, scope);
+        Assert.Equal("partitioned-exact", measured.Strategy);
+        Assert.Equal(2050, measured.Vectors);
+        Assert.Equal(3, measured.Partitions);
+        Assert.Equal(1.0, measured.RecallAtK);
+        Assert.NotNull(measured.Speedup); // Real wall time exists, but speed is not a regression assertion.
+        var hits = index.Search("q120", KnowledgeSearchMode.Semantic, 10, scope);
+        Assert.Equal(10, hits.Count);
+        Assert.All(hits, h => Assert.StartsWith("allowed:", h.Text));
+    }
+
+    [Fact]
+    public void Small_corpus_over_graph_budget_keeps_exact_search_if_it_cannot_compare_partitions()
+    {
+        using var index = Create(PartitionBudget());
+        Seed("allowed", 100, 0);
+        var scope = new[] { "allowed" };
+
+        KnowledgeAnnStatus measured = index.CompareAnn(Queries, 10, scope);
+        Assert.False(measured.Active);
+        Assert.Equal(100, measured.Vectors);
+        Assert.Null(measured.RecallAtK);
+        Assert.Contains("Not enough partitions", measured.Reason);
+        Assert.Equal(10, index.Search("q120", KnowledgeSearchMode.Semantic, 10, scope).Count);
     }
 
     [Fact]
