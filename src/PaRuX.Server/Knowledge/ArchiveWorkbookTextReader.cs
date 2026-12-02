@@ -6,13 +6,16 @@ using System.Xml.Linq;
 
 namespace PaRuX.Server.Knowledge;
 
-/// <summary>Reads conventional worksheet and shared-string parts only. No package relationships,
-/// workbook names, formulas (including cached formula values), styles, or external data are used.</summary>
+/// <summary>Reads only visible worksheets selected by the bounded workbook package metadata.
+/// Formulas (including cached values), styles, and external targets are never used.</summary>
 internal static class ArchiveWorkbookTextReader
 {
     private const int MaxParts = 1024, MaxSheets = 256, MaxXmlDepth = 128, MaxXmlNodes = 100_000;
     private const int MaxPartXmlBytes = 4 * 1024 * 1024;
-    private const string SheetPrefix = "xl/worksheets/sheet";
+    private const string SheetPrefix = "xl/worksheets/";
+    private const string PackageRelations = "http://schemas.openxmlformats.org/package/2006/relationships";
+    private const string TransitionalRelations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    private const string StrictRelations = "http://purl.oclc.org/ooxml/officeDocument/relationships";
     private const string Transitional = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private const string Strict = "http://purl.oclc.org/ooxml/spreadsheetml/main";
 
@@ -23,27 +26,57 @@ internal static class ArchiveWorkbookTextReader
         using var zip = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
         if (zip.Entries.Count > MaxParts) return false;
 
-        bool hasPackageTypes = false, hasWorkbook = false;
-        ZipArchiveEntry? sharedPart = null;
-        var sheets = new SortedDictionary<int, ZipArchiveEntry>();
+        var parts = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (ZipArchiveEntry entry in zip.Entries)
         {
             sink.Ct.ThrowIfCancellationRequested();
-            string name = entry.FullName;
-            if (name == "[Content_Types].xml") hasPackageTypes = true;
-            if (name == "xl/workbook.xml") hasWorkbook = true;
-            if (name == "xl/sharedStrings.xml")
-            {
-                if (sharedPart != null) throw new InvalidDataException("Duplicate shared-string part.");
-                sharedPart = entry;
-            }
-            if (TrySheetNumber(name, out int number) && !sheets.TryAdd(number, entry))
-                throw new InvalidDataException("Duplicate worksheet part.");
+            if (!parts.TryAdd(entry.FullName, entry)) throw new InvalidDataException("Duplicate workbook package part.");
         }
-        if (!hasPackageTypes || !hasWorkbook) throw new InvalidDataException("No canonical workbook parts.");
-        if (sheets.Count == 0) return true;
+        if (!parts.ContainsKey("[Content_Types].xml") ||
+            !parts.TryGetValue("_rels/.rels", out var packageRelations) ||
+            !parts.TryGetValue("xl/workbook.xml", out var workbookPart) ||
+            !parts.TryGetValue("xl/_rels/workbook.xml.rels", out var workbookRelations))
+            throw new InvalidDataException("No canonical workbook parts.");
+        var packageXml = ReadXml(packageRelations, sink, ref expandedBytesRemaining);
+        var workbookXml = ReadXml(workbookPart, sink, ref expandedBytesRemaining);
+        var relationsXml = ReadXml(workbookRelations, sink, ref expandedBytesRemaining);
+        if (packageXml == null || workbookXml == null || relationsXml == null) return false;
 
-        bool withinLimits = sheets.Count <= MaxSheets;
+        var office = ReadRelationships(packageXml).Values.Where(rel => IsType(rel, "officeDocument")).ToArray();
+        if (office.Length != 1 || !IsInternal(office[0]) ||
+            (string?)office[0].Attribute("Target") is not ("xl/workbook.xml" or "/xl/workbook.xml"))
+            throw new InvalidDataException("The package does not select the canonical workbook.");
+        var relationships = ReadRelationships(relationsXml);
+        XNamespace bookNs = NamespaceOf(workbookXml, "workbook");
+        var sheetCollections = workbookXml.Elements(bookNs + "sheets").Take(2).ToArray();
+        if (sheetCollections.Length != 1) throw new InvalidDataException("Missing or duplicate workbook sheets.");
+        var sheetsNode = sheetCollections[0];
+        var sheets = new List<ZipArchiveEntry>();
+        var usedIds = new HashSet<string>(StringComparer.Ordinal);
+        var usedParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool withinLimits = true;
+        foreach (var sheet in sheetsNode.Elements(bookNs + "sheet"))
+        {
+            sink.Ct.ThrowIfCancellationRequested();
+            string? id = (string?)sheet.Attribute((XNamespace)TransitionalRelations + "id") ??
+                         (string?)sheet.Attribute((XNamespace)StrictRelations + "id");
+            if (id == null || !usedIds.Add(id) || !relationships.TryGetValue(id, out var relationship))
+                throw new InvalidDataException("Unknown or repeated workbook sheet relationship.");
+            if (!IsType(relationship, "worksheet")) continue; // Chartsheets and similar parts are not cloned into RAG.
+            string? path = LocalWorkbookTarget(relationship);
+            if (path == null || !IsWorksheetPart(path) || !usedParts.Add(path) ||
+                !parts.TryGetValue(path, out var entry))
+                throw new InvalidDataException("Unsupported or repeated workbook worksheet target.");
+            if ((string?)sheet.Attribute("state") is not (null or "visible")) continue;
+            if (sheets.Count == MaxSheets) { withinLimits = false; continue; }
+            sheets.Add(entry);
+        }
+        if (sheets.Count == 0) return withinLimits;
+        ZipArchiveEntry? sharedPart = null;
+        var sharedRelations = relationships.Values.Where(rel => IsType(rel, "sharedStrings")).ToArray();
+        if (sharedRelations.Length == 1 && LocalWorkbookTarget(sharedRelations[0]) == "xl/sharedStrings.xml")
+            parts.TryGetValue("xl/sharedStrings.xml", out sharedPart);
+
         string[] shared = [];
         if (sharedPart != null)
         {
@@ -65,7 +98,7 @@ internal static class ArchiveWorkbookTextReader
 
         int rowsRemaining = Math.Max(0, sink.Limits.MaxSpreadsheetRows);
         bool unresolvedShared = false;
-        foreach (ZipArchiveEntry sheet in sheets.Values.Take(MaxSheets))
+        foreach (ZipArchiveEntry sheet in sheets)
         {
             if (sink.Exhausted) break;
             var xml = ReadXml(sheet, sink, ref expandedBytesRemaining);
@@ -194,17 +227,43 @@ internal static class ArchiveWorkbookTextReader
         return withinLimit;
     }
 
-    private static bool TrySheetNumber(string name, out int number)
+    private static Dictionary<string, XElement> ReadRelationships(XElement root)
     {
-        number = 0;
-        if (!name.StartsWith(SheetPrefix, StringComparison.Ordinal) || !name.EndsWith(".xml", StringComparison.Ordinal) ||
-            name.Length <= SheetPrefix.Length + 4)
+        XNamespace ns = PackageRelations;
+        if (root.Name != ns + "Relationships") throw new InvalidDataException("Invalid workbook relationship metadata.");
+        var relationships = new Dictionary<string, XElement>(StringComparer.Ordinal);
+        foreach (var relationship in root.Elements(ns + "Relationship"))
+        {
+            string? id = (string?)relationship.Attribute("Id");
+            if (id is not { Length: > 0 and <= 256 } || !relationships.TryAdd(id, relationship))
+                throw new InvalidDataException("Invalid or duplicate workbook relationship ID.");
+        }
+        return relationships;
+    }
+
+    private static bool IsType(XElement relationship, string name) =>
+        (string?)relationship.Attribute("Type") is string type &&
+        (type == TransitionalRelations + "/" + name || type == StrictRelations + "/" + name);
+
+    private static bool IsInternal(XElement relationship) =>
+        (string?)relationship.Attribute("TargetMode") is null or "Internal";
+
+    private static string? LocalWorkbookTarget(XElement relationship)
+    {
+        if (!IsInternal(relationship) || (string?)relationship.Attribute("Target") is not { Length: > 0 and <= 256 } target)
+            return null;
+        return target.StartsWith('/') ? target[1..] : "xl/" + target;
+    }
+
+    private static bool IsWorksheetPart(string path)
+    {
+        if (!path.StartsWith(SheetPrefix, StringComparison.Ordinal) || !path.EndsWith(".xml", StringComparison.Ordinal))
             return false;
-        var digits = name.AsSpan(SheetPrefix.Length, name.Length - SheetPrefix.Length - 4);
-        if (digits[0] == '0') return false;
-        foreach (char digit in digits)
-            if (digit is < '0' or > '9') return false;
-        return int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0;
+        var name = path.AsSpan(SheetPrefix.Length, path.Length - SheetPrefix.Length - 4);
+        if (name.Length == 0) return false;
+        foreach (char ch in name)
+            if (ch is not (>= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_')) return false;
+        return true;
     }
 
     private static bool TryCellReference(string reference, out int column, out int row)

@@ -749,7 +749,26 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
     }
 
-    private static byte[] WorkbookBytes(bool shared)
+    [Theory]
+    [InlineData("hidden")]
+    [InlineData("veryHidden")]
+    public void Archive_workbook_uses_only_visible_referenced_worksheets(string hiddenState)
+    {
+        const string archiveName = "visible-workbook.zip";
+        File.WriteAllBytes(P(archiveName), ZipBytes(("workbook.xlsx", WorkbookBytes(shared: true, hiddenState: hiddenState,
+            includeUnreferenced: true))));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.False(doc.Truncated);
+        Assert.Contains("Garden club", doc.FullText);
+        Assert.DoesNotContain("Second shelf", doc.FullText);
+        Assert.DoesNotContain("Unlisted sheet", doc.FullText);
+        Assert.DoesNotContain(doc.Segments, segment => segment.Position.Sheet is "xl/worksheets/sheet2.xml" or "xl/worksheets/sheet3.xml");
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    private static byte[] WorkbookBytes(bool shared, string? hiddenState = null, bool includeUnreferenced = false)
     {
         static SheetXml.Cell Inline(string reference, string value) =>
             new(new SheetXml.InlineString(new SheetXml.Text(value))) { CellReference = reference, DataType = SheetXml.CellValues.InlineString };
@@ -775,9 +794,17 @@ public sealed class GenericExtractorTests : IDisposable
                 new SheetXml.Row(Inline("A2", "Second row")) { RowIndex = 2U }));
             var second = book.AddNewPart<WorksheetPart>();
             second.Worksheet = new SheetXml.Worksheet(new SheetXml.SheetData(new SheetXml.Row(Inline("B1", "Second shelf")) { RowIndex = 1U }));
+            if (includeUnreferenced)
+            {
+                var unlisted = book.AddNewPart<WorksheetPart>();
+                unlisted.Worksheet = new SheetXml.Worksheet(new SheetXml.SheetData(
+                    new SheetXml.Row(Inline("A1", "Unlisted sheet")) { RowIndex = 1U }));
+            }
+            var extra = new SheetXml.Sheet { Id = book.GetIdOfPart(second), SheetId = 2U, Name = "Extra notes" };
+            if (hiddenState == "hidden") extra.State = SheetXml.SheetStateValues.Hidden;
+            if (hiddenState == "veryHidden") extra.State = SheetXml.SheetStateValues.VeryHidden;
             book.Workbook = new SheetXml.Workbook(new SheetXml.Sheets(
-                new SheetXml.Sheet { Id = book.GetIdOfPart(first), SheetId = 1U, Name = "Reference labels" },
-                new SheetXml.Sheet { Id = book.GetIdOfPart(second), SheetId = 2U, Name = "Extra notes" }));
+                new SheetXml.Sheet { Id = book.GetIdOfPart(first), SheetId = 1U, Name = "Reference labels" }, extra));
         }
         return buffer.ToArray();
     }
