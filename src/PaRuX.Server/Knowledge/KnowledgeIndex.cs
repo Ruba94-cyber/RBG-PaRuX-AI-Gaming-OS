@@ -441,10 +441,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             else
             {
                 if (name.StartsWith("~$", StringComparison.Ordinal)) continue;       // Office lock files
-                if ((attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
-                SensitiveFinding sensitiveFile = SensitivePathPolicy.EvaluateEntry(Rel(root, entry), false, entry);
+                bool hiddenOrSystem = (attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0;
+                // Classify known credential names by path even when the filesystem
+                // already excludes hidden files. Never open those files to sniff content.
+                SensitiveFinding sensitiveFile = SensitivePathPolicy.EvaluateEntry(Rel(root, entry), false,
+                    hiddenOrSystem ? null : entry);
                 if (sensitiveFile.Verdict == SensitiveVerdict.Blocked) { policySkips.Add((Rel(root, entry), sensitiveFile.Reason ?? "Skipped by policy.")); continue; }
-                files.Add(entry);
+                if (!hiddenOrSystem) files.Add(entry);
             }
         }
     }

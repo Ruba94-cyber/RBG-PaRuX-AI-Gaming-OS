@@ -47,7 +47,41 @@ public static class SensitivePathPolicy
         ".kdbx", ".kdb", ".key", ".pem", ".pfx", ".p12", ".jks", ".keystore", ".ppk", ".asc", ".gpg", ".pgp", ".wallet", ".seed", ".opvault", ".agilekeychain", ".rdp"
     };
 
+    private static readonly string[] WindowsSystemRoots = { "Windows", "Program Files", "Program Files (x86)" };
+
     private static string Norm(string path) => path.Replace('/', '\\').TrimEnd('\\');
+
+    private static bool HasWindowsDrive(string path) =>
+        path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':';
+
+    // Folder policy can evaluate a Windows path on a non-Windows host without treating
+    // it as a relative Unix file name. Native paths still use the OS canonicalizer.
+    private static string NormalizePolicyPath(string path)
+    {
+        if (OperatingSystem.IsWindows() || !HasWindowsDrive(path))
+            return Norm(Path.GetFullPath(path));
+
+        if (path.Length < 3 || path[2] is not ('/' or '\\'))
+            throw new ArgumentException("A Windows drive path must be absolute.", nameof(path));
+
+        string normalized = path.Replace('/', '\\');
+        var segments = new List<string>();
+        foreach (string part in normalized[3..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string segment = part.TrimEnd(' ');
+            if (segment == ".") continue;
+            if (segment == "..")
+            {
+                if (segments.Count != 0) segments.RemoveAt(segments.Count - 1);
+                continue;
+            }
+            segment = segment.TrimEnd(' ', '.');
+            if (segment.Length == 0 || segment.Any(c => c < 32 || c is ':' or '<' or '>' or '"' or '|' or '?' or '*'))
+                throw new ArgumentException("A Windows path has an invalid segment.", nameof(path));
+            segments.Add(segment);
+        }
+        return segments.Count == 0 ? normalized[..2] : normalized[..2] + "\\" + string.Join('\\', segments);
+    }
 
     private static bool ContainsSegmentSequence(string normalised, string folderPattern)
     {
@@ -61,9 +95,13 @@ public static class SensitivePathPolicy
     {
         if (string.IsNullOrWhiteSpace(folder)) return new(SensitiveVerdict.Blocked, "No folder given.");
         string full;
-        try { full = Norm(Path.GetFullPath(folder)); } catch (Exception) { return new(SensitiveVerdict.Blocked, "The path is not valid."); }
-
-        string root = Norm(dataRoot ?? PaRuXDataRoot.Path);
+        string root;
+        try
+        {
+            full = NormalizePolicyPath(folder);
+            root = NormalizePolicyPath(dataRoot ?? PaRuXDataRoot.Path);
+        }
+        catch (Exception) { return new(SensitiveVerdict.Blocked, "The path is not valid."); }
         if (IsSameOrInside(full, root))
             return new(SensitiveVerdict.Blocked, "This is PaRuX's own data folder (settings, keys and the search index).");   // a parent is fine: the walk skips this folder
 
@@ -75,12 +113,18 @@ public static class SensitivePathPolicy
                 return new(SensitiveVerdict.Blocked, "System and program folders are not indexed.");
         }
 
+        // Environment.SpecialFolder is empty for Windows special folders on other hosts.
+        // Match common Windows system roots lexically, without mistaking a template or
+        // documentation subdirectory with a similar name for the actual drive root.
+        if (HasWindowsDrive(full) && WindowsSystemRoots
+            .Any(name => IsSameOrInside(full, full[..2] + "\\" + name)))
+            return new(SensitiveVerdict.Blocked, "System and program folders are not indexed.");
+
         foreach (string pattern in BlockedFolderNames)
             if (ContainsSegmentSequence(full, pattern))
                 return new(SensitiveVerdict.Blocked, "This folder holds credentials, keys, wallets, password stores or a browser profile (" + Last(pattern) + ").");
 
-        string leaf = Path.GetFileName(full);
-        if (string.IsNullOrEmpty(leaf) || full.Length <= 3)
+        if (full.Length == 0 || (full.Length == 2 && HasWindowsDrive(full)))
             return new(SensitiveVerdict.NeedsConsent, "This is a whole drive. Indexing everything on it is rarely what you want.");
 
         string profile = Norm(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
@@ -99,7 +143,8 @@ public static class SensitivePathPolicy
     public static SensitiveFinding EvaluateEntry(string relativeOrFullPath, bool isDirectory, string? fullPathForContentCheck = null)
     {
         string p = Norm(relativeOrFullPath);
-        string name = Path.GetFileName(p);
+        // Norm emits backslash separators even on Linux; the host Path API does not parse those there.
+        string name = Last(p);
         if (isDirectory)
         {
             foreach (string pattern in BlockedFolderNames)

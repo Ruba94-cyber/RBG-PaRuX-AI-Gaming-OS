@@ -370,6 +370,31 @@ public sealed class KnowledgeLksTests : IDisposable
         Assert.Equal(SensitiveVerdict.Allowed, SensitivePathPolicy.EvaluateFolder(@"D:\Work\Manuals", @"E:\data").Verdict);
     }
 
+    [Theory]
+    [InlineData(@"c:/WINDOWS/System32", SensitiveVerdict.Blocked)]
+    [InlineData(@"C:\Work\..\Windows\System32", SensitiveVerdict.Blocked)]
+    [InlineData(@"D:\Program Files (x86)\Tools", SensitiveVerdict.Blocked)]
+    [InlineData(@"D:\WindowsManuals", SensitiveVerdict.Allowed)]
+    [InlineData(@"D:\Work\Windows\System32", SensitiveVerdict.Allowed)]
+    [InlineData(@"x:/", SensitiveVerdict.NeedsConsent)]
+    [InlineData(@"C:/Work/../", SensitiveVerdict.NeedsConsent)]
+    [InlineData(@"E:/PaRuX/knowledge", SensitiveVerdict.Blocked)]
+    public void Windows_drive_folders_keep_lexical_roots_and_segment_boundaries(string folder, SensitiveVerdict expected)
+    {
+        Assert.Equal(expected, SensitivePathPolicy.EvaluateFolder(folder, @"E:\PaRuX").Verdict);
+    }
+
+    [Theory]
+    [InlineData(@"project/config/.env.local", false, SensitiveVerdict.Blocked)]
+    [InlineData(@"project\config\credentials.json", false, SensitiveVerdict.Blocked)]
+    [InlineData(@"project/config\.ssh", true, SensitiveVerdict.Blocked)]
+    [InlineData(@"project/.ssh-notes", true, SensitiveVerdict.Allowed)]
+    [InlineData(@"project/notes.txt", false, SensitiveVerdict.Allowed)]
+    public void Entry_names_are_classified_with_either_path_separator(string relative, bool isDirectory, SensitiveVerdict expected)
+    {
+        Assert.Equal(expected, SensitivePathPolicy.EvaluateEntry(relative, isDirectory).Verdict);
+    }
+
     [Fact]
     public void PaRuX_own_data_root_and_its_parents_are_never_indexed()
     {
