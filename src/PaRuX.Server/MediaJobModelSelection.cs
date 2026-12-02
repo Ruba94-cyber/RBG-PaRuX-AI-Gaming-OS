@@ -56,7 +56,7 @@ internal static class MediaJobModelSelection
         string capability = Capability(type);
         var mode = CapabilityRoutingPreferenceStore.GetCapabilityMode(capability, MediaCapabilityRouting.CapabilityModeRoot);
         if (!AllowsExplicit(mode, MediaContentLaneStore.Get())) return Array.Empty<Selection>();
-        var facts = MediaCapabilityRouting.LiveFacts(type);
+        var facts = (MediaCapabilityRouting.FactsOverride ?? MediaCapabilityRouting.LiveFacts)(type);
         var (hardware, _, _) = MediaCatalogueLive.DetectHardware();
         var result = new List<Selection>();
         foreach (var (family, variant) in MediaCatalogue.Shipped.VariantsFor(capability))
