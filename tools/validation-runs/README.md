@@ -93,3 +93,18 @@ application/SDK levels, deliberately absent signature and stable byte length
 and SHA-256. It never signs, installs or uploads the APK. This is not proof
 of published provenance, native pairing or device acceptance: signed builds
 must still pass the existing signed-asset release verifier.
+
+## Android runtime dependency inventory
+
+Use the clean checkout and exact `PARUX_SOURCE_COMMIT` from the unsigned APK
+report. From `src/PaRuX.Android`, use the same local Gradle/JDK/SDK that
+built the APK and run `gradle --offline -I <repo>/tools/validation-runs/dump-android-runtime-graph.init.gradle -PparuxAndroidRuntimeGraphOut=<graph.json> :app:paruxDumpReleaseRuntimeGraph`.
+Choose a new local output file. The task exports the resolved Maven runtime
+artifacts and edges; it fails rather than hiding unsupported local artifacts
+or unresolved dependencies.
+
+Then run `python3 tools/validation-runs/build-android-runtime-sbom.py --runtime-graph <graph.json> --apk-evidence <unsigned-APK-evidence.json>`.
+The [CycloneDX 1.5](https://cyclonedx.org/docs/1.5/json/) report links the
+declared revision and APK checksum to that Android dependency graph. It does
+not infer release-wide dependency licenses, bytecode kept by R8, trust of a
+self-supplied manifest, or Windows/Corporate contents.

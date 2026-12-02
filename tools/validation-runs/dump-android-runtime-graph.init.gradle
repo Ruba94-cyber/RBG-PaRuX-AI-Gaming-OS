@@ -1,0 +1,39 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import groovy.json.JsonOutput
+
+gradle.projectsEvaluated {
+    def app = rootProject.findProject(':app')
+    app.tasks.register('paruxDumpReleaseRuntimeGraph') {
+        doLast {
+            def source = System.getenv('PARUX_SOURCE_COMMIT')
+            if (!source || !(source ==~ /[0-9a-f]{40}/)) {
+                throw new GradleException('Set PARUX_SOURCE_COMMIT to the same clean revision used to build the APK.')
+            }
+            def active = app.configurations.getByName('releaseRuntimeClasspath')
+            def result = active.incoming.resolutionResult
+            if (result.allDependencies.any { it instanceof UnresolvedDependencyResult }) {
+                throw new GradleException('Release runtime dependency resolution was incomplete.')
+            }
+            def artifactIds = active.incoming.artifacts.artifacts.collect { it.id.componentIdentifier }.toSet()
+            if (artifactIds.isEmpty() || artifactIds.any { !(it instanceof ModuleComponentIdentifier) }) {
+                throw new GradleException('Gradle runtime graph includes no Maven artifacts or has unsupported local components.')
+            }
+            def coordinates = { id ->
+                if (!artifactIds.contains(id)) return null
+                [group:id.group, name:id.module, version:id.version]
+            }
+            def depsOf = { component ->
+                component.dependencies.findAll { it instanceof ResolvedDependencyResult && !it.isConstraint() }
+                    .collect { coordinates(it.selected.id) }.findAll { it != null }.unique()
+            }
+            def graph = [scope:'releaseRuntimeClasspath', sourceCommit:source, roots:depsOf(result.root), components:result.allComponents.collect { component ->
+                def id = coordinates(component.id)
+                id == null ? null : [id:id, dependencies:depsOf(component)]
+            }.findAll { it != null }]
+            def output = app.providers.gradleProperty('paruxAndroidRuntimeGraphOut').get()
+            new File(output).setText(JsonOutput.prettyPrint(JsonOutput.toJson(graph)) + '\n', 'UTF-8')
+        }
+    }
+}
