@@ -528,4 +528,10 @@
     <string name="jobs_model_unavailable">Model list unavailable. PC routing is still available.</string>
     <string name="jobs_model_empty">No compatible explicit choices. The PC routing policy still applies.</string>
     <string name="jobs_model_hint">Only compatible installed catalogue models are offered. The PC default is not changed.</string>
+    <string name="chat_media_create">Create media from draft</string>
+    <string name="chat_media_accepted">Job %1$s accepted by the PC. Track it in the Jobs screen; your chat draft is unchanged.</string>
+    <string name="chat_media_receipt_other_pc">A job was accepted on a previous PC connection. Check that PC\'s Jobs screen.</string>
+    <string name="chat_media_context_changed">Chat, connection or AI mode changed. Reopen media creation to continue.</string>
+    <string name="chat_media_invalid">Check the media prompt and required source image.</string>
+    <string name="chat_media_verify_queue">The draft is preserved. Check the PC\'s Jobs screen before retrying; the request may already have been accepted.</string>
 </resources>
