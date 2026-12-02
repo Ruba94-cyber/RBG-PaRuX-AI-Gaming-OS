@@ -76,6 +76,14 @@ class MediaAdvancedOptionsTest {
     }
 
     @Test
+    fun optionalVideoStartImageIsForwardedButTextToImageNeverReceivesStaleAttachment() {
+        val options = MediaAdvancedOptions()
+        assertEquals("b64", options.toRequest("video", "p", "b64").sourceImageBase64)
+        assertEquals("", options.toRequest("video", "p", null).sourceImageBase64)
+        assertEquals("", options.toRequest("image", "p", "b64").sourceImageBase64)
+    }
+
+    @Test
     fun seedValidation() {
         assertEquals(-1L, MediaAdvancedOptions(seedText = "").seedOrNull())
         assertEquals(0L, MediaAdvancedOptions(seedText = "0").seedOrNull())
