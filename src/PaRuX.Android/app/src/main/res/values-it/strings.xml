@@ -532,4 +532,18 @@
     <string name="chat_media_verify_queue">La bozza è conservata. Controlla la schermata Job del PC prima di riprovare; la richiesta potrebbe essere già stata accettata.</string>
     <string name="jobs_video_start_hint">Immagine iniziale facoltativa per il video. Il PC verifica la compatibilità con il workflow selezionato.</string>
     <string name="chat_media_separate_job">Viene creato un job separato sul PC usando questo prompt e l’immagine selezionata, non la cronologia della conversazione. Il job viene salvato sul PC.</string>
+    <string name="chat_media_result_title">Risultato multimediale</string>
+    <string name="chat_media_status_queued">In coda</string>
+    <string name="chat_media_status_running">Generazione in corso</string>
+    <string name="chat_media_status_cancelling">Annullamento in corso</string>
+    <string name="chat_media_status_completed">Completato</string>
+    <string name="chat_media_status_failed">Non riuscito</string>
+    <string name="chat_media_status_cancelled">Annullato</string>
+    <string name="chat_media_status_unknown">Stato del job sconosciuto</string>
+    <string name="chat_media_status_stale">Impossibile aggiornare lo stato. Il progresso visualizzato potrebbe non essere aggiornato.</string>
+    <string name="chat_media_progress">Avanzamento: %1$d%%</string>
+    <string name="chat_media_failed_hint">Consulta la schermata Job per i dettagli.</string>
+    <string name="chat_media_open_result">Apri risultato</string>
+    <string name="chat_media_refresh">Aggiorna stato</string>
+    <string name="chat_media_preview_failed">Impossibile aprire il risultato. Controlla la schermata Media sul PC abbinato.</string>
 </resources>
