@@ -512,4 +512,6 @@
     <string name="media_duration">Durata del video</string>
     <string name="media_seconds">%1$d s</string>
     <string name="media_seed">Seed (vuoto = casuale)</string>
+    <string name="media_negative_prompt">Prompt negativo (facoltativo)</string>
+    <string name="media_negative_prompt_hint">Descrivi cosa evitare. Solo i modelli immagine compatibili supportano questa opzione; gli altri la rifiutano. Lascia vuoto per usare il workflow originale.</string>
 </resources>
