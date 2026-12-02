@@ -330,14 +330,14 @@ Clean install/uninstall:
 
 ```powershell
 # Elevated PowerShell
-.\scripts\test-msi.ps1 -CurrentMsi ".\artifacts\installer\PaRuX-1.9.6-win-x64.msi"
+.\scripts\test-msi.ps1 -DisposableHost -CurrentMsi ".\artifacts\installer\PaRuX-1.9.6-win-x64.msi"
 ```
 
 Major Upgrade + downgrade blocking:
 
 ```powershell
 # Elevated PowerShell
-.\scripts\test-msi.ps1 `
+.\scripts\test-msi.ps1 -DisposableHost `
   -PreviousMsi "D:\releases\PaRuX-1.9.4-win-x64.msi" `
   -CurrentMsi ".\artifacts\installer\PaRuX-1.9.6-win-x64.msi"
 ```
@@ -354,6 +354,12 @@ PaRuX.Server\runtime-tools\uv\uv.exe
 ```
 
 Then launch on a clean machine and verify the first-run baseline bootstrap, Component Inventory (`python`/`uv` are `PARUX_MANAGED`) and rejection of external Python/uv Locate/Skip attempts.
+
+Run only on a clean disposable VM or test machine. This is a per-machine
+installation/uninstallation test; the harness refuses detected PaRuX install
+markers. A failed operation may leave the test product installed: revert the
+VM snapshot before re-running. Each invocation preserves a distinct log
+directory. A clean-only run reports upgrade and downgrade as `NOT RUN`.
 
 This harness still requires a real elevated Windows run. It is not a substitute for GPU inference, Android, voice or interactive UI validation.
 
@@ -425,7 +431,8 @@ Build the signed-envelope MSI from a clean, committed HEAD, build the Android AP
 .\scripts\publish-android-apk.ps1 -Tag v1.9.6 -LocalOnly     # no tag needed, no gh call
 .\scripts\generate-sbom.ps1 -Scope windows
 .\scripts\verify-release-assets.ps1 -Version 1.9.6 -SourceCommit <HEAD> -RequireAndroid `
-  -PublishDirectory .\artifacts\publish\win-x64 -ManifestOutput .\artifacts\installerelease-candidate-manifest.json
+  -PublishDirectory .\artifacts\publish\win-x64 -ManifestOutput .\artifacts\installer
+elease-candidate-manifest.json
 ```
 
 What binds the artifacts to the commit:

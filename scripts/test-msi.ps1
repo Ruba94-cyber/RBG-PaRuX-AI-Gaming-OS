@@ -2,13 +2,36 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$CurrentMsi,
-    [string]$PreviousMsi = ""
+    [string]$PreviousMsi = "",
+    [switch]$DisposableHost
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+function New-MsiAcceptanceResult {
+    [ordered]@{
+        status = 'NOT RUN'
+        previousInstall = 'NOT RUN'
+        cleanInstall = 'NOT RUN'
+        upgrade = 'NOT RUN'
+        downgradeGuard = 'NOT RUN'
+        uninstall = 'NOT RUN'
+        statePreservation = 'NOT RUN'
+    }
+}
+
+function Test-MsiDowngradeEvidence([int]$ExitCode, [string]$LogPath) {
+    if ($ExitCode -notin @(1603, 1638) -or -not (Test-Path -LiteralPath $LogPath -PathType Leaf)) {
+        return $false
+    }
+    # Match the authored WiX MajorUpgrade error, not any unrelated MSI failure.
+    return $null -ne (Select-String -LiteralPath $LogPath -SimpleMatch 'A newer version of PaRuX is already installed.' |
+        Select-Object -First 1)
+}
+
 if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { throw "MSI acceptance tests require Windows." }
+if (-not $DisposableHost) { throw "Use a clean disposable Windows VM or test machine and explicitly pass -DisposableHost." }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -27,8 +50,9 @@ if (-not [string]::IsNullOrWhiteSpace($PreviousMsi)) {
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$logRoot = Join-Path $repoRoot "artifacts\installer\acceptance"
-New-Item -ItemType Directory -Path $logRoot -Force | Out-Null
+$acceptanceRoot = Join-Path $repoRoot "artifacts\installer\acceptance"
+$runId = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N')
+$logRoot = Join-Path $acceptanceRoot $runId
 
 $programFiles64 = if (-not [string]::IsNullOrWhiteSpace($env:ProgramW6432)) {
     $env:ProgramW6432
@@ -54,6 +78,18 @@ $cudaBaselineFiles = @(
 )
 $startMenuShortcut = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\PaRuX\PaRuX.lnk"
 $systemEnvironmentKey = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+
+# This test deliberately installs and uninstalls a machine-wide product; never run it over a
+# prior PaRuX instance. Avoid Win32_Product, which can run MSI consistency/repair actions.
+if ((Test-Path -LiteralPath $installDir) -or
+    (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Ruba94-cyber\PaRuX') -or
+    (Test-Path -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Ruba94-cyber\PaRuX') -or
+    (Test-Path -LiteralPath $startMenuShortcut)) {
+    throw 'Existing PaRuX install markers detected. Use a fresh disposable machine.'
+}
+New-Item -ItemType Directory -Path $logRoot | Out-Null
+$hasPrevious = -not [string]::IsNullOrWhiteSpace($PreviousMsi)
+$msiResult = New-MsiAcceptanceResult
 
 # The application still uses the legacy LOCALAPPDATA root for backward compatibility. MSI must
 # never own or remove it; a future state-root migration is a separate Server migration, not installer cleanup.
@@ -144,42 +180,65 @@ function Assert-Uninstalled {
 }
 
 try {
-    if (-not [string]::IsNullOrWhiteSpace($PreviousMsi)) {
+    $msiResult.status = 'FAIL'
+    $msiResult.statePreservation = 'UNCONFIRMED'
+    if ($hasPrevious) {
+        $msiResult.previousInstall = 'FAIL'
         Write-Host "=== Install previous MSI ==="
         Invoke-Msi "/i `"$PreviousMsi`" /qn" "01-install-previous" | Out-Null
         # Older accepted MSI baselines may predate the protected Update Helper.
         Assert-Installed $false
+        $msiResult.previousInstall = 'PASS'
 
+        $msiResult.upgrade = 'FAIL'
         Write-Host "=== Major upgrade to current MSI ==="
         Invoke-Msi "/i `"$CurrentMsi`" /qn" "02-major-upgrade" | Out-Null
         Assert-Installed
 
+        $msiResult.upgrade = 'PASS'
+        $msiResult.downgradeGuard = 'FAIL'
         Write-Host "=== Prove downgrade is blocked ==="
         $downgradeCode = Invoke-Msi "/i `"$PreviousMsi`" /qn" "03-downgrade-must-fail" $false
+        if (-not (Test-MsiDowngradeEvidence $downgradeCode (Join-Path $logRoot '03-downgrade-must-fail.log'))) {
+            throw 'The downgrade command failed without evidence that PaRuX rejected the older version.'
+        }
         Write-Host "Downgrade correctly failed with MSI exit code $downgradeCode."
         Assert-Installed
+        $msiResult.downgradeGuard = 'PASS'
     } else {
+        $msiResult.cleanInstall = 'FAIL'
         Write-Host "=== Clean install current MSI ==="
         Invoke-Msi "/i `"$CurrentMsi`" /qn" "01-clean-install" | Out-Null
         Assert-Installed
+        $msiResult.cleanInstall = 'PASS'
     }
 
+    $msiResult.uninstall = 'FAIL'
     Write-Host "=== Uninstall current MSI ==="
     Invoke-Msi "/x `"$CurrentMsi`" /qn" "04-uninstall" | Out-Null
     Assert-Uninstalled
 
     Write-Host ""
-    Write-Host "PASS: MSI install/upgrade/downgrade/uninstall boundaries held."
+    $msiResult.uninstall = 'PASS'
+    $msiResult.statePreservation = 'PASS'
+    $msiResult.status = 'PASS'
+    if ($hasPrevious) { Write-Host "PASS: MSI upgrade and downgrade guard." }
+    else { Write-Host "PASS: clean install. Upgrade and downgrade: NOT RUN." }
+    Write-Host "PASS: MSI uninstall."
     Write-Host "PASS: PaRuX.exe + PaRuX.Server.exe + parux.exe + protected Update Helper were installed as one product."
     Write-Host "PASS: CLI PATH registration was installed and removed by MSI."
     Write-Host "PASS: mutable state under LOCALAPPDATA\PaRuX survived every MSI operation."
     Write-Host "Logs: $logRoot"
 }
 finally {
-    try { Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue } catch { }
     try {
-        if ((Test-Path -LiteralPath $stateTestRoot) -and -not (Get-ChildItem -LiteralPath $stateTestRoot -Force | Select-Object -First 1)) {
-            Remove-Item -LiteralPath $stateTestRoot -Force -ErrorAction SilentlyContinue
-        }
-    } catch { }
+        $msiResult | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logRoot 'run-summary.json') -Encoding UTF8
+    } finally {
+        try { Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue } catch { }
+        try {
+            if ((Test-Path -LiteralPath $stateTestRoot) -and -not (Get-ChildItem -LiteralPath $stateTestRoot -Force | Select-Object -First 1)) {
+                Remove-Item -LiteralPath $stateTestRoot -Force -ErrorAction SilentlyContinue
+            }
+        } catch { }
+    }
 }
