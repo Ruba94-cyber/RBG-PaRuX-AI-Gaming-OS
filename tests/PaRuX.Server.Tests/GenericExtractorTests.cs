@@ -12,6 +12,8 @@ using PaRuX.Server.Knowledge;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
 using UglyToad.PdfPig.Writer;
+using SharpCompress.Archives.SevenZip;
+using SharpCompress.Writers.SevenZip;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -395,6 +397,88 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Contains(doc.Segments, s => s.Position.Heading == "notes.7z > contents"
             && s.Text.Contains("docs/readme.md") && s.Text.Contains("docs/log.txt"));
         Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void Non_solid_SevenZip_skips_an_unread_member_and_indexes_later_supported_text()
+    {
+        const string archiveName = "mixed.7z";
+        WriteSevenZip(P(archiveName), ("agenda.txt", "Agenda: read the library minutes."),
+            ("cover.bin", "An ordinary unsupported cover marker."),
+            ("later.txt", "Later entry remains readable."));
+        using (var metadata = SevenZipArchive.OpenArchive(P(archiveName)))
+            Assert.False(metadata.IsSolid);
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Equal(DocumentTier.Structured, doc.Tier);
+        Assert.False(doc.Truncated);
+        Assert.Contains(doc.Segments, d => d.Position.Heading == "mixed.7z!agenda.txt (line 1)"
+            && d.Text.Contains("read the library minutes"));
+        Assert.Contains("cover.bin", doc.FullText); // the unsupported member remains listed
+        Assert.DoesNotContain("An ordinary unsupported cover marker", doc.FullText);
+        Assert.Contains(doc.Segments, d => d.Position.Heading == "mixed.7z!later.txt (line 1)"
+            && d.Text.Contains("Later entry remains readable"));
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void Solid_SevenZip_stops_at_an_unread_member_and_preserves_accepted_entries()
+    {
+        const string archiveName = "solid.7z";
+        // Solid 7z generated with libarchive from the harmless agenda, cover marker and final note.
+        byte[] archive = Convert.FromBase64String(
+            "N3q8ryccAANyZGgq2wAAAAAAAAAhAAAAAAAAAFgo+eEAIJnIpxCTB5BhPSbRiKu3FYI4tF1zkJv/vw8R6CqqryVMJ3ESKKi8" +
+            "+Vvy7V8qW5dHU4hMLSmuPg/Fpj7z1eygAAi5gbPISKU5ZprwWEkpr78In4c7cW3fsHz+D/ifaHcvjNUB//C+6AAAAIEzB64P" +
+            "1AQFPUDAkNNDxOH56FHVd/gNZCYha605uZ928ZKFKC7RXF0hbof+/uh3lTeC2/62fbcQraqcpMAT8FkB6SksuAfpA0TbEroQ" +
+            "GRFiVJIFt4l/gNypuIzmn3NoqbCV0cR1ClGGn6wf//6eNAAXBmkBCXIABwsBAAEjAwEBBV0AAIAADICFCgHLw7JdAAA=");
+        File.WriteAllBytes(P(archiveName), archive);
+        using (var metadata = SevenZipArchive.OpenArchive(P(archiveName)))
+            Assert.True(metadata.IsSolid);
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Equal(DocumentTier.Structured, doc.Tier);
+        Assert.True(doc.Truncated);
+        Assert.Contains("7z reading stopped at a refused or partial member", doc.Note);
+        Assert.Contains(doc.Segments, d => d.Position.Heading == "solid.7z!agenda.txt (line 1)"
+            && d.Text.Contains("read the library minutes"));
+        Assert.Contains("cover.bin", doc.FullText);
+        Assert.DoesNotContain("An ordinary unsupported cover marker", doc.FullText);
+        Assert.DoesNotContain("later.txt", doc.FullText);
+        Assert.DoesNotContain("Later solid entry was not indexed", doc.FullText);
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void SevenZip_keeps_the_bounded_prefix_of_an_ordinary_text_file()
+    {
+        const string archiveName = "minutes.7z";
+        string text = "Start of the library minutes.\n" +
+            string.Join("\n", Enumerable.Range(1, 1600).Select(i => $"Meeting entry {i:D4}: an ordinary submitted agenda item.")) +
+            "\nEnd of the archive member.";
+        WriteSevenZip(P(archiveName), ("minutes.txt", text), ("later.txt", "Later entry was not read."));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName), new ExtractionLimits(MaxCharacters: 64 * 1024));
+
+        Assert.True(doc.Truncated);
+        Assert.Contains("7z reading stopped at a refused or partial member", doc.Note);
+        Assert.Contains(doc.Segments, d => d.Position.Heading?.StartsWith("minutes.7z!minutes.txt", StringComparison.Ordinal) == true
+            && d.Text.Contains("Start of the library minutes"));
+        Assert.DoesNotContain("End of the archive member", doc.FullText);
+        Assert.DoesNotContain("Later entry was not read", doc.FullText);
+        Assert.True(doc.FullText.Length <= 64 * 1024);
+    }
+
+    private static void WriteSevenZip(string path, params (string Name, string Contents)[] members)
+    {
+        using Stream output = File.Create(path);
+        using var writer = new SevenZipWriter(output, new SevenZipWriterOptions());
+        foreach (var (name, contents) in members)
+        {
+            using var input = new MemoryStream(Encoding.UTF8.GetBytes(contents));
+            writer.Write(name, input, modificationTime: null);
+        }
     }
 
     [Fact]

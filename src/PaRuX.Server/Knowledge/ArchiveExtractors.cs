@@ -1,6 +1,7 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using SharpCompress.Archives;
+using SharpCompress.Archives.SevenZip;
 using SharpCompress.Readers;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
@@ -8,9 +9,9 @@ using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 namespace PaRuX.Server.Knowledge;
 
 /// <summary>
-/// Safe archive containers (zip, tar, tar.gz/tgz, gz, 7z): lists entries and indexes text-like / supported entries under
-/// virtual paths "archive.zip!inner/path". Nothing is written to disk; entries are decoded in memory under hard limits:
-/// nesting depth 2, entry count, per-entry and total expanded size, compression-ratio check, no links, no unsafe paths.
+/// Archive containers (zip, tar, tar.gz/tgz, gz, 7z): lists entries and indexes text-like / supported entries under
+/// virtual paths "archive.zip!inner/path". Nothing is written to disk. The limits govern PaRuX's member reads and
+/// output; they do not cap a decoder's internal allocations or 7z encoded-header parsing.
 /// </summary>
 internal sealed class ArchiveExtractor : StreamExtractor
 {
@@ -24,7 +25,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
     public override string Name => "archive";
     protected override IReadOnlySet<string> Extensions => Exts;
 
-    internal sealed record Item(string Name, long Size, long CompressedSize, bool IsDirectory, bool IsLink, Func<Stream> Open);
+    internal sealed record Item(string Name, long Size, long CompressedSize, bool IsDirectory, bool IsLink,
+        Func<Stream> Open, Action? CancelBeforeDrain = null, bool IndependentSevenZipMember = false);
 
     /// <summary>Normalises an entry name; null when it is rooted, drive-qualified, contains "..", control characters or is too long.</summary>
     internal static string? Normalize(string name)
@@ -52,15 +54,26 @@ internal sealed class ArchiveExtractor : StreamExtractor
         var listing = new List<string>();
         int seen = 0, unsafeNames = 0, links = 0, failed = 0, suspicious = 0, tooDeep = 0;
         int pdfSizeLimited = 0, pdfPageLimited = 0, pdfWithoutText = 0, docxLimited = 0, pptxLimited = 0, xlsxLimited = 0, msgLimited = 0, msgWithoutBody = 0, legacyDocLimited = 0, legacyDocUnsupported = 0;
-        bool stopped = false;
+        bool stopped = false, stoppedSevenZip = false;
 
         bool Visit(Item it)
         {
+            // Some readers implicitly decompress a skipped or partially consumed member in order
+            // to advance. For 7z, stop the walk rather than decoding bytes refused by this policy.
+            bool isSevenZip = it.IndependentSevenZipMember || it.CancelBeforeDrain != null;
+            bool StopIfSevenZip()
+            {
+                if (!isSevenZip) return true;
+                it.CancelBeforeDrain?.Invoke();
+                stoppedSevenZip = sink.Truncated = true;
+                return false;
+            }
+
             sink.Ct.ThrowIfCancellationRequested();
             if (++seen > MaxEntries) { sink.Truncated = true; stopped = true; return false; }
-            if (it.IsLink) { links++; return true; }
+            if (it.IsLink) { links++; return StopIfSevenZip(); }
             string? safe = Normalize(it.Name);
-            if (safe == null) { unsafeNames++; return true; }
+            if (safe == null) { unsafeNames++; return it.IsDirectory || StopIfSevenZip(); }
             if (it.IsDirectory) return true;
             if (listing.Count < MaxListed) listing.Add(safe + (it.Size >= 0 ? " (" + it.Size + " bytes)" : ""));
             else sink.Truncated = true;
@@ -75,7 +88,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
             bool msg = extension.Equals(".msg", StringComparison.OrdinalIgnoreCase);
             bool legacyDoc = extension.Equals(".doc", StringComparison.OrdinalIgnoreCase);
             bool boundedBinary = pdf || docx || pptx || xlsx || msg || legacyDoc;
-            if (ex == null && !plain && !boundedBinary) return true;
+            if (ex == null && !plain && !boundedBinary)
+                return it.IndependentSevenZipMember || StopIfSevenZip();
             void NoteBinaryLimit()
             {
                 if (pdf) pdfSizeLimited++;
@@ -85,9 +99,9 @@ internal sealed class ArchiveExtractor : StreamExtractor
                 else if (msg) msgLimited++;
                 else legacyDocLimited++;
             }
-            if (ex is ArchiveExtractor && sink.ArchiveDepth >= MaxDepth) { tooDeep++; return true; }
+            if (ex is ArchiveExtractor && sink.ArchiveDepth >= MaxDepth) { tooDeep++; return StopIfSevenZip(); }
             if (sink.ExpandedBytes >= totalBudget) { sink.Truncated = true; stopped = true; return false; }
-            if (it.Size > (1 << 20) && it.CompressedSize > 0 && it.Size / it.CompressedSize > MaxRatio) { suspicious++; sink.Truncated = true; return true; }
+            if (it.Size > (1 << 20) && it.CompressedSize > 0 && it.Size / it.CompressedSize > MaxRatio) { suspicious++; sink.Truncated = true; return StopIfSevenZip(); }
 
             long cap = Math.Min(entryCap, totalBudget - sink.ExpandedBytes);
             if (boundedBinary)
@@ -98,28 +112,38 @@ internal sealed class ArchiveExtractor : StreamExtractor
                 {
                     NoteBinaryLimit();
                     sink.Truncated = true;
-                    return true;
+                    return StopIfSevenZip();
                 }
             }
             using var ms = new MemoryStream();
-            bool more;
+            bool more, continueAfterMember = true;
             using (Stream src = it.Open())
             {
-                byte[] buf = new byte[64 * 1024];
-                int n;
-                while (ms.Length < cap && (n = src.Read(buf, 0, (int)Math.Min(buf.Length, cap - ms.Length))) > 0)
+                try
                 {
-                    ms.Write(buf, 0, n);
-                    sink.Ct.ThrowIfCancellationRequested();
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while (ms.Length < cap && (n = src.Read(buf, 0, (int)Math.Min(buf.Length, cap - ms.Length))) > 0)
+                    {
+                        ms.Write(buf, 0, n);
+                        sink.Ct.ThrowIfCancellationRequested();
+                    }
+                    // If the 7z member is already known to be partial, do not probe it for more data.
+                    more = ms.Length >= cap && ((isSevenZip && it.Size > cap) || src.ReadByte() >= 0);
+                    if (more) continueAfterMember = StopIfSevenZip(); // Must precede source disposal.
                 }
-                more = ms.Length >= cap && src.ReadByte() >= 0;
+                catch
+                {
+                    it.CancelBeforeDrain?.Invoke(); // Do not drain on a read fault or user cancellation.
+                    throw;
+                }
             }
             sink.ExpandedBytes += ms.Length;
             if (more)
             {
                 sink.Truncated = true;
                 // These binary containers need a complete member, even when no size was declared.
-                if (boundedBinary) { NoteBinaryLimit(); return true; }
+                if (boundedBinary) { NoteBinaryLimit(); return continueAfterMember; }
             }
             ms.Position = 0;
             string virtualPath = outerPrefix + "!" + safe;
@@ -163,7 +187,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
             catch (OperationCanceledException) { throw; }
             catch (Exception) { failed++; }
             finally { sink.Section(null); sink.Prefix = before; sink.LineRanges = false; sink.Slide = null; }
-            return !sink.Exhausted;
+            return continueAfterMember && !sink.Exhausted;
         }
 
         try
@@ -197,6 +221,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
         if (pdfPageLimited > 0) notes.Add(pdfPageLimited + " PDF entries exceeded the " + MaxPdfPages + "-page limit");
         if (pdfWithoutText > 0) notes.Add(pdfWithoutText + " PDF entries had no text layer (archive OCR is not used)");
         if (stopped) notes.Add("entry or size limit reached");
+        if (stoppedSevenZip) notes.Add("7z reading stopped at a refused or partial member; later entries were not read");
         if (notes.Count > 0) sink.Note = Join(sink.Note, "Archive: " + string.Join("; ", notes) + ".");
     }
 
@@ -255,11 +280,39 @@ internal sealed class ArchiveExtractor : StreamExtractor
         else if (lower.EndsWith(".7z"))
         {
             using IArchive archive = ArchiveFactory.OpenArchive(stream);
-            using IReader reader = archive.ExtractAllEntries();
-            while (reader.MoveToNextEntry())
+            // In SharpCompress 0.50.4, the concrete 7z IsSolid groups the files by
+            // decoder folder. If false, each stream-bearing file is first in its own
+            // folder, so direct OpenEntryStream cannot decode a skipped member.
+            // Do not infer this from filename, per-entry flags, or another reader's IsSolid.
+            if (archive is SevenZipArchive && !archive.IsSolid)
             {
-                var entry = reader.Entry;
-                if (!visit(new Item(entry.Key ?? "", entry.Size, entry.CompressedSize, entry.IsDirectory, false, reader.OpenEntryStream))) return;
+                var entries = archive.Entries;
+                foreach (IArchiveEntry entry in entries.Where(e => e.IsDirectory).Concat(entries.Where(e => !e.IsDirectory)))
+                {
+                    if (!visit(new Item(entry.Key ?? "", entry.Size, entry.CompressedSize, entry.IsDirectory, false,
+                        entry.OpenEntryStream, IndependentSevenZipMember: true)))
+                        return;
+                }
+                return;
+            }
+
+            using IReader reader = archive.ExtractAllEntries();
+            try
+            {
+                while (reader.MoveToNextEntry())
+                {
+                    var entry = reader.Entry;
+                    if (visit(new Item(entry.Key ?? "", entry.Size, entry.CompressedSize, entry.IsDirectory, false,
+                        reader.OpenEntryStream, reader.Cancel)))
+                        continue;
+                    reader.Cancel();
+                    return;
+                }
+            }
+            catch
+            {
+                reader.Cancel();
+                throw;
             }
         }
     }
