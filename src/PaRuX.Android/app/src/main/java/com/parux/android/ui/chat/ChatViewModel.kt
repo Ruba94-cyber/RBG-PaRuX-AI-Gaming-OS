@@ -14,6 +14,10 @@ import com.parux.android.core.network.ChatStreamClient
 import com.parux.android.core.network.ChatStreamEvent
 import com.parux.android.core.network.ConversationUpsertRequest
 import com.parux.android.core.network.ManagedChatModelInfo
+import com.parux.android.core.network.MediaJobModelOption
+import com.parux.android.core.network.MediaJobStatus
+import com.parux.android.core.network.PaRuXHttpClient
+import com.parux.android.ui.jobs.MediaAdvancedOptions
 import com.parux.android.core.network.ProjectDto
 import com.parux.android.core.network.SetChatRoutingPreferenceRequest
 import com.parux.android.core.network.SpeechStreamClient
@@ -51,7 +55,10 @@ data class ChatUiState(
     val forcedSkillId: String? = null,
     val forcedSkillLabel: String = "Auto",
     val modelRouting: ChatRoutingPreference = ChatRoutingPreference(),
-    val managedModels: List<ManagedChatModelInfo> = emptyList()
+    val managedModels: List<ManagedChatModelInfo> = emptyList(),
+    val mediaSubmitting: Boolean = false,
+    val mediaError: String? = null,
+    val mediaReceipt: MediaJobStatus? = null
 )
 
 class ChatViewModel(private val container: AppContainer) : ViewModel() {
@@ -66,6 +73,73 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var voiceJob: Job? = null
     private var streamClient: ChatStreamClient? = null
     private var voiceSpeechStreamClient: SpeechStreamClient? = null
+    private var mediaReceiptClient: PaRuXHttpClient.AuthenticatedClient? = null
+
+    fun canCreateMedia(): Boolean {
+        val s = _state.value
+        return ChatMediaPolicy.canSubmit(container.client.value != null, s.incognito, s.gamingMode,
+            s.isStreaming || chatJob?.isActive == true, s.voiceModeEnabled, s.mediaSubmitting)
+    }
+
+    fun clearMediaError() { _state.value = _state.value.copy(mediaError = null) }
+
+    suspend fun listMediaModels(type: String): List<MediaJobModelOption> {
+        val client = container.client.value ?: throw IllegalStateException("Core disconnected")
+        if (_state.value.incognito) throw IllegalStateException("Media jobs are not private")
+        val models = client.api.listMediaJobModels(type)
+        if (container.client.value !== client || _state.value.incognito)
+            throw IllegalStateException("Media context changed")
+        return models
+    }
+
+    /** Explicit media submission, not a chat completion. The original draft
+     * is not persisted as a chat message or included in the LLM context. */
+    fun submitMedia(type: String, prompt: String, sourceImage: String?, options: MediaAdvancedOptions,
+                    expectedConnection: Any?, expectedConversation: String, onAccepted: () -> Unit) {
+        val client = container.client.value
+        if (!canCreateMedia() || client == null || client !== expectedConnection ||
+            _state.value.current.id != expectedConversation) {
+            _state.value = _state.value.copy(mediaError = container.appContext.getString(R.string.chat_media_context_changed))
+            return
+        }
+        val request = try { options.toRequest(type, prompt, sourceImage) }
+        catch (_: IllegalArgumentException) {
+            _state.value = _state.value.copy(mediaError = container.appContext.getString(R.string.chat_media_invalid))
+            return
+        }
+        if (!ChatMediaPolicy.validDraft(type, prompt, sourceImage)) {
+            _state.value = _state.value.copy(mediaError = container.appContext.getString(R.string.chat_media_invalid))
+            return
+        }
+        _state.value = _state.value.copy(mediaSubmitting = true, mediaError = null)
+        viewModelScope.launch {
+            try {
+                val receipt = client.api.createJob(request)
+                if (receipt.id.isBlank()) throw IllegalStateException("Missing job receipt")
+                // Even if the UI changed while admission was in flight, the
+                // acknowledged job belongs to the original PC, not the new one.
+                mediaReceiptClient = client
+                _state.value = _state.value.copy(mediaReceipt = receipt)
+                if (container.client.value === client && _state.value.current.id == expectedConversation &&
+                    !_state.value.incognito) onAccepted()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(mediaError = ChatErrors.sanitize(friendlyError(e)) + "\n" +
+                    container.appContext.getString(R.string.chat_media_verify_queue))
+            } finally {
+                _state.value = _state.value.copy(mediaSubmitting = false)
+            }
+        }
+    }
+
+    fun receiptMatchesConnection(): Boolean =
+        mediaReceiptClient != null && mediaReceiptClient === container.client.value
+
+    fun dismissMediaReceipt() {
+        mediaReceiptClient = null
+        _state.value = _state.value.copy(mediaReceipt = null)
+    }
 
     fun refreshConversationList() {
         val client = container.client.value ?: return
