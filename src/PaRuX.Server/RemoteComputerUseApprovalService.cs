@@ -31,7 +31,8 @@ internal sealed class RemoteComputerUseApprovalService
         if (store.Get(taskId) == null) return RemoteComputerUseApprovalResult.NotFound;
 
         string databasePath = Path.Combine(_databaseDirectory, "orchestrator.db");
-        using var connection = new SqliteConnection("Data Source=" + databasePath + ";Mode=ReadWrite;Cache=Shared");
+        using var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+            databasePath, SqliteOpenMode.ReadWrite, SqliteCacheMode.Shared));
         connection.Open();
         using SqliteTransaction transaction = connection.BeginTransaction();
 

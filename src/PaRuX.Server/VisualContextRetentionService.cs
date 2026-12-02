@@ -76,7 +76,8 @@ public sealed class VisualContextRetentionService
 
     private SqliteConnection Open()
     {
-        var connection = new SqliteConnection("Data Source=" + _databasePath + ";Mode=ReadWrite;Cache=Shared");
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+            _databasePath, SqliteOpenMode.ReadWrite, SqliteCacheMode.Shared));
         connection.Open();
         using SqliteCommand pragma = connection.CreateCommand();
         pragma.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";

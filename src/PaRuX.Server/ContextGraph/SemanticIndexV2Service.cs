@@ -76,7 +76,8 @@ public sealed class SemanticIndexV2Service
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(_databaseDirectory);
-        var connection = new SqliteConnection("Data Source=" + DatabasePath + ";Mode=ReadWriteCreate;Cache=Shared");
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+            DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
         connection.Open();
         EnsureSchema(connection);
         return connection;

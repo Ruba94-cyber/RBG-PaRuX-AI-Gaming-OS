@@ -29,7 +29,8 @@ public sealed class VisualContextV2Store
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(_databaseDirectory);
-        var connection = new SqliteConnection("Data Source=" + DatabasePath + ";Mode=ReadWriteCreate;Cache=Shared");
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+            DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
         connection.Open();
         EnsureSchema(connection);
         using SqliteCommand pragma = connection.CreateCommand();
@@ -307,7 +308,8 @@ VALUES($id,$before,$after,$scope,$scopeId,$label,$notes,$created);";
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
             if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
+            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+                destinationPath, SqliteOpenMode.ReadWriteCreate));
             destination.Open();
             source.BackupDatabase(destination);
             SqlitePoolIsolation.ReleaseBackupDestination(destination);
@@ -488,7 +490,8 @@ FROM visual_comparisons WHERE scope=$scope AND scope_id=$scopeId ORDER BY create
 
     private static void ValidateDatabase(string path)
     {
-        using var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadOnly;Pooling=False");
+        using var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+            path, SqliteOpenMode.ReadOnly, pooling: false));
         connection.Open();
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM visual_snapshots;";
