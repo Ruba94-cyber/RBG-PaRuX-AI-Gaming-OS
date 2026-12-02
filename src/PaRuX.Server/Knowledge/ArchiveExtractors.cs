@@ -2,6 +2,8 @@ using System.Formats.Tar;
 using System.IO.Compression;
 using SharpCompress.Archives;
 using SharpCompress.Readers;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
 namespace PaRuX.Server.Knowledge;
 
@@ -17,6 +19,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
     private const int MaxEntries = 20_000;
     private const int MaxListed = 5_000;
     private const int MaxRatio = 200;
+    private const int MaxPdfPages = 256;
 
     public override string Name => "archive";
     protected override IReadOnlySet<string> Extensions => Exts;
@@ -47,7 +50,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
         long totalBudget = Math.Clamp(sink.Limits.MaxCharacters * 2, 1L << 20, 512L << 20);
         long entryCap = Math.Clamp(sink.Limits.MaxCharacters, 64L << 10, 32L << 20);
         var listing = new List<string>();
-        int seen = 0, unsafeNames = 0, links = 0, failed = 0, suspicious = 0, tooDeep = 0;
+        int seen = 0, unsafeNames = 0, links = 0, failed = 0, suspicious = 0, tooDeep = 0, pdfSizeLimited = 0, pdfPageLimited = 0, pdfWithoutText = 0;
         bool stopped = false;
 
         bool Visit(Item it)
@@ -63,12 +66,23 @@ internal sealed class ArchiveExtractor : StreamExtractor
 
             StreamExtractor? ex = GenericExtractors.Find(safe);
             bool plain = ex == null && SourceCodeExtractor.IsPlainText(safe);
-            if (ex == null && !plain) return true;
+            bool pdf = Path.GetExtension(safe).Equals(".pdf", StringComparison.OrdinalIgnoreCase);
+            if (ex == null && !plain && !pdf) return true;
             if (ex is ArchiveExtractor && sink.ArchiveDepth >= MaxDepth) { tooDeep++; return true; }
             if (sink.ExpandedBytes >= totalBudget) { sink.Truncated = true; stopped = true; return false; }
             if (it.Size > (1 << 20) && it.CompressedSize > 0 && it.Size / it.CompressedSize > MaxRatio) { suspicious++; sink.Truncated = true; return true; }
 
             long cap = Math.Min(entryCap, totalBudget - sink.ExpandedBytes);
+            if (pdf)
+            {
+                cap = Math.Min(cap, sink.Limits.MaxStructuredFileBytes);
+                if (cap <= 0 || it.Size > cap)
+                {
+                    pdfSizeLimited++;
+                    sink.Truncated = true;
+                    return true;
+                }
+            }
             using var ms = new MemoryStream();
             bool more;
             using (Stream src = it.Open())
@@ -83,7 +97,12 @@ internal sealed class ArchiveExtractor : StreamExtractor
                 more = ms.Length >= cap && src.ReadByte() >= 0;
             }
             sink.ExpandedBytes += ms.Length;
-            if (more) sink.Truncated = true;
+            if (more)
+            {
+                sink.Truncated = true;
+                // Do not hand a partial PDF to the parser, including when a container has no size hint.
+                if (pdf) { pdfSizeLimited++; return true; }
+            }
             ms.Position = 0;
             string virtualPath = outerPrefix + "!" + safe;
             string? before = sink.Prefix;
@@ -91,7 +110,13 @@ internal sealed class ArchiveExtractor : StreamExtractor
             sink.Prefix = virtualPath;
             try
             {
-                (ex ?? new SourceCodeExtractor()).Read(ms, Path.GetFileName(safe), sink);
+                if (pdf)
+                {
+                    var (hadText, exceededPageLimit) = ReadPdfText(ms, sink);
+                    if (exceededPageLimit) { pdfPageLimited++; sink.Truncated = true; }
+                    else if (!hadText) pdfWithoutText++;
+                }
+                else (ex ?? new SourceCodeExtractor()).Read(ms, Path.GetFileName(safe), sink);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { failed++; }
@@ -119,8 +144,35 @@ internal sealed class ArchiveExtractor : StreamExtractor
         if (suspicious > 0) notes.Add(suspicious + " entries skipped by the compression-ratio guard");
         if (failed > 0) notes.Add(failed + " entries could not be read");
         if (tooDeep > 0) notes.Add(tooDeep + " nested archives beyond depth " + MaxDepth + " were listed only");
+        if (pdfSizeLimited > 0) notes.Add(pdfSizeLimited + " PDF entries exceeded the available size budget");
+        if (pdfPageLimited > 0) notes.Add(pdfPageLimited + " PDF entries exceeded the " + MaxPdfPages + "-page limit");
+        if (pdfWithoutText > 0) notes.Add(pdfWithoutText + " PDF entries had no text layer (archive OCR is not used)");
         if (stopped) notes.Add("entry or size limit reached");
         if (notes.Count > 0) sink.Note = Join(sink.Note, "Archive: " + string.Join("; ", notes) + ".");
+    }
+
+    // A seekable memory stream is already bounded by the archive reader. Only the text layer
+    // is read: path-based OCR would require staging an untrusted archive member on disk.
+    private static (bool HadText, bool ExceededPageLimit) ReadPdfText(Stream stream, ExtractionSink sink)
+    {
+        sink.Ct.ThrowIfCancellationRequested();
+        using PdfDocument document = PdfDocument.Open(stream);
+        int pageCount = Math.Min(document.NumberOfPages, MaxPdfPages);
+        bool hadText = false;
+        for (int pageNumber = 1; pageNumber <= pageCount && !sink.Exhausted; pageNumber++)
+        {
+            sink.Ct.ThrowIfCancellationRequested();
+            var page = document.GetPage(pageNumber);
+            string text;
+            try { text = ContentOrderTextExtractor.GetText(page); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { text = page.Text; }
+            sink.Ct.ThrowIfCancellationRequested();
+            text = text.Trim();
+            if (text.Length == 0) continue;
+            hadText = true;
+            sink.Block(text, page: pageNumber);
+        }
+        return (hadText, document.NumberOfPages > MaxPdfPages);
     }
 
     private static string Join(string? a, string b) => a == null ? b : a + " " + b;

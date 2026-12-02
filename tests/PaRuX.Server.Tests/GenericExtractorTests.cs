@@ -2,6 +2,9 @@ using System.IO.Compression;
 using System.Text;
 using System.Formats.Tar;
 using PaRuX.Server.Knowledge;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Fonts.Standard14Fonts;
+using UglyToad.PdfPig.Writer;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -388,6 +391,76 @@ public sealed class GenericExtractorTests : IDisposable
     }
 
     [Fact]
+    public void Nested_zip_pdf_text_keeps_page_and_virtual_path_without_materializing_entries()
+    {
+        const string archiveName = "bundle.zip";
+        const string virtualPath = archiveName + "!nested.zip!docs/manual.pdf";
+        byte[] pdf = PdfBytes("Calibrate the classroom thermometer", "Use the blue calibration label");
+        byte[] inner = ZipBytes(("docs/manual.pdf", pdf));
+        File.WriteAllBytes(P(archiveName), ZipBytes(("nested.zip", inner)));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Equal(DocumentTier.Structured, doc.Tier);
+        Assert.False(doc.Truncated);
+        Assert.Contains(doc.Segments, s => s.Position.Page == 1 && s.Position.Heading == virtualPath
+            && s.Text.Contains("Calibrate the classroom thermometer"));
+        var second = Assert.Single(doc.Segments, s => s.Position.Page == 2);
+        Assert.Equal("p. 2, § " + virtualPath, second.Position.Describe());
+        Assert.Contains("Use the blue calibration label", second.Text);
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "bundle.zip!nested.zip > contents"
+            && s.Text.Contains("docs/manual.pdf"));
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void Archive_pdf_shares_the_archive_character_limit()
+    {
+        const string archiveName = "limited.zip";
+        byte[] pdf = PdfBytes(new string('A', 52), new string('B', 52), "Third page should not be indexed");
+        File.WriteAllBytes(P(archiveName), ZipBytes(("notes.pdf", pdf)));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName), new ExtractionLimits(MaxCharacters: 80));
+
+        Assert.True(doc.Truncated);
+        Assert.Equal("limited.zip!notes.pdf", doc.Segments[0].Position.Heading);
+        Assert.Equal(1, doc.Segments[0].Position.Page);
+        Assert.True(doc.FullText.Length <= 80);
+        Assert.DoesNotContain(doc.Segments, s => s.Position.Page == 3);
+    }
+
+    [Fact]
+    public void Archive_pdf_page_limit_is_reported_with_partial_results()
+    {
+        const string archiveName = "long.zip";
+        var pages = new string?[257];
+        pages[0] = "First page of the garden club notes";
+        pages[256] = "Page beyond the archive PDF limit";
+        File.WriteAllBytes(P(archiveName), ZipBytes(("minutes.pdf", PdfBytes(pages))));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.True(doc.Truncated);
+        Assert.Contains("exceeded the 256-page limit", doc.Note);
+        Assert.Contains("First page of the garden club notes", doc.FullText);
+        Assert.DoesNotContain("Page beyond the archive PDF limit", doc.FullText);
+        Assert.Contains("minutes.pdf", doc.FullText);
+    }
+
+    [Fact]
+    public void Archive_pdf_without_text_is_listed_without_ocr()
+    {
+        const string archiveName = "scanned.zip";
+        File.WriteAllBytes(P(archiveName), ZipBytes(("scanned.pdf", PdfBytes((string?)null))));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Contains("scanned.pdf", doc.FullText);
+        Assert.Contains("archive OCR is not used", doc.Note);
+        Assert.DoesNotContain(doc.Segments, s => s.Position.Page.HasValue);
+    }
+
+    [Fact]
     public void Corrupt_archives_fail_without_leaking_content()
     {
         File.WriteAllBytes(P("c.7z"), Encoding.ASCII.GetBytes("7z not really SECRET-PAYLOAD"));
@@ -410,6 +483,18 @@ public sealed class GenericExtractorTests : IDisposable
     }
 
     // ---------------------------------------------------------------- helpers
+    private static byte[] PdfBytes(params string?[] pages)
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        foreach (string? text in pages)
+        {
+            var page = builder.AddPage(595, 842);
+            if (text != null) page.AddText(text, 12, new PdfPoint(50, 700), font);
+        }
+        return builder.Build();
+    }
+
     private static void WriteZip(string path, params (string Name, string Content)[] entries)
     {
         using var zip = ZipFile.Open(path, ZipArchiveMode.Create);

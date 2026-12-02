@@ -67,8 +67,8 @@ internal sealed class ExtractionSink
         Line(path + ": " + value);
     }
 
-    /// <summary>Adds an already-formed segment (sheet rows, subtitle blocks) with explicit coordinates.</summary>
-    public void Block(string text, string? heading = null, string? sheet = null, string? cellRange = null, int? slide = null)
+    /// <summary>Adds an already-formed segment (sheet rows, subtitle blocks, PDF pages) with explicit coordinates.</summary>
+    public void Block(string text, string? heading = null, string? sheet = null, string? cellRange = null, int? slide = null, int? page = null)
     {
         Ct.ThrowIfCancellationRequested();
         Flush();
@@ -76,7 +76,7 @@ internal sealed class ExtractionSink
         long room = Limits.MaxCharacters - _total;
         if (room <= 0) { Exhausted = Truncated = true; return; }
         if (text.Length > room) { text = text[..(int)room]; Exhausted = Truncated = true; }
-        _segments.Add(new DocumentSegment(text, new DocumentPosition(Sheet: sheet, CellRange: cellRange, Slide: slide ?? Slide,
+        _segments.Add(new DocumentSegment(text, new DocumentPosition(Page: page, Sheet: sheet, CellRange: cellRange, Slide: slide ?? Slide,
             Heading: Compose(heading), CharOffset: _offset)));
         _total += text.Length + 1; _offset += text.Length + 1;
     }
