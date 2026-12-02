@@ -132,6 +132,9 @@ namespace PaRuX.Views
         private readonly Dictionary<string, long> _candidateUtilityCompareInFlight = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _candidateUtilityResultMessages = new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _candidateJobHistoryRefreshFailed;
+        private readonly ModelHubRefreshRequest _refreshRequest = new();
+        // Candidate interactions keep their existing view-generation cancellation scope.
+        // Refresh providers use a separate lease so candidate-scope changes cannot dispose that token.
         private CancellationTokenSource? _refreshCts;
         private int _refreshGeneration;
         private bool _refreshBusy;
@@ -949,6 +952,7 @@ namespace PaRuX.Views
             }
 
             int generation = ++_refreshGeneration;
+            await using var request = _refreshRequest.Begin();
             InvalidatePendingSearch();
             _refreshBusy = true;
             InvalidateCandidateUtilityComparisons();
@@ -958,57 +962,56 @@ namespace PaRuX.Views
             _refreshCts?.Cancel();
             _refreshCts?.Dispose();
             _refreshCts = new CancellationTokenSource();
-            CancellationToken ct = _refreshCts.Token;
             SetBusy(true, StartItalian ? "Aggiornamento di Model Hub…" : "Refreshing Model Hub…");
             try
             {
                 Task<List<RecommendedModel>> recommendedTask = CorporateMode.IsActive
                     ? Task.FromResult(new List<RecommendedModel>())
-                    : ModelDownloadClient.Current.GetRecommendedAsync(ct);
+                    : request.Start(ct => ModelDownloadClient.Current.GetRecommendedAsync(ct));
                 Task<FirstModelAdvice?> adviceTask = CorporateMode.IsActive
                     ? Task.FromResult<FirstModelAdvice?>(null)
-                    : TryGetFirstModelAdviceAsync(ct);
-                Task<List<ModelDownloadStatus>> downloadsTask = ModelDownloadClient.Current.ListDownloadsAsync(ct);
-                Task<List<ManagedModelInfo>> installedTask = ModelDownloadClient.Current.ListManagedModelsAsync(ct);
+                    : request.Start(TryGetFirstModelAdviceAsync);
+                Task<List<ModelDownloadStatus>> downloadsTask = request.Start(ct => ModelDownloadClient.Current.ListDownloadsAsync(ct));
+                Task<List<ManagedModelInfo>> installedTask = request.Start(ct => ModelDownloadClient.Current.ListManagedModelsAsync(ct));
                 // Corporate Lite has no media engines: don't fetch/check them merely
                 // because the user opened the AI model library.
                 Task<List<MediaCheckpointStatus>> mediaTask = CorporateMode.IsActive
                     ? Task.FromResult(new List<MediaCheckpointStatus>())
-                    : ModelDownloadClient.Current.ListMediaCheckpointsAsync(ct);
+                    : request.Start(ct => ModelDownloadClient.Current.ListMediaCheckpointsAsync(ct));
                 Task<List<RecommendedCheckpoint>> mediaRecommendedTask = CorporateMode.IsActive
                     ? Task.FromResult(new List<RecommendedCheckpoint>())
-                    : ModelDownloadClient.Current.GetRecommendedMediaCheckpointsAsync(ct);
+                    : request.Start(ct => ModelDownloadClient.Current.GetRecommendedMediaCheckpointsAsync(ct));
                 Task<MediaCatalogueResponse?> mediaCatalogueTask = CorporateMode.IsActive
                     ? Task.FromResult<MediaCatalogueResponse?>(null)
-                    : TryGetMediaCatalogueAsync(ct);
+                    : request.Start(TryGetMediaCatalogueAsync);
                 Task<RuntimeManagerHardwareStatus?> hardwareTask = CorporateMode.IsActive
                     ? Task.FromResult<RuntimeManagerHardwareStatus?>(null)
-                    : TryGetHardwareAsync(ct);
-                Task<AiStorageBudgetStatus?> storageBudgetTask = TryGetStorageBudgetAsync(ct);
+                    : request.Start(TryGetHardwareAsync);
+                Task<AiStorageBudgetStatus?> storageBudgetTask = request.Start(TryGetStorageBudgetAsync);
                 Task<ModelDiscoveryCatalog?> discoveryTask = CorporateMode.IsActive
                     ? Task.FromResult<ModelDiscoveryCatalog?>(null)
-                    : TryGetDiscoveryCatalogAsync(ct);
+                    : request.Start(TryGetDiscoveryCatalogAsync);
                 Task<List<CandidateEvaluationJobStatus>?> candidateJobHistoryTask = _isAdvancedMode
-                    ? TryGetCandidateJobHistoryAsync(ct)
+                    ? request.Start(TryGetCandidateJobHistoryAsync)
                     : Task.FromResult<List<CandidateEvaluationJobStatus>?>(null);
                 Task<CandidateUtilityPolicyStatus?> candidateUtilityPolicyTask = _isAdvancedMode
-                    ? TryGetCandidateUtilityPolicyAsync(ct)
+                    ? request.Start(TryGetCandidateUtilityPolicyAsync)
                     : Task.FromResult<CandidateUtilityPolicyStatus?>(null);
                 Task<CandidateRecommendationStatusResponse?> recommendationStatusTask = _isAdvancedMode
-                    ? TryGetRecommendationStatusAsync(ct)
+                    ? request.Start(TryGetRecommendationStatusAsync)
                     : Task.FromResult<CandidateRecommendationStatusResponse?>(null);
                 Task<List<ManagedModelInfo>?> incompleteSetsTask = CorporateMode.IsActive
                     ? Task.FromResult<List<ManagedModelInfo>?>(null)
-                    : TryGetIncompleteSplitSetsAsync(ct);
+                    : request.Start(TryGetIncompleteSplitSetsAsync);
                 Task<SuggestionFeedStatusDto?> maintenanceTask = CorporateMode.IsActive
                     ? Task.FromResult<SuggestionFeedStatusDto?>(null)
-                    : TryGetMaintenanceStatusAsync(ct);
+                    : request.Start(TryGetMaintenanceStatusAsync);
                 await Task.WhenAll(maintenanceTask, recommendedTask, adviceTask, downloadsTask, installedTask, mediaTask, mediaRecommendedTask, mediaCatalogueTask,
                     hardwareTask, storageBudgetTask, discoveryTask, candidateJobHistoryTask, candidateUtilityPolicyTask,
                     recommendationStatusTask, incompleteSetsTask);
                 // A client can complete after cancellation (or ignore its token entirely). Only
                 // the most recent refresh may publish state into the view.
-                if (generation != _refreshGeneration || ct.IsCancellationRequested) return;
+                if (!request.IsCurrent || generation != _refreshGeneration) return;
 
                 if (candidateJobHistoryTask.Result is { } candidateJobHistory)
                 {
@@ -1071,12 +1074,12 @@ namespace PaRuX.Views
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                if (generation == _refreshGeneration)
+                if (request.IsCurrent && generation == _refreshGeneration)
                     _status.Text = (StartItalian ? "Aggiornamento di Model Hub non riuscito: " : "Model Hub refresh failed: ") + ex.Message;
             }
             finally
             {
-                if (generation == _refreshGeneration)
+                if (request.IsCurrent && generation == _refreshGeneration)
                 {
                     _refreshBusy = false;
                     SetBusy(false, _status.Text);
@@ -1087,6 +1090,7 @@ namespace PaRuX.Views
         private void InvalidatePendingRefresh(bool keepExplicitDiscovery = false)
         {
             ++_refreshGeneration;
+            _refreshRequest.Invalidate();
             if (!keepExplicitDiscovery) InvalidateExplicitDiscovery();
             _refreshCts?.Cancel();
             InvalidatePendingSearch();
