@@ -573,15 +573,30 @@ public sealed class RemoteAccessService
     }
 
     public static IReadOnlyList<IPAddress> GetPrivateIpv4Addresses() =>
-        NetworkInterface.GetAllNetworkInterfaces()
+        DiscoverPrivateIpv4Addresses(() => NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up
                 && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
             .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-            .Select(u => u.Address)
-            .Where(a => a.AddressFamily == AddressFamily.InterNetwork && IsPrivateAddress(a))
-            .Distinct()
-            .OrderBy(a => a.ToString())
-            .ToList();
+            .Select(u => u.Address));
+
+    internal static IReadOnlyList<IPAddress> DiscoverPrivateIpv4Addresses(Func<IEnumerable<IPAddress>> discover)
+    {
+        try
+        {
+            return discover()
+                .Where(a => a.AddressFamily == AddressFamily.InterNetwork && IsPrivateAddress(a))
+                .Distinct()
+                .OrderBy(a => a.ToString())
+                .ToList();
+        }
+        catch (Exception exception) when (exception is NetworkInformationException or
+            UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            // A restricted host cannot prove a private LAN address is assigned. Keep local-only
+            // operations usable, but do not advertise or admit a LAN bind from partial discovery.
+            return Array.Empty<IPAddress>();
+        }
+    }
 
     public static bool IsPrivateAddress(IPAddress address)
     {

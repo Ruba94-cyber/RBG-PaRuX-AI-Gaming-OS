@@ -22,6 +22,28 @@ public sealed class RemoteAccessServiceTests : IDisposable
         _service = new RemoteAccessService(_configFile);
     }
 
+    [Fact]
+    public void Unavailable_network_discovery_yields_no_eligible_LAN_address()
+    {
+        Assert.Empty(RemoteAccessService.DiscoverPrivateIpv4Addresses(
+            () => throw new System.Net.NetworkInformation.NetworkInformationException()));
+        Assert.Empty(RemoteAccessService.DiscoverPrivateIpv4Addresses(
+            () => throw new UnauthorizedAccessException()));
+        Assert.Empty(RemoteAccessService.DiscoverPrivateIpv4Addresses(
+            () => throw new PlatformNotSupportedException()));
+    }
+
+    [Fact]
+    public void Private_discovery_does_not_return_a_partial_result_after_an_enumeration_error()
+    {
+        static IEnumerable<IPAddress> IncompleteDiscovery()
+        {
+            yield return IPAddress.Parse("192.168.10.4");
+            throw new System.Net.NetworkInformation.NetworkInformationException();
+        }
+        Assert.Empty(RemoteAccessService.DiscoverPrivateIpv4Addresses(IncompleteDiscovery));
+    }
+
     public void Dispose()
     {
         try
