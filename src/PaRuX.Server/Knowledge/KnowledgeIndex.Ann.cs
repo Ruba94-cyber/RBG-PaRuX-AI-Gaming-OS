@@ -89,7 +89,16 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
     /// No model-generated queries or sampled private passages are persisted.
     /// The graph is published only on passing recall and speed thresholds.</summary>
     public KnowledgeAnnStatus CompareAnn(IReadOnlyList<string> queries, int topK,
-        IReadOnlyCollection<string>? sources, CancellationToken ct = default)
+        IReadOnlyCollection<string>? sources, CancellationToken ct = default) =>
+        CompareAnn(queries, topK, sources, ct, (exact, graph, probes, k, token) =>
+            new VectorIndexRaceService().Compare(exact, graph, probes, k, Math.Max(128, k * 8),
+                minimumRecallAtK: .95, minimumSpeedup: 1.10, ct: token));
+
+    // Internal seam permits deterministic promotion-policy tests without pretending
+    // synthetic timings are a real performance measurement.
+    internal KnowledgeAnnStatus CompareAnn(IReadOnlyList<string> queries, int topK,
+        IReadOnlyCollection<string>? sources, CancellationToken ct,
+        Func<IVectorSimilarityIndex, IVectorSimilarityIndex, IReadOnlyList<VectorIndexRaceQuery>, int, CancellationToken, VectorIndexRaceResult> compare)
     {
         if (queries == null || queries.Count is < 5 or > 24 ||
             queries.Any(q => string.IsNullOrWhiteSpace(q) || q.Length > 1000) ||
@@ -102,7 +111,8 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
             DropAnn("ANN comparison not completed.");
             if (GamingActive() || _embedder is not { IsAvailable: true } || sources is { Count: 0 })
                 return new(false, 0, topK, null, null, "Gaming active, no embedder, or empty source scope.");
-            var identity = _embedder.Identity;
+            var provider = _embedder is SwitchableEmbedder sw ? sw.Inner : _embedder;
+            var identity = provider.Identity;
             int dims = identity.Dimensions;
             if (dims is < 1 or > AnnMaximumDimensions)
                 return new(false, 0, topK, null, null, "Embedding dimensions exceed the bounded ANN build.");
@@ -112,12 +122,15 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
             int cap = (int)Math.Min(AnnMaximumVectors, Math.Max(0, budget / (8L * dims + 4096)));
             if (cap < AnnMinimumVectors)
                 return new(false, 0, topK, null, null, "Insufficient configured memory budget.");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            using var gaming = new GamingHardOffWatch(GamingActive, timeout.Token);
             var timer = Stopwatch.StartNew();
             void Check()
             {
-                ct.ThrowIfCancellationRequested();
+                gaming.Token.ThrowIfCancellationRequested();
                 if (GamingActive() || timer.Elapsed > TimeSpan.FromSeconds(60) ||
-                    _embedder.Identity.StableKey != identity.StableKey)
+                    !_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
                     throw new OperationCanceledException("ANN comparison stopped: Gaming, time budget or embedding provider changed.");
             }
             using SqliteConnection c = Open();
@@ -154,21 +167,22 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
             foreach (string question in queries)
             {
                 Check();
-                float[]? vector = _embedder.TryEmbed(question);
+                float[]? vector = provider.TryEmbed(question);
                 if (vector == null || vector.Length != dims || !vector.All(float.IsFinite))
                     return new(false, graph.Count, topK, null, null, "A comparison query could not be embedded.");
                 probes.Add(new(probes.Count.ToString(CultureInfo.InvariantCulture), vector));
             }
             Check();
-            int ef = Math.Max(128, topK * 8);
-            var evidence = new VectorIndexRaceService().Compare(exact, graph, probes, topK, ef,
-                minimumRecallAtK: .95, minimumSpeedup: 1.10);
+            var evidence = compare(exact, graph, probes, topK, gaming.Token);
             Check();
             if (revision != AnnRevision(c))
                 return new(false, graph.Count, topK, null, null, "Corpus changed during comparison; retry.");
+            bool promote = evidence.Promote && evidence.TopK == topK && evidence.QueryCount == probes.Count &&
+                double.IsFinite(evidence.RecallAtK) && evidence.RecallAtK is >= .95 and <= 1 &&
+                double.IsFinite(evidence.Speedup) && evidence.Speedup >= 1.10;
             _annReason = evidence.Reason;
-            if (evidence.Promote) _ann = new(scope, identity.StableKey, dims, revision, graph, evidence);
-            return new(evidence.Promote, graph.Count, topK, evidence.RecallAtK, evidence.Speedup, evidence.Reason);
+            if (promote) _ann = new(scope, identity.StableKey, dims, revision, graph, evidence);
+            return new(promote, graph.Count, topK, evidence.RecallAtK, evidence.Speedup, evidence.Reason);
         }
     }
 
@@ -178,7 +192,9 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
         IReadOnlyCollection<string>? sources, string provider, float relevanceThreshold, CancellationToken ct)
     {
         if (_ann is not { } a) return null;
-        if (GamingActive() || a.Provider != provider || a.Dimensions != query.Length || a.Revision != AnnRevision(c))
+        if (GamingActive() || _embedder is not { IsAvailable: true } ||
+            _embedder.Identity.StableKey != provider || a.Provider != provider ||
+            a.Dimensions != query.Length || a.Revision != AnnRevision(c))
         {
             DropAnn("Corpus, provider or Gaming state changed; exact search retained.");
             return null;
@@ -198,7 +214,8 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                 if (!long.TryParse(hit.Id, NumberStyles.None, CultureInfo.InvariantCulture, out long id)) return null;
                 Hydrate(c, id, hit.Similarity, "semantic", sources, hits);
             }
-            if (hits.Count != topK || a.Revision != AnnRevision(c)) return null;
+            if (hits.Count != topK || a.Revision != AnnRevision(c) || GamingActive() ||
+                !_embedder.IsAvailable || _embedder.Identity.StableKey != provider) return null;
             return hits.Values.OrderByDescending(h => h.Score).Take(topK).ToList();
         }
         catch (ArgumentException)
