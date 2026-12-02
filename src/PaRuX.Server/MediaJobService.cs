@@ -85,6 +85,7 @@ public sealed class MediaJobService
             throw new InvalidDataException("Media type must be image, video, edit, img2img, inpaint, upscale, custom, or imported.");
         if (type is not ("upscale" or "custom" or "imported") && string.IsNullOrWhiteSpace(request.Prompt))
             throw new InvalidDataException("A media prompt is required.");
+        MediaNegativePrompt.ValidateRequest(request, type);
         if (type == "video" && (request.Prompt?.Trim().Length ?? 0) > MaximumVideoPromptCharacters)
             throw new InvalidDataException("A video prompt cannot exceed 32000 characters.");
         if ((type == "edit" || type == "img2img" || type == "inpaint" || type == "upscale") && string.IsNullOrWhiteSpace(request.SourceImageBase64))
@@ -111,6 +112,14 @@ public sealed class MediaJobService
                 MediaStartImageValidator.DecodePayload(request.SourceImageBase64),
                 MediaGenerationService.NormalizeDimension(request.Width, 1280),
                 MediaGenerationService.NormalizeDimension(request.Height, 720));
+
+        // Resolve with the same prompt-aware routing as the generator. Check
+        // before admission, then again at actual submission if settings changed.
+        if (MediaNegativePrompt.Normalize(request.NegativePrompt) != null)
+        {
+            using var routing = MediaRoutingContext.Begin(request.Prompt);
+            MediaNegativePrompt.ValidateForImage(MediaCheckpointResolution.ResolveForJob("image"), request.NegativePrompt);
+        }
 
         DateTime now = DateTime.UtcNow;
         string id = Guid.NewGuid().ToString("N");
