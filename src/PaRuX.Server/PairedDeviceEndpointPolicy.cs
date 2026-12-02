@@ -79,6 +79,7 @@ internal static class PairedDeviceEndpointPolicy
 
         return MatchesOneId(path, "/api/v1/conversations")
             || MatchesOneId(path, "/api/v1/jobs")
+            || MatchesOneId(path, "/api/v2/mobile/media-jobs")
             || IsMediaJobPath(path)
             || MatchesOneId(path, "/api/v1/orchestrator/tasks")
             || MatchesOneId(path, "/api/v1/autopilot/runs")
