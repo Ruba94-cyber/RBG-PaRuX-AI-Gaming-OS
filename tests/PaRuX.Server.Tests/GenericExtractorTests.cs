@@ -6,6 +6,7 @@ using DocumentFormat.OpenXml.Packaging;
 using W = DocumentFormat.OpenXml.Wordprocessing;
 using A = DocumentFormat.OpenXml.Drawing;
 using Ppt = DocumentFormat.OpenXml.Presentation;
+using SheetXml = DocumentFormat.OpenXml.Spreadsheet;
 using PaRuX.Server.Knowledge;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
@@ -617,6 +618,83 @@ public sealed class GenericExtractorTests : IDisposable
                 new Ppt.NonVisualDrawingProperties { Id = 1U, Name = string.Empty },
                 new Ppt.NonVisualGroupShapeDrawingProperties(), new Ppt.ApplicationNonVisualDrawingProperties()),
             new Ppt.GroupShapeProperties(), shape));
+    }
+
+    [Fact]
+    public void Nested_workbook_indexes_exact_parts_and_literal_cells_without_formulas_or_files()
+    {
+        const string archiveName = "sheets.zip";
+        byte[] book = WorkbookBytes(shared: true);
+        byte[] nested = ZipBytes(("docs/notes.xlsx", book), ("macro-only.xlsm", book));
+        File.WriteAllBytes(P(archiveName), ZipBytes(("nested.zip", nested)));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Equal(DocumentTier.Structured, doc.Tier);
+        Assert.False(doc.Truncated);
+        var first = Assert.Single(doc.Segments, s => s.Position.CellRange == "A1:D1");
+        Assert.Equal("sheets.zip!nested.zip!docs/notes.xlsx", first.Position.Heading);
+        Assert.Equal("xl/worksheets/sheet1.xml", first.Position.Sheet);
+        Assert.Equal("xl/worksheets/sheet1.xml!A1:D1, § sheets.zip!nested.zip!docs/notes.xlsx", first.Position.Describe());
+        Assert.Contains("A1=Garden club | C1=Blue ledger | D1=42", first.Text);
+        Assert.Contains(doc.Segments, s => s.Position.Sheet == "xl/worksheets/sheet2.xml" && s.Position.CellRange == "B1"
+            && s.Text.Contains("B1=Second shelf"));
+        Assert.DoesNotContain("Cached formula value", doc.FullText);
+        Assert.DoesNotContain("1+1", doc.FullText);
+        Assert.Contains("macro-only.xlsm", doc.FullText); // listing only
+        Assert.DoesNotContain(doc.Segments, s => s.Position.Heading?.EndsWith("macro-only.xlsm", StringComparison.Ordinal) == true);
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void Archive_workbook_skips_unresolved_shared_values_and_limits_physical_rows()
+    {
+        const string archiveName = "limited-book.zip";
+        File.WriteAllBytes(P(archiveName), ZipBytes(("notes.xlsx", WorkbookBytes(shared: false))));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName), new ExtractionLimits(MaxSpreadsheetRows: 1));
+
+        Assert.True(doc.Truncated);
+        Assert.Contains("XLSX entries exceeded the available package, worksheet or shared-string limits", doc.Note);
+        Assert.Contains("omitted unresolved shared-string cells", doc.Note);
+        Assert.Contains("C1=Blue ledger", doc.FullText);
+        Assert.DoesNotContain("A1=0", doc.FullText);
+        Assert.DoesNotContain("Second row", doc.FullText);
+        Assert.DoesNotContain("Second shelf", doc.FullText);
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    private static byte[] WorkbookBytes(bool shared)
+    {
+        static SheetXml.Cell Inline(string reference, string value) =>
+            new(new SheetXml.InlineString(new SheetXml.Text(value))) { CellReference = reference, DataType = SheetXml.CellValues.InlineString };
+
+        using var buffer = new MemoryStream();
+        using (var document = SpreadsheetDocument.Create(buffer, SpreadsheetDocumentType.Workbook))
+        {
+            var book = document.AddWorkbookPart();
+            if (shared)
+            {
+                book.AddNewPart<SharedStringTablePart>().SharedStringTable = new SheetXml.SharedStringTable(
+                    new SheetXml.SharedStringItem(new SheetXml.Run(new SheetXml.Text("Garden ") { Space = SpaceProcessingModeValues.Preserve }),
+                        new SheetXml.Run(new SheetXml.Text("club"))));
+            }
+            var first = book.AddNewPart<WorksheetPart>();
+            first.Worksheet = new SheetXml.Worksheet(new SheetXml.SheetData(
+                new SheetXml.Row(
+                    new SheetXml.Cell(new SheetXml.CellValue("0")) { CellReference = "A1", DataType = SheetXml.CellValues.SharedString },
+                    new SheetXml.Cell(new SheetXml.CellFormula("1+1"), new SheetXml.CellValue("Cached formula value"))
+                        { CellReference = "B1", DataType = SheetXml.CellValues.String },
+                    Inline("C1", "Blue ledger"),
+                    new SheetXml.Cell(new SheetXml.CellValue("42")) { CellReference = "D1" }) { RowIndex = 1U },
+                new SheetXml.Row(Inline("A2", "Second row")) { RowIndex = 2U }));
+            var second = book.AddNewPart<WorksheetPart>();
+            second.Worksheet = new SheetXml.Worksheet(new SheetXml.SheetData(new SheetXml.Row(Inline("B1", "Second shelf")) { RowIndex = 1U }));
+            book.Workbook = new SheetXml.Workbook(new SheetXml.Sheets(
+                new SheetXml.Sheet { Id = book.GetIdOfPart(first), SheetId = 1U, Name = "Reference labels" },
+                new SheetXml.Sheet { Id = book.GetIdOfPart(second), SheetId = 2U, Name = "Extra notes" }));
+        }
+        return buffer.ToArray();
     }
 
     [Fact]
