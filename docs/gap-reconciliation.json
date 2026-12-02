@@ -2,9 +2,9 @@
   {
     "id": "AUD-20261201-d869c309eb1eae64",
     "status": "SOURCE VERIFIED",
-    "review_commit": "0ddd71f12df99195a9c0af5d57698b5efadb1b95",
-    "evidence": "Core media options are wired to Android. The Android Gradle Debug unit suite compiled and ran 101/101 tests using JDK 17; chat history also restores the newest linked media in saved chats.",
-    "next_action": "Verify paired-device generation and persistence against the real Windows runtime and complete the media-only entry path."
+    "review_commit": "c65dde2c5f76e6f4a5f35d3730c8966cddc35ab0",
+    "evidence": "Core media options are wired to Android. The Android Gradle Debug unit suite compiled and ran 102/102 tests with JDK 17; saved chats include navigation of older media and explicit metadata-only history for new media-only chats.",
+    "next_action": "Verify paired-device generation and persistence against the real Windows runtime, including app/Core restart, older results and job expiry."
   },
   {
     "id": "AUD-20261201-e69f14278789f5c0",
@@ -51,9 +51,9 @@
   {
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
-    "review_commit": "f2a183399bec2d45fe373cf3e39d8fedd45f56d2",
-    "evidence": "Valid synthetic 7z archive proves extraction, virtual citations and no outside writes in a selected 27/27 Linux suite. This closes only the 7z fixture sub-item.",
-    "next_action": "Review remaining grouped legacy Office, MSG, RAR, nested OOXML/PDF, and full RAG acceptance separately."
+    "review_commit": "1b5696fd2d73fd9beaabb0a783219cf6995686d6",
+    "evidence": "Valid synthetic 7z archive proves extraction and virtual citations in a 27/27 Linux suite. Nested text PDF implementation passed four production-assembly smoke scenarios with exact virtual citations, bounded size/page counts, no OCR or disk stages.",
+    "next_action": "Run the authored nested PDF xUnit suite and address remaining legacy Office, MSG, RAR, nested OOXML and full RAG acceptance separately."
   },
   {
     "id": "AUD-20261201-f776967798346999",
@@ -61,5 +61,12 @@
     "review_commit": "2f4f404bfbde105613cb800e6da96a871b4296b8",
     "evidence": "Server repo indexing now uses a bounded C# syntax reader with accurate declaration identifiers and line numbers, while non-C# languages and incomplete source retain lexical fallback. RepoIndex selected tests 70/70, including incremental parity.",
     "next_action": "Extend AST or language-server parity where still required for other languages and validate full native coding workflows."
+  },
+  {
+    "id": "AUD-20261201-d343ad993454d54e",
+    "status": "OPEN",
+    "review_commit": "0309a7ab3c6796fdfac2f1ffc5f30e5a50bff4c0",
+    "evidence": "Portable Model Hub search ownership tests 8/8 and candidate-comparison read fence tests 2/2; obsolete search and comparison results are refused before changing new UI state.",
+    "next_action": "Add separate refresh-provider cancellation/lifecycle regression and validate real WinUI Model Hub views on Windows."
   }
 ]
