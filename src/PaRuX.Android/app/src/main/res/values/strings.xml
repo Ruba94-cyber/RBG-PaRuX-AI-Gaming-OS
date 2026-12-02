@@ -536,4 +536,18 @@
     <string name="chat_media_verify_queue">The draft is preserved. Check the PC\'s Jobs screen before retrying; the request may already have been accepted.</string>
     <string name="jobs_video_start_hint">Optional starting image for the video. The PC validates the image against the selected workflow.</string>
     <string name="chat_media_separate_job">This creates a separate job on the PC using this prompt and selected image, not the conversation history. The job is stored on the PC.</string>
+    <string name="chat_media_result_title">Media result</string>
+    <string name="chat_media_status_queued">Queued</string>
+    <string name="chat_media_status_running">Generating</string>
+    <string name="chat_media_status_cancelling">Cancelling</string>
+    <string name="chat_media_status_completed">Completed</string>
+    <string name="chat_media_status_failed">Failed</string>
+    <string name="chat_media_status_cancelled">Cancelled</string>
+    <string name="chat_media_status_unknown">Unknown job status</string>
+    <string name="chat_media_status_stale">Status could not be refreshed. The displayed progress may be out of date.</string>
+    <string name="chat_media_progress">Progress: %1$d%%</string>
+    <string name="chat_media_failed_hint">See the Jobs screen for details.</string>
+    <string name="chat_media_open_result">Open result</string>
+    <string name="chat_media_refresh">Refresh status</string>
+    <string name="chat_media_preview_failed">This result could not be opened. Check the Media screen on the paired PC.</string>
 </resources>
