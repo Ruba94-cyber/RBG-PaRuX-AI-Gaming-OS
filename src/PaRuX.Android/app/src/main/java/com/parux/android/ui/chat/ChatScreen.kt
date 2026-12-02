@@ -89,6 +89,21 @@ fun ChatScreen(viewModel: ChatViewModel) {
     var showMediaDialog by remember(state.current.id, state.incognito, localCore) { mutableStateOf(false) }
     val context = LocalContext.current
     val listState = rememberLazyListState()
+    val visibleReceipt = state.mediaReceipt?.takeIf {
+        !state.incognito && state.mediaReceiptConversation == state.current.id
+    }
+    val receiptClient = localCore?.takeIf { viewModel.receiptMatchesConnection() }
+    var mediaRefresh by remember(visibleReceipt?.id, receiptClient) { mutableStateOf(0) }
+    // A visible chat owns this polling job. Navigation, privacy mode and
+    // pairing changes cancel it automatically; no media payload is polled.
+    LaunchedEffect(visibleReceipt?.id, state.current.id, receiptClient, mediaRefresh) {
+        val id = visibleReceipt?.id ?: return@LaunchedEffect
+        val client = receiptClient ?: return@LaunchedEffect
+        val conversation = state.current.id
+        while (viewModel.refreshMediaReceipt(id, conversation, client)) {
+            kotlinx.coroutines.delay(3000)
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.refreshHealthAndProfile()
@@ -214,20 +229,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
             }
 
             if (!state.incognito) {
-                val receipt = state.mediaReceipt
-                if (receipt != null) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (viewModel.receiptMatchesConnection())
-                                stringResource(R.string.chat_media_accepted, receipt.id)
-                            else stringResource(R.string.chat_media_receipt_other_pc),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        TextButton(onClick = viewModel::dismissMediaReceipt) {
-                            Text(stringResource(R.string.common_dismiss))
-                        }
-                    }
+                visibleReceipt?.let { receipt ->
+                    ChatMediaResultCard(receipt, state.mediaReceiptStale, receiptClient,
+                        onRefresh = { mediaRefresh++ }, onDismiss = viewModel::dismissMediaReceipt)
                 }
                 TextButton(
                     onClick = {
