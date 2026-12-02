@@ -258,22 +258,22 @@ private fun AdvancedOptionsSection(type: String, options: MediaAdvancedOptions, 
         // Image steps are set by the selected checkpoint's sampler contract,
         // not by the video quality preset. Do not promise an ignored setting.
         if (type == "video") {
-        Text(stringResource(R.string.media_quality), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MediaQuality.values().forEach { quality ->
-                FilterChip(
-                    selected = options.quality == quality,
-                    onClick = { onChange(options.copy(quality = quality)) },
-                    label = {
-                        Text(stringResource(when (quality) {
-                            MediaQuality.Fast -> R.string.media_q_fast
-                            MediaQuality.Balanced -> R.string.media_q_balanced
-                            MediaQuality.Best -> R.string.media_q_best
-                        }))
-                    }
-                )
+            Text(stringResource(R.string.media_quality), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MediaQuality.values().forEach { quality ->
+                    FilterChip(
+                        selected = options.quality == quality,
+                        onClick = { onChange(options.copy(quality = quality)) },
+                        label = {
+                            Text(stringResource(when (quality) {
+                                MediaQuality.Fast -> R.string.media_q_fast
+                                MediaQuality.Balanced -> R.string.media_q_balanced
+                                MediaQuality.Best -> R.string.media_q_best
+                            }))
+                        }
+                    )
+                }
             }
-        }
             Text(stringResource(R.string.media_duration), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(3, 5, 8).forEach { seconds ->
