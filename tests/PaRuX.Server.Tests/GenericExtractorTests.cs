@@ -4,6 +4,7 @@ using System.Text;
 using System.Formats.Tar;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
+using Microsoft.Data.Sqlite;
 using W = DocumentFormat.OpenXml.Wordprocessing;
 using A = DocumentFormat.OpenXml.Drawing;
 using Ppt = DocumentFormat.OpenXml.Presentation;
@@ -766,6 +767,40 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.DoesNotContain("Unlisted sheet", doc.FullText);
         Assert.DoesNotContain(doc.Segments, segment => segment.Position.Sheet is "xl/worksheets/sheet2.xml" or "xl/worksheets/sheet3.xml");
         Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Legacy_archive_is_reextracted_without_mutating_the_original(bool rename)
+    {
+        string source = Directory.CreateDirectory(P("source")).FullName;
+        string original = Path.Combine(source, "workbook.zip");
+        byte[] zip = ZipBytes(("workbook.xlsx", WorkbookBytes(shared: true, hiddenState: "hidden")));
+        File.WriteAllBytes(original, zip);
+        string database = P("index.db");
+        using var index = new KnowledgeIndex(database);
+        Assert.Equal(1, (await index.IndexFolderAsync("folder", source)).Indexed);
+        Assert.Equal(1, (await index.IndexFolderAsync("folder", source)).Unchanged);
+        using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = database, Pooling = false }.ToString()))
+        {
+            conn.Open();
+            using var old = conn.CreateCommand();
+            old.CommandText = "UPDATE kn_files SET extractor='archive';";
+            Assert.Equal(1, old.ExecuteNonQuery());
+        }
+
+        string current = rename ? Path.Combine(source, "moved.zip") : original;
+        if (rename) File.Move(original, current);
+        var result = await index.IndexFolderAsync("folder", source);
+
+        Assert.Equal(1, result.Indexed);
+        Assert.Equal(0, result.Renamed); // A legacy row cannot take the fast metadata-only rename path.
+        Assert.Equal(1, (await index.IndexFolderAsync("folder", source)).Unchanged);
+        Assert.Equal(zip, File.ReadAllBytes(current));
+        Assert.Contains(index.Search("Garden club"), hit => hit.FilePath == current);
+        Assert.Empty(index.Search("Second shelf", KnowledgeSearchMode.Exact));
     }
 
     private static byte[] WorkbookBytes(bool shared, string? hiddenState = null, bool includeUnreferenced = false)

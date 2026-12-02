@@ -343,7 +343,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                     || Path.GetExtension(file).Equals(".jpg", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".tiff", StringComparison.OrdinalIgnoreCase));
             bool refreshParser = existing is { } old
-                && (ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged"));
+                && (ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged")
+                    || ArchiveExtractor.NeedsContentRefresh(file, old.extractor));
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !refreshParser)
             { unchanged++; continue; }
 
@@ -356,9 +357,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             { Touch(same.id, info.Length, ticks); unchanged++; continue; }
 
             // Same bytes under another path: a rename if the old path is gone, a duplicate otherwise.
-            (long id, string path)? twin = FindByHash(sourceId, hash, file);
+            (long id, string path, string extractor)? twin = FindByHash(sourceId, hash, file);
             long? duplicateOf = null;
-            if (twin is { } t)
+            if (twin is { } t && !ArchiveExtractor.NeedsContentRefresh(file, t.extractor))
             {
                 if (!File.Exists(t.path) && existing == null)
                 {
@@ -479,16 +480,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private (long id, string path)? FindByHash(string sourceId, string hash, string excludePath)
+    private (long id, string path, string extractor)? FindByHash(string sourceId, string hash, string excludePath)
     {
         lock (_gate)
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT id,path FROM kn_files WHERE source_id=$s AND hash=$h AND path<>$p ORDER BY id LIMIT 1;";
+            cmd.CommandText = "SELECT id,path,extractor FROM kn_files WHERE source_id=$s AND hash=$h AND path<>$p ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
             using SqliteDataReader r = cmd.ExecuteReader();
-            return r.Read() ? (r.GetInt64(0), r.GetString(1)) : null;
+            return r.Read() ? (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2)) : null;
         }
     }
 
