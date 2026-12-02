@@ -535,6 +535,30 @@ function Invoke-PortableStage([string]$label, [string]$stageRoot, [bool]$readOnl
     return $stage
 }
 
+# Test the evidence independently of Windows process operations.
+function Test-KillRecoveryEvidence($Stage) {
+    foreach ($round in 1, 2, 3) {
+        $fresh = $Stage["round${round}_fresh_bootstrap"]
+        $ready = $Stage["round${round}_core_up"]
+        if ($fresh -isnot [bool] -or -not $fresh -or $ready -isnot [bool] -or -not $ready) {
+            return $false
+        }
+    }
+    $expected = @{
+        round1_killed = 'app\PaRuX.exe'
+        round2_killed = 'PaRuX.exe (launcher)'
+        exit_request = 'exit requested (PaRuX.exe --exit, delivered)'
+        processes_5s_after_app_killed = 'none'
+        processes_5s_after_launcher_killed = 'none'
+        processes_at_end = 'none'
+    }
+    foreach ($key in $expected.Keys) {
+        $observed = $Stage[$key]
+        if ($observed -isnot [string] -or $observed -cne $expected[$key]) { return $false }
+    }
+    return (-not $Stage.error)
+}
+
 # Abnormal-close stage (own extracted copy): hard-kill the application (app\PaRuX.exe) in round 1 and the root launcher in
 # round 2, after the Core is up; everything (launcher, app, Core, llama-server) must be gone within 5 s (job objects), and the
 # SAME data root must start cleanly again each time (stale bootstrap/pid recovery). Round 3 is a clean --exit.
@@ -552,22 +576,37 @@ function Invoke-KillRecoveryStage([string]$stageRoot) {
         $env:PARUX_CORPORATE = "1"; $env:PARUX_DATA_ROOT = $stageData; $env:PARUX_LOCALAI_STATE_DIR = $stageData
         $boot = Join-Path $stageData "server\bootstrap.json"
         foreach ($round in 1, 2, 3) {
-            $startedAt = Get-Date
-            $stage["round$round`_stale_bootstrap_present"] = Test-Path $boot
+            $startedAt = [DateTime]::UtcNow
+            $stage["round${round}_stale_bootstrap_present"] = Test-Path -LiteralPath $boot
             $proc = Start-Process (Join-Path $stageApp "PaRuX.exe") -PassThru -WorkingDirectory $stageApp
             $dl = (Get-Date).AddSeconds($StartTimeoutSeconds)
-            # After a hard kill the previous bootstrap.json is still on disk: wait for a FRESH one, never trust the stale file.
-            while ((Get-Date) -lt $dl -and -not ((Test-Path $boot) -and (Get-Item $boot).LastWriteTime -gt $startedAt) -and -not $proc.HasExited) { Start-Sleep -Milliseconds 300 }
-            $b = Get-Content $boot -Raw | ConvertFrom-Json
+            # Never read credentials from the prior Core's bootstrap if launch failed or timed out.
+            $freshBootstrap = $false
+            while ((Get-Date) -lt $dl -and -not $proc.HasExited) {
+                $bootItem = Get-Item -LiteralPath $boot -ErrorAction SilentlyContinue
+                if ($bootItem -and $bootItem.LastWriteTimeUtc -gt $startedAt) {
+                    $freshBootstrap = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 300
+            }
+            $stage["round${round}_fresh_bootstrap"] = $freshBootstrap
+            if (-not $freshBootstrap -or $proc.HasExited) { throw "Recovery round ${round}: no fresh bootstrap from a running package." }
+            $b = Get-Content -LiteralPath $boot -Raw | ConvertFrom-Json
             $script:endpoint = $b.endpoint.TrimEnd('/'); $script:token = $b.token
             $ok = $false
-            for ($i = 0; $i -lt 120 -and -not $ok; $i++) { try { $ok = ((Api GET "/api/v1/knowledge/search?q=ping").Status -eq 200) } catch {}; if (-not $ok) { Start-Sleep -Milliseconds 500 } }
-            $stage["round$round`_core_up"] = $ok
+            for ($i = 0; $i -lt 120 -and -not $ok -and -not $proc.HasExited; $i++) {
+                try { $ok = ((Api GET "/api/v1/knowledge/search?q=ping").Status -eq 200) } catch {}
+                if (-not $ok) { Start-Sleep -Milliseconds 500 }
+            }
+            $stage["round${round}_core_up"] = $ok
+            if (-not $ok -or $proc.HasExited) { throw "Recovery round ${round}: Core readiness was not confirmed." }
             if ($round -le 2) {
                 # Round 1: kill the real application (the launcher then returns). Round 2: kill the launcher (KILL_ON_JOB_CLOSE).
                 $victim = if ($round -eq 1) { Get-PackageAppProcess $stageApp } else { $proc }
-                $stage["round$round`_killed"] = if ($victim) { if ($round -eq 1) { "app\PaRuX.exe" } else { "PaRuX.exe (launcher)" } } else { "NOT FOUND" }
-                if ($victim) { Stop-Process -Id $victim.Id -Force -ErrorAction SilentlyContinue }
+                if (-not $victim -or $victim.HasExited) { throw "Recovery round ${round}: the required process was not running." }
+                Stop-Process -InputObject $victim -Force -ErrorAction Stop
+                $stage["round${round}_killed"] = if ($round -eq 1) { 'app\PaRuX.exe' } else { 'PaRuX.exe (launcher)' }
                 $dl = (Get-Date).AddSeconds(5)
                 while ((Get-Date) -lt $dl -and (& $ours).Count -gt 0) { Start-Sleep -Milliseconds 250 }
                 $left = & $ours
@@ -587,7 +626,7 @@ function Invoke-KillRecoveryStage([string]$stageRoot) {
         $script:endpoint = $savedEndpoint; $script:token = $savedToken
         $env:PARUX_CORPORATE = $savedEnv.PARUX_CORPORATE; $env:PARUX_DATA_ROOT = $savedEnv.PARUX_DATA_ROOT; $env:PARUX_LOCALAI_STATE_DIR = $savedEnv.PARUX_LOCALAI_STATE_DIR
     }
-    $stage.pass = [bool]($stage.round1_core_up -and $stage.round2_core_up -and $stage.round3_core_up -and $stage.processes_5s_after_app_killed -eq "none" -and $stage.processes_5s_after_launcher_killed -eq "none" -and $stage.processes_at_end -eq "none" -and -not $stage.error)
+    $stage.pass = Test-KillRecoveryEvidence $stage
     return $stage
 }
 

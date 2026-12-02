@@ -19,6 +19,10 @@ $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Lan
 if (-not $function) { throw 'Abstention evaluator missing' }
 Invoke-Expression $function.Extent.Text
 
+$function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-KillRecoveryEvidence' }, $true)
+if (-not $function) { throw 'Hard-kill recovery evaluator missing' }
+Invoke-Expression $function.Extent.Text
+
 function Check($case, $answer, $sources, [bool]$expected, $description) {
     $result = [ordered]@{ answer = $answer; sources = $sources; http_status = 200 }
     Test-GroundedCase $result $case
@@ -113,5 +117,37 @@ if (@(Get-AcceptanceEvidenceFailures $viaRequest).Count -ne 0) { throw 'A delive
 foreach ($undelivered in 'exit request not delivered (code 2)', 'exit request timed out') {
     $bad = $evidence.Clone(); $bad['tray_exit'] = $undelivered
     if (@(Get-AcceptanceEvidenceFailures $bad).Count -eq 0) { throw "Undelivered exit accepted: $undelivered" }
+}
+$recovery = [ordered]@{
+    round1_fresh_bootstrap = $true; round2_fresh_bootstrap = $true; round3_fresh_bootstrap = $true
+    round1_core_up = $true; round2_core_up = $true; round3_core_up = $true
+    round1_killed = 'app\PaRuX.exe'; round2_killed = 'PaRuX.exe (launcher)'
+    exit_request = 'exit requested (PaRuX.exe --exit, delivered)'
+    processes_5s_after_app_killed = 'none'; processes_5s_after_launcher_killed = 'none'; processes_at_end = 'none'
+}
+if (-not (Test-KillRecoveryEvidence $recovery)) { throw 'Valid hard-kill recovery evidence rejected' }
+foreach ($key in $recovery.Keys) {
+    $missing = [ordered]@{}
+    foreach ($entry in $recovery.Keys) {
+        if ($entry -ne $key) { $missing[$entry] = $recovery[$entry] }
+    }
+    if (Test-KillRecoveryEvidence $missing) { throw "Missing hard-kill recovery evidence accepted: $key" }
+}
+foreach ($case in @(
+    @{ key = 'round1_fresh_bootstrap'; value = $false }
+    @{ key = 'round2_fresh_bootstrap'; value = 'true' }
+    @{ key = 'round3_core_up'; value = $false }
+    @{ key = 'round1_killed'; value = 'NOT FOUND' }
+    @{ key = 'round2_killed'; value = 'app\PaRuX.exe' }
+    @{ key = 'exit_request'; value = 'exit request not delivered (code 2)' }
+    @{ key = 'exit_request'; value = 'exit request timed out' }
+    @{ key = 'exit_request'; value = @('exit requested (PaRuX.exe --exit, delivered)', 'exit request timed out') }
+    @{ key = 'processes_5s_after_launcher_killed'; value = 'PaRuX.Server#1' }
+    @{ key = 'error'; value = 'Stop-Process did not complete' }
+)) {
+    $invalid = [ordered]@{}
+    foreach ($key in $recovery.Keys) { $invalid[$key] = $recovery[$key] }
+    $invalid[$case.key] = $case.value
+    if (Test-KillRecoveryEvidence $invalid) { throw "Invalid hard-kill recovery evidence accepted: $($case.key)" }
 }
 Write-Host 'Corporate acceptance evaluator checks passed.'
