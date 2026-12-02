@@ -107,10 +107,17 @@ public sealed partial class KnowledgeIndex : IDisposable
     internal Func<bool> GamingActive { get; set; } = GamingHardOffWatch.MarkerActive;
 
     /// <summary>Replaces the options used by the next indexing run (settings or profile changed).</summary>
-    public void UpdateOptions(KnowledgeIndexOptions options) => _options = options;
+    public void UpdateOptions(KnowledgeIndexOptions options)
+    {
+        lock (_gate)
+        {
+            _options = options;
+            DropAnn("Knowledge resource options changed; exact search retained.");
+        }
+    }
 
     public bool HasFts5 { get { EnsureSchema(); return _hasFts5; } }
-    public void Dispose() { }
+    public void Dispose() => ReleaseAnn();
 
     private SqliteConnection Open()
     {
@@ -142,6 +149,7 @@ public sealed partial class KnowledgeIndex : IDisposable
                 try { File.Move(src, _dbPath + stamp + suffix); if (suffix.Length == 0) moved = _dbPath + stamp; }
                 catch (Exception) { /* a locked sidecar is left in place; the main file move is what matters */ }
             }
+            DropAnn("Database recovery invalidated ANN.");
             _ready = false;
             LastCorruptionRecoveryPath = moved;
             return moved;
@@ -230,6 +238,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 _hasFts5 = true;
             }
             catch (SqliteException ex) when (!IsIndexDiskFull(ex)) { _hasFts5 = false; }   // scan fallback is used for search
+            EnsureAnnRevision(c);
             _ready = true;
         }
     }
@@ -793,6 +802,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
             PaRuX.Server.SqlitePoolIsolation.ClearDatabasePools(_dbPath);
             foreach (string suffix in new[] { string.Empty, "-wal", "-shm", "-journal" })
                 if (!OverwriteAndDelete(_dbPath + suffix)) sidecarsGone = false;
+            DropAnn("Knowledge database deleted; ANN released.");
             _ready = false;   // next use recreates an empty schema
         }
         return new SecureDeletionResult(files, chunks, true, sidecarsGone);
@@ -964,8 +974,9 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
         IReadOnlyCollection<string>? sourceIds = null, CancellationToken ct = default)
     {
         EnsureSchema();
-        if (string.IsNullOrWhiteSpace(query) || sourceIds is { Count: 0 })
+        if (string.IsNullOrWhiteSpace(query) || sourceIds is { Count: 0 } || topK <= 0)
             return Array.Empty<KnowledgeHit>();
+        ct.ThrowIfCancellationRequested();
         IReadOnlyList<string> exactTerms = ExactTerms(query);
         bool keywordOnly = mode == KnowledgeSearchMode.Keyword;
         if (keywordOnly) mode = KnowledgeSearchMode.Auto;
@@ -993,13 +1004,13 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
             case KnowledgeSearchMode.Lexical:
                 return SearchLexical(query, topK, sourceIds, "lexical");
             case KnowledgeSearchMode.Semantic:
-                return SearchSemantic(query, topK, sourceIds);
+                return SearchSemantic(query, topK, sourceIds, ct);
             default:
             {
                 bool rerank = CanRerank();
                 int pool = rerank ? Math.Max(topK, RerankCandidateCount(topK)) : topK;
                 var lexical = SearchLexical(query, Math.Max(topK * 3, pool), sourceIds, "lexical");
-                var semantic = SearchSemantic(query, Math.Max(topK * 3, pool), sourceIds);
+                var semantic = SearchSemantic(query, Math.Max(topK * 3, pool), sourceIds, ct);
                 var fused = Fuse(pool, lexical, semantic);
                 return rerank ? Rerank(query, fused, topK, exactTerms, ct) : fused.Take(topK).ToList();
             }
@@ -1164,29 +1175,36 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
         return hits.Values.OrderByDescending(h => h.Score).Take(topK).ToList();
     }
 
-    private IReadOnlyList<KnowledgeHit> SearchSemantic(string query, int topK, IReadOnlyCollection<string>? sources)
+    private IReadOnlyList<KnowledgeHit> SearchSemantic(string query, int topK, IReadOnlyCollection<string>? sources, CancellationToken ct)
     {
         if (_embedder is not { IsAvailable: true }) return Array.Empty<KnowledgeHit>();
+        var identity = _embedder.Identity;
+        float threshold = _embedder.RelevanceThreshold;
         float[]? q = _embedder.TryEmbed(query);
-        if (q == null || q.Length != _embedder.Identity.Dimensions) return Array.Empty<KnowledgeHit>();
+        if (q == null || q.Length != identity.Dimensions || !q.All(float.IsFinite) ||
+            _embedder.Identity.StableKey != identity.StableKey) return Array.Empty<KnowledgeHit>();
         var best = new List<(long id, double score)>();
         lock (_gate)
         {
+            ct.ThrowIfCancellationRequested();
             using SqliteConnection c = Open();
+            var accelerated = TryAnnSearch(c, q, topK, sources, identity.StableKey, threshold, ct);
+            if (accelerated != null) return accelerated;
             using SqliteCommand cmd = c.CreateCommand();
             cmd.CommandText = @"SELECT k.id, k.embedding FROM kn_chunks k
 JOIN kn_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                 + AppendSourceRestriction(cmd, sources, "f") + ";";
-            cmd.Parameters.AddWithValue("$embedKey", _embedder.Identity.StableKey);
+            cmd.Parameters.AddWithValue("$embedKey", identity.StableKey);
             using SqliteDataReader r = cmd.ExecuteReader();
             while (r.Read())
             {
+                ct.ThrowIfCancellationRequested();
                 // On million-chunk corpora, avoid allocating a second float[]
                 // for every SQLite embedding blob during a semantic query.
                 byte[] bytes = (byte[])r.GetValue(1);
                 if (bytes.Length != q.Length * sizeof(float)) continue;
                 double s = Dot(q, MemoryMarshal.Cast<byte, float>(bytes.AsSpan()));
-                if (s < _embedder.RelevanceThreshold) continue;
+                if (!double.IsFinite(s) || s < threshold) continue;
                 best.Add((r.GetInt64(0), s));
                 if (best.Count > topK * 20) { best.Sort((a, b) => b.score.CompareTo(a.score)); best.RemoveRange(topK * 10, best.Count - topK * 10); }
             }
