@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -130,35 +131,49 @@ namespace PaRuX.Views
         private List<ModelDownloadStatus> _pickerDownloads = new List<ModelDownloadStatus>();
         private DateTime _pickerContextAtUtc = DateTime.MinValue;
         private bool _pickerContextBusy;
+        private bool _pickerDownloadStateKnown;
+        private bool _pickerTransferCommandBusy;
+        private int _pickerTransferGeneration;
 
-        /// <summary>Reads the detected hardware and the model transfers once every few seconds so the picker can show a fit
-        /// badge per model and say honestly when a download is running or needs attention. Failure leaves the menu without
-        /// badges; it never blocks opening it.</summary>
+        /// <summary>Refreshes hardware fit and server transfer state on open, without blocking the picker.</summary>
         private async Task RefreshPickerContextAsync()
         {
-            if (_pickerContextBusy || (DateTime.UtcNow - _pickerContextAtUtc).TotalSeconds < 5) return;
+            if (_pickerTransferCommandBusy || _pickerContextBusy || (DateTime.UtcNow - _pickerContextAtUtc).TotalSeconds < 5) return;
             _pickerContextBusy = true;
+            int transferGeneration = _pickerTransferGeneration;
             try
             {
-                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(4));
-                Task<RuntimeManagerHardwareStatus?> hw = Task.Run<RuntimeManagerHardwareStatus?>(async () =>
-                {
-                    try { return await RuntimeManagerClient.Current.GetStatusAsync(cts.Token); } catch { return null; }
-                });
-                Task<List<ModelDownloadStatus>?> dl = Task.Run<List<ModelDownloadStatus>?>(async () =>
-                {
-                    try { return await ModelDownloadClient.Current.ListDownloadsAsync(cts.Token); } catch { return null; }
-                });
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                Task<RuntimeManagerHardwareStatus?> hw = ReadPickerHardwareAsync(cts.Token);
+                Task<List<ModelDownloadStatus>?> dl = ReadPickerDownloadsAsync(cts.Token);
                 await Task.WhenAll(hw, dl);
-                bool changed = hw.Result != null && _pickerHardware == null
-                    || (dl.Result?.Count ?? 0) != _pickerDownloads.Count
-                    || (dl.Result != null && dl.Result.Any(j => !_pickerDownloads.Any(o => o.Id == j.Id && o.Status == j.Status)));
                 if (hw.Result != null) _pickerHardware = hw.Result;
-                if (dl.Result != null) _pickerDownloads = dl.Result;
-                _pickerContextAtUtc = DateTime.UtcNow;
-                if (changed) BuildSimpleModeModelMenu();
+                if (transferGeneration == _pickerTransferGeneration)
+                {
+                    _pickerContextAtUtc = DateTime.UtcNow;
+                    SetPickerDownloads(dl.Result);
+                    BuildSimpleModeModelMenu();
+                }
             }
             finally { _pickerContextBusy = false; }
+        }
+
+        private static async Task<RuntimeManagerHardwareStatus?> ReadPickerHardwareAsync(CancellationToken token)
+        {
+            try { return await RuntimeManagerClient.Current.GetStatusAsync(token).ConfigureAwait(false); }
+            catch { return null; }
+        }
+
+        private static async Task<List<ModelDownloadStatus>?> ReadPickerDownloadsAsync(CancellationToken token)
+        {
+            try { return await ModelDownloadClient.Current.ListDownloadsAsync(token).ConfigureAwait(false); }
+            catch { return null; }
+        }
+
+        private void SetPickerDownloads(List<ModelDownloadStatus>? downloads)
+        {
+            _pickerDownloadStateKnown = downloads != null;
+            _pickerDownloads = downloads ?? new List<ModelDownloadStatus>();
         }
 
         private MenuFlyoutItemBase BuildQuickModelItem(ManagedModelInfo model, string current, bool it)
@@ -211,43 +226,150 @@ namespace PaRuX.Views
                 : (ChatItalian ? "Rimosso dai preferiti." : "Removed from favourites."));
         }
 
-        /// <summary>Plain-language transfer state at the foot of the picker: what is downloading, and what needs a click.</summary>
+        private enum PickerTransferAction { Pause, Resume, Cancel }
+
+        /// <summary>Keep the menu small: latest active and latest resumable/failed transfer, with Model Hub for all jobs.</summary>
         private void AppendPickerHonestState(IList<MenuFlyoutItemBase> items, bool it)
         {
+            if (!_pickerDownloadStateKnown)
+            {
+                items.Add(new MenuFlyoutSeparator());
+                items.Add(new MenuFlyoutItem
+                {
+                    Text = _pickerContextAtUtc == DateTime.MinValue
+                        ? (it ? "Ricerca dei download…" : "Checking downloads…")
+                        : (it ? "Stato dei download non disponibile" : "Download status unavailable"),
+                    IsEnabled = false
+                });
+                return;
+            }
+
             ModelDownloadStatus? active = _pickerDownloads.Where(j => ModelDownloadStatusPolicy.IsActive(j.Status))
                 .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault();
-            ModelDownloadStatus? stuck = active != null ? null : _pickerDownloads
-                .Where(j => j.Status is "failed" or "paused" && j.BytesDownloaded > 0)
-                .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault();
-            if (active == null && stuck == null) return;
+            ModelDownloadStatus? attention = _pickerDownloads.Where(j => j.Status is "paused" or "failed")
+                .OrderBy(j => j.Status != "paused").ThenByDescending(j => j.UpdatedUtc).FirstOrDefault();
+            if (active == null && attention == null) return;
             items.Add(new MenuFlyoutSeparator());
-            if (active != null)
+
+            void AddTransfer(ModelDownloadStatus job, string automationId)
             {
-                string percent = active.TotalBytes > 0
-                    ? " · " + Math.Clamp((int)Math.Round(100.0 * active.BytesDownloaded / active.TotalBytes), 0, 100) + "%" : "…";
-                var line = new MenuFlyoutItem
+                string percent = job.TotalBytes > 0
+                    ? " · " + (int)Math.Round(Math.Clamp(100.0 * job.BytesDownloaded / job.TotalBytes, 0, 100)) + "%" : string.Empty;
+                string status = ModelDownloadPresentationPolicy.DescribeStatus(job);
+                var transfer = new MenuFlyoutSubItem
                 {
-                    Text = (it ? "Download in corso: " : "Downloading: ") + active.FileName + percent,
+                    Text = job.FileName + " · " + status + percent,
                     Icon = new FontIcon { Glyph = "" }
                 };
-                AutomationProperties.SetAutomationId(line, "Chat_SimpleMode_ModelPicker_DownloadState");
-                line.Click += (_, _) => App.MainWin?.ShowModelHubDiscover();
-                items.Add(line);
-            }
-            else if (stuck != null)
-            {
-                var line = new MenuFlyoutItem
+                AutomationProperties.SetAutomationId(transfer, automationId);
+                AutomationProperties.SetName(transfer, transfer.Text);
+
+                void AddAction(PickerTransferAction action, string label)
                 {
-                    Text = (stuck.Status == "paused"
-                        ? (it ? "Download in pausa: " : "Download paused: ")
-                        : (it ? "Download interrotto: " : "Download stopped: ")) + stuck.FileName
-                        + (it ? " · tocca per riprendere" : " · tap to resume"),
-                    Icon = new FontIcon { Glyph = "" }
-                };
-                AutomationProperties.SetAutomationId(line, "Chat_SimpleMode_ModelPicker_DownloadAttention");
-                ToolTipService.SetToolTip(line, ModelDiscoverPolicy.FailureFix(stuck.FailureClass, it));
-                line.Click += (_, _) => App.MainWin?.ShowModelHubDiscover();
-                items.Add(line);
+                    if (!PickerTransferAllowed(job, action)) return;
+                    var item = new MenuFlyoutItem { Text = label, IsEnabled = !_pickerTransferCommandBusy };
+                    AutomationProperties.SetAutomationId(item, automationId + "_" + action);
+                    AutomationProperties.SetName(item, label + ": " + job.FileName);
+                    item.Click += async (_, _) => await RunPickerTransferActionAsync(job, action);
+                    transfer.Items.Add(item);
+                }
+
+                AddAction(PickerTransferAction.Pause, it ? "Metti in pausa" : "Pause download");
+                AddAction(PickerTransferAction.Resume, it ? "Riprendi download" : "Resume download");
+                AddAction(PickerTransferAction.Cancel, it ? "Annulla download…" : "Cancel download…");
+
+                var manage = new MenuFlyoutItem { Text = it ? "Apri nel Model Hub" : "Open in Model Hub" };
+                manage.Click += (_, _) => App.MainWin?.ShowModelHubDiscover();
+                transfer.Items.Add(manage);
+                items.Add(transfer);
+            }
+
+            if (active != null) AddTransfer(active, "Chat_SimpleMode_ModelPicker_DownloadState");
+            if (attention != null) AddTransfer(attention, "Chat_SimpleMode_ModelPicker_DownloadAttention");
+        }
+
+        private static bool PickerTransferAllowed(ModelDownloadStatus job, PickerTransferAction action) =>
+            !string.IsNullOrWhiteSpace(job.Id) && (action switch
+            {
+                PickerTransferAction.Pause => !ModelDownloadResumeCatalog.IsSyntheticId(job.Id)
+                    && ModelDownloadStatusPolicy.CanPause(job.Status),
+                PickerTransferAction.Resume => ModelDownloadStatusPolicy.CanResume(job.Status),
+                PickerTransferAction.Cancel => !ModelDownloadResumeCatalog.IsSyntheticId(job.Id)
+                    && (ModelDownloadStatusPolicy.IsActive(job.Status) || job.Status == "paused"),
+                _ => false
+            });
+
+        private async Task RunPickerTransferActionAsync(ModelDownloadStatus selected, PickerTransferAction action)
+        {
+            if (_pickerTransferCommandBusy || !PickerTransferAllowed(selected, action)) return;
+            _pickerTransferCommandBusy = true;
+            _pickerTransferGeneration++;
+            string T(string en, string it) => ChatItalian ? it : en;
+            bool refresh = false;
+            try
+            {
+                if (action == PickerTransferAction.Cancel)
+                {
+                    var root = XamlRoot;
+                    if (root == null) return;
+                    var confirm = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = T("Cancel this download?", "Annullare questo download?"),
+                        Content = selected.FileName + "\n\n" + T("Already downloaded data stays available to resume.",
+                            "I dati già scaricati restano disponibili per riprendere il download."),
+                        PrimaryButtonText = T("Cancel download", "Annulla download"),
+                        CloseButtonText = T("Keep download", "Mantieni download"),
+                        DefaultButton = ContentDialogButton.Close
+                    };
+                    if (await confirm.ShowAsync() != ContentDialogResult.Primary || XamlRoot != root) return;
+                }
+
+                refresh = true;
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                var client = ModelDownloadClient.Current;
+                // Always re-read after confirmation, then verify the same unique job before sending any mutation.
+                ModelDownloadStatus? current = (await client.ListDownloadsAsync(cts.Token)).FirstOrDefault(j =>
+                    string.Equals(j.Id, selected.Id, StringComparison.Ordinal)
+                    && j.CreatedUtc == selected.CreatedUtc
+                    && string.Equals(j.FileName, selected.FileName, StringComparison.Ordinal)
+                    && string.Equals(j.Revision, selected.Revision, StringComparison.Ordinal));
+                if (current == null || !PickerTransferAllowed(current, action))
+                {
+                    ShowTransientStatus(T("That download changed. Reopen the picker to see its current state.",
+                        "Il download è cambiato. Riapri il selettore per verificarne lo stato."));
+                    return;
+                }
+
+                switch (action)
+                {
+                    case PickerTransferAction.Pause:
+                        await client.PauseDownloadAsync(current.Id, cts.Token);
+                        break;
+                    case PickerTransferAction.Resume:
+                        await client.StartDownloadAsync(new ModelDownloadRequest { ResumeFromDownloadId = current.Id }, cts.Token);
+                        break;
+                    case PickerTransferAction.Cancel:
+                        await client.CancelDownloadAsync(current.Id, cts.Token);
+                        break;
+                }
+                ShowTransientStatus(T("Download update requested.", "Aggiornamento del download richiesto."));
+            }
+            catch (Exception)
+            {
+                ShowTransientStatus(T("Could not confirm the download update. Check its status in Model Hub.",
+                    "Impossibile confermare l’aggiornamento del download. Controlla lo stato nel Model Hub."));
+            }
+            finally
+            {
+                if (refresh)
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                    SetPickerDownloads(await ReadPickerDownloadsAsync(cts.Token));
+                    _pickerContextAtUtc = DateTime.UtcNow;
+                }
+                _pickerTransferCommandBusy = false;
+                if (refresh) BuildSimpleModeModelMenu();
             }
         }
 
