@@ -534,4 +534,6 @@
     <string name="chat_media_context_changed">Chat, connection or AI mode changed. Reopen media creation to continue.</string>
     <string name="chat_media_invalid">Check the media prompt and required source image.</string>
     <string name="chat_media_verify_queue">The draft is preserved. Check the PC\'s Jobs screen before retrying; the request may already have been accepted.</string>
+    <string name="jobs_video_start_hint">Optional starting image for the video. The PC validates the image against the selected workflow.</string>
+    <string name="chat_media_separate_job">This creates a separate job on the PC using this prompt and selected image, not the conversation history. The job is stored on the PC.</string>
 </resources>
