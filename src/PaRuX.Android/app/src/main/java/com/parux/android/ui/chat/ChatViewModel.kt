@@ -58,7 +58,9 @@ data class ChatUiState(
     val managedModels: List<ManagedChatModelInfo> = emptyList(),
     val mediaSubmitting: Boolean = false,
     val mediaError: String? = null,
-    val mediaReceipt: MediaJobStatus? = null
+    val mediaReceipt: MediaJobStatus? = null,
+    val mediaReceiptConversation: String? = null,
+    val mediaReceiptStale: Boolean = false
 )
 
 class ChatViewModel(private val container: AppContainer) : ViewModel() {
@@ -119,7 +121,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 // Even if the UI changed while admission was in flight, the
                 // acknowledged job belongs to the original PC, not the new one.
                 mediaReceiptClient = java.lang.ref.WeakReference(client)
-                _state.value = _state.value.copy(mediaReceipt = receipt)
+                _state.value = _state.value.copy(mediaReceipt = receipt.copy(asset = receipt.asset?.copy(base64Data = "")),
+                    mediaReceiptConversation = expectedConversation, mediaReceiptStale = false)
                 if (container.client.value === client && _state.value.current.id == expectedConversation &&
                     !_state.value.incognito) onAccepted()
             } catch (e: CancellationException) {
@@ -136,9 +139,36 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun receiptMatchesConnection(): Boolean =
         container.client.value?.let { mediaReceiptClient?.get() === it } == true
 
+    /** Polling is owned by the visible chat composable, not by ViewModel lifetime.
+     * Check identity both before and after the network call to reject stale responses. */
+    suspend fun refreshMediaReceipt(id: String, conversation: String, expectedConnection: Any?): Boolean {
+        val client = container.client.value ?: return false
+        fun current(): Boolean {
+            val s = _state.value
+            return !s.incognito && s.current.id == conversation &&
+                s.mediaReceiptConversation == conversation && s.mediaReceipt?.id == id &&
+                client === expectedConnection && container.client.value === client &&
+                mediaReceiptClient?.get() === client
+        }
+        if (!current()) return false
+        return try {
+            val job = client.api.getJobMetadata(id)
+            if (!current()) return false
+            if (job.id != id) throw IllegalStateException("Mismatched job status")
+            _state.value = _state.value.copy(mediaReceipt = job.copy(asset = job.asset?.copy(base64Data = "")),
+                mediaReceiptStale = false)
+            !ChatMediaResultPolicy.isTerminal(job.status)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (current()) _state.value = _state.value.copy(mediaReceiptStale = true)
+            false // manual refresh, never a continuous retry storm
+        }
+    }
+
     fun dismissMediaReceipt() {
         mediaReceiptClient = null
-        _state.value = _state.value.copy(mediaReceipt = null)
+        _state.value = _state.value.copy(mediaReceipt = null, mediaReceiptConversation = null, mediaReceiptStale = false)
     }
 
     fun refreshConversationList() {
