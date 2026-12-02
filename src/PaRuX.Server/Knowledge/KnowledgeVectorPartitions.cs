@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace PaRuX.Server.Knowledge;
 
 /// <summary>Compact bounds for consecutive ranges of authoritative chunk IDs.
