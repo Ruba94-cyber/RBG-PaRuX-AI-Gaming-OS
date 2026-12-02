@@ -118,7 +118,8 @@ public sealed class MediaJobService
         if (MediaNegativePrompt.Normalize(request.NegativePrompt) != null)
         {
             using var routing = MediaRoutingContext.Begin(request.Prompt);
-            MediaNegativePrompt.ValidateForImage(MediaCheckpointResolution.ResolveForJob("image"), request.NegativePrompt);
+            try { MediaNegativePrompt.ValidateForImage(MediaCheckpointResolution.ResolveForJob("image"), request.NegativePrompt); }
+            catch (MediaRoutingRefusedException ex) { throw new InvalidDataException(ex.Message, ex); }
         }
 
         DateTime now = DateTime.UtcNow;
