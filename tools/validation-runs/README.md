@@ -114,3 +114,12 @@ Optional evidence for the same scoped Android BOM:
 It reports only direct cached POM declarations and hashes the metadata used.
 Missing or ambiguous declarations remain explicit; this does not infer
 inherited licenses, decide obligations, or replace third-party notices.
+
+## Structured SQLite path regression check
+
+Run `python3 tools/validation-runs/check-structured-sqlite-paths.py` from a
+development checkout. It reports known direct Core SQLite constructor
+concatenation/interpolation forms that can misread ordinary paths. Prefer
+`SqlitePoolIsolation.BuildConnectionString` or a structured builder with the
+original open settings. The check is scoped source evidence, not a parser
+or a substitute for actual persistence, backup and restore tests.
