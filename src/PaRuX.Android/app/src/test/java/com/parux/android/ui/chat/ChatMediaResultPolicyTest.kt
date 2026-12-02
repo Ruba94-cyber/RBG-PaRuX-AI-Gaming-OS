@@ -28,6 +28,15 @@ class ChatMediaResultPolicyTest {
     }
 
     @Test
+    fun restoresTheNewestValidatedReferenceOnly() {
+        val older = "1023456789abcdef0123456789abcdef"
+        assertEquals(id, ChatMediaResultPolicy.mostRecentReference(listOf(id, older)))
+        assertNull(ChatMediaResultPolicy.mostRecentReference(emptyList()))
+        assertNull(ChatMediaResultPolicy.mostRecentReference(listOf("0".repeat(32), id)))
+        assertNull(ChatMediaResultPolicy.mostRecentReference(listOf("invalid-id", id)))
+    }
+
+    @Test
     fun stopsPollingOnlyForKnownTerminalStatuses() {
         for (status in listOf("completed", "failed", "cancelled"))
             assertTrue(ChatMediaResultPolicy.isTerminal(status))

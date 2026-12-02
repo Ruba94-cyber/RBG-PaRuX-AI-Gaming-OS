@@ -78,7 +78,7 @@ import com.parux.android.ui.jobs.CreateJobDialog
 fun ChatScreen(viewModel: ChatViewModel) {
     val state by viewModel.state.collectAsState()
     val localCore by viewModel.localCoreConnection.collectAsState()
-    var showHistory by remember { mutableStateOf(false) }
+    var showHistory by remember(localCore, state.incognito) { mutableStateOf(false) }
     // Text is safe to preserve through Activity recreation. The base64 image
     // is deliberately NOT stored in savedInstanceState (Android binder limit).
     var composerText by rememberSaveable { mutableStateOf("") }
@@ -108,7 +108,6 @@ fun ChatScreen(viewModel: ChatViewModel) {
     LaunchedEffect(Unit) {
         viewModel.refreshHealthAndProfile()
         viewModel.refreshModelRouting()
-        viewModel.refreshConversationList()
         viewModel.refreshSkills()
         viewModel.refreshProjects()
     }
@@ -154,8 +153,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             tint = if (state.incognito) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(onClick = { showHistory = true }) { Icon(Icons.Default.History, contentDescription = stringResource(R.string.chat_history)) }
-                    IconButton(onClick = { viewModel.newConversation() }) { Icon(Icons.Default.Add, contentDescription = stringResource(R.string.chat_new)) }
+                    IconButton(
+                        onClick = {
+                            viewModel.refreshConversationList()
+                            showHistory = true
+                        },
+                        enabled = localCore != null && !state.incognito && !state.isStreaming && !state.mediaSubmitting && !state.isMutatingHistory
+                    ) { Icon(Icons.Default.History, contentDescription = stringResource(R.string.chat_history)) }
+                    IconButton(onClick = viewModel::newConversation, enabled = !state.isStreaming && !state.mediaSubmitting) {
+                        Icon(Icons.Default.Add, contentDescription = stringResource(R.string.chat_new))
+                    }
                 }
             )
         }
@@ -241,7 +248,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         }
                     },
                     enabled = localCore != null && !state.gamingMode && !state.isStreaming &&
-                        !state.voiceModeEnabled && !state.mediaSubmitting,
+                        !state.voiceModeEnabled && !state.mediaSubmitting && !state.isMutatingHistory,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 ) { Text(stringResource(if (state.mediaSubmitting) R.string.jobs_submitting else R.string.chat_media_create)) }
                 if (!showMediaDialog) state.mediaError?.let { problem ->
@@ -254,6 +261,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 text = composerText,
                 onTextChange = { composerText = it },
                 isStreaming = state.isStreaming,
+                isMutatingHistory = state.isMutatingHistory,
                 hasAttachment = pendingImage != null,
                 voiceModeEnabled = state.voiceModeEnabled,
                 voicePhase = state.voicePhase,
@@ -572,6 +580,7 @@ private fun Composer(
     text: String,
     onTextChange: (String) -> Unit,
     isStreaming: Boolean,
+    isMutatingHistory: Boolean,
     hasAttachment: Boolean,
     voiceModeEnabled: Boolean,
     voicePhase: LiveVoicePhase,
@@ -582,7 +591,7 @@ private fun Composer(
 ) {
     Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         IconButton(onClick = onAttachClick) { Icon(Icons.Default.AttachFile, contentDescription = stringResource(R.string.chat_attach_image)) }
-        IconButton(onClick = onVoiceClick) {
+        IconButton(onClick = onVoiceClick, enabled = !isMutatingHistory || voiceModeEnabled) {
             Icon(
                 if (voiceModeEnabled && voicePhase != LiveVoicePhase.Speaking) Icons.Default.MicOff else Icons.Default.Mic,
                 contentDescription = when {
@@ -601,7 +610,7 @@ private fun Composer(
         )
         Spacer(Modifier.width(4.dp))
         if (isStreaming) IconButton(onClick = onStop) { Icon(Icons.Default.Stop, contentDescription = stringResource(R.string.common_stop)) }
-        else IconButton(onClick = onSend, enabled = text.isNotBlank() || hasAttachment) { Icon(Icons.Default.Send, contentDescription = stringResource(R.string.common_send)) }
+        else IconButton(onClick = onSend, enabled = !isMutatingHistory && (text.isNotBlank() || hasAttachment)) { Icon(Icons.Default.Send, contentDescription = stringResource(R.string.common_send)) }
     }
 }
 

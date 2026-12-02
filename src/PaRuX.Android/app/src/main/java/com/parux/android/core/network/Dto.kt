@@ -122,7 +122,8 @@ data class MediaJobRequest(
     /** "edit" only: base64-encoded source image to edit. */
     val sourceImageBase64: String = "",
     val negativePrompt: String? = null,
-    val mediaModelId: String? = null
+    val mediaModelId: String? = null,
+    val conversationId: String? = null
 )
 
 @Serializable
@@ -157,7 +158,8 @@ data class MediaJobStatus(
     val error: String? = null,
     val createdUtc: String,
     val updatedUtc: String,
-    val asset: MediaAsset? = null
+    val asset: MediaAsset? = null,
+    val conversationLink: String? = null
 )
 
 @Serializable

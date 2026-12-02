@@ -531,7 +531,7 @@
     <string name="chat_media_invalid">Verifica il prompt e l’immagine sorgente richiesta.</string>
     <string name="chat_media_verify_queue">La bozza è conservata. Controlla la schermata Job del PC prima di riprovare; la richiesta potrebbe essere già stata accettata.</string>
     <string name="jobs_video_start_hint">Immagine iniziale facoltativa per il video. Il PC verifica la compatibilità con il workflow selezionato.</string>
-    <string name="chat_media_separate_job">Viene creato un job separato sul PC usando questo prompt e l’immagine selezionata, non la cronologia della conversazione. Il job viene salvato sul PC.</string>
+    <string name="chat_media_separate_job">Viene creato un job separato sul PC usando questo prompt e l’immagine selezionata, non la cronologia della conversazione. Il job viene salvato sul PC. Puoi ritrovare i risultati solo in una chat già salvata.</string>
     <string name="chat_media_result_title">Risultato multimediale</string>
     <string name="chat_media_status_queued">In coda</string>
     <string name="chat_media_status_running">Generazione in corso</string>
@@ -546,4 +546,7 @@
     <string name="chat_media_open_result">Apri risultato</string>
     <string name="chat_media_refresh">Aggiorna stato</string>
     <string name="chat_media_preview_failed">Impossibile aprire il risultato. Controlla la schermata Media sul PC abbinato.</string>
+    <string name="chatvm_history_save_unconfirmed">Impossibile confermare il salvataggio della conversazione sul PC. Per ora resta visibile qui.</string>
+    <string name="chat_media_history_unconfirmed">Il lavoro è stato accettato. Il salvataggio in questa chat non è confermato. Lo trovi in Lavori.</string>
+    <string name="chat_media_history_unavailable">Il risultato multimediale salvato più recente non è disponibile.</string>
 </resources>
