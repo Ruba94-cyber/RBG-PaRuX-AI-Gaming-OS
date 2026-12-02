@@ -1,0 +1,43 @@
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
+$fixture = Join-Path ([System.IO.Path]::GetTempPath()) ('parux-trx-' + [Guid]::NewGuid().ToString('N') + '.trx')
+function Assert-Equal($Actual, $Expected, [string]$Name) {
+    if ($Actual -ne $Expected) { throw "${Name}: expected $Expected, got $Actual." }
+}
+function Write-Sample([string]$Outcome, [string]$Counters) {
+    Set-Content -LiteralPath $fixture -Encoding UTF8 -Value @"
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <ResultSummary outcome="$Outcome"><Counters $Counters /></ResultSummary>
+</TestRun>
+"@
+}
+try {
+    $missing = $false
+    try { Read-PaRuXTrxEvidence -Path $fixture | Out-Null } catch { $missing = $true }
+    Assert-Equal $missing $true 'missing evidence'
+    $zero = 'error="0" timeout="0" aborted="0" inconclusive="0"'
+    Write-Sample 'Completed' ('total="3" executed="2" passed="2" failed="0" notExecuted="1" ' + $zero)
+    $proof = Read-PaRuXTrxEvidence -Path $fixture
+    Assert-Equal $proof.status 'PASS' 'real executions with explicit skip count'
+    Assert-Equal $proof.notExecuted 1 'skip count'
+    Write-Sample 'Completed' ('total="0" executed="0" passed="0" failed="0" notExecuted="0" ' + $zero)
+    Assert-Equal (Read-PaRuXTrxEvidence -Path $fixture).status 'FAIL' 'no matching tests'
+    Write-Sample 'Completed' ('total="3" executed="0" passed="0" failed="0" notExecuted="3" ' + $zero)
+    Assert-Equal (Read-PaRuXTrxEvidence -Path $fixture).status 'FAIL' 'all tests skipped'
+    Write-Sample 'Failed' ('total="1" executed="1" passed="0" failed="1" notExecuted="0" ' + $zero)
+    Assert-Equal (Read-PaRuXTrxEvidence -Path $fixture).status 'FAIL' 'test failure'
+    Write-Sample 'Aborted' ('total="1" executed="1" passed="1" failed="0" notExecuted="0" ' + $zero)
+    Assert-Equal (Read-PaRuXTrxEvidence -Path $fixture).status 'FAIL' 'aborted result'
+    Write-Sample 'Completed' ('total="1" executed="1" passed="1" failed="0" notExecuted="2" ' + $zero)
+    $inconsistent = $false
+    try { Read-PaRuXTrxEvidence -Path $fixture | Out-Null } catch { $inconsistent = $true }
+    Assert-Equal $inconsistent $true 'inconsistent counters'
+    Set-Content -LiteralPath $fixture -Encoding UTF8 -Value '<!DOCTYPE TestRun [<!ENTITY x "x">]><TestRun/>'
+    $dtdRejected = $false
+    try { Read-PaRuXTrxEvidence -Path $fixture | Out-Null } catch { $dtdRejected = $true }
+    Assert-Equal $dtdRejected $true 'disallowed XML DTD'
+    Write-Host 'TRX evidence tests: PASS'
+} finally {
+    Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue
+}

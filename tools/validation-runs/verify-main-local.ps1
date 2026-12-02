@@ -1,5 +1,5 @@
 # Local-only integrated PaRuX verification. No GitHub Actions, release, signing, or user-data cleanup.
-# Example: powershell -ExecutionPolicy Bypass -File tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke
+# Example: powershell -File tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke
 [CmdletBinding()]
 param(
     [switch]$FullSuite,
@@ -27,21 +27,57 @@ if (Test-Path $workflowRoot) {
 if ([string]::IsNullOrWhiteSpace($ResultsDirectory)) {
     $ResultsDirectory = Join-Path $root 'artifacts\local-validation'
 }
-$ResultsDirectory = [System.IO.Path]::GetFullPath($ResultsDirectory)
-New-Item -ItemType Directory -Path $ResultsDirectory -Force | Out-Null
+$ResultsDirectory = Join-Path ([System.IO.Path]::GetFullPath($ResultsDirectory)) (
+    [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $ResultsDirectory | Out-Null
+. (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
 
-$dotnetCommand = Get-Command dotnet -ErrorAction Stop
-$dotnet = $dotnetCommand.Source
+# This run marker is diagnostic evidence, not a Release Readiness verdict.
+$results = [ordered]@{
+    schemaVersion = 1
+    startedUtc = [DateTime]::UtcNow.ToString('o')
+    completedUtc = $null
+    sourceCommit = $null
+    trackedTreeClean = $null
+    osVersion = [Environment]::OSVersion.Version.ToString()
+    architecture = $(if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE })
+    status = 'IN_PROGRESS'
+    lastStage = 'prerequisites'
+    suites = [ordered]@{ focused = 'NOT RUN'; sandbox = 'NOT RUN'; serverFull = 'NOT RUN'; ui = 'NOT RUN' }
+    notCovered = @('physical controller', 'real Playnite/game', 'HDR/eGPU', 'native installer lifecycle',
+        'Corporate clean PC', 'Android physical device', 'signing')
+}
+
 $serverTests = Join-Path $root 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
 $appProject = Join-Path $root 'src\PaRuX.App\PaRuX.App.csproj'
 $uiTests = Join-Path $root 'tests\PaRuX.UITests\PaRuX.UITests.csproj'
 
 function Invoke-Checked([string]$Name, [string[]]$Arguments) {
+    $results.lastStage = $Name
     Write-Host "[PaRuX local validation] $Name" -ForegroundColor Cyan
     & $dotnet @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "$Name failed (exit code $LASTEXITCODE). Keep logs in $ResultsDirectory for diagnosis."
     }
+}
+
+function Invoke-VerifiedSuite([string]$Name, [string]$Key, [string]$FileName, [string[]]$Arguments, [switch]$RequireAllExecuted) {
+    $results.suites[$Key] = [ordered]@{ status = 'FAIL'; report = $FileName; counters = $null }
+    $report = Join-Path $ResultsDirectory $FileName
+    try {
+        Invoke-Checked $Name ($Arguments + @('--logger', "trx;LogFileName=$FileName", '--results-directory', $ResultsDirectory))
+    } catch {
+        if (Test-Path -LiteralPath $report -PathType Leaf) {
+            try { $results.suites[$Key].counters = Read-PaRuXTrxEvidence -Path $report } catch { }
+        }
+        throw
+    }
+    $proof = Read-PaRuXTrxEvidence -Path $report
+    $results.suites[$Key].counters = $proof
+    if ($proof.status -ne 'PASS' -or ($RequireAllExecuted -and $proof.notExecuted -ne 0)) {
+        throw "$Name did not produce passing TRX evidence for the requested runs."
+    }
+    $results.suites[$Key].status = 'PASS'
 }
 
 function Assert-DiscoveredTests([string]$Stage, [string[]]$Required, [string]$Listing) {
@@ -55,9 +91,15 @@ function Assert-DiscoveredTests([string]$Stage, [string[]]$Required, [string]$Li
 
 Push-Location $root
 try {
+    $dotnet = (Get-Command dotnet -ErrorAction Stop).Source
     Invoke-Checked 'Check pinned .NET SDK' @('--version')
     if (Get-Command git -ErrorAction SilentlyContinue) {
-        $head = (& git rev-parse --short HEAD).Trim()
+        $head = & git rev-parse --verify HEAD
+        if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40,64}$') { throw 'Required source commit could not be resolved.' }
+        $tracked = @(& git status --porcelain --untracked-files=no)
+        if ($LASTEXITCODE -ne 0) { throw 'Tracked tree status could not be resolved.' }
+        $results.sourceCommit = $head
+        $results.trackedTreeClean = $tracked.Count -eq 0
         Write-Host "[PaRuX local validation] Source commit: $head"
     }
     Invoke-Checked 'Restore server tests' @('restore', $serverTests, '-p:Platform=x64', '--nologo')
@@ -66,6 +108,7 @@ try {
 
     # dotnet test may exit 0 even if a --filter matches zero methods. Verify the
     # actual compiled xUnit discovery list BEFORE claiming a successful local gate.
+    $results.lastStage = 'Discover compiled server tests'
     Write-Host '[PaRuX local validation] Discover compiled server tests' -ForegroundColor Cyan
     $testLines = @(& $dotnet test $serverTests -c Release -p:Platform=x64 --no-build --no-restore --list-tests --nologo 2>&1)
     if ($LASTEXITCODE -ne 0) { throw "Server test discovery failed (exit code $LASTEXITCODE)." }
@@ -77,10 +120,9 @@ try {
     ) $discovered
 
     $filter = 'FullyQualifiedName~CanTraceExtractorTests|FullyQualifiedName~MediaCapabilityRoutingTests|FullyQualifiedName~ModelDownloadServiceTests|FullyQualifiedName~GameModDropInServiceTests|FullyQualifiedName~WebSessionRouteDecisionTests|FullyQualifiedName~PlayniteComponentTests|FullyQualifiedName~ConsoleModeReadinessTests|FullyQualifiedName~PlayniteTheme|FullyQualifiedName~McpToolCallAdmissionTests|FullyQualifiedName~StreamingMcpToolLoopTests|FullyQualifiedName~TemporaryGameModServiceTests|FullyQualifiedName~MultilingualEmbeddingTests|FullyQualifiedName~CorporateCpuMemoryPlannerTests'
-    Invoke-Checked 'Focused integration regressions' @(
+    Invoke-VerifiedSuite 'Focused integration regressions' 'focused' 'integration-focused.trx' @(
         'test', $serverTests, '-c', 'Release', '-p:Platform=x64', '--no-build', '--no-restore',
-        '--filter', $filter, '--blame-hang', '--blame-hang-timeout', '4m',
-        '--logger', 'trx;LogFileName=integration-focused.trx', '--results-directory', $ResultsDirectory
+        '--filter', $filter, '--blame-hang', '--blame-hang-timeout', '4m'
     )
 
     if ($SandboxSmoke) {
@@ -90,18 +132,16 @@ try {
             'Npm_test_runs_the_package_script_inside_the_offline_sandbox'
         ) $discovered
         $sandboxFilter = 'FullyQualifiedName~WindowsCodingSandboxAclTests.RunAsync_InDirectory_CanRunEchoInsideAppContainer|FullyQualifiedName~WindowsCodingSandboxIntegrationTests.Real_no_network_appcontainer_executes_in_workspace_and_scrubs_parent_secret|FullyQualifiedName~WindowsCodingSandboxIntegrationTests.Npm_test_runs_the_package_script_inside_the_offline_sandbox'
-        Invoke-Checked 'Real Windows AppContainer smoke (security tests are not skipped)' @(
+        Invoke-VerifiedSuite 'Real Windows AppContainer smoke (security tests are not skipped)' 'sandbox' 'appcontainer-smoke.trx' @(
             'test', $serverTests, '-c', 'Release', '-p:Platform=x64', '--no-build', '--no-restore',
-            '--filter', $sandboxFilter, '--blame-hang', '--blame-hang-timeout', '4m',
-            '--logger', 'trx;LogFileName=appcontainer-smoke.trx', '--results-directory', $ResultsDirectory
-        )
+            '--filter', $sandboxFilter, '--blame-hang', '--blame-hang-timeout', '4m'
+        ) -RequireAllExecuted
     }
 
     if ($FullSuite) {
-        Invoke-Checked 'Full server xUnit suite' @(
+        Invoke-VerifiedSuite 'Full server xUnit suite' 'serverFull' 'server-full.trx' @(
             'test', $serverTests, '-c', 'Release', '-p:Platform=x64', '--no-build', '--no-restore',
-            '--blame-hang', '--blame-hang-timeout', '4m',
-            '--logger', 'trx;LogFileName=server-full.trx', '--results-directory', $ResultsDirectory
+            '--blame-hang', '--blame-hang-timeout', '4m'
         )
     }
 
@@ -109,15 +149,28 @@ try {
         if (-not (Test-Path $uiTests)) { throw 'WinUI UI test project is missing.' }
         Write-Host '[PaRuX local validation] FlaUI tests require an interactive Windows desktop and may launch the application.'
         Invoke-Checked 'Restore WinUI UI tests' @('restore', $uiTests, '-p:Platform=x64', '--nologo')
-        Invoke-Checked 'WinUI UI smoke tests (interactive desktop only)' @(
-            'test', $uiTests, '-c', 'Release', '-p:Platform=x64', '--no-restore',
-            '--logger', 'trx;LogFileName=ui-smoke.trx', '--results-directory', $ResultsDirectory
+        Invoke-VerifiedSuite 'WinUI UI smoke tests (interactive desktop only)' 'ui' 'ui-smoke.trx' @(
+            'test', $uiTests, '-c', 'Release', '-p:Platform=x64', '--no-restore'
         )
     }
 
+    if ($results.sourceCommit) {
+        $results.lastStage = 'Validate source identity'
+        $endHead = & git rev-parse --verify HEAD
+        if ($LASTEXITCODE -ne 0 -or $endHead -ne $results.sourceCommit) { throw 'Source commit changed during validation.' }
+        $endTracked = @(& git status --porcelain --untracked-files=no)
+        if ($LASTEXITCODE -ne 0) { throw 'Final tracked tree status could not be resolved.' }
+        $results.trackedTreeClean = $results.trackedTreeClean -and ($endTracked.Count -eq 0)
+    }
+    $results.status = 'PASS'
     Write-Host "[PaRuX local validation] Requested builds/tests completed successfully. Results: $ResultsDirectory" -ForegroundColor Green
     Write-Host '[PaRuX local validation] NOT COVERED: physical gamepad, actual Playnite/game processes, HDR/eGPU and package signing.'
-}
-finally {
-    Pop-Location
+} catch {
+    $results.status = 'FAIL'
+    throw
+} finally {
+    try {
+        $results.completedUtc = [DateTime]::UtcNow.ToString('o')
+        $results | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ResultsDirectory 'run-summary.json') -Encoding UTF8
+    } finally { Pop-Location }
 }
