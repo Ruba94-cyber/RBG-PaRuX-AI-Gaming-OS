@@ -12,7 +12,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -36,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.parux.android.core.network.MediaJobStatus
+import com.parux.android.core.network.MediaJobModelOption
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,6 +121,8 @@ fun JobsScreen(viewModel: JobsViewModel) {
             onDismiss = { if (!state.isSubmitting) showCreateDialog = false },
             isSubmitting = state.isSubmitting,
             submissionError = state.submissionError,
+            connectionKey = localCore,
+            loadModels = viewModel::listMediaModels,
             onCreate = { type, prompt, sourceImageBase64, options ->
                 viewModel.createJob(type, prompt, sourceImageBase64, options = options,
                     onAccepted = { showCreateDialog = false })
@@ -130,7 +139,9 @@ private fun CreateJobDialog(
     onDismiss: () -> Unit,
     onCreate: (String, String, String?, MediaAdvancedOptions) -> Unit,
     isSubmitting: Boolean,
-    submissionError: String?
+    submissionError: String?,
+    connectionKey: Any?,
+    loadModels: suspend (String) -> List<MediaJobModelOption>
 ) {
     var type by remember { mutableStateOf("image") }
     var prompt by remember { mutableStateOf("") }
@@ -139,6 +150,42 @@ private fun CreateJobDialog(
     var imageError by remember { mutableStateOf<String?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(MediaAdvancedOptions()) }
+    var models by remember(type, connectionKey) { mutableStateOf(emptyList<MediaJobModelOption>()) }
+    var modelsLoading by remember(type, connectionKey) { mutableStateOf(false) }
+    var modelsUnavailable by remember(type, connectionKey) { mutableStateOf(false) }
+    var refreshModels by remember { mutableStateOf(0) }
+    var modelMenu by remember(type, connectionKey) { mutableStateOf(false) }
+    var chosenConnection by remember { mutableStateOf<Any?>(null) }
+    val selectionValid = advanced.mediaModelId == null ||
+        (chosenConnection === connectionKey && !modelsLoading && !modelsUnavailable &&
+            models.any { it.id == advanced.mediaModelId })
+
+    // Fetch on dialog entry/type or connection change and explicit refresh;
+    // never poll the installed-model catalogue in the background.
+    LaunchedEffect(type, connectionKey, refreshModels) {
+        modelsLoading = true
+        modelsUnavailable = false
+        models = emptyList()
+        try {
+            if (connectionKey == null) modelsUnavailable = true
+            else models = loadModels(type)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            modelsUnavailable = true
+        } finally {
+            modelsLoading = false
+        }
+    }
+
+    fun changeType(next: String) {
+        if (next != type && !isSubmitting) {
+            type = next
+            advanced = advanced.copy(mediaModelId = null)
+            chosenConnection = null
+        }
+    }
+
     val context = LocalContext.current
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -178,9 +225,9 @@ private fun CreateJobDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = type == "image", onClick = { type = "image" }, label = { Text(stringResource(R.string.jobs_image)) })
-                    FilterChip(selected = type == "video", onClick = { type = "video" }, label = { Text(stringResource(R.string.jobs_video)) })
-                    FilterChip(selected = type == "edit", onClick = { type = "edit" }, label = { Text(stringResource(R.string.jobs_edit)) })
+                    FilterChip(selected = type == "image", onClick = { changeType("image") }, enabled = !isSubmitting, label = { Text(stringResource(R.string.jobs_image)) })
+                    FilterChip(selected = type == "video", onClick = { changeType("video") }, enabled = !isSubmitting, label = { Text(stringResource(R.string.jobs_video)) })
+                    FilterChip(selected = type == "edit", onClick = { changeType("edit") }, enabled = !isSubmitting, label = { Text(stringResource(R.string.jobs_edit)) })
                 }
                 if (type == "edit") {
                     TextButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.padding(top = 8.dp)) {
@@ -201,6 +248,51 @@ private fun CreateJobDialog(
                     label = { Text(stringResource(if (type == "edit") R.string.jobs_edit_instruction else R.string.jobs_prompt)) },
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 )
+                Text(stringResource(R.string.jobs_model_label),
+                    style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 12.dp))
+                val selected = models.firstOrNull { it.id == advanced.mediaModelId }
+                Box {
+                    TextButton(onClick = { modelMenu = true }, enabled = !isSubmitting) {
+                        Text(if (advanced.mediaModelId == null) stringResource(R.string.jobs_model_pc_default)
+                            else if (selectionValid) selected?.title.orEmpty()
+                            else stringResource(R.string.jobs_model_stale))
+                    }
+                    DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false },
+                        modifier = Modifier.heightIn(max = 300.dp)) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.jobs_model_pc_default)) },
+                            onClick = {
+                                advanced = advanced.copy(mediaModelId = null)
+                                chosenConnection = null
+                                modelMenu = false
+                            })
+                        models.forEach { model ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(model.title)
+                                        Text(stringResource(R.string.jobs_model_details, model.family, model.precision),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                onClick = {
+                                    advanced = advanced.copy(mediaModelId = model.id)
+                                    chosenConnection = connectionKey
+                                    modelMenu = false
+                                })
+                        }
+                    }
+                }
+                TextButton(onClick = { refreshModels++ }, enabled = !isSubmitting && !modelsLoading) {
+                    Text(stringResource(R.string.jobs_model_refresh))
+                }
+                Text(stringResource(when {
+                    modelsLoading -> R.string.jobs_model_loading
+                    !selectionValid -> R.string.jobs_model_stale_hint
+                    modelsUnavailable -> R.string.jobs_model_unavailable
+                    models.isEmpty() -> R.string.jobs_model_empty
+                    else -> R.string.jobs_model_hint
+                }), style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.padding(top = 4.dp)) {
                     Text(stringResource(if (showAdvanced) R.string.media_adv_hide else R.string.media_adv_show))
                 }
@@ -210,7 +302,7 @@ private fun CreateJobDialog(
         confirmButton = {
             TextButton(
                 onClick = { onCreate(type, prompt, if (type == "edit") sourceImageBase64 else null, advanced) },
-                enabled = !isSubmitting && prompt.isNotBlank() && advanced.seedIsValid
+                enabled = !isSubmitting && connectionKey != null && selectionValid && prompt.isNotBlank() && advanced.seedIsValid
                     && (type != "image" || advanced.negativePromptIsValid)
                     && (type != "edit" || sourceImageBase64 != null)
             ) { Text(stringResource(if (isSubmitting) R.string.jobs_submitting else R.string.jobs_generate)) }
