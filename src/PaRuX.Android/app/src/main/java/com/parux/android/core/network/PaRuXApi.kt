@@ -35,6 +35,7 @@ interface PaRuXApi {
     @POST("api/v1/jobs") suspend fun createJob(@Body request: MediaJobRequest): MediaJobStatus
     @GET("api/v1/jobs") suspend fun listJobs(): List<MediaJobStatus>
     @GET("api/v1/jobs/{id}") suspend fun getJob(@Path("id") id: String): MediaJobStatus
+    @GET("api/v1/jobs/{id}") suspend fun getJobMetadata(@Path("id") id: String, @Query("metadataOnly") metadataOnly: Boolean = true): MediaJobStatus
     @POST("api/v1/jobs/{id}/cancel") suspend fun cancelJob(@Path("id") id: String)
 
     @GET("api/v1/internet") suspend fun getInternet(): InternetStatus
