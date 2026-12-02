@@ -500,6 +500,7 @@ public static class KnowledgeEndpoints
                 s.EmbedderId = option.Id;
             }
             svc.Settings.Save(s);
+            svc.Index.ReleaseAnn();
             return Results.Ok(DescribePlan(svc, update.Workspace));
         }).RequireDesktopOwner();
         app.MapGet("/api/v1/knowledge/reembed", (KnowledgeJobService svc) => Results.Ok(svc.ReembedStatus));
