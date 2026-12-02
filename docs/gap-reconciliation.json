@@ -51,9 +51,9 @@
   {
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
-    "review_commit": "436a9939574ce774b796e1d8efebf9ed5bb9b18d",
-    "evidence": "Nested 7z, text PDF, DOCX main body, conventional PPTX, literal XLSX, Unicode Outlook MSG and strict Word 97 DOC main stories use bounded in-memory parsing and virtual citations. Linux production Release build and all 40 extractor tests against the fresh assembly passed. MSG attachment/HTML/RTF and Word field/secondary content are not opened or emitted.",
-    "next_action": "Complete safe remaining legacy PPT and Word/MSG variants; obtain a bounded RAR reader or isolated decoder; validate native RAG citations end to end."
+    "review_commit": "7661e0e8c71bd2d991c2be432e2ddb97c546ca01",
+    "evidence": "Nested 7z, text PDF, DOCX main body, conventional PPTX, literal XLSX, Unicode Outlook MSG and strict Word 97 DOC main stories use bounded in-memory parsing and virtual citations. Linux production Release build and all 40 extractor tests against the fresh assembly passed. MSG attachment/HTML/RTF and Word field/secondary content are not opened or emitted. Archived XLSX now admits only visible explicitly referenced worksheets; the next successful source scan refreshes legacy archives even with identical bytes or a rename. A selected Linux run passed 147/147.",
+    "next_action": "Verify actual native RAG refresh and citations, pre-scan cached results, safe legacy PPT and remaining Word/MSG variants, and bounded native RAR/7z decoder containment."
   },
   {
     "id": "AUD-20261201-f776967798346999",
@@ -205,8 +205,22 @@
   {
     "id": "AUD-20261201-3a57d710791579db",
     "status": "OPEN",
-    "review_commit": "96ffbc388a0e88c825fcdadc4d12603bc014e7d8",
-    "evidence": "Internal Microsoft Global Graph adapter supports one bounded read-only inbox metadata page for an exact delegated grant. 29 actual Release tests with controlled HTTP transport passed; no Graph account/API call or route registration.",
-    "next_action": "Wire the real owner-controlled grant, supported token exchange and storage, then perform approved live tenant read acceptance and add the remaining scoped Graph adapters."
+    "review_commit": "c9f9ac3afa902a5e201507e4f2170522b520f989",
+    "evidence": "Unregistered Graph inbox reader plus internal in-memory local consent and cancellation verified with Linux fixtures; no account, live authority, route or remote call was exercised.",
+    "next_action": "Wire a real trusted identity/provider and owner surface, verify against authorized tenant, and implement the remaining read surfaces. Do not exercise real accounts without approval."
+  },
+  {
+    "id": "AUD-20261201-2af7f9121ec3dbd0",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "ddfe0ddecb5ff05c560bc3de9c0baeaad8a6c74c",
+    "evidence": "Linked production SQLite cases preserve the exact desktop live history path, database contents and recovery policy; current Linux evidence only.",
+    "next_action": "On disposable Windows test lock/full disk and interruption, clean package, and WinUI restore; do not touch real user state."
+  },
+  {
+    "id": "AUD-20261201-d7d7b295f5919748",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "ddfe0ddecb5ff05c560bc3de9c0baeaad8a6c74c",
+    "evidence": "Production connector uses typed file options; scoped pool/restore tests and actual reopen fixtures passed. Targeted guard checks 824 Core and 627 desktop C# files for the known raw constructions.",
+    "next_action": "Verify clean Windows and NTFS file-sharing/pool behaviour; broader BIC-15 listener acceptance is separate."
   }
 ]

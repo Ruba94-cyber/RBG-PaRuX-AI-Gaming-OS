@@ -1,3 +1,30 @@
+## 2026-12-02 — Current release-readiness continuation
+
+Start from current `main`, not the historical candidate handoffs below. Keep the
+[canonical plan](PARUX_EXECUTION_PLAN.md), [master gap register](docs/MASTER_GAP_REGISTER.md)
+and [traceability matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md) aligned. Do
+not treat the historical audit row counts or any selected suite as release completion.
+
+- Combined Linux .NET Release scope at `93177bd5`: 258 executed, 258 passed, 0 failed,
+  0 skipped (desktop history SQLite fixture, archive extractor and IPC, local Microsoft
+  consent and HTTP adapter fixtures, mod inventory/policies and source UI contracts).
+  Android chat source-contract expectations were restored to the stricter existing
+  production behavior, not relaxed. Pre-integration diagnostic suite failures from stale
+  prerequisites were retained separately. Portable tooling: 42 Python tests passed.
+- Archived XLSX extraction excludes hidden, very-hidden and unlisted tabs. The
+  next successful source scan re-extracts legacy archive rows even with unchanged
+  bytes or a filename change (147 selected Linux tests at `7661e0e8`); pre-scan
+  cache and native scheduling were not verified. The archive process still has no independently
+  verified pre-header native resource boundary, and RAR remains disabled.
+- Mod inventory differentiates a positively absent ZIP, occupied path and a verified
+  backup-only receipt. There is no claimed enable/disable, restore or live loader test.
+  Microsoft inbox consent and Graph code remain internal, unregistered and not live.
+- Measured selected critical branch coverage remains 72.56%, not 90%. No native WinUI,
+  clean Windows Corporate/MSI lifecycle, Playnite hardware, Android pairing, GPU
+  or FPS evidence was obtained during this Linux continuation. The separately tested
+  unsigned Android APK is not a current candidate distribution set. No signing,
+  tag, publish or GitHub Actions.
+
 **2026-11-25 - RESUME HERE: see docs/HANDOFF_2026-11-25.md (state, unmerged branches, 4.5.2 plan, open work).**
 
 ## 2026-11-24 (16:50) — CORPORATE LITE FINAL PACKAGE FOR THE USB TEST; OPEN ITEM: AUTOMATIC SMALL-MODEL FALLBACK
