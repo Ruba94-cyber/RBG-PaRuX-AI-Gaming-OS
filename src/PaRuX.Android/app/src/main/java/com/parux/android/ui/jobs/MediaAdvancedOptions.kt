@@ -21,8 +21,13 @@ data class MediaAdvancedOptions(
     val aspect: MediaAspect = MediaAspect.Default,
     val quality: MediaQuality = MediaQuality.Balanced,
     val seedText: String = "",
-    val videoSeconds: Int = 5
+    val videoSeconds: Int = 5,
+    val negativePromptText: String = ""
 ) {
+    companion object { const val MAX_NEGATIVE_PROMPT = 2000 }
+
+    val negativePromptIsValid: Boolean get() = negativePromptText.length <= MAX_NEGATIVE_PROMPT &&
+        negativePromptText.none { it.isISOControl() && it !in listOf('\r', '\n', '\t') }
     /** Blank means "random" (-1). Returns null when the text is not a valid non-negative seed. */
     fun seedOrNull(): Long? {
         val trimmed = seedText.trim()
@@ -34,7 +39,10 @@ data class MediaAdvancedOptions(
     val seedIsValid: Boolean get() = seedOrNull() != null
 
     fun toRequest(type: String, prompt: String, sourceImageBase64: String?): MediaJobRequest {
-        val base = MediaJobRequest(type = type, prompt = prompt, sourceImageBase64 = sourceImageBase64 ?: "")
+        require(type != "image" || negativePromptIsValid) { "Invalid negative prompt" }
+        val base = MediaJobRequest(type = type, prompt = prompt,
+            sourceImageBase64 = if (type == "edit" || type == "video") sourceImageBase64 ?: "" else "",
+            negativePrompt = if (type == "image") negativePromptText.trim().takeIf { it.isNotEmpty() } else null)
         val size = when (type) {
             "image" -> aspect.imageSize
             "video" -> aspect.videoSize
@@ -43,7 +51,7 @@ data class MediaAdvancedOptions(
         return base.copy(
             width = size?.first ?: base.width,
             height = size?.second ?: base.height,
-            steps = quality.steps,
+            steps = if (type == "video") quality.steps else base.steps,
             seed = seedOrNull() ?: -1L,
             durationSeconds = if (type == "video") videoSeconds.toDouble() else base.durationSeconds
         )
