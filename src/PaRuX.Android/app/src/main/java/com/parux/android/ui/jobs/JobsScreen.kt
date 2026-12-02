@@ -144,7 +144,8 @@ internal fun CreateJobDialog(
     loadModels: suspend (String) -> List<MediaJobModelOption>,
     initialPrompt: String = "",
     initialImageBase64: String? = null,
-    initialImageName: String? = null
+    initialImageName: String? = null,
+    submissionHint: String? = null
 ) {
     // Snapshot the composer draft once. Editing this dialog never mutates
     // the original chat draft, and no image is put into savedInstanceState.
@@ -234,14 +235,30 @@ internal fun CreateJobDialog(
                     FilterChip(selected = type == "video", onClick = { changeType("video") }, enabled = !isSubmitting, label = { Text(stringResource(R.string.jobs_video)) })
                     FilterChip(selected = type == "edit", onClick = { changeType("edit") }, enabled = !isSubmitting, label = { Text(stringResource(R.string.jobs_edit)) })
                 }
-                if (type == "edit") {
-                    TextButton(onClick = { imagePicker.launch("image/*") }, enabled = !isSubmitting, modifier = Modifier.padding(top = 8.dp)) {
-                        Text(stringResource(if (sourceImageName != null) R.string.jobs_image_attached else R.string.jobs_pick_image))
+                if (type == "edit" || type == "video") {
+                    if (type == "video") Text(stringResource(R.string.jobs_video_start_hint),
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { imagePicker.launch("image/*") }, enabled = !isSubmitting, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(if (sourceImageBase64 != null) R.string.jobs_image_attached else R.string.jobs_pick_image))
+                        }
+                        if (sourceImageBase64 != null) TextButton(
+                            onClick = {
+                                sourceImageBase64 = null
+                                sourceImageName = null
+                                imageError = null
+                            },
+                            enabled = !isSubmitting
+                        ) { Text(stringResource(R.string.common_remove)) }
                     }
                     imageError?.let { issue ->
                         Text(issue, color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall)
                     }
+                }
+                submissionHint?.let { hint ->
+                    Text(hint, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp))
                 }
                 submissionError?.let { issue ->
                     Text(issue, color = MaterialTheme.colorScheme.error,
@@ -307,7 +324,7 @@ internal fun CreateJobDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onCreate(type, prompt, if (type == "edit") sourceImageBase64 else null, advanced) },
+                onClick = { onCreate(type, prompt, if (type == "edit" || type == "video") sourceImageBase64 else null, advanced) },
                 enabled = !isSubmitting && connectionKey != null && selectionValid && prompt.isNotBlank() && advanced.seedIsValid
                     && (type != "image" || advanced.negativePromptIsValid)
                     && (type != "edit" || sourceImageBase64 != null)
