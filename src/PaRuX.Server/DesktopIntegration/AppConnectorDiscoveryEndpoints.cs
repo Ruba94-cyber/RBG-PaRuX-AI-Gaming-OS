@@ -1,0 +1,52 @@
+using PaRuX.Contracts;
+
+namespace PaRuX.Server.DesktopIntegration;
+
+internal static class AppConnectorDiscoveryEndpoints
+{
+    internal static void MapAppConnectorDiscovery(WebApplication app)
+    {
+        app.MapGet("/api/v2/connectors", (DesktopIntegrationService sources, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return TypedResults.Ok(AppConnectorDiscoveryCatalog.Describe(sources));
+        }).RequireDesktopOwner();
+    }
+}
+
+internal static class AppConnectorDiscoveryCatalog
+{
+    // Discover only actual registered local sources. The public shape deliberately does
+    // not use GetStatuses, which probes candidate paths and includes paths/read errors.
+    internal static AppConnectorDiscoveryResponse Describe(DesktopIntegrationService sources)
+    {
+        IReadOnlySet<string> configured = sources.ConfiguredSourceIds();
+        var descriptors = new List<AppConnectorDescriptor>();
+
+        foreach (DesktopSourceDefinition source in DesktopIntegrationCatalog.All)
+        {
+            AppConnectorResourceKind kind;
+            switch (source.Reader)
+            {
+                case DesktopSourceReader.MarkdownVault: kind = AppConnectorResourceKind.Notes; break;
+                case DesktopSourceReader.OfficeDocuments: kind = AppConnectorResourceKind.Documents; break;
+                case DesktopSourceReader.EmlFolder:
+                case DesktopSourceReader.MboxFolder: kind = AppConnectorResourceKind.MailExport; break;
+                case DesktopSourceReader.IcsCalendar: kind = AppConnectorResourceKind.CalendarExport; break;
+                case DesktopSourceReader.ChromiumBookmarks: kind = AppConnectorResourceKind.Bookmarks; break;
+                default: continue; // An unsupported new reader does not get a capability until classified.
+            }
+            descriptors.Add(new AppConnectorDescriptor(
+                source.Id, Version: 1, source.DisplayName, kind,
+                AppConnectorTransport.LocalFiles,
+                AppConnectorAuthorization.DesktopOwnerAndExplicitSourceSelection,
+                configured.Contains(source.Id)
+                    ? AppConnectorSelection.SelectionSavedUnverified
+                    : AppConnectorSelection.RequiresLocalSelection,
+                AppConnectorOfflineScope.RequiresAvailableLocalFiles,
+                new[] { AppConnectorCapability.ReadOnlyPreview }));
+        }
+
+        return new AppConnectorDiscoveryResponse(SchemaVersion: 1, DiscoveryRequiresOnline: false, descriptors);
+    }
+}

@@ -1777,10 +1777,12 @@ app.MapDelete("/api/v1/web/access/sessions", (HttpContext context, WebAccessServ
     return Results.NoContent();
 });
 
+PaRuX.Server.DesktopIntegration.AppConnectorDiscoveryEndpoints.MapAppConnectorDiscovery(app);
+
 // Apps already installed on this PC - notes, mail, calendar, bookmarks. Every source is off until
 // connected, read-only, and scoped to the one path it was given. Detection offers; it never enables.
 app.MapGet("/api/v1/desktop/integrations", (PaRuX.Server.DesktopIntegration.DesktopIntegrationService desktop) =>
-    Results.Ok(desktop.GetStatuses()));
+    Results.Ok(desktop.GetStatuses())).RequireDesktopOwner();
 
 app.MapPost("/api/v1/desktop/integrations/{id}/connect", (
     string id, ConnectDesktopIntegrationRequest request,
@@ -1831,7 +1833,7 @@ app.MapGet("/api/v1/desktop/integrations/{id}/preview", (
     {
         return Results.Problem("That source could not be read right now: " + ex.Message);
     }
-});
+}).RequireDesktopOwner();
 
 // Where documents PaRuX generates are saved. Defaults inside PaRuX's own data directory rather than
 // the user's Documents folder: writing there uninvited is the presumption this whole path avoids.

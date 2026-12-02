@@ -39,6 +39,18 @@ public sealed class DesktopIntegrationService
 
     private string StorePath => Path.Combine(_stateDirectory, "desktop-integrations.json");
 
+    /// <summary>Saved source selections only, without exposing, probing or verifying paths.</summary>
+    internal IReadOnlySet<string> ConfiguredSourceIds()
+    {
+        lock (_gate)
+        {
+            Dictionary<string, ConnectedSource> connected = LoadUnsafe();
+            return connected.Where(entry => !string.IsNullOrWhiteSpace(entry.Value?.Path))
+                .Select(entry => entry.Key)
+                .ToHashSet(connected.Comparer);
+        }
+    }
+
     /// <summary>Every app PaRuX can read, whether it was found on this machine, and whether the user
     /// has connected it. Detection alone changes nothing.</summary>
     public List<DesktopIntegrationStatus> GetStatuses()
