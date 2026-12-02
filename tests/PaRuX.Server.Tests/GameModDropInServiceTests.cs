@@ -54,9 +54,11 @@ public sealed class GameModDropInServiceTests : IDisposable
     }
 
     private (string Path, string Sha) WriteBundle(
-        string assetPath = "textures/armor.png", bool extraExecutable = false)
+        string assetPath = "textures/armor.png", bool extraExecutable = false, bool otherImage = false,
+        string title = "Synthetic Offline RPG")
     {
-        byte[] image = InertPng();
+        byte[] image = otherImage ? Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQCO0DAAGEAPyWP0sZAAAAAElFTkSuQmCC") : InertPng();
         string path = Path.Combine(Exports, "parux-game-texture-" +
             Guid.NewGuid().ToString("N") + ".zip");
         using (var file = File.Create(path))
@@ -70,7 +72,7 @@ public sealed class GameModDropInServiceTests : IDisposable
                 JsonSerializer.Serialize(dst, new
                 {
                     formatVersion = 1, createdBy = "PaRuX",
-                    kind = "png-overlay", title = "Synthetic Offline RPG",
+                    kind = "png-overlay", title,
                     relativeAssetPath = assetPath,
                     originalSha256 = new string('a', 64),
                     modifiedSha256 = Convert.ToHexString(SHA256.HashData(image)).ToLowerInvariant(),
@@ -365,6 +367,97 @@ public sealed class GameModDropInServiceTests : IDisposable
         Assert.Equal("installed", Assert.Single(Service().List()).State);
         Assert.Single(Directory.EnumerateFiles(Mods));
         Assert.Equal(File.ReadAllBytes(bundle.Path), File.ReadAllBytes(item.InstalledFile));
+    }
+
+    [Fact]
+    public void Same_asset_with_a_different_image_is_refused_using_existing_receipt_after_restart()
+    {
+        var original = WriteBundle();
+        var installed = Service().Install(Request(original.Path, original.Sha));
+        var replacement = WriteBundle("TEXTURES/Armor.png", otherImage: true);
+        string unrelated = Path.Combine(Mods, "user-owned.zip");
+        File.WriteAllText(unrelated, "user-owned fixture");
+        var restarted = Service();
+
+        var refusal = Assert.Throws<InvalidOperationException>(() =>
+            restarted.Install(Request(replacement.Path, replacement.Sha, folder: Mods + Path.DirectorySeparatorChar)));
+        Assert.Contains("different image", refusal.Message);
+        Assert.Equal(installed.Id, Assert.Single(restarted.List()).Id);
+        Assert.Single(Directory.EnumerateFiles(Receipts));
+        Assert.Equal(2, Directory.EnumerateFiles(Mods).Count());
+        Assert.Equal(File.ReadAllBytes(original.Path), File.ReadAllBytes(installed.InstalledFile));
+        Assert.Equal("user-owned fixture", File.ReadAllText(unrelated));
+
+        Assert.True(restarted.Remove(new(installed.Id, true, true)));
+        Assert.Equal("installed", restarted.Install(Request(replacement.Path, replacement.Sha)).State);
+        Assert.Equal("user-owned fixture", File.ReadAllText(unrelated));
+    }
+
+    [Fact]
+    public void Repackaging_the_same_image_does_not_make_it_an_independent_overlay()
+    {
+        var original = WriteBundle();
+        var duplicate = WriteBundle("Textures/armor.png", title: "Another package title");
+        Assert.NotEqual(original.Sha, duplicate.Sha);
+        var item = Service().Install(Request(original.Path, original.Sha));
+        var refusal = Assert.Throws<InvalidOperationException>(() =>
+            Service().Install(Request(duplicate.Path, duplicate.Sha)));
+        Assert.Contains("same image", refusal.Message);
+        Assert.Equal(item.Id, Assert.Single(Service().List()).Id);
+    }
+
+    [Fact]
+    public void Different_assets_and_distinct_mod_directories_do_not_block_each_other()
+    {
+        var original = WriteBundle();
+        var differentAsset = WriteBundle("textures/helmet.png", otherImage: true);
+        var anotherFolder = Path.Combine(_root, "Alternate loader", "addons");
+        Directory.CreateDirectory(anotherFolder);
+        var sameAsset = WriteBundle(otherImage: true);
+
+        var service = Service();
+        service.Install(Request(original.Path, original.Sha));
+        service.Install(Request(differentAsset.Path, differentAsset.Sha));
+        service.Install(Request(sameAsset.Path, sameAsset.Sha, folder: anotherFolder));
+        Assert.Equal(2, Directory.EnumerateFiles(Mods).Count());
+        Assert.Single(Directory.EnumerateFiles(anotherFolder));
+        Assert.Equal(3, service.List().Count);
+    }
+
+    [Fact]
+    public void Tampered_recorded_bundle_is_unknown_and_cannot_authorize_another_overlay()
+    {
+        var original = WriteBundle();
+        var installed = Service().Install(Request(original.Path, original.Sha));
+        File.AppendAllText(installed.InstalledFile, "fixture changed after install");
+        byte[] changed = File.ReadAllBytes(installed.InstalledFile);
+        var candidate = WriteBundle("textures/helmet.png");
+
+        var refusal = Assert.Throws<InvalidOperationException>(() =>
+            Service().Install(Request(candidate.Path, candidate.Sha)));
+        Assert.Contains("could not verify", refusal.Message);
+        Assert.Equal("changed", Assert.Single(Service().List()).State);
+        Assert.Single(Directory.EnumerateFiles(Receipts));
+        Assert.Equal(changed, File.ReadAllBytes(Assert.Single(Directory.EnumerateFiles(Mods))));
+    }
+
+    [Fact]
+    public void Damaged_receipt_is_unknown_only_in_the_folder_with_its_exact_mod_file()
+    {
+        var original = WriteBundle();
+        var item = Service().Install(Request(original.Path, original.Sha));
+        string receipt = Assert.Single(Directory.EnumerateFiles(Receipts));
+        File.WriteAllText(receipt, "{ invalid fixture");
+        var candidate = WriteBundle("textures/helmet.png");
+        string anotherFolder = Path.Combine(_root, "Clean loader", "mods");
+        Directory.CreateDirectory(anotherFolder);
+
+        var refusal = Assert.Throws<InvalidOperationException>(() =>
+            Service().Install(Request(candidate.Path, candidate.Sha)));
+        Assert.Contains("could not verify", refusal.Message);
+        Assert.Equal(item.InstalledFile, Assert.Single(Directory.EnumerateFiles(Mods)));
+        Assert.Equal("{ invalid fixture", File.ReadAllText(receipt));
+        Assert.Equal("installed", Service().Install(Request(candidate.Path, candidate.Sha, folder: anotherFolder)).State);
     }
 
     [Fact]

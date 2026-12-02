@@ -18,11 +18,15 @@ public sealed class GameModDropInService
 {
     private const int MaxBundleBytes = 16 * 1024 * 1024;
     private const int MaxReceipts = 200;
+    private const long OverlayScanBudget = 64L * 1024 * 1024;
     private readonly string _exportRoot;
     private readonly string _receiptRoot;
     private readonly Func<bool> _gaming;
     private readonly Func<string, bool> _gameProcessRunning;
     private readonly object _gate = new();
+
+    private sealed record Overlay(string Title, string AssetPath, string AssetSha256);
+    private enum OverlayScan { Clear, Duplicate, Conflict, Unknown }
 
     private sealed record Receipt(
         string Id, string GameName, string ModFolder, string InstalledFile,
@@ -82,7 +86,7 @@ public sealed class GameModDropInService
             throw new ArgumentException("Choose an existing mods, resourcepacks or addons folder documented by the game's loader.");
         if (!ManualGameLibrary.IsSafeDirectory(full))
             throw new InvalidOperationException("Mod directory is missing or contains a symlink/junction.");
-        return full;
+        return Path.TrimEndingDirectorySeparator(full);
     }
 
     private void EnsureReceiptRoot()
@@ -109,6 +113,23 @@ public sealed class GameModDropInService
             throw new InvalidDataException("The mod package is missing, linked or over its size limit.");
     }
 
+    private static byte[] ReadExactBounded(Stream source, long length, int maxBytes)
+    {
+        if (length is < 1 || length > maxBytes)
+            throw new InvalidDataException("Mod data is outside its size limit.");
+        var bytes = new byte[(int)length];
+        source.ReadExactly(bytes);
+        if (source.ReadByte() != -1) throw new InvalidDataException("Mod data changed length.");
+        return bytes;
+    }
+
+    private static byte[] ReadBoundedFile(string path, int maxBytes)
+    {
+        RequireRegularFile(path, maxBytes);
+        using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return ReadExactBounded(source, source.Length, maxBytes);
+    }
+
     private byte[] ReadOwnedBundle(string path, string expected)
     {
         if (!ValidSha(expected) || !Path.IsPathFullyQualified(path))
@@ -122,8 +143,7 @@ public sealed class GameModDropInService
             !ValidId(name.Substring("parux-game-texture-".Length, 32)) ||
             !ManualGameLibrary.IsSafeDirectory(_exportRoot))
             throw new InvalidOperationException("Only a PaRuX-owned, directly exported asset ZIP may be installed.");
-        RequireRegularFile(full, MaxBundleBytes);
-        byte[] bytes = File.ReadAllBytes(full);
+        byte[] bytes = ReadBoundedFile(full, MaxBundleBytes);
         if (!string.Equals(Sha(bytes), expected, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The exported ZIP changed since review. Export the mod again.");
         return bytes;
@@ -134,7 +154,7 @@ public sealed class GameModDropInService
     /// extraction occurs: this validation prevents executable/script payloads
     /// being shipped by PaRuX through the opt-in drop-in bridge.
     /// </summary>
-    internal static string ValidateBundle(byte[] bytes)
+    private static Overlay ValidateBundle(byte[] bytes, ref long remainingExpanded)
     {
         if (bytes is not { Length: >= 120 and <= MaxBundleBytes })
             throw new InvalidDataException("Asset mod ZIP is missing or exceeds the safe size limit.");
@@ -149,8 +169,11 @@ public sealed class GameModDropInService
         // Regular files only; do not accept symlink entries in either slot.
         if ((meta.ExternalAttributes >> 16 & 0xF000) == 0xA000)
             throw new InvalidDataException("Mod ZIP contains a linked manifest.");
+        if (meta.Length > remainingExpanded)
+            throw new InvalidDataException("Mod scan reached its expanded-data limit.");
+        remainingExpanded -= meta.Length;
         using var metadata = meta.Open();
-        using var doc = JsonDocument.Parse(metadata,
+        using var doc = JsonDocument.Parse(ReadExactBounded(metadata, meta.Length, 8192),
             new JsonDocumentOptions { MaxDepth = 12 });
         JsonElement json = doc.RootElement;
         string kind = json.GetProperty("kind").GetString() ?? "";
@@ -166,23 +189,90 @@ public sealed class GameModDropInService
         if ((png.ExternalAttributes >> 16 & 0xF000) == 0xA000 ||
             png.Length is < 33 or > 8 * 1024 * 1024)
             throw new InvalidDataException("Mod PNG is linked, empty or too large.");
-        if (!ValidSha(json.GetProperty("modifiedSha256").GetString()))
+        string? expectedAssetSha = json.GetProperty("modifiedSha256").GetString();
+        if (!ValidSha(expectedAssetSha))
             throw new InvalidDataException("Mod PNG digest is missing.");
-        byte[] raster;
-        using (Stream source = png.Open())
-        using (var output = new MemoryStream())
-        {
-            source.CopyTo(output);
-            raster = output.ToArray();
-        }
-        if (raster.Length != png.Length ||
-            !string.Equals(Sha(raster), json.GetProperty("modifiedSha256").GetString(), StringComparison.OrdinalIgnoreCase))
+        if (png.Length > remainingExpanded)
+            throw new InvalidDataException("Mod scan reached its expanded-data limit.");
+        remainingExpanded -= png.Length;
+        using Stream source = png.Open();
+        byte[] raster = ReadExactBounded(source, png.Length, 8 * 1024 * 1024);
+        string assetSha = Sha(raster);
+        if (!string.Equals(assetSha, expectedAssetSha, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Mod replacement texture failed SHA-256 verification.");
         (int width, int height) = PngAssetGuard.ReadDimensions(raster);
         if (width != json.GetProperty("width").GetInt32() ||
             height != json.GetProperty("height").GetInt32())
             throw new InvalidDataException("Mod image dimensions differ from the review manifest.");
-        return json.GetProperty("title").GetString() ?? "";
+        return new Overlay(json.GetProperty("title").GetString() ?? "", relative, assetSha);
+    }
+
+    private static bool TargetMayExist(string path)
+    {
+        // File.Exists can hide access failures, dangling links and directories.
+        // Only a positively absent path may be omitted from this observation.
+        try { File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+    }
+
+    private OverlayScan ScanOwnedOverlays(string folder, Overlay candidate)
+    {
+        long remaining = OverlayScanBudget;
+        long remainingExpanded = OverlayScanBudget;
+        bool unknown = false;
+        bool duplicate = false;
+        foreach (Receipt existing in ReadReceipts(invalidId =>
+        {
+            // A damaged receipt that cannot establish any path matters only if
+            // this folder contains its exact PaRuX-generated ZIP name.
+            unknown |= TargetMayExist(Path.Combine(folder, "parux-mod-" + invalidId + ".zip"));
+        }))
+        {
+            if (_gaming()) return OverlayScan.Unknown;
+            if (!string.Equals(Path.TrimEndingDirectorySeparator(existing.ModFolder), folder,
+                StringComparison.OrdinalIgnoreCase))
+                continue;
+            string target = Path.Combine(folder, "parux-mod-" + existing.Id + ".zip");
+            if (!TargetMayExist(target)) continue; // missing/pending receipt
+            if (string.IsNullOrWhiteSpace(existing.GameExecutablePath))
+            {
+                unknown = true;
+                continue;
+            }
+            try
+            {
+                RequireRegularFile(target, MaxBundleBytes);
+                int budget = (int)Math.Min(remaining, MaxBundleBytes);
+                long length = new FileInfo(target).Length;
+                if (length > budget) { unknown = true; continue; }
+
+                // Charge the actual stream length before allocating or reading.
+                using var source = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read);
+                length = source.Length;
+                if (length > budget) { unknown = true; continue; }
+                remaining -= length;
+                byte[] bytes = ReadExactBounded(source, length, budget);
+                if (!string.Equals(Sha(bytes), existing.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    unknown = true;
+                    continue;
+                }
+
+                Overlay installed = ValidateBundle(bytes, ref remainingExpanded);
+                if (!string.Equals(candidate.AssetPath, installed.AssetPath, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!string.Equals(candidate.AssetSha256, installed.AssetSha256, StringComparison.Ordinal))
+                    return OverlayScan.Conflict;
+                duplicate = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                or ArgumentException or JsonException or KeyNotFoundException or InvalidOperationException
+                or FormatException or NotSupportedException)
+            { unknown = true; }
+        }
+        return duplicate ? OverlayScan.Duplicate : unknown ? OverlayScan.Unknown : OverlayScan.Clear;
     }
 
     public GameModDropInReceiptDto Install(GameModDropInInstallRequest request)
@@ -196,27 +286,33 @@ public sealed class GameModDropInService
         {
             string folder = ValidateModFolder(request.TargetModFolder);
             byte[] bundle = ReadOwnedBundle(request.BundlePath, request.BundleSha256);
-            string title;
-            try { title = ValidateBundle(bundle); }
+            Overlay overlay;
+            long remainingExpanded = OverlayScanBudget;
+            try { overlay = ValidateBundle(bundle, ref remainingExpanded); }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or
-                InvalidOperationException or FormatException or NotSupportedException)
+                InvalidOperationException or FormatException or NotSupportedException or EndOfStreamException)
             { throw new InvalidDataException("The PaRuX mod ZIP manifest is invalid.", ex); }
-            if (string.IsNullOrWhiteSpace(title) || title.Length > 100 ||
-                title.Any(char.IsControl))
+            if (string.IsNullOrWhiteSpace(overlay.Title) || overlay.Title.Length > 100 ||
+                overlay.Title.Any(char.IsControl))
                 throw new InvalidDataException("Mod ZIP has an invalid game title.");
             EnsureReceiptRoot();
             if (Directory.EnumerateFiles(_receiptRoot, "parux-mod-*.json").Take(MaxReceipts + 1).Count() >= MaxReceipts)
                 throw new InvalidOperationException("Too many active PaRuX mod installations.");
-            if (ReadReceipts().Any(existing =>
-                string.Equals(existing.ModFolder, folder, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(existing.BundleSha256, request.BundleSha256, StringComparison.OrdinalIgnoreCase) &&
-                File.Exists(existing.InstalledFile)))
-                throw new InvalidOperationException("This ZIP is already recorded in that mod folder. Remove it before reinstalling.");
+            switch (ScanOwnedOverlays(folder, overlay))
+            {
+                case OverlayScan.Duplicate:
+                    throw new InvalidOperationException("A verified PaRuX mod already applies the same image to that asset in this folder.");
+                case OverlayScan.Conflict:
+                    throw new InvalidOperationException("A verified PaRuX mod already applies a different image to that asset in this folder. Review installed mods before trying again.");
+                case OverlayScan.Unknown:
+                    throw new InvalidOperationException("PaRuX could not verify all its recorded ZIP mods in this folder. Review installed mods before trying again.");
+            }
+            RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
             string id = Guid.NewGuid().ToString("N");
             string target = Path.Combine(folder, "parux-mod-" + id + ".zip");
             string receiptPath = ReceiptPath(id);
             string partial = Path.Combine(folder, "parux-mod-" + id + ".partial");
-            var receipt = new Receipt(id, title, folder, target,
+            var receipt = new Receipt(id, overlay.Title, folder, target,
                 request.BundleSha256.ToLowerInvariant(), Sha(bundle), DateTime.UtcNow, executable);
             // Durable receipt is written BEFORE touching the mod folder so a
             // crash leaves a visible, recoverable pending entry.
@@ -291,7 +387,7 @@ public sealed class GameModDropInService
             item.GameExecutablePath ?? "");
     }
 
-    private IEnumerable<Receipt> ReadReceipts()
+    private IEnumerable<Receipt> ReadReceipts(Action<string>? onInvalid = null)
     {
         if (!Directory.Exists(_receiptRoot)) yield break;
         if (!ManualGameLibrary.IsSafeDirectory(_receiptRoot))
@@ -303,11 +399,11 @@ public sealed class GameModDropInService
             if (name.Length != "parux-mod-".Length + 32 + 5 ||
                 !ValidId(name.Substring("parux-mod-".Length, 32)))
                 continue;
+            string id = name.Substring("parux-mod-".Length, 32);
             Receipt? receipt = null;
             try
             {
-                RequireRegularFile(file, 16 * 1024);
-                receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllBytes(file));
+                receipt = JsonSerializer.Deserialize<Receipt>(ReadBoundedFile(file, 16 * 1024));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                 JsonException or InvalidDataException) { }
@@ -318,16 +414,25 @@ public sealed class GameModDropInService
                 receipt.InstalledFile is not { Length: > 2 and <= 1200 } ||
                 !Path.IsPathFullyQualified(receipt.ModFolder) ||
                 !Path.IsPathFullyQualified(receipt.InstalledFile))
+            {
+                onInvalid?.Invoke(id);
                 continue;
+            }
             try
             {
                 if (!string.Equals(receipt.InstalledFile,
                     Path.Combine(receipt.ModFolder, "parux-mod-" + receipt.Id + ".zip"),
                     StringComparison.OrdinalIgnoreCase))
+                {
+                    onInvalid?.Invoke(id);
                     continue;
+                }
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-            { continue; }
+            {
+                onInvalid?.Invoke(id);
+                continue;
+            }
             yield return receipt;
         }
     }
@@ -340,8 +445,7 @@ public sealed class GameModDropInService
             throw new InvalidOperationException("Mod inventory hashing is disabled during Gaming Mode.");
         lock (_gate)
         {
-            const long scanBudget = 64L * 1024 * 1024;
-            long remaining = scanBudget;
+            long remaining = OverlayScanBudget;
             var list = new List<GameModDropInReceiptDto>();
             foreach (Receipt item in ReadReceipts().Take(MaxReceipts))
             {
