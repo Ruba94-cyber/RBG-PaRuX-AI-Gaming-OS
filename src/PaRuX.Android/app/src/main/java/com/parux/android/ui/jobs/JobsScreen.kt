@@ -135,18 +135,23 @@ private const val MAX_JOB_SOURCE_IMAGE_BYTES = 8 * 1024 * 1024
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreateJobDialog(
+internal fun CreateJobDialog(
     onDismiss: () -> Unit,
     onCreate: (String, String, String?, MediaAdvancedOptions) -> Unit,
     isSubmitting: Boolean,
     submissionError: String?,
     connectionKey: Any?,
-    loadModels: suspend (String) -> List<MediaJobModelOption>
+    loadModels: suspend (String) -> List<MediaJobModelOption>,
+    initialPrompt: String = "",
+    initialImageBase64: String? = null,
+    initialImageName: String? = null
 ) {
-    var type by remember { mutableStateOf("image") }
-    var prompt by remember { mutableStateOf("") }
-    var sourceImageBase64 by remember { mutableStateOf<String?>(null) }
-    var sourceImageName by remember { mutableStateOf<String?>(null) }
+    // Snapshot the composer draft once. Editing this dialog never mutates
+    // the original chat draft, and no image is put into savedInstanceState.
+    var type by remember { mutableStateOf(if (initialImageBase64 != null) "edit" else "image") }
+    var prompt by remember { mutableStateOf(initialPrompt) }
+    var sourceImageBase64 by remember { mutableStateOf(initialImageBase64) }
+    var sourceImageName by remember { mutableStateOf(initialImageName) }
     var imageError by remember { mutableStateOf<String?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(MediaAdvancedOptions()) }
@@ -230,7 +235,7 @@ private fun CreateJobDialog(
                     FilterChip(selected = type == "edit", onClick = { changeType("edit") }, enabled = !isSubmitting, label = { Text(stringResource(R.string.jobs_edit)) })
                 }
                 if (type == "edit") {
-                    TextButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.padding(top = 8.dp)) {
+                    TextButton(onClick = { imagePicker.launch("image/*") }, enabled = !isSubmitting, modifier = Modifier.padding(top = 8.dp)) {
                         Text(stringResource(if (sourceImageName != null) R.string.jobs_image_attached else R.string.jobs_pick_image))
                     }
                     imageError?.let { issue ->
@@ -245,6 +250,7 @@ private fun CreateJobDialog(
                 OutlinedTextField(
                     value = prompt,
                     onValueChange = { prompt = it },
+                    enabled = !isSubmitting,
                     label = { Text(stringResource(if (type == "edit") R.string.jobs_edit_instruction else R.string.jobs_prompt)) },
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 )
@@ -296,7 +302,7 @@ private fun CreateJobDialog(
                 TextButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.padding(top = 4.dp)) {
                     Text(stringResource(if (showAdvanced) R.string.media_adv_hide else R.string.media_adv_show))
                 }
-                if (showAdvanced) AdvancedOptionsSection(type, advanced) { advanced = it }
+                if (showAdvanced && !isSubmitting) AdvancedOptionsSection(type, advanced) { advanced = it }
             }
         },
         confirmButton = {
@@ -307,7 +313,7 @@ private fun CreateJobDialog(
                     && (type != "edit" || sourceImageBase64 != null)
             ) { Text(stringResource(if (isSubmitting) R.string.jobs_submitting else R.string.jobs_generate)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } }
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text(stringResource(R.string.common_cancel)) } }
     )
 }
 
