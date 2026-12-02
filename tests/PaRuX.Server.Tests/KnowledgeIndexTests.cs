@@ -30,6 +30,48 @@ public sealed class KnowledgeIndexTests : IDisposable
 
     private Task<IndexProgress> Index(IndexControl? control = null, CancellationToken ct = default) => _index.IndexFolderAsync("s1", _docs, null, control, ct);
 
+    [Fact]
+    public async Task File_lookup_scopes_before_the_sql_limit_and_ranks_older_exact_names_first()
+    {
+        const string selectedId = "selected 'physical' folder";
+        string selectedRoot = Path.Combine(_root, "selected");
+        Directory.CreateDirectory(selectedRoot);
+        string selected = Path.Combine(selectedRoot, "Spec.txt");
+        await File.WriteAllTextAsync(selected, "Authorized reference version.");
+        File.SetLastWriteTimeUtc(selected, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        await _index.IndexFolderAsync(selectedId, selectedRoot);
+        for (int i = 0; i < 501; i++) W($"Spec.txt-{i:000}.txt", $"Unrelated file version {i}.");
+        await Index();
+
+        Assert.Equal(selectedId, Assert.Single(_index.FindFiles("Spec.txt", new[] { selectedId }, 1)).SourceId);
+        Assert.Equal("Spec.txt", Assert.Single(_index.FindFiles("Spec.txt", null, 1)).Name);
+        Assert.Empty(_index.FindFiles("Spec.txt", Array.Empty<string>(), 10));
+        Assert.Empty(_index.FindFiles("Spec.txt", new[] { "other scope" }, 10));
+        Assert.Empty(_index.FindFiles("Spec.txt", null, 0));
+    }
+
+    [Fact]
+    public async Task Corpus_scan_filters_before_limit_and_never_returns_filename_or_duplicate_chunks()
+    {
+        W("unselected.txt", "External work sample.");
+        await Index();
+        string selectedRoot = Path.Combine(_root, "selected");
+        Directory.CreateDirectory(selectedRoot);
+        await File.WriteAllTextAsync(Path.Combine(selectedRoot, "chosen.txt"), "A scoped body marker.");
+        await File.WriteAllTextAsync(Path.Combine(selectedRoot, "copy.txt"), "A scoped body marker.");
+        const string scope = "selected 'quoted' scope";
+        await _index.IndexFolderAsync(scope, selectedRoot);
+
+        var limited = Assert.Single(_index.ScanChunks(new[] { scope }, 1));
+        Assert.Equal("scan", limited.Match);
+        Assert.Equal("A scoped body marker.", limited.Text);
+        Assert.Single(_index.ScanChunks(new[] { scope }, 20));
+        Assert.Equal(2, _index.ScanChunks(null, 20).Count);
+        Assert.Empty(_index.ScanChunks(new[] { "other scope" }, 20));
+        Assert.Empty(_index.ScanChunks(Array.Empty<string>(), 20));
+        Assert.Empty(_index.ScanChunks(null, 0));
+    }
+
     [Theory]
     [InlineData(13, true)] // SQLITE_FULL
     [InlineData(5, false)] // SQLITE_BUSY

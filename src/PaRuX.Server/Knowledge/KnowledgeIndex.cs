@@ -859,31 +859,36 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
     /// </summary>
     public IReadOnlyList<IndexedFile> FindFiles(string nameOrHash, IReadOnlyCollection<string>? sourceIds, int limit = 25)
     {
-        EnsureSchema();
         string needle = (nameOrHash ?? string.Empty).Trim().Trim('"', '\\');
         var list = new List<IndexedFile>();
-        if (needle.Length == 0) return list;
+        if (needle.Length == 0 || limit <= 0 || sourceIds is { Count: 0 }) return list;
+        EnsureSchema();
         bool hex = needle.Length >= 6 && needle.All(Uri.IsHexDigit);
         lock (_gate)
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = @"SELECT id,source_id,path,name,hash,mtime_ticks,size FROM kn_files
-WHERE (name=$n COLLATE NOCASE OR name LIKE $like ESCAPE '\' OR ($hex=1 AND hash LIKE $h)) ORDER BY mtime_ticks DESC, id DESC LIMIT 500;";
+            const string exactSql = "f.name=$n COLLATE NOCASE OR ($hex=1 AND f.hash LIKE $h)";
+            // Scope and exact-match priority must be applied before LIMIT; excluded
+            // sources or newer partial names must not hide an authorized exact revision.
+            cmd.CommandText = "SELECT f.id,f.source_id,f.path,f.name,f.hash,f.mtime_ticks,f.size FROM kn_files f"
+                + " WHERE (" + exactSql + " OR f.name LIKE $like ESCAPE '\\')"
+                + AppendSourceRestriction(cmd, sourceIds, "f")
+                + " ORDER BY CASE WHEN (" + exactSql + ") THEN 0 ELSE 1 END, f.mtime_ticks DESC, f.id DESC LIMIT $limit;";
             cmd.Parameters.AddWithValue("$n", needle);
             cmd.Parameters.AddWithValue("$like", "%" + needle.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%");
             cmd.Parameters.AddWithValue("$hex", hex ? 1 : 0);
             cmd.Parameters.AddWithValue("$h", needle.ToUpperInvariant() + "%");
+            cmd.Parameters.AddWithValue("$limit", Math.Min(500, limit));
             using SqliteDataReader r = cmd.ExecuteReader();
             while (r.Read())
             {
-                if (sourceIds != null && !sourceIds.Contains(r.GetString(1))) continue;
                 list.Add(new IndexedFile(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt64(5), r.GetInt64(6)));
             }
         }
         // An exact name beats a partial one.
         var exact = list.Where(f => f.Name.Equals(needle, StringComparison.OrdinalIgnoreCase) || (hex && f.Hash.StartsWith(needle, StringComparison.OrdinalIgnoreCase))).ToList();
-        return (exact.Count > 0 ? exact : list).Take(limit).ToList();
+        return (exact.Count > 0 ? exact : list).ToList();
     }
 
     /// <summary>Cheap SQLite count for large-document workflows. Use before any
@@ -943,19 +948,21 @@ WHERE (name=$n COLLATE NOCASE OR name LIKE $like ESCAPE '\' OR ($hex=1 AND hash 
     /// <summary>Up to <paramref name="max"/> chunks of the chosen sources, in file order, as hits with a "scan" match label. Bounded; for whole-corpus checks.</summary>
     public IReadOnlyList<KnowledgeHit> ScanChunks(IReadOnlyCollection<string>? sourceIds, int max)
     {
+        if (max <= 0 || sourceIds is { Count: 0 }) return Array.Empty<KnowledgeHit>();
         EnsureSchema();
         var hits = new List<KnowledgeHit>();
         lock (_gate)
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id
-FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL ORDER BY f.id,k.ord;";
+            cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name
+FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id
+WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')"
+                + AppendSourceRestriction(cmd, sourceIds, "f") + " ORDER BY f.id,k.ord LIMIT $limit;";
+            cmd.Parameters.AddWithValue("$limit", max);
             using SqliteDataReader r = cmd.ExecuteReader();
-            while (r.Read() && hits.Count < max)
+            while (r.Read())
             {
-                if (sourceIds != null && !sourceIds.Contains(r.GetString(10))) continue;
-                if (r.IsDBNull(2) ? false : r.GetString(2) == "file name") continue;
                 var pos = new DocumentPosition(r.IsDBNull(3) ? null : r.GetInt32(3), r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5),
                     r.IsDBNull(6) ? null : r.GetInt32(6), r.IsDBNull(2) ? null : r.GetString(2), r.GetInt64(7));
                 hits.Add(new KnowledgeHit(r.GetInt64(0), r.GetString(8), r.GetString(9), r.GetString(1), pos, 1.0, "scan"));
