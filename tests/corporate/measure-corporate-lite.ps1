@@ -107,6 +107,37 @@ function Get-AcceptanceEvidenceFailures($Result, [switch]$RequireUnicode, [switc
     return $failures.ToArray()
 }
 
+# Never serialize the raw diagnostics: they may contain local paths or engine output.
+function New-CorporateRunSummary($Result, $HostInfo, $Package, [string]$RunId) {
+    $declaredSource = [string]$Package.sourceCommit
+    $packageHash = [string]$Package.sha256
+    $status = if ($Result.FATAL) { 'FAIL' }
+        elseif (-not $Result.acceptance.enforced) { 'NOT RUN' }
+        elseif ($Result.acceptance.passed -is [bool] -and $Result.acceptance.passed) { 'PASS' }
+        else { 'FAIL' }
+
+    $stages = [ordered]@{}
+    foreach ($key in @('portable_stage_killrecovery', 'portable_stage_unicode', 'portable_stage_readonly', 'portable_stage_lowmemory')) {
+        $observed = $Result[$key]
+        $stages[$key] = if ($null -eq $observed) { 'NOT RUN' }
+            elseif ($observed.pass -is [bool] -and $observed.pass) { 'PASS' } else { 'FAIL' }
+    }
+
+    [ordered]@{
+        schemaVersion = 1
+        runId = $RunId
+        status = $status
+        scope = 'synthetic-corpus offline package; clean-machine certification is separate'
+        package = [ordered]@{
+            sha256 = $(if ($packageHash -cmatch '^[0-9a-f]{64}$') { $packageHash } else { $null })
+            manifestSourceCommit = $(if ($declaredSource -cmatch '^[0-9a-f]{40}$') { $declaredSource } else { $null })
+        }
+        host = [ordered]@{ osVersion = $HostInfo.osVersion; logicalCores = $HostInfo.logicalCores; ramGiB = $HostInfo.ramGiB }
+        stages = $stages
+        acceptanceFailureCount = @($Result.acceptance.failures | Where-Object { $null -ne $_ }).Count
+    }
+}
+
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $ZipPath) {
     # The ZIP is a build artifact (not in Git); look in this checkout, then in the main checkout of the same repository.
@@ -133,6 +164,8 @@ function Say($m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $l
 $cores = [Environment]::ProcessorCount
 $totalRamGb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
 $cpuName = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+$os = Get-CimInstance Win32_OperatingSystem
+$packageIdentity = @{ sha256 = $null; sourceCommit = $null }
 
 # ---------------------------------------------------------------------------------------------------------------------------
 # Synthetic corpus
@@ -707,11 +740,15 @@ while (-not (Test-Path '$hogStop')) { Start-Sleep -Milliseconds 500 }
 # ---------------------------------------------------------------------------------------------------------------------------
 # 1. Extract + start like the launcher
 # ---------------------------------------------------------------------------------------------------------------------------
-$sampler = $null; $appProc = $null; $stopFile = Join-Path $work "stop.flag"
+$sampler = $null; $appProc = $null; $packageStream = $null; $stopFile = Join-Path $work "stop.flag"
 $script:sampOut = Join-Path $work "samples.csv"; $connOut = Join-Path $work "conns.csv"; $netChecks = Join-Path $work "net-checks.csv"
 $outsideBefore = Get-OutsideFootprint
 try {
     Say "Machine: $cpuName, $cores logical cores, $totalRamGb GB RAM. Work dir $work"
+    # Hold a read-only lease through all extraction stages; other readers are allowed, writers are not.
+    $packageStream = [IO.File]::Open((Resolve-Path -LiteralPath $ZipPath).Path, [IO.FileMode]::Open,
+        [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $packageIdentity.sha256 = (Get-FileHash -InputStream $packageStream -Algorithm SHA256).Hash.ToLowerInvariant()
     $sw = [Diagnostics.Stopwatch]::StartNew()
     [IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $extract)
     $app = Join-Path $extract "PaRuX-Corporate-Lite"
@@ -720,6 +757,7 @@ try {
     $bundleManifestPath = Join-Path $app "docs\MANIFEST.json"
     if (-not (Test-Path -LiteralPath $bundleManifestPath -PathType Leaf)) { throw "Corporate archive has no docs\MANIFEST.json." }
     $bundleManifest = Get-Content -LiteralPath $bundleManifestPath -Raw | ConvertFrom-Json
+    $packageIdentity.sourceCommit = $bundleManifest.sourceCommit
     $R.package_model_included = [bool]$bundleManifest.modelIncluded
     $R.package_embedding_included = [bool]$bundleManifest.embeddingIncluded
     $R.package_reranker_included = [bool]$bundleManifest.rerankerIncluded
@@ -1199,13 +1237,19 @@ finally {
                  else { "Measurements only; not an acceptance pass." })
     }
 
+    if ($null -ne $packageStream) { $packageStream.Dispose() }
+
     # ---- write the results file ----
-    $stamp = Get-Date -Format "yyyyMMdd-HHmm"
+    $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N')
     $resFile = Join-Path $ResultsDir "corporate-lite-measurements-$stamp.md"
+    $summaryFile = Join-Path $ResultsDir "corporate-lite-measurements-$stamp.json"
+    $hostInfo = @{ osVersion = [string]$os.Version; logicalCores = $cores; ramGiB = $totalRamGb }
+    New-CorporateRunSummary $R $hostInfo $packageIdentity $stamp | ConvertTo-Json -Depth 6 |
+        Set-Content -LiteralPath $summaryFile -Encoding UTF8
     $sb = New-Object Text.StringBuilder
     [void]$sb.AppendLine("# Corporate Lite measurements ($stamp)")
     [void]$sb.AppendLine("")
-    [void]$sb.AppendLine("Machine: $cpuName, $cores logical cores, $totalRamGb GB RAM (Windows 11). Synthetic corpus only. Package: $(Split-Path $ZipPath -Leaf).")
+    [void]$sb.AppendLine("Machine: $cpuName, $cores logical cores, $totalRamGb GiB RAM ($($os.Caption), build $($os.BuildNumber)). Synthetic corpus only. Package: $(Split-Path $ZipPath -Leaf).")
     [void]$sb.AppendLine("")
     function Add-Obj($o, $indent = "") {
         foreach ($k in $o.Keys) {
@@ -1219,7 +1263,7 @@ finally {
     [void]$sb.AppendLine(""); [void]$sb.AppendLine("## Log"); [void]$sb.AppendLine('```'); $log | ForEach-Object { [void]$sb.AppendLine($_) }; [void]$sb.AppendLine('```')
     Set-Content $resFile $sb.ToString() -Encoding UTF8
     Copy-Item $script:sampOut (Join-Path $ResultsDir "corporate-lite-samples-$stamp.csv") -ErrorAction SilentlyContinue
-    Say "Results: $resFile"
+    Say "Results: $resFile; summary: $summaryFile"
     if ($EnforceAcceptance -and $acceptanceFailures.Count -eq 0) { Say "Corporate offline synthetic-corpus acceptance PASS." }
     if (-not $KeepWorkDir) {
         Start-Sleep 2; Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue

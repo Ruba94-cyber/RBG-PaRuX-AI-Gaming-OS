@@ -23,6 +23,33 @@ $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Lan
 if (-not $function) { throw 'Hard-kill recovery evaluator missing' }
 Invoke-Expression $function.Extent.Text
 
+$function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'New-CorporateRunSummary' }, $true)
+if (-not $function) { throw 'Structured acceptance summary missing' }
+Invoke-Expression $function.Extent.Text
+
+$hostInfo = @{ osVersion = '10.0.26100'; logicalCores = 8; ramGiB = 16 }
+$identity = @{ sha256 = 'a' * 64; sourceCommit = 'b' * 40 }
+$reportInput = [ordered]@{
+    acceptance = @{ enforced = $true; passed = $true; failures = @() }
+    endpoint = 'sensitive-fixture'
+    portable_stage_killrecovery = @{ pass = $true; unreported = 'sensitive-fixture' }
+    portable_stage_unicode = @{ pass = 'true' }
+}
+$result = New-CorporateRunSummary $reportInput $hostInfo $identity 'fixture'
+if ($result.status -cne 'PASS' -or $result.stages.portable_stage_killrecovery -cne 'PASS' -or
+    $result.stages.portable_stage_unicode -cne 'FAIL' -or $result.stages.portable_stage_readonly -cne 'NOT RUN' -or
+    $result.package.sha256 -cne ('a' * 64) -or $result.package.manifestSourceCommit -cne ('b' * 40)) {
+    throw 'Structured report incorrectly classifies package or stage evidence.'
+}
+if (($result | ConvertTo-Json -Depth 6) -match 'sensitive-fixture') { throw 'Raw diagnostics escaped in the summary.' }
+$reportInput.acceptance.enforced = $false
+if ((New-CorporateRunSummary $reportInput $hostInfo @{} 'fixture').status -cne 'NOT RUN') { throw 'Unenforced result did not stay NOT RUN.' }
+$reportInput.FATAL = 'sensitive-fixture'
+$result = New-CorporateRunSummary $reportInput $hostInfo @{ sha256 = 'invalid'; sourceCommit = 'sensitive-fixture' } 'fixture'
+if ($result.status -cne 'FAIL' -or $null -ne $result.package.sha256 -or $null -ne $result.package.manifestSourceCommit) {
+    throw 'Fatal status or invalid package identity was not represented safely.'
+}
+
 function Check($case, $answer, $sources, [bool]$expected, $description) {
     $result = [ordered]@{ answer = $answer; sources = $sources; http_status = 200 }
     Test-GroundedCase $result $case
