@@ -15,6 +15,17 @@ public static class MobileControlEndpoints
 
         app.MapLocalProtocolCompatibilityEndpoints();
 
+        // Safe projection only: no local paths, download URLs, installations
+        // or global routing mutations cross the paired-device boundary.
+        app.MapGet("/api/v2/mobile/media-models", (string type, LocalRuntimeService runtime) =>
+        {
+            if (runtime.GamingMode) return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
+            try { return Results.Ok(MediaJobModelSelection.List(type)); }
+            catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            { return Results.Problem("Installed media models could not be verified.", statusCode: 503); }
+        });
+
         // These are deliberately registered behind the same default-deny paired-device middleware
         // as the mobile control plane but require the authenticated desktop owner as a second gate.
         // Export is a complete inspectable graph snapshot; traversal is bounded by Core-owned depth
