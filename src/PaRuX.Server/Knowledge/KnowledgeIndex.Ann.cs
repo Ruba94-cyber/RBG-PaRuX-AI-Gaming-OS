@@ -10,8 +10,9 @@ public sealed record KnowledgeAnnStatus(bool Active, int Vectors, int TopK, doub
 
 public sealed partial class KnowledgeIndex
 {
-    // One scoped, ephemeral graph per KnowledgeIndex. No disk sidecar, no
-    // startup build, and no global graph followed by post-filtering.
+    // One scoped, ephemeral acceleration snapshot per KnowledgeIndex:
+    // HNSW for bounded corpora, conservative exact partitions for larger ones.
+    // No disk sidecar, startup build, or global graph followed by post-filtering.
     private const int AnnMinimumVectors = 512;
     private const int AnnMaximumVectors = 20_000;
     private const int AnnMaximumDimensions = 2048;
