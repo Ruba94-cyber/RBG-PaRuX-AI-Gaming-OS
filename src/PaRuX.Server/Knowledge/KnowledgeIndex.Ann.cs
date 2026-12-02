@@ -75,10 +75,18 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
             }
             if (a.Scope != AnnScope(sources))
                 return new(false, 0, 0, null, null, "This source scope has not been compared.");
-            using SqliteConnection c = Open();
-            if (a.Revision != AnnRevision(c))
+            try
             {
-                DropAnn("Document vectors changed; repeat the local comparison.");
+                using SqliteConnection c = Open();
+                if (a.Revision != AnnRevision(c))
+                {
+                    DropAnn("Document vectors changed; repeat the local comparison.");
+                    return new(false, 0, 0, null, null, _annReason);
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or InvalidDataException)
+            {
+                DropAnn("ANN revision could not be verified; exact search retained.");
                 return new(false, 0, 0, null, null, _annReason);
             }
             return new(true, a.Graph.Count, a.Evidence.TopK, a.Evidence.RecallAtK, a.Evidence.Speedup, a.Evidence.Reason);
@@ -192,16 +200,16 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
         IReadOnlyCollection<string>? sources, string provider, float relevanceThreshold, CancellationToken ct)
     {
         if (_ann is not { } a) return null;
-        if (GamingActive() || _embedder is not { IsAvailable: true } ||
-            _embedder.Identity.StableKey != provider || a.Provider != provider ||
-            a.Dimensions != query.Length || a.Revision != AnnRevision(c))
-        {
-            DropAnn("Corpus, provider or Gaming state changed; exact search retained.");
-            return null;
-        }
-        if (a.Scope != AnnScope(sources) || topK != a.Evidence.TopK) return null;
         try
         {
+            if (GamingActive() || _embedder is not { IsAvailable: true } ||
+                _embedder.Identity.StableKey != provider || a.Provider != provider ||
+                a.Dimensions != query.Length || a.Revision != AnnRevision(c))
+            {
+                DropAnn("Corpus, provider or Gaming state changed; exact search retained.");
+                return null;
+            }
+            if (a.Scope != AnnScope(sources) || topK != a.Evidence.TopK) return null;
             ct.ThrowIfCancellationRequested();
             var candidates = a.Graph.Search(query, topK, Math.Max(128, topK * 8));
             // Sparse/low-score results use exact search rather than guessing
@@ -218,9 +226,9 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                 !_embedder.IsAvailable || _embedder.Identity.StableKey != provider) return null;
             return hits.Values.OrderByDescending(h => h.Score).Take(topK).ToList();
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or SqliteException or InvalidDataException)
         {
-            DropAnn("ANN rejected a vector; exact search retained.");
+            DropAnn("ANN could not verify a candidate or revision; exact search retained.");
             return null;
         }
     }
