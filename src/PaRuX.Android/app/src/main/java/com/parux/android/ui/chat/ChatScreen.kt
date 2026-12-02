@@ -71,6 +71,7 @@ import com.parux.android.core.network.ChatRoutingPreference
 import com.parux.android.core.network.ConversationSummary
 import com.parux.android.core.network.ManagedChatModelInfo
 import com.parux.android.core.network.ProjectDto
+import com.parux.android.ui.jobs.CreateJobDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,6 +84,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
     var composerText by rememberSaveable { mutableStateOf("") }
     var pendingImage by remember { mutableStateOf<PendingImage?>(null) }
     var attachmentError by remember { mutableStateOf<String?>(null) }
+    // A changed chat/privacy mode or paired PC invalidates the media dialog.
+    // The ordinary composer remains untouched even if submission is uncertain.
+    var showMediaDialog by remember(state.current.id, state.incognito, localCore) { mutableStateOf(false) }
     val context = LocalContext.current
     val listState = rememberLazyListState()
 
@@ -209,6 +213,39 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 }
             }
 
+            if (!state.incognito) {
+                val receipt = state.mediaReceipt
+                if (receipt != null) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (viewModel.receiptMatchesConnection())
+                                stringResource(R.string.chat_media_accepted, receipt.id)
+                            else stringResource(R.string.chat_media_receipt_other_pc),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        TextButton(onClick = viewModel::dismissMediaReceipt) {
+                            Text(stringResource(R.string.common_dismiss))
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        if (viewModel.canCreateMedia()) {
+                            viewModel.clearMediaError()
+                            showMediaDialog = true
+                        }
+                    },
+                    enabled = localCore != null && !state.gamingMode && !state.isStreaming &&
+                        !state.voiceModeEnabled && !state.mediaSubmitting,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) { Text(stringResource(if (state.mediaSubmitting) R.string.jobs_submitting else R.string.chat_media_create)) }
+                if (!showMediaDialog) state.mediaError?.let { problem ->
+                    Text(problem, modifier = Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+
             Composer(
                 text = composerText,
                 onTextChange = { composerText = it },
@@ -233,6 +270,25 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 onStop = viewModel::stopGeneration
             )
         }
+    }
+
+    if (showMediaDialog && !state.incognito) {
+        val expectedConnection = localCore
+        val expectedConversation = state.current.id
+        CreateJobDialog(
+            onDismiss = { if (!state.mediaSubmitting) showMediaDialog = false },
+            onCreate = { type, prompt, sourceImage, options ->
+                viewModel.submitMedia(type, prompt, sourceImage, options,
+                    expectedConnection, expectedConversation, onAccepted = { showMediaDialog = false })
+            },
+            isSubmitting = state.mediaSubmitting,
+            submissionError = state.mediaError,
+            connectionKey = expectedConnection,
+            loadModels = viewModel::listMediaModels,
+            initialPrompt = composerText,
+            initialImageBase64 = pendingImage?.base64Data,
+            initialImageName = pendingImage?.fileName
+        )
     }
 
     if (showHistory) {
