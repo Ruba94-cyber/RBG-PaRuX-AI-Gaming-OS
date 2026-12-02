@@ -133,6 +133,7 @@ internal sealed class MediaJobRecord
     public DateTime UpdatedUtc { get; set; }
     public string Prompt { get; set; } = string.Empty;
     public string? CustomWorkflowId { get; set; }
+    public string? MediaModelId { get; set; }
     public string? SaveNodeId { get; set; }
     public bool HasSourceImage { get; set; }
     public int Width { get; set; }
