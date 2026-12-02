@@ -1178,15 +1178,18 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
     private IReadOnlyList<KnowledgeHit> SearchSemantic(string query, int topK, IReadOnlyCollection<string>? sources, CancellationToken ct)
     {
         if (_embedder is not { IsAvailable: true }) return Array.Empty<KnowledgeHit>();
-        var identity = _embedder.Identity;
-        float threshold = _embedder.RelevanceThreshold;
-        float[]? q = _embedder.TryEmbed(query);
+        var provider = _embedder is SwitchableEmbedder sw ? sw.Inner : _embedder;
+        var identity = provider.Identity;
+        float threshold = provider.RelevanceThreshold;
+        float[]? q = provider.TryEmbed(query);
         if (q == null || q.Length != identity.Dimensions || !q.All(float.IsFinite) ||
             _embedder.Identity.StableKey != identity.StableKey) return Array.Empty<KnowledgeHit>();
         var best = new List<(long id, double score)>();
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
+            if (!_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
+                return Array.Empty<KnowledgeHit>();
             using SqliteConnection c = Open();
             var accelerated = TryAnnSearch(c, q, topK, sources, identity.StableKey, threshold, ct);
             if (accelerated != null) return accelerated;
@@ -1208,6 +1211,9 @@ JOIN kn_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=
                 best.Add((r.GetInt64(0), s));
                 if (best.Count > topK * 20) { best.Sort((a, b) => b.score.CompareTo(a.score)); best.RemoveRange(topK * 10, best.Count - topK * 10); }
             }
+            r.Close();
+            if (!_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
+                return Array.Empty<KnowledgeHit>();
             best.Sort((a, b) => b.score.CompareTo(a.score));
             var hits = new Dictionary<long, KnowledgeHit>();
             foreach ((long id, double s) in best.Take(topK * 3))
