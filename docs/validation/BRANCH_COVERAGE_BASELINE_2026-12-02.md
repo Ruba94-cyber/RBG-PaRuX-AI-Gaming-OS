@@ -19,3 +19,13 @@ classes to remeasure after the fixes. A runner PASS also does not imply
 execution of real platform-specific work when a test returns early off Windows.
 Uninstrumented source, native Windows and the final critical-scope denominator
 are not certified by these runs.
+
+## Exact-source rerun after repairs
+
+A clean checkout of `49253624def84a3eaf886ede3b3112a3f909af65` built in
+Release with zero errors and ran the same expanded 13-class selection:
+**372 passed, 0 failed, 0 reported skipped**. This includes the four previously
+failing paths and new tests. The same instrumented type patterns now cover
+additional source files added since the baseline, so the denominators are not
+directly comparable. Measured counts were **1,852 / 2,656 branches** (69.73%
+rounded from exact counts, Coverlet console 69.72%). The 90% gate still fails.

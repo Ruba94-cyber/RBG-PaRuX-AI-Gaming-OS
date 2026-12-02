@@ -51,9 +51,9 @@
   {
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
-    "review_commit": "7b6a76626d53e6d675274f1a833c6175df139a5d",
-    "evidence": "Nested 7z, text PDF, DOCX main body, conventional PPTX slides and literal XLSX cells use bounded, in-memory extraction and virtual citations. Linux production Release build and all 36 extractor test methods against that assembly passed. The pinned RAR decoder has no public safe dictionary-memory bound; RAR is not enabled.",
-    "next_action": "Complete the remaining legacy Office and MSG formats; obtain a bounded RAR reader or isolated decoder; validate native RAG citations end to end."
+    "review_commit": "436a9939574ce774b796e1d8efebf9ed5bb9b18d",
+    "evidence": "Nested 7z, text PDF, DOCX main body, conventional PPTX, literal XLSX, Unicode Outlook MSG and strict Word 97 DOC main stories use bounded in-memory parsing and virtual citations. Linux production Release build and all 40 extractor tests against the fresh assembly passed. MSG attachment/HTML/RTF and Word field/secondary content are not opened or emitted.",
+    "next_action": "Complete safe remaining legacy PPT and Word/MSG variants; obtain a bounded RAR reader or isolated decoder; validate native RAG citations end to end."
   },
   {
     "id": "AUD-20261201-f776967798346999",
@@ -121,9 +121,9 @@
   {
     "id": "AUD-20261201-fc1ea3afb65864a5",
     "status": "OPEN",
-    "review_commit": "c82d0609799c196b21b6db83f11acc6e0ef81f3d",
-    "evidence": "Receipt-backed ZIP management refuses duplicate or conflicting overlays targeting the same asset in the same folder and fails closed on unverifiable receipt-bound content. Linux xUnit selection ran 39/39, including both refusal paths and disk preservation.",
-    "next_action": "Add owner-only read-only preview, separately consented lifecycle and dependencies where supported, and native loader acceptance."
+    "review_commit": "0f4b55127b44cc19258599134f1420bb36c9eb68",
+    "evidence": "Owner-only, read-only mod preview before install shows recorded ZIP overlay conflicts. Verified rollback backup staging and UI are implemented without removing the installed ZIP. 59 focused backend Linux tests, 10 linked UI policy tests; WinUI/loader not run.",
+    "next_action": "Implement separately consented native identity-bound disable/re-enable, supported updates and dependencies where feasible, and validate with real Windows game loader."
   },
   {
     "id": "AUD-20261201-34be69ef675a2b8a",
@@ -135,8 +135,8 @@
   {
     "id": "AUD-20261201-309507b4c9eeb215",
     "status": "OPEN",
-    "review_commit": "0460807934a5c030db9b90ca7a706aa5e28e769e",
-    "evidence": "The explicit Console handoff joins dispatched support startup before asking Core for confirmed scoped cleanup. Per-operation responses avoid sharing stale runner results. A fresh Linux selected xUnit suite ran 74/74.",
-    "next_action": "Wire direct Settings and launcher paths and verify mode switches, actual Playnite/XOutput cleanup, manual copies untouched and owner opt-out on Windows."
+    "review_commit": "14ea27ce770aec8cb6a17883d47e561c28736067",
+    "evidence": "After the explicit Console handoff fix, two idle observations proving the original owned Fullscreen process was replaced by owned Desktop can release eligible support apps, without delaying frontend return detection or interrupting known games. 50 linked Linux tests PASS.",
+    "next_action": "Verify physical Playnite/XOutput close/mode-switch and external/manual opt-out; route direct Settings/launcher paths through equivalent lifecycle without changing focus."
   }
 ]
