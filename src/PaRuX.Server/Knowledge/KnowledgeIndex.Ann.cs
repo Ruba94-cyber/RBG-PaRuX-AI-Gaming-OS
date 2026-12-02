@@ -5,7 +5,8 @@ using Microsoft.Data.Sqlite;
 
 namespace PaRuX.Server.Knowledge;
 
-public sealed record KnowledgeAnnStatus(bool Active, int Vectors, int TopK, double? RecallAtK, double? Speedup, string Reason);
+public sealed record KnowledgeAnnStatus(bool Active, int Vectors, int TopK, double? RecallAtK, double? Speedup, string Reason,
+    string Strategy = "exact", int Partitions = 0);
 
 public sealed partial class KnowledgeIndex
 {
@@ -16,7 +17,11 @@ public sealed partial class KnowledgeIndex
     private const int AnnMaximumDimensions = 2048;
     private const long AnnMaximumBuildBytes = 64L * 1024 * 1024;
     private sealed record AnnSnapshot(string Scope, string Provider, int Dimensions, string Revision,
-        HnswVectorIndex Graph, VectorIndexRaceResult Evidence);
+        HnswVectorIndex? Graph, VectorIndexRaceResult Evidence, KnowledgeVectorPartitions? PartitionIndex = null)
+    {
+        public int Count => Graph?.Count ?? PartitionIndex?.Count ?? 0;
+        public string Strategy => Graph != null ? "hnsw" : "partitioned-exact";
+    }
     private AnnSnapshot? _ann;
     private string _annReason = "Exact search is the default until a local ANN comparison passes.";
 
@@ -89,7 +94,8 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
                 DropAnn("ANN revision could not be verified; exact search retained.");
                 return new(false, 0, 0, null, null, _annReason);
             }
-            return new(true, a.Graph.Count, a.Evidence.TopK, a.Evidence.RecallAtK, a.Evidence.Speedup, a.Evidence.Reason);
+            return new(true, a.Count, a.Evidence.TopK, a.Evidence.RecallAtK, a.Evidence.Speedup, a.Evidence.Reason,
+                a.Strategy, a.PartitionIndex?.Ranges.Count ?? 0);
         }
     }
 
@@ -128,7 +134,7 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
             long budget = Math.Min(AnnMaximumBuildBytes, (_options.Plan?.ManagedMemoryBudgetBytes ?? AnnMaximumBuildBytes * 8) / 8);
             // Approximate graph+exact vector memory and per-node overhead; no unbounded build.
             int cap = (int)Math.Min(AnnMaximumVectors, Math.Max(0, budget / (8L * dims + 4096)));
-            if (cap < AnnMinimumVectors)
+            if (budget < 4096)
                 return new(false, 0, topK, null, null, "Insufficient configured memory budget.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -143,6 +149,22 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
             }
             using SqliteConnection c = Open();
             string revision = AnnRevision(c);
+            // Count only enough rows to choose a strategy. Do not construct a
+            // large graph only to discover it exceeds the budget.
+            int scopedCount;
+            using (var count = c.CreateCommand())
+            {
+                count.CommandText = @"SELECT COUNT(*) FROM (SELECT k.id FROM kn_chunks k
+JOIN kn_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
+                    + AppendSourceRestriction(count, sources, "f") + " LIMIT $limit);";
+                count.Parameters.AddWithValue("$embedKey", identity.StableKey);
+                count.Parameters.AddWithValue("$limit", cap + 1);
+                scopedCount = Convert.ToInt32(count.ExecuteScalar());
+            }
+            Check();
+            if (scopedCount > cap)
+                return ComparePartitionSearch(c, scope, revision, provider, queries, topK, sources,
+                    budget, gaming.Token, Check);
             var exact = new BruteForceVectorIndex(dims);
             var graph = new HnswVectorIndex(dims);
             using (var cmd = c.CreateCommand())
@@ -190,7 +212,7 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                 double.IsFinite(evidence.Speedup) && evidence.Speedup >= 1.10;
             _annReason = evidence.Reason;
             if (promote) _ann = new(scope, identity.StableKey, dims, revision, graph, evidence);
-            return new(promote, graph.Count, topK, evidence.RecallAtK, evidence.Speedup, evidence.Reason);
+            return new(promote, graph.Count, topK, evidence.RecallAtK, evidence.Speedup, evidence.Reason, "hnsw");
         }
     }
 
@@ -211,6 +233,17 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
             }
             if (a.Scope != AnnScope(sources) || topK != a.Evidence.TopK) return null;
             ct.ThrowIfCancellationRequested();
+            if (a.PartitionIndex is { } partitions)
+            {
+                var scores = VectorScores(c, query, topK, sources, provider, relevanceThreshold, ct, partitions);
+                var exactHits = new Dictionary<long, KnowledgeHit>();
+                foreach (var hit in scores)
+                    Hydrate(c, hit.Id, hit.Score, "semantic", sources, exactHits);
+                if (exactHits.Count != scores.Count || a.Revision != AnnRevision(c) || GamingActive() ||
+                    !_embedder.IsAvailable || _embedder.Identity.StableKey != provider) return null;
+                return exactHits.Values.OrderByDescending(h => h.Score).ThenBy(h => h.ChunkId).ToList();
+            }
+            if (a.Graph == null) return null;
             var candidates = a.Graph.Search(query, topK, Math.Max(128, topK * 8));
             // Sparse/low-score results use exact search rather than guessing
             // whether the graph missed qualifying neighbors.
