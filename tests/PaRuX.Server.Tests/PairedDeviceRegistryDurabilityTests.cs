@@ -71,17 +71,31 @@ public sealed class PairedDeviceRegistryDurabilityTests : IDisposable
     public void A_failed_revocation_write_leaves_the_device_paired_and_a_retry_removes_it()
     {
         const string token = "token-of-the-phone";
-        var registry = new RemoteAccessService(_file);
+        DateTime now = DateTime.UtcNow;
+        var registry = new RemoteAccessService(_file, () => now);
         registry.ImportDevicesForBackup(OneDevice(token));
 
-        using (new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.None))
+        byte[] before = File.ReadAllBytes(_file);
+        // A directory at the staging path makes the actual registry write fail on Windows and Unix.
+        // An open handle on the destination is not enough: Unix still permits the atomic replacement.
+        string stagingPath = _file + ".tmp";
+        Directory.CreateDirectory(stagingPath);
+        try
         {
             Exception failure = Assert.ThrowsAny<Exception>(() => registry.Revoke("device-a"));
             Assert.True(failure is IOException or UnauthorizedAccessException, failure.ToString());
             Assert.True(registry.IsDevicePaired("device-a"));
+            Assert.True(registry.TryValidateDeviceToken(token, out string deviceId));
+            Assert.Equal("device-a", deviceId);
+            Assert.Equal(before, File.ReadAllBytes(_file));
+        }
+        finally
+        {
+            Directory.Delete(stagingPath);
         }
 
         Assert.True(registry.Revoke("device-a"));
+        Assert.False(registry.TryValidateDeviceToken(token, out _));
         Assert.False(new RemoteAccessService(_file).TryValidateDeviceToken(token, out _));
     }
 
