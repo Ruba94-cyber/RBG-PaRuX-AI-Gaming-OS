@@ -15,6 +15,10 @@ public static class MobileControlEndpoints
 
         app.MapLocalProtocolCompatibilityEndpoints();
 
+        // Distinct route (not a query on the legacy full-payload response):
+        // older Core versions must return 404, never an unexpectedly huge asset.
+        app.MapGet("/api/v2/mobile/media-jobs/{id}", MediaJobStatusEndpoints.GetMetadataById);
+
         // Safe projection only: no local paths, download URLs, installations
         // or global routing mutations cross the paired-device boundary.
         app.MapGet("/api/v2/mobile/media-models", (string type, LocalRuntimeService runtime) =>
