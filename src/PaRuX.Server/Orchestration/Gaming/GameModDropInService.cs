@@ -27,6 +27,7 @@ public sealed class GameModDropInService
 
     private sealed record Overlay(string Title, string AssetPath, string AssetSha256);
     private enum OverlayScan { Clear, Duplicate, Conflict, Unknown }
+    private enum EntryObservation { Missing, File, Unsafe }
 
     private sealed record Receipt(
         string Id, string GameName, string ModFolder, string InstalledFile,
@@ -241,15 +242,29 @@ public sealed class GameModDropInService
         return new Overlay(json.GetProperty("title").GetString() ?? "", relative, assetSha);
     }
 
-    private static bool TargetMayExist(string path)
+    private static EntryObservation ObserveEntry(string path)
     {
-        // File.Exists can hide access failures, dangling links and directories.
-        // Only a positively absent path may be omitted from this observation.
-        try { File.GetAttributes(path); return true; }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+        try
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            return (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0
+                ? EntryObservation.Unsafe : EntryObservation.File;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Some filesystems report no target for a dangling link. Do not
+            // mistake that directory entry for a positively absent path.
+            try { return new FileInfo(path).LinkTarget is null ? EntryObservation.Missing : EntryObservation.Unsafe; }
+            catch (Exception linkError) when (linkError is IOException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException or System.Security.SecurityException)
+            { return EntryObservation.Unsafe; }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        { return EntryObservation.Unsafe; }
     }
+
+    private static bool TargetMayExist(string path) => ObserveEntry(path) != EntryObservation.Missing;
 
     private OverlayScan ScanOwnedOverlays(string folder, Overlay candidate)
     {
@@ -530,35 +545,74 @@ public sealed class GameModDropInService
         { return "unverified"; }
     }
 
-    private static GameModDropInReceiptDto ToDto(Receipt item, bool verifyContent = true, string archiveState = "none")
+    private static string ObserveInstalledState(Receipt item, string archiveState, ref long remaining)
     {
-        string state;
         if (string.IsNullOrWhiteSpace(item.GameExecutablePath))
-            state = "unbound"; // old receipt: never remove unknown ZIP without process identity
-        else if (!ManualGameLibrary.IsSafeDirectory(item.ModFolder))
-            state = "unsafe";
-        else if (!File.Exists(item.InstalledFile))
-            state = "missing";
-        else if (!verifyContent)
-            state = "unverified"; // manual inventory scan budget exhausted; removal always verifies.
-        else
+            return "unbound"; // Old receipt: never remove unknown ZIP without process identity.
+        if (!ManualGameLibrary.IsSafeDirectory(item.ModFolder))
+            return "unsafe";
+
+        switch (ObserveEntry(item.InstalledFile))
         {
-            try
-            {
-                RequireRegularFile(item.InstalledFile, MaxBundleBytes);
-                state = Sha(File.ReadAllBytes(item.InstalledFile)) == item.InstalledSha256
-                    ? "installed" : "changed";
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-            { state = "unsafe"; }
+            case EntryObservation.Missing:
+                return archiveState == "staged" ? "backup-only" : "missing";
+            case EntryObservation.Unsafe:
+                return "unsafe";
         }
+
+        try
+        {
+            long length = new FileInfo(item.InstalledFile).Length;
+            if (length is < 1 or > MaxBundleBytes) return "unsafe";
+            if (length > remaining) return "unverified";
+            remaining -= length;
+            // Bound the actual stream to the observed allowance; growth while
+            // scanning must not bypass either the per-file or total budget.
+            byte[] content = ReadBoundedFile(item.InstalledFile, (int)length);
+            return string.Equals(Sha(content), item.InstalledSha256, StringComparison.OrdinalIgnoreCase)
+                ? "installed" : "changed";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        { return "unsafe"; }
+    }
+
+    private static GameModDropInReceiptDto ToDto(Receipt item, string archiveState = "none")
+    {
+        long remaining = OverlayScanBudget;
+        return ToDto(item, archiveState, ref remaining);
+    }
+
+    private static GameModDropInReceiptDto ToDto(Receipt item, string archiveState, ref long remaining)
+    {
+        string state = ObserveInstalledState(item, archiveState, ref remaining);
+        string advisory = state switch
+        {
+            "backup-only" => "The installed ZIP is absent; the verified recovery copy is preserved. " +
+                "This is not a recorded disable operation. PaRuX will not restore it automatically.",
+            "unsafe" => "The mod path or folder is unsafe, occupied, or unreadable. Review it manually; " +
+                "PaRuX will not overwrite an unknown entry.",
+            "unbound" => "This earlier receipt does not identify a game executable. " +
+                "Review it manually; the receipt cannot authorize deletion of an installed ZIP.",
+            "changed" => "The installed bytes do not match the recorded ZIP. " +
+                "Review the existing file; PaRuX will not overwrite or delete changed contents.",
+            "unverified" => "The installed ZIP could not be verified within the inventory read budget. " +
+                "Do not treat this entry as a confirmed match.",
+            "missing" when archiveState != "none" => "The installed ZIP is absent and archive evidence is incomplete. " +
+                "Preserve the receipt and recovery files for review.",
+            "missing" => "The installed ZIP was not found. Only its orphaned receipt can be cleared.",
+            _ when archiveState == "staged" => "The installed ZIP matches the receipt and a verified recovery copy is staged. " +
+                "The backup did not change the installed file or disable the mod.",
+            _ when archiveState == "pending" => "The installed ZIP matches the receipt. " +
+                "A verified pending copy can be retried after confirming the game is fully closed.",
+            _ when archiveState == "unverified" => "The installed ZIP matches the receipt, but recovery data is unverified. " +
+                "Preserve the receipt and recovery files for review.",
+            _ => "Opt-in standalone ZIP placed in a user-confirmed compatible offline mod directory. " +
+                "The game may need restart or may reject this package. PaRuX checks only the selected executable's process state."
+        };
         return new GameModDropInReceiptDto(item.Id, item.GameName, item.ModFolder,
             item.InstalledFile, item.BundleSha256, item.InstalledSha256,
-            item.CreatedUtc, state,
-            "Opt-in standalone ZIP placed in a user-confirmed compatible offline mod directory. " +
-            "The game may need restart or may reject this package. PaRuX checks the selected " +
-            "executable's process state and deletes only matching ZIP bytes; helper processes are not attested.",
-            item.GameExecutablePath ?? "") { ArchiveState = archiveState };
+            item.CreatedUtc, state, advisory, item.GameExecutablePath ?? "") { ArchiveState = archiveState };
     }
 
     private IEnumerable<Receipt> ReadReceipts(Action<string>? onInvalid = null)
@@ -624,19 +678,8 @@ public sealed class GameModDropInService
             var list = new List<GameModDropInReceiptDto>();
             foreach (Receipt item in ReadReceipts().Take(MaxReceipts))
             {
-                bool verify = false;
-                try
-                {
-                    var file = new FileInfo(item.InstalledFile);
-                    if (file.Exists && file.Length is > 0 and <= MaxBundleBytes &&
-                        file.Length <= remaining)
-                    {
-                        remaining -= file.Length;
-                        verify = true;
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
-                list.Add(ToDto(item, verify, ObserveArchiveState(item, ref archiveRemaining)));
+                string archiveState = ObserveArchiveState(item, ref archiveRemaining);
+                list.Add(ToDto(item, archiveState, ref remaining));
             }
             return list.OrderByDescending(x => x.CreatedUtc).ToArray();
         }
@@ -659,15 +702,17 @@ public sealed class GameModDropInService
             // may leave only a PaRuX-owned receipt. Clearing that receipt
             // must remain possible even when the original game EXE is gone.
             // Do NOT touch any game folder or ZIP in this recovery path.
-            if (!File.Exists(receipt.InstalledFile))
+            EntryObservation observed = ObserveEntry(receipt.InstalledFile);
+            if (observed == EntryObservation.Missing)
             {
-                // File.Exists returns false for dangling links as well: do not
-                // silently forget a potentially unsafe leftover link.
-                if (new FileInfo(receipt.InstalledFile).LinkTarget is not null)
-                    throw new InvalidDataException("The installed mod path is a dangling link; manual review is required.");
+                if (TargetMayExist(receipt.ModFolder) && !ManualGameLibrary.IsSafeDirectory(receipt.ModFolder))
+                    throw new InvalidDataException("The mod directory is unsafe; the recovery receipt was retained.");
                 File.Delete(ReceiptPath(receipt.Id));
                 return true;
             }
+            if (observed == EntryObservation.Unsafe)
+                throw new InvalidDataException("The installed ZIP path is occupied by an unsafe entry; manual review is required.");
+
             // Old/unbound receipts are still visible, but must NEVER confer
             // authority to delete a mod ZIP without a known game identity.
             string executable = RequireStoppedGame(receipt.GameExecutablePath);
@@ -675,23 +720,18 @@ public sealed class GameModDropInService
             string path = Path.Combine(folder, "parux-mod-" + receipt.Id + ".zip");
             if (!string.Equals(path, receipt.InstalledFile, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Installed mod target no longer matches the recovery receipt.");
-            if (File.Exists(path))
-            {
-                RequireRegularFile(path, MaxBundleBytes);
-                byte[] current = File.ReadAllBytes(path);
-                if (!string.Equals(Sha(current), receipt.InstalledSha256, StringComparison.Ordinal))
-                    throw new InvalidOperationException("Mod ZIP changed since PaRuX installed it; retained for manual review.");
-                RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
-                RequireStoppedGame(executable);
-                ValidateModFolder(folder);
-                // Re-check immediately before deletion; external concurrent
-                // writers can still race on Windows and need hardware QA.
-                RequireRegularFile(path, MaxBundleBytes);
-                if (Sha(File.ReadAllBytes(path)) != receipt.InstalledSha256)
-                    throw new InvalidOperationException("Mod ZIP changed; refusing to delete it.");
-                RequireStoppedGame(executable); // final gate after potentially slow hashing
-                File.Delete(path);
-            }
+            byte[] current = ReadBoundedFile(path, MaxBundleBytes);
+            if (!string.Equals(Sha(current), receipt.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Mod ZIP changed since PaRuX installed it; retained for manual review.");
+            RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+            RequireStoppedGame(executable);
+            ValidateModFolder(folder);
+            // Re-check immediately before deletion; external concurrent
+            // writers can still race on Windows and need hardware QA.
+            if (!string.Equals(Sha(ReadBoundedFile(path, MaxBundleBytes)), receipt.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Mod ZIP changed; refusing to delete it.");
+            RequireStoppedGame(executable); // final gate after potentially slow hashing
+            File.Delete(path);
             File.Delete(ReceiptPath(receipt.Id));
             return true;
         }

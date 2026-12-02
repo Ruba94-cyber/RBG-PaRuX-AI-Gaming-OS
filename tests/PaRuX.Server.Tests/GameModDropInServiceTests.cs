@@ -749,6 +749,68 @@ public sealed class GameModDropInServiceTests : IDisposable
     }
 
     [Fact]
+    public void An_occupied_recorded_zip_path_is_unsafe_not_missing_and_keeps_its_receipt()
+    {
+        var bundle = WriteBundle();
+        var installed = Service().Install(Request(bundle.Path, bundle.Sha));
+        File.Delete(installed.InstalledFile); // remove only the inert fixture copy
+        Directory.CreateDirectory(installed.InstalledFile);
+        string occupant = Path.Combine(installed.InstalledFile, "user-owned-note.txt");
+        File.WriteAllText(occupant, "fixture occupant");
+
+        var restarted = Service();
+        var observed = Assert.Single(restarted.List());
+        Assert.Equal("unsafe", observed.State);
+        Assert.Contains("occupied", observed.Advisory);
+        Assert.Throws<InvalidDataException>(() => restarted.Remove(new(installed.Id, true, true)));
+        Assert.Equal(installed.Id, Assert.Single(restarted.List()).Id);
+        Assert.Equal("fixture occupant", File.ReadAllText(occupant));
+        Assert.Single(Directory.EnumerateFiles(Receipts, "*.json"));
+    }
+
+    [Fact]
+    public void Missing_zip_with_verified_recovery_copy_is_backup_only_not_a_confirmed_disable()
+    {
+        var bundle = WriteBundle();
+        var installed = Service().Install(Request(bundle.Path, bundle.Sha));
+        Service().StageDisable(ArchiveRequest(installed));
+        File.Delete(installed.InstalledFile); // simulate an externally absent fixture, not a disable action
+
+        var restarted = Service();
+        var observed = Assert.Single(restarted.List());
+        Assert.Equal("backup-only", observed.State);
+        Assert.Equal("staged", observed.ArchiveState);
+        Assert.Contains("not a recorded disable", observed.Advisory);
+        Assert.Contains("will not restore it automatically", observed.Advisory);
+        Assert.Throws<InvalidOperationException>(() => restarted.Remove(new(installed.Id, true, true)));
+        Assert.Single(Directory.EnumerateFiles(Receipts, "*.json"));
+        var recovery = Assert.Single(Directory.EnumerateFiles(Receipts, "*.inactive-backup"));
+        Assert.Equal(File.ReadAllBytes(bundle.Path), File.ReadAllBytes(recovery));
+        Assert.Empty(Directory.EnumerateFiles(Mods));
+    }
+
+    [Fact]
+    public void Missing_zip_with_unverified_backup_reports_recovery_needed_without_changing_files()
+    {
+        var bundle = WriteBundle();
+        var installed = Service().Install(Request(bundle.Path, bundle.Sha));
+        Service().StageDisable(ArchiveRequest(installed));
+        File.Delete(installed.InstalledFile);
+        var recovery = Assert.Single(Directory.EnumerateFiles(Receipts, "*.inactive-backup"));
+        File.WriteAllText(recovery, "incomplete recovery fixture");
+
+        var restarted = Service();
+        var observed = Assert.Single(restarted.List());
+        Assert.Equal("missing", observed.State);
+        Assert.Equal("unverified", observed.ArchiveState);
+        Assert.Contains("Preserve the receipt", observed.Advisory);
+        Assert.Throws<InvalidOperationException>(() => restarted.Remove(new(installed.Id, true, true)));
+        Assert.Equal("incomplete recovery fixture", File.ReadAllText(recovery));
+        Assert.Single(Directory.EnumerateFiles(Receipts, "*.json"));
+        Assert.Empty(Directory.EnumerateFiles(Mods));
+    }
+
+    [Fact]
     public void Missing_mod_folder_can_clear_an_orphaned_receipt_after_consent()
     {
         var bundle = WriteBundle();

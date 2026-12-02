@@ -259,7 +259,11 @@ internal static class GameModDropInDialog
                 Environment.NewLine + T("Backup: ", "Backup: ") + ArchiveStateLabel(item.ArchiveState) +
                 Environment.NewLine + T("A backup does not disable the mod. PaRuX will preserve receipts with recovery data.",
                     "Il backup non disattiva la mod. PaRuX conserva le ricevute con dati di recupero.");
-            ask.IsPrimaryButtonEnabled = closed.IsChecked == true && item.ArchiveState == "none";
+            ask.PrimaryButtonText = item.State == "missing"
+                ? T("Forget missing ZIP receipt", "Rimuovi ricevuta dello ZIP assente")
+                : T("Remove selected ZIP safely", "Rimuovi ZIP selezionato in sicurezza");
+            ask.IsPrimaryButtonEnabled = closed.IsChecked == true &&
+                GameModDropInReviewPolicy.CanRemove(item.State, item.ArchiveState);
             ask.IsSecondaryButtonEnabled = closed.IsChecked == true &&
                 GameModDropInReviewPolicy.CanStageBackup(item.State, item.ArchiveState, item.InstalledSha256);
         }
@@ -290,15 +294,16 @@ internal static class GameModDropInDialog
             return;
         }
 
-        if (action != ContentDialogResult.Primary || selected.ArchiveState != "none") return;
+        if (action != ContentDialogResult.Primary ||
+            !GameModDropInReviewPolicy.CanRemove(selected.State, selected.ArchiveState)) return;
         var remove = await Client.RemoveGameModPackageAsync(
             new GameModDropInRemoveRequest(selected.Id, Consent: true, OfflineGameClosedConfirmed: true));
         await MessageAsync(root, remove.Succeeded
-            ? T("Mod removed safely", "Mod rimossa in sicurezza")
+            ? T("Mod receipt cleared", "Ricevuta mod rimossa")
             : T("Mod removal refused", "Rimozione mod rifiutata"),
             remove.Succeeded
-                ? T("PaRuX deleted only its own unchanged ZIP and removed the recovery receipt.",
-                    "PaRuX ha eliminato soltanto il proprio ZIP invariato e la ricevuta di recupero.")
+                ? T("PaRuX cleared the receipt. If the recorded ZIP was still present, only the unchanged PaRuX copy was removed.",
+                    "PaRuX ha rimosso la ricevuta. Se lo ZIP registrato era ancora presente, è stata rimossa solo la copia PaRuX rimasta invariata.")
                 : remove.Error ?? T("The ZIP or folder may have changed. No unknown file was deleted.",
                     "Lo ZIP o la cartella potrebbero essere cambiati. Nessun file sconosciuto è stato eliminato."));
     }
@@ -309,6 +314,7 @@ internal static class GameModDropInDialog
         "installed" => T("installed", "installata"),
         "changed" => T("changed by the user (kept)", "modificata dall'utente (conservata)"),
         "missing" => T("ZIP missing (receipt only)", "ZIP assente (solo ricevuta)"),
+        "backup-only" => T("ZIP absent; verified backup kept", "ZIP assente; backup verificato conservato"),
         "unsafe" => T("unsafe folder (needs review)", "cartella non sicura (da controllare)"),
         "unbound" => T("old receipt without game (cannot delete)", "vecchia ricevuta senza gioco (non eliminabile)"),
         "unverified" => T("not verified yet", "non ancora verificata"),

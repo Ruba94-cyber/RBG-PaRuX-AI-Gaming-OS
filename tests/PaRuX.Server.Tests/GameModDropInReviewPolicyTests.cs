@@ -19,6 +19,23 @@ public sealed class GameModDropInReviewPolicyTests
     public void Only_verified_installed_zips_can_stage_or_resume_backups(string state, string archive, bool expected) =>
         Assert.Equal(expected, GameModDropInReviewPolicy.CanStageBackup(state, archive, Hash));
 
+    [Theory]
+    [InlineData("installed", "none", true)]
+    [InlineData("missing", "none", true)]
+    [InlineData("backup-only", "staged", false)]
+    [InlineData("backup-only", "none", false)]
+    [InlineData("installed", "staged", false)]
+    [InlineData("installed", "pending", false)]
+    [InlineData("changed", "none", false)]
+    [InlineData("unsafe", "none", false)]
+    [InlineData("unbound", "none", false)]
+    [InlineData("unverified", "none", false)]
+    [InlineData("unknown", "none", false)]
+    [InlineData("installed", null, false)]
+    public void Only_confirmed_live_or_absent_zips_without_backup_evidence_show_removal(
+        string state, string? archiveState, bool expected) =>
+        Assert.Equal(expected, GameModDropInReviewPolicy.CanRemove(state, archiveState));
+
     [Fact]
     public void Invalid_backup_hash_never_authorizes_a_stage() =>
         Assert.False(GameModDropInReviewPolicy.CanStageBackup("installed", "none", "bad"));

@@ -6,6 +6,9 @@ namespace PaRuX.Services;
 
 internal static class GameModDropInReviewPolicy
 {
+    internal static bool CanRemove(string? state, string? archiveState) =>
+        archiveState == "none" && state is "installed" or "missing";
+
     internal static bool CanStageBackup(string? state, string? archiveState, string? hash) =>
         state == "installed" && archiveState is "none" or "pending" &&
         hash is { Length: 64 } && hash.All(Uri.IsHexDigit);
