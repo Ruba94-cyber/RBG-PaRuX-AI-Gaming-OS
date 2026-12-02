@@ -3,15 +3,15 @@
     "id": "AUD-20261201-d869c309eb1eae64",
     "status": "SOURCE VERIFIED",
     "review_commit": "c65dde2c5f76e6f4a5f35d3730c8966cddc35ab0",
-    "evidence": "Core media options are wired to Android. The Android Gradle Debug unit suite compiled and ran 102/102 tests with JDK 17; saved chats include navigation of older media and explicit metadata-only history for new media-only chats.",
+    "evidence": "Core media options are wired to Android. The Android Gradle Debug unit suite ran 102/102 tests with JDK 17; saved chats include older media navigation and metadata-only media history. An unsigned APK was built and its embedded source commit checked.",
     "next_action": "Verify paired-device generation and persistence against the real Windows runtime, including app/Core restart, older results and job expiry."
   },
   {
     "id": "AUD-20261201-e69f14278789f5c0",
     "status": "SOURCE VERIFIED",
-    "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
-    "evidence": "KnowledgeIndex.IsIndexDiskFull and KnowledgeService queue error mapping are implemented.",
-    "next_action": "Prove recovery with a controlled full volume on clean Windows and retest after restart."
+    "review_commit": "7ef0ed8d0dbdbc299d0828bc0d5b18bd03de9555",
+    "evidence": "RAG index tests reproduced native SQLite SQLITE_FULL with an isolated page quota. Existing content persisted, interrupted content did not publish, and a retry after lifting the limit recovered. Selected Linux xUnit suite 43/43.",
+    "next_action": "Exercise real filesystem exhaustion on a disposable Windows volume and retest after application restart."
   },
   {
     "id": "AUD-20261201-1fddb246f0af0282",
@@ -51,9 +51,9 @@
   {
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
-    "review_commit": "1b5696fd2d73fd9beaabb0a783219cf6995686d6",
-    "evidence": "Valid synthetic 7z archive proves extraction and virtual citations in a 27/27 Linux suite. Nested text PDF implementation passed four production-assembly smoke scenarios with exact virtual citations, bounded size/page counts, no OCR or disk stages.",
-    "next_action": "Run the authored nested PDF xUnit suite and address remaining legacy Office, MSG, RAR, nested OOXML and full RAG acceptance separately."
+    "review_commit": "b802d2b658bf7f60cb82ca59cf0be8b7a1ace596",
+    "evidence": "Bounded, in-memory 7z, nested text PDF and nested DOCX main-body paths produce virtual citations. A standalone runner executed all 32 GenericExtractorTests against the rebuilt production server on Linux, including exact virtual citations, no disk staging, oversize refusal and text-only PDF behavior.",
+    "next_action": "Complete remaining legacy Office, MSG, RAR, other nested OOXML and native end-to-end RAG acceptance."
   },
   {
     "id": "AUD-20261201-f776967798346999",
@@ -65,8 +65,15 @@
   {
     "id": "AUD-20261201-d343ad993454d54e",
     "status": "OPEN",
-    "review_commit": "0309a7ab3c6796fdfac2f1ffc5f30e5a50bff4c0",
-    "evidence": "Portable Model Hub search ownership tests 8/8 and candidate-comparison read fence tests 2/2; obsolete search and comparison results are refused before changing new UI state.",
-    "next_action": "Add separate refresh-provider cancellation/lifecycle regression and validate real WinUI Model Hub views on Windows."
+    "review_commit": "3a4b1cd6118ebb89a7b84eae1fb708d0a3e8f8d2",
+    "evidence": "Portable helper tests cover explicit search, candidate-utility comparison lifecycle and delayed full refresh; outdated providers cannot republish into a newer Model Hub view request.",
+    "next_action": "Validate WinUI Model Hub views on Windows and the other items grouped in this audit row."
+  },
+  {
+    "id": "AUD-20261201-49cd5873d479a5f6",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "3a4b1cd6118ebb89a7b84eae1fb708d0a3e8f8d2",
+    "evidence": "ModelHubView uses an independent full-refresh request owner and joins all providers before releasing their request. A linked portable suite ran 17/17 tests including seven focused refresh cases, with deterministic delayed/cancelled providers.",
+    "next_action": "Verify tab/view unload, theme/policy switch and refresh controls in the real WinUI view on Windows."
   }
 ]

@@ -1,6 +1,6 @@
 ## Current development checkpoint (2026-12-02)
 
-**Not release-ready.** No new unsigned candidate set or Windows acceptance was produced.
+**Not release-ready.** An unsigned Android technical build was produced, not a complete candidate set. Windows acceptance has not run on this source.
 See the [master gap register](MASTER_GAP_REGISTER.md) and [traceability matrix](REQUIREMENTS_TRACEABILITY_MATRIX.md)
 for this tranche. The 4.1.0 material below is historical; the December 1 execution
 plan records the later signed 4.10.0 release, which does not certify subsequent main changes.
@@ -8,11 +8,11 @@ plan records the later signed 4.10.0 release, which does not certify subsequent 
 | Gate | Current evidence |
 |---|---|
 | Requirements and gap closure | Reconciliation in progress; no full mandatory totals yet |
-| Selected Core and VS Code tests | Linux 81/81 and 63/63 respectively for the documented selections; not the full mandatory suite |
+| Selected automated tests | Linux and Android targeted selections passed, including SQLite quota recovery, nested archive extraction and Model Hub lifecycle. See the traceability matrix for individual evidence boundaries; the mandatory suite is not complete |
 | Native Windows, Corporate clean PC and Gaming hardware | Not verified on current source; Corporate archive-bound results and a host prerequisite inventory are available |
-| Android companion | History work in progress; current APK/device and persistence acceptance not run |
+| Android companion | Gradle unit tests 102/102; unsigned technical APK built and source verified at `c65dde2c`. Paired-device acceptance, including persistence after restart, has not run |
 | UX, security audit and performance | No current release-wide sign-off. The .NET Core dependency audit reported no vulnerable NuGet dependencies for the tested package graph; it does not cover WinUI, Android, native assets or product behavior |
-| Artifacts and signing handoff | No new candidate manifest or packages |
+| Artifacts and signing handoff | Technical APK: 4,534,774 bytes; SHA-256 `8d0f275b71c7b9ef4cb011df10e4d71f94c4ae07d1e36a662fb6462b6341a3c4`. No current complete candidate set or signing handoff |
 
 ## Candidate evidence dashboard
 
