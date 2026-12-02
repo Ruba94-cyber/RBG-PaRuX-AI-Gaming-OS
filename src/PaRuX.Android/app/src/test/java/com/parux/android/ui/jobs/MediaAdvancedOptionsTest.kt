@@ -42,6 +42,30 @@ class MediaAdvancedOptionsTest {
     }
 
     @Test
+    fun negativePromptIsTrimmedAndOnlySentForImageJobs() {
+        val options = MediaAdvancedOptions(negativePromptText = "  blurred background  ")
+        assertEquals("blurred background", options.toRequest("image", "p", null).negativePrompt)
+        assertNull(options.toRequest("video", "p", null).negativePrompt)
+        assertNull(options.toRequest("edit", "p", "abc").negativePrompt)
+        assertNull(MediaAdvancedOptions(negativePromptText = " ").toRequest("image", "p", null).negativePrompt)
+    }
+
+    @Test
+    fun negativePromptLengthAndControlCharactersAreValidated() {
+        assertTrue(MediaAdvancedOptions(negativePromptText = "a".repeat(2000)).negativePromptIsValid)
+        assertFalse(MediaAdvancedOptions(negativePromptText = "a".repeat(2001)).negativePromptIsValid)
+        assertFalse(MediaAdvancedOptions(negativePromptText = "bad\u0000text").negativePromptIsValid)
+    }
+
+    @Test
+    fun checkpointControlledImageStepsAreNotOverriddenByVideoQuality() {
+        val options = MediaAdvancedOptions(quality = MediaQuality.Best)
+        assertEquals(30, options.toRequest("image", "p", null).steps)
+        assertEquals(30, options.toRequest("edit", "p", "abc").steps)
+        assertEquals(45, options.toRequest("video", "p", null).steps)
+    }
+
+    @Test
     fun seedValidation() {
         assertEquals(-1L, MediaAdvancedOptions(seedText = "").seedOrNull())
         assertEquals(0L, MediaAdvancedOptions(seedText = "0").seedOrNull())
