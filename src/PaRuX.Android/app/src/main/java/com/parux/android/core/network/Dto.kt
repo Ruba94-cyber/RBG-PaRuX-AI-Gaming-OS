@@ -120,7 +120,8 @@ data class MediaJobRequest(
     val steps: Int = 30,
     val seed: Long = -1,
     /** "edit" only: base64-encoded source image to edit. */
-    val sourceImageBase64: String = ""
+    val sourceImageBase64: String = "",
+    val negativePrompt: String? = null
 )
 
 @Serializable
