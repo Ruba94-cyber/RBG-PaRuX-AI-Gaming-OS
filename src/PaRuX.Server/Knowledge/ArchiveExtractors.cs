@@ -51,7 +51,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
         long entryCap = Math.Clamp(sink.Limits.MaxCharacters, 64L << 10, 32L << 20);
         var listing = new List<string>();
         int seen = 0, unsafeNames = 0, links = 0, failed = 0, suspicious = 0, tooDeep = 0;
-        int pdfSizeLimited = 0, pdfPageLimited = 0, pdfWithoutText = 0, docxLimited = 0;
+        int pdfSizeLimited = 0, pdfPageLimited = 0, pdfWithoutText = 0, docxLimited = 0, pptxLimited = 0;
         bool stopped = false;
 
         bool Visit(Item it)
@@ -70,18 +70,26 @@ internal sealed class ArchiveExtractor : StreamExtractor
             string extension = Path.GetExtension(safe);
             bool pdf = extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase);
             bool docx = extension.Equals(".docx", StringComparison.OrdinalIgnoreCase);
-            if (ex == null && !plain && !pdf && !docx) return true;
+            bool pptx = extension.Equals(".pptx", StringComparison.OrdinalIgnoreCase);
+            bool boundedBinary = pdf || docx || pptx;
+            if (ex == null && !plain && !boundedBinary) return true;
+            void NoteBinaryLimit()
+            {
+                if (pdf) pdfSizeLimited++;
+                else if (docx) docxLimited++;
+                else pptxLimited++;
+            }
             if (ex is ArchiveExtractor && sink.ArchiveDepth >= MaxDepth) { tooDeep++; return true; }
             if (sink.ExpandedBytes >= totalBudget) { sink.Truncated = true; stopped = true; return false; }
             if (it.Size > (1 << 20) && it.CompressedSize > 0 && it.Size / it.CompressedSize > MaxRatio) { suspicious++; sink.Truncated = true; return true; }
 
             long cap = Math.Min(entryCap, totalBudget - sink.ExpandedBytes);
-            if (pdf || docx)
+            if (boundedBinary)
             {
                 cap = Math.Min(cap, sink.Limits.MaxStructuredFileBytes);
                 if (cap <= 0 || it.Size > cap)
                 {
-                    if (pdf) pdfSizeLimited++; else docxLimited++;
+                    NoteBinaryLimit();
                     sink.Truncated = true;
                     return true;
                 }
@@ -104,8 +112,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
             {
                 sink.Truncated = true;
                 // These binary containers need a complete member, even when no size was declared.
-                if (pdf) { pdfSizeLimited++; return true; }
-                if (docx) { docxLimited++; return true; }
+                if (boundedBinary) { NoteBinaryLimit(); return true; }
             }
             ms.Position = 0;
             string virtualPath = outerPrefix + "!" + safe;
@@ -123,6 +130,10 @@ internal sealed class ArchiveExtractor : StreamExtractor
                 else if (docx)
                 {
                     if (!ArchiveWordTextReader.Read(ms, sink, totalBudget - sink.ExpandedBytes)) { docxLimited++; sink.Truncated = true; }
+                }
+                else if (pptx)
+                {
+                    if (!ArchivePresentationTextReader.Read(ms, sink, totalBudget - sink.ExpandedBytes)) { pptxLimited++; sink.Truncated = true; }
                 }
                 else (ex ?? new SourceCodeExtractor()).Read(ms, Path.GetFileName(safe), sink);
             }
@@ -154,6 +165,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
         if (tooDeep > 0) notes.Add(tooDeep + " nested archives beyond depth " + MaxDepth + " were listed only");
         if (pdfSizeLimited > 0) notes.Add(pdfSizeLimited + " PDF entries exceeded the available size budget");
         if (docxLimited > 0) notes.Add(docxLimited + " DOCX entries exceeded the available package or document XML limits");
+        if (pptxLimited > 0) notes.Add(pptxLimited + " PPTX entries exceeded the available package or slide XML limits");
         if (pdfPageLimited > 0) notes.Add(pdfPageLimited + " PDF entries exceeded the " + MaxPdfPages + "-page limit");
         if (pdfWithoutText > 0) notes.Add(pdfWithoutText + " PDF entries had no text layer (archive OCR is not used)");
         if (stopped) notes.Add("entry or size limit reached");

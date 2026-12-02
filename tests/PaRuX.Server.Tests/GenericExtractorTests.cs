@@ -4,6 +4,8 @@ using System.Formats.Tar;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using W = DocumentFormat.OpenXml.Wordprocessing;
+using A = DocumentFormat.OpenXml.Drawing;
+using Ppt = DocumentFormat.OpenXml.Presentation;
 using PaRuX.Server.Knowledge;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
@@ -522,6 +524,99 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Contains("docs/long.docx", doc.FullText);
         Assert.DoesNotContain("Unused garden notes", doc.FullText);
         Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void Nested_presentation_indexes_slide_parts_without_notes_or_created_files()
+    {
+        const string archiveName = "talks.zip";
+        using var buffer = new MemoryStream();
+        using (var document = PresentationDocument.Create(buffer, PresentationDocumentType.Presentation))
+        {
+            var deck = document.AddPresentationPart();
+            var first = deck.AddNewPart<SlidePart>();
+            first.Slide = new Ppt.Slide(SlideData("Prepare the paper handouts", "Place pencils on both tables"));
+            var second = deck.AddNewPart<SlidePart>();
+            second.Slide = new Ppt.Slide(SlideData("Open the side entrance"));
+            first.AddNewPart<NotesSlidePart>().NotesSlide = new Ppt.NotesSlide(SlideData("Speaker-only garden reminder"));
+            // Package-part identity is stable even when the presentation orders its slides differently.
+            deck.Presentation = new Ppt.Presentation(new Ppt.SlideIdList(
+                new Ppt.SlideId { Id = 256U, RelationshipId = deck.GetIdOfPart(second) },
+                new Ppt.SlideId { Id = 257U, RelationshipId = deck.GetIdOfPart(first) }));
+        }
+        byte[] presentation = buffer.ToArray();
+        byte[] nested = ZipBytes(("docs/events.pptx", presentation), ("no-macros.pptm", presentation));
+        File.WriteAllBytes(P(archiveName), ZipBytes(("nested.zip", nested)));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Equal(DocumentTier.Structured, doc.Tier);
+        Assert.False(doc.Truncated);
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "talks.zip!nested.zip!docs/events.pptx > ppt/slides/slide1.xml"
+            && s.Position.Slide == null && s.Text.Contains("Prepare the paper handouts\nPlace pencils on both tables"));
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "talks.zip!nested.zip!docs/events.pptx > ppt/slides/slide2.xml"
+            && s.Position.Slide == null && s.Text.Contains("Open the side entrance"));
+        Assert.DoesNotContain("Speaker-only garden reminder", doc.FullText);
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "talks.zip!nested.zip > contents" && s.Text.Contains("no-macros.pptm"));
+        Assert.DoesNotContain(doc.Segments, s => s.Position.Heading?.Contains("no-macros.pptm", StringComparison.Ordinal) == true);
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void Presentation_member_with_oversize_plain_slide_keeps_smaller_slide()
+    {
+        const string archiveName = "long-talk.zip";
+        // Store both levels without compression. The first is a plainly large synthetic slide.
+        using var presentation = new MemoryStream();
+        using (var package = new ZipArchive(presentation, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (var types = new StreamWriter(package.CreateEntry("[Content_Types].xml", CompressionLevel.NoCompression).Open()))
+                types.Write("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"></Types>");
+            using (var root = new StreamWriter(package.CreateEntry("ppt/presentation.xml", CompressionLevel.NoCompression).Open()))
+                root.Write("<p:presentation xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"/>");
+            const string open = "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:cSld><a:p><a:r><a:t>";
+            const string close = "</a:t></a:r></a:p></p:cSld></p:sld>";
+            using (var large = new StreamWriter(package.CreateEntry("ppt/slides/slide1.xml", CompressionLevel.NoCompression).Open()))
+            {
+                large.Write(open + "Unused garden meeting notes: ");
+                string line = new('A', 1024);
+                for (int i = 0; i < 4096; i++) large.Write(line);
+                large.Write(close);
+            }
+            using var small = new StreamWriter(package.CreateEntry("ppt/slides/slide2.xml", CompressionLevel.NoCompression).Open());
+            small.Write(open + "Keep this short slide." + close);
+        }
+        using (var outer = ZipFile.Open(P(archiveName), ZipArchiveMode.Create))
+        using (Stream entry = outer.CreateEntry("docs/long.pptx", CompressionLevel.NoCompression).Open())
+        {
+            presentation.Position = 0;
+            presentation.CopyTo(entry);
+        }
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.True(doc.Truncated);
+        Assert.Contains("PPTX entries exceeded the available package or slide XML limits", doc.Note);
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "long-talk.zip!docs/long.pptx > ppt/slides/slide2.xml"
+            && s.Text.Contains("Keep this short slide."));
+        Assert.DoesNotContain("Unused garden meeting notes", doc.FullText);
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    private static Ppt.CommonSlideData SlideData(params string[] paragraphs)
+    {
+        var shapeText = new Ppt.TextBody(new A.BodyProperties(), new A.ListStyle());
+        foreach (string text in paragraphs) shapeText.Append(new A.Paragraph(new A.Run(new A.Text(text))));
+        var shape = new Ppt.Shape(
+            new Ppt.NonVisualShapeProperties(
+                new Ppt.NonVisualDrawingProperties { Id = 2U, Name = "Synthetic text" },
+                new Ppt.NonVisualShapeDrawingProperties(), new Ppt.ApplicationNonVisualDrawingProperties()),
+            new Ppt.ShapeProperties(), shapeText);
+        return new Ppt.CommonSlideData(new Ppt.ShapeTree(
+            new Ppt.NonVisualGroupShapeProperties(
+                new Ppt.NonVisualDrawingProperties { Id = 1U, Name = string.Empty },
+                new Ppt.NonVisualGroupShapeDrawingProperties(), new Ppt.ApplicationNonVisualDrawingProperties()),
+            new Ppt.GroupShapeProperties(), shape));
     }
 
     [Fact]
