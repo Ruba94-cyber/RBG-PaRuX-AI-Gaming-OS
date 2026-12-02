@@ -4,7 +4,7 @@ $script = Join-Path $root 'scripts/test-msi.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "MSI harness failed the parser: $errors" }
-foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence')) {
+foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -28,5 +28,21 @@ try {
     if (-not (Test-MsiDowngradeEvidence 1603 $log)) { throw 'Authored downgrade guard evidence was rejected.' }
 } finally {
     Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+}
+$fixtureMsi = Join-Path ([IO.Path]::GetTempPath()) ('parux-msi-bytes-' + [Guid]::NewGuid().ToString('N') + '.msi')
+try {
+    [IO.File]::WriteAllBytes($fixtureMsi, [byte[]](97, 98, 99)) # inert bytes, never executed
+    $baseline = Get-MsiInputEvidence $fixtureMsi
+    if ($baseline.sizeBytes -ne 3 -or $baseline.sha256 -cne 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') {
+        throw 'MSI evidence did not record the exact input length and SHA-256.'
+    }
+    Assert-MsiInputEvidence $fixtureMsi $baseline
+    [IO.File]::WriteAllBytes($fixtureMsi, [byte[]](97, 98, 100))
+    $rejected = $false
+    try { Assert-MsiInputEvidence $fixtureMsi $baseline }
+    catch { $rejected = $_.Exception.Message -like 'An MSI input changed*' }
+    if (-not $rejected) { throw 'A same-length change to MSI input was accepted.' }
+} finally {
+    Remove-Item -LiteralPath $fixtureMsi -Force -ErrorAction SilentlyContinue
 }
 Write-Host 'MSI evidence regression passed; no native installation was executed.'

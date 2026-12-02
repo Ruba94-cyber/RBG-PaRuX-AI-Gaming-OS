@@ -51,3 +51,16 @@ adapter classes without recording host, account or device identifiers.
 A detected component is not a test pass; a non-Windows host reports the
 native tests as blocked. Clean setup, a real interactive desktop and
 physical controller/HDR/eGPU still need explicit confirmation.
+
+## MSI artifact acceptance
+
+On disposable clean Windows environments, run `scripts/test-msi.ps1`
+once with `-CurrentMsi` for clean install/uninstall and separately from a
+fresh snapshot with `-CurrentMsi` and `-PreviousMsi` for the
+upgrade/downgrade/uninstall lane. Both runs require explicit
+`-DisposableHost` and elevation, and never run over an existing installation.
+The reports include each supplied installer's byte length and SHA-256, checked
+before and after the lifecycle. Compare both reports against the exact
+candidate manifest. The filename or source checkout cannot identify the MSI.
+The harness reports the other lane as NOT RUN; neither report alone certifies
+all MSI requirements.

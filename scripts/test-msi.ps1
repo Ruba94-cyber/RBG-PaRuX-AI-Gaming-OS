@@ -21,6 +21,27 @@ function New-MsiAcceptanceResult {
     }
 }
 
+# Bind scoped results to archive bytes. A package path or filename is not evidence
+# of the candidate build. This measures identity without reading a signing key.
+function Get-MsiInputEvidence([string]$Path) {
+    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Use an ordinary local MSI file, not a linked installer.'
+    }
+    $digest = Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop
+    [ordered]@{
+        sizeBytes = [long]$file.Length
+        sha256 = $digest.Hash.ToLowerInvariant()
+    }
+}
+
+function Assert-MsiInputEvidence([string]$Path, $Expected) {
+    $actual = Get-MsiInputEvidence $Path
+    if ($actual.sizeBytes -ne $Expected.sizeBytes -or $actual.sha256 -cne $Expected.sha256) {
+        throw 'An MSI input changed during acceptance. Do not use this run as candidate evidence.'
+    }
+}
+
 function Test-MsiDowngradeEvidence([int]$ExitCode, [string]$LogPath) {
     if ($ExitCode -notin @(1603, 1638) -or -not (Test-Path -LiteralPath $LogPath -PathType Leaf)) {
         return $false
@@ -181,6 +202,15 @@ function Assert-Uninstalled {
 
 try {
     $msiResult.status = 'FAIL'
+    $msiResult.evidenceVersion = 2
+    $msiResult.scope = if ($hasPrevious) { 'upgrade-downgrade-and-uninstall' } else { 'clean-install-and-uninstall' }
+    $msiResult.currentInput = $null
+    $msiResult.previousInput = $null
+    $msiResult.inputRecheck = 'NOT RUN'
+    $msiResult.currentInput = Get-MsiInputEvidence $CurrentMsi
+    if ($hasPrevious) {
+        $msiResult.previousInput = Get-MsiInputEvidence $PreviousMsi
+    }
     $msiResult.statePreservation = 'UNCONFIRMED'
     if ($hasPrevious) {
         $msiResult.previousInstall = 'FAIL'
@@ -221,6 +251,12 @@ try {
     Write-Host ""
     $msiResult.uninstall = 'PASS'
     $msiResult.statePreservation = 'PASS'
+    $msiResult.inputRecheck = 'FAIL'
+    Assert-MsiInputEvidence $CurrentMsi $msiResult.currentInput
+    if ($hasPrevious) {
+        Assert-MsiInputEvidence $PreviousMsi $msiResult.previousInput
+    }
+    $msiResult.inputRecheck = 'PASS'
     $msiResult.status = 'PASS'
     if ($hasPrevious) { Write-Host "PASS: MSI upgrade and downgrade guard." }
     else { Write-Host "PASS: clean install. Upgrade and downgrade: NOT RUN." }
