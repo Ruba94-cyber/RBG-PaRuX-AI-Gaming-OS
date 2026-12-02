@@ -2,8 +2,16 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration.Gaming;
 using Xunit;
@@ -458,6 +466,121 @@ public sealed class GameModDropInServiceTests : IDisposable
         Assert.Equal(item.InstalledFile, Assert.Single(Directory.EnumerateFiles(Mods)));
         Assert.Equal("{ invalid fixture", File.ReadAllText(receipt));
         Assert.Equal("installed", Service().Install(Request(candidate.Path, candidate.Sha, folder: anotherFolder)).State);
+    }
+
+    [Fact]
+    public void Clear_preview_binds_exact_export_and_folder_without_initializing_receipts()
+    {
+        Directory.Delete(Receipts);
+        var candidate = WriteBundle("textures/Helmet.png");
+        string userOwned = Path.Combine(Mods, "user-owned.zip");
+        File.WriteAllText(userOwned, "unrelated fixture");
+        byte[] before = File.ReadAllBytes(candidate.Path);
+        _gameRunning = true; // Preview does not claim that installation can proceed.
+        var result = Service().Preview(new(candidate.Path, candidate.Sha.ToUpperInvariant(),
+            Mods + Path.DirectorySeparatorChar));
+
+        Assert.Equal("clear", result.State);
+        Assert.Equal(candidate.Sha, result.BundleSha256);
+        Assert.Equal(Mods, result.TargetModFolder);
+        Assert.Equal("textures/Helmet.png", result.RelativeAssetPath);
+        Assert.False(Directory.Exists(Receipts));
+        Assert.Equal(userOwned, Assert.Single(Directory.EnumerateFiles(Mods)));
+        Assert.Equal("unrelated fixture", File.ReadAllText(userOwned));
+        Assert.Equal(before, File.ReadAllBytes(candidate.Path));
+    }
+
+    [Fact]
+    public void Preview_distinguishes_duplicate_conflict_and_unverified_existing_receipts()
+    {
+        var original = WriteBundle();
+        var installed = Service().Install(Request(original.Path, original.Sha));
+        var duplicate = WriteBundle("Textures/armor.png", title: "Repackaged duplicate");
+        var conflict = WriteBundle("TEXTURES/Armor.png", otherImage: true);
+        var distinct = WriteBundle("textures/helmet.png");
+        var service = Service();
+
+        Assert.Equal("duplicate", service.Preview(new(duplicate.Path, duplicate.Sha, Mods)).State);
+        Assert.Equal("conflict", service.Preview(new(conflict.Path, conflict.Sha, Mods)).State);
+        Assert.Equal("clear", service.Preview(new(distinct.Path, distinct.Sha, Mods)).State);
+        Assert.Single(Directory.EnumerateFiles(Receipts));
+
+        File.AppendAllText(installed.InstalledFile, "fixture changed");
+        byte[] changed = File.ReadAllBytes(installed.InstalledFile);
+        Assert.Equal("unverified", service.Preview(new(distinct.Path, distinct.Sha, Mods)).State);
+        Assert.Equal(changed, File.ReadAllBytes(Assert.Single(Directory.EnumerateFiles(Mods))));
+        Assert.Single(Directory.EnumerateFiles(Receipts));
+    }
+
+    [Fact]
+    public void A_clear_preview_is_not_a_lease_and_install_rechecks_under_its_gate()
+    {
+        var candidate = WriteBundle(otherImage: true);
+        var service = Service();
+        Assert.Equal("clear", service.Preview(new(candidate.Path, candidate.Sha, Mods)).State);
+
+        var competitor = WriteBundle();
+        var installed = service.Install(Request(competitor.Path, competitor.Sha));
+        Assert.Contains("different image", Assert.Throws<InvalidOperationException>(() =>
+            service.Install(Request(candidate.Path, candidate.Sha))).Message);
+        Assert.Equal(installed.InstalledFile, Assert.Single(Directory.EnumerateFiles(Mods)));
+        Assert.Single(Directory.EnumerateFiles(Receipts));
+    }
+
+    [Fact]
+    public void Preview_rejects_mismatched_hash_wrong_target_or_gaming_without_writes()
+    {
+        var candidate = WriteBundle();
+        var service = Service();
+        Assert.Throws<InvalidOperationException>(() => service.Preview(new(candidate.Path, new string('0', 64), Mods)));
+        Assert.Throws<ArgumentException>(() => service.Preview(new(candidate.Path, candidate.Sha, _root)));
+        _gaming = true;
+        Assert.Throws<InvalidOperationException>(() => service.Preview(new(candidate.Path, candidate.Sha, Mods)));
+        Assert.Empty(Directory.EnumerateFiles(Mods));
+        Assert.Empty(Directory.EnumerateFiles(Receipts));
+    }
+
+    [Theory]
+    [InlineData("desktop", HttpStatusCode.OK)]
+    [InlineData("browser", HttpStatusCode.Forbidden)]
+    [InlineData("paired", HttpStatusCode.Forbidden)]
+    public async Task Preview_route_is_owner_only_and_returns_scoped_evidence(string role, HttpStatusCode expected)
+    {
+        const string endpoint = "/api/v1/gaming/mods/drop-in/preview";
+        var candidate = WriteBundle();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(Service());
+        // Other mapped routes need their types registered for binding inference;
+        // the preview route cannot touch these dependency factories.
+        builder.Services.AddSingleton<GameAssetModService>(_ => throw new InvalidOperationException("Unused fixture"));
+        builder.Services.AddSingleton<LocalRuntimeService>(_ => throw new InvalidOperationException("Unused fixture"));
+        await using var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Items["PaRuXOwner"] = role; // owner stamp supplied by the isolated test host
+            await next(context);
+        });
+        app.MapGameAssetModEndpoints();
+        await app.StartAsync();
+
+        var routeBuilder = (IEndpointRouteBuilder)app;
+        var endpointMetadata = Assert.Single(routeBuilder.DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>(), route => route.RoutePattern.RawText == endpoint).Metadata;
+        Assert.Equal(16_384L, endpointMetadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize);
+
+        using var client = app.GetTestClient();
+        using var response = await client.PostAsJsonAsync(endpoint,
+            new GameModDropInPreviewRequest(candidate.Path, candidate.Sha, Mods));
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.OK)
+        {
+            var result = Assert.IsType<GameModDropInPreviewDto>(await response.Content.ReadFromJsonAsync<GameModDropInPreviewDto>());
+            Assert.Equal(new GameModDropInPreviewDto(candidate.Sha, Mods, "textures/armor.png", "clear"), result);
+        }
+        Assert.Empty(Directory.EnumerateFiles(Mods));
+        Assert.Empty(Directory.EnumerateFiles(Receipts));
     }
 
     [Fact]

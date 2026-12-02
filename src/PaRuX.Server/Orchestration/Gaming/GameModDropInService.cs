@@ -275,6 +275,68 @@ public sealed class GameModDropInService
         return duplicate ? OverlayScan.Duplicate : unknown ? OverlayScan.Unknown : OverlayScan.Clear;
     }
 
+    private (byte[] Bundle, Overlay Overlay) ReadReviewedOverlay(string bundlePath, string expectedSha)
+    {
+        byte[] bundle = ReadOwnedBundle(bundlePath, expectedSha);
+        Overlay overlay;
+        long remainingExpanded = OverlayScanBudget;
+        try { overlay = ValidateBundle(bundle, ref remainingExpanded); }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or
+            InvalidOperationException or FormatException or NotSupportedException or EndOfStreamException)
+        { throw new InvalidDataException("The PaRuX mod ZIP manifest is invalid.", ex); }
+        if (string.IsNullOrWhiteSpace(overlay.Title) || overlay.Title.Length > 100 ||
+            overlay.Title.Any(char.IsControl))
+            throw new InvalidDataException("Mod ZIP has an invalid game title.");
+        return (bundle, overlay);
+    }
+
+    private OverlayScan ScanWithoutCreatingReceiptDirectory(string folder, Overlay overlay)
+    {
+        // Unlike installation, preview never initializes the receipt directory.
+        // Confirm its parent is safe before inferring that a missing directory
+        // is an empty receipt inventory.
+        string parent = Path.GetDirectoryName(_receiptRoot)!;
+        if (!ManualGameLibrary.IsSafeDirectory(parent)) return OverlayScan.Unknown;
+        if (!TargetMayExist(_receiptRoot)) return OverlayScan.Clear;
+        if (!ManualGameLibrary.IsSafeDirectory(_receiptRoot)) return OverlayScan.Unknown;
+        try
+        {
+            if (Directory.EnumerateFiles(_receiptRoot, "parux-mod-*.json")
+                .Take(MaxReceipts + 1).Count() > MaxReceipts)
+                return OverlayScan.Unknown;
+            return ScanOwnedOverlays(folder, overlay);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or System.Security.SecurityException)
+        { return OverlayScan.Unknown; }
+    }
+
+    public GameModDropInPreviewDto Preview(GameModDropInPreviewRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        void CheckGamingMode()
+        {
+            if (_gaming()) throw new InvalidOperationException("Mod conflict review is unavailable during Gaming Mode.");
+        }
+        CheckGamingMode();
+        lock (_gate)
+        {
+            CheckGamingMode();
+            string folder = ValidateModFolder(request.TargetModFolder);
+            (_, Overlay overlay) = ReadReviewedOverlay(request.BundlePath, request.BundleSha256);
+            OverlayScan scan = ScanWithoutCreatingReceiptDirectory(folder, overlay);
+            CheckGamingMode();
+            string state = scan switch
+            {
+                OverlayScan.Clear => "clear",
+                OverlayScan.Duplicate => "duplicate",
+                OverlayScan.Conflict => "conflict",
+                _ => "unverified"
+            };
+            return new GameModDropInPreviewDto(request.BundleSha256.ToLowerInvariant(), folder, overlay.AssetPath, state);
+        }
+    }
+
     public GameModDropInReceiptDto Install(GameModDropInInstallRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -285,16 +347,7 @@ public sealed class GameModDropInService
         lock (_gate)
         {
             string folder = ValidateModFolder(request.TargetModFolder);
-            byte[] bundle = ReadOwnedBundle(request.BundlePath, request.BundleSha256);
-            Overlay overlay;
-            long remainingExpanded = OverlayScanBudget;
-            try { overlay = ValidateBundle(bundle, ref remainingExpanded); }
-            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or
-                InvalidOperationException or FormatException or NotSupportedException or EndOfStreamException)
-            { throw new InvalidDataException("The PaRuX mod ZIP manifest is invalid.", ex); }
-            if (string.IsNullOrWhiteSpace(overlay.Title) || overlay.Title.Length > 100 ||
-                overlay.Title.Any(char.IsControl))
-                throw new InvalidDataException("Mod ZIP has an invalid game title.");
+            (byte[] bundle, Overlay overlay) = ReadReviewedOverlay(request.BundlePath, request.BundleSha256);
             EnsureReceiptRoot();
             if (Directory.EnumerateFiles(_receiptRoot, "parux-mod-*.json").Take(MaxReceipts + 1).Count() >= MaxReceipts)
                 throw new InvalidOperationException("Too many active PaRuX mod installations.");

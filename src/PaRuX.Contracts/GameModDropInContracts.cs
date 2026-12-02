@@ -10,6 +10,18 @@ public sealed record GameModDropInInstallRequest(
     bool CompatibleZipLoaderConfirmed, bool OfflineGameClosedConfirmed,
     string GameExecutablePath);
 
+/// <summary>Read-only observation of the exact reviewed export and target mod directory.</summary>
+public sealed record GameModDropInPreviewRequest(
+    string BundlePath, string BundleSha256, string TargetModFolder);
+
+/// <summary>
+/// Point-in-time evidence about PaRuX's own verified ZIP overlay receipts only:
+/// clear, duplicate, conflict or unverified. It is not game/loader compatibility,
+/// does not inspect third-party mods, and is not authorization to install.
+/// </summary>
+public sealed record GameModDropInPreviewDto(
+    string BundleSha256, string TargetModFolder, string RelativeAssetPath, string State);
+
 /// <summary>Explicit owner-only removal; it refuses changed files.</summary>
 public sealed record GameModDropInRemoveRequest(
     string ReceiptId, bool Consent, bool OfflineGameClosedConfirmed);

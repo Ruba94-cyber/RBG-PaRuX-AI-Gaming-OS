@@ -19,6 +19,15 @@ public static class GameAssetModEndpoints
             { return Results.Problem("PaRuX mod installation receipts cannot be read safely."); }
         }).RequireDesktopOwner();
 
+        app.MapPost("/api/v1/gaming/mods/drop-in/preview", (
+            GameModDropInPreviewRequest request, GameModDropInService service) =>
+        {
+            try { return Results.Ok(service.Preview(request)) as IResult; }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or
+                UnauthorizedAccessException or InvalidDataException or JsonException or System.Security.SecurityException)
+            { return MapPreviewFailure(ex); }
+        }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(16_384));
+
         app.MapPost("/api/v1/gaming/mods/drop-in/install", (
             GameModDropInInstallRequest request, GameModDropInService service) =>
         {
@@ -85,6 +94,14 @@ public static class GameAssetModEndpoints
         InvalidOperationException => Results.Conflict(new { error = ex.Message }),
         InvalidDataException or JsonException => Results.BadRequest(new { error = ex.Message }),
         _ => Results.Problem("Could not safely place the mod ZIP. An interrupted receipt may require cleanup.")
+    };
+
+    internal static IResult MapPreviewFailure(Exception ex) => ex switch
+    {
+        ArgumentException => Results.BadRequest(new { error = ex.Message }),
+        InvalidOperationException => Results.Conflict(new { error = ex.Message }),
+        InvalidDataException or JsonException => Results.BadRequest(new { error = ex.Message }),
+        _ => Results.Problem("PaRuX could not safely read the reviewed mod export.")
     };
 
     /// <summary>A ZIP held open by another program is a retryable conflict, never a 500; the file stays.</summary>
