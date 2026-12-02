@@ -38,3 +38,16 @@ Run the portable TRX-reader regressions with:
 ```powershell
 pwsh -NoLogo -NoProfile -File tools/validation-runs/test-trx-evidence.ps1
 ```
+
+From a potential Windows development or clean acceptance host, run the
+read-only prerequisite inventory (no installs or registry changes):
+
+```powershell
+powershell -File tools/validation-runs/get-acceptance-prerequisites.ps1
+```
+
+It reports basic OS, RAM, CPU thread count, Playnite discovery and video
+adapter classes without recording host, account or device identifiers.
+A detected component is not a test pass; a non-Windows host reports the
+native tests as blocked. Clean setup, a real interactive desktop and
+physical controller/HDR/eGPU still need explicit confirmation.
