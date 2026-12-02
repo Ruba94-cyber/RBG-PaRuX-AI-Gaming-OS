@@ -25,7 +25,8 @@ public sealed class WorkflowStore
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(_databaseDirectory);
-        var connection = new SqliteConnection("Data Source=" + DatabasePath + ";Mode=ReadWriteCreate;Cache=Shared");
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+            DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
         connection.Open();
         EnsureSchema(connection);
         return connection;
@@ -199,7 +200,8 @@ previous_version_id, created_utc, updated_utc FROM workflows WHERE id = $id;";
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
             if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
+            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+                destinationPath, SqliteOpenMode.ReadWriteCreate));
             destination.Open();
             source.BackupDatabase(destination);
             PaRuX.Server.SqlitePoolIsolation.ReleaseBackupDestination(destination);

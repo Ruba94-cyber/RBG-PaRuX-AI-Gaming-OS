@@ -146,7 +146,7 @@ public sealed class ModelBenchmarkStore
 
     private SqliteConnection Open()
     {
-        var connection = new SqliteConnection("Data Source=" + _databasePath);
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(_databasePath));
         connection.Open();
         return connection;
     }
@@ -162,7 +162,8 @@ public sealed class ModelBenchmarkStore
             EnsureSchema();
             using SqliteConnection source = Open();
             if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
+            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+                destinationPath, SqliteOpenMode.ReadWriteCreate));
             destination.Open();
             source.BackupDatabase(destination);
             SqlitePoolIsolation.ReleaseBackupDestination(destination);
