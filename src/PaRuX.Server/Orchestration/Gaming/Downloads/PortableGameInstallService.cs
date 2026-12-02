@@ -23,7 +23,7 @@ public sealed class PortableGameInstallService
             : base("Another portable install is in progress. Try again when it has finished.") { }
     }
 
-    private const long MaxArchiveBytes = 8L * 1024 * 1024 * 1024;
+    internal const long MaxArchiveBytes = 8L * 1024 * 1024 * 1024;
     private const long MaxExpandedBytes = 12L * 1024 * 1024 * 1024;
     private const int MaxEntries = 200_000;
     private readonly ManualGameLibrary _library;
@@ -279,8 +279,11 @@ public sealed class PortableGameInstallService
         }
     }
 
-    // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33): another install holds the lease.
-    private static bool IsSharingViolation(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33;
+    // An exclusive FileStream lease maps to Win32 sharing/lock violation;
+    // on Linux, .NET reports EAGAIN from the non-blocking advisory lock.
+    private static bool IsSharingViolation(IOException ex) =>
+        OperatingSystem.IsWindows() ? (ex.HResult & 0xFFFF) is 32 or 33
+        : OperatingSystem.IsLinux() && ex.HResult == 11;
 
     private static async Task<byte[]> HashFileAsync(string path, CancellationToken ct)
     {

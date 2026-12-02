@@ -16,6 +16,7 @@ public sealed class GameDownloadManagerTests : IDisposable
         private readonly HttpListener _listener;
         private readonly CancellationTokenSource _stop = new();
         public byte[] Data = Array.Empty<byte>();
+        public long? DeclaredFullLength;
         public string ETag = "\"v1\"";
         public bool SupportRange = true;
         public bool UnsolicitedPartial; // malicious/nonconforming host answers 206 to a plain GET
@@ -82,7 +83,7 @@ public sealed class GameDownloadManagerTests : IDisposable
                     ctx.Response.StatusCode = 206;
                     ctx.Response.Headers["Content-Range"] = $"bytes {start}-{Data.Length - 1}/{Data.Length}";
                 }
-                ctx.Response.ContentLength64 = length;
+                ctx.Response.ContentLength64 = !partial && DeclaredFullLength is long declared ? declared : length;
                 if (DropAfterFirstHalf)
                 {
                     DropAfterFirstHalf = false;
@@ -286,6 +287,31 @@ public sealed class GameDownloadManagerTests : IDisposable
         Assert.True(File.Exists(saved.ExecutablePath));
         Assert.Equal("inert test data; never executed",
             (await File.ReadAllTextAsync(saved.ExecutablePath)).TrimStart('\uFEFF'));
+    }
+
+    [Fact]
+    public async Task Oversize_auto_deploy_zip_is_rejected_during_transfer_without_publication()
+    {
+        _server.Data = Bytes(128);
+        _server.DeclaredFullLength = PortableGameInstallService.MaxArchiveBytes + 1;
+        var library = new ManualGameLibrary(Path.Combine(_dir, "oversize-games.json"));
+        var installer = new PortableGameInstallService(library, () => _gaming,
+            () => CancellationToken.None, Path.Combine(_dir, "oversize-managed"));
+        using var manager = new GameDownloadManager(new HttpClient(
+            new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan },
+            () => _gaming, _ => long.MaxValue, null, Array.Empty<TimeSpan>(),
+            portableInstaller: installer);
+        var job = manager.Enqueue(new GameDownloadRequest(
+            _server.Url("oversize.zip"), _dir, FileName: "oversize.zip", ExpectedSha256: Sha(_server.Data),
+            AutoInstallPortable: true, PortableExecutableRelativePath: "Game.exe",
+            PortableGameTitle: "Oversize Demo"));
+        var failed = await WaitFor(manager, job.Id, GameDownloadStates.Failed);
+        Assert.Contains("larger", failed.Reason);
+        Assert.Equal(GamePostInstallStates.Failed, failed.PostInstallState);
+        Assert.Equal(0, failed.BytesDone);
+        Assert.False(File.Exists(Path.Combine(_dir, "oversize.zip")));
+        Assert.False(File.Exists(Path.Combine(_dir, "oversize.zip.parux-part")));
+        Assert.Empty(library.List());
     }
 
     [Fact]
@@ -802,6 +828,7 @@ public sealed class GameDownloadManagerTests : IDisposable
         Assert.Null(GameDownloadManager.SafeFileName("x.parux-part"));
         Assert.Null(GameDownloadManager.SafeFileName("   "));
         Assert.Equal("evil.exe", GameDownloadManager.SafeFileName(@"..\..\evil.exe"));
+        Assert.Equal("portable.zip", GameDownloadManager.SafeFileName(@"folder/mixed\portable?.zip"));
         Assert.Equal("a_b.bin", GameDownloadManager.SafeFileName("a_b.bin"));
     }
 

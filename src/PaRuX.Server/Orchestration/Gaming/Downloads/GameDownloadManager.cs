@@ -578,9 +578,15 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         IGameDownloadTransport transport = e.ChosenTransport ??
             (_transports.TryGetValue(e.Kind, out IGameDownloadTransport? t) ? t
                 : throw new GameDownloadException("This kind of download is not available."));
+        // An explicitly opted-in ZIP must fit the installer's archive limit.
+        // Ordinary downloads, including ZIP files with no deploy intent, keep
+        // their separate general transfer limit.
+        long maxBytes = e.AutoInstallPortable
+            ? Math.Min(_maxFileBytes, PortableGameInstallService.MaxArchiveBytes)
+            : _maxFileBytes;
         var context = new GameDownloadTransferContext
         {
-            Job = e, GamingActive = _gamingActive, FreeBytes = _freeBytes, MaxFileBytes = _maxFileBytes,
+            Job = e, GamingActive = _gamingActive, FreeBytes = _freeBytes, MaxFileBytes = maxBytes,
             Throttle = _limiter.WaitAsync,
             NetworkBytesPerSecond = () => _limiter.CurrentLimit,
             Report = (done, total) => { lock (_gate) { e.BytesDone = done; if (total is not null) e.TotalBytes = total; } },
@@ -590,6 +596,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         // expected-checksum comparison and publication below never trust it.
         await transport.FetchAsync(context, ct).ConfigureAwait(false);
 
+        EnsureSafeDownloadPaths(e);
+        if (new FileInfo(e.PartPath).Length > maxBytes)
+            throw new GameDownloadException("The file is larger than the allowed maximum.");
         string sha = await HashFileAsync(e.PartPath, _gamingActive, ct).ConfigureAwait(false);
         if (e.ExpectedSha256 is not null && !string.Equals(sha, e.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
             throw new GameDownloadException("The file's SHA-256 does not match the expected value; it was deleted.");
@@ -692,7 +701,11 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     internal static string? SafeFileName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        string cleaned = new string(Path.GetFileName(name.Trim()).Where(c => !Path.GetInvalidFileNameChars().Contains(c) && !char.IsControl(c)).ToArray()).Trim(' ', '.');
+        // Treat both separators and Windows-invalid characters consistently on
+        // every host: names may be supplied by a Windows client or a URL.
+        string basename = Path.GetFileName(name.Trim().Replace('\\', '/'));
+        const string invalid = "<>:\"/\\|?*";
+        string cleaned = new string(basename.Where(c => !invalid.Contains(c) && !char.IsControl(c)).ToArray()).Trim(' ', '.');
         if (cleaned.Length == 0 || cleaned.Length > 200) return null;
         string stem = cleaned.Contains('.') ? cleaned[..cleaned.IndexOf('.')] : cleaned;
         string[] reserved = { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
