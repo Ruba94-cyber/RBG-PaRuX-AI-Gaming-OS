@@ -29,6 +29,8 @@ internal static class CorporateAuditMiddleware
         ["PUT /api/v1/knowledge/settings"] = "knowledge.settings",
         ["PUT /api/v1/knowledge/retrieval"] = "knowledge.retrieval.policy",
         ["POST /api/v1/knowledge/reembed"] = "knowledge.reembed",
+        ["POST /api/v1/knowledge/ann/compare"] = "knowledge.ann.compare",
+        ["DELETE /api/v1/knowledge/ann"] = "knowledge.ann.release",
         ["POST /api/v1/knowledge/reembed/cancel"] = "knowledge.reembed.cancel",
         ["POST /api/v1/knowledge/sources/{id}/pause"] = "knowledge.index.pause",
         ["POST /api/v1/knowledge/sources/{id}/resume"] = "knowledge.index.resume",
