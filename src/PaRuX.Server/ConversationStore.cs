@@ -38,7 +38,8 @@ public sealed partial class ConversationStore
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(_databaseDirectory);
-        var connection = new SqliteConnection("Data Source=" + DatabasePath + ";Mode=ReadWriteCreate;Cache=Shared");
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(DatabasePath,
+            SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
         connection.Open();
         EnsureSchema(connection);
         return connection;
@@ -170,7 +171,7 @@ ON CONFLICT(id) DO UPDATE SET
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
             if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
+            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(destinationPath, SqliteOpenMode.ReadWriteCreate));
             destination.Open();
             source.BackupDatabase(destination);
             // Release only this backup destination's pool. A backup must never tear down pooled
