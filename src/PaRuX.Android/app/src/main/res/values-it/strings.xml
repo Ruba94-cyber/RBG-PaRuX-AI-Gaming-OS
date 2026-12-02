@@ -514,4 +514,14 @@
     <string name="media_seed">Seed (vuoto = casuale)</string>
     <string name="media_negative_prompt">Prompt negativo (facoltativo)</string>
     <string name="media_negative_prompt_hint">Descrivi cosa evitare. Solo i modelli immagine compatibili supportano questa opzione; gli altri la rifiutano. Lascia vuoto per usare il workflow originale.</string>
+    <string name="jobs_model_label">Modello per questa generazione</string>
+    <string name="jobs_model_pc_default">Usa il routing del PC</string>
+    <string name="jobs_model_stale">Selezione non disponibile</string>
+    <string name="jobs_model_details">%1$s — %2$s</string>
+    <string name="jobs_model_refresh">Aggiorna modelli</string>
+    <string name="jobs_model_loading">Verifica dei modelli installati…</string>
+    <string name="jobs_model_stale_hint">La selezione non è più verificata sul PC collegato. Sceglila di nuovo o seleziona esplicitamente il routing del PC.</string>
+    <string name="jobs_model_unavailable">Elenco modelli non disponibile. Il routing del PC resta disponibile.</string>
+    <string name="jobs_model_empty">Nessun modello compatibile selezionabile. Resta valida la policy di routing del PC.</string>
+    <string name="jobs_model_hint">Sono proposti solo modelli del catalogo compatibili e installati. Il modello predefinito del PC non cambia.</string>
 </resources>
