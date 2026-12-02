@@ -647,6 +647,9 @@ public sealed class MediaJobRequest
     /// <summary>Optional text-to-image negative conditioning, appended to the graph default.
     /// Unsupported models or non-image requests are refused rather than silently ignoring this field.</summary>
     public string? NegativePrompt { get; set; }
+    /// <summary>Optional shipped catalogue variant ID for this image, video or edit job only.
+    /// No path, installation, global activation or fallback is implied.</summary>
+    public string? MediaModelId { get; set; }
     public int Width { get; set; } = 1024;
     public int Height { get; set; } = 1024;
     public double DurationSeconds { get; set; } = 5;
