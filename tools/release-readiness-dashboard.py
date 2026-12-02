@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Evaluate an explicit PaRuX candidate evidence ledger; does not execute tests."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+
+GATES = (
+    "requirements", "gap_closure", "mandatory_tests", "ai", "gaming", "corporate",
+    "ux", "security", "performance", "packaging", "documentation", "repository",
+)
+STATES = {"PASS", "FAIL", "NOT RUN", "BLOCKED", "NOT APPLICABLE"}
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def evaluate(ledger):
+    if not isinstance(ledger, dict):
+        raise ValueError("evidence ledger must be an object")
+    candidate = ledger.get("candidateCommit")
+    if candidate is not None and (not isinstance(candidate, str) or not SHA.fullmatch(candidate)):
+        raise ValueError("candidateCommit must be a full lower-case Git SHA or null")
+    frozen = ledger.get("scopeFrozen")
+    if not isinstance(frozen, bool):
+        raise ValueError("scopeFrozen must be a Boolean")
+    checks = ledger.get("checks")
+    if not isinstance(checks, list):
+        raise ValueError("checks must be an array")
+    totals = {gate: Counter() for gate in GATES}
+    ids = set()
+    for check in checks:
+        if not isinstance(check, dict):
+            raise ValueError("check must be an object")
+        key, gate = check.get("id"), check.get("gate")
+        status = check.get("status")
+        if (not isinstance(key, str) or not key.strip() or key in ids or gate not in GATES
+                or not isinstance(status, str) or status not in STATES):
+            raise ValueError(f"duplicate or invalid check: {key!r}")
+        ids.add(key)
+        if status == "PASS":
+            proof = check.get("evidence")
+            if not isinstance(proof, str) or not proof.strip() or candidate is None or check.get("commit") != candidate:
+                raise ValueError(f"passing check {key} has no evidence for the candidate commit")
+        if status == "NOT APPLICABLE":
+            reason = check.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError(f"out-of-scope check {key} must have a reason")
+        totals[gate][status] += 1
+
+    def summary(count):
+        eligible = sum(count[s] for s in ("PASS", "FAIL", "NOT RUN", "BLOCKED"))
+        executed = count["PASS"] + count["FAIL"]
+        return {
+            "eligible": eligible,
+            "passed": count["PASS"],
+            "failed": count["FAIL"],
+            "blocked": count["BLOCKED"],
+            "notRun": count["NOT RUN"],
+            "notApplicable": count["NOT APPLICABLE"],
+            "completionPercent": round(100 * count["PASS"] / eligible, 2) if frozen and eligible else None,
+            "executed": executed,
+        }
+
+    gates = {gate: summary(count) for gate, count in totals.items()}
+    for gate, row in gates.items():
+        row["verified"] = frozen and row["eligible"] > 0 and row["eligible"] == row["passed"]
+    mandatory = gates["mandatory_tests"]
+    # A pass rate among executed tests is not the fraction of all required tests executed.
+    mandatory["executionPercent"] = round(100 * mandatory["executed"] / mandatory["eligible"], 2) if frozen and mandatory["eligible"] else None
+    mandatory["passRateAmongExecutedPercent"] = round(100 * mandatory["passed"] / mandatory["executed"], 2) if mandatory["executed"] else None
+    ready = candidate is not None and all(row["verified"] for row in gates.values())
+    return {
+        "candidateCommit": candidate,
+        "scopeFrozen": frozen,
+        "releaseReadiness": "VERIFIED — READY FOR SIGNING" if ready else "NOT READY",
+        "gates": gates,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ledger", type=Path, help="Candidate evidence JSON")
+    args = parser.parse_args()
+    with args.ledger.open(encoding="utf-8") as file:
+        dashboard = evaluate(json.load(file))
+    print(json.dumps(dashboard, indent=2, ensure_ascii=False))
+    return 0 if dashboard["releaseReadiness"].startswith("VERIFIED") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

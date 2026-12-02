@@ -14,6 +14,21 @@ plan records the later signed 4.10.0 release, which does not certify subsequent 
 | UX, security audit and performance | No current release-wide sign-off. The .NET Core dependency audit reported no vulnerable NuGet dependencies for the tested package graph; it does not cover WinUI, Android, native assets or product behavior |
 | Artifacts and signing handoff | No new candidate manifest or packages |
 
+## Candidate evidence dashboard
+
+```sh
+python3 tools/release-readiness-dashboard.py docs/release-evidence.json
+```
+
+The current ledger is a scoped starter, not a counted baseline. Before marking
+it frozen, reconcile the complete mandatory list against the canonical plan
+and scope decisions. Use one check per requirement, gap or test, mark
+`NOT APPLICABLE` with a reason, and tie each `PASS` to the same candidate SHA
+and inspectable evidence. An unfrozen denominator produces no completion
+percentages. The test pass rate among executed tests is distinct from mandatory
+test execution. Exit code 1 means `NOT READY`; the tool does not run tests, sign
+packages, or publish anything.
+
 > **2026-11-25:** the Standard Portable distribution is discontinued; the portable rows and paragraphs below are historical. Distributions: MSI, Corporate Lite (portable), APK.
 
 # Release readiness

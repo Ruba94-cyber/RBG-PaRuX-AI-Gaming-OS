@@ -1,0 +1,60 @@
+from pathlib import Path
+import runpy
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOL = runpy.run_path(str(ROOT / "tools" / "release-readiness-dashboard.py"))
+evaluate = TOOL["evaluate"]
+GATES = TOOL["GATES"]
+SHA = "1" * 40
+
+
+def complete():
+    return {
+        "scopeFrozen": True,
+        "candidateCommit": SHA,
+        "checks": [
+            {"id": gate, "gate": gate, "status": "PASS", "commit": SHA, "evidence": "test report"}
+            for gate in GATES
+        ],
+    }
+
+
+class ReadinessDashboardTests(unittest.TestCase):
+    def test_candidate_cannot_be_ready_with_mandatory_tests_unexecuted(self):
+        ledger = complete()
+        ledger["checks"].append({"id": "native-only", "gate": "mandatory_tests", "status": "BLOCKED"})
+        result = evaluate(ledger)
+        self.assertEqual(result["releaseReadiness"], "NOT READY")
+        self.assertEqual(result["gates"]["mandatory_tests"]["executionPercent"], 50)
+        self.assertEqual(result["gates"]["mandatory_tests"]["passRateAmongExecutedPercent"], 100)
+
+    def test_matching_full_evidence_and_frozen_scope_are_both_required(self):
+        ledger = complete()
+        self.assertIn("READY FOR SIGNING", evaluate(ledger)["releaseReadiness"])
+        ledger["scopeFrozen"] = False
+        result = evaluate(ledger)
+        self.assertIsNone(result["gates"]["requirements"]["completionPercent"])
+        self.assertEqual(result["releaseReadiness"], "NOT READY")
+
+    def test_mismatched_sha_and_duplicate_ids_rejected(self):
+        ledger = complete()
+        ledger["checks"][0]["commit"] = "2" * 40
+        with self.assertRaisesRegex(ValueError, "no evidence for the candidate"):
+            evaluate(ledger)
+        ledger = complete()
+        ledger["checks"].append(dict(ledger["checks"][0]))
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            evaluate(ledger)
+
+    def test_all_not_applicable_cannot_certify_gate(self):
+        ledger = complete()
+        ledger["checks"][0] = {"id": "requirements", "gate": "requirements", "status": "NOT APPLICABLE"}
+        with self.assertRaisesRegex(ValueError, "must have a reason"):
+            evaluate(ledger)
+        ledger["checks"][0]["reason"] = "Unrelated target platform"
+        self.assertEqual(evaluate(ledger)["releaseReadiness"], "NOT READY")
+
+
+if __name__ == "__main__":
+    unittest.main()

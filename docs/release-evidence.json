@@ -1,0 +1,19 @@
+{
+  "candidateCommit": null,
+  "scopeFrozen": false,
+  "checks": [
+    {"id": "requirements-reconciliation", "gate": "requirements", "status": "NOT RUN"},
+    {"id": "gap-reconciliation", "gate": "gap_closure", "status": "NOT RUN"},
+    {"id": "mandatory-windows-tests", "gate": "mandatory_tests", "status": "BLOCKED"},
+    {"id": "mandatory-android-pairing", "gate": "mandatory_tests", "status": "NOT RUN"},
+    {"id": "live-ai-regression", "gate": "ai", "status": "NOT RUN"},
+    {"id": "playnite-and-real-controller", "gate": "gaming", "status": "BLOCKED"},
+    {"id": "clean-offline-corporate", "gate": "corporate", "status": "BLOCKED"},
+    {"id": "native-ui", "gate": "ux", "status": "BLOCKED"},
+    {"id": "complete-security-review", "gate": "security", "status": "NOT RUN"},
+    {"id": "matched-gaming-fps", "gate": "performance", "status": "BLOCKED"},
+    {"id": "clean-package-lifecycle", "gate": "packaging", "status": "BLOCKED"},
+    {"id": "release-documents", "gate": "documentation", "status": "NOT RUN"},
+    {"id": "candidate-main-and-branches", "gate": "repository", "status": "NOT RUN"}
+  ]
+}
