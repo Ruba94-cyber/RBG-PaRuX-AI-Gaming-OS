@@ -38,6 +38,7 @@ DENY DELETE /api/v1/gaming/library/{id}
 DENY DELETE /api/v1/gaming/profiles/{id}
 DENY DELETE /api/v1/gaming/titles/{key}/launch-profile
 DENY DELETE /api/v1/group-chat/{id}
+DENY DELETE /api/v1/knowledge/ann
 DENY DELETE /api/v1/knowledge/sources/{id}
 DENY DELETE /api/v1/knowledge/web-sources/{id}
 DENY DELETE /api/v1/lifecycle/quantize
@@ -208,6 +209,7 @@ DENY GET /api/v1/group-chat/{id}
 DENY GET /api/v1/internet/search-providers
 DENY GET /api/v1/jobs
 DENY GET /api/v1/jobs/{id}
+DENY GET /api/v1/knowledge/ann
 DENY GET /api/v1/knowledge/reembed
 DENY GET /api/v1/knowledge/retrieval
 DENY GET /api/v1/knowledge/retrieval/plan
@@ -577,6 +579,7 @@ DENY POST /api/v1/images/generations
 DENY POST /api/v1/internet/search-providers
 DENY POST /api/v1/jobs
 DENY POST /api/v1/jobs/{id}/cancel
+DENY POST /api/v1/knowledge/ann/compare
 DENY POST /api/v1/knowledge/benchmark
 DENY POST /api/v1/knowledge/connectors
 DENY POST /api/v1/knowledge/delete-everything
