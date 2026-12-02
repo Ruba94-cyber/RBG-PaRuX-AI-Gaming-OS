@@ -141,6 +141,23 @@ public sealed class GamingDisplayTopologyTests
     }
 
     [Fact]
+    public void Injected_topology_can_run_headlessly_without_changing_the_native_platform_gate()
+    {
+        var injected = new GamingDisplayTopologyService(() => new[]
+        {
+            new GamingDisplayModeDto("test-monitor", true, 0, 0, 1920, 1080, 60)
+        });
+        Assert.Equal("test-monitor", Assert.Single(injected.Snapshot().Displays).DisplayId);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var native = new GamingDisplayTopologyService().Snapshot();
+            Assert.False(native.Supported);
+            Assert.Empty(native.Displays);
+        }
+    }
+
+    [Fact]
     public void Missing_platform_or_monitor_does_not_claim_HDR_or_available_displays()
     {
         var service = new GamingDisplayTopologyService(() => Array.Empty<GamingDisplayModeDto>());

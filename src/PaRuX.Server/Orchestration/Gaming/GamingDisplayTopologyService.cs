@@ -13,14 +13,22 @@ public sealed class GamingDisplayTopologyService
     private const int MaxMonitors = 16;
     private const int CurrentSettings = -1;
     private readonly Func<IReadOnlyList<GamingDisplayModeDto>> _read;
+    private readonly bool _requiresWindows;
 
-    public GamingDisplayTopologyService() : this(ReadWindowsTopology) { }
+    public GamingDisplayTopologyService()
+    {
+        _read = ReadWindowsTopology;
+        _requiresWindows = true;
+    }
+
+    // Fixture-only injection lets headless tests exercise the topology consumer without
+    // entering the native Windows reader or changing the production platform gate.
     internal GamingDisplayTopologyService(Func<IReadOnlyList<GamingDisplayModeDto>> read) =>
         _read = read ?? throw new ArgumentNullException(nameof(read));
 
     public GamingDisplaySnapshotDto Snapshot()
     {
-        if (!OperatingSystem.IsWindows())
+        if (_requiresWindows && !OperatingSystem.IsWindows())
             return new(false, "Display topology requires a Windows desktop.", Array.Empty<GamingDisplayModeDto>());
         try
         {
