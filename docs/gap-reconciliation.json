@@ -138,5 +138,26 @@
     "review_commit": "14ea27ce770aec8cb6a17883d47e561c28736067",
     "evidence": "After the explicit Console handoff fix, two idle observations proving the original owned Fullscreen process was replaced by owned Desktop can release eligible support apps, without delaying frontend return detection or interrupting known games. 50 linked Linux tests PASS.",
     "next_action": "Verify physical Playnite/XOutput close/mode-switch and external/manual opt-out; route direct Settings/launcher paths through equivalent lifecycle without changing focus."
+  },
+  {
+    "id": "AUD-20261201-9acd32c9caf75edd",
+    "status": "OPEN",
+    "review_commit": "9eab08511bae4ab908448886bf25e3b9112f1cf7",
+    "evidence": "Versioned desktop-owner discovery now describes existing local-file connectors without probing paths, enabling features or exposing paths/credentials. Legacy local status/preview also require desktop ownership. 29 real Core tests passed on Linux.",
+    "next_action": "Implement delegated Microsoft/Google grants and scoped reads, expiry/revocation, explicit write approval and cross-app workflows; no provider integration is implied."
+  },
+  {
+    "id": "AUD-20261201-348838267a5be3f4",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "13529643ba1d7430ddb28ec0af8801c7f1344b62",
+    "evidence": "Core enforces idle and absolute paired-device token expiry; 19 RemoteAccessPairingHardeningTests passed. Desktop Settings now displays expiry and re-pair guidance in Italian/English; 16 linked UI/policy tests passed.",
+    "next_action": "Verify live re-pair, revocation and expired UI with phone and actual private IPv4 Windows LAN. Linux host lacks the prerequisites for the two actual native LAN scenarios."
+  },
+  {
+    "id": "AUD-20261201-9dcef275b95e9c5c",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "98bb9f7eb2685277bebc36824ca8e7efad2b2bb6",
+    "evidence": "Core uses an actually bindable loopback port and publishes it in its discovery bootstrap. Both local CorePortSelectionTests passed using Linux sockets.",
+    "next_action": "Verify Windows excluded port ranges and a native shell/Core startup handoff after the preferred port is unavailable."
   }
 ]
