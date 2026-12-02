@@ -9,6 +9,8 @@ import android.util.Base64
 import java.io.ByteArrayOutputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -113,7 +115,7 @@ fun JobsScreen(viewModel: JobsViewModel) {
             isSubmitting = state.isSubmitting,
             submissionError = state.submissionError,
             onCreate = { type, prompt, sourceImageBase64, options ->
-                viewModel.createJob(type, prompt, sourceImageBase64,
+                viewModel.createJob(type, prompt, sourceImageBase64, options = options,
                     onAccepted = { showCreateDialog = false })
             }
         )
@@ -174,7 +176,7 @@ private fun CreateJobDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.jobs_generate)) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = type == "image", onClick = { type = "image" }, label = { Text(stringResource(R.string.jobs_image)) })
                     FilterChip(selected = type == "video", onClick = { type = "video" }, label = { Text(stringResource(R.string.jobs_video)) })
@@ -207,8 +209,9 @@ private fun CreateJobDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onCreate(type, prompt, sourceImageBase64, advanced) },
+                onClick = { onCreate(type, prompt, if (type == "edit") sourceImageBase64 else null, advanced) },
                 enabled = !isSubmitting && prompt.isNotBlank() && advanced.seedIsValid
+                    && (type != "image" || advanced.negativePromptIsValid)
                     && (type != "edit" || sourceImageBase64 != null)
             ) { Text(stringResource(if (isSubmitting) R.string.jobs_submitting else R.string.jobs_generate)) }
         },
@@ -239,6 +242,22 @@ private fun AdvancedOptionsSection(type: String, options: MediaAdvancedOptions, 
                 }
             }
         }
+        if (type == "image") {
+            OutlinedTextField(
+                value = options.negativePromptText,
+                onValueChange = { onChange(options.copy(negativePromptText = it.take(MediaAdvancedOptions.MAX_NEGATIVE_PROMPT))) },
+                label = { Text(stringResource(R.string.media_negative_prompt)) },
+                isError = !options.negativePromptIsValid,
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            )
+            Text(stringResource(R.string.media_negative_prompt_hint),
+                style = MaterialTheme.typography.bodySmall)
+        }
+        // Image steps are set by the selected checkpoint's sampler contract,
+        // not by the video quality preset. Do not promise an ignored setting.
+        if (type == "video") {
         Text(stringResource(R.string.media_quality), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MediaQuality.values().forEach { quality ->
@@ -255,7 +274,6 @@ private fun AdvancedOptionsSection(type: String, options: MediaAdvancedOptions, 
                 )
             }
         }
-        if (type == "video") {
             Text(stringResource(R.string.media_duration), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(3, 5, 8).forEach { seconds ->
