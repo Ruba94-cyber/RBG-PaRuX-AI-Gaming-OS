@@ -159,6 +159,32 @@ public sealed class MediaJobService
     public MediaJobStatus? Get(string id) =>
         _jobs.TryGetValue(id, out Entry? entry) ? Snapshot(entry, includePayload: true) : null;
 
+    /// <summary>Lightweight, path-free status for clients that poll a single job.</summary>
+    public MediaJobStatus? GetMetadata(string id) =>
+        _jobs.TryGetValue(id, out Entry? entry) ? MetadataStatus(Snapshot(entry, includePayload: false)) : null;
+
+    internal static MediaJobStatus MetadataStatus(MediaJobStatus snapshot)
+    {
+        // Only fixed stage vocabulary; runtime messages may contain paths or
+        // private input. Keep diagnostic details in the existing desktop view.
+        snapshot.Stage = snapshot.Status switch
+        {
+            "queued" => "Queued", "running" => "Running", "cancelling" => "Cancelling",
+            "completed" => "Completed", "failed" => "Failed", "cancelled" => "Cancelled",
+            _ => "Unknown"
+        };
+        snapshot.Error = null;
+        snapshot.ErrorDetail = null;
+        snapshot.ErrorCode = null;
+        if (snapshot.Asset is { } asset)
+        {
+            asset.Base64Data = string.Empty;
+            asset.FilePath = null;
+            asset.FileName = asset.FileName.Replace('\\', '/').Split('/').Last();
+        }
+        return snapshot;
+    }
+
     public bool Cancel(string id)
     {
         if (!_jobs.TryGetValue(id, out Entry? entry)) return false;
