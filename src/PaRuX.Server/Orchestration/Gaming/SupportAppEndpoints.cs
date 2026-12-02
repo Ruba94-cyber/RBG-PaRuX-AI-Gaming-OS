@@ -33,14 +33,14 @@ public static class SupportAppEndpoints
         app.MapPost("/api/v1/gaming/support-apps/start", async (SupportAppStore store, SupportAppRunner runner, LocalRuntimeService runtime, CancellationToken ct) =>
         {
             if (runtime.GamingMode) return Results.Conflict(new { error = "Leave Gaming before starting the support apps." });
-            await runner.StartAsync(ct);
-            return Results.Ok(BuildStatus(store.Load(), runner));
+            var results = await runner.StartAsync(ct);
+            return Results.Ok(BuildStatus(store.Load(), runner, results));
         }).RequireDesktopOwner();
 
         app.MapPost("/api/v1/gaming/support-apps/stop", async (SupportAppStore store, SupportAppRunner runner, CancellationToken ct) =>
         {
-            await runner.StopAsync(ct);
-            return Results.Ok(BuildStatus(store.Load(), runner));
+            var results = await runner.StopAsync(ct);
+            return Results.Ok(BuildStatus(store.Load(), runner, results));
         }).RequireDesktopOwner();
 
         app.MapPost("/api/v1/gaming/support-apps/install", async (SupportAppInstallRequest request, SupportAppInstaller installer, SupportAppStore store, SupportAppRunner runner, CancellationToken ct) =>
@@ -59,12 +59,15 @@ public static class SupportAppEndpoints
         }).RequireDesktopOwner();
     }
 
-    private static SupportAppStatus BuildStatus(SupportAppListState state, SupportAppRunner runner)
+    private static SupportAppStatus BuildStatus(SupportAppListState state, SupportAppRunner runner,
+        IReadOnlyList<SupportAppResult>? operationResults = null)
     {
         string root = SupportAppPolicy.ManagedRoot;
         return new SupportAppStatus(
             state.Enabled,
             state.Apps.Select(e => new SupportAppRow(e, SupportAppPolicy.OwnershipOf(e, root), SupportAppPolicy.Validate(e), runner.IsRunningNow(e))).ToArray(),
-            runner.LastRun, state.Damaged, SupportAppLimits.MaxApps, root);
+            // GET and other non-run responses show the latest run. A start/stop response
+            // must describe its own operation even if another run has already published.
+            operationResults ?? runner.LastRun, state.Damaged, SupportAppLimits.MaxApps, root);
     }
 }

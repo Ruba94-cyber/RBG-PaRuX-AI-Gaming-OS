@@ -14,6 +14,9 @@ namespace PaRuX;
 public sealed partial class MainWindow
 {
     private int _playniteWatchRunning;
+    private long _playniteConsoleEpoch;
+    private readonly SemaphoreSlim _consoleLaunchAdmission = new(1, 1);
+    private readonly ConsoleSupportAppLifecycle _consoleSupportApps = new(Log.Write);
 
     internal static string? PlayniteDisplayId()
     {
@@ -53,6 +56,7 @@ public sealed partial class MainWindow
     /// </summary>
     internal async Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync(bool explicitRequest = false)
     {
+        if (!_consoleLaunchAdmission.Wait(0)) return ConsolePlayniteStartResult.Unavailable;
         try
         {
             if (App.IsShuttingDown || _playniteConsoleHandoffActive)
@@ -80,17 +84,20 @@ public sealed partial class MainWindow
                 return ConsolePlayniteStartResult.Unavailable;
 
             _playniteConsoleHandoffActive = true;
+            Interlocked.Increment(ref _playniteConsoleEpoch);
             RaisePlayniteFullscreen();
             _ = ApplyConsolePowerProfileAsync();
             _ = ApplyConsoleGameBarBlockAsync();
-            _ = StartConsoleSupportAppsAsync();
-            if (result.Value!.Outcome == "started" || status.Session.PaRuXLaunchedPlaynite)
-                BeginPlayniteReturnWatch(status.Session.PaRuXLaunchedClosedCounter);
-            else
-                // An existing user-owned Fullscreen cannot increment our owned-close
-                // counter. Observe its exit for state cleanup, never to steal focus.
-                BeginPlayniteReturnWatch(watchExternalClose: true,
-                    externalInitiallyRunning: status.Session.PlayniteRunning || status.Component.Running);
+            ConsoleSupportAppLifecycle.Session? support = _consoleSupportApps.TryBegin(
+                CanStartConsoleSupportAppsAsync, StartConsoleSupportAppsAsync, StopConsoleSupportAppsAsync);
+            bool watchExternalClose = result.Value!.Outcome != "started" && !status.Session.PaRuXLaunchedPlaynite;
+            // An existing user-owned Fullscreen cannot increment our owned-close counter. Observe
+            // its exit for cleanup, never to steal focus. Console owns a dedicated watch even if
+            // the generic return watch is already running.
+            BeginPlayniteReturnWatchCore(status.Session.PaRuXLaunchedClosedCounter, forceReturn: false,
+                watchExternalClose: watchExternalClose,
+                externalInitiallyRunning: status.Session.PlayniteRunning || status.Component.Running,
+                consoleHandoffWatcher: true, support: support);
             return ConsolePlayniteStartResult.Fullscreen;
         }
         catch (Exception ex)
@@ -98,6 +105,7 @@ public sealed partial class MainWindow
             Log.Write("Playnite-first Console handoff failed: " + ex.GetType().Name);
             return ConsolePlayniteStartResult.Unavailable;
         }
+        finally { _consoleLaunchAdmission.Release(); }
     }
 
     /// <summary>Hides PaRuX behind Playnite Fullscreen. The AI keeps running; Playnite closing (or a pad action) brings PaRuX back.</summary>
@@ -160,10 +168,21 @@ public sealed partial class MainWindow
     /// handoff always returns; Playnite started by the user, or while a game runs, never moves PaRuX.
     /// </summary>
     internal void BeginPlayniteReturnWatch(long? beforeLaunchCounter = null, bool forceReturn = false,
-        bool watchExternalClose = false, bool externalInitiallyRunning = false)
+        bool watchExternalClose = false, bool externalInitiallyRunning = false) =>
+        BeginPlayniteReturnWatchCore(beforeLaunchCounter, forceReturn, watchExternalClose, externalInitiallyRunning,
+            consoleHandoffWatcher: false, support: null);
+
+    private void BeginPlayniteReturnWatchCore(long? beforeLaunchCounter, bool forceReturn,
+        bool watchExternalClose, bool externalInitiallyRunning, bool consoleHandoffWatcher,
+        ConsoleSupportAppLifecycle.Session? support)
     {
-        if (Interlocked.Exchange(ref _playniteWatchRunning, 1) == 1) return;
-        bool consoleHandoffWatcher = _playniteConsoleHandoffActive;
+        long consoleEpoch = Volatile.Read(ref _playniteConsoleEpoch);
+        if (!consoleHandoffWatcher &&
+            (_playniteConsoleHandoffActive || Interlocked.Exchange(ref _playniteWatchRunning, 1) == 1)) return;
+
+        bool CanReturn() => !App.IsShuttingDown && consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch)
+            && (consoleHandoffWatcher || !_playniteConsoleHandoffActive);
+
         bool force = forceReturn || (consoleHandoffWatcher && !watchExternalClose);
         string returnLine = consoleHandoffWatcher
             ? "Playnite-first Console handoff: Playnite closed, returning to PaRuX"
@@ -175,21 +194,33 @@ public sealed partial class MainWindow
                 PlayniteReturnWatchOutcome outcome = await PlayniteReturnWatcher.RunAsync(
                     async ct => (await PlayniteClient.Current.GetLiveStatusAsync(ct)).Value,
                     (delay, ct) => Task.Delay(delay, ct),
-                    () => App.IsShuttingDown,
+                    () => App.IsShuttingDown || (!consoleHandoffWatcher && consoleEpoch != Volatile.Read(ref _playniteConsoleEpoch)),
                     Log.Write,
                     beforeLaunchCounter, force, watchExternalClose, externalInitiallyRunning,
                     returnLine, TimeSpan.FromSeconds(3));
-                if (consoleHandoffWatcher) _playniteConsoleHandoffActive = false;
-                if (outcome == PlayniteReturnWatchOutcome.Returned && !App.IsShuttingDown)
-                    if (!_dispatcher.TryEnqueue(ReturnToPaRuXAfterPlaynite)) Log.Write("Playnite return: the UI queue refused the request.");
+                if (outcome == PlayniteReturnWatchOutcome.Returned && CanReturn())
+                    if (!_dispatcher.TryEnqueue(() => { if (CanReturn()) ReturnToPaRuXAfterPlaynite(); }))
+                        Log.Write("Playnite return: the UI queue refused the request.");
             }
             catch (Exception ex) { Log.Write("Playnite return watch stopped: " + ex.GetType().Name); }
             finally
             {
-                // Avoid a permanently stuck Console state after a provider failure, a cancelled watch or the bounded idle
-                // timeout; never auto-focus here.
-                if (consoleHandoffWatcher) { _playniteConsoleHandoffActive = false; _ = RestoreConsolePowerProfileAsync(); _ = RestoreConsoleGameBarBlockAsync(); _ = StopConsoleSupportAppsAsync(); }
-                Interlocked.Exchange(ref _playniteWatchRunning, 0);
+                if (consoleHandoffWatcher)
+                {
+                    try
+                    {
+                        _ = RestoreConsolePowerProfileAsync();
+                        _ = RestoreConsoleGameBarBlockAsync();
+                        if (support is not null) await support.EndAsync();
+                    }
+                    finally
+                    {
+                        // Do not admit another Console start while the old support-app Stop
+                        // could still run. A provider failure/timeout must not stick the UI.
+                        _playniteConsoleHandoffActive = false;
+                    }
+                }
+                else Interlocked.Exchange(ref _playniteWatchRunning, 0);
             }
         });
     }

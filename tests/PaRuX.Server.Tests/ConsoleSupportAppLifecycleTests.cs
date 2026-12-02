@@ -1,0 +1,183 @@
+using System.Collections.Concurrent;
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class ConsoleSupportAppLifecycleTests
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    [Fact]
+    public async Task Exiting_during_preflight_cancels_even_a_late_success_without_starting_or_stopping()
+    {
+        var sequence = new ConcurrentQueue<string>();
+        var lifecycle = new ConsoleSupportAppLifecycle(sequence.Enqueue);
+        var preflight = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken preflightToken = default;
+        var session = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            ct => { preflightToken = ct; return preflight.Task; }, Started, Stopped));
+        Task ended = session.EndAsync();
+        Assert.True(preflightToken.IsCancellationRequested);
+        Assert.True(preflightToken.WaitHandle.WaitOne(0));
+        Assert.False(ended.IsCompleted);
+        Assert.Null(lifecycle.TryBegin(_ => Task.FromResult(true), Started, Stopped));
+
+        preflight.SetResult(true); // Deliberately ignores cancellation.
+        await ended.WaitAsync(Timeout);
+        Assert.Empty(sequence);
+        Assert.Throws<ObjectDisposedException>(() => preflightToken.WaitHandle);
+
+        var next = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true), Started, Stopped));
+        await next.EndAsync().WaitAsync(Timeout);
+        Assert.Equal(new[] { "start", "stop" }, sequence.ToArray());
+
+        Task Started() { sequence.Enqueue("start"); return Task.CompletedTask; }
+        Task<bool> Stopped() { sequence.Enqueue("stop"); return Task.FromResult(true); }
+    }
+
+    [Fact]
+    public async Task Dispatched_start_settles_then_one_stop_completes_before_new_admission()
+    {
+        var sequence = new ConcurrentQueue<string>();
+        var lifecycle = new ConsoleSupportAppLifecycle(sequence.Enqueue);
+        var startReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true),
+            async () =>
+            {
+                sequence.Enqueue("start sent");
+                await startReply.Task;
+                sequence.Enqueue("start answered");
+            },
+            async () =>
+            {
+                sequence.Enqueue("stop sent");
+                stopSent.SetResult();
+                await stopReply.Task;
+                sequence.Enqueue("stop answered");
+                return true;
+            }));
+        Task ended = session.EndAsync();
+        Assert.Same(ended, session.EndAsync());
+        Assert.Equal(new[] { "start sent" }, sequence.ToArray());
+        Assert.Null(lifecycle.TryBegin(_ => Task.FromResult(true), NoOp, Confirmed));
+
+        startReply.SetResult();
+        await stopSent.Task.WaitAsync(Timeout);
+        Assert.False(ended.IsCompleted);
+        Assert.Null(lifecycle.TryBegin(_ => Task.FromResult(true), NoOp, Confirmed));
+
+        stopReply.SetResult();
+        await ended.WaitAsync(Timeout);
+        Assert.Equal(new[] { "start sent", "start answered", "stop sent", "stop answered" }, sequence.ToArray());
+        var next = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(false), NoOp, Confirmed));
+        await next.EndAsync().WaitAsync(Timeout);
+    }
+
+    [Fact]
+    public async Task Ambiguous_start_failure_still_requests_stop_and_unconfirmed_stop_blocks_automatic_restart()
+    {
+        var sequence = new ConcurrentQueue<string>();
+        var lifecycle = new ConsoleSupportAppLifecycle(sequence.Enqueue);
+        var session = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true),
+            () => Task.FromException(new InvalidOperationException("ambiguous response")),
+            () => Task.FromException<bool>(new TimeoutException("no confirmation"))));
+
+        await session.EndAsync().WaitAsync(Timeout);
+        Assert.Equal(new[]
+        {
+            "Console support apps start failed: InvalidOperationException",
+            "Console support apps stop not confirmed: TimeoutException"
+        }, sequence.ToArray());
+        Assert.Null(lifecycle.TryBegin(_ => Task.FromResult(true), NoOp, Confirmed));
+    }
+
+    [Fact]
+    public async Task Disabled_preflight_does_not_send_a_start_or_stop()
+    {
+        var lifecycle = new ConsoleSupportAppLifecycle(_ => { });
+        int mutations = 0;
+        var session = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(false), Mutate, Stop));
+
+        await session.EndAsync().WaitAsync(Timeout);
+        Assert.Equal(0, mutations);
+
+        Task Mutate() { Interlocked.Increment(ref mutations); return Task.CompletedTask; }
+        Task<bool> Stop() { Interlocked.Increment(ref mutations); return Task.FromResult(true); }
+    }
+
+    [Theory]
+    [InlineData(false, null, true)]
+    [InlineData(false, SupportAppOutcome.Stopped, true)]
+    [InlineData(false, SupportAppOutcome.NotStopped, false)]
+    [InlineData(false, SupportAppOutcome.Started, false)]
+    [InlineData(true, null, false)]
+    [InlineData(true, SupportAppOutcome.Stopped, false)]
+    public async Task Stop_requires_confirmed_results_before_admitting_a_successor(
+        bool damaged, SupportAppOutcome? outcome, bool expected)
+    {
+        var status = new SupportAppStatus(true,
+            new[] { new SupportAppRow(new SupportAppEntry("helper", "Helper", "placeholder.exe"), ComponentOwnership.USER_MANAGED, null, false) },
+            outcome.HasValue
+                ? new[] { new SupportAppResult("helper", "Helper", outcome.Value, "Core result", 0) }
+                : Array.Empty<SupportAppResult>(),
+            damaged, SupportAppLimits.MaxApps, string.Empty);
+        var lifecycle = new ConsoleSupportAppLifecycle(_ => { });
+        var session = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true), NoOp, () => Task.FromResult(ConsoleSupportAppLifecycle.IsStopConfirmed(status))));
+
+        await session.EndAsync().WaitAsync(Timeout);
+        var next = lifecycle.TryBegin(_ => Task.FromResult(false), NoOp, Confirmed);
+        Assert.Equal(expected, next is not null);
+        if (next is not null) await next.EndAsync().WaitAsync(Timeout);
+    }
+
+    [Fact]
+    public void The_console_watch_ends_its_own_session_before_releasing_handoff_admission()
+    {
+        string view = ReadSource("src", "PaRuX.App", "MainWindow.PlayniteStartup.cs");
+
+        Assert.Contains("_consoleSupportApps.TryBegin(", view);
+        Assert.Contains("consoleHandoffWatcher: true, support: support", view);
+        Assert.Contains("if (!consoleHandoffWatcher &&", view);
+        int end = view.IndexOf("await support.EndAsync()", StringComparison.Ordinal);
+        int release = view.LastIndexOf("_playniteConsoleHandoffActive = false;", StringComparison.Ordinal);
+        Assert.InRange(end, 0, release - 1);
+    }
+
+    [Theory]
+    [InlineData("start", "StartAsync")]
+    [InlineData("stop", "StopAsync")]
+    public void Mutation_routes_report_their_own_results_not_the_runners_shared_latest(string route, string method)
+    {
+        string endpoints = ReadSource("src", "PaRuX.Server", "Orchestration", "Gaming", "SupportAppEndpoints.cs");
+        string marker = $"app.MapPost(\"/api/v1/gaming/support-apps/{route}\"";
+        int start = endpoints.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string body = endpoints[start..endpoints.IndexOf("}).RequireDesktopOwner()", start, StringComparison.Ordinal)];
+        Assert.Contains($"var results = await runner.{method}(ct);", body);
+        Assert.Contains("BuildStatus(store.Load(), runner, results)", body);
+        Assert.DoesNotContain("BuildStatus(store.Load(), runner))", body);
+        Assert.Contains("operationResults ?? runner.LastRun", endpoints);
+        Assert.Contains("Results.Ok(BuildStatus(store.Load(), runner))).RequireDesktopOwner();", endpoints);
+    }
+
+    private static string ReadSource(params string[] relative)
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        return File.ReadAllText(Path.Combine(new[] { root.FullName }.Concat(relative).ToArray()));
+    }
+
+    private static Task NoOp() => Task.CompletedTask;
+    private static Task<bool> Confirmed() => Task.FromResult(true);
+}

@@ -1,0 +1,110 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using PaRuX.Contracts;
+
+namespace PaRuX.Services;
+
+/// <summary>Orders a Console session's support-app requests; only Core decides which processes it owns.</summary>
+internal sealed class ConsoleSupportAppLifecycle(Action<string> log)
+{
+    private readonly object _gate = new();
+    private Session? _active;
+    private bool _stopUnconfirmed;
+
+    public Session? TryBegin(Func<CancellationToken, Task<bool>> preflight, Func<Task> start, Func<Task<bool>> stop)
+    {
+        lock (_gate)
+        {
+            if (_active is not null || _stopUnconfirmed) return null;
+            return _active = new Session(this, preflight, start, stop, log);
+        }
+    }
+
+    // Core reports Stopped even if the exact PID has already exited. The broad name-based
+    // "Running" probe is not proof of exact absence after Core reported NotStopped.
+    internal static bool IsStopConfirmed(SupportAppStatus status) =>
+        !status.Damaged && status.LastRun?.All(result => result.Outcome == SupportAppOutcome.Stopped) == true;
+
+    private void Release(Session session, bool stopConfirmed)
+    {
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_active, session)) return;
+            // Do not let a late, unconfirmed stop request race the next automatic start.
+            _stopUnconfirmed = !stopConfirmed;
+            _active = null;
+        }
+    }
+
+    internal sealed class Session
+    {
+        private readonly ConsoleSupportAppLifecycle _owner;
+        private readonly Func<Task<bool>> _stop;
+        private readonly Action<string> _log;
+        private readonly CancellationTokenSource _beforeDispatch = new();
+        private readonly object _endGate = new();
+        private readonly Task _startup;
+        private Task? _ending;
+        private bool _startDispatched;
+
+        internal Session(ConsoleSupportAppLifecycle owner, Func<CancellationToken, Task<bool>> preflight,
+            Func<Task> start, Func<Task<bool>> stop, Action<string> log)
+        {
+            _owner = owner;
+            _stop = stop;
+            _log = log;
+            _startup = RunStartAsync(preflight, start);
+        }
+
+        public Task EndAsync()
+        {
+            lock (_endGate) return _ending ??= RunEndAsync();
+        }
+
+        private async Task RunStartAsync(Func<CancellationToken, Task<bool>> preflight, Func<Task> start)
+        {
+            try
+            {
+                CancellationToken ct = _beforeDispatch.Token;
+                if (!await preflight(ct).ConfigureAwait(false)) return;
+                Task dispatched;
+                lock (_endGate)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    // The Console may end during POST /start. Never cancel it from the shell:
+                    // an HTTP cancellation is not proof Core didn't launch a process.
+                    _startDispatched = true;
+                    dispatched = start();
+                }
+                await dispatched.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!_startDispatched && _beforeDispatch.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex) { _log("Console support apps start failed: " + ex.GetType().Name); }
+        }
+
+        private async Task RunEndAsync()
+        {
+            bool stopConfirmed = false;
+            try
+            {
+                try { await _beforeDispatch.CancelAsync().ConfigureAwait(false); }
+                catch (AggregateException ex) { _log("Console support apps preflight cancellation failed: " + ex.GetType().Name); }
+
+                await _startup.ConfigureAwait(false);
+                // No start was sent: don't touch apps that could have been started outside this session.
+                stopConfirmed = !_startDispatched || await _stop().ConfigureAwait(false);
+                if (!stopConfirmed) _log("Console support apps stop not confirmed by Core.");
+            }
+            catch (Exception ex) { _log("Console support apps stop not confirmed: " + ex.GetType().Name); }
+            finally
+            {
+                _beforeDispatch.Dispose();
+                _owner.Release(this, stopConfirmed);
+            }
+        }
+    }
+}

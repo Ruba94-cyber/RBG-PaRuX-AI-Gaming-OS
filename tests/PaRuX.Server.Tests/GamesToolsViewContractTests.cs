@@ -136,10 +136,14 @@ public sealed class GamesToolsViewContractTests
         int handoff = start.IndexOf("internal async Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync", StringComparison.Ordinal);
         Assert.True(handoff > 0);
         string body = start[handoff..start.IndexOf("internal void MinimizeForPlayniteConsole()", handoff, StringComparison.Ordinal)];
-        foreach (string hook in new[] { "PlayniteModes.Console", "ApplyConsolePowerProfileAsync()", "ApplyConsoleGameBarBlockAsync()", "StartConsoleSupportAppsAsync()" })
+        foreach (string hook in new[] { "PlayniteModes.Console", "ApplyConsolePowerProfileAsync()", "ApplyConsoleGameBarBlockAsync()",
+            "CanStartConsoleSupportAppsAsync, StartConsoleSupportAppsAsync, StopConsoleSupportAppsAsync", "consoleHandoffWatcher: true, support: support" })
             Assert.Contains(hook, body, StringComparison.Ordinal);
-        // ...and every exit path restores them.
-        Assert.Contains("RestoreConsolePowerProfileAsync(); _ = RestoreConsoleGameBarBlockAsync(); _ = StopConsoleSupportAppsAsync();", start, StringComparison.Ordinal);
+        // The Console-owned watcher restores power and Game Bar and awaits the support
+        // session's ordered cleanup (only dispatched starts require a matching stop).
+        Assert.Contains("RestoreConsolePowerProfileAsync();", start, StringComparison.Ordinal);
+        Assert.Contains("RestoreConsoleGameBarBlockAsync();", start, StringComparison.Ordinal);
+        Assert.Contains("await support.EndAsync()", start, StringComparison.Ordinal);
 
         // Reachable from the Games tools page, the Gaming-tab footer button, the command palette, sign-in start and the pad.
         Assert.Contains("OpenPlayniteAsync(PlayniteLauncherAction.Console)", Read("src", "PaRuX.App", "Views", "GamesToolsView.cs"), StringComparison.Ordinal);

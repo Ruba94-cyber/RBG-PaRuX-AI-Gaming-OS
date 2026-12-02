@@ -168,25 +168,25 @@ public sealed partial class MainWindow
         finally { _consoleRoutingInProgress = false; }
     }
 
-    /// <summary>Starts the owner's support apps (off unless the list is on). Called with the existing Console power/Game Bar hooks; never blocks the UI.</summary>
-    internal async Task StartConsoleSupportAppsAsync()
+    private static async Task<bool> CanStartConsoleSupportAppsAsync(CancellationToken ct)
     {
-        try
-        {
-            if (App.IsShuttingDown) return;
-            SupportAppStatus status = await SupportAppClient.Current.GetAsync(CancellationToken.None);
-            if (!status.Enabled || status.Apps.Count == 0) return;
-            StartupTimingRecorder timing = NewTimingRecorder();
-            timing.Mark("support apps: start requested");
-            SupportAppStatus after = await SupportAppClient.Current.StartAsync(CancellationToken.None);
-            timing.Mark("support apps: " + string.Join(", ", after.LastRun.Select(r => r.Id + "=" + r.Outcome + "/" + r.ElapsedMs + "ms")));
-        }
-        catch (Exception ex) { Log.Write("Support apps start failed: " + ex.GetType().Name); }
+        if (App.IsShuttingDown) return false;
+        SupportAppStatus status = await SupportAppClient.Current.GetAsync(ct).ConfigureAwait(false);
+        return !App.IsShuttingDown && status.Enabled && !status.Damaged
+            && status.Apps.Any(app => app.Entry.Enabled && app.Entry.StartWithConsole);
     }
 
-    internal async Task StopConsoleSupportAppsAsync()
+    private static async Task StartConsoleSupportAppsAsync()
     {
-        try { await SupportAppClient.Current.StopAsync(CancellationToken.None); }
-        catch (Exception ex) { Log.Write("Support apps stop failed: " + ex.GetType().Name); }
+        StartupTimingRecorder timing = NewTimingRecorder();
+        timing.Mark("support apps: start requested");
+        SupportAppStatus after = await SupportAppClient.Current.StartAsync(CancellationToken.None).ConfigureAwait(false);
+        timing.Mark("support apps: " + string.Join(", ", after.LastRun.Select(r => r.Id + "=" + r.Outcome + "/" + r.ElapsedMs + "ms")));
+    }
+
+    private static async Task<bool> StopConsoleSupportAppsAsync()
+    {
+        SupportAppStatus status = await SupportAppClient.Current.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        return ConsoleSupportAppLifecycle.IsStopConfirmed(status);
     }
 }
