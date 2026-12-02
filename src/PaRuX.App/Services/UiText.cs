@@ -16,6 +16,11 @@ namespace PaRuX.Services
 
         public static string Pick(string en, string? it) => Pick(en, it, IsItalian);
 
+        public static string? PairedDeviceExpiryNotice(bool expired, bool? italian = null) =>
+            expired ? Pick("Pairing expired. Pair this device again to restore access.",
+                "Associazione scaduta. Associa di nuovo il dispositivo per ripristinare l'accesso.",
+                italian ?? IsItalian) : null;
+
         public static string Pick(string en, string? it, bool italian) =>
             italian && !string.IsNullOrWhiteSpace(it) ? it! : en;
     }

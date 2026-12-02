@@ -96,6 +96,33 @@ public sealed class UiLocalizationHookTests
         }
     }
 
+    [Theory]
+    [InlineData(true, false, "Pairing expired. Pair this device again to restore access.")]
+    [InlineData(true, true, "Associazione scaduta. Associa di nuovo il dispositivo per ripristinare l'accesso.")]
+    [InlineData(false, false, null)]
+    [InlineData(false, true, null)]
+    public void Expired_pairing_offers_instructions_in_the_active_language_without_relabeling_current_pairs(
+        bool expired, bool italian, string? expected)
+    {
+        Assert.Equal(expected, UiText.PairedDeviceExpiryNotice(expired, italian));
+    }
+
+    [Fact]
+    public void Both_device_surfaces_publish_expiry_to_text_and_accessibility_without_removing_revoke()
+    {
+        string views = Path.Combine(FindRepositoryRoot(), "src", "PaRuX.App", "Views");
+        string lan = File.ReadAllText(Path.Combine(views, "SettingsView.xaml.cs"));
+        string roles = File.ReadAllText(Path.Combine(views, "SettingsView.OwnerRecords.cs"));
+
+        Assert.Contains("UiText.PairedDeviceExpiryNotice(device.Expired)", lan);
+        Assert.Contains("UiText.PairedDeviceExpiryNotice(device.Expired)", roles);
+        Assert.Contains("SetHelpText(revoke, expiry)", lan);
+        Assert.Contains("SetHelpText(choice, expiry)", roles);
+        Assert.Contains("RemoteAccessClient.Current.RevokeAsync", lan);
+        Assert.Contains("device.Name + \" · \" + lastSeen + (expiry == null ? string.Empty", lan);
+        Assert.Contains("Line(expiry == null ? device.Name : device.Name + \" · \" + expiry)", roles);
+    }
+
     [Fact]
     public void Localized_xaml_declares_the_hook_namespace_and_parses()
     {

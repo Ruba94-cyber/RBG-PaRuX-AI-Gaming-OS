@@ -3456,8 +3456,11 @@ namespace PaRuX.Views
                 string lastSeen = device.LastSeenUtc.HasValue
                     ? "Last seen " + device.LastSeenUtc.Value.ToLocalTime().ToString("g")
                     : "Never connected";
-                row.Children.Add(new TextBlock { Text = device.Name + " · " + lastSeen, TextWrapping = TextWrapping.Wrap });
+                string? expiry = UiText.PairedDeviceExpiryNotice(device.Expired);
+                string summary = device.Name + " · " + lastSeen + (expiry == null ? string.Empty : " · " + expiry);
+                row.Children.Add(new TextBlock { Text = summary, TextWrapping = TextWrapping.Wrap });
                 var revoke = new Button { Content = T("Revoke", "Revoca"), Tag = device.Id };
+                if (expiry != null) Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(revoke, expiry);
                 revoke.Click += async (s, e) =>
                 {
                     try

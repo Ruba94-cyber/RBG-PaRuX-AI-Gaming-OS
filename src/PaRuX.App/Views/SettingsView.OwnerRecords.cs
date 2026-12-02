@@ -126,9 +126,11 @@ namespace PaRuX.Views
                     var row = new Grid { ColumnSpacing = 8 };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    row.Children.Add(Line(device.Name));
+                    string? expiry = UiText.PairedDeviceExpiryNotice(device.Expired);
+                    row.Children.Add(Line(expiry == null ? device.Name : device.Name + " · " + expiry));
                     var choice = new ComboBox { MinWidth = 180, IsEnabled = policy.StoreHealthy };
                     AutomationProperties.SetName(choice, T("Access for ", "Accesso per ") + device.Name);
+                    if (expiry != null) AutomationProperties.SetHelpText(choice, expiry);
                     AutomationProperties.SetAutomationId(choice, "Settings_Roles_Device_" + device.Id);
                     choice.Items.Add(new ComboBoxItem { Content = T("Operator (device permissions)", "Operator (permessi dispositivo)"), Tag = PrincipalRoles.Operator });
                     choice.Items.Add(new ComboBoxItem { Content = policy.Corporate ? T("Viewer (status only)", "Viewer (solo stato)") : T("Read only", "Sola lettura"), Tag = PrincipalRoles.Viewer });
