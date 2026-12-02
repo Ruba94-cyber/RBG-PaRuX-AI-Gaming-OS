@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import csv
+import json
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -12,7 +13,7 @@ STATUSES = re.compile(r"\b(DONE-CODE|NEEDS-REAL-EVIDENCE|MISSING-CODE|SUPERSEDED
 FIELDS = (
     "id", "audit_section", "audit_line", "plan_reference", "item",
     "old_status", "audit_status", "audit_status_details", "evidence_hint",
-    "remaining_at_audit", "current_review",
+    "remaining_at_audit", "current_review", "review_commit", "evidence", "next_action",
 )
 TABLE_HEADER = ("plan line", "old status", "current status")
 
@@ -62,26 +63,61 @@ def read_audit(lines):
         seen.add(identifier)
         rows.append(dict(zip(FIELDS, (
             identifier, section, line_number, ref, item, old, status, details, evidence,
-            remaining, "NOT RECONCILED",
+            remaining, "NOT RECONCILED", "", "", "",
         ), strict=True)))
     if not rows:
         raise ValueError("No matching historical audit tables found")
     return rows
 
 
+
+REVIEW_STATES = {"OPEN", "SOURCE VERIFIED", "BLOCKED", "CLOSED", "SUPERSEDED", "SCOPE DECISION"}
+
+
+def apply_reconciliations(rows, decisions):
+    if not isinstance(decisions, list):
+        raise ValueError("Reconciliation ledger must be a list")
+    by_id = {row["id"]: row for row in rows}
+    seen = set()
+    for decision in decisions:
+        if not isinstance(decision, dict):
+            raise ValueError("Reconciliation decision must be an object")
+        key = decision.get("id")
+        if not isinstance(key, str) or key not in by_id or key in seen:
+            raise ValueError(f"Unknown or duplicate reconciliation id: {key!r}")
+        status, commit, evidence, next_action = (
+            decision.get("status"), decision.get("review_commit"), decision.get("evidence"), decision.get("next_action")
+        )
+        if (not isinstance(status, str) or status not in REVIEW_STATES or
+                not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit) or
+                not isinstance(evidence, str) or not evidence.strip() or
+                not isinstance(next_action, str) or not next_action.strip()):
+            raise ValueError(f"Incomplete or invalid decision for {key}")
+        seen.add(key)
+        by_id[key].update(current_review=status, review_commit=commit, evidence=evidence, next_action=next_action)
+    return rows
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     default = Path(__file__).resolve().parents[1] / "docs" / "PLAN_AUDIT_2026-12-01.md"
     parser.add_argument("--audit", type=Path, default=default)
+    parser.add_argument("--raw", action="store_true", help="Ignore the current reconciliation ledger")
+    parser.add_argument("--reconciliations", type=Path, default=default.with_name("gap-reconciliation.json"))
     parser.add_argument("--summary", action="store_true", help="Show historical counts, not readiness")
     args = parser.parse_args()
     with args.audit.open(encoding="utf-8") as audit:
         rows = read_audit(audit)
+    if not args.raw:
+        with args.reconciliations.open(encoding="utf-8") as ledger:
+            apply_reconciliations(rows, json.load(ledger))
     if args.summary:
         print(f"Historical rows: {len(rows)} (not deduplicated requirements)")
         counts = Counter(row["audit_status"] for row in rows)
         for status in sorted(counts):
             print(f"{status}: {counts[status]}")
+        print("Current review coverage (not release progress):")
+        for status, count in sorted(Counter(row["current_review"] for row in rows).items()):
+            print(f"{status}: {count}")
     else:
         writer = csv.DictWriter(sys.stdout, fieldnames=FIELDS, delimiter="\t", lineterminator="\n")
         writer.writeheader()

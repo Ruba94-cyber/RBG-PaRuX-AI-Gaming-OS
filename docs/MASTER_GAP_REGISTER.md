@@ -10,10 +10,12 @@ them. Several plan rows describe the same behavior; some were superseded or impl
 
 Export the historical inputs with `python3 tools/export-gap-audit.py --summary` or
 `python3 tools/export-gap-audit.py > audit-input.tsv`. The output assigns durable
-audit IDs and marks every source row `NOT RECONCILED`. It includes 669 raw
-rows, including references and mixed classifications; use it for triage, not as
-a current completion denominator. Map each applicable row to this register with
-implementation, test and evidence, or give an explicit supersession reason.
+audit IDs and overlays [explicit current decisions](gap-reconciliation.json)
+without changing the historical classification. Unreviewed rows remain
+`NOT RECONCILED`; use `--raw` for the untouched audit. The 669 raw rows
+include references and mixed classifications and are not a completion
+denominator. For each row, record the exact revision, evidence and next
+step, including a reason when scope supersedes historical work.
 
 ## Confirmed active register: 2 December 2026
 

@@ -1,0 +1,44 @@
+[
+  {
+    "id": "AUD-20261201-d869c309eb1eae64",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
+    "evidence": "MediaNegativePrompt, MediaJobModelSelection, Android MediaAdvancedOptions and current request DTOs exist.",
+    "next_action": "Validate current Android build and paired-device generation against the real Windows runtime."
+  },
+  {
+    "id": "AUD-20261201-e69f14278789f5c0",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
+    "evidence": "KnowledgeIndex.IsIndexDiskFull and KnowledgeService queue error mapping are implemented.",
+    "next_action": "Prove recovery with a controlled full volume on clean Windows and retest after restart."
+  },
+  {
+    "id": "AUD-20261201-1fddb246f0af0282",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
+    "evidence": "PrincipalRoleStore provides explicit Blocked, Viewer and Operator policy with Corporate default denial.",
+    "next_action": "Verify real multi-pair live policy changes and owner controls in the Corporate Windows package."
+  },
+  {
+    "id": "AUD-20261201-7a518fb8577d0d0e",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
+    "evidence": "GameSaveLocationHints has a built-in title table and is consumed by GameSaveBackupService and GameSaveBackupPanel.",
+    "next_action": "Run synthetic save/restore tests and real Windows folder selection and restore acceptance before closure."
+  },
+  {
+    "id": "AUD-20261201-63ff6fdf9eae9137",
+    "status": "OPEN",
+    "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
+    "evidence": "StreamingModeService, DisplayChangeJournal and WindowsStreamingDisplayController implement a streaming-specific HDR transaction.",
+    "next_action": "Distinguish generic per-game HDR from streaming behavior and verify opt-in restore with a real Windows HDR display."
+  },
+  {
+    "id": "AUD-20261201-df479e66c02e48da",
+    "status": "SUPERSEDED",
+    "review_commit": "ebfb69d17caed9200a5f64bcacf0a6550fdd27c1",
+    "evidence": "The canonical plan records the intentional Standard Portable discontinuation; Corporate Portable remains a required distribution.",
+    "next_action": "Preserve the historical record and verify the supported mandatory MSI, Corporate Portable and Android scopes."
+  }
+]
