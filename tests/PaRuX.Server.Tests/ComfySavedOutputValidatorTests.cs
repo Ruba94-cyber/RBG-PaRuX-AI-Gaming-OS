@@ -18,6 +18,15 @@ public sealed class ComfySavedOutputValidatorTests
     }
 
     [Theory]
+    [InlineData("renders/drafts")]
+    [InlineData(@"renders\drafts")]
+    public void A_nested_relative_output_resolves_with_either_reported_separator(string subfolder)
+    {
+        Assert.Equal(Path.Combine(OutputRoot, "renders", "drafts", "image.png"),
+            ComfySavedOutputValidator.ResolvePath("image.png", subfolder, OutputRoot));
+    }
+
+    [Theory]
     [InlineData("..")]
     [InlineData("../outside")]
     [InlineData("sub/../..")]

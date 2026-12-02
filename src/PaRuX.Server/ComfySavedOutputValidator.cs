@@ -55,12 +55,21 @@ internal static class ComfySavedOutputValidator
 
     internal static string ResolvePath(string fileName, string subfolder, string outputRoot)
     {
-        if (string.IsNullOrWhiteSpace(fileName) || fileName != Path.GetFileName(fileName))
+        // ComfyUI may report either separator regardless of the host running Core.
+        if (string.IsNullOrWhiteSpace(fileName) || fileName is "." or ".." ||
+            fileName.IndexOfAny(['/', '\\', ':']) >= 0 || fileName != Path.GetFileName(fileName))
             throw new InvalidDataException("The saved media filename is invalid.");
 
         string root = Path.GetFullPath(outputRoot);
         string candidate;
-        try { candidate = Path.GetFullPath(Path.Combine(root, subfolder, fileName)); }
+        if (subfolder.Contains(':'))
+            throw new InvalidDataException("The saved media subfolder is invalid.");
+        try
+        {
+            string relativeFolder = subfolder.Replace('\\', Path.DirectorySeparatorChar)
+                .Replace('/', Path.DirectorySeparatorChar);
+            candidate = Path.GetFullPath(Path.Combine(root, relativeFolder, fileName));
+        }
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
         {
             throw new InvalidDataException("The saved media output path is invalid.", ex);
@@ -69,7 +78,10 @@ internal static class ComfySavedOutputValidator
         string rootPrefix = root.EndsWith(Path.DirectorySeparatorChar)
             ? root
             : root + Path.DirectorySeparatorChar;
-        if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+        StringComparison pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!candidate.StartsWith(rootPrefix, pathComparison))
             throw new InvalidDataException("The saved media output path is outside the ComfyUI output folder.");
         return candidate;
     }
