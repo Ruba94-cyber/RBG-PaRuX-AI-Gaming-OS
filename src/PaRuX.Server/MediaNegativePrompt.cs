@@ -12,10 +12,10 @@ internal static class MediaNegativePrompt
 
     internal static string? Normalize(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (text == null) return null;
         if (text.Length > MaximumCharacters || text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
             throw new InvalidDataException("Negative prompt must contain at most 2000 characters and no unsupported control characters.");
-        return text.Trim();
+        return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
     }
 
     internal static void ValidateRequest(MediaJobRequest request, string type)
@@ -53,6 +53,8 @@ internal static class MediaNegativePrompt
             graph[id]?["inputs"] is not JsonObject inputs)
             throw Unsupported();
 
+        if (sampler["positive"] is not JsonArray { Count: 2 } positive ||
+            JsonNode.DeepEquals(positive, link)) throw Unsupported();
         string? kind = graph[id]?["class_type"]?.GetValue<string>();
         string field = (kind, slot) switch
         {
