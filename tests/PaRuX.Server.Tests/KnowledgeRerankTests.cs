@@ -86,22 +86,71 @@ public sealed class KnowledgeRerankTests : IDisposable
     }
 
     [Fact]
-    public async Task Cancelled_token_and_gaming_marker_fall_back_without_scoring()
+    public void Caller_cancelled_before_search_does_not_initialize_the_index_or_score()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var error = Assert.Throws<OperationCanceledException>(() =>
+            _index.Search("calibration procedure", KnowledgeSearchMode.Hybrid, 4, null, cts.Token));
+        Assert.Equal(cts.Token, error.CancellationToken);
+        Assert.False(File.Exists(Path.Combine(_root, "knowledge.db")));
+        Assert.Equal(0, _reranker.Calls);
+    }
+
+    [Fact]
+    public async Task Caller_cancelled_while_reranking_does_not_return_stale_hits()
+    {
+        await Seed();
+        using var cts = new CancellationTokenSource();
+        _reranker.Score = _ => { cts.Cancel(); return 10f; };
+
+        var error = Assert.Throws<OperationCanceledException>(() =>
+            _index.Search("calibration procedure", KnowledgeSearchMode.Hybrid, 4, null, cts.Token));
+
+        Assert.Equal(cts.Token, error.CancellationToken);
+        Assert.Equal(1, _reranker.Calls);
+    }
+
+    [Fact]
+    public async Task Provider_cancellation_does_not_cancel_the_caller_and_falls_back()
+    {
+        await Seed();
+        _reranker.IsAvailable = false;
+        var baseline = _index.Search("calibration procedure", KnowledgeSearchMode.Hybrid, 4).Select(h => h.ChunkId).ToList();
+        _reranker.IsAvailable = true;
+        _reranker.Score = _ => throw new OperationCanceledException("Provider stopped independently.");
+
+        Assert.Equal(baseline, _index.Search("calibration procedure", KnowledgeSearchMode.Hybrid, 4).Select(h => h.ChunkId).ToList());
+        Assert.Equal(1, _reranker.Calls);
+    }
+
+    [Fact]
+    public async Task Gaming_marker_falls_back_without_scoring()
     {
         await Seed();
         _reranker.IsAvailable = false;
         var baseline = _index.Search("calibration procedure", KnowledgeSearchMode.Hybrid, 4).Select(h => h.ChunkId).ToList();
         _reranker.IsAvailable = true;
 
-        using var cts = new CancellationTokenSource();
-        cts.Cancel();
-        var cancelled = _index.Search("calibration procedure", KnowledgeSearchMode.Hybrid, 4, null, cts.Token);
-        Assert.Equal(baseline, cancelled.Select(h => h.ChunkId).ToList());
-
         _index.GamingActive = () => true;
         var gaming = _index.Search("calibration procedure", KnowledgeSearchMode.Hybrid, 4);
         Assert.Equal(baseline, gaming.Select(h => h.ChunkId).ToList());
         Assert.Equal(0, _reranker.Calls);
+    }
+
+    [Fact]
+    public async Task Gaming_activated_during_rerank_does_not_publish_reranked_hits()
+    {
+        await Seed();
+        _reranker.IsAvailable = false;
+        var baseline = _index.Search("calibration procedure", KnowledgeSearchMode.Hybrid, 4).Select(h => h.ChunkId).ToList();
+        _reranker.IsAvailable = true;
+        bool gaming = false;
+        _index.GamingActive = () => gaming;
+        _reranker.Score = _ => { gaming = true; return 10f; };
+
+        Assert.Equal(baseline, _index.Search("calibration procedure", KnowledgeSearchMode.Hybrid, 4).Select(h => h.ChunkId).ToList());
+        Assert.Equal(1, _reranker.Calls);
     }
 
     [Fact]

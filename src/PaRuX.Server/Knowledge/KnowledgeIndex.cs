@@ -988,10 +988,17 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
     public IReadOnlyList<KnowledgeHit> Search(string query, KnowledgeSearchMode mode = KnowledgeSearchMode.Auto, int topK = 10,
         IReadOnlyCollection<string>? sourceIds = null, CancellationToken ct = default)
     {
-        EnsureSchema();
+        ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(query) || sourceIds is { Count: 0 } || topK <= 0)
             return Array.Empty<KnowledgeHit>();
+        EnsureSchema();
         ct.ThrowIfCancellationRequested();
+
+        IReadOnlyList<KnowledgeHit> Current(IReadOnlyList<KnowledgeHit> hits)
+        {
+            ct.ThrowIfCancellationRequested();
+            return hits;
+        }
         IReadOnlyList<string> exactTerms = ExactTerms(query);
         bool keywordOnly = mode == KnowledgeSearchMode.Keyword;
         if (keywordOnly) mode = KnowledgeSearchMode.Auto;
@@ -1002,6 +1009,7 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
             if (exactTerms.Count > 0)
             {
                 var exact = SearchExact(exactTerms, topK, sourceIds);
+                ct.ThrowIfCancellationRequested();
                 if (exact.Count > 0) return exact;       // identifiers win: no semantic noise around an exact code
             }
             mode = semanticPossible ? KnowledgeSearchMode.Hybrid : KnowledgeSearchMode.Lexical;
@@ -1009,25 +1017,26 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
             if (!semanticPossible && CanRerank())
             {
                 int lexPool = Math.Max(topK, RerankCandidateCount(topK));
-                return Rerank(query, SearchLexical(query, lexPool, sourceIds, "lexical"), topK, exactTerms, ct);
+                return Current(Rerank(query, SearchLexical(query, lexPool, sourceIds, "lexical"), topK, exactTerms, ct));
             }
         }
         switch (mode)
         {
             case KnowledgeSearchMode.Exact:
-                return SearchExact(exactTerms.Count > 0 ? exactTerms : new[] { query.Trim() }, topK, sourceIds);
+                return Current(SearchExact(exactTerms.Count > 0 ? exactTerms : new[] { query.Trim() }, topK, sourceIds));
             case KnowledgeSearchMode.Lexical:
-                return SearchLexical(query, topK, sourceIds, "lexical");
+                return Current(SearchLexical(query, topK, sourceIds, "lexical"));
             case KnowledgeSearchMode.Semantic:
-                return SearchSemantic(query, topK, sourceIds, ct);
+                return Current(SearchSemantic(query, topK, sourceIds, ct));
             default:
             {
                 bool rerank = CanRerank();
                 int pool = rerank ? Math.Max(topK, RerankCandidateCount(topK)) : topK;
                 var lexical = SearchLexical(query, Math.Max(topK * 3, pool), sourceIds, "lexical");
+                ct.ThrowIfCancellationRequested();
                 var semantic = SearchSemantic(query, Math.Max(topK * 3, pool), sourceIds, ct);
                 var fused = Fuse(pool, lexical, semantic);
-                return rerank ? Rerank(query, fused, topK, exactTerms, ct) : fused.Take(topK).ToList();
+                return Current(rerank ? Rerank(query, fused, topK, exactTerms, ct) : fused.Take(topK).ToList());
             }
         }
     }
@@ -1045,13 +1054,14 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
     }
 
     /// <summary>
-    /// Cross-encoder pass over the fused candidates. Any failure, cancellation, Gaming activation or short score list falls back
-    /// to the fused order without throwing. Hits that contain a queried identifier as a whole token are never demoted below
+    /// Cross-encoder pass over the fused candidates. Provider failures, Gaming activation or incomplete scores fall back
+    /// to the fused order. Caller cancellation stops the search rather than publishing a fallback. Hits that contain a queried identifier as a whole token are never demoted below
     /// hits that do not.
     /// </summary>
     private IReadOnlyList<KnowledgeHit> Rerank(string query, IReadOnlyList<KnowledgeHit> fused, int topK,
         IReadOnlyList<string> exactTerms, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (fused.Count < 2 || _reranker == null) return fused.Take(topK).ToList();
         try
         {
@@ -1059,12 +1069,14 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
             var scores = new float?[n];
             for (int start = 0; start < n; start += RerankBatch)
             {
-                if (ct.IsCancellationRequested || GamingActive()) return fused.Take(topK).ToList();
+                ct.ThrowIfCancellationRequested();
+                if (GamingActive()) return fused.Take(topK).ToList();
                 int len = Math.Min(RerankBatch, n - start);
                 var docs = new string[len];
                 for (int i = 0; i < len; i++) docs[i] = fused[start + i].Text;
                 IReadOnlyList<float?> batch = _reranker.TryScoreBatch(query, docs);
-                if (batch.Count != len) return fused.Take(topK).ToList();
+                ct.ThrowIfCancellationRequested();
+                if (GamingActive() || batch.Count != len) return fused.Take(topK).ToList();
                 for (int i = 0; i < len; i++) scores[start + i] = batch[i];
             }
             // A candidate the model could not score keeps its fused position relative to the others, after the scored ones.
@@ -1082,6 +1094,7 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
         }
         catch (Exception)
         {
+            ct.ThrowIfCancellationRequested();
             return fused.Take(topK).ToList();
         }
     }
