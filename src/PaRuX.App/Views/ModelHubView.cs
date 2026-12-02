@@ -2649,7 +2649,12 @@ namespace PaRuX.Views
                 || _candidateUtilityPolicyMutationInFlight) return;
             long requestId = ++_candidateUtilityRequestId;
             long stateVersion = _candidateUtilityStateVersion;
+            CancellationToken originalScope = _refreshCts?.Token ?? CancellationToken.None;
             _candidateUtilityCompareInFlight[candidateKey] = requestId;
+            bool IsCurrentComparison() => !originalScope.IsCancellationRequested &&
+                stateVersion == _candidateUtilityStateVersion &&
+                _candidateUtilityCompareInFlight.TryGetValue(candidateKey, out long activeRequest) &&
+                activeRequest == requestId;
             _candidateUtilityResultMessages.Remove(candidateKey);
             RenderCandidates();
             RenderCandidateUtilityPolicyStatus();
@@ -2671,16 +2676,18 @@ namespace PaRuX.Views
                     || _candidateEvaluationStartInFlight
                     || _candidateUtilityPolicy is not { Configured: true, Readiness: "WellFormed", Policy: not null })
                 {
-                    if (stateVersion == _candidateUtilityStateVersion)
+                    if (IsCurrentComparison())
                         _candidateUtilityResultMessages[candidateKey] = StartItalian
                             ? "Confronto non disponibile: la provenienza gestita corrente, l'evidenza di valutazione idonea o la disponibilità dei criteri espliciti non hanno potuto essere confermate. Nessuna azione sui modelli."
                             : "Comparison unavailable: current managed provenance, eligible evaluation evidence or explicit policy readiness could not be confirmed. No model action occurred.";
                     return;
                 }
 
-                CandidateUtilityComparisonResponse response = await ModelDownloadClient.Current
-                    .CompareCandidateUtilityAsync(new CandidateUtilityComparisonRequest(candidateKey, managedMatch.FileName),
-                        _refreshCts?.Token ?? CancellationToken.None);
+                CandidateUtilityComparisonResponse? response = await CandidateUtilityReadFence.ReadAsync(
+                    ct => ModelDownloadClient.Current.CompareCandidateUtilityAsync(
+                        new CandidateUtilityComparisonRequest(candidateKey, managedMatch.FileName), ct),
+                    originalScope, IsCurrentComparison);
+                if (response == null || !IsCurrentComparison()) return;
                 if (!response.RequiresHumanReview || response.IsRecommendation || response.PromotionPerformed
                     || response.RoutingChanged)
                     throw new InvalidDataException("Core returned an invalid Candidate comparison authority contract.");
@@ -2697,24 +2704,29 @@ namespace PaRuX.Views
                             ? " " + LimitDisplay(why, 400) : string.Empty);
                 if (response.ManualPinReason is { Length: > 0 } pinReason)
                     result += " " + LimitDisplay(CandidateReasonText.Explain(pinReason), 400);
-                if (stateVersion == _candidateUtilityStateVersion)
+                if (IsCurrentComparison())
                     _candidateUtilityResultMessages[candidateKey] = result + (StartItalian ? " Nessun modello promosso e l'instradamento non è cambiato." : " No model was promoted and routing did not change.");
                 _candidatePromotable.Remove(candidateKey);
                 if (marginMet)
                 {
                     try
                     {
-                        _recommendationStatus = await ModelDownloadClient.Current.GetCandidateRecommendationStatusAsync(
-                            _refreshCts?.Token ?? CancellationToken.None);
-                        if (_recommendationStatus.CanPromote && stateVersion == _candidateUtilityStateVersion)
-                            _candidatePromotable.Add(candidateKey);
+                        CandidateRecommendationStatusResponse? recommendation = await CandidateUtilityReadFence.ReadAsync(
+                            ct => ModelDownloadClient.Current.GetCandidateRecommendationStatusAsync(ct),
+                            originalScope, IsCurrentComparison);
+                        if (recommendation == null || !IsCurrentComparison()) return;
+                        _recommendationStatus = recommendation;
+                        if (recommendation.CanPromote) _candidatePromotable.Add(candidateKey);
                     }
-                    catch (Exception) { _recommendationStatus = null; }
+                    catch (Exception)
+                    {
+                        if (IsCurrentComparison()) _recommendationStatus = null;
+                    }
                 }
             }
             catch (Exception ex)
             {
-                if (stateVersion == _candidateUtilityStateVersion)
+                if (IsCurrentComparison())
                     _candidateUtilityResultMessages[candidateKey] = (StartItalian ? "Confronto non disponibile: " : "Comparison unavailable: ")
                         + LimitDisplay(ex.Message, 120) + (StartItalian ? ". Nessun modello promosso e l'instradamento non è cambiato." : ". No model was promoted and routing did not change.");
             }

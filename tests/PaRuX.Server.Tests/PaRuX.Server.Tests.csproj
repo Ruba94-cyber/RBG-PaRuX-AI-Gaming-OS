@@ -44,6 +44,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ConsoleTvSettingsSync.cs" Link="Linked\ConsoleTvSettingsSync.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ControllerLiveModel.cs" Link="Linked\ControllerLiveModel.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelHubSearchRequest.cs" Link="Linked\ModelHubSearchRequest.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\CandidateUtilityReadFence.cs" Link="Linked\CandidateUtilityReadFence.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RawMappingWizardModel.cs" Link="Linked\RawMappingWizardModel.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RawPadEdgeTranslator.cs" Link="Linked\RawPadEdgeTranslator.cs" />
     <Compile Include="..\..\src\PaRuX.App\Models\ComputerAppShortcut.cs" Link="Linked\ComputerAppShortcut.cs" />
