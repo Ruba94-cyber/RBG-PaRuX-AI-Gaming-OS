@@ -14,6 +14,9 @@ public sealed record EmulatorImportRequest(
 
 public sealed record EmulatorImportResult(int Added, int Skipped, IReadOnlyList<string> Problems);
 
+/// <summary>Exact reviewed metadata from the owner-only alternate query, not a launch override.</summary>
+public sealed record LaunchAlternateEmulatorRequest(string EmulatorId, string ExecutablePath, string? DisplayId = null);
+
 public static class EmulatorEndpoints
 {
     public const int MaxImportBatch = 200;
@@ -86,7 +89,58 @@ public static class EmulatorEndpoints
             return result.Problems.Count > 0 && result.Added == 0 && result.Skipped == 0
                 ? Results.BadRequest(result) : Results.Ok(result);
         }).RequireDesktopOwner();
+
+        const string alternateRoute = "/api/v1/gaming/emulators/library/{id}/alternate";
+        app.MapGet(alternateRoute, (string id, ManualGameLibrary library) =>
+        {
+            try
+            {
+                var current = library.GetAlternateEmulator(id);
+                return current.Found ? Results.Ok(new { alternate = current.Choice }) : Results.NotFound() as IResult;
+            }
+            catch (Exception ex) when (IsAlternateLibraryError(ex)) { return AlternateLibraryError(ex); }
+        }).RequireDesktopOwner();
+        app.MapPut(alternateRoute, (string id, EmulatorAlternateChoice request, ManualGameLibrary library, LocalRuntimeService runtime) =>
+        {
+            try
+            {
+                return library.SetAlternateEmulator(id, request, () => runtime.GamingMode)
+                    ? Results.NoContent() : Results.NotFound() as IResult;
+            }
+            catch (Exception ex) when (IsAlternateLibraryError(ex)) { return AlternateLibraryError(ex); }
+        }).RequireDesktopOwner().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8_192));
+        app.MapDelete(alternateRoute, (string id, ManualGameLibrary library, LocalRuntimeService runtime) =>
+        {
+            try
+            {
+                return library.SetAlternateEmulator(id, null, () => runtime.GamingMode)
+                    ? Results.NoContent() : Results.NotFound() as IResult;
+            }
+            catch (Exception ex) when (IsAlternateLibraryError(ex)) { return AlternateLibraryError(ex); }
+        }).RequireDesktopOwner();
+        app.MapPost(alternateRoute + "/launch", async (
+            string id, LaunchAlternateEmulatorRequest request, ManualGameSessionService sessions, CancellationToken ct) =>
+        {
+            try
+            {
+                var reviewed = new EmulatorAlternateChoice(request.EmulatorId, request.ExecutablePath);
+                ManualGameLaunchResult result = await sessions.LaunchWithAlternateAsync(id, reviewed, ct, request.DisplayId);
+                return result.Launched ? Results.Ok(result) : Results.Conflict(result) as IResult;
+            }
+            catch (Exception ex) when (IsAlternateLibraryError(ex)) { return AlternateLibraryError(ex); }
+        }).RequireDesktopOwner().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8_192));
     }
+
+    private static bool IsAlternateLibraryError(Exception ex) =>
+        ex is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException
+            or InvalidDataException or System.Text.Json.JsonException or System.Security.SecurityException;
+
+    private static IResult AlternateLibraryError(Exception ex) => ex switch
+    {
+        ArgumentException => Results.BadRequest(new { error = ex.Message }),
+        InvalidOperationException => Results.Conflict(new { error = ex.Message }),
+        _ => Results.Problem("PaRuX could not verify the saved alternate emulator.")
+    };
 
     internal static EmulatorImportResult Import(EmulatorImportRequest request, ManualGameLibrary library,
         Func<bool>? gamingActive = null)

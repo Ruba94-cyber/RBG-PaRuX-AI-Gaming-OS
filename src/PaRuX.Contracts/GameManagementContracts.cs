@@ -34,6 +34,34 @@ public sealed record DetectedEmulatorDto(string EmulatorId, string ExecutablePat
 
 public sealed record EmulatorListDto(List<EmulatorDescriptorDto> Emulators, List<DetectedEmulatorDto> Detected);
 
+public sealed record EmulatorAlternateChoiceDto(string EmulatorId, string ExecutablePath);
+
+public sealed record EmulatorAlternateSelectionDto(EmulatorAlternateChoiceDto? Alternate);
+
+public sealed record EmulatorAlternateLaunchDto(string EmulatorId, string ExecutablePath, string? DisplayId);
+
+/// <summary>Filters the displayed options; Core independently validates the file, emulator and owner.</summary>
+public static class EmulatorAlternateUiPolicy
+{
+    public static EmulatorAlternateChoiceDto[] DetectedCandidates(ManualGameDto game, EmulatorListDto catalog)
+    {
+        var primary = catalog.Emulators.FirstOrDefault(item => Same(item.Id, game.EmulatorId));
+        string extension = Path.GetExtension(game.GameFilePath);
+        if (primary is null || string.IsNullOrEmpty(primary.Platform) || string.IsNullOrEmpty(extension))
+            return [];
+        var compatible = new HashSet<string>(catalog.Emulators.Where(item =>
+                !item.RequiresCore && Same(item.Platform, primary.Platform) &&
+                item.Extensions.Any(itemExtension => Same(itemExtension, extension)))
+            .Select(item => item.Id), StringComparer.OrdinalIgnoreCase);
+        return catalog.Detected.Where(item => compatible.Contains(item.EmulatorId) &&
+                !string.IsNullOrWhiteSpace(item.ExecutablePath) && !Same(item.ExecutablePath, game.ExecutablePath))
+            .DistinctBy(item => item.ExecutablePath, StringComparer.OrdinalIgnoreCase)
+            .Take(25).Select(item => new EmulatorAlternateChoiceDto(item.EmulatorId, item.ExecutablePath)).ToArray();
+    }
+
+    private static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+}
+
 public sealed record EmulatorScanRequestDto(string EmulatorId, string Folder);
 
 public sealed record EmulatedGameDto(string Path, string Title, long SizeBytes);

@@ -64,21 +64,45 @@ public sealed class ManualGameSessionService : IDisposable
     internal static bool IsSafeLocalExecutable(string? path) =>
         CustomExecutableInputProvider.IsSafeHelperPath(path);
 
-    public async Task<ManualGameLaunchResult> LaunchAsync(string gameId, CancellationToken ct,
-        string? targetDisplayId = null)
+    public Task<ManualGameLaunchResult> LaunchAsync(string gameId, CancellationToken ct,
+        string? targetDisplayId = null) =>
+        LaunchCoreAsync(gameId, ct, targetDisplayId, expectedAlternate: null);
+
+    internal Task<ManualGameLaunchResult> LaunchWithAlternateAsync(string gameId,
+        Emulators.EmulatorAlternateChoice expectedAlternate, CancellationToken ct, string? targetDisplayId = null)
     {
+        ArgumentNullException.ThrowIfNull(expectedAlternate);
+        return LaunchCoreAsync(gameId, ct, targetDisplayId, expectedAlternate);
+    }
+
+    private async Task<ManualGameLaunchResult> LaunchCoreAsync(string gameId, CancellationToken ct,
+        string? targetDisplayId, Emulators.EmulatorAlternateChoice? expectedAlternate)
+    {
+        bool useAlternateEmulator = expectedAlternate is not null;
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (string.IsNullOrWhiteSpace(gameId))
+        if (string.IsNullOrWhiteSpace(gameId) || (useAlternateEmulator && gameId.Length > 100))
             return new(false, false, "Choose a game from the local library.");
 
         await _launchGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            ManualGameDto? game = _library.List().FirstOrDefault(
-                g => string.Equals(g.Id, gameId, StringComparison.Ordinal));
-            if (game == null)
-                return new(false, false, "The selected library entry no longer exists.");
+            ManualGameDto? game;
+            if (useAlternateEmulator)
+            {
+                if (_orchestrator.CurrentState != "AiReady")
+                    return new(false, false, "Return to AI before starting another manual game.");
+                var alternate = _library.ResolveAlternateEmulatorLaunch(gameId, expectedAlternate);
+                game = alternate.Game;
+                if (game is null)
+                    return new(false, false, alternate.Error ?? "The alternate emulator is unavailable.");
+            }
+            else
+            {
+                game = _library.List().FirstOrDefault(g => string.Equals(g.Id, gameId, StringComparison.Ordinal));
+                if (game is null)
+                    return new(false, false, "The selected library entry no longer exists.");
+            }
             if (!IsSafeLocalExecutable(game.ExecutablePath))
                 return new(false, false, "The saved executable is missing, linked or unsafe to launch.");
             // The profile's preferred display applies unless the caller chose one explicitly.
@@ -127,6 +151,16 @@ public sealed class ManualGameSessionService : IDisposable
                 ct.ThrowIfCancellationRequested();
                 // File may have moved while gaming resources were being released.
                 // A failed recheck takes the normal no-process rollback path.
+                if (useAlternateEmulator)
+                {
+                    bool stillSelected;
+                    try { stillSelected = _library.ResolveAlternateEmulatorLaunch(gameId, expectedAlternate).Game == game; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                        or System.Text.Json.JsonException or ArgumentException or System.Security.SecurityException)
+                    { stillSelected = false; }
+                    if (!stillSelected)
+                        throw new InvalidOperationException("The selected alternate emulator or game file changed. No game was launched.");
+                }
                 string? changedFile = ValidateLaunchOptions(game);
                 if (changedFile is not null) throw new InvalidOperationException(changedFile);
                 string path = Path.GetFullPath(game.ExecutablePath);
@@ -137,14 +171,17 @@ public sealed class ManualGameSessionService : IDisposable
                     launchProfile?.HdrMode, targetDisplayId, launchProfile?.HdrMode is "prefer" or "require" ? _displayTopology?.Snapshot() : null);
                 if (!hdr.MayLaunch)
                     throw new InvalidOperationException(hdr.Refusal ?? "HDR readiness changed during launch.");
-                var info = GameLaunchProfileApplier.BuildStartInfo(game, launchProfile);
+                // Default emulator arguments may be executable-specific. The
+                // alternate uses only its registered recipe, not saved extra flags.
+                var info = GameLaunchProfileApplier.BuildStartInfo(game, useAlternateEmulator ? null : launchProfile);
                 process = new Process { StartInfo = info };
                 try
                 {
                     if (!process.Start())
                         throw new InvalidOperationException("Windows did not start the requested executable.");
                 }
-                catch (System.ComponentModel.Win32Exception elevation) when (elevation.NativeErrorCode == ErrorElevationRequired)
+                catch (System.ComponentModel.Win32Exception elevation) when (!useAlternateEmulator &&
+                    elevation.NativeErrorCode == ErrorElevationRequired)
                 {
                     // The executable's manifest demands administrator rights (typical for repacked and anti-cheat
                     // titles). Windows' own UAC prompt is the consent step: it names the program and the user
@@ -230,7 +267,7 @@ public sealed class ManualGameSessionService : IDisposable
                 // that toggle can unexpectedly make an already-fullscreen game windowed.
                 EmulatorPostLaunchPolicy.Decision emulator = EmulatorPostLaunchPolicy.Resolve(
                     game, launchProfile?.PostLaunch ?? new GamePostLaunchSettings());
-                if (launchProfile?.PostLaunch?.Requested == true)
+                if (!useAlternateEmulator && launchProfile?.PostLaunch?.Requested == true)
                 {
                     // TV placement must be confirmed before asking a game to take foreground.
                     // A failed/unsupported placement cannot authorize focus on a different monitor.

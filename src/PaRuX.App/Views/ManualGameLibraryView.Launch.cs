@@ -168,7 +168,7 @@ public sealed partial class ManualGameLibraryView
         finally { SetBusy(false); }
     }
 
-    private async Task LaunchAsync(ManualGameDto game)
+    private async Task LaunchAsync(ManualGameDto game, EmulatorAlternateChoiceDto? alternate = null)
     {
         if (_busy) return;
         SetBusy(true);
@@ -178,7 +178,8 @@ public sealed partial class ManualGameLibraryView
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
-                Title = isApplication ? T("Start selected application?", "Avviare l'applicazione selezionata?")
+                Title = alternate is not null ? T("Launch with the alternate emulator?", "Avviare con l'emulatore alternativo?")
+                      : isApplication ? T("Start selected application?", "Avviare l'applicazione selezionata?")
                                       : T("Launch selected game?", "Avviare il gioco selezionato?"),
                 Content = isApplication
                     ? T("PaRuX will start only this saved program with its saved arguments. It does not change AI or Gaming state and does not monitor or close the program.",
@@ -192,6 +193,12 @@ public sealed partial class ManualGameLibraryView
                 // pressed Play with a controller and A must confirm: the default is Launch there (B still cancels).
                 DefaultButton = _consolePresentation ? ContentDialogButton.Primary : ContentDialogButton.Close
             };
+            if (alternate is not null)
+            {
+                dialog.Content = game.Name + "\n" + alternate.ExecutablePath + "\n\n" +
+                    T("This launch uses only the reviewed alternate emulator. It will not switch back to the default if the choice changed or the alternate fails. AI pauses during the game; the alternate uses its own settings.",
+                      "Questo avvio usa solo l'emulatore alternativo indicato. Se la scelta è cambiata o l'avvio non riesce, PaRuX non userà il predefinito. L'IA viene sospesa durante il gioco; l'alternativo usa le proprie impostazioni.");
+            }
             // Make the optional TV window routing visible BEFORE permission
             // to launch. A chosen TV does not promise fullscreen routing.
             var displaySettings = SettingsStore.Current.Data;
@@ -238,8 +245,9 @@ public sealed partial class ManualGameLibraryView
                 }
             }
 
-            var result = await GamingOrchestratorClient.Current.LaunchManualGameAsync(
-                game.Id, displayId: gameDisplayId);
+            var result = alternate is null
+                ? await GamingOrchestratorClient.Current.LaunchManualGameAsync(game.Id, displayId: gameDisplayId)
+                : await GamingOrchestratorClient.Current.LaunchAlternateEmulatorAsync(game.Id, alternate, gameDisplayId);
             if (!result.Succeeded || result.Value is not { Launched: true } launch)
             {
                 _status.Text = !string.IsNullOrWhiteSpace(gameDisplayId) &&
@@ -247,6 +255,9 @@ public sealed partial class ManualGameLibraryView
                         StringComparison.OrdinalIgnoreCase) == true)
                     ? T("The selected TV is unavailable or its Windows display ID changed. The game was not started. Open Gaming settings and select the TV again.",
                         "La TV selezionata non è disponibile o il suo identificativo Windows è cambiato. Il gioco non è stato avviato. Apri le impostazioni Gaming e seleziona nuovamente la TV.")
+                    : alternate is not null
+                    ? T("The alternate launch was refused. Reopen Alternate emulator and check the choice and Gaming state.",
+                        "Avvio con l'alternativo rifiutato. Riapri Emulatore alternativo e controlla la scelta e lo stato Gaming.")
                     : T("Could not launch the game. Check Gaming state and the executable.",
                         "Impossibile avviare il gioco. Controlla lo stato Gaming e l'eseguibile.");
                 return;
@@ -254,8 +265,9 @@ public sealed partial class ManualGameLibraryView
             await UpdateGamingStatusAsync();
             // Switches an owner-armed virtual pad to this game's profile; never starts forwarding by itself.
             string manualSource = string.IsNullOrEmpty(game.EmulatorId) ? GameInstallationSources.Manual : GameInstallationSources.Emulator;
-            _ = VirtualPadActivationController.Current.NotifyGameStartedAsync(game.Id,
-                TitleKeyFor(game.Name, manualSource + ":" + game.Id));
+            if (alternate is null)
+                _ = VirtualPadActivationController.Current.NotifyGameStartedAsync(game.Id,
+                    TitleKeyFor(game.Name, manualSource + ":" + game.Id));
             if (isApplication)
             {
                 _status.Text = T("Application started. PaRuX does not monitor it and AI state is unchanged.",

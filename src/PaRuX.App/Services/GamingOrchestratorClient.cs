@@ -289,6 +289,23 @@ namespace PaRuX.Services
         public Task<GamingCallResult<EmulatorScanDto>> ScanEmulatorGamesAsync(string emulatorId, string folder, CancellationToken ct = default) =>
             SendAsync<EmulatorScanDto>(HttpMethod.Post, "/api/v1/gaming/emulators/scan", new EmulatorScanRequestDto(emulatorId, folder), ct, InspectionHttpClient);
 
+        private static string AlternateEmulatorRoute(string id) =>
+            "/api/v1/gaming/emulators/library/" + Uri.EscapeDataString(id) + "/alternate";
+
+        public Task<GamingCallResult<EmulatorAlternateSelectionDto>> GetAlternateEmulatorAsync(string id, CancellationToken ct = default) =>
+            SendAsync<EmulatorAlternateSelectionDto>(HttpMethod.Get, AlternateEmulatorRoute(id), null, ct);
+
+        public Task<GamingCallResult<object>> SaveAlternateEmulatorAsync(string id, EmulatorAlternateChoiceDto choice, CancellationToken ct = default) =>
+            SendAsync<object>(HttpMethod.Put, AlternateEmulatorRoute(id), choice, ct);
+
+        public Task<GamingCallResult<object>> ClearAlternateEmulatorAsync(string id, CancellationToken ct = default) =>
+            SendAsync<object>(HttpMethod.Delete, AlternateEmulatorRoute(id), null, ct);
+
+        public Task<GamingCallResult<ManualGameLaunchResult>> LaunchAlternateEmulatorAsync(string id,
+            EmulatorAlternateChoiceDto reviewed, string? displayId, CancellationToken ct = default) =>
+            SendAsync<ManualGameLaunchResult>(HttpMethod.Post, AlternateEmulatorRoute(id) + "/launch",
+                new EmulatorAlternateLaunchDto(reviewed.EmulatorId, reviewed.ExecutablePath, displayId), ct);
+
         public Task<GamingCallResult<EmulatorImportResultDto>> ImportEmulatorGamesAsync(EmulatorImportRequestDto request, CancellationToken ct = default) =>
             SendAsync<EmulatorImportResultDto>(HttpMethod.Post, "/api/v1/gaming/emulators/import", request, ct);
 

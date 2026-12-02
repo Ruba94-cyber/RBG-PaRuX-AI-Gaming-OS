@@ -6,13 +6,16 @@ using System.Threading;
 using System.Linq;
 using System.Text.Json;
 using PaRuX.Contracts;
+using PaRuX.Server.Orchestration.Gaming.Emulators;
 
 namespace PaRuX.Server.Orchestration.Gaming;
 
 /// <summary>A local list of user-entered games. Entries are never executed or scanned here.</summary>
 public sealed class ManualGameLibrary
 {
-    private sealed record LibraryFile(int Version, List<ManualGameDto> Games);
+    private sealed record LibraryFile(int Version, List<ManualGameDto> Games,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        Dictionary<string, EmulatorAlternateChoice>? AlternateEmulators = null);
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly object _gate = new();
     private readonly string _path;
@@ -23,7 +26,7 @@ public sealed class ManualGameLibrary
 
     public IReadOnlyList<ManualGameDto> List()
     {
-        lock (_gate) return Read().ToArray();
+        lock (_gate) return Read().Games.ToArray();
     }
 
     public ManualGameDto Add(AddManualGameRequest request)
@@ -44,13 +47,14 @@ public sealed class ManualGameLibrary
         {
             // Prevent lost updates across independent PaRuX Core instances.
             using FileStream lease = AcquireWriteLease();
-            List<ManualGameDto> games = Read();
+            LibraryFile file = Read();
+            List<ManualGameDto> games = file.Games;
             if (games.Count >= 10000) throw new InvalidOperationException("Library limit reached.");
             if (IsDuplicate(games, null, v.Path, v.Arguments, kind, v.WorkingDirectory))
                 throw new InvalidOperationException("This executable and launch configuration are already in the library.");
             var game = new ManualGameDto(Guid.NewGuid().ToString("N"), v.Name, v.Path, v.Arguments, v.WorkingDirectory, kind, v.Platform, v.EmulatorId, gameFilePath);
             games.Add(game);
-            Write(games);
+            Write(file);
             return game;
         }
     }
@@ -73,7 +77,8 @@ public sealed class ManualGameLibrary
         lock (_gate)
         {
             using FileStream lease = AcquireWriteLease();
-            List<ManualGameDto> games = Read();
+            LibraryFile file = Read();
+            List<ManualGameDto> games = file.Games;
             int index = games.FindIndex(g => string.Equals(g.Id, id, StringComparison.Ordinal));
             if (index < 0) return null;
             ManualGameDto current = games[index];
@@ -86,7 +91,7 @@ public sealed class ManualGameLibrary
                 throw new InvalidOperationException("This executable and launch configuration are already in the library.");
             var updated = new ManualGameDto(current.Id, v.Name, v.Path, v.Arguments, v.WorkingDirectory, kind, v.Platform, v.EmulatorId, gameFile);
             games[index] = updated;
-            Write(games);
+            Write(file);
             return updated;
         }
     }
@@ -167,13 +172,91 @@ public sealed class ManualGameLibrary
         lock (_gate)
         {
             using FileStream lease = AcquireWriteLease();
-            List<ManualGameDto> games = Read();
+            LibraryFile file = Read();
+            List<ManualGameDto> games = file.Games;
             int index = games.FindIndex(g => string.Equals(g.Id, id, StringComparison.Ordinal));
             if (index < 0) return false;
             games.RemoveAt(index);
-            Write(games);
+            file.AlternateEmulators?.Remove(id);
+            Write(file);
             return true;
         }
+    }
+
+    internal (bool Found, EmulatorAlternateChoice? Choice) GetAlternateEmulator(string id)
+    {
+        ValidateId(id);
+        lock (_gate)
+        {
+            LibraryFile file = Read();
+            if (!file.Games.Any(game => string.Equals(game.Id, id, StringComparison.Ordinal))) return (false, null);
+            return (true, file.AlternateEmulators?.GetValueOrDefault(id));
+        }
+    }
+
+    internal bool SetAlternateEmulator(string id, EmulatorAlternateChoice? choice, Func<bool>? gamingActive = null)
+    {
+        ValidateId(id);
+        RequireAvailable();
+        lock (_gate)
+        {
+            RequireAvailable();
+            using FileStream lease = AcquireWriteLease();
+            RequireAvailable();
+            LibraryFile file = Read();
+            ManualGameDto? game = file.Games.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+            if (game is null) return false;
+
+            if (choice is null)
+            {
+                if (file.AlternateEmulators?.Remove(id) == true)
+                {
+                    RequireAvailable();
+                    Write(file.AlternateEmulators.Count == 0 ? file with { AlternateEmulators = null } : file);
+                }
+                return true;
+            }
+
+            var admitted = EmulatorAlternateAdmission.Resolve(game, choice);
+            if (admitted.Choice is null) throw new ArgumentException(admitted.Error);
+            var alternatives = file.AlternateEmulators ?? new Dictionary<string, EmulatorAlternateChoice>(StringComparer.Ordinal);
+            if (alternatives.GetValueOrDefault(id) == admitted.Choice) return true;
+            alternatives[id] = admitted.Choice;
+            RequireAvailable();
+            Write(file with { AlternateEmulators = alternatives });
+            return true;
+        }
+
+        void RequireAvailable()
+        {
+            if (gamingActive?.Invoke() == true)
+                throw new InvalidOperationException("Alternate emulator settings cannot be changed while Gaming.");
+        }
+    }
+
+    internal (ManualGameDto? Game, string? Error) ResolveAlternateEmulatorLaunch(
+        string id, EmulatorAlternateChoice? reviewed = null)
+    {
+        ValidateId(id);
+        lock (_gate)
+        {
+            LibraryFile file = Read();
+            ManualGameDto? game = file.Games.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+            if (game is null || file.AlternateEmulators?.GetValueOrDefault(id) is not { } choice)
+                return (null, "No alternate emulator is saved for this game. The default was not launched.");
+            // Compare the canonical choice inside the same locked snapshot as
+            // the game and plan. Request metadata is never used as a path.
+            if (reviewed is not null && reviewed != choice)
+                return (null, "The saved alternate changed since review. Review it again; nothing was launched.");
+            var admitted = EmulatorAlternateAdmission.Resolve(game, choice);
+            return (admitted.Launch, admitted.Error);
+        }
+    }
+
+    private static void ValidateId(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Length > 100)
+            throw new ArgumentException("Invalid entry id.");
     }
 
     /// <summary>
@@ -199,17 +282,18 @@ public sealed class ManualGameLibrary
         }
     }
 
-    private List<ManualGameDto> Read()
+    private LibraryFile Read()
     {
-        if (!File.Exists(_path)) return new();
+        if (!File.Exists(_path)) return new LibraryFile(1, []);
         LibraryFile? file = JsonSerializer.Deserialize<LibraryFile>(File.ReadAllText(_path), JsonOptions);
         if (file is null || file.Version != 1 || file.Games is null || file.Games.Count > 10000 ||
+            file.AlternateEmulators?.Count > file.Games.Count ||
             file.Games.Any(g => g is null || string.IsNullOrWhiteSpace(g.Id) || string.IsNullOrWhiteSpace(g.Name) || string.IsNullOrWhiteSpace(g.ExecutablePath)))
             throw new InvalidDataException("Manual game library has an unsupported or invalid format.");
-        return file.Games;
+        return file;
     }
 
-    private void Write(List<ManualGameDto> games)
+    private void Write(LibraryFile file)
     {
         string directory = Path.GetDirectoryName(_path)!;
         Directory.CreateDirectory(directory);
@@ -218,7 +302,7 @@ public sealed class ManualGameLibrary
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(stream, new LibraryFile(1, games), JsonOptions);
+                JsonSerializer.Serialize(stream, file, JsonOptions);
                 stream.Flush(true);
             }
             File.Move(temp, _path, true);

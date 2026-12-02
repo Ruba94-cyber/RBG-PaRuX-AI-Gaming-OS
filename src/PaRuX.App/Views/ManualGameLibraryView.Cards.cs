@@ -169,6 +169,21 @@ public sealed partial class ManualGameLibraryView
             AutomationProperties.SetAutomationId(launch, "GameLibrary_Launch_" + game.Id);
             launch.Click += async (_, _) => await LaunchAsync(game);
             card.Children.Add(launch);
+            if (!isApplicationEntry && !string.IsNullOrWhiteSpace(game.EmulatorId) &&
+                !string.IsNullOrWhiteSpace(game.GameFilePath))
+            {
+                var alternate = new Button
+                {
+                    Content = T("Alternate emulator", "Emulatore alternativo"),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    FontSize = _consolePresentation ? 20 : 14,
+                    MinHeight = _consolePresentation ? 56 : 32
+                };
+                AutomationProperties.SetAutomationId(alternate, "GameLibrary_AlternateEmulator_" + game.Id);
+                AutomationProperties.SetName(alternate, T("Alternate emulator for ", "Emulatore alternativo per ") + game.Name);
+                alternate.Click += async (_, _) => await ManageAlternateEmulatorAsync(game);
+                card.Children.Add(alternate);
+            }
             var remove = new Button { Content = T("Remove from list", "Rimuovi dalla lista"), HorizontalAlignment = HorizontalAlignment.Left,
                 FontSize = _consolePresentation ? 20 : 14, MinHeight = _consolePresentation ? 56 : 32 };
             AutomationProperties.SetName(remove, T("Remove ", "Rimuovi ") + game.Name);
