@@ -72,3 +72,13 @@ compare the two reports with the expected current and previous installer hashes
 and sizes from their manifests. It rejects missing stages, same-artifact
 upgrades, and reports for other bytes. A PASS applies only to checking MSI
 lifecycle evidence, not to the release overall.
+
+## Branch-coverage evidence
+
+Generate a Cobertura report from the explicitly declared critical source
+scope with a pinned [Coverlet console](https://www.nuget.org/packages/coverlet.console/10.1.0).
+Run `python3 tools/validation-runs/check-branch-coverage.py <coverage.xml>`
+to check the default 90% branch target from covered/total counts. This check
+does not identify the instrumented source or certify test success: pair it with
+an exact source revision, instrumentation scope, and passing TRX evidence.
+Keep raw results local; paths and test details may be sensitive.
