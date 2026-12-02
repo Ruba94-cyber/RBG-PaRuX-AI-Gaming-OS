@@ -583,6 +583,108 @@ public sealed class GameModDropInServiceTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(Receipts));
     }
 
+    private static GameModDropInArchiveRequest ArchiveRequest(GameModDropInReceiptDto receipt) =>
+        new(receipt.Id, receipt.InstalledSha256, Consent: true, OfflineGameClosedConfirmed: true);
+
+    [Fact]
+    public void Staging_keeps_the_installed_mod_and_writes_a_verified_non_ZIP_backup_outside_the_loader()
+    {
+        var bundle = WriteBundle();
+        var installed = Service().Install(Request(bundle.Path, bundle.Sha));
+        string originalFile = Path.Combine(Mods, "user-owned.zip");
+        File.WriteAllText(originalFile, "unrelated mod");
+        var request = ArchiveRequest(installed);
+
+        var staged = Service().StageDisable(request);
+        Assert.Equal("installed", staged.State); // no game mutation
+        Assert.Equal("staged", staged.ArchiveState);
+        var restarted = Service();
+        Assert.Equal("staged", Assert.Single(restarted.List()).ArchiveState);
+        Assert.Equal(staged, restarted.StageDisable(request)); // safe retry
+        string archive = Assert.Single(Directory.EnumerateFiles(Receipts, "*.inactive-backup"));
+        Assert.Equal(File.ReadAllBytes(installed.InstalledFile), File.ReadAllBytes(archive));
+        Assert.DoesNotContain(archive, Directory.EnumerateFiles(Mods));
+        Assert.Equal("unrelated mod", File.ReadAllText(originalFile));
+        Assert.Throws<InvalidOperationException>(() => restarted.Remove(new(installed.Id, true, true)));
+        Assert.True(File.Exists(installed.InstalledFile));
+        Assert.True(File.Exists(archive));
+    }
+
+    [Fact]
+    public void Game_relaunch_before_archive_publish_leaves_verifiable_pending_copy_and_active_mod()
+    {
+        var bundle = WriteBundle();
+        var installed = Service().Install(Request(bundle.Path, bundle.Sha));
+        var request = ArchiveRequest(installed);
+        int checks = 0;
+        var interrupted = new GameModDropInService(() => false, Exports, Receipts, _ => ++checks >= 3);
+
+        Assert.Throws<InvalidOperationException>(() => interrupted.StageDisable(request));
+        Assert.Equal(3, checks);
+        var restarted = Service();
+        var visible = Assert.Single(restarted.List());
+        Assert.Equal("pending", visible.ArchiveState);
+        Assert.Equal("installed", visible.State);
+        string pending = Assert.Single(Directory.EnumerateFiles(Receipts, "*.inactive-backup.partial"));
+        Assert.Equal(File.ReadAllBytes(installed.InstalledFile), File.ReadAllBytes(pending));
+        Assert.Throws<InvalidOperationException>(() => restarted.Remove(new(installed.Id, true, true)));
+        Assert.Equal("staged", restarted.StageDisable(request).ArchiveState);
+        Assert.False(File.Exists(pending));
+        Assert.True(File.Exists(installed.InstalledFile));
+    }
+
+    [Fact]
+    public void Changed_or_incomplete_pending_backup_is_unverified_and_retained()
+    {
+        var bundle = WriteBundle();
+        var installed = Service().Install(Request(bundle.Path, bundle.Sha));
+        string pending = Path.Combine(Receipts, "parux-mod-" + installed.Id + ".inactive-backup.partial");
+        File.WriteAllText(pending, "incomplete fixture");
+        var restarted = Service();
+
+        Assert.Equal("unverified", Assert.Single(restarted.List()).ArchiveState);
+        Assert.Throws<InvalidOperationException>(() => restarted.StageDisable(ArchiveRequest(installed)));
+        Assert.Equal("incomplete fixture", File.ReadAllText(pending));
+        Assert.Equal(File.ReadAllBytes(bundle.Path), File.ReadAllBytes(installed.InstalledFile));
+        Assert.Empty(Directory.EnumerateFiles(Receipts, "*.inactive-backup"));
+    }
+
+    [Fact]
+    public void Staging_refuses_an_archive_root_inside_the_loader_or_game_tree()
+    {
+        var bundle = WriteBundle();
+        string nested = Path.Combine(Path.GetDirectoryName(Mods)!, "misconfigured-receipts");
+        var service = new GameModDropInService(() => false, Exports, nested, _ => false);
+        var installed = service.Install(Request(bundle.Path, bundle.Sha));
+
+        var refusal = Assert.Throws<InvalidOperationException>(() => service.StageDisable(ArchiveRequest(installed)));
+        Assert.Contains("safely outside", refusal.Message);
+        Assert.Equal("none", Assert.Single(service.List()).ArchiveState);
+        Assert.Single(Directory.EnumerateFiles(nested));
+        Assert.Equal(File.ReadAllBytes(bundle.Path), File.ReadAllBytes(installed.InstalledFile));
+    }
+
+    [Fact]
+    public void Staging_requires_distinct_consent_exact_receipt_and_offline_stopped_game()
+    {
+        var bundle = WriteBundle();
+        var service = Service();
+        var installed = service.Install(Request(bundle.Path, bundle.Sha));
+        var request = ArchiveRequest(installed);
+        Assert.Throws<ArgumentException>(() => service.StageDisable(request with { Consent = false }));
+        Assert.Throws<ArgumentException>(() => service.StageDisable(request with { OfflineGameClosedConfirmed = false }));
+        Assert.Throws<InvalidOperationException>(() => service.StageDisable(request with { InstalledSha256 = new string('0', 64) }));
+        _gameRunning = true;
+        Assert.Throws<InvalidOperationException>(() => service.StageDisable(request));
+        _gameRunning = false;
+        _gaming = true;
+        Assert.Throws<InvalidOperationException>(() => service.StageDisable(request));
+        _gaming = false;
+        Assert.Equal("none", Assert.Single(service.List()).ArchiveState);
+        Assert.Single(Directory.EnumerateFiles(Receipts));
+        Assert.True(File.Exists(installed.InstalledFile));
+    }
+
     [Fact]
     public void Missing_mod_folder_can_clear_an_orphaned_receipt_after_consent()
     {

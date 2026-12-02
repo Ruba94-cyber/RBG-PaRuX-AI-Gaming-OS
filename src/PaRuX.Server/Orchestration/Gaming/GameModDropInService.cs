@@ -104,6 +104,40 @@ public sealed class GameModDropInService
     private string ReceiptPath(string id) =>
         Path.Combine(_receiptRoot, "parux-mod-" + id + ".json");
 
+    // Not a .zip and never stored in the user's selected loader/game tree.
+    private string ArchivePath(string id) =>
+        Path.Combine(_receiptRoot, "parux-mod-" + id + ".inactive-backup");
+
+    private static bool RootsOverlap(string first, string second)
+    {
+        static string WithSeparator(string path) => Path.EndsInDirectorySeparator(path)
+            ? path : path + Path.DirectorySeparatorChar;
+        first = WithSeparator(Path.GetFullPath(first));
+        second = WithSeparator(Path.GetFullPath(second));
+        return first.StartsWith(second, StringComparison.OrdinalIgnoreCase) ||
+            second.StartsWith(first, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string RequireArchiveScope(Receipt receipt, string executable)
+    {
+        string folder = ValidateModFolder(receipt.ModFolder);
+        if (!ManualGameLibrary.IsSafeDirectory(_receiptRoot) || !ArchiveIsOutsideLoaderTree(folder, executable))
+            throw new InvalidOperationException("The private archive store is not safely outside the selected game and loader paths.");
+        string target = Path.Combine(folder, "parux-mod-" + receipt.Id + ".zip");
+        if (!string.Equals(target, receipt.InstalledFile, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Installed mod target no longer matches the recovery receipt.");
+        return target;
+    }
+
+    private bool ArchiveIsOutsideLoaderTree(string folder, string? executable)
+    {
+        if (executable is null || !Path.IsPathFullyQualified(executable)) return false;
+        string? loaderTree = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)));
+        string? gameFolder = Path.GetDirectoryName(Path.GetFullPath(executable));
+        return loaderTree is not null && gameFolder is not null &&
+            !RootsOverlap(_receiptRoot, loaderTree) && !RootsOverlap(_receiptRoot, gameFolder);
+    }
+
     private static void RequireRegularFile(string path, int maxBytes)
     {
         var file = new FileInfo(path);
@@ -409,7 +443,94 @@ public sealed class GameModDropInService
         }
     }
 
-    private static GameModDropInReceiptDto ToDto(Receipt item, bool verifyContent = true)
+    private static byte[] ReadArchiveBoundBytes(string path, string expected, int maxBytes)
+    {
+        byte[] bytes = ReadBoundedFile(path, maxBytes);
+        if (!string.Equals(Sha(bytes), expected, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Archive or installed ZIP bytes do not match the reviewed receipt; nothing was overwritten.");
+        return bytes;
+    }
+
+    /// <summary>
+    /// Stage a durable byte-identical backup outside the loader tree. This operation
+    /// does not disable the mod: no game file is removed, renamed, or updated.
+    /// </summary>
+    public GameModDropInReceiptDto StageDisable(GameModDropInArchiveRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!request.Consent || !ValidId(request.ReceiptId) || !ValidSha(request.InstalledSha256))
+            throw new ArgumentException("Choose a reviewed mod receipt and explicitly approve staging its exact backup.");
+        RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+        lock (_gate)
+        {
+            Receipt receipt = ReadReceipts().SingleOrDefault(x => x.Id == request.ReceiptId)
+                ?? throw new InvalidOperationException("The mod receipt is no longer available.");
+            if (!string.Equals(request.InstalledSha256, receipt.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The selected mod no longer matches the reviewed receipt.");
+            string executable = RequireStoppedGame(receipt.GameExecutablePath);
+            string target = RequireArchiveScope(receipt, executable);
+            string archive = ArchivePath(receipt.Id);
+            string pending = archive + ".partial";
+            byte[] installed = ReadArchiveBoundBytes(target, receipt.InstalledSha256, MaxBundleBytes);
+            long remainingExpanded = OverlayScanBudget;
+            _ = ValidateBundle(installed, ref remainingExpanded);
+            if (TargetMayExist(archive))
+            {
+                if (TargetMayExist(pending))
+                    throw new InvalidOperationException("The archive store has competing staged backups; manual review is required.");
+                _ = ReadArchiveBoundBytes(archive, receipt.InstalledSha256, MaxBundleBytes);
+                return ToDto(receipt, archiveState: "staged");
+            }
+
+            RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+            RequireStoppedGame(executable);
+            RequireArchiveScope(receipt, executable);
+            if (!TargetMayExist(pending))
+            {
+                using var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write,
+                    FileShare.None, 64 * 1024, FileOptions.WriteThrough);
+                output.Write(installed);
+                output.Flush(flushToDisk: true);
+            }
+            // Also admits recovery after a verified complete partial survived an
+            // interruption. A mismatched partial is never removed or replaced.
+            _ = ReadArchiveBoundBytes(pending, receipt.InstalledSha256, MaxBundleBytes);
+            RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+            RequireStoppedGame(executable);
+            RequireArchiveScope(receipt, executable);
+            _ = ReadArchiveBoundBytes(target, receipt.InstalledSha256, MaxBundleBytes);
+            File.Move(pending, archive); // Same-directory publication, create-only.
+            _ = ReadArchiveBoundBytes(archive, receipt.InstalledSha256, MaxBundleBytes);
+            return ToDto(receipt, archiveState: "staged");
+        }
+    }
+
+    private string ObserveArchiveState(Receipt receipt, ref long remaining)
+    {
+        string archive = ArchivePath(receipt.Id);
+        string pending = archive + ".partial";
+        bool finalExists = TargetMayExist(archive), pendingExists = TargetMayExist(pending);
+        if (!finalExists && !pendingExists) return "none";
+        if (finalExists && pendingExists) return "unverified";
+        string path = finalExists ? archive : pending;
+        try
+        {
+            if (!ArchiveIsOutsideLoaderTree(receipt.ModFolder, receipt.GameExecutablePath)) return "unverified";
+            // Reserve the bounded read even when the file turns out to be corrupt.
+            int budget = (int)Math.Min(remaining, MaxBundleBytes);
+            var file = new FileInfo(path);
+            if (file.LinkTarget is not null || !file.Exists || file.Length is < 1 || file.Length > budget)
+                return "unverified";
+            remaining -= file.Length;
+            _ = ReadArchiveBoundBytes(path, receipt.InstalledSha256, (int)file.Length);
+            return finalExists ? "staged" : "pending";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or InvalidOperationException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        { return "unverified"; }
+    }
+
+    private static GameModDropInReceiptDto ToDto(Receipt item, bool verifyContent = true, string archiveState = "none")
     {
         string state;
         if (string.IsNullOrWhiteSpace(item.GameExecutablePath))
@@ -437,7 +558,7 @@ public sealed class GameModDropInService
             "Opt-in standalone ZIP placed in a user-confirmed compatible offline mod directory. " +
             "The game may need restart or may reject this package. PaRuX checks the selected " +
             "executable's process state and deletes only matching ZIP bytes; helper processes are not attested.",
-            item.GameExecutablePath ?? "");
+            item.GameExecutablePath ?? "") { ArchiveState = archiveState };
     }
 
     private IEnumerable<Receipt> ReadReceipts(Action<string>? onInvalid = null)
@@ -499,6 +620,7 @@ public sealed class GameModDropInService
         lock (_gate)
         {
             long remaining = OverlayScanBudget;
+            long archiveRemaining = OverlayScanBudget;
             var list = new List<GameModDropInReceiptDto>();
             foreach (Receipt item in ReadReceipts().Take(MaxReceipts))
             {
@@ -514,7 +636,7 @@ public sealed class GameModDropInService
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
-                list.Add(ToDto(item, verify));
+                list.Add(ToDto(item, verify, ObserveArchiveState(item, ref archiveRemaining)));
             }
             return list.OrderByDescending(x => x.CreatedUtc).ToArray();
         }
@@ -530,6 +652,9 @@ public sealed class GameModDropInService
         {
             Receipt? receipt = ReadReceipts().SingleOrDefault(x => x.Id == request.ReceiptId);
             if (receipt is null) return false;
+            string archive = ArchivePath(receipt.Id);
+            if (TargetMayExist(archive) || TargetMayExist(archive + ".partial"))
+                throw new InvalidOperationException("This receipt has staged archival state. Removing the receipt or any mod data would lose recovery evidence.");
             // An interrupted install, user-removed ZIP or uninstalled game
             // may leave only a PaRuX-owned receipt. Clearing that receipt
             // must remain possible even when the original game EXE is gone.

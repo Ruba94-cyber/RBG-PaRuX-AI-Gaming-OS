@@ -26,7 +26,15 @@ public sealed record GameModDropInPreviewDto(
 public sealed record GameModDropInRemoveRequest(
     string ReceiptId, bool Consent, bool OfflineGameClosedConfirmed);
 
+/// <summary>Stage a byte-identical inactive backup; does not disable or remove the installed mod.</summary>
+public sealed record GameModDropInArchiveRequest(
+    string ReceiptId, string InstalledSha256, bool Consent, bool OfflineGameClosedConfirmed);
+
 public sealed record GameModDropInReceiptDto(
     string Id, string GameName, string ModFolder, string InstalledFile,
     string BundleSha256, string InstalledSha256, DateTime CreatedUtc,
-    string State, string Advisory, string GameExecutablePath = "");
+    string State, string Advisory, string GameExecutablePath = "")
+{
+    /// <summary>Independent archival evidence: none, pending, staged or unverified.</summary>
+    public string ArchiveState { get; init; } = "none";
+}
