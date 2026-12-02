@@ -52,6 +52,8 @@ $evidence = @{
     FATAL = $null; conn_error = $null; shutdown_error = $null
     sampler_completed = $true; process_sample_count = 2; network_sample_count = 1; network_sample_errors = 0
     tray_exit = 'clicked Exit (Exit)'; processes_left_after_tray_exit = 'none'
+    processes_after_window_close = 'PaRuX#1'; processes_5s_after_app_killed = 'none'
+    portable_stage_killrecovery = @{ pass = $true }
 }
 if (@(Get-AcceptanceEvidenceFailures $evidence).Count -ne 0) { throw 'Valid evidence rejected' }
 foreach ($case in @(
@@ -59,10 +61,42 @@ foreach ($case in @(
     @{ key='shutdown_error'; value='shutdown failed' }, @{ key='sampler_completed'; value=$false },
     @{ key='process_sample_count'; value=0 }, @{ key='network_sample_count'; value=0 },
     @{ key='network_sample_errors'; value=1 }, @{ key='tray_exit'; value='tray icon not found' },
-    @{ key='processes_left_after_tray_exit'; value='PaRuX#1' }
+    @{ key='processes_left_after_tray_exit'; value='PaRuX#1' },
+    @{ key='processes_after_window_close'; value=$null },
+    @{ key='processes_after_window_close'; value='none' },
+    @{ key='processes_5s_after_app_killed'; value=$null },
+    @{ key='processes_5s_after_app_killed'; value='PaRuX.Server#1' }
 )) {
     $invalid = $evidence.Clone(); $invalid[$case.key] = $case.value
     if (@(Get-AcceptanceEvidenceFailures $invalid).Count -eq 0) { throw "Missing rejection: $($case.key)" }
+}
+foreach ($stage in @(
+    @{ key = 'portable_stage_killrecovery'; label = 'Hard-kill recovery'; options = @{} }
+    @{ key = 'portable_stage_unicode'; label = 'Unicode-path package'; options = @{ RequireUnicode = $true } }
+    @{ key = 'portable_stage_readonly'; label = 'Read-only PaRuXData'; options = @{ RequireReadOnly = $true } }
+    @{ key = 'portable_stage_lowmemory'; label = 'Low-memory fallback'; options = @{ RequireLowMemory = $true } }
+)) {
+    $options = $stage.options
+    $missing = $evidence.Clone()
+    $missing.Remove($stage.key)
+    $expectedFailure = "$($stage.label) stage did not report explicit PASS evidence."
+    $failures = @(Get-AcceptanceEvidenceFailures $missing @options)
+    if ($failures.Count -ne 1 -or $failures[0] -ne $expectedFailure) {
+        throw "Missing stage was not rejected precisely: $($stage.key)"
+    }
+    foreach ($proof in @(@{}, @{ pass = $false }, @{ pass = 'true' }, @{ pass = 'false' }, @{ pass = 1 })) {
+        $invalid = $evidence.Clone()
+        $invalid[$stage.key] = $proof
+        $failures = @(Get-AcceptanceEvidenceFailures $invalid @options)
+        if ($failures.Count -ne 1 -or $failures[0] -ne $expectedFailure) {
+            throw "Malformed or failing stage was not rejected precisely: $($stage.key)"
+        }
+    }
+    $valid = $evidence.Clone()
+    $valid[$stage.key] = @{ pass = $true }
+    if (@(Get-AcceptanceEvidenceFailures $valid @options).Count -ne 0) {
+        throw "Explicit PASS evidence rejected: $($stage.key)"
+    }
 }
 foreach ($case in @(
     @{ address='127.0.0.1'; expected=$true }, @{ address='127.23.4.5'; expected=$true },
@@ -80,4 +114,4 @@ foreach ($undelivered in 'exit request not delivered (code 2)', 'exit request ti
     $bad = $evidence.Clone(); $bad['tray_exit'] = $undelivered
     if (@(Get-AcceptanceEvidenceFailures $bad).Count -eq 0) { throw "Undelivered exit accepted: $undelivered" }
 }
-Write-Host 'Corporate acceptance evaluators: 40 cases passed.'
+Write-Host 'Corporate acceptance evaluator checks passed.'

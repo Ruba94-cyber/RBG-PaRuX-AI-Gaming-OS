@@ -70,7 +70,7 @@ function Test-NetworkLoopback([string]$Address) {
     return [System.Net.IPAddress]::IsLoopback($addressValue)
 }
 
-function Get-AcceptanceEvidenceFailures($Result) {
+function Get-AcceptanceEvidenceFailures($Result, [switch]$RequireUnicode, [switch]$RequireReadOnly, [switch]$RequireLowMemory) {
     $failures = New-Object System.Collections.Generic.List[string]
     if ($Result.FATAL) { $failures.Add('The measurement terminated with a fatal error.') }
     if ($Result.conn_error) { $failures.Add('Network observation failed.') }
@@ -89,6 +89,20 @@ function Get-AcceptanceEvidenceFailures($Result) {
     # Hard kill of PaRuX.exe: no PaRuX.Server or llama-server may remain within 5 s. "not exercised" is not a pass.
     if ($Result.processes_5s_after_app_killed -ne 'none') {
         $failures.Add("App-killed case not satisfied within 5 s: $($Result.processes_5s_after_app_killed)")
+    }
+    # A required stage must have run and reported an actual Boolean PASS. Missing evidence and
+    # nonempty strings such as 'false' must never count as a successful stage.
+    foreach ($stage in @(
+        @{ key = 'portable_stage_killrecovery'; label = 'Hard-kill recovery'; required = $true }
+        @{ key = 'portable_stage_unicode'; label = 'Unicode-path package'; required = [bool]$RequireUnicode }
+        @{ key = 'portable_stage_readonly'; label = 'Read-only PaRuXData'; required = [bool]$RequireReadOnly }
+        @{ key = 'portable_stage_lowmemory'; label = 'Low-memory fallback'; required = [bool]$RequireLowMemory }
+    )) {
+        if (-not $stage.required) { continue }
+        $proof = $Result[$stage.key]
+        if ($null -eq $proof -or $proof.pass -isnot [bool] -or -not $proof.pass) {
+            $failures.Add("$($stage.label) stage did not report explicit PASS evidence.")
+        }
     }
     return $failures.ToArray()
 }
@@ -1090,7 +1104,9 @@ finally {
     # mode must reject false-green packages instead of treating HTTP 200 or a generated report as DONE.
     $acceptanceFailures = New-Object System.Collections.Generic.List[string]
     if ($EnforceAcceptance) {
-        foreach ($failure in @(Get-AcceptanceEvidenceFailures $R)) { $acceptanceFailures.Add($failure) }
+        $evidenceFailures = Get-AcceptanceEvidenceFailures $R -RequireUnicode:$UnicodeSpacesPath `
+            -RequireReadOnly:$ReadOnlyDataRoot -RequireLowMemory:([bool]$bundleManifest.alternateModelIncluded)
+        foreach ($failure in @($evidenceFailures)) { $acceptanceFailures.Add($failure) }
         if (-not $R.embedding_engine.loaded -or -not $R.reranker_engine.loaded) {
             $acceptanceFailures.Add("Real ONNX embedding/reranker loader did not succeed in the extracted standalone package.")
         }
@@ -1123,18 +1139,6 @@ finally {
             $acceptanceFailures.Add("Writes outside the portable folder were not measured.")
         } elseif ([int]$R.outside_portable_writes.new_or_changed -gt 0) {
             $acceptanceFailures.Add("PaRuX wrote outside the portable folder ($($R.outside_portable_writes.new_or_changed) entries): " + (@($R.outside_portable_writes.sample) -join " | "))
-        }
-        if ($R.portable_stage_unicode -and -not $R.portable_stage_unicode.pass) {
-            $acceptanceFailures.Add("Unicode-path package stage failed: $($R.portable_stage_unicode | ConvertTo-Json -Compress)")
-        }
-        if ($bundleManifest.alternateModelIncluded -and -not ($R.portable_stage_lowmemory -and $R.portable_stage_lowmemory.pass)) {
-            $acceptanceFailures.Add("Low-memory fallback did not answer with the small alternative model: " + ($R.portable_stage_lowmemory | ConvertTo-Json -Compress))
-        }
-        if ($R.portable_stage_killrecovery -and -not $R.portable_stage_killrecovery.pass) {
-            $acceptanceFailures.Add("Hard-kill recovery stage failed: $($R.portable_stage_killrecovery | ConvertTo-Json -Compress)")
-        }
-        if ($R.portable_stage_readonly -and -not $R.portable_stage_readonly.pass) {
-            $acceptanceFailures.Add("Read-only PaRuXData stage failed: $($R.portable_stage_readonly | ConvertTo-Json -Compress)")
         }
         if ($LargePdfPages -gt 0) {
             $lpr = $R.large_pdf
