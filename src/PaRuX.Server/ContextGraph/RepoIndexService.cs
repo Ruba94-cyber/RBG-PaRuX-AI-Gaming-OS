@@ -1321,6 +1321,8 @@ public sealed class RepoIndexService
     internal static List<(string Name, string Signature, int LineNumber)> ExtractSymbols(string relativePath, string[] lines)
     {
         string extension = Path.GetExtension(relativePath).ToLowerInvariant();
+        if (extension == ".cs" && PaRuX.Intelligence.CSharpDeclarationIndex.TryRead(lines) is { } parsed)
+            return parsed;
         Func<string, Match> matcher = extension switch
         {
             ".cs" => SafeMatchCSharp,
@@ -1439,6 +1441,10 @@ public sealed class RepoIndexService
             .Where(item => item.Score > 0)
             .OrderByDescending(item => item.Score)
             .ThenBy(item => item.Entity.Name, StringComparer.OrdinalIgnoreCase)
+            // SQLite iteration order and ids differ between incremental and full indexing.
+            .ThenBy(item => item.Entity.Source, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => item.Entity.Source, StringComparer.Ordinal)
+            .ThenBy(item => item.Entity.MetadataJson, StringComparer.Ordinal)
             .Take(maxSymbols)
             .Select(item => DescribeSymbol(item.Entity))
             .ToList();

@@ -17,6 +17,37 @@ public sealed class RepoIndexLanguageCoverageTests : IDisposable
     }
 
     [Fact]
+    public void CSharp_syntax_uses_identifier_lines_and_ignores_comments_strings_and_disabled_code()
+    {
+        var symbols = RepoIndexService.ExtractSymbols("Worker.cs", new[]
+        {
+            "/*",
+            "public class CommentOnly {}",
+            "*/",
+            "public class Worker",
+            "{",
+            "    private const string Body = \"public class StringOnly {}\";",
+            "    public",
+            "    int Compute(",
+            "        int value) => value + 1;",
+            "#if NEVER_ACTIVE",
+            "    public void Disabled() {}",
+            "#endif",
+            "}",
+        });
+        Assert.Equal(new[] { ("Worker", 4), ("Compute", 8) }, symbols.Select(x => (x.Name, x.LineNumber)));
+        Assert.DoesNotContain("=>", symbols[1].Signature, StringComparison.Ordinal);
+        Assert.Contains("value", symbols[1].Signature, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Incomplete_CSharp_keeps_lexical_navigation_fallback()
+    {
+        var symbols = RepoIndexService.ExtractSymbols("Incomplete.cs", new[] { "public class Draft {" });
+        Assert.Contains(symbols, x => x.Name == "Draft" && x.LineNumber == 1);
+    }
+
+    [Fact]
     public void Java_extractor_finds_modified_types_and_methods()
     {
         List<(string Name, string Signature, int LineNumber)> symbols = RepoIndexService.ExtractSymbols(
