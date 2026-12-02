@@ -34,7 +34,8 @@ public sealed class ContextGraphStore
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(_databaseDirectory);
-        var connection = new SqliteConnection("Data Source=" + DatabasePath + ";Mode=ReadWriteCreate;Cache=Shared");
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+            DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
         connection.Open();
         // WAL + synchronous=NORMAL: still consistent after any crash; only an OS/power failure can
         // drop the last commits. Repository indexing writes thousands of entities, and a full
@@ -1315,7 +1316,8 @@ FROM context_entities WHERE id = $id;";
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
             if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
+            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+                destinationPath, SqliteOpenMode.ReadWriteCreate));
             destination.Open();
             source.BackupDatabase(destination);
             PaRuX.Server.SqlitePoolIsolation.ReleaseBackupDestination(destination);
