@@ -121,7 +121,8 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("R.string.chat_not_connected", screen + model, StringComparison.Ordinal);
         Assert.Contains("your unsent text stays here", Read("src", "PaRuX.Android", "app", "src", "main", "res", "values", "strings.xml"), StringComparison.Ordinal);
         Assert.Contains("val localCoreConnection = container.client", model, StringComparison.Ordinal);
-        Assert.Contains("enabled = text.isNotBlank() || hasAttachment", screen, StringComparison.Ordinal);
+        Assert.Contains("isMutatingHistory = state.isMutatingHistory", screen, StringComparison.Ordinal);
+        Assert.Contains("enabled = !isMutatingHistory && (text.isNotBlank() || hasAttachment)", screen, StringComparison.Ordinal);
         Assert.Contains("MAX_CHAT_IMAGE_BYTES = 8 * 1024 * 1024", screen, StringComparison.Ordinal);
         Assert.Contains("Search installed models", copy, StringComparison.Ordinal);
         Assert.Contains("MobileModelBrowsePolicy.browse(", screen, StringComparison.Ordinal);
@@ -130,7 +131,8 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("ByteArrayOutputStream()", screen, StringComparison.Ordinal);
         Assert.Contains("fun sendMessage(text: String, image: PendingImage? = null, oneShotSkillId: String? = null): Boolean", model, StringComparison.Ordinal);
         Assert.Contains("if (_state.value.gamingMode)", model, StringComparison.Ordinal);
-        Assert.Contains("if (container.client.value == null)", model, StringComparison.Ordinal);
+        Assert.Contains("val client = container.client.value", model, StringComparison.Ordinal);
+        Assert.Contains("if (client == null || client.deviceToken != conversationDeviceToken)", model, StringComparison.Ordinal);
     }
 
     [Fact]
