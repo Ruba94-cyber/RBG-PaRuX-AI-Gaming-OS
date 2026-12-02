@@ -30,7 +30,8 @@ namespace PaRuX.Services
         bool NeedsReembed, string ReembedState, int ReembedProcessed, int ReembedTotal, int ReembedRemaining,
         string RecoveryState = "idle", int RecoveryMissing = 0, string? RecoveryReason = null, bool ReembedAutomatic = false);
 
-    public sealed record KnowledgeAnnView(bool Active, int Vectors, int TopK, double? RecallAtK, double? Speedup, string Reason);
+    public sealed record KnowledgeAnnView(bool Active, int Vectors, int TopK, double? RecallAtK, double? Speedup, string Reason,
+        string Strategy = "exact", int Partitions = 0);
 
     public sealed record KnowledgeBenchmarkRow(string Mode, string? EmbedderModel, double Precision, double Recall, double Mrr, double MedianLatencyMs,
         double P95LatencyMs, double DocumentsPerSecond, string? Note);
@@ -135,7 +136,7 @@ namespace PaRuX.Services
             Bool(e, "active"), Int(e, "vectors"), Int(e, "topK"),
             e.TryGetProperty("recallAtK", out var recall) && recall.ValueKind == JsonValueKind.Number ? recall.GetDouble() : null,
             e.TryGetProperty("speedup", out var speed) && speed.ValueKind == JsonValueKind.Number ? speed.GetDouble() : null,
-            Str(e, "reason"));
+            Str(e, "reason"), Str(e, "strategy"), Int(e, "partitions"));
 
         public async Task<KnowledgeAnnView> GetAnnAsync(CancellationToken ct) =>
             ParseAnn(await SendAsync(HttpMethod.Get, "/api/v1/knowledge/ann", ct).ConfigureAwait(false));
