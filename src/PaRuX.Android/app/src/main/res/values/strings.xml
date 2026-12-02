@@ -518,4 +518,14 @@
     <string name="media_seed">Seed (empty = random)</string>
     <string name="media_negative_prompt">Negative prompt (optional)</string>
     <string name="media_negative_prompt_hint">Describe what to avoid. Only compatible image models support negative conditioning; other models will refuse this option. Leave blank for the original workflow.</string>
+    <string name="jobs_model_label">Model for this job</string>
+    <string name="jobs_model_pc_default">Use PC routing</string>
+    <string name="jobs_model_stale">Selection unavailable</string>
+    <string name="jobs_model_details">%1$s · %2$s</string>
+    <string name="jobs_model_refresh">Refresh models</string>
+    <string name="jobs_model_loading">Checking installed models…</string>
+    <string name="jobs_model_stale_hint">This selection is no longer verified on the connected PC. Choose it again or explicitly select PC routing.</string>
+    <string name="jobs_model_unavailable">Model list unavailable. PC routing is still available.</string>
+    <string name="jobs_model_empty">No compatible explicit choices. The PC routing policy still applies.</string>
+    <string name="jobs_model_hint">Only compatible installed catalogue models are offered. The PC default is not changed.</string>
 </resources>
