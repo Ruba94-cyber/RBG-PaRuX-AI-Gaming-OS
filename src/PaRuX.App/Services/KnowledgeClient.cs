@@ -30,6 +30,8 @@ namespace PaRuX.Services
         bool NeedsReembed, string ReembedState, int ReembedProcessed, int ReembedTotal, int ReembedRemaining,
         string RecoveryState = "idle", int RecoveryMissing = 0, string? RecoveryReason = null, bool ReembedAutomatic = false);
 
+    public sealed record KnowledgeAnnView(bool Active, int Vectors, int TopK, double? RecallAtK, double? Speedup, string Reason);
+
     public sealed record KnowledgeBenchmarkRow(string Mode, string? EmbedderModel, double Precision, double Recall, double Mrr, double MedianLatencyMs,
         double P95LatencyMs, double DocumentsPerSecond, string? Note);
 
@@ -128,6 +130,20 @@ namespace PaRuX.Services
 
         public async Task<KnowledgeRetrievalPlanView> SetRetrievalAsync(string? workspace, string? mode, string? embedderId, CancellationToken ct) =>
             ParsePlan(await SendAsync(HttpMethod.Put, "/api/v1/knowledge/retrieval", ct, new { workspace, mode, embedderId }).ConfigureAwait(false));
+
+        private static KnowledgeAnnView ParseAnn(JsonElement e) => new(
+            Bool(e, "active"), Int(e, "vectors"), Int(e, "topK"),
+            e.TryGetProperty("recallAtK", out var recall) && recall.ValueKind == JsonValueKind.Number ? recall.GetDouble() : null,
+            e.TryGetProperty("speedup", out var speed) && speed.ValueKind == JsonValueKind.Number ? speed.GetDouble() : null,
+            Str(e, "reason"));
+
+        public async Task<KnowledgeAnnView> GetAnnAsync(CancellationToken ct) =>
+            ParseAnn(await SendAsync(HttpMethod.Get, "/api/v1/knowledge/ann", ct).ConfigureAwait(false));
+
+        public async Task<KnowledgeAnnView> CompareAnnAsync(IReadOnlyList<string> queries, int topK, CancellationToken ct) =>
+            ParseAnn(await SendAsync(HttpMethod.Post, "/api/v1/knowledge/ann/compare", ct, new { queries, topK }).ConfigureAwait(false));
+
+        public Task ReleaseAnnAsync(CancellationToken ct) => SendAsync(HttpMethod.Delete, "/api/v1/knowledge/ann", ct);
 
         public Task StartReembedAsync(CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/knowledge/reembed", ct);
         public Task CancelReembedAsync(CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/knowledge/reembed/cancel", ct);
