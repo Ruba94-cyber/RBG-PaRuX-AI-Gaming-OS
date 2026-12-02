@@ -121,7 +121,16 @@ data class MediaJobRequest(
     val seed: Long = -1,
     /** "edit" only: base64-encoded source image to edit. */
     val sourceImageBase64: String = "",
-    val negativePrompt: String? = null
+    val negativePrompt: String? = null,
+    val mediaModelId: String? = null
+)
+
+@Serializable
+data class MediaJobModelOption(
+    val id: String,
+    val title: String,
+    val family: String,
+    val precision: String
 )
 
 @Serializable
