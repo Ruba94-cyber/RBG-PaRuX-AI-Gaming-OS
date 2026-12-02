@@ -37,6 +37,18 @@ public static class GameAssetModEndpoints
             { return MapInstallFailure(ex); }
         }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(16_384));
 
+        app.MapPost("/api/v1/gaming/mods/drop-in/stage-backup", (
+            GameModDropInArchiveRequest request, GameModDropInService service) =>
+        {
+            // This action stages a verified backup only. It never detaches
+            // the installed ZIP from the game or restores archived bytes.
+            try { return Results.Ok(service.StageDisable(request)) as IResult; }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or
+                UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or
+                FormatException or NotSupportedException or System.Security.SecurityException)
+            { return MapArchiveFailure(ex); }
+        }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(8_192));
+
         app.MapPost("/api/v1/gaming/mods/drop-in/remove", (
             GameModDropInRemoveRequest request, GameModDropInService service) =>
         {
@@ -102,6 +114,15 @@ public static class GameAssetModEndpoints
         InvalidOperationException => Results.Conflict(new { error = ex.Message }),
         InvalidDataException or JsonException => Results.BadRequest(new { error = ex.Message }),
         _ => Results.Problem("PaRuX could not safely read the reviewed mod export.")
+    };
+
+    internal static IResult MapArchiveFailure(Exception ex) => ex switch
+    {
+        ArgumentException => Results.BadRequest(new { error = ex.Message }),
+        InvalidOperationException => Results.Conflict(new { error = ex.Message }),
+        InvalidDataException or JsonException or KeyNotFoundException or FormatException or NotSupportedException
+            => Results.BadRequest(new { error = "PaRuX could not verify the installed ZIP package for backup." }),
+        _ => Results.Problem("PaRuX could not safely stage the backup. Check the installed mod receipt for recovery.")
     };
 
     /// <summary>A ZIP held open by another program is a retryable conflict, never a 500; the file stays.</summary>

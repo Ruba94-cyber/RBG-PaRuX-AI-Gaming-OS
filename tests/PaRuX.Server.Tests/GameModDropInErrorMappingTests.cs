@@ -42,6 +42,16 @@ public sealed class GameModDropInErrorMappingTests
     }
 
     [Fact]
+    public void Archive_stage_failure_does_not_disclose_the_underlying_IO_path()
+    {
+        var result = GameAssetModEndpoints.MapArchiveFailure(new IOException("local-fixture-private-path"));
+        Assert.Equal(500, Status(result));
+        string json = JsonSerializer.Serialize(((IValueHttpResult)result).Value);
+        Assert.DoesNotContain("local-fixture-private-path", json);
+        Assert.Contains("recovery", json);
+    }
+
+    [Fact]
     public void A_refused_package_never_blames_an_interrupted_receipt()
     {
         var result = GameAssetModEndpoints.MapInstallFailure(new InvalidDataException("Expected replacement PNG not found."));

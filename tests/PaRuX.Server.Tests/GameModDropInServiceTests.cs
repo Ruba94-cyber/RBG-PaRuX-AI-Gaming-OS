@@ -685,6 +685,69 @@ public sealed class GameModDropInServiceTests : IDisposable
         Assert.True(File.Exists(installed.InstalledFile));
     }
 
+    [Theory]
+    [InlineData("desktop", true, true, false, false, HttpStatusCode.OK)]
+    [InlineData("browser", true, true, false, false, HttpStatusCode.Forbidden)]
+    [InlineData("paired", true, true, false, false, HttpStatusCode.Forbidden)]
+    [InlineData("desktop", false, true, false, false, HttpStatusCode.BadRequest)]
+    [InlineData("desktop", true, false, false, false, HttpStatusCode.BadRequest)]
+    [InlineData("desktop", true, true, true, false, HttpStatusCode.Conflict)]
+    [InlineData("desktop", true, true, false, true, HttpStatusCode.Conflict)]
+    public async Task Stage_backup_route_is_owner_only_and_does_not_detach_the_installed_mod(
+        string role, bool consent, bool closed, bool gameRunning, bool gaming, HttpStatusCode expected)
+    {
+        const string endpoint = "/api/v1/gaming/mods/drop-in/stage-backup";
+        var bundle = WriteBundle();
+        var service = Service();
+        var installed = service.Install(Request(bundle.Path, bundle.Sha));
+        byte[] before = File.ReadAllBytes(installed.InstalledFile);
+        _gameRunning = gameRunning;
+        _gaming = gaming;
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(service);
+        builder.Services.AddSingleton<GameAssetModService>(_ => throw new InvalidOperationException("Unused fixture"));
+        builder.Services.AddSingleton<LocalRuntimeService>(_ => throw new InvalidOperationException("Unused fixture"));
+        await using var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Items["PaRuXOwner"] = role; // owner stamp supplied by the isolated test host
+            await next(context);
+        });
+        app.MapGameAssetModEndpoints();
+        await app.StartAsync();
+
+        var routeBuilder = (IEndpointRouteBuilder)app;
+        var endpointMetadata = Assert.Single(routeBuilder.DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>(), route => route.RoutePattern.RawText == endpoint).Metadata;
+        Assert.Equal(8_192L, endpointMetadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize);
+
+        using var client = app.GetTestClient();
+        using var response = await client.PostAsJsonAsync(endpoint, ArchiveRequest(installed) with
+        { Consent = consent, OfflineGameClosedConfirmed = closed });
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.OK)
+        {
+            var result = Assert.IsType<GameModDropInReceiptDto>(await response.Content.ReadFromJsonAsync<GameModDropInReceiptDto>());
+            Assert.Equal(installed.Id, result.Id);
+            Assert.Equal(installed.InstalledSha256, result.InstalledSha256);
+            Assert.Equal("installed", result.State);
+            Assert.Equal("staged", result.ArchiveState);
+            string backup = Assert.Single(Directory.EnumerateFiles(Receipts, "*.inactive-backup"));
+            Assert.Equal(before, File.ReadAllBytes(backup));
+            string body = await response.Content.ReadAsStringAsync();
+            Assert.DoesNotContain(".inactive-backup", body);
+        }
+        else
+        {
+            Assert.Empty(Directory.EnumerateFiles(Receipts, "*.inactive-backup*"));
+        }
+        Assert.Equal(installed.InstalledFile, Assert.Single(Directory.EnumerateFiles(Mods)));
+        Assert.Equal(before, File.ReadAllBytes(installed.InstalledFile));
+    }
+
     [Fact]
     public void Missing_mod_folder_can_clear_an_orphaned_receipt_after_consent()
     {
