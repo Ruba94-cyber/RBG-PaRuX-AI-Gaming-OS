@@ -52,7 +52,7 @@
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
     "review_commit": "b802d2b658bf7f60cb82ca59cf0be8b7a1ace596",
-    "evidence": "Bounded, in-memory 7z, nested text PDF and nested DOCX main-body paths produce virtual citations. A standalone runner executed all 32 GenericExtractorTests against the rebuilt production server on Linux, including exact virtual citations, no disk staging, oversize refusal and text-only PDF behavior.",
+    "evidence": "Bounded, in-memory 7z, nested text PDF and nested DOCX main-body paths produce virtual citations. A standalone runner executed all 32 GenericExtractorTests against the rebuilt production server on Linux, including exact virtual citations, no disk staging, oversize refusal and text-only PDF behavior. The later 168/168 combined Linux xUnit selection also ran the GenericExtractorTests class.",
     "next_action": "Complete remaining legacy Office, MSG, RAR, other nested OOXML and native end-to-end RAG acceptance."
   },
   {
@@ -75,5 +75,40 @@
     "review_commit": "3a4b1cd6118ebb89a7b84eae1fb708d0a3e8f8d2",
     "evidence": "ModelHubView uses an independent full-refresh request owner and joins all providers before releasing their request. A linked portable suite ran 17/17 tests including seven focused refresh cases, with deterministic delayed/cancelled providers.",
     "next_action": "Verify tab/view unload, theme/policy switch and refresh controls in the real WinUI view on Windows."
+  },
+  {
+    "id": "AUD-20261201-0325281743834b47",
+    "status": "SUPERSEDED",
+    "review_commit": "a38860619ecbf06b4f4546807cd910adaab1b49b",
+    "evidence": "The canonical plan explicitly lists Linux/macOS as unsupported product targets, and distinguishes portable headless test execution from a supported product distribution.",
+    "next_action": "Do not count product support as passed. Continue compatible Linux developer checks and native Windows and Android release validation."
+  },
+  {
+    "id": "AUD-20261201-64e1cd206f67a424",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "a38860619ecbf06b4f4546807cd910adaab1b49b",
+    "evidence": "ChatProxyService requests usage for managed tool-enabled streams. StreamingMcpToolLoop emits one cumulative terminal usage frame and leaves missing data unknown. The selected Linux streaming/parser suite ran 29/29.",
+    "next_action": "Verify local managed and supported cloud providers end to end; cloud counts are available only when the upstream returns them."
+  },
+  {
+    "id": "AUD-20261201-be2aee555a373359",
+    "status": "OPEN",
+    "review_commit": "a38860619ecbf06b4f4546807cd910adaab1b49b",
+    "evidence": "GameDownloadManager loads interrupted HTTP jobs paused using DPAPI and source-identity validation, deliberately dropping auto-install intent. Restart cases in GameDownloadManagerTests are Windows-gated. This is not universal torrent restart support.",
+    "next_action": "Run native DPAPI restart and Range tests and validate torrent restart separately, with auto-install remaining a new explicit decision."
+  },
+  {
+    "id": "AUD-20261201-9848df6df0ec6d7b",
+    "status": "OPEN",
+    "review_commit": "1f11cfbca993e77c707779ea978171a0efbfdc3b",
+    "evidence": "ControllerLiveModel and PadMappingPresets preserve raw input and supply a label set for the confirmed Stadia layout. 58 selected Linux tests passed in the documented Controller task.",
+    "next_action": "Validate native controller UI and add measured layouts for supported devices without guessing raw indexes."
+  },
+  {
+    "id": "AUD-20261201-dbb41120767ece22",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "3bd0b0986be91b1ca4de7be4dd3735d9133afbb5",
+    "evidence": "Explicit portable ZIP auto-deployment applies the 8 GiB installer quota during transfer and checks the actual file before hashing or publication; ordinary non-deploy downloads retain their general limit. A real loopback HTTP oversized response was rejected without publish or install. Combined Linux xUnit suite 168/168, including exclusive lease contention and portable filename normalization.",
+    "next_action": "Verify the configured Windows transfer path, seeded torrent and exact archive boundary on a disposable native host. Retain the broader historical download and native resource gate separately."
   }
 ]
