@@ -39,6 +39,48 @@ public sealed class MediaJobRetentionTests
     }
 
     [Fact]
+    public void Mobile_status_strips_payload_paths_and_raw_diagnostics_without_altering_job()
+    {
+        var original = new MediaJobStatus
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Type = "image", Status = "completed",
+            Stage = @"Reading C:\private\document.txt",
+            Error = @"C:\private\secret.txt", ErrorCode = "internal",
+            ProgressPercent = 100,
+            Asset = new MediaAsset
+            {
+                FileName = @"C:\private\result.png", FilePath = @"C:\private\result.png",
+                Base64Data = "AQ==", MediaType = "image/png", Width = 512
+            }
+        };
+        var metadata = MediaJobService.MetadataStatus(MediaJobService.SnapshotStatus(original, false));
+        Assert.Equal("Completed", metadata.Stage);
+        Assert.Null(metadata.Error);
+        Assert.Null(metadata.ErrorCode);
+        Assert.Null(metadata.ErrorDetail);
+        Assert.Equal("result.png", metadata.Asset!.FileName);
+        Assert.Null(metadata.Asset.FilePath);
+        Assert.Empty(metadata.Asset.Base64Data);
+        Assert.Equal(512, metadata.Asset.Width);
+        Assert.Equal("AQ==", original.Asset!.Base64Data);
+        Assert.NotNull(original.Asset.FilePath);
+        Assert.Contains("private", original.Stage);
+    }
+
+    [Fact]
+    public void Mobile_metadata_route_has_read_only_paired_access_and_no_corporate_viewer_access()
+    {
+        const string route = "/api/v2/mobile/media-jobs/0123456789abcdef0123456789abcdef";
+        Assert.True(PairedDeviceEndpointPolicy.IsAllowed("GET", route));
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", route));
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("DELETE", route));
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", route + "/extra"));
+        Assert.False(WebSessionEndpointPolicy.IsAllowed("GET", route));
+        Assert.False(PrincipalRoleStore.AllowsCorporate(PrincipalRoles.Viewer, "GET", route));
+    }
+
+    [Fact]
     public void Retention_is_bounded_by_count_for_small_terminal_jobs()
     {
         DateTime now = DateTime.UtcNow;
