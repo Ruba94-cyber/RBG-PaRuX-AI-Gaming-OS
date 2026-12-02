@@ -23,25 +23,29 @@ def violations(text):
 
 
 def evaluate(root):
-    source = root / "src" / "PaRuX.Server"
-    if not (source / "PaRuX.Server.csproj").is_file():
-        raise ValueError("no PaRuX.Server project found under the supplied repository root")
     findings = []
-    files = 0
-    for file in sorted(source.rglob("*.cs")):
-        if {"bin", "obj"}.intersection(file.relative_to(source).parts):
-            continue
-        if file.is_symlink():
-            raise ValueError("unexpected linked source file; use an ordinary checkout")
-        files += 1
-        path = file.relative_to(root).as_posix()
-        for line in violations(file.read_text(encoding="utf-8-sig")):
-            findings.append({"path": path, "line": line})
-    if files == 0:
-        raise ValueError("no Core C# source checked")
+    file_counts = {}
+    for project in ("PaRuX.Server", "PaRuX.App"):
+        source = root / "src" / project
+        if not (source / (project + ".csproj")).is_file():
+            raise ValueError(f"no {project} project found under the supplied repository root")
+        files = 0
+        for file in sorted(source.rglob("*.cs")):
+            if {"bin", "obj"}.intersection(file.relative_to(source).parts):
+                continue
+            if file.is_symlink():
+                raise ValueError("unexpected linked source file; use an ordinary checkout")
+            files += 1
+            path = file.relative_to(root).as_posix()
+            for line in violations(file.read_text(encoding="utf-8-sig")):
+                findings.append({"path": path, "line": line})
+        if files == 0:
+            raise ValueError(f"no {project} C# source checked")
+        file_counts[project] = files
     return {
-        "scope": "known direct Core SqliteConnection path concatenation and interpolation forms",
-        "files": files,
+        "scope": "known direct Core and App SqliteConnection path concatenation and interpolation forms",
+        "files": sum(file_counts.values()),
+        "filesByProject": file_counts,
         "status": "FAIL" if findings else "PASS",
         "findings": findings,
     }

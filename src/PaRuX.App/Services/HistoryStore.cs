@@ -58,7 +58,7 @@ namespace PaRuX.Services
         private static SqliteConnection OpenCore()
         {
             AppPaths.EnsureCreated();
-            var connection = new SqliteConnection("Data Source=" + AppPaths.DatabaseFile + ";Mode=ReadWriteCreate;Cache=Shared");
+            var connection = HistoryBackupSafety.CreateLiveConnection(AppPaths.DatabaseFile);
             try
             {
                 connection.Open();

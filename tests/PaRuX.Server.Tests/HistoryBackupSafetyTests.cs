@@ -46,6 +46,29 @@ public sealed class HistoryBackupSafetyTests : IDisposable
         return path;
     }
 
+    [Fact]
+    public void Live_history_uses_the_exact_path_and_retains_data_after_reopen()
+    {
+        string dir = Directory.CreateDirectory(Path.Combine(_root, "Portable; dati 日本語")).FullName;
+        string path = Path.Combine(dir, "history; 01.db");
+        using (var live = HistoryBackupSafety.CreateLiveConnection(path))
+        {
+            var settings = new SqliteConnectionStringBuilder(live.ConnectionString);
+            Assert.Equal(path, settings.DataSource);
+            Assert.Equal(SqliteOpenMode.ReadWriteCreate, settings.Mode);
+            Assert.Equal(SqliteCacheMode.Shared, settings.Cache);
+            live.Open();
+            using var write = live.CreateCommand();
+            write.CommandText = "CREATE TABLE conversations (id TEXT); INSERT INTO conversations VALUES ('local')";
+            write.ExecuteNonQuery();
+        }
+
+        using var reopened = HistoryBackupSafety.CreateLiveConnection(path);
+        reopened.Open();
+        Assert.Equal(1L, HistoryBackupSafety.CountRows(reopened));
+        Assert.Equal(new[] { path }, Directory.GetFiles(dir));
+    }
+
     [Theory]
     [InlineData(11, true)]    // SQLITE_CORRUPT
     [InlineData(26, true)]    // SQLITE_NOTADB

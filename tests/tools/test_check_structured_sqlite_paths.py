@@ -30,12 +30,20 @@ class StructuredSqlitePathGuardTests(unittest.TestCase):
             state = root / "src/PaRuX.Server"
             (state / "obj").mkdir(parents=True)
             (state / "PaRuX.Server.csproj").touch()
+            app = root / "src/PaRuX.App"
+            app.mkdir()
+            (app / "PaRuX.App.csproj").touch()
+            (app / "History.cs").write_text('var db = new SqliteConnection($"Data Source={path}");', encoding="utf-8")
             legacy = 'var db = new SqliteConnection("Data Source=" + fileName);'
             (state / "Store.cs").write_text(legacy, encoding="utf-8")
             (state / "obj/Generated.cs").write_text(legacy, encoding="utf-8")
             report = GUARD.evaluate(root)
             self.assertEqual(report["status"], "FAIL")
-            self.assertEqual(report["findings"], [{"path": "src/PaRuX.Server/Store.cs", "line": 1}])
+            self.assertEqual(report["filesByProject"], {"PaRuX.Server": 1, "PaRuX.App": 1})
+            self.assertEqual(report["findings"], [
+                {"path": "src/PaRuX.Server/Store.cs", "line": 1},
+                {"path": "src/PaRuX.App/History.cs", "line": 1},
+            ])
 
     def test_cannot_pass_from_the_wrong_directory(self):
         with tempfile.TemporaryDirectory() as temp:

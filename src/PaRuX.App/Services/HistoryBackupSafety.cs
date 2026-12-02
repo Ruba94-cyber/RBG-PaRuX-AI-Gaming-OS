@@ -15,6 +15,14 @@ namespace PaRuX.Services
     /// </summary>
     public static class HistoryBackupSafety
     {
+        internal static SqliteConnection CreateLiveConnection(string path) =>
+            new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Cache = SqliteCacheMode.Shared
+            }.ToString());
+
         /// <summary>
         /// Only proven SQLite corruption is eligible for automatic recovery.
         /// BUSY/LOCKED (5/6), IOERR (10), FULL (13), READONLY (8), etc.
