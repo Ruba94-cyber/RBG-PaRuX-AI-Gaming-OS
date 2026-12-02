@@ -144,7 +144,6 @@ internal fun CreateJobDialog(
     loadModels: suspend (String) -> List<MediaJobModelOption>,
     initialPrompt: String = "",
     initialImageBase64: String? = null,
-    initialImageName: String? = null,
     submissionHint: String? = null
 ) {
     // Snapshot the composer draft once. Editing this dialog never mutates
@@ -152,7 +151,6 @@ internal fun CreateJobDialog(
     var type by remember { mutableStateOf(if (initialImageBase64 != null) "edit" else "image") }
     var prompt by remember { mutableStateOf(initialPrompt) }
     var sourceImageBase64 by remember { mutableStateOf(initialImageBase64) }
-    var sourceImageName by remember { mutableStateOf(initialImageName) }
     var imageError by remember { mutableStateOf<String?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(MediaAdvancedOptions()) }
@@ -199,7 +197,6 @@ internal fun CreateJobDialog(
             // when it reports a tiny size. Cap bytes while reading, *before*
             // converting to a much larger base64 string in phone RAM.
             sourceImageBase64 = null
-            sourceImageName = null
             imageError = null
             try {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -218,7 +215,6 @@ internal fun CreateJobDialog(
                 } ?: throw IllegalArgumentException(context.getString(R.string.jobs_img_unreadable))
                 if (bytes.isEmpty()) throw IllegalArgumentException(context.getString(R.string.jobs_img_empty))
                 sourceImageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                sourceImageName = "image"
             } catch (e: Exception) {
                 imageError = e.message ?: context.getString(R.string.jobs_img_other)
             }
@@ -245,7 +241,6 @@ internal fun CreateJobDialog(
                         if (sourceImageBase64 != null) TextButton(
                             onClick = {
                                 sourceImageBase64 = null
-                                sourceImageName = null
                                 imageError = null
                             },
                             enabled = !isSubmitting
