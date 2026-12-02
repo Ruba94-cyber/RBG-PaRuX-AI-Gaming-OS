@@ -221,13 +221,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun newConversation() {
+        if (_state.value.mediaSubmitting) return
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         _state.value = _state.value.copy(current = UiConversation())
     }
 
     /** Switching modes always starts a fresh conversation so a saved chat never becomes incognito (or vice versa) mid-way. */
     fun setIncognito(enabled: Boolean) {
-        if (_state.value.isStreaming || _state.value.incognito == enabled) return
+        if (_state.value.isStreaming || _state.value.mediaSubmitting || _state.value.incognito == enabled) return
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         _state.value = _state.value.copy(incognito = enabled, current = UiConversation())
     }
@@ -297,6 +298,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun openConversation(id: String) {
+        if (_state.value.mediaSubmitting) return
         val client = container.client.value ?: return
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         viewModelScope.launch {
@@ -316,7 +318,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
      */
     fun sendMessage(text: String, image: PendingImage? = null, oneShotSkillId: String? = null): Boolean {
         if (text.isBlank() && image == null) return false
-        if (_state.value.isStreaming) return false
+        if (_state.value.isStreaming || _state.value.mediaSubmitting) return false
         if (_state.value.gamingMode) {
             _state.value = _state.value.copy(errorMessage = container.appContext.getString(R.string.chatvm_gaming))
             return false
@@ -332,6 +334,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun startVoiceMode() {
+        if (_state.value.mediaSubmitting) return
         val client = container.client.value ?: return
         if (_state.value.voiceModeEnabled) return
         if (_state.value.gamingMode) {
