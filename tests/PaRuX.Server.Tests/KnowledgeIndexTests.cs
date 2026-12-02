@@ -77,6 +77,39 @@ public sealed class KnowledgeIndexTests : IDisposable
     }
 
     [Fact]
+    public async Task SQLite_page_quota_reports_full_without_losing_previously_committed_documents()
+    {
+        string database = Path.Combine(_root, "knowledge.db");
+        W("a.txt", "first durable record alpinemarker");
+        Assert.Equal(1, (await Index()).Indexed);
+        W("b.txt", "new record meadowmarker\n" + string.Join(' ', Enumerable.Range(0, 20_000)
+            .Select(i => "synthetic-entry-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
+        _index.ConfigureConnectionForTests = connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA page_count";
+            long currentPages = (long)command.ExecuteScalar()!;
+            command.CommandText = "PRAGMA max_page_count = " +
+                currentPages.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Equal(currentPages, (long)command.ExecuteScalar()!);
+        };
+        try
+        {
+            var full = await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => Index());
+            Assert.Equal(13, full.SqliteErrorCode);
+            Assert.True(KnowledgeIndex.IsIndexDiskFull(full));
+        }
+        finally { _index.ConfigureConnectionForTests = null; }
+
+        using var reopened = new KnowledgeIndex(database);
+        Assert.Single(reopened.Search("alpinemarker", KnowledgeSearchMode.Lexical));
+        Assert.Empty(reopened.Search("meadowmarker", KnowledgeSearchMode.Lexical));
+        Assert.Equal(1, (await reopened.IndexFolderAsync("s1", _docs)).Indexed);
+        Assert.NotEmpty(reopened.Search("meadowmarker", KnowledgeSearchMode.Lexical));
+    }
+
+    [Fact]
     public void Fts5_is_available_in_the_bundled_sqlite() => Assert.True(_index.HasFts5);
 
     [Fact]

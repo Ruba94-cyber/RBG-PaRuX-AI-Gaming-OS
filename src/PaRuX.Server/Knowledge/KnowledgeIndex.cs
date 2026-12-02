@@ -119,13 +119,26 @@ public sealed partial class KnowledgeIndex : IDisposable
     public bool HasFts5 { get { EnsureSchema(); return _hasFts5; } }
     public void Dispose() => ReleaseAnn();
 
+    // Integration fixtures can enforce SQLite's own page quota on isolated test connections,
+    // without exhausting a host filesystem or adding a production database setting.
+    internal Action<SqliteConnection>? ConfigureConnectionForTests { get; set; }
+
     private SqliteConnection Open()
     {
         string? dir = Path.GetDirectoryName(_dbPath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _dbPath, Pooling = false }.ToString());
-        connection.Open();
-        return connection;
+        try
+        {
+            connection.Open();
+            ConfigureConnectionForTests?.Invoke(connection);
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Set when a damaged index file was moved aside and an empty one created (the file is kept, never deleted).</summary>
