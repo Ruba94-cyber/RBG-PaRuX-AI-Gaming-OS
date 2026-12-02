@@ -9,6 +9,20 @@ public sealed class GameModDropInReviewPolicyTests
     private static readonly string Hash = new('a', 64);
     private const string Asset = "assets/draft.png";
 
+    [Theory]
+    [InlineData("installed", "none", true)]
+    [InlineData("installed", "pending", true)]
+    [InlineData("installed", "staged", false)]
+    [InlineData("installed", "unverified", false)]
+    [InlineData("changed", "none", false)]
+    [InlineData("missing", "none", false)]
+    public void Only_verified_installed_zips_can_stage_or_resume_backups(string state, string archive, bool expected) =>
+        Assert.Equal(expected, GameModDropInReviewPolicy.CanStageBackup(state, archive, Hash));
+
+    [Fact]
+    public void Invalid_backup_hash_never_authorizes_a_stage() =>
+        Assert.False(GameModDropInReviewPolicy.CanStageBackup("installed", "none", "bad"));
+
     [Fact]
     public void Normalized_target_and_same_reviewed_asset_are_accepted() =>
         Assert.True(GameModDropInReviewPolicy.Matches(Hash, Folder, Asset,

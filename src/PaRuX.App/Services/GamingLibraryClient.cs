@@ -186,6 +186,11 @@ namespace PaRuX.Services
             SendAsync<GameModDropInReceiptDto>(HttpMethod.Post,
                 "/api/v1/gaming/mods/drop-in/install", request, ct);
 
+        public Task<GamingCallResult<GameModDropInReceiptDto>> StageGameModPackageBackupAsync(
+            GameModDropInArchiveRequest request, CancellationToken ct = default) =>
+            SendAsync<GameModDropInReceiptDto>(HttpMethod.Post,
+                "/api/v1/gaming/mods/drop-in/stage-backup", request, ct);
+
         public Task<GamingCallResult<object>> RemoveGameModPackageAsync(
             GameModDropInRemoveRequest request, CancellationToken ct = default) =>
             SendAsync<object>(HttpMethod.Post,

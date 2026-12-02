@@ -228,18 +228,6 @@ internal static class GameModDropInDialog
         };
         AutomationProperties.SetAutomationId(closed, "GameAssetStudio_DropIn_RemoveClosed");
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        select.SelectionChanged += (_, _) =>
-        {
-            if (select.SelectedItem is ComboBoxItem { Tag: GameModDropInReceiptDto item })
-                details.Text = T("Installed path: ", "Percorso installato: ") + item.InstalledFile +
-                    Environment.NewLine + T("Game executable: ", "Eseguibile gioco: ") + item.GameExecutablePath +
-                    Environment.NewLine + T("State: ", "Stato: ") + StateLabel(item.State) +
-                    Environment.NewLine + T("Only the exact originally installed ZIP can be removed. Changed files are kept.",
-                        "È rimovibile solo lo ZIP identico a quello installato. I file modificati vengono conservati.");
-        };
-        if (select.SelectedItem is ComboBoxItem { Tag: GameModDropInReceiptDto first })
-            details.Text = first.InstalledFile + Environment.NewLine +
-                first.GameExecutablePath + Environment.NewLine + StateLabel(first.State);
         var panel = new StackPanel { Spacing = 12, MaxWidth = 560 };
         panel.Children.Add(select);
         panel.Children.Add(details);
@@ -250,18 +238,59 @@ internal static class GameModDropInDialog
             Title = T("Installed AI ZIP mods", "Mod IA ZIP installate"),
             Content = new ScrollViewer { Content = panel, MaxHeight = 410 },
             PrimaryButtonText = T("Remove selected ZIP safely", "Rimuovi ZIP selezionato in sicurezza"),
+            SecondaryButtonText = T("Make verified backup", "Crea backup verificato"),
             CloseButtonText = T("Close", "Chiudi"),
             DefaultButton = ContentDialogButton.Close
         };
-        if (await ask.ShowAsync() != ContentDialogResult.Primary ||
-            select.SelectedItem is not ComboBoxItem { Tag: GameModDropInReceiptDto selected }) return;
-        if (closed.IsChecked != true)
+
+        void RefreshActions()
         {
-            await MessageAsync(root, T("Game must be closed", "Il gioco deve essere chiuso"),
-                T("No change was made. Confirm full game shutdown before removing a mod.",
-                    "Nessuna modifica effettuata. Conferma la completa chiusura del gioco prima della rimozione."));
+            ask.IsPrimaryButtonEnabled = false;
+            ask.IsSecondaryButtonEnabled = false;
+            if (select.SelectedItem is not ComboBoxItem { Tag: GameModDropInReceiptDto item })
+            {
+                details.Text = string.Empty;
+                return;
+            }
+
+            details.Text = T("Installed path: ", "Percorso installato: ") + item.InstalledFile +
+                Environment.NewLine + T("Game executable: ", "Eseguibile gioco: ") + item.GameExecutablePath +
+                Environment.NewLine + T("State: ", "Stato: ") + StateLabel(item.State) +
+                Environment.NewLine + T("Backup: ", "Backup: ") + ArchiveStateLabel(item.ArchiveState) +
+                Environment.NewLine + T("A backup does not disable the mod. PaRuX will preserve receipts with recovery data.",
+                    "Il backup non disattiva la mod. PaRuX conserva le ricevute con dati di recupero.");
+            ask.IsPrimaryButtonEnabled = closed.IsChecked == true && item.ArchiveState == "none";
+            ask.IsSecondaryButtonEnabled = closed.IsChecked == true &&
+                GameModDropInReviewPolicy.CanStageBackup(item.State, item.ArchiveState, item.InstalledSha256);
+        }
+
+        select.SelectionChanged += (_, _) => RefreshActions();
+        closed.Checked += (_, _) => RefreshActions();
+        closed.Unchecked += (_, _) => RefreshActions();
+        RefreshActions();
+        ContentDialogResult action = await ask.ShowAsync();
+        if (action == ContentDialogResult.None || closed.IsChecked != true ||
+            select.SelectedItem is not ComboBoxItem { Tag: GameModDropInReceiptDto selected }) return;
+
+        if (action == ContentDialogResult.Secondary)
+        {
+            if (!GameModDropInReviewPolicy.CanStageBackup(selected.State, selected.ArchiveState, selected.InstalledSha256))
+                return;
+            var backup = await Client.StageGameModPackageBackupAsync(new GameModDropInArchiveRequest(
+                selected.Id, selected.InstalledSha256, Consent: true, OfflineGameClosedConfirmed: true));
+            bool confirmed = backup.Succeeded && backup.Value is { ArchiveState: "staged", State: "installed" } receipt &&
+                receipt.Id == selected.Id &&
+                string.Equals(receipt.InstalledSha256, selected.InstalledSha256, StringComparison.OrdinalIgnoreCase);
+            await MessageAsync(root, confirmed ? T("Verified backup saved", "Backup verificato salvato")
+                : T("Backup not confirmed", "Backup non confermato"),
+                confirmed ? T("PaRuX saved a verified backup. The installed ZIP was not changed and can still be loaded by the game.",
+                    "PaRuX ha salvato una copia verificata. Lo ZIP installato non è stato modificato e il gioco può ancora caricarlo.")
+                    : backup.Error ?? T("Reopen the installed-mod list to check whether a backup is pending.",
+                        "Riapri l’elenco delle mod installate per verificare se resta un backup in sospeso."));
             return;
         }
+
+        if (action != ContentDialogResult.Primary || selected.ArchiveState != "none") return;
         var remove = await Client.RemoveGameModPackageAsync(
             new GameModDropInRemoveRequest(selected.Id, Consent: true, OfflineGameClosedConfirmed: true));
         await MessageAsync(root, remove.Succeeded
@@ -284,6 +313,14 @@ internal static class GameModDropInDialog
         "unbound" => T("old receipt without game (cannot delete)", "vecchia ricevuta senza gioco (non eliminabile)"),
         "unverified" => T("not verified yet", "non ancora verificata"),
         _ => state
+    };
+
+    private static string ArchiveStateLabel(string? state) => state switch
+    {
+        "none" => T("not staged", "non presente"),
+        "pending" => T("copy pending; retry staging", "copia in sospeso; riprova il backup"),
+        "staged" => T("verified copy", "copia verificata"),
+        _ => T("unverified; needs review", "non verificato; da controllare")
     };
 
     private static async Task MessageAsync(XamlRoot root, string title, string message)
