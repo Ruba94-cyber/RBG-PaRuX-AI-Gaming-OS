@@ -64,3 +64,9 @@ before and after the lifecycle. Compare both reports against the exact
 candidate manifest. The filename or source checkout cannot identify the MSI.
 The harness reports the other lane as NOT RUN; neither report alone certifies
 all MSI requirements.
+
+Use `python3 tools/validation-runs/check-msi-lifecycle-evidence.py --help` to
+compare the two reports with the expected current and previous installer hashes
+and sizes from their manifests. It rejects missing stages, same-artifact
+upgrades, and reports for other bytes. A PASS applies only to checking MSI
+lifecycle evidence, not to the release overall.
