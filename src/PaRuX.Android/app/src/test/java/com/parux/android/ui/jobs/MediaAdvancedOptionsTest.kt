@@ -66,6 +66,16 @@ class MediaAdvancedOptionsTest {
     }
 
     @Test
+    fun modelSelectionIsOptionalAndForwardedWithoutAPath() {
+        assertNull(MediaAdvancedOptions().toRequest("image", "p", null).mediaModelId)
+        val options = MediaAdvancedOptions(mediaModelId = "sdxl-base")
+        assertEquals("sdxl-base", options.toRequest("image", "p", null).mediaModelId)
+        assertEquals("sdxl-base", options.toRequest("video", "p", null).mediaModelId)
+        assertEquals("sdxl-base", options.toRequest("edit", "p", "abc").mediaModelId)
+        assertNull(options.copy(mediaModelId = null).toRequest("image", "p", null).mediaModelId)
+    }
+
+    @Test
     fun seedValidation() {
         assertEquals(-1L, MediaAdvancedOptions(seedText = "").seedOrNull())
         assertEquals(0L, MediaAdvancedOptions(seedText = "0").seedOrNull())
