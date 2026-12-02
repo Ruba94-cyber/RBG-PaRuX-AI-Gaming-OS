@@ -99,13 +99,13 @@ public sealed class ComfyWorkflowRunner
         bool alreadyReviewed, string prompt, Func<string, CancellationToken, Task<string>> refine, CancellationToken ct) =>
         alreadyReviewed ? Task.FromResult(prompt) : refine(prompt, ct);
 
-    public async Task<MediaResult> RunImageAsync(string prompt, long seed, int width, int height, CancellationToken ct, IProgress<int>? progressPercent = null, bool skipPromptRefinement = false, IReadOnlyList<MediaLoraSelection>? loras = null, string? negativePrompt = null)
+    public async Task<MediaResult> RunImageAsync(string prompt, long seed, int width, int height, CancellationToken ct, IProgress<int>? progressPercent = null, bool skipPromptRefinement = false, IReadOnlyList<MediaLoraSelection>? loras = null, string? negativePrompt = null, string? mediaModelId = null)
     {
         await EnsureMediaReadyAsync(ct);
         try
         {
             // The active checkpoint decides the template: Z-Image by default, or the SDXL / FLUX.1 schnell / Chroma graph when one of those is active.
-            MediaCheckpointEffective effective = MediaCheckpointResolution.ResolveForJob("image");
+            MediaCheckpointEffective effective = MediaJobModelSelection.Resolve("image", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("image");
             // Refused before anything is queued: a LoRA of the wrong family or a missing file never reaches the GPU.
             MediaLoraStackCheck loraStack = MediaLoraStack.ResolveOrRefuse(effective, loras);
             string refinedPrompt = await RefineUnlessReviewedAsync(skipPromptRefinement, prompt, RefinePromptAsync, ct);
@@ -126,7 +126,7 @@ public sealed class ComfyWorkflowRunner
         finally { TriggerBackgroundTextRestore(); }
     }
 
-    public async Task<MediaResult> RunEditAsync(string instruction, long seed, byte[] sourceImage, string sourceFileName, CancellationToken ct)
+    public async Task<MediaResult> RunEditAsync(string instruction, long seed, byte[] sourceImage, string sourceFileName, CancellationToken ct, string? mediaModelId = null)
     {
         await EnsureMediaReadyAsync(ct);
         try
@@ -134,7 +134,7 @@ public sealed class ComfyWorkflowRunner
             string uploadedName = await UploadImageAsync(sourceImage, sourceFileName, ct);
             // One resolution per job picks the checkpoint and the graph of its family. Every edit template shares the node
             // contract patched below: 4 source image, 7 instruction, 13 the noise/sampler node that holds the seed, 19 save.
-            MediaCheckpointEffective effective = MediaCheckpointResolution.ResolveForJob("edit");
+            MediaCheckpointEffective effective = MediaJobModelSelection.Resolve("edit", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("edit");
             string path = await SubmitAndWaitAsync(MediaCheckpointResolution.TemplatePathFor(effective), request =>
             {
                 SetIn(request, "4", "image", uploadedName);
@@ -296,7 +296,7 @@ public sealed class ComfyWorkflowRunner
         finally { TriggerBackgroundTextRestore(); }
     }
 
-    public async Task<MediaResult> RunVideoAsync(string prompt, long seed, int width, int height, double durationSeconds, int fps, int steps, CancellationToken ct, IProgress<int>? progressPercent = null, byte[]? startImage = null, bool skipPromptRefinement = false)
+    public async Task<MediaResult> RunVideoAsync(string prompt, long seed, int width, int height, double durationSeconds, int fps, int steps, CancellationToken ct, IProgress<int>? progressPercent = null, byte[]? startImage = null, bool skipPromptRefinement = false, string? mediaModelId = null)
     {
         await EnsureMediaReadyAsync(ct);
         string frameTempDir = Path.Combine(MediaTempRoot, Guid.NewGuid().ToString("N"));
@@ -310,7 +310,7 @@ public sealed class ComfyWorkflowRunner
         {
             string refinedPrompt = await RefineUnlessReviewedAsync(skipPromptRefinement, prompt, RefinePromptAsync, ct);
             // One resolution per job picks the checkpoint AND the video family of that checkpoint (its graph and node contract).
-            MediaCheckpointEffective effective = MediaCheckpointResolution.ResolveForJob("video");
+            MediaCheckpointEffective effective = MediaJobModelSelection.Resolve("video", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("video");
             VideoFamilyContract contract = ResolveVideoContract(effective);
             RegistryFamily videoFamily = ResolveVideoRegistryFamily(effective, contract);
             (width, height) = contract.FitSize(width, height);
@@ -593,6 +593,8 @@ public sealed class ComfyWorkflowRunner
     internal static string? ModelSelectionReasonForProvenance(MediaJobRequest request)
     {
         string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
+        if (MediaJobModelSelection.Normalize(request.MediaModelId) != null)
+            return MediaJobModelSelection.Resolve(type, request.MediaModelId)?.Routing?.Explanation;
         return MediaCheckpointResolution.SelectionReasonFor(type == "img2img" ? "image" : type);
     }
 
@@ -600,6 +602,8 @@ public sealed class ComfyWorkflowRunner
     {
         ArgumentNullException.ThrowIfNull(request);
         string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
+        if (MediaJobModelSelection.Normalize(request.MediaModelId) != null)
+            return MediaJobModelSelection.Resolve(type, request.MediaModelId)?.File;
         if (type is "img2img" or "inpaint") return MediaCheckpointResolution.FileNameForImg2ImgProvenance();
         if (type is "image" or "video" or "edit")
             return MediaCheckpointResolution.FileNameForProvenance(type);
