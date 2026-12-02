@@ -107,7 +107,7 @@ public sealed class EngineRaceEvidenceStore
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
             if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
+            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(destinationPath, SqliteOpenMode.ReadWriteCreate));
             destination.Open();
             source.BackupDatabase(destination);
             SqlitePoolIsolation.ReleaseBackupDestination(destination);
@@ -121,17 +121,38 @@ public sealed class EngineRaceEvidenceStore
         {
             Directory.CreateDirectory(_directory);
             string temp = DatabasePath + ".restore-" + Guid.NewGuid().ToString("N");
-            File.Copy(sourcePath, temp, overwrite: true);
-            using (var validation = new SqliteConnection("Data Source=" + temp + ";Mode=ReadOnly;Pooling=False"))
+            bool ownsTemp = false;
+            try
             {
-                validation.Open();
-                using SqliteCommand command = validation.CreateCommand();
-                command.CommandText = "SELECT COUNT(*) FROM engine_race_evidence;";
-                _ = command.ExecuteScalar();
+                using (var input = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    ownsTemp = true;
+                    input.CopyTo(output);
+                    output.Flush(flushToDisk: true);
+                }
+                using (var validation = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(temp, SqliteOpenMode.ReadOnly, pooling: false)))
+                {
+                    validation.Open();
+                    using SqliteCommand command = validation.CreateCommand();
+                    command.CommandText = "SELECT COUNT(*) FROM engine_race_evidence;";
+                    _ = command.ExecuteScalar();
+                }
+                SqlitePoolIsolation.ClearDatabasePools(DatabasePath);
+                File.Move(temp, DatabasePath, overwrite: true);
+                ownsTemp = false;
+                _initialized = false;
             }
-            SqlitePoolIsolation.ClearDatabasePools(DatabasePath);
-            File.Move(temp, DatabasePath, overwrite: true);
-            _initialized = false;
+            finally
+            {
+                // A rejected restore must not leave a rejected source copy in the live state folder.
+                if (ownsTemp)
+                {
+                    try { File.Delete(temp); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
         }
     }
 
@@ -159,7 +180,7 @@ VALUES($id,$kind,$status,$winner,$version,$measured,$payload);";
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(_directory);
-        var connection = new SqliteConnection("Data Source=" + DatabasePath + ";Mode=ReadWriteCreate;Cache=Shared");
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
         connection.Open();
         if (!_initialized || !SqliteSchemaGuard.HasAllTables(connection, "engine_race_evidence"))
         {

@@ -26,7 +26,7 @@ public sealed class AdapterStore
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(_databaseDirectory);
-        var connection = new SqliteConnection("Data Source=" + DatabasePath + ";Mode=ReadWriteCreate;Cache=Shared");
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
         connection.Open();
         EnsureSchema(connection);
         return connection;
@@ -247,7 +247,7 @@ source_dataset_path, enabled, notes, created_utc, updated_utc, gguf_path FROM ad
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
             if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate;Pooling=False");
+            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(destinationPath, SqliteOpenMode.ReadWriteCreate, pooling: false));
             destination.Open();
             source.BackupDatabase(destination);
         }

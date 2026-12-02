@@ -43,7 +43,7 @@ public sealed class SkillRegistryService
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(_stateDirectory);
-        var connection = new SqliteConnection("Data Source=" + DatabasePath + ";Mode=ReadWriteCreate;Cache=Shared");
+        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
         connection.Open();
         EnsureSchema(connection);
         return connection;
@@ -56,7 +56,7 @@ public sealed class SkillRegistryService
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
             if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
+            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(destinationPath, SqliteOpenMode.ReadWriteCreate));
             destination.Open();
             source.BackupDatabase(destination);
             SqlitePoolIsolation.ReleaseBackupDestination(destination);
@@ -86,7 +86,7 @@ public sealed class SkillRegistryService
             throw new InvalidDataException("The restored skills database does not exist.");
         try
         {
-            using var connection = new SqliteConnection("Data Source=" + sourceFilePath + ";Mode=ReadOnly;Pooling=False");
+            using var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(sourceFilePath, SqliteOpenMode.ReadOnly, pooling: false));
             connection.Open();
             using SqliteCommand table = connection.CreateCommand();
             table.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='user_skills';";
