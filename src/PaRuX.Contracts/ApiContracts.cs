@@ -644,6 +644,9 @@ public sealed class MediaJobRequest
     /// <summary>True when the user already reviewed/accepted this exact prompt (Create workspace review dialog):
     /// the server must run it verbatim and skip its own silent prompt refinement. Default false = existing behaviour.</summary>
     public bool PromptAlreadyReviewed { get; set; }
+    /// <summary>Optional text-to-image negative conditioning, appended to the graph default.
+    /// Unsupported models or non-image requests are refused rather than silently ignoring this field.</summary>
+    public string? NegativePrompt { get; set; }
     public int Width { get; set; } = 1024;
     public int Height { get; set; } = 1024;
     public double DurationSeconds { get; set; } = 5;
