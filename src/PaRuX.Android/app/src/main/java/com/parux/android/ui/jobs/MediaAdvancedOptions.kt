@@ -22,7 +22,8 @@ data class MediaAdvancedOptions(
     val quality: MediaQuality = MediaQuality.Balanced,
     val seedText: String = "",
     val videoSeconds: Int = 5,
-    val negativePromptText: String = ""
+    val negativePromptText: String = "",
+    val mediaModelId: String? = null
 ) {
     companion object { const val MAX_NEGATIVE_PROMPT = 2000 }
 
@@ -42,7 +43,8 @@ data class MediaAdvancedOptions(
         require(type != "image" || negativePromptIsValid) { "Invalid negative prompt" }
         val base = MediaJobRequest(type = type, prompt = prompt,
             sourceImageBase64 = if (type == "edit" || type == "video") sourceImageBase64 ?: "" else "",
-            negativePrompt = if (type == "image") negativePromptText.trim().takeIf { it.isNotEmpty() } else null)
+            negativePrompt = if (type == "image") negativePromptText.trim().takeIf { it.isNotEmpty() } else null,
+            mediaModelId = mediaModelId)
         val size = when (type) {
             "image" -> aspect.imageSize
             "video" -> aspect.videoSize
