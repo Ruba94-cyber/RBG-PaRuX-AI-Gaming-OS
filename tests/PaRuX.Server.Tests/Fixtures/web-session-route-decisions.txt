@@ -379,6 +379,7 @@ DENY GET /api/v2/mobile/goals/tasks/{taskId}/verification-records
 DENY GET /api/v2/mobile/goals/{goalId}
 DENY GET /api/v2/mobile/goals/{goalId}/versions
 DENY GET /api/v2/mobile/observability/dashboard
+DENY GET /api/v2/mobile/media-jobs/{id}
 DENY GET /api/v2/mobile/media-models
 DENY GET /api/v2/mobile/runtime
 DENY GET /api/v2/observability/dashboard
