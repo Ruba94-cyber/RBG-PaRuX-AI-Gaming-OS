@@ -236,6 +236,21 @@ fun ChatScreen(viewModel: ChatViewModel) {
             }
 
             if (!state.incognito) {
+                if (state.mediaHistoryConversation == state.current.id && state.mediaHistoryReferences.size > 1) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { viewModel.browseHistoryMedia(-1) },
+                            enabled = localCore != null && !state.mediaSubmitting && state.mediaHistoryIndex > 0) {
+                            Text(stringResource(R.string.chat_media_history_newer))
+                        }
+                        Text(stringResource(R.string.chat_media_history_position,
+                            state.mediaHistoryIndex + 1, state.mediaHistoryReferences.size))
+                        TextButton(onClick = { viewModel.browseHistoryMedia(1) },
+                            enabled = localCore != null && !state.mediaSubmitting &&
+                                state.mediaHistoryIndex < state.mediaHistoryReferences.lastIndex) {
+                            Text(stringResource(R.string.chat_media_history_older))
+                        }
+                    }
+                }
                 visibleReceipt?.let { receipt ->
                     ChatMediaResultCard(receipt, state.mediaReceiptStale, receiptClient,
                         onRefresh = { mediaRefresh++ }, onDismiss = viewModel::dismissMediaReceipt)

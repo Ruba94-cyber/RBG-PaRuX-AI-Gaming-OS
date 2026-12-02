@@ -123,7 +123,8 @@ data class MediaJobRequest(
     val sourceImageBase64: String = "",
     val negativePrompt: String? = null,
     val mediaModelId: String? = null,
-    val conversationId: String? = null
+    val conversationId: String? = null,
+    val createMediaConversationAnchor: Boolean = false
 )
 
 @Serializable

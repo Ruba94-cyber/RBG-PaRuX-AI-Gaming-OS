@@ -535,7 +535,7 @@
     <string name="chat_media_invalid">Check the media prompt and required source image.</string>
     <string name="chat_media_verify_queue">The draft is preserved. Check the PC\'s Jobs screen before retrying; the request may already have been accepted.</string>
     <string name="jobs_video_start_hint">Optional starting image for the video. The PC validates the image against the selected workflow.</string>
-    <string name="chat_media_separate_job">This creates a separate job on the PC using this prompt and selected image, not the conversation history. The job is stored on the PC. Results can be restored only in a chat that has already been saved.</string>
+    <string name="chat_media_separate_job">This creates a separate job on the PC using this prompt and selected image, not the conversation history. The job is stored on the PC. A media-only chat saves a history entry without storing the draft as a message.</string>
     <string name="chat_media_result_title">Media result</string>
     <string name="chat_media_status_queued">Queued</string>
     <string name="chat_media_status_running">Generating</string>
@@ -552,5 +552,8 @@
     <string name="chat_media_preview_failed">This result could not be opened. Check the Media screen on the paired PC.</string>
     <string name="chatvm_history_save_unconfirmed">Could not confirm this conversation was saved on the PC. It remains visible here for now.</string>
     <string name="chat_media_history_unconfirmed">The job was accepted. Saving it in this chat was not confirmed. Find it in Jobs.</string>
-    <string name="chat_media_history_unavailable">The latest saved media result is not available.</string>
+    <string name="chat_media_history_unavailable">The selected saved media result is not available.</string>
+    <string name="chat_media_history_newer">More recent</string>
+    <string name="chat_media_history_older">Older</string>
+    <string name="chat_media_history_position">%1$d of %2$d</string>
 </resources>

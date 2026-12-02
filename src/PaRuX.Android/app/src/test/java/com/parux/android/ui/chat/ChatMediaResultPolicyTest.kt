@@ -37,6 +37,15 @@ class ChatMediaResultPolicyTest {
     }
 
     @Test
+    fun browsableHistoryKeepsServerOrderRejectsMalformedIdsAndCapsTheList() {
+        val history = (1..80).map { it.toString(16).padStart(32, '0') }
+        assertEquals(history.take(64), ChatMediaResultPolicy.validatedReferences(history))
+        assertEquals(listOf(history[0], history[1]),
+            ChatMediaResultPolicy.validatedReferences(listOf(history[0], history[0], history[1])))
+        assertEquals(emptyList<String>(), ChatMediaResultPolicy.validatedReferences(listOf(id, "invalid")))
+    }
+
+    @Test
     fun stopsPollingOnlyForKnownTerminalStatuses() {
         for (status in listOf("completed", "failed", "cancelled"))
             assertTrue(ChatMediaResultPolicy.isTerminal(status))

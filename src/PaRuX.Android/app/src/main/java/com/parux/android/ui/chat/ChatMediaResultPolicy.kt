@@ -8,7 +8,12 @@ internal object ChatMediaResultPolicy {
 
     fun validJobId(id: String): Boolean = jobId.matches(id) && id.any { it != '0' }
 
-    fun mostRecentReference(ids: List<String>): String? = ids.firstOrNull()?.takeIf(::validJobId)
+    fun validatedReferences(ids: List<String>): List<String> {
+        val bounded = ids.take(64)
+        return if (bounded.all(::validJobId)) bounded.distinct() else emptyList()
+    }
+
+    fun mostRecentReference(ids: List<String>): String? = validatedReferences(ids).firstOrNull()
 
     fun isTerminal(status: String): Boolean = status in setOf("completed", "failed", "cancelled")
 

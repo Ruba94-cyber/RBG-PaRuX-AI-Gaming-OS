@@ -62,7 +62,10 @@ data class ChatUiState(
     val mediaError: String? = null,
     val mediaReceipt: MediaJobStatus? = null,
     val mediaReceiptConversation: String? = null,
-    val mediaReceiptStale: Boolean = false
+    val mediaReceiptStale: Boolean = false,
+    val mediaHistoryConversation: String? = null,
+    val mediaHistoryReferences: List<String> = emptyList(),
+    val mediaHistoryIndex: Int = 0,
 )
 
 class ChatViewModel(private val container: AppContainer) : ViewModel() {
@@ -84,6 +87,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var streamClient: ChatStreamClient? = null
     private var voiceSpeechStreamClient: SpeechStreamClient? = null
     private var mediaReceiptClient: java.lang.ref.WeakReference<PaRuXHttpClient.AuthenticatedClient>? = null
+    private var mediaHistoryClient: java.lang.ref.WeakReference<PaRuXHttpClient.AuthenticatedClient>? = null
+    private var mediaHistoryJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -143,7 +148,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 val receipt = historyPersistence.afterPendingWrites {
                     if (container.client.value !== client || _state.value.current.id != expectedConversation ||
                         _state.value.incognito) return@afterPendingWrites null
-                    client.api.createJob(request.copy(conversationId = expectedConversation))
+                    client.api.createJob(request.copy(
+                        conversationId = expectedConversation,
+                        createMediaConversationAnchor = _state.value.current.messages.isEmpty(),
+                    ))
                 } ?: return@launch
                 if (!ChatMediaResultPolicy.validJobId(receipt.id)) throw IllegalStateException("Missing job receipt")
                 // Even if the UI changed while admission was in flight, the
@@ -153,7 +161,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     mediaReceiptConversation = expectedConversation, mediaReceiptStale = false)
                 if (container.client.value === client && _state.value.current.id == expectedConversation &&
                     !_state.value.incognito) {
-                    if (receipt.conversationLink != "attached") {
+                    if (receipt.conversationLink == "attached") {
+                        val state = _state.value
+                        val prior = if (state.mediaHistoryConversation == expectedConversation &&
+                            mediaHistoryClient?.get() === client) state.mediaHistoryReferences else emptyList()
+                        mediaHistoryClient = java.lang.ref.WeakReference(client)
+                        _state.value = state.copy(mediaHistoryConversation = expectedConversation,
+                            mediaHistoryReferences = ChatMediaResultPolicy.validatedReferences(listOf(receipt.id) + prior),
+                            mediaHistoryIndex = 0)
+                        refreshConversationList()
+                    } else {
                         _state.value = _state.value.copy(mediaError =
                             container.appContext.getString(R.string.chat_media_history_unconfirmed))
                     }
@@ -302,6 +319,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun newConversation() {
         if (_state.value.mediaSubmitting || _state.value.isStreaming) return
         historyOpenJob?.cancel()
+        mediaHistoryJob?.cancel()
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         _state.value = _state.value.copy(current = UiConversation())
     }
@@ -311,6 +329,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (_state.value.isStreaming || _state.value.mediaSubmitting || _state.value.incognito == enabled) return
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         historyOpenJob?.cancel()
+        mediaHistoryJob?.cancel()
         _state.value = _state.value.copy(incognito = enabled, current = UiConversation(), errorMessage = null)
         refreshConversationList()
     }
@@ -419,6 +438,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val client = container.client.value ?: return
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         historyOpenJob?.cancel()
+        mediaHistoryJob?.cancel()
         val previous = _state.value.current
         fun canApply() = container.client.value === client && !_state.value.incognito &&
             !_state.value.isStreaming && _state.value.current === previous
@@ -433,7 +453,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     val opened = parsed.toUi()
                     val priorReceipt = _state.value.mediaReceipt
                     _state.value = _state.value.copy(current = opened, mediaError = null)
-                    restoreMostRecentMedia(id, client) {
+                    restoreMediaHistory(id, client) {
                         val state = _state.value
                         container.client.value === client && !state.incognito && state.current === opened &&
                             !state.mediaSubmitting && state.mediaReceipt === priorReceipt
@@ -447,15 +467,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    private suspend fun restoreMostRecentMedia(
+    private suspend fun restoreMediaHistory(
         conversationId: String,
         client: PaRuXHttpClient.AuthenticatedClient,
         canApply: () -> Boolean,
     ) {
         // Old Core versions do not have this endpoint. Never fall back to downloading
         // a payload or submitting another media job when restoring history.
-        val id = try {
-            ChatMediaResultPolicy.mostRecentReference(client.api.getConversationMediaRefs(conversationId))
+        val ids = try {
+            ChatMediaResultPolicy.validatedReferences(client.api.getConversationMediaRefs(conversationId))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -467,6 +487,44 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             null
         } ?: return
         if (!canApply()) return
+        mediaHistoryClient = java.lang.ref.WeakReference(client)
+        _state.value = _state.value.copy(mediaHistoryConversation = conversationId, mediaHistoryReferences = ids,
+            mediaHistoryIndex = 0)
+        val id = ids.firstOrNull() ?: return
+        loadHistoryMedia(id, conversationId, client) {
+            val state = _state.value
+            canApply() && state.mediaHistoryReferences === ids && state.mediaHistoryIndex == 0
+        }
+    }
+
+    fun browseHistoryMedia(delta: Int) {
+        val client = container.client.value ?: return
+        val state = _state.value
+        val conversation = state.mediaHistoryConversation ?: return
+        if (state.incognito || state.mediaSubmitting || state.current.id != conversation ||
+            mediaHistoryClient?.get() !== client || delta !in listOf(-1, 1)) return
+        val position = state.mediaHistoryIndex + delta
+        val id = state.mediaHistoryReferences.getOrNull(position) ?: return
+        mediaHistoryJob?.cancel()
+        mediaReceiptClient = null
+        _state.value = state.copy(mediaHistoryIndex = position, mediaReceipt = null,
+            mediaReceiptStale = false, mediaError = null)
+        mediaHistoryJob = viewModelScope.launch {
+            loadHistoryMedia(id, conversation, client) {
+                val current = _state.value
+                container.client.value === client && !current.incognito && !current.mediaSubmitting &&
+                    current.current.id == conversation && current.mediaHistoryConversation == conversation &&
+                    current.mediaHistoryReferences.getOrNull(current.mediaHistoryIndex) == id
+            }
+        }
+    }
+
+    private suspend fun loadHistoryMedia(
+        id: String,
+        conversationId: String,
+        client: PaRuXHttpClient.AuthenticatedClient,
+        canApply: () -> Boolean,
+    ) {
         try {
             val status = client.api.getJobMetadata(id)
             if (canApply() && status.id != id) throw IllegalStateException("Mismatched job status")
