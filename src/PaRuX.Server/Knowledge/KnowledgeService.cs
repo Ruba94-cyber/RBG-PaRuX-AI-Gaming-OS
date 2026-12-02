@@ -91,7 +91,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         if (!MayReclaimIdleRetrieval(CorporateMode.IsActive,
                 _jobs.Any(job => !job.Value.Task.IsCompleted)))
             return 0;
-        int released = 0;
+        int released = Index.ReleaseAnn() ? 1 : 0;
         if (_embeddings?.UnloadIfIdle(TimeSpan.Zero) == true) released++;
         if (_reranker?.UnloadIfIdle(TimeSpan.Zero) == true) released++;
         return released;
@@ -102,6 +102,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         StopAutoRecovery();
         _unloader?.Dispose();
         _rerankerUnloader?.Dispose();
+        Index.Dispose();
     }
 
     /// <summary>The resource plan the current settings and this PC resolve to.</summary>
@@ -395,6 +396,7 @@ public static class KnowledgeEndpoints
             rerankerInstalled = svc.Reranker is { IsAvailable: true },
             embedding = new { state.EmbedderAvailable, state.TotalChunks, state.Current, state.Stale, state.Missing, needsReembed = state.NeedsReembed },
             reembed = svc.ReembedStatus,
+            ann = svc.Index.AnnStatus(svc.EnabledSourceIds()),
             recovery = svc.RecoveryStatus,
             offlineBlocked = OfflinePolicy.IsBlocked(svc.Settings)
         };
@@ -507,6 +509,29 @@ public static class KnowledgeEndpoints
             return Results.Json(new { error = refusal == "gaming_active" ? "Gaming Mode is active; re-embedding waits until it ends." : "No search model is installed to re-embed with.", code = refusal }, statusCode: 409);
         }).RequireDesktopOwner();
         app.MapPost("/api/v1/knowledge/reembed/cancel", (KnowledgeJobService svc) => svc.CancelReembed() ? Results.NoContent() : Results.NotFound()).RequireDesktopOwner();
+        // Opt-in comparison of the actual enabled local source scope. A failed
+        // comparison leaves the exact path active; no corpus or queries are exported.
+        app.MapGet("/api/v1/knowledge/ann", (KnowledgeJobService svc) =>
+            Results.Ok(svc.Index.AnnStatus(svc.EnabledSourceIds()))).RequireDesktopOwner();
+        app.MapDelete("/api/v1/knowledge/ann", (KnowledgeJobService svc) =>
+        {
+            svc.Index.ReleaseAnn();
+            return Results.NoContent();
+        }).RequireDesktopOwner();
+        app.MapPost("/api/v1/knowledge/ann/compare", async (KnowledgeAnnRequest request, KnowledgeJobService svc, HttpContext http) =>
+        {
+            if (svc.GamingActive()) return Results.Conflict(new { error = "Gaming Mode is active." });
+            if (!svc.TryBeginBenchmark()) return Results.Conflict(new { error = "A retrieval check is already running." });
+            try
+            {
+                var sources = svc.EnabledSourceIds();
+                var result = await Task.Run(() => svc.Index.CompareAnn(request.Queries, request.TopK, sources, http.RequestAborted), http.RequestAborted);
+                return Results.Ok(result);
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (OperationCanceledException) { return Results.StatusCode(499); }
+            finally { svc.EndBenchmark(); }
+        }).RequireDesktopOwner();
         // "Check retrieval quality": synthetic labelled corpus, all three modes, never real documents.
         app.MapPost("/api/v1/knowledge/benchmark", async (KnowledgeBenchmarkRequest? request, KnowledgeJobService svc, HttpContext http) =>
         {
@@ -536,4 +561,10 @@ public static class KnowledgeEndpoints
             return Results.Ok(new { files = r.FilesRemoved, chunks = r.ChunksRemoved, vacuumed = r.Vacuumed, databaseFilesRemoved = r.FilesRemovedOnDisk });
         }).RequireDesktopOwner();
     }
+}
+
+public sealed class KnowledgeAnnRequest
+{
+    public List<string> Queries { get; set; } = new();
+    public int TopK { get; set; } = 30;
 }
