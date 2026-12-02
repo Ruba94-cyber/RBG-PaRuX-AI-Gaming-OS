@@ -37,6 +37,23 @@ try {
     $dtdRejected = $false
     try { Read-PaRuXTrxEvidence -Path $fixture | Out-Null } catch { $dtdRejected = $true }
     Assert-Equal $dtdRejected $true 'disallowed XML DTD'
+    Set-Content -LiteralPath $fixture -Encoding UTF8 -Value @"
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Results>
+    <UnitTestResult outcome="Passed" testName="PaRuX.Readiness.CoreTests.Passes" />
+    <UnitTestResult outcome="Passed" testName="PaRuX.Readiness.ArchiveTests.Accepts(row: 1)" />
+    <UnitTestResult outcome="NotExecuted" testName="PaRuX.Readiness.ConsoleTests.Skipped" />
+    <UnitTestResult outcome="Passed" testName="PaRuX.Readiness.NativeConsoleTests.Passes" />
+  </Results>
+  <ResultSummary outcome="Completed"><Counters total="4" executed="3" passed="3" failed="0" notExecuted="1" $zero /></ResultSummary>
+</TestRun>
+"@
+    $coverage = Read-PaRuXTrxEvidence -Path $fixture -RequiredClasses @('CoreTests', 'ArchiveTests')
+    Assert-Equal $coverage.status 'PASS' 'all required classes observed'
+    Assert-Equal $coverage.missingRequiredClasses.Count 0 'no required class miss'
+    $coverage = Read-PaRuXTrxEvidence -Path $fixture -RequiredClasses @('CoreTests', 'ConsoleTests', 'UnselectedTests')
+    Assert-Equal $coverage.status 'FAIL' 'successful partial selection cannot pass'
+    Assert-Equal ($coverage.missingRequiredClasses -join ',') 'ConsoleTests,UnselectedTests' 'class misses'
     Write-Host 'TRX evidence tests: PASS'
 } finally {
     Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue

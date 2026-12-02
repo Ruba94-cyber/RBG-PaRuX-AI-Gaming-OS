@@ -1,6 +1,9 @@
 # A zero exit code alone is not test evidence: filtering can select no tests.
 function Read-PaRuXTrxEvidence {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string[]]$RequiredClasses = @()
+    )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw 'TRX evidence file is missing.'
@@ -44,5 +47,17 @@ function Read-PaRuXTrxEvidence {
         $result.aborted -eq 0 -and $result.inconclusive -eq 0 -and $result.outcome -eq 'Completed') {
         'PASS'
     } else { 'FAIL' }
+    if ($RequiredClasses.Count -gt 0) {
+        # xUnit keeps the fully qualified method prefix in TRX testName,
+        # including theory rows. Match whole class segments, not substrings.
+        $passedNames = @($doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns) |
+            ForEach-Object { $_.GetAttribute('testName') })
+        $missing = @(foreach ($class in $RequiredClasses) {
+            $prefix = '(^|\.)' + [regex]::Escape($class) + '\.[A-Za-z_][A-Za-z0-9_]*(\(|$)'
+            if (-not ($passedNames -cmatch $prefix)) { $class }
+        })
+        $result['missingRequiredClasses'] = $missing
+        if ($missing.Count -gt 0) { $result['status'] = 'FAIL' }
+    }
     [pscustomobject]$result
 }

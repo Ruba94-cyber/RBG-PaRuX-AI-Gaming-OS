@@ -28,7 +28,9 @@ Keep the source checkout unchanged while it runs. The local `run-summary.json`
 records the Git commit, tracked-tree cleanliness, per-suite status, and TRX counters.
 Treat an unknown or dirty source as diagnostic evidence only. A passing run means
 the **selected** suites passed; skipped tests remain visible in `notExecuted`
-and unselected suites are `NOT RUN`. The AppContainer smoke requires its discovered
+and unselected suites are `NOT RUN`. The focused lane also requires a passing
+TRX result for each listed regression class, so a partially matched filter
+cannot pass silently. The AppContainer smoke requires its discovered
 tests to execute, not merely be selected. Physical peripherals, clean Corporate
 acceptance, installer lifecycle, Android device checks, and signing are not
 covered by this runner. Keep raw TRX reports private.

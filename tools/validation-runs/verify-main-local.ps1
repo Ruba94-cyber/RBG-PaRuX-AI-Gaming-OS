@@ -61,7 +61,7 @@ function Invoke-Checked([string]$Name, [string[]]$Arguments) {
     }
 }
 
-function Invoke-VerifiedSuite([string]$Name, [string]$Key, [string]$FileName, [string[]]$Arguments, [switch]$RequireAllExecuted) {
+function Invoke-VerifiedSuite([string]$Name, [string]$Key, [string]$FileName, [string[]]$Arguments, [switch]$RequireAllExecuted, [string[]]$RequiredClasses = @()) {
     $results.suites[$Key] = [ordered]@{ status = 'FAIL'; report = $FileName; counters = $null }
     $report = Join-Path $ResultsDirectory $FileName
     try {
@@ -72,7 +72,7 @@ function Invoke-VerifiedSuite([string]$Name, [string]$Key, [string]$FileName, [s
         }
         throw
     }
-    $proof = Read-PaRuXTrxEvidence -Path $report
+    $proof = Read-PaRuXTrxEvidence -Path $report -RequiredClasses $RequiredClasses
     $results.suites[$Key].counters = $proof
     if ($proof.status -ne 'PASS' -or ($RequireAllExecuted -and $proof.notExecuted -ne 0)) {
         throw "$Name did not produce passing TRX evidence for the requested runs."
@@ -113,17 +113,29 @@ try {
     $testLines = @(& $dotnet test $serverTests -c Release -p:Platform=x64 --no-build --no-restore --list-tests --nologo 2>&1)
     if ($LASTEXITCODE -ne 0) { throw "Server test discovery failed (exit code $LASTEXITCODE)." }
     $discovered = [string]::Join("`n", [string[]]$testLines)
+    # Single source for discovery, execution selection and per-class TRX evidence.
+    $focusedClasses = @(
+        'CanTraceExtractorTests', 'MediaCapabilityRoutingTests', 'ModelDownloadServiceTests',
+        'GameModDropInServiceTests', 'WebSessionRouteDecisionTests',
+        'PlayniteForegroundAdmissionTests', 'PlayniteLocatorTests', 'PlayniteLauncherTests',
+        'PlayniteSettingsStoreTests', 'PlayniteInstallerTests', 'PlayniteConsoleReturnTests',
+        'ConsoleModeReadinessTests', 'PlayniteThemeFileTests', 'PlayniteThemeServiceTests',
+        'PlayniteReturnWatchPolicyTests', 'McpToolCallAdmissionTests', 'StreamingMcpToolLoopTests',
+        'ChatTokenUsageTests', 'ChatTokenUsageSourceContractTests',
+        'TemporaryGameModServiceTests', 'MultilingualEmbeddingTests', 'CorporateCpuMemoryPlannerTests',
+        'ConsoleSupportAppLifecycleTests', 'SupportAppTests', 'GameDownloadManagerTests',
+        'PortableGameInstallServiceTests', 'KnowledgeIndexTests', 'KnowledgeLargePdfTests',
+        'GenericExtractorTests', 'ModelHubRefreshRequestTests', 'ModelHubSearchRequestTests'
+    )
     Assert-DiscoveredTests 'Focused integration regressions' @(
-        'McpToolCallAdmissionTests', 'StreamingMcpToolLoopTests',
-        'PlayniteThemeServiceTests', 'PlayniteReturnWatchPolicyTests',
-        'ConsoleModeReadinessTests'
+        $focusedClasses | ForEach-Object { ".$_." }
     ) $discovered
 
-    $filter = 'FullyQualifiedName~CanTraceExtractorTests|FullyQualifiedName~MediaCapabilityRoutingTests|FullyQualifiedName~ModelDownloadServiceTests|FullyQualifiedName~GameModDropInServiceTests|FullyQualifiedName~WebSessionRouteDecisionTests|FullyQualifiedName~PlayniteComponentTests|FullyQualifiedName~ConsoleModeReadinessTests|FullyQualifiedName~PlayniteTheme|FullyQualifiedName~McpToolCallAdmissionTests|FullyQualifiedName~StreamingMcpToolLoopTests|FullyQualifiedName~TemporaryGameModServiceTests|FullyQualifiedName~MultilingualEmbeddingTests|FullyQualifiedName~CorporateCpuMemoryPlannerTests'
+    $filter = ($focusedClasses | ForEach-Object { "FullyQualifiedName~.$_." }) -join '|'
     Invoke-VerifiedSuite 'Focused integration regressions' 'focused' 'integration-focused.trx' @(
         'test', $serverTests, '-c', 'Release', '-p:Platform=x64', '--no-build', '--no-restore',
         '--filter', $filter, '--blame-hang', '--blame-hang-timeout', '4m'
-    )
+    ) -RequiredClasses $focusedClasses
 
     if ($SandboxSmoke) {
         Assert-DiscoveredTests 'Real Windows AppContainer smoke' @(
