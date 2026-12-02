@@ -105,7 +105,8 @@ public sealed class VectorIndexRaceService
         int topK = 10,
         int? candidateEfSearch = null,
         double minimumRecallAtK = .95,
-        double minimumSpeedup = 1.10)
+        double minimumSpeedup = 1.10,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(exact);
         ArgumentNullException.ThrowIfNull(candidate);
@@ -123,6 +124,7 @@ public sealed class VectorIndexRaceService
 
         foreach (VectorIndexRaceQuery query in queries)
         {
+            ct.ThrowIfCancellationRequested();
             if (query.NormalizedVector.Length != exact.Dimensions)
                 throw new InvalidDataException("Race query dimension does not match the index.");
 
