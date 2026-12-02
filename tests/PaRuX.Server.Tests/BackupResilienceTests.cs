@@ -91,9 +91,17 @@ public sealed class BackupResilienceTests : IDisposable
             Title = title, CreatedUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow, DocumentJson = "{}"
         });
 
+    private static SqliteConnection CreateFixtureConnection(string path, SqliteOpenMode mode) =>
+        new(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = mode,
+            Pooling = false
+        }.ToString());
+
     private static void AssertIntegrityOk(string dbPath)
     {
-        using var c = new SqliteConnection("Data Source=" + dbPath + ";Mode=ReadOnly;Pooling=False");
+        using var c = CreateFixtureConnection(dbPath, SqliteOpenMode.ReadOnly);
         c.Open();
         using SqliteCommand cmd = c.CreateCommand();
         cmd.CommandText = "PRAGMA integrity_check;";
@@ -103,7 +111,7 @@ public sealed class BackupResilienceTests : IDisposable
     private static List<string> ConversationTitles(string dbPath)
     {
         var titles = new List<string>();
-        using var c = new SqliteConnection("Data Source=" + dbPath + ";Mode=ReadOnly;Pooling=False");
+        using var c = CreateFixtureConnection(dbPath, SqliteOpenMode.ReadOnly);
         c.Open();
         using SqliteCommand cmd = c.CreateCommand();
         cmd.CommandText = "SELECT title FROM conversations ORDER BY title;";
@@ -114,7 +122,7 @@ public sealed class BackupResilienceTests : IDisposable
 
     private static void CreateClientHistory(string path, string id, string title)
     {
-        using var c = new SqliteConnection("Data Source=" + path + ";Mode=ReadWriteCreate;Pooling=False");
+        using var c = CreateFixtureConnection(path, SqliteOpenMode.ReadWriteCreate);
         c.Open();
         using SqliteCommand create = c.CreateCommand();
         create.CommandText = @"CREATE TABLE conversations (
@@ -319,6 +327,40 @@ public sealed class BackupResilienceTests : IDisposable
         SqliteConnection.ClearAllPools();
         AssertIntegrityOk(dbPath);
         Assert.Contains("added-after-backup", ConversationTitles(dbPath));
+    }
+
+    [Fact]
+    public async Task Backup_and_restore_use_the_literal_desktop_history_directory_name()
+    {
+        string clientDirectory = Path.Combine(_root, "Cronologia locale; città");
+        Directory.CreateDirectory(clientDirectory);
+        string clientDb = Path.Combine(clientDirectory, "parux.db");
+        CreateClientHistory(clientDb, "original", "saved desktop conversation");
+        using Instance app = Build(ServerDir, clientDirectory, ModelsDir);
+        SaveConversation(app.Conversations, "server-only", "not the desktop snapshot");
+
+        byte[] archive = await app.Backups.ExportAsync(CancellationToken.None);
+        string exportedDb = ExtractEntry(archive, "conversations.db");
+        AssertIntegrityOk(exportedDb);
+        Assert.Equal(new[] { "saved desktop conversation" }, ConversationTitles(exportedDb));
+
+        File.Delete(clientDb);
+        CreateClientHistory(clientDb, "later", "changed after export");
+        Assert.Equal(new[] { "changed after export" }, ConversationTitles(clientDb));
+
+        using var upload = new MemoryStream(archive);
+        BackupImportResult result = await app.Backups.ImportAsync(upload, CancellationToken.None);
+        Assert.True(result.Success, result.Message);
+        BackupContents receipt = Assert.IsType<BackupContents>(result.Restored);
+        Assert.True(receipt.ConversationsIncluded);
+        Assert.Equal(1, receipt.ConversationCount);
+        Assert.Empty(result.UnsnapshottableStores);
+        Assert.NotNull(result.RollbackSnapshotPath);
+        string rollbackDb = ExtractEntry(File.ReadAllBytes(result.RollbackSnapshotPath), "conversations.db");
+        Assert.Equal(new[] { "changed after export" }, ConversationTitles(rollbackDb));
+        AssertIntegrityOk(clientDb);
+        Assert.Equal(new[] { "saved desktop conversation" }, ConversationTitles(clientDb));
+        Assert.Equal("saved desktop conversation", app.Conversations.Get("original")?.Title);
     }
 
     [Fact]

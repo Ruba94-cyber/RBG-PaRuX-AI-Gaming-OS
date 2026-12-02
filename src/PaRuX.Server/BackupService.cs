@@ -1014,11 +1014,21 @@ public sealed class BackupService
         catch (Exception ex) { throw new InvalidDataException($"Could not extract {entryName} from this backup: {ex.Message}"); }
     }
 
+    private static SqliteConnection CreateFileConnection(string path, SqliteOpenMode mode,
+        SqliteCacheMode cache = SqliteCacheMode.Default, bool pooling = false) =>
+        new(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = mode,
+            Cache = cache,
+            Pooling = pooling
+        }.ToString());
+
     private static void ValidateSqliteFileOrThrow(string path, string label)
     {
         try
         {
-            using var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadOnly;Pooling=False");
+            using var connection = CreateFileConnection(path, SqliteOpenMode.ReadOnly);
             connection.Open();
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = "SELECT count(*) FROM sqlite_master;";
@@ -1032,7 +1042,7 @@ public sealed class BackupService
 
     private static int CountRows(string sqliteFilePath, string table)
     {
-        using var connection = new SqliteConnection("Data Source=" + sqliteFilePath + ";Mode=ReadOnly;Pooling=False");
+        using var connection = CreateFileConnection(sqliteFilePath, SqliteOpenMode.ReadOnly);
         connection.Open();
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM " + table + ";";
@@ -1041,10 +1051,10 @@ public sealed class BackupService
 
     private static void BackupSqliteFileTo(string sourcePath, string destinationPath)
     {
-        using var source = new SqliteConnection("Data Source=" + sourcePath + ";Mode=ReadOnly;Pooling=False");
+        using var source = CreateFileConnection(sourcePath, SqliteOpenMode.ReadOnly);
         source.Open();
         if (File.Exists(destinationPath)) File.Delete(destinationPath);
-        using var destination = new SqliteConnection("Data Source=" + destinationPath + ";Mode=ReadWriteCreate");
+        using var destination = CreateFileConnection(destinationPath, SqliteOpenMode.ReadWriteCreate, pooling: true);
         destination.Open();
         source.BackupDatabase(destination);
         SqlitePoolIsolation.ReleaseBackupDestination(destination);
@@ -1053,9 +1063,9 @@ public sealed class BackupService
     private void ReplaceClientHistoryFile(string sourcePath)
     {
         Directory.CreateDirectory(_clientRoot);
-        using var source = new SqliteConnection("Data Source=" + sourcePath + ";Mode=ReadOnly;Pooling=False");
+        using var source = CreateFileConnection(sourcePath, SqliteOpenMode.ReadOnly);
         source.Open();
-        using var destination = new SqliteConnection("Data Source=" + ClientHistoryDbPath + ";Mode=ReadWriteCreate;Cache=Shared;Pooling=False");
+        using var destination = CreateFileConnection(ClientHistoryDbPath, SqliteOpenMode.ReadWriteCreate, cache: SqliteCacheMode.Shared);
         destination.Open();
         source.BackupDatabase(destination);
     }
