@@ -1186,7 +1186,6 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
         float[]? q = provider.TryEmbed(query);
         if (q == null || q.Length != identity.Dimensions || !q.All(float.IsFinite) ||
             _embedder.Identity.StableKey != identity.StableKey) return Array.Empty<KnowledgeHit>();
-        var best = new List<(long id, double score)>();
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
@@ -1195,32 +1194,13 @@ FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE f.duplicate_of IS NULL 
             using SqliteConnection c = Open();
             var accelerated = TryAnnSearch(c, q, topK, sources, identity.StableKey, threshold, ct);
             if (accelerated != null) return accelerated;
-            using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = @"SELECT k.id, k.embedding FROM kn_chunks k
-JOIN kn_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
-                + AppendSourceRestriction(cmd, sources, "f") + ";";
-            cmd.Parameters.AddWithValue("$embedKey", identity.StableKey);
-            using SqliteDataReader r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                ct.ThrowIfCancellationRequested();
-                // On million-chunk corpora, avoid allocating a second float[]
-                // for every SQLite embedding blob during a semantic query.
-                byte[] bytes = (byte[])r.GetValue(1);
-                if (bytes.Length != q.Length * sizeof(float)) continue;
-                double s = Dot(q, MemoryMarshal.Cast<byte, float>(bytes.AsSpan()));
-                if (!double.IsFinite(s) || s < threshold) continue;
-                best.Add((r.GetInt64(0), s));
-                if (best.Count > topK * 20) { best.Sort((a, b) => b.score.CompareTo(a.score)); best.RemoveRange(topK * 10, best.Count - topK * 10); }
-            }
-            r.Close();
+            var best = VectorScores(c, q, topK, sources, identity.StableKey, threshold, ct);
             if (!_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
                 return Array.Empty<KnowledgeHit>();
-            best.Sort((a, b) => b.score.CompareTo(a.score));
             var hits = new Dictionary<long, KnowledgeHit>();
-            foreach ((long id, double s) in best.Take(topK * 3))
-                Hydrate(c, id, s, "semantic", sources, hits);
-            return hits.Values.OrderByDescending(h => h.Score).Take(topK).ToList();
+            foreach (var hit in best)
+                Hydrate(c, hit.Id, hit.Score, "semantic", sources, hits);
+            return hits.Values.OrderByDescending(h => h.Score).ThenBy(h => h.ChunkId).ToList();
         }
     }
 
