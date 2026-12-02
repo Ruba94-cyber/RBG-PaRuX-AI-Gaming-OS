@@ -8,6 +8,8 @@ internal static class ConversationMediaEndpoints
     internal static IResult AcceptJob(HttpContext context, MediaJobRequest request, ConversationStore store, Func<MediaJobStatus> accept)
     {
         Guid conversation = default, device = default;
+        if (request.CreateMediaConversationAnchor && request.ConversationId == null)
+            return Results.BadRequest(new { error = "A media history anchor needs a conversation id." });
         if (request.ConversationId != null)
         {
             if (!TryPairedDevice(context, out device))
@@ -29,7 +31,7 @@ internal static class ConversationMediaEndpoints
             {
                 try
                 {
-                    receipt.ConversationLink = store.AddMediaReference(conversation, device, job) switch
+                    receipt.ConversationLink = store.AddMediaReference(conversation, device, job, request.CreateMediaConversationAnchor) switch
                     {
                         ConversationMediaAttachResult.Attached or ConversationMediaAttachResult.AlreadyAttached => "attached",
                         ConversationMediaAttachResult.ConversationMissing => "conversation_missing",

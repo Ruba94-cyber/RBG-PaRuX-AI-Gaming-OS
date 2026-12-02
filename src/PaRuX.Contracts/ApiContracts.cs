@@ -652,6 +652,8 @@ public sealed class MediaJobRequest
     public string? MediaModelId { get; set; }
     /// <summary>Optional saved chat UUID for an explicit paired Android chat submission.</summary>
     public string? ConversationId { get; set; }
+    /// <summary>Explicitly allow a minimal media-only history entry when the chat does not exist.</summary>
+    public bool CreateMediaConversationAnchor { get; set; }
     public int Width { get; set; } = 1024;
     public int Height { get; set; } = 1024;
     public double DurationSeconds { get; set; } = 5;

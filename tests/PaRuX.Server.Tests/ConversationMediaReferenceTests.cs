@@ -102,6 +102,52 @@ id TEXT PRIMARY KEY, title TEXT NOT NULL, created_utc TEXT NOT NULL, updated_utc
     }
 
     [Fact]
+    public void Explicit_media_only_admission_creates_a_metadata_only_history_entry()
+    {
+        Guid conversation = Guid.NewGuid(), device = Guid.NewGuid(), job = Guid.NewGuid();
+        var store = new ConversationStore(_root);
+        var context = new DefaultHttpContext();
+        context.Items["PaRuXOwner"] = "device:" + device.ToString("N");
+        IResult result = ConversationMediaEndpoints.AcceptJob(context, new MediaJobRequest
+        {
+            ConversationId = conversation.ToString("D"),
+            CreateMediaConversationAnchor = true,
+            Prompt = "sample draft not to be saved as a message",
+        }, store, () => new MediaJobStatus { Id = job.ToString("N") });
+        Assert.Equal("attached", Assert.IsType<MediaJobStatus>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value).ConversationLink);
+
+        var reopened = new ConversationStore(_root);
+        Assert.Equal(new[] { job }, reopened.ListMediaReferences(conversation, device));
+        var stored = Assert.Single(reopened.List());
+        Assert.Equal("Media", stored.Title);
+        var body = reopened.Get(conversation.ToString("D"))!.DocumentJson;
+        using var normalized = System.Text.Json.JsonDocument.Parse(body);
+        Assert.Equal(conversation.ToString("D"), normalized.RootElement.GetProperty("Id").GetString());
+        Assert.Equal(0, normalized.RootElement.GetProperty("Messages").GetArrayLength());
+        Assert.DoesNotContain("sample draft", body, StringComparison.Ordinal);
+
+        Save(reopened, conversation);
+        Assert.Equal(ConversationMediaAttachResult.Attached,
+            reopened.AddMediaReference(conversation, device, Guid.NewGuid(), createAnchor: true));
+        Assert.Equal("Test conversation", reopened.Get(conversation.ToString("D"))!.Title);
+    }
+
+    [Fact]
+    public void Rejected_or_malformed_media_request_leaves_no_empty_history_entry()
+    {
+        var store = new ConversationStore(_root);
+        var context = new DefaultHttpContext();
+        context.Items["PaRuXOwner"] = "device:" + Guid.NewGuid().ToString("N");
+        var request = new MediaJobRequest { CreateMediaConversationAnchor = true };
+        Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(
+            ConversationMediaEndpoints.AcceptJob(context, request, store, () => throw new InvalidOperationException())).StatusCode);
+        request.ConversationId = Guid.NewGuid().ToString("D");
+        Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(
+            ConversationMediaEndpoints.AcceptJob(context, request, store, () => throw new InvalidDataException("fixture rejected"))).StatusCode);
+        Assert.Empty(store.List());
+    }
+
+    [Fact]
     public void Legacy_admission_does_not_open_history_or_add_link_metadata()
     {
         var store = new ConversationStore(_root);

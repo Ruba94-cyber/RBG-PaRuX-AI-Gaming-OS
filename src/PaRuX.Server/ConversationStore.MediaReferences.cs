@@ -25,7 +25,7 @@ BEGIN
     DELETE FROM conversation_media_refs WHERE conversation_id = OLD.id;
 END;";
 
-    internal ConversationMediaAttachResult AddMediaReference(Guid conversationId, Guid deviceId, Guid jobId)
+    internal ConversationMediaAttachResult AddMediaReference(Guid conversationId, Guid deviceId, Guid jobId, bool createAnchor = false)
     {
         ValidateMediaReferenceKey(conversationId, deviceId);
         if (jobId == Guid.Empty) throw new ArgumentException("A media job id is required.", nameof(jobId));
@@ -40,7 +40,11 @@ END;";
             command.Parameters.AddWithValue("$device", deviceId.ToString("N"));
             command.Parameters.AddWithValue("$job", jobId.ToString("N"));
             command.CommandText = "SELECT EXISTS(SELECT 1 FROM conversations WHERE id = $conversation);";
-            if ((long)command.ExecuteScalar()! == 0) return ConversationMediaAttachResult.ConversationMissing;
+            if ((long)command.ExecuteScalar()! == 0)
+            {
+                if (!createAnchor) return ConversationMediaAttachResult.ConversationMissing;
+                InsertMediaConversationAnchor(command, conversationId);
+            }
             command.CommandText = @"SELECT EXISTS(SELECT 1 FROM conversation_media_refs
 WHERE conversation_id = $conversation AND device_id = $device AND job_id = $job);";
             if ((long)command.ExecuteScalar()! != 0) return ConversationMediaAttachResult.AlreadyAttached;
@@ -54,6 +58,32 @@ VALUES($conversation, $device, $job);";
             transaction.Commit();
             return ConversationMediaAttachResult.Attached;
         }
+    }
+
+    private static void InsertMediaConversationAnchor(SqliteCommand command, Guid conversationId)
+    {
+        const string title = "Media";
+        string now = DateTime.UtcNow.ToString("O");
+        string document = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Id = conversationId.ToString("D"),
+            Title = title,
+            CreatedUtc = now,
+            UpdatedUtc = now,
+            IsFavorite = false,
+            Messages = Array.Empty<object>()
+        });
+        // The parent and reference commit together. Never overwrite an existing conversation,
+        // and never put media prompts, actual media bytes, paths, or credentials in its JSON.
+        using SqliteCommand insert = command.Connection!.CreateCommand();
+        insert.Transaction = command.Transaction;
+        insert.Parameters.AddWithValue("$conversation", conversationId.ToString("D"));
+        insert.Parameters.AddWithValue("$title", title);
+        insert.Parameters.AddWithValue("$utc", now);
+        insert.Parameters.AddWithValue("$json", document);
+        insert.CommandText = @"INSERT INTO conversations(id, title, created_utc, updated_utc, document_json)
+VALUES($conversation, $title, $utc, $utc, $json);";
+        insert.ExecuteNonQuery();
     }
 
     internal IReadOnlyList<Guid> ListMediaReferences(Guid conversationId, Guid deviceId)
