@@ -1,6 +1,9 @@
 using System.IO.Compression;
 using System.Text;
 using System.Formats.Tar;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using W = DocumentFormat.OpenXml.Wordprocessing;
 using PaRuX.Server.Knowledge;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
@@ -458,6 +461,67 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Contains("scanned.pdf", doc.FullText);
         Assert.Contains("archive OCR is not used", doc.Note);
         Assert.DoesNotContain(doc.Segments, s => s.Position.Page.HasValue);
+    }
+
+    [Fact]
+    public void Nested_word_body_is_indexed_with_virtual_citation_and_no_files_written()
+    {
+        const string archiveName = "notes.zip";
+        using var buffer = new MemoryStream();
+        using (var document = WordprocessingDocument.Create(buffer, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            main.Document = new W.Document(new W.Body(
+                new W.Paragraph(new W.Run(new W.Text("Garden")), new W.Run(new W.TabChar(), new W.Text("log"))),
+                new W.Paragraph(new W.Run(new W.Text("Water on Fridays")))));
+        }
+        byte[] word = buffer.ToArray();
+        byte[] nested = ZipBytes(("docs/notes.docx", word), ("no-macro.docm", word));
+        File.WriteAllBytes(P(archiveName), ZipBytes(("nested.zip", nested)));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.Equal(DocumentTier.Structured, doc.Tier);
+        Assert.False(doc.Truncated);
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "notes.zip!nested.zip!docs/notes.docx"
+            && s.Text.Contains("Garden\tlog\nWater on Fridays"));
+        Assert.Contains(doc.Segments, s => s.Position.Heading == "notes.zip!nested.zip > contents"
+            && s.Text.Contains("no-macro.docm"));
+        Assert.DoesNotContain(doc.Segments, s => s.Position.Heading?.EndsWith("no-macro.docm", StringComparison.Ordinal) == true);
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
+    public void Word_member_with_oversize_plain_xml_is_listed_without_indexing()
+    {
+        const string archiveName = "long-word.zip";
+        // Store both levels without compression. This is simply a large synthetic text part,
+        // not an unusually compressed or recursively expanded package.
+        using var word = new MemoryStream();
+        using (var package = new ZipArchive(word, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (var types = new StreamWriter(package.CreateEntry("[Content_Types].xml", CompressionLevel.NoCompression).Open()))
+                types.Write("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"></Types>");
+            using var xml = new StreamWriter(package.CreateEntry("word/document.xml", CompressionLevel.NoCompression).Open());
+            xml.Write("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Unused garden notes: ");
+            string line = new('A', 1024);
+            for (int i = 0; i < 4096; i++) xml.Write(line);
+            xml.Write("</w:t></w:r></w:p></w:body></w:document>");
+        }
+        using (var outer = ZipFile.Open(P(archiveName), ZipArchiveMode.Create))
+        using (Stream entry = outer.CreateEntry("docs/long.docx", CompressionLevel.NoCompression).Open())
+        {
+            word.Position = 0;
+            word.CopyTo(entry);
+        }
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+
+        Assert.True(doc.Truncated);
+        Assert.Contains("DOCX entries exceeded the available package or document XML limits", doc.Note);
+        Assert.Contains("docs/long.docx", doc.FullText);
+        Assert.DoesNotContain("Unused garden notes", doc.FullText);
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
     }
 
     [Fact]
