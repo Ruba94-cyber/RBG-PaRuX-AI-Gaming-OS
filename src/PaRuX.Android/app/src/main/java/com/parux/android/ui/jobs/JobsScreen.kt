@@ -58,7 +58,10 @@ import kotlinx.coroutines.CancellationException
 @Composable
 fun JobsScreen(viewModel: JobsViewModel) {
     val state by viewModel.state.collectAsState()
-    val localCore by viewModel.localCoreConnection.collectAsState()
+    val localCore = viewModel.localCoreConnection.collectAsState().value
+    val route = localCore?.router?.route?.collectAsState()?.value
+    val ownsSubmission = state.submissionSource?.isFor(localCore, route) == true
+    val submitting = ownsSubmission && state.isSubmitting
     val rowOwner = localCore?.takeIf { state.queueSource?.isFor(it) == true }
     val visibleRows = if (rowOwner == null) emptyList() else state.jobs
     val readError = if (rowOwner == null) null else state.errorMessage
@@ -123,13 +126,13 @@ fun JobsScreen(viewModel: JobsViewModel) {
 
     if (showCreateDialog) {
         CreateJobDialog(
-            onDismiss = { if (!state.isSubmitting) showCreateDialog = false },
-            isSubmitting = state.isSubmitting,
-            submissionError = state.submissionError,
+            onDismiss = { if (!submitting) showCreateDialog = false },
+            isSubmitting = submitting,
+            submissionError = state.submissionError.takeIf { ownsSubmission },
             connectionKey = localCore,
             loadModels = viewModel::listMediaModels,
             onCreate = { type, prompt, sourceImageBase64, options ->
-                viewModel.createJob(type, prompt, sourceImageBase64, options = options,
+                viewModel.createJob(type, prompt, sourceImageBase64, options, localCore, route,
                     onAccepted = { showCreateDialog = false })
             }
         )

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.parux.android.PaRuXApplication
 import com.parux.android.R
 import com.parux.android.core.AppContainer
+import com.parux.android.core.network.EndpointRouter
 import com.parux.android.core.network.PaRuXHttpClient
 import com.parux.android.core.network.MediaJobStatus
 import kotlinx.coroutines.CancellationException
@@ -18,6 +19,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -27,11 +29,19 @@ class JobsQueueSource internal constructor(private val client: PaRuXHttpClient.A
     internal fun isFor(candidate: PaRuXHttpClient.AuthenticatedClient?): Boolean = client === candidate
 }
 
+class JobsSubmissionSource internal constructor(
+    private val attempt: JobsCreateOwner.Attempt<PaRuXHttpClient.AuthenticatedClient, EndpointRouter.Route?>
+) {
+    internal fun isFor(client: PaRuXHttpClient.AuthenticatedClient?, route: EndpointRouter.Route?): Boolean =
+        attempt.isFor(client, route)
+}
+
 data class JobsUiState(
     val jobs: List<MediaJobStatus> = emptyList(),
     val queueSource: JobsQueueSource? = null,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val submissionSource: JobsSubmissionSource? = null,
     val isSubmitting: Boolean = false,
     val submissionError: String? = null
 )
@@ -52,6 +62,31 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
     private val readOwner = JobsReadOwner<PaRuXHttpClient.AuthenticatedClient>()
     private var notificationClient: PaRuXHttpClient.AuthenticatedClient? = null
     private var completionNotifications = JobCompletionNotificationPolicy()
+
+    private val createOwner = JobsCreateOwner<PaRuXHttpClient.AuthenticatedClient, EndpointRouter.Route?>()
+
+    private fun createRoute(): Pair<PaRuXHttpClient.AuthenticatedClient?, EndpointRouter.Route?> {
+        val client = container.client.value
+        return client to client?.router?.route?.value
+    }
+
+    init {
+        // Retire old presentation state on observed replacements even when Jobs polling
+        // is inactive. The execution fence also samples the route directly before dispatch/results.
+        viewModelScope.launch {
+            localCoreConnection.collectLatest { client ->
+                fun retire() {
+                    val (currentClient, currentRoute) = createRoute()
+                    createOwner.retireUnless(currentClient, currentRoute)
+                    val state = _state.value
+                    if (state.submissionSource?.isFor(currentClient, currentRoute) == false)
+                        _state.value = state.copy(submissionSource = null, isSubmitting = false, submissionError = null)
+                }
+                retire()
+                client?.router?.route?.collect { retire() }
+            }
+        }
+    }
 
     fun observeQueue(context: Context): Any {
         val lease = observers.add()
@@ -118,32 +153,37 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
         return models
     }
 
-    fun createJob(type: String, prompt: String, sourceImageBase64: String? = null,
-                  options: MediaAdvancedOptions = MediaAdvancedOptions(), onAccepted: () -> Unit = {}) {
-        if (_state.value.isSubmitting) return
-        val client = container.client.value
-        if (client == null) {
-            _state.value = _state.value.copy(submissionError =
-                container.appContext.getString(R.string.jobs_err_submit))
-            return
-        }
-        _state.value = _state.value.copy(isSubmitting = true, submissionError = null)
+    fun createJob(
+        type: String, prompt: String, sourceImageBase64: String?,
+        options: MediaAdvancedOptions,
+        displayedClient: PaRuXHttpClient.AuthenticatedClient?,
+        displayedRoute: EndpointRouter.Route?,
+        onAccepted: () -> Unit
+    ) {
+        val (currentClient, currentRoute) = createRoute()
+        val attempt = createOwner.begin(displayedClient, displayedRoute, currentClient, currentRoute) ?: return
+        _state.value = _state.value.copy(
+            submissionSource = JobsSubmissionSource(attempt), isSubmitting = true, submissionError = null)
         viewModelScope.launch {
-            try {
-                client.api.createJob(options.toRequest(type, prompt, sourceImageBase64))
-                // Only a confirmed Core admission closes the Compose draft
-                // dialog. A network failure must leave the prompt and image
-                // selection available for a conscious retry.
-                onAccepted()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // describe() keeps the Core's own (sanitized) reason for an HTTP refusal instead of "HTTP 503".
-                _state.value = _state.value.copy(submissionError =
-                    com.parux.android.ui.chat.ChatErrors.describe(e) + container.appContext.getString(R.string.jobs_draft_kept))
-            } finally {
-                _state.value = _state.value.copy(isSubmitting = false)
-            }
+            createOwner.execute(attempt, ::createRoute,
+                submit = { client ->
+                    currentCoroutineContext().ensureActive()
+                    val receipt = client.api.createJob(options.toRequest(type, prompt, sourceImageBase64))
+                    currentCoroutineContext().ensureActive()
+                    check(receipt.id.isNotBlank()) { "Missing job receipt" }
+                },
+                onAccepted = onAccepted,
+                onUnconfirmed = { failure ->
+                    // Ordinary explicit client-side HTTP refusals retain the existing sanitized
+                    // detail. Transport loss/cancellation and server faults cannot prove rejection.
+                    val code = (failure as? retrofit2.HttpException)?.code()
+                    val feedback = if (code != null && code in setOf(400, 401, 403, 404, 409, 413, 415, 422, 429))
+                        com.parux.android.ui.chat.ChatErrors.describe(failure) +
+                            container.appContext.getString(R.string.jobs_draft_kept)
+                    else container.appContext.getString(R.string.chat_media_verify_queue)
+                    _state.value = _state.value.copy(submissionError = feedback)
+                },
+                onFinished = { _state.value = _state.value.copy(isSubmitting = false) })
         }
     }
 
