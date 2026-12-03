@@ -5,11 +5,11 @@ namespace PaRuX.Server.Tests;
 
 public sealed class CandidateLaunchScopeTests
 {
+    private static readonly string Model = Path.Combine(Path.GetTempPath(), "PaRuX-launch-scope-fixture", "model.gguf");
     private static readonly TextLaunchDescriptor Launch = TextLaunchDescriptor.Create("text-cuda",
-        new[] { "--model", "C:/m.gguf", "--ctx-size", "32768", "--gpu-layers", "-1" }, null).Descriptor!;
+        new[] { "--model", Model, "--ctx-size", "32768", "--gpu-layers", "-1" }, null).Descriptor!;
     private static readonly TextLaunchDescriptor OtherLaunch = TextLaunchDescriptor.Create("text-cuda",
-        new[] { "--model", "C:/m.gguf", "--ctx-size", "2048", "--gpu-layers", "-1" }, null).Descriptor!;
-    private const string Model = "C:/m.gguf";
+        new[] { "--model", Model, "--ctx-size", "2048", "--gpu-layers", "-1" }, null).Descriptor!;
     private static readonly CandidateLaunchHost Host = new("text-cuda", "hw2-sha256:" + new string('1', 64),
         "text-cuda:b1", "rtv2-sha256:" + new string('2', 64));
 
@@ -51,9 +51,33 @@ public sealed class CandidateLaunchScopeTests
             Host with { RuntimeFingerprint = "text-cuda:b2" }).Reason);
         Assert.Equal("runtime_dependencies_changed", CandidateLaunchScope.Check(Env(), Env(), Launch, Model,
             Host with { BinaryFingerprint = "rtv2-sha256:" + new string('7', 64) }).Reason);
-        Assert.Equal("launch_model_mismatch", CandidateLaunchScope.Check(Env(), Env(), Launch, "C:/other.gguf", Host).Reason);
+        Assert.Equal("launch_model_mismatch", CandidateLaunchScope.Check(Env(), Env(), Launch, Path.Combine(Path.GetDirectoryName(Model)!, "other.gguf"), Host).Reason);
         Assert.Equal("launch_model_mismatch", CandidateLaunchScope.Check(Env(), Env(), Launch, null, Host).Reason);
-        Assert.True(CandidateLaunchScope.Check(Env(), Env(), Launch, "c:\\m.gguf", Host).Admissible);
+    }
+
+    [Fact]
+    public void Case_different_model_paths_follow_the_host_path_rules()
+    {
+        string differentCase = Path.Combine(Path.GetDirectoryName(Model)!, "MODEL.gguf");
+        CandidateLaunchScopeResult result = CandidateLaunchScope.Check(Env(), Env(), Launch, differentCase, Host);
+
+        if (OperatingSystem.IsWindows())
+            Assert.True(result.Admissible);
+        else
+        {
+            Assert.False(result.Admissible);
+            Assert.Equal("launch_model_mismatch", result.Reason);
+        }
+    }
+
+    [Fact]
+    public void Native_separator_and_full_path_normalization_do_not_merge_distinct_unix_names()
+    {
+        string directory = Path.GetDirectoryName(Model)!;
+        Assert.True(CandidateLaunchScope.SamePath(Model, Path.Combine(directory, ".", "model.gguf")));
+        string alternateSeparator = directory + (OperatingSystem.IsWindows() ? "/" : "\\") + "model.gguf";
+        Assert.Equal(OperatingSystem.IsWindows(), CandidateLaunchScope.SamePath(Model, alternateSeparator));
+        Assert.False(CandidateLaunchScope.SamePath(Model, "bad\0path"));
     }
 
     [Fact]
