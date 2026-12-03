@@ -19,6 +19,7 @@ internal sealed class RetrievalPackGenerationStore
             PinnedRetrievalPackStage.Engine.MiniLmEmbedding => PinnedModelManifest.MiniLmL6V2,
             PinnedRetrievalPackStage.Engine.MiniLmReranker => PinnedModelManifest.RerankerMsMarcoMiniLm,
             PinnedRetrievalPackStage.Engine.MultilingualE5 => PinnedModelManifest.MultilingualE5SmallInt8,
+            PinnedRetrievalPackStage.Engine.MultilingualMmarco => PinnedModelManifest.MultilingualRerankerInt8,
             _ => throw new ArgumentOutOfRangeException(nameof(engine))
         }) { }
 
@@ -38,6 +39,7 @@ internal sealed class RetrievalPackGenerationStore
             PinnedRetrievalPackStage.Engine.MiniLmEmbedding => "embedding-minilm",
             PinnedRetrievalPackStage.Engine.MiniLmReranker => "reranker-minilm",
             PinnedRetrievalPackStage.Engine.MultilingualE5 => "embedding-e5",
+            PinnedRetrievalPackStage.Engine.MultilingualMmarco => "reranker-mmarco",
             _ => throw new ArgumentOutOfRangeException(nameof(engine))
         };
         PinnedFile[] files = manifest.Files.ToArray();
