@@ -271,23 +271,30 @@ public sealed partial class KnowledgeJobService : IDisposable
                 if (predecessor != null) { try { await predecessor.ConfigureAwait(false); } catch (Exception) { } }
                 try
                 {
-                    KnowledgeReembedResult r;
-                    bool deferred = false;
-                    if (automatic)
+                    bool deferred = false, gamingDeferred = false;
+                    bool MayContinueBatch()
                     {
-                        r = await Index.ReembedAsync(progress, KnowledgeIndex.DefaultReembedLimit, cts.Token, missingOnly: true,
-                            stopAfterEmptyBatches: 2, beforeBatch: async ct =>
-                            {
-                                bool go = await RecoveryGateAsync(ct).ConfigureAwait(false);
-                                if (!go) deferred = true;
-                                return go;
-                            }).ConfigureAwait(false);
+                        if (!GamingActive()) return true;
+                        gamingDeferred = true;
+                        if (automatic) _lastDeferral = "gaming";
+                        return false;
                     }
-                    else r = await Index.ReembedAsync(progress, KnowledgeIndex.DefaultReembedLimit, cts.Token).ConfigureAwait(false);
-                    string state = r.Cancelled ? "cancelled" : r.RecoveredFromCorruption ? "recovered" : r.Remaining > 0 ? "partial" : "done";
-                    Publish(new KnowledgeReembedStatus(state, r.Processed, r.Updated, r.Failed, r.Processed, r.Remaining, null, r.RecoveredFromCorruption, DateTime.UtcNow, automatic));
-                    if (automatic) OnAutoRecoveryFinished(r, deferred, cts.IsCancellationRequested);
-                    else OnManualReembedFinished(r);
+
+                    Func<CancellationToken, Task<bool>>? beforeBatch = automatic ? async ct =>
+                    {
+                        bool go = await RecoveryGateAsync(ct).ConfigureAwait(false);
+                        if (!go) deferred = true;
+                        return go;
+                    } : null;
+                    KnowledgeReembedResult r = await Index.ReembedAsync(progress, KnowledgeIndex.DefaultReembedLimit,
+                        cts.Token, missingOnly: automatic, stopAfterEmptyBatches: automatic ? 2 : 0,
+                        beforeBatch, MayContinueBatch).ConfigureAwait(false);
+                    string state = r.Cancelled ? "cancelled" : r.RecoveredFromCorruption ? "recovered"
+                        : gamingDeferred ? "deferred" : r.Remaining > 0 ? "partial" : "done";
+                    Publish(new KnowledgeReembedStatus(state, r.Processed, r.Updated, r.Failed, r.Processed, r.Remaining,
+                        state == "deferred" ? "gaming_active" : null, r.RecoveredFromCorruption, DateTime.UtcNow, automatic));
+                    if (automatic) OnAutoRecoveryFinished(r, deferred || gamingDeferred, cts.IsCancellationRequested);
+                    else if (!gamingDeferred) OnManualReembedFinished(r);
                 }
                 catch (Exception ex)
                 {
@@ -523,7 +530,7 @@ public static class KnowledgeEndpoints
         app.MapPost("/api/v1/knowledge/reembed", (KnowledgeJobService svc) =>
         {
             if (svc.StartReembed(out string? refusal)) return Results.Accepted();
-            return Results.Json(new { error = refusal == "gaming_active" ? "Gaming Mode is active; re-embedding waits until it ends." : "No search model is installed to re-embed with.", code = refusal }, statusCode: 409);
+            return Results.Json(new { error = refusal == "gaming_active" ? "Gaming Mode is active. Start re-embedding again after it ends." : "No search model is installed to re-embed with.", code = refusal }, statusCode: 409);
         }).RequireDesktopOwner();
         app.MapPost("/api/v1/knowledge/reembed/cancel", (KnowledgeJobService svc) => svc.CancelReembed() ? Results.NoContent() : Results.NotFound()).RequireDesktopOwner();
         // Opt-in comparison of the actual enabled local source scope. A failed

@@ -76,9 +76,12 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
     /// <paramref name="stopAfterEmptyBatches"/> (when above 0) ends the run after that many batches in a row in which no passage
     /// got a vector, i.e. the model still cannot run, instead of grinding through the whole index. <paramref name="beforeBatch"/> is
     /// awaited before each batch; returning false stops the run cleanly (memory pressure, Gaming, indexing busy): nothing is lost.
+    /// <paramref name="mayContinueBatch"/> is a nonblocking policy check before inference and before publication. A false
+    /// result discards only the pending batch, without counting it as a failed inference or user cancellation.
     /// </summary>
     internal async Task<KnowledgeReembedResult> ReembedAsync(IProgress<KnowledgeReembedProgress>? progress, int maxChunks,
-        CancellationToken ct, bool missingOnly, int stopAfterEmptyBatches, Func<CancellationToken, Task<bool>>? beforeBatch)
+        CancellationToken ct, bool missingOnly, int stopAfterEmptyBatches, Func<CancellationToken, Task<bool>>? beforeBatch,
+        Func<bool>? mayContinueBatch = null)
     {
         if (_embedder is not { IsAvailable: true } embedder) throw new InvalidOperationException("No search model is available to re-embed with.");
         int processed = 0, updated = 0, failed = 0, total = 0;
@@ -109,13 +112,15 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
                     using SqliteDataReader r = cmd.ExecuteReader();
                     while (r.Read()) batch.Add((r.GetInt64(0), r.GetString(1)));
                 }
-                if (batch.Count == 0) break;
+                if (batch.Count == 0 || mayContinueBatch?.Invoke() == false) break;
+                ct.ThrowIfCancellationRequested();
                 last = batch[^1].id;
 
                 IReadOnlyList<float[]?> vectors;
                 try { vectors = embedder.TryEmbedBatch(batch.Select(b => b.text).ToList()); }
                 catch (Exception) { vectors = new float[]?[batch.Count]; }
                 ct.ThrowIfCancellationRequested();
+                if (mayContinueBatch?.Invoke() == false) break;
                 if (vectors.Count != batch.Count) vectors = new float[]?[batch.Count];
 
                 int batchUpdated = 0, batchFailed = 0;
@@ -137,6 +142,8 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
                         batchUpdated += up.ExecuteNonQuery();
                     }
                     // Disposing the uncommitted transaction rolls back the entire in-flight batch.
+                    ct.ThrowIfCancellationRequested();
+                    if (mayContinueBatch?.Invoke() == false) break;
                     ct.ThrowIfCancellationRequested();
                     tx.Commit();
                 }

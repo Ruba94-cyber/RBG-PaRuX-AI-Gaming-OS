@@ -110,6 +110,17 @@ public sealed class CorporateDocumentRuntimePresentationTests : IDisposable
             Assert.Contains(failure, result.Text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false, "Gaming Mode", "Saved progress is kept", "after closing the game")]
+    [InlineData(true, "modalità Gaming", "progressi salvati sono conservati", "dopo aver chiuso il gioco")]
+    public void Manual_reembed_deferral_explains_when_to_retry(bool italian, string mode, string kept, string retry)
+    {
+        string status = KnowledgeRetrievalText.ManualReembedGamingDeferred(italian);
+        Assert.Contains(mode, status);
+        Assert.Contains(kept, status);
+        Assert.Contains(retry, status);
+    }
+
     [Fact]
     public void Offline_readiness_detects_multilingual_e5_and_mmarco_assets_alongside_legacy_fallback()
     {

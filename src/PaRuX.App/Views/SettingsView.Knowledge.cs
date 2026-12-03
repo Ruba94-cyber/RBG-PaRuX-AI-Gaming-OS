@@ -447,6 +447,7 @@ namespace PaRuX.Views
                     "running" when plan.ReembedAutomatic => KT("Missing vectors: repair in progress, ", "Vettori mancanti: ripristino in corso, ") + plan.ReembedProcessed + "/" + plan.ReembedTotal
                         + KT(" (automatic, low priority; you can cancel it)", " (automatico, a bassa priorità; puoi annullarlo)"),
                     "running" => KT("Re-embedding: ", "Rigenerazione: ") + plan.ReembedProcessed + "/" + plan.ReembedTotal,
+                    "deferred" when !plan.ReembedAutomatic => PaRuX.Contracts.KnowledgeRetrievalText.ManualReembedGamingDeferred(italian),
                     "cancelled" => KT("Re-embed stopped. Nothing was lost; run it again to finish.", "Rigenerazione interrotta. Nulla è andato perso; riavviala per completare."),
                     "partial" => KT("Re-embed reached its limit; ", "La rigenerazione ha raggiunto il limite; ") + plan.ReembedRemaining + KT(" passages remain.", " passaggi rimasti."),
                     "recovered" => KT("The index file was damaged and was moved aside (not deleted). Re-index your folders.", "Il file dell’indice era danneggiato ed è stato spostato (non eliminato). Reindicizza le cartelle."),

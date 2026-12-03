@@ -73,6 +73,10 @@ public static class KnowledgeRetrievalText
     public const string MissingVectorsEnglishReason =
         "No passage has a vector from the chosen search model yet; re-embed the index. Keyword search is used meanwhile.";
 
+    public static string ManualReembedGamingDeferred(bool italian) => italian
+        ? "Rigenerazione sospesa per la modalità Gaming. I progressi salvati sono conservati. Per continuare, riavvia la rigenerazione dopo aver chiuso il gioco."
+        : "Re-embedding paused for Gaming Mode. Saved progress is kept. To continue, run re-embedding again after closing the game.";
+
     public static string FormatEmbedderOption(string label, int dimensions, bool installed, bool corporate, bool italian)
     {
         string baseLabel = $"{label} ({dimensions})";
