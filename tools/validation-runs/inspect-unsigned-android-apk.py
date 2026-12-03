@@ -32,7 +32,7 @@ def sha256_stream(stream, size):
     return digest.hexdigest()
 
 
-def read_artifact(apk, source_commit):
+def read_artifact(apk, source_commit, *, unsigned_only=True):
     if not SOURCE_SHA.fullmatch(source_commit):
         raise ValueError("expected source commit must be 40 lower-case Git hex characters")
     if not apk.is_file() or apk.is_symlink():
@@ -52,7 +52,7 @@ def read_artifact(apk, source_commit):
             if not 1 <= len(dex) <= 8 or any(not 0 < item.file_size <= MAX_DEX for item in dex):
                 raise ValueError("APK contains an unsupported number or size of DEX files")
             # A normal APK v2/v3 signing block sits immediately before the ZIP central directory.
-            if archive.start_dir >= len(SIGNING_BLOCK):
+            if unsigned_only and archive.start_dir >= len(SIGNING_BLOCK):
                 stream.seek(archive.start_dir - len(SIGNING_BLOCK))
                 if stream.read(len(SIGNING_BLOCK)) == SIGNING_BLOCK:
                     raise ValueError("this checker accepts unsigned technical APKs only")
