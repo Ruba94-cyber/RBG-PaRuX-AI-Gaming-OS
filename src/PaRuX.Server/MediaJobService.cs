@@ -45,6 +45,8 @@ public sealed class MediaJobService
         public volatile bool StopRequested;
         public Entry? EntryToCancel;
         public Task<bool>? GamingCancellation;
+        public CancellationTokenSource? RecoveryCancellation;
+        public CancellationTokenRegistration RecoveryHostStop;
     }
 
     private bool AdmissionClosedLocked() => _gamingClosed || _isGamingActive?.Invoke() == true;
@@ -81,6 +83,8 @@ public sealed class MediaJobService
 
     private void RemoveWorkLocked(OwnedWork work)
     {
+        work.RecoveryHostStop.Unregister();
+        work.RecoveryCancellation?.Dispose();
         _activity.Remove(work);
         work.Drained.TrySetResult();
     }
@@ -95,6 +99,16 @@ public sealed class MediaJobService
             return callbacks is null || await callbacks.ConfigureAwait(false);
         }
         catch (Exception) { return false; }
+    }
+
+    private void RequestRecoveryStop(OwnedWork work)
+    {
+        lock (_activityGate)
+        {
+            if (!_activity.Contains(work) || work.RecoveryCancellation is not { } source) return;
+            work.StopRequested = true;
+            work.GamingCancellation ??= ObserveCancellationAsync(source.CancelAsync());
+        }
     }
 
     internal async Task<bool> StopForGamingAsync(CancellationToken ct, TimeSpan? maxWait = null)
@@ -115,8 +129,14 @@ public sealed class MediaJobService
                     // A cancellation callback or diagnostic persistence must not hold the
                     // admission gate, or extend the caller's bounded wait.
                     work.GamingCancellation ??= SignalGamingStopAsync(entry);
-                    pending.Add(work.GamingCancellation);
-                    signals.Add(work.GamingCancellation);
+                }
+                else if (work.RecoveryCancellation is { } recoverySource)
+                    work.GamingCancellation ??= ObserveCancellationAsync(recoverySource.CancelAsync());
+
+                if (work.GamingCancellation is { } signal)
+                {
+                    pending.Add(signal);
+                    signals.Add(signal);
                 }
             }
             workToDrain = pending.ToArray();
@@ -849,11 +869,16 @@ public sealed class MediaJobService
 
         // Hydrate the durable roster even when already Gaming. A later save
         // must not drop unfinished intents just because startup could not inspect them.
-        var recovery = new OwnedWork();
+        var source = new CancellationTokenSource();
+        var recovery = new OwnedWork { RecoveryCancellation = source };
+        CancellationToken recoveryToken = source.Token;
         lock (_activityGate)
         {
             recovery.StopRequested = AdmissionClosedLocked();
             _activity.Add(recovery);
+            // The host and Gaming share the same owned dispatch. A callback from
+            // a previous recovery cannot signal or dispose its replacement.
+            recovery.RecoveryHostStop = ct.Register(() => RequestRecoveryStop(recovery));
         }
         try
         {
@@ -875,21 +900,34 @@ public sealed class MediaJobService
             {
                 ct.ThrowIfCancellationRequested();
                 if (recovery.StopRequested) return;
-                await DecideInterruptedAsync(entry, comfy, reattachBound ?? DefaultReattachBound).ConfigureAwait(false);
+                await DecideInterruptedAsync(entry, comfy, reattachBound ?? DefaultReattachBound, recoveryToken)
+                    .ConfigureAwait(false);
             }
+            ct.ThrowIfCancellationRequested();
             if (!recovery.StopRequested) Persist();
+        }
+        catch (OperationCanceledException) when (recovery.StopRequested && !ct.IsCancellationRequested)
+        {
+            // This is local recovery interruption, not a remote prompt stop.
+            // Keep the unfinished durable record for the next authorized startup.
         }
         finally { ReleaseWork(recovery); }
     }
 
-    private async Task DecideInterruptedAsync(Entry entry, ComfyWorkflowRunner comfy, TimeSpan reattachBound)
+    private async Task DecideInterruptedAsync(
+        Entry entry, ComfyWorkflowRunner comfy, TimeSpan reattachBound, CancellationToken recoveryToken)
     {
         if (entry.Work?.StopRequested == true) return;
+        recoveryToken.ThrowIfCancellationRequested();
         string lastStage = StageOf(entry);
         if (entry.Status.Type == "video" && !string.IsNullOrWhiteSpace(entry.Intent.VideoFinalPath)
             && File.Exists(entry.Intent.VideoFinalPath))
         {
-            try { Complete(entry, CollectVideoOutput(entry, comfy.ValidateRecoveredVideoFinalPath(entry.Intent.VideoFinalPath))); }
+            try
+            {
+                recoveryToken.ThrowIfCancellationRequested();
+                Complete(entry, CollectVideoOutput(entry, comfy.ValidateRecoveredVideoFinalPath(entry.Intent.VideoFinalPath)));
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 LogRecoveryFailure(entry, "collecting the finished video output", ex);
@@ -900,8 +938,9 @@ public sealed class MediaJobService
             return;
         }
         ComfyPromptRecovery.Probe probe = await comfy
-            .ProbeRecoveryAsync(entry.Intent.ClientIds, entry.Intent.PromptIds, CancellationToken.None, entry.Intent.SaveNodeId)
+            .ProbeRecoveryAsync(entry.Intent.ClientIds, entry.Intent.PromptIds, recoveryToken, entry.Intent.SaveNodeId)
             .ConfigureAwait(false);
+        recoveryToken.ThrowIfCancellationRequested();
         if (entry.Work?.StopRequested == true) return;
         bool collectable = CanCollect(entry);
 
@@ -937,9 +976,12 @@ public sealed class MediaJobService
                     {
                         // The remaining clips run like a live run: under the execution gate and the job's own cancel token,
                         // so a user cancel or the gaming hard-off stops them instead of letting them finish.
-                        await _executionGate.WaitAsync(entry.Cancellation.Token).ConfigureAwait(false);
+                        using var admission = CancellationTokenSource.CreateLinkedTokenSource(
+                            entry.Cancellation.Token, recoveryToken);
+                        await _executionGate.WaitAsync(admission.Token).ConfigureAwait(false);
                         try
                         {
+                            admission.Token.ThrowIfCancellationRequested();
                             if (entry.Work?.StopRequested == true) return;
                             Complete(entry, await CompleteRecoveredVideoAsync(entry, comfy, probe.PromptId, probe.OutputPath, -1, entry.Cancellation.Token).ConfigureAwait(false));
                         }
@@ -949,7 +991,7 @@ public sealed class MediaJobService
                         }
                     }
                     else
-                        Complete(entry, CollectOutput(entry, probe.OutputPath));
+                        Complete(entry, CollectOutput(entry, probe.OutputPath, recoveryToken));
                 }
                 catch (OperationCanceledException ex) when (entry.Cancellation.IsCancellationRequested)
                 {
@@ -1150,14 +1192,18 @@ public sealed class MediaJobService
             : base("The finished ComfyUI image is larger than PaRuX collects after a restart.") { }
     }
 
-    private MediaAsset CollectOutput(Entry entry, string? outputPath)
+    private MediaAsset CollectOutput(Entry entry, string? outputPath, CancellationToken recoveryToken = default)
     {
+        recoveryToken.ThrowIfCancellationRequested();
         if (outputPath == null || !File.Exists(outputPath))
             throw new FileNotFoundException("The finished ComfyUI output is not on disk.", outputPath);
         if (new FileInfo(outputPath).Length > MaximumRecoveredImageBytes)
             throw new RecoveredImageTooLargeException(outputPath);
+        recoveryToken.ThrowIfCancellationRequested();
         byte[] bytes = _recoveredOutputReader?.Invoke(outputPath) ?? ReadRecoveredImage(outputPath);
+        recoveryToken.ThrowIfCancellationRequested();
         (int width, int height) = HeaderSize(bytes, entry.Intent);
+        recoveryToken.ThrowIfCancellationRequested();
         return new MediaAsset
         {
             FileName = Path.GetFileName(outputPath),

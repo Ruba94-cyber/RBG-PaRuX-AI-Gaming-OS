@@ -9,6 +9,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using PaRuX.Contracts;
 using Xunit;
@@ -967,6 +970,51 @@ public sealed class MediaJobRecoveryTests : IDisposable
         Assert.Equal(queueReads, comfy.CountRequests("GET /queue"));
         Assert.Equal("running", blockedCore.Get(durable.Id)!.Status);
         Assert.Equal(promptId, Assert.Single(Assert.Single(store.Load()).PromptIds));
+    }
+
+    [Fact]
+    public async Task Gaming_cancels_the_initial_recovery_http_probe_without_claiming_the_prompt_stopped()
+    {
+        const string promptId = "ordinary-saved-prompt";
+        const string jobId = "initial-probe-job";
+        var store = new MediaJobStore(StateDir);
+        store.Save(() => new[] { Record(jobId, "running", DateTime.UtcNow, "ordinary-client", promptId) });
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requestAborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using WebApplication fake = builder.Build();
+        fake.MapGet("/queue", async (HttpContext context) =>
+        {
+            using var registration = context.RequestAborted.Register(() => requestAborted.TrySetResult());
+            entered.TrySetResult();
+            await Task.WhenAny(requestAborted.Task, finish.Task).ConfigureAwait(false);
+        });
+        await fake.StartAsync(deadline.Token);
+        ComfyWorkflowRunner runner = NewRunner(fake.Urls.Single());
+        MediaJobService jobs = NewService(store, runner);
+
+        Task recovery = jobs.RecoverAsync(runner, deadline.Token);
+        try
+        {
+            await entered.Task.WaitAsync(deadline.Token);
+            Assert.False(requestAborted.Task.IsCompleted);
+            // The provider's own probe timeout is 5 s. Only Gaming cancellation
+            // can make this held request drain inside the shorter handoff budget.
+            Assert.True(await jobs.StopForGamingAsync(deadline.Token, TimeSpan.FromSeconds(2)));
+            await requestAborted.Task.WaitAsync(deadline.Token);
+            await recovery.WaitAsync(deadline.Token);
+            MediaJobStatus saved = jobs.Get(jobId)!;
+            Assert.Equal("running", saved.Status);
+            Assert.Null(saved.Error);
+            Assert.Null(saved.Asset);
+            Assert.Equal(promptId, Assert.Single(Assert.Single(store.Load()).PromptIds));
+        }
+        finally { finish.TrySetResult(); }
     }
 
     private static MediaJobService NewService(
