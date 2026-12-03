@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
@@ -203,6 +204,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         SeedCandidateArtifact(modelsDirectory, candidate);
         var store = new ModelDiscoveryCatalogStore(_directory);
         store.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { candidate } });
+        var blocking = new BlockingQualityRunner();
         using var baseFactory = new ApiSecurityTests.PaRuXFactory();
         using WebApplicationFactory<global::Program> factory = baseFactory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
@@ -211,6 +213,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
                 services.RemoveAll<CandidateEvaluationJobStore>();
                 services.AddSingleton(store);
                 services.AddSingleton(new CandidateEvaluationJobStore(_directory));
+                UseIsolatedEvaluationFixture(services, blocking);
             }));
         using HttpClient client = factory.CreateClient();
         string start = "/api/v1/models/discovery/" + candidate.Key + "/evaluation-jobs";
@@ -253,6 +256,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         List<CandidateEvaluationJobStatus> history = (await client.GetFromJsonAsync<List<CandidateEvaluationJobStatus>>(
             "/api/v1/models/evaluation-jobs"))!;
         Assert.Contains(history, item => item.JobId == response.JobId && item.CandidateKey == candidate.Key);
+        await blocking.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(jobPath + "/cancel", null)).StatusCode);
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", start));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", jobPath));
@@ -334,8 +338,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
                 services.RemoveAll<CandidateEvaluationJobStore>();
                 services.AddSingleton(store);
                 services.AddSingleton(new CandidateEvaluationJobStore(_directory));
-                services.RemoveAll<ICandidateTextQualityRunner>();
-                services.AddSingleton<ICandidateTextQualityRunner>(blocking);
+                UseIsolatedEvaluationFixture(services, blocking);
             }));
         using HttpClient client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-PaRuX-Token", factory.Services.GetRequiredService<ServerState>().Token);
@@ -351,6 +354,32 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         Assert.Equal("5", Assert.Single(busy.Headers.GetValues("Retry-After")));
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(
             "/api/v1/models/evaluation-jobs/" + accepted.JobId + "/cancel", null)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(true, CandidateEvaluationJobService.OnBattery)]
+    [InlineData(null, CandidateEvaluationJobService.PowerUnknown)]
+    public async Task Evaluation_route_reports_the_power_refusal_without_starting(bool? isOnBattery, string reason)
+    {
+        var quality = new BlockingQualityRunner();
+        using var baseFactory = new ApiSecurityTests.PaRuXFactory();
+        using WebApplicationFactory<global::Program> factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<CandidateEvaluationJobStore>();
+                services.AddSingleton(new CandidateEvaluationJobStore(_directory));
+                UseIsolatedEvaluationFixture(services, quality, () => isOnBattery);
+            }));
+        using HttpClient client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-PaRuX-Token", factory.Services.GetRequiredService<ServerState>().Token);
+        string key = new('e', 64);
+        using HttpResponseMessage response = await client.PostAsJsonAsync(
+            "/api/v1/models/discovery/" + key + "/evaluation-jobs",
+            new StartCandidateEvaluationJobRequest { ManagedFileName = "model.gguf" });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        JsonElement body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(reason, body.GetProperty("error").GetString());
+        Assert.False(quality.Entered.Task.IsCompleted);
     }
 
     [Fact]
@@ -1251,6 +1280,27 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
             });
             next(app);
         };
+    }
+
+    private static void UseIsolatedEvaluationFixture(IServiceCollection services, BlockingQualityRunner quality,
+        Func<bool?>? batteryFixture = null)
+    {
+        // This route contract is independent of the host battery, GPU and installed AI runtime.
+        // Power refusal and state transitions are exercised by CandidateEvaluationJobServiceTests.
+        services.RemoveAll<CandidateEvaluationJobService>();
+        services.AddSingleton(sp => new CandidateEvaluationJobService(
+            sp.GetRequiredService<ModelDiscoveryCatalogStore>(),
+            sp.GetRequiredService<CandidateEvidenceService>(),
+            quality, new NoPerformanceRunner(),
+            sp.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping,
+            isOnBattery: batteryFixture ?? (() => false),
+            summaryStore: sp.GetRequiredService<CandidateEvaluationJobStore>()));
+    }
+
+    private sealed class NoPerformanceRunner : ICandidateTextPerformanceRunner
+    {
+        public Task<CandidateTextPerformanceRunResult> RunAsync(string key, string file, CancellationToken ct) =>
+            throw new InvalidOperationException("The route fixture never runs model performance.");
     }
 
     private sealed class BlockingQualityRunner : ICandidateTextQualityRunner
