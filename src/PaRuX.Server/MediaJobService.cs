@@ -151,8 +151,9 @@ public sealed class MediaJobService
     // three seconds and a completed video can be tens of megabytes; returning every historical
     // payload on every poll made bandwidth, JSON allocations and managed heap grow with history.
     // Callers that need the actual asset use Get(id) or /api/v1/media/{id} on demand.
-    public IReadOnlyList<MediaJobStatus> List() => _jobs.Values
+    public IReadOnlyList<MediaJobStatus> List(bool metadataOnly = false) => _jobs.Values
         .Select(entry => Snapshot(entry, includePayload: false))
+        .Select(snapshot => metadataOnly ? MetadataStatus(snapshot) : snapshot)
         .OrderByDescending(x => x.CreatedUtc)
         .ToList();
 
@@ -393,6 +394,13 @@ public sealed class MediaJobService
 
     internal static MediaJobStatus SnapshotStatus(MediaJobStatus s, bool includePayload)
     {
+        // Read the original completed representation before omitting inline bytes.
+        // Snapshot callers hold the entry gate; this is not a check of the referenced file.
+        MobileContentAvailability? availability = s.Status != "completed" ? null
+            : !string.IsNullOrEmpty(s.Asset?.Base64Data) ? MobileContentAvailability.Inline
+            : !string.IsNullOrWhiteSpace(s.Asset?.FilePath) ? MobileContentAvailability.DesktopOnly
+            : MobileContentAvailability.Unavailable;
+
         MediaAsset? asset = s.Asset == null ? null : new MediaAsset
         {
             FileName = s.Asset.FileName,
@@ -421,7 +429,8 @@ public sealed class MediaJobService
             Provenance = CloneProvenance(s.Provenance),
             CreatedUtc = s.CreatedUtc,
             UpdatedUtc = s.UpdatedUtc,
-            Asset = asset
+            Asset = asset,
+            MobileContentAvailability = availability
         };
     }
 

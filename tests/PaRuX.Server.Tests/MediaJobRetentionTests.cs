@@ -68,6 +68,33 @@ public sealed class MediaJobRetentionTests
         Assert.Contains("private", original.Stage);
     }
 
+    [Theory]
+    [InlineData("completed", "AQ==", "output.png", "inline")]
+    [InlineData("completed", "", "output.png", "desktop-only")]
+    [InlineData("completed", "", null, "unavailable")]
+    [InlineData("running", "AQ==", "output.png", null)]
+    [InlineData("cancelled", "AQ==", null, null)]
+    [InlineData("unknown", "AQ==", null, null)]
+    public void Mobile_content_availability_has_exact_optional_wire_values(
+        string status, string content, string? path, string? expected)
+    {
+        var original = new MediaJobStatus
+        {
+            Status = status,
+            Asset = new MediaAsset { FileName = "output.png", Base64Data = content, FilePath = path }
+        };
+        MediaJobStatus metadata = MediaJobService.MetadataStatus(MediaJobService.SnapshotStatus(original, includePayload: false));
+        using var json = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(
+            metadata, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        bool hasAvailability = json.RootElement.TryGetProperty("mobileContentAvailability", out var element);
+        Assert.Equal(expected != null, hasAvailability);
+        if (hasAvailability) Assert.Equal(expected, element.GetString());
+        Assert.Equal(string.Empty, metadata.Asset!.Base64Data);
+        Assert.Null(metadata.Asset.FilePath);
+        Assert.Equal(content, original.Asset.Base64Data);
+        Assert.Equal(path, original.Asset.FilePath);
+    }
+
     [Fact]
     public void Mobile_metadata_route_has_read_only_paired_access_and_no_corporate_viewer_access()
     {

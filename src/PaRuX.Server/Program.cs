@@ -1262,7 +1262,7 @@ app.MapPost("/api/v1/jobs", (MediaJobRequest request, MediaJobService jobs, Loca
     return ConversationMediaEndpoints.AcceptJob(context, request, conversations, () => jobs.Create(request, RequestOwner(context)));
 });
 
-app.MapGet("/api/v1/jobs", (MediaJobService jobs) => Results.Ok(jobs.List()));
+app.MapGet("/api/v1/jobs", (MediaJobService jobs, bool? metadataOnly) => Results.Ok(jobs.List(metadataOnly == true)));
 
 app.MapGet("/api/v1/jobs/{id}", MediaJobStatusEndpoints.GetById);
 

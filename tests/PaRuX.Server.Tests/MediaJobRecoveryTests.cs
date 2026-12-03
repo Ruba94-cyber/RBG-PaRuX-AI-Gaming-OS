@@ -185,6 +185,12 @@ public sealed class MediaJobRecoveryTests : IDisposable
         MediaJobStatus status = jobs.Get("job-a")!;
         Assert.Equal("completed", status.Status);
         Assert.Equal(FinishedImage, Convert.FromBase64String(status.Asset!.Base64Data));
+        MediaJobStatus listed = Assert.Single(jobs.List(metadataOnly: true));
+        Assert.Equal(MobileContentAvailability.Inline, listed.MobileContentAvailability);
+        Assert.Equal(MobileContentAvailability.Inline, jobs.GetMetadata("job-a")!.MobileContentAvailability);
+        Assert.Empty(listed.Asset!.Base64Data);
+        Assert.Null(listed.Asset.FilePath);
+        Assert.Equal(FinishedImage, Convert.FromBase64String(jobs.Get("job-a")!.Asset!.Base64Data));
         Assert.Equal(0, comfy.CountRequests("POST /interrupt"));
     }
 
@@ -217,6 +223,14 @@ public sealed class MediaJobRecoveryTests : IDisposable
         Assert.Empty(status.Asset.Base64Data);
         Assert.Equal(outputPath, ReadStringProperty(status.Asset, "FilePath"));
         Assert.Equal(outputPath, ReadStringProperty(Assert.Single(store.Load()), "AssetFilePath"));
+        Assert.Equal(outputPath, Assert.Single(jobs.List()).Asset!.FilePath);
+        MediaJobStatus mobile = Assert.Single(jobs.List(metadataOnly: true));
+        Assert.Null(mobile.MobileContentAvailability);
+        Assert.Null(jobs.GetMetadata("job-large")!.MobileContentAvailability);
+        Assert.Empty(mobile.Asset!.Base64Data);
+        Assert.Null(mobile.Asset.FilePath);
+        Assert.Equal(Path.GetFileName(outputPath), mobile.Asset.FileName);
+        Assert.Equal(0, readCount);
 
         int queueReadsBeforeNextRestart = comfy.CountRequests("GET /queue");
         MediaJobService nextRestart = NewService(store, runner);
@@ -225,6 +239,7 @@ public sealed class MediaJobRecoveryTests : IDisposable
         Assert.NotNull(persistedStatus);
         Assert.Equal("output_too_large_for_recovery", persistedStatus!.ErrorCode);
         Assert.Equal(outputPath, ReadStringProperty(persistedStatus.Asset, "FilePath"));
+        Assert.Null(nextRestart.GetMetadata("job-large")!.MobileContentAvailability);
         Assert.Equal(queueReadsBeforeNextRestart, comfy.CountRequests("GET /queue"));
     }
 
@@ -695,6 +710,13 @@ public sealed class MediaJobRecoveryTests : IDisposable
         Assert.Empty(status.Asset.Base64Data);
         Assert.Equal(finalPath, ReadStringProperty(status.Asset, "FilePath"));
         Assert.Equal(finalPath, ReadStringProperty(Assert.Single(store.Load()), "AssetFilePath"));
+        Assert.Equal(finalPath, Assert.Single(jobs.List()).Asset!.FilePath);
+        MediaJobStatus mobile = Assert.Single(jobs.List(metadataOnly: true));
+        Assert.Equal(MobileContentAvailability.DesktopOnly, mobile.MobileContentAvailability);
+        Assert.Equal(MobileContentAvailability.DesktopOnly, jobs.GetMetadata("job-video")!.MobileContentAvailability);
+        Assert.Empty(mobile.Asset!.Base64Data);
+        Assert.Null(mobile.Asset.FilePath);
+        Assert.Equal(Path.GetFileName(finalPath), mobile.Asset.FileName);
 
         MediaJobService nextRestart = NewService(store, runner);
         await nextRestart.RecoverAsync(runner, CancellationToken.None, TimeSpan.FromSeconds(5));
@@ -702,6 +724,7 @@ public sealed class MediaJobRecoveryTests : IDisposable
         Assert.NotNull(persistedStatus);
         Assert.Equal("completed", persistedStatus!.Status);
         Assert.Equal(finalPath, ReadStringProperty(persistedStatus.Asset, "FilePath"));
+        Assert.Equal(MobileContentAvailability.DesktopOnly, nextRestart.GetMetadata("job-video")!.MobileContentAvailability);
     }
 
     [Fact]

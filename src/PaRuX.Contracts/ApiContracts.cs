@@ -730,6 +730,14 @@ public sealed class MediaAsset
     public int Steps { get; set; }
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<MobileContentAvailability>))]
+public enum MobileContentAvailability
+{
+    [JsonStringEnumMemberName("inline")] Inline,
+    [JsonStringEnumMemberName("desktop-only")] DesktopOnly,
+    [JsonStringEnumMemberName("unavailable")] Unavailable
+}
+
 public sealed class MediaJobStatus
 {
     public string Id { get; set; } = string.Empty;
@@ -750,6 +758,9 @@ public sealed class MediaJobStatus
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ConversationLink { get; set; }
     public MediaAsset? Asset { get; set; }
+    /// <summary>Completed output representation only. A desktop reference does not guarantee file existence.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MobileContentAvailability? MobileContentAvailability { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public MediaJobProvenance? Provenance { get; set; }
 }
