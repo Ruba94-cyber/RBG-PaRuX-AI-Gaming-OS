@@ -109,6 +109,81 @@ public sealed class PortableGameInstallIntentJournalTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(GameRoot, intent.InstalledLeaf)));
     }
 
+    [Fact]
+    public void Restart_preserves_a_game_when_a_completed_marker_belongs_to_a_different_install()
+    {
+        var first = Prepare(Guid.NewGuid());
+        var second = Prepare(Guid.NewGuid());
+        string firstFolder = Path.Combine(GameRoot, first.InstalledLeaf);
+        string secondFolder = Path.Combine(GameRoot, second.InstalledLeaf);
+        ZipFile.ExtractToDirectory(Zip, firstFolder);
+        ZipFile.ExtractToDirectory(Zip, secondFolder);
+        string firstExe = Path.Combine(firstFolder, "bin", "Game.exe");
+        string secondExe = Path.Combine(secondFolder, "bin", "Game.exe");
+        var added = Library.Add(new AddManualGameRequest("First fixture", firstExe));
+        Journal.Complete(GameRoot, first, added.Id, CancellationToken.None);
+        string folder = Path.Combine(GameRoot, JournalLeaf);
+        string firstMarker = Path.Combine(folder, first.Id.ToString("N") + ".completed.json");
+        string secondMarker = Path.Combine(folder, second.Id.ToString("N") + ".completed.json");
+        File.Copy(firstMarker, secondMarker);
+        byte[] misplaced = File.ReadAllBytes(secondMarker);
+        Assert.Equal(Journal.RecoveryState.CompletedPreserve, Inspect(first.Id));
+        Assert.Equal(Journal.RecoveryState.UnknownPreserve, Inspect(second.Id));
+        Assert.Equal(misplaced, File.ReadAllBytes(secondMarker));
+        Assert.Equal("not an executable: ordinary test bytes", File.ReadAllText(secondExe));
+        var entry = Assert.Single(Journal.Review(GameRoot, Library, CancellationToken.None).Entries);
+        Assert.Equal(second.Id.ToString("N"), entry.OperationId);
+        Assert.Equal(nameof(Journal.RecoveryState.UnknownPreserve), entry.State);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Any_exact_local_working_directory_reference_prevents_a_no_reference_recovery_state(
+        bool staged, bool lookalikeSibling)
+    {
+        var intent = Prepare(Guid.NewGuid());
+        string candidate = Path.Combine(GameRoot, staged ? intent.StagingLeaf : intent.InstalledLeaf);
+        ZipFile.ExtractToDirectory(Zip, candidate);
+        string working = lookalikeSibling ? candidate + "-ordinary-sibling" : Path.Combine(candidate, "bin");
+        Directory.CreateDirectory(working);
+        string outsideExe = Path.Combine(_scratch, "fixture-launcher.exe");
+        File.WriteAllText(outsideExe, "not an executable");
+        var added = Library.Add(new AddManualGameRequest("Working-directory fixture", outsideExe, WorkingDirectory: working));
+        Assert.Equal(lookalikeSibling ? Journal.RecoveryState.StagingObservedPreserve : Journal.RecoveryState.ReferencedPreserve,
+            Inspect(intent.Id));
+        Assert.True(Directory.Exists(added.WorkingDirectory));
+        Assert.Equal("not an executable", File.ReadAllText(outsideExe));
+    }
+
+    [Fact]
+    public void Completion_refuses_cancellation_stale_intent_and_unpublished_candidate_without_changing_evidence()
+    {
+        var intent = Prepare(Guid.NewGuid());
+        string staged = Path.Combine(GameRoot, intent.StagingLeaf);
+        string installed = Path.Combine(GameRoot, intent.InstalledLeaf);
+        string journal = Path.Combine(GameRoot, JournalLeaf);
+        var prepared = Assert.Single(Directory.GetFiles(journal));
+        byte[] original = File.ReadAllBytes(prepared);
+        ZipFile.ExtractToDirectory(Zip, staged);
+        string installedExe = Path.Combine(installed, "bin", "Game.exe");
+        string libraryId = Guid.NewGuid().ToString("N"); // ordinary well-formed ID only
+        Assert.Throws<InvalidDataException>(() => Journal.Complete(GameRoot, intent, libraryId, CancellationToken.None));
+        Directory.Move(staged, installed);
+        var added = Library.Add(new AddManualGameRequest("Installed fixture", installedExe));
+        Assert.ThrowsAny<OperationCanceledException>(() => Journal.Complete(GameRoot, intent, added.Id, new CancellationToken(canceled: true)));
+        Assert.Throws<InvalidDataException>(() => Journal.Complete(GameRoot, intent with { PreparedFileSha256 = new string('0', 64) }, added.Id, CancellationToken.None));
+        Assert.Equal(prepared, Assert.Single(Directory.GetFiles(journal)));
+        Assert.Equal(original, File.ReadAllBytes(prepared));
+        Assert.Equal(Journal.RecoveryState.ReferencedPreserve, Inspect(intent.Id));
+        Journal.Complete(GameRoot, intent, added.Id, CancellationToken.None);
+        Assert.Equal(Journal.RecoveryState.CompletedPreserve, Inspect(intent.Id));
+        Assert.Equal(2, Directory.GetFiles(journal).Length);
+        Assert.Equal(original, File.ReadAllBytes(prepared));
+        Assert.Equal("not an executable: ordinary test bytes", File.ReadAllText(installedExe));
+    }
+
     private Journal.Intent Prepare(Guid id, CancellationToken token = default)
     {
         byte[] bytes = File.ReadAllBytes(Zip);
