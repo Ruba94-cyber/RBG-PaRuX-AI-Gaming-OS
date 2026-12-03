@@ -9,6 +9,12 @@
     <string name="settings_section_connection">Connection</string>
     <string name="settings_pc_name" translatable="false">PaRuX PC</string>
     <string name="settings_connected">Connected</string>
+    <string name="settings_unpaired">No PC paired</string>
+    <string name="settings_repair_required">Re-pair required</string>
+    <string name="settings_connection_forbidden">PC refused access</string>
+    <string name="settings_connection_unavailable">PC status unavailable</string>
+    <string name="settings_connection_retry">Retry connection</string>
+    <string name="settings_repair_hint">This pairing no longer works. Use PaRuX on your PC to pair again. Your current pairing has not been removed.</string>
     <string name="settings_offline">Offline</string>
     <string name="settings_checking">Checking…</string>
     <string name="settings_forget_title">Forget this device</string>

@@ -9,16 +9,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -31,6 +36,24 @@ import com.parux.android.R
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel, onForgetDevice: () -> Unit) {
     val state by viewModel.state.collectAsState()
+    var confirmForget by remember(state.endpoint, state.deviceName, state.connection) { mutableStateOf(false) }
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text(stringResource(R.string.settings_forget_title)) },
+            text = { Text(stringResource(R.string.settings_forget_hint)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmForget = false
+                    viewModel.forgetDevice()
+                    onForgetDevice()
+                }) { Text(stringResource(R.string.settings_forget_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmForget = false }) { Text(stringResource(android.R.string.cancel)) }
+            },
+        )
+    }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.settings_title)) }) }) { padding ->
         Column(
@@ -43,16 +66,25 @@ fun SettingsScreen(viewModel: SettingsViewModel, onForgetDevice: () -> Unit) {
             SectionHeader(stringResource(R.string.settings_section_connection))
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(stringResource(R.string.settings_pc_name))
-                        Text(
-                            if (state.serverReachable == true) stringResource(R.string.settings_connected)
-                            else if (state.serverReachable == false) stringResource(R.string.settings_offline)
-                            else stringResource(R.string.settings_checking),
-                            color = if (state.serverReachable == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                        )
+                    val status = state.connection
+                    val statusText = when (status) {
+                        SettingsConnectionStatus.Unpaired -> R.string.settings_unpaired
+                        SettingsConnectionStatus.Checking -> R.string.settings_checking
+                        SettingsConnectionStatus.Reachable -> R.string.settings_connected
+                        SettingsConnectionStatus.Offline -> R.string.settings_offline
+                        SettingsConnectionStatus.RepairRequired -> R.string.settings_repair_required
+                        SettingsConnectionStatus.Forbidden -> R.string.settings_connection_forbidden
+                        SettingsConnectionStatus.Unavailable -> R.string.settings_connection_unavailable
                     }
-                    Text(state.endpoint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(state.deviceName.ifBlank { stringResource(R.string.settings_pc_name) },
+                        style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(statusText), color = when (status) {
+                        SettingsConnectionStatus.Reachable -> MaterialTheme.colorScheme.primary
+                        SettingsConnectionStatus.Checking, SettingsConnectionStatus.Unpaired -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.error
+                    })
+                    if (state.endpoint.isNotBlank()) Text(state.endpoint, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     state.route?.let { route ->
                         Text(
                             stringResource(
@@ -63,29 +95,40 @@ fun SettingsScreen(viewModel: SettingsViewModel, onForgetDevice: () -> Unit) {
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Divider(Modifier.padding(vertical = 12.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button) { viewModel.forgetDevice(); onForgetDevice() }
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.settings_forget_title), color = MaterialTheme.colorScheme.error)
+                    if (status == SettingsConnectionStatus.RepairRequired) {
+                        Text(stringResource(R.string.settings_repair_hint), style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (status != SettingsConnectionStatus.Unpaired) {
+                        TextButton(onClick = viewModel::refreshStatus,
+                            enabled = status != SettingsConnectionStatus.Checking && !state.executionProfileChanging) {
+                            Text(stringResource(R.string.settings_connection_retry))
+                        }
+                    }
+                    if (status != SettingsConnectionStatus.Unpaired) {
+                        Divider(Modifier.padding(vertical = 12.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(role = Role.Button) { confirmForget = true }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.settings_forget_title), color = MaterialTheme.colorScheme.error)
+                                Text(
+                                    stringResource(R.string.settings_forget_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Text(
-                                stringResource(R.string.settings_forget_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                stringResource(R.string.settings_forget_action),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(start = 12.dp)
                             )
                         }
-                        Text(
-                            stringResource(R.string.settings_forget_action),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(start = 12.dp)
-                        )
                     }
                 }
             }
@@ -105,8 +148,10 @@ fun SettingsScreen(viewModel: SettingsViewModel, onForgetDevice: () -> Unit) {
                     QualityProfileRow(stringResource(R.string.settings_quality_maximum), "maximum-quality", state, viewModel)
                     QualityProfileRow(stringResource(R.string.settings_quality_overnight), "overnight", state, viewModel)
                     Divider(Modifier.padding(vertical = 10.dp))
-                    StatusRow(stringResource(R.string.settings_preferred_context), formatTokens(state.preferredContextTokens, stringResource(R.string.settings_auto)))
-                    StatusRow(stringResource(R.string.settings_reasoning_effort), state.reasoningEffort.toString())
+                    StatusRow(stringResource(R.string.settings_preferred_context),
+                        if (state.executionQualityProfile == null) "—"
+                        else formatTokens(state.preferredContextTokens, stringResource(R.string.settings_auto)))
+                    StatusRow(stringResource(R.string.settings_reasoning_effort), state.reasoningEffort?.toString() ?: "—")
                     if (state.executionEvidenceSource.isNotBlank())
                         StatusRow(stringResource(R.string.settings_policy_evidence), state.executionEvidenceSource)
                     state.executionProfileError?.let {
@@ -140,8 +185,16 @@ fun SettingsScreen(viewModel: SettingsViewModel, onForgetDevice: () -> Unit) {
             SectionHeader(stringResource(R.string.settings_section_system))
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    StatusRow(stringResource(R.string.settings_gaming_mode), if (state.gamingMode) stringResource(R.string.settings_active) else stringResource(R.string.settings_off))
-                    StatusRow(stringResource(R.string.settings_model_runtime), if (state.providerReady) stringResource(R.string.settings_ready) else stringResource(R.string.settings_not_loaded))
+                    StatusRow(stringResource(R.string.settings_gaming_mode), when {
+                        state.connection != SettingsConnectionStatus.Reachable -> "—"
+                        state.gamingMode -> stringResource(R.string.settings_active)
+                        else -> stringResource(R.string.settings_off)
+                    })
+                    StatusRow(stringResource(R.string.settings_model_runtime), when {
+                        state.connection != SettingsConnectionStatus.Reachable -> "—"
+                        state.providerReady -> stringResource(R.string.settings_ready)
+                        else -> stringResource(R.string.settings_not_loaded)
+                    })
                 }
             }
 
@@ -173,7 +226,7 @@ private fun QualityProfileRow(
         Modifier
             .fillMaxWidth()
             .clickable(
-                enabled = state.serverReachable == true && !state.executionProfileChanging,
+                enabled = state.connection == SettingsConnectionStatus.Reachable && !state.executionProfileChanging,
                 role = Role.Button
             ) { viewModel.setExecutionQuality(value) }
             .padding(vertical = 9.dp),

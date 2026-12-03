@@ -6,6 +6,12 @@
     <string name="settings_title">Impostazioni</string>
     <string name="settings_section_connection">Connessione</string>
     <string name="settings_connected">Connesso</string>
+    <string name="settings_unpaired">Nessun PC associato</string>
+    <string name="settings_repair_required">Nuova associazione necessaria</string>
+    <string name="settings_connection_forbidden">Accesso rifiutato dal PC</string>
+    <string name="settings_connection_unavailable">Stato del PC non disponibile</string>
+    <string name="settings_connection_retry">Riprova connessione</string>
+    <string name="settings_repair_hint">Questa associazione non funziona più. Associa di nuovo il telefono da PaRuX sul PC. L\'associazione attuale non è stata rimossa.</string>
     <string name="settings_offline">Non raggiungibile</string>
     <string name="settings_checking">Verifica in corso…</string>
     <string name="settings_forget_title">Dimentica questo dispositivo</string>
