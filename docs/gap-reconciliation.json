@@ -691,5 +691,82 @@
     "review_commit": "7d3d0b5f86b74dbeb1a037e67d4d058bd783ba98",
     "evidence": "The Games workspace Return to AI path cannot publish ready or resume deferred work after an unconfirmed AI stop. The managed transition selection passed 42 tests; the legacy native Console presentation is not reinstated.",
     "next_action": "Run actual Windows Games workspace reachability and an owned gaming exit/restore, with handoff acknowledgements, independent Core/runtime readiness and paused-work resume measured on the exact artifact."
+  },
+  {
+    "id": "AUD-20261201-06c5f24c08419e6f",
+    "status": "OPEN",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-13A: GameModDropInService has receipt-based ZIP recovery and TemporaryGameModService has separate text-config recovery and process guard. PRX-GAM-005 covers the receipt/ZIP subset only. The game-card and full loader rows remain separate.",
+    "next_action": "Verify native loader/reload and filesystem race behavior; do not infer full disable, update or real game-card validation."
+  },
+  {
+    "id": "AUD-20261201-12dce1582101490f",
+    "status": "OPEN",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-13A: GameAssetModEndpoints and GameSkinStudioEndpoints carry PNG/export and Minecraft restyler/generation paths. PRX-GAM-014 DDS/TGA read-only support is a different format and acceptance.",
+    "next_action": "Verify actual GPU creation, desktop controls and Minecraft import on Windows; keep supported game-independent export distinct from a real loader."
+  },
+  {
+    "id": "AUD-20261201-465396079592b997",
+    "status": "OPEN",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "The current canonical plan still explicitly lists native recomp adapters, accounts/leaderboards and a deeper extension ecosystem under P2. A general mod receipt does not meet any of these requirements.",
+    "next_action": "Retain the historical P2 scope and distinguish its separately recorded product priority from current release gates."
+  },
+  {
+    "id": "AUD-20261201-0a7b5e884cf564f9",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-07: GamePackageStageService and its fixtures cover copy-only local staging, independent SHA-256 and bounded lease/quota. This is not PRX-GAM-003, which uses a transfer/deploy origin.",
+    "next_action": "Verify disposable Windows disk exhaustion, security-software file locks and Gaming interruption without crediting the native run here."
+  },
+  {
+    "id": "AUD-20261201-86b673094641019f",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-07: ManualGameLibraryView.Installer and the owner staging GET/DELETE routes contain list/status/exact confirmation and refresh. This is separate from the staging backend row.",
+    "next_action": "Run FlaUI on Windows and check both the accepted and canceled delete prompts without touching input packages."
+  },
+  {
+    "id": "AUD-20261201-362ab753dfbc9b0d",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-07: GameInstallerInspectionService, its fixtures and owner picker/route implement bounded read-only local SHA-256. The hash is not publisher trust or installation.",
+    "next_action": "Verify native long-file behavior, Gaming interruption and desktop controls on a disposable test profile."
+  },
+  {
+    "id": "AUD-20261201-9d8be26e7bf4fff4",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-13: GameDownloadManager local path admission and HttpGameDownloadTransport range validation are present with managed fixture coverage. PRX-GAM-013 worker capacity is a separate concern.",
+    "next_action": "Verify native Windows file locks and no unsafe path reuse under a controlled acceptance run; no Windows race result is claimed."
+  },
+  {
+    "id": "AUD-20261201-eb6fea1e83644056",
+    "status": "OPEN",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-13: HTTP scheduling, identity, transfer and bounded v1 ZIP source are present. PRX-GAM-013/013a overlap cancellation and shutdown only; the separate DPAPI and deployment row is not a duplicate.",
+    "next_action": "Verify legal controlled peer operation, Windows interruption and throughput. Do not mark full torrent or platform behavior verified."
+  },
+  {
+    "id": "AUD-20261201-1173d9ab56012b3c",
+    "status": "OPEN",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-13: EmbeddedTorrentTransport contains v1 multi-file ZIP packaging; encrypted paused-local-record recovery and PRX-GAM-003b path ownership do not establish full live restart or raw folder publishing.",
+    "next_action": "Keep v2/hybrid, raw atomic folder publication, stable native resume, live peer/seeder counts and per-file selection tracked separately."
+  },
+  {
+    "id": "AUD-20261201-0942551d3177c227",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-13: HttpGameDownloadTransport, queue publication ownership, GameDownloadsPanel and a FlaUI consent fixture represent source. PRX-GAM-013/013a cover only the matching lifecycle boundary.",
+    "next_action": "Run the actual desktop and native long/restarted transfer scenarios with an authorized local fixture."
+  },
+  {
+    "id": "AUD-20261201-a9eb8b21e5e5a1e3",
+    "status": "BLOCKED",
+    "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
+    "evidence": "GOS-13: RealDownloadsUiTests exists in source. This acceptance is real-app pause/Range/SHA-256/restart, not another source implementation row.",
+    "next_action": "Run against the matched unsigned Windows artifact on a disposable host; keep native result NOT RUN before that."
   }
 ]

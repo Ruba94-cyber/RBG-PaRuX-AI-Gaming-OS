@@ -5,14 +5,14 @@ Current checkpoint: 2026-12-03. Evidence is tied to the revision or matched chan
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
 [gap register](MASTER_GAP_REGISTER.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The historical reconciliation currently contains 669 input rows, of which 570 await current
+The historical reconciliation currently contains 669 input rows, of which 559 await current
 review. Inputs overlap and include non-requirements; they are not a completion denominator.
 
 | Area | Verified this cycle | Remaining gate |
 |---|---|---|
-| Retrieval | `ccbcd5b5`: typed archive citations, real ZIP and SQLite migration; 223 selected Linux tests | Bounded native decoder, legacy formats, native scheduling and citation UI |
+| Retrieval and attachments | `f1babc82`: 217 Linux regressions for Core PowerPoint extraction and cache eligibility; `7d20ce8f`: shared visible slide extraction linked into desktop Chat, 130 compiled Linux cases | Bounded native decoder, legacy formats, native citation and interactive WinUI/Office acceptance |
 | Gaming | `bc6f2c0c` and `771d2dac`: read-only owner restore preview and Windows button-label UX, 104 combined Linux tests; `336f075a`: exact content fingerprint, 58 selected Linux tests | Failure-safe scoped restore, native WinUI, real controllers, Playnite/HDR and game lifecycle |
-| Corporate | `e19eec45`: measured memory refusal retry; `70f729ab`: private storage admission before Core use, 383 combined Linux PASS with two skips; `49c4e400`: fresh bootstrap diagnostic, 26 portable assertions | Actual clean, non-admin Windows package, offline use, restrictive policies and 8/16 GB memory recovery |
+| Corporate | `aea9cf9c`: fresh same-model RAM admission after failed Vulkan, 84 scoped Linux PASS; `70f729ab`: early private storage admission, 383 compiled Linux PASS with two skips; `49c4e400`: 26 portable bootstrap assertions | Actual clean, non-admin Windows package, offline use, restrictive policies and 8/16 GB memory recovery |
 | Local Chat and API | Provider replies and diagnostic paths bounded; 167 Local API and 150 combined Chat/journal tests pass | Real model/provider, native environment and performance confirmation still required |
 | Desktop voice | `e84c0bb2` + `d8e3dc6c`: correctly paired PCM transport/WinRT sink and exact-source opt-in fixture; 63 selected Linux tests and official SDK compile pass | Native interactive speaker test; Settings stays buffered by default with a per-visit experimental streaming option |
 | Pairing and deployment | `9b1f9a07`, `79ed66b2`, `65afbb76`: 56 combined Linux tests for durable pairing, archive promotion, portable install cleanup, journal and chat; independent 15-run journal contention check | Native LAN/tunnel, packaging, storage, real game lifecycle and phone NOT RUN |

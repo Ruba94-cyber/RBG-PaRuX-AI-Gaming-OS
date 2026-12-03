@@ -17,7 +17,7 @@ and the [release dashboard](RELEASE_READINESS.md).
   Managed ZIP prerequisites are verified on install/restore; general disable/re-enable and real loader
   acceptance remain open.
 - Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
-  and legacy .ppt slide visibility remains incomplete; such archive members are listed by name only. Fresh Core PPTX extraction, including supported mail and archive attachments, excludes unlisted slides and structurally hidden text owners. Older affected Core caches remain on disk but are withheld from search until a successful authorized source rescan; no rescan runs on status reads. Desktop Chat attachments, legacy PPT, native Office and on-screen rendering equivalence remain outside this evidence.
+  and legacy .ppt slide visibility remains incomplete; such archive members are listed by name only. Fresh Core PPTX extraction, including supported mail and archive attachments, excludes unlisted slides and structurally hidden text owners. Older affected Core caches remain on disk but are withheld from search until a successful authorized source rescan; no rescan runs on status reads. Desktop Chat now uses the same managed visibility rules as classic Core and omits notes. Desktop WinUI/real chat delivery, legacy PPT, native Office and on-screen rendering equivalence remain unverified.
 - Windows Settings voice preview remains buffered by default. The explicit, per-visit experimental streaming option (`dd3f00df`) has portable ownership and cleanup tests only. Native Stop and audible first-audio targets
   were not measured for an incremental sink.
 - Corporate Windows storage admission and the fresh scrubbed-profile diagnostic are implemented.
