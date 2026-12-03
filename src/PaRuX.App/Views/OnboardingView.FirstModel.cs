@@ -21,6 +21,7 @@ namespace PaRuX.Views
         private AiStorageBudgetStatus? _modelBudget;
         private string? _explicitlySelectedFirstModelId;
         private int _firstModelAdviceEpoch;
+        private bool _localChatAssignmentOpen;
 
         /// <summary>Raised when the user picks a model here, carrying the Hugging Face repo id so
         /// the shell can open Model Hub already searching for it.</summary>
@@ -244,10 +245,12 @@ namespace PaRuX.Views
                 if (selected.IsInstalled)
                     FirstModelDetailText.Text += "\n" + FirstModelRecommendationPresenter.InstalledChatGuidance(UiText.IsItalian);
                 FirstModelDetailText.Visibility = Visibility.Visible;
-                if (FirstModelInstallButton != null && !selected.IsInstalled)
-                    FirstModelInstallButton.Content = selectedIsRecommended
-                        ? T("Get the recommended model", "Scarica il modello consigliato")
-                        : T("Open selected model in Model Hub", "Apri il modello selezionato nel Model Hub");
+                if (FirstModelInstallButton != null)
+                    FirstModelInstallButton.Content = selected.IsInstalled
+                        ? T("Choose a local Chat model", "Scegli un modello locale per Chat")
+                        : selectedIsRecommended
+                            ? T("Get the recommended model", "Scarica il modello consigliato")
+                            : T("Open selected model in Model Hub", "Apri il modello selezionato nel Model Hub");
             }
             else
             {
@@ -256,7 +259,7 @@ namespace PaRuX.Views
                     FirstModelInstallButton.Content = T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub");
             }
 
-            ShowFirstModelActions(installable: selected?.IsInstalled != true);
+            ShowFirstModelActions(installable: true);
             ApplyFirstModelStorage(_modelBudget);
             RenderBundledOverview(BundledRuntimeOverviewPresenter.BuildOverview(_lastComponents, _modelAdvice));
         }
@@ -306,7 +309,47 @@ namespace PaRuX.Views
                 FirstModelOtherButton.Visibility = _modelAdvice == null ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        private void FirstModelInstall_Click(object sender, RoutedEventArgs e)
+        private async Task ShowLocalChatAssignmentAsync()
+        {
+            if (_localChatAssignmentOpen || !IsLoaded || XamlRoot is null) return;
+            _localChatAssignmentOpen = true;
+            int epoch = _firstModelAdviceEpoch;
+            try
+            {
+                // This existing owner-local inventory request runs only after the explicit click.
+                // Do not use recommendation descriptions or display names as paths.
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var inventory = await ModelDownloadClient.Current.ListManagedModelsAsync(timeout.Token);
+                if (!IsLoaded || XamlRoot is null || epoch != _firstModelAdviceEpoch ||
+                    FirstModelRecommendationPresenter.ResolveSelection(_modelAdvice, _explicitlySelectedFirstModelId).Candidate?.IsInstalled != true)
+                    return;
+                var dialog = new ContentDialog
+                {
+                    Title = T("Choose a local Chat model", "Scegli un modello locale per Chat"),
+                    Content = new ScrollViewer
+                    {
+                        MaxHeight = 360,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        Content = RoleProfilePanel.CreateChatAssignmentPicker(inventory)
+                    },
+                    CloseButtonText = T("Done", "Fine"),
+                    XamlRoot = XamlRoot
+                };
+                AutomationProperties.SetAutomationId(dialog, "Setup_LocalChatAssignment_Dialog");
+                await dialog.ShowAsync();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (IsLoaded && epoch == _firstModelAdviceEpoch && FirstModelStatusText != null)
+                {
+                    FirstModelStatusText.Text = T("Could not open the local model picker.", "Impossibile aprire la scelta del modello locale.");
+                    FirstModelStatusText.Visibility = Visibility.Visible;
+                }
+            }
+            finally { _localChatAssignmentOpen = false; }
+        }
+
+        private async void FirstModelInstall_Click(object sender, RoutedEventArgs e)
         {
             FirstModelCandidate? best =
                 FirstModelRecommendationPresenter.ResolveSelection(_modelAdvice, _explicitlySelectedFirstModelId).Candidate;
@@ -317,8 +360,12 @@ namespace PaRuX.Views
                 return;
             }
 
-            // Presence is neither download authority nor verification of the configured Chat.
-            if (best.IsInstalled) return;
+            // An installed model needs no download. Opening the local picker is not an assignment.
+            if (best.IsInstalled)
+            {
+                await ShowLocalChatAssignmentAsync();
+                return;
+            }
 
             string repoId = best.Model.HuggingFaceRepoId;
             if (!_stateMachine.TryHandoffToModelHub(repoId))

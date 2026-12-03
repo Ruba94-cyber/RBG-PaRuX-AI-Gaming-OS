@@ -59,8 +59,8 @@ namespace PaRuX.Services
 
         /// <summary>Inventory presence does not prove that the configured local Chat can answer.</summary>
         public static string InstalledChatGuidance(bool italian) => italian
-            ? "Per controllare se la Chat locale risponde, usa Verifica la Chat locale. Per cambiare il modello di Chat, usa Impostazioni > Usa per quando le impostazioni sono disponibili."
-            : "To check whether local Chat can answer, select Verify local Chat. To change the Chat model, use Settings > Use for when Settings is available.";
+            ? "Se serve, apri Scegli un modello locale per Chat e conferma Usa per Chat. Controlla poi la risposta con Verifica la Chat locale."
+            : "If needed, open Choose a local Chat model and confirm Use for Chat. Then use Verify local Chat to check that it answers.";
 
         /// <summary>Label for the single empty-chat button when no model is installed.</summary>
         public static string GetModelButtonText(FirstModelAdvice? advice, bool italian)

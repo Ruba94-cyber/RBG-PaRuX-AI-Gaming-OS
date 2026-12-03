@@ -38,6 +38,142 @@ namespace PaRuX.Views
         private int _generation;
         private bool _busy;
         private bool _suppress;
+        private readonly bool _chatAssignmentOnly;
+
+        /// <summary>Raised after an explicit Chat-only assignment was accepted by the existing owner API.</summary>
+        public event EventHandler? ChatAssignmentApplied;
+
+        /// <summary>Snapshot-only picker for onboarding. Opening it does not refresh, load or assign models.</summary>
+        public static RoleProfilePanel CreateChatAssignmentPicker(IReadOnlyList<ManagedModelInfo> installedChatModels) =>
+            new RoleProfilePanel(installedChatModels);
+
+        private RoleProfilePanel(IReadOnlyList<ManagedModelInfo> installedChatModels)
+        {
+            _chatAssignmentOnly = true;
+            bool it = Italian;
+            AutomationProperties.SetAutomationId(this, "RoleProfile_ChatAssignment_Panel");
+            AutomationProperties.SetAutomationId(_status, "RoleProfile_ChatAssignment_Status");
+            AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
+            var card = new StackPanel { Spacing = 8 };
+            card.Children.Add(new TextBlock
+            {
+                Text = it
+                    ? "Scegli un modello già presente sul PC. Usa per Chat salva la scelta senza avviare la verifica. Restano valide le preferenze di ottimizzazione automatica."
+                    : "Choose a model already on this PC. Use for Chat saves your choice without running verification. Existing automatic tuning settings still apply.",
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            var combo = new ComboBox
+            {
+                MinHeight = 44,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                PlaceholderText = it ? "Scegli un modello locale…" : "Choose a local model…"
+            };
+            AutomationProperties.SetAutomationId(combo, "RoleProfile_ChatAssignment_Model");
+            AutomationProperties.SetName(combo, it ? "Modello locale per Chat" : "Local model for Chat");
+            var choices = installedChatModels.Where(IsChatPickerModel)
+                .Select(m => new RoleOverrideChoice(m.FilePath, ModelHubRowPresentation.CompactManualLabel(m.Alias, m.FileName)))
+                .DistinctBy(choice => choice.Path, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(choice => choice.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (RoleOverrideChoice choice in choices)
+                combo.Items.Add(new ComboBoxItem { Content = choice.Name, Tag = choice });
+            combo.SelectedIndex = -1;
+            combo.IsEnabled = choices.Length != 0;
+
+            var apply = new Button { Content = it ? "Usa per Chat" : "Use for Chat", IsEnabled = false };
+            AutomationProperties.SetAutomationId(apply, "RoleProfile_ChatAssignment_Apply");
+            combo.SelectionChanged += (_, _) => apply.IsEnabled = !_busy && SelectedChatChoice(combo, choices) != null;
+            apply.Click += async (_, _) => await ApplyChatPickerSelectionAsync(combo, apply, choices);
+            Unloaded += (_, _) => Interlocked.Increment(ref _generation);
+            card.Children.Add(combo);
+            card.Children.Add(apply);
+            if (choices.Length == 0)
+                _status.Text = it ? "Non ci sono modelli locali idonei da scegliere." : "No eligible local models are available to choose.";
+            card.Children.Add(_status);
+            Content = card;
+        }
+
+        private static bool IsChatPickerModel(ManagedModelInfo model)
+        {
+            if (model.SplitSet is { Complete: false }
+                || !CorporateModelImportPolicy.IsAcceptableModel(model.FileName, model.SizeBytes))
+                return false;
+            string path = model.FilePath;
+            return !string.IsNullOrEmpty(path) && Path.IsPathFullyQualified(path)
+                && path.Length > 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\'
+                && !path.Contains('/') && !path.Any(char.IsControl) && !path[2..].Contains(':')
+                && string.Equals(Path.GetFileName(path), model.FileName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static RoleOverrideChoice? SelectedChatChoice(ComboBox combo, IReadOnlyList<RoleOverrideChoice> choices) =>
+            combo.SelectedItem is ComboBoxItem { Tag: RoleOverrideChoice selection }
+                && choices.Any(choice => ReferenceEquals(choice, selection)) ? selection : null;
+
+        private static bool IsReadableLocalChatModel(string path)
+        {
+            try
+            {
+                string root = path[..3];
+                if (new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+                    return false;
+                string prefix = root;
+                // Do not open a mapped drive or walk into a reparse point to inspect a model.
+                foreach (string part in path[3..].Split(Path.DirectorySeparatorChar))
+                {
+                    if (part.Length == 0 || part[^1] is '.' or ' ') return false;
+                    prefix = Path.Combine(prefix, part);
+                    if ((File.GetAttributes(prefix) & FileAttributes.ReparsePoint) != 0) return false;
+                }
+                return CorporateModelImportPolicy.HasGgufHeader(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return false;
+            }
+        }
+
+        private async Task ApplyChatPickerSelectionAsync(ComboBox combo, Button apply, IReadOnlyList<RoleOverrideChoice> choices)
+        {
+            if (!_chatAssignmentOnly || !IsLoaded || _busy || SelectedChatChoice(combo, choices) is not { } choice)
+                return;
+            bool it = Italian;
+            if (!IsReadableLocalChatModel(choice.Path) || (!CorporateMode.IsActive && LocalAiPaths.IsFallbackOnlyModel(choice.Path)))
+            {
+                _status.Text = it ? "Il modello scelto non è disponibile per Chat." : "The selected model is not available for Chat.";
+                return;
+            }
+
+            int generation = _generation;
+            _busy = true;
+            apply.IsEnabled = false;
+            combo.IsEnabled = false;
+            _status.Text = it ? "Salvataggio della scelta per Chat…" : "Saving your Chat choice…";
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                await ModelRolesClient.Current.SetRoleAsync("standard", choice.Path, timeout.Token);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (IsLoaded && generation == _generation)
+                    _status.Text = it ? "Impossibile confermare il salvataggio della scelta per Chat." : "Could not confirm your Chat choice was saved.";
+                return;
+            }
+            finally
+            {
+                _busy = false;
+                if (IsLoaded && generation == _generation)
+                {
+                    combo.IsEnabled = true;
+                    apply.IsEnabled = SelectedChatChoice(combo, choices) != null;
+                }
+            }
+
+            if (!IsLoaded || generation != _generation) return;
+            _status.Text = it ? "Scelta salvata. Verifica la Chat locale separatamente."
+                              : "Choice saved. Verify local Chat separately.";
+            ChatAssignmentApplied?.Invoke(this, EventArgs.Empty);
+        }
 
         public RoleProfilePanel(bool startAdvanced = false)
         {
@@ -88,6 +224,7 @@ namespace PaRuX.Views
         /// <summary>Re-reads installed models, hardware and role assignments, then redraws. Safe to call repeatedly.</summary>
         public async Task RefreshAsync()
         {
+            if (_chatAssignmentOnly) return;
             int generation = Interlocked.Increment(ref _generation);
             try
             {
@@ -247,13 +384,13 @@ namespace PaRuX.Views
 
         private async Task ApplyAllAsync()
         {
-            if (_board == null) return;
+            if (_chatAssignmentOnly || _board == null) return;
             await ApplyAsync(RoleProfilePresenter.PlanApplyAll(_board));
         }
 
         private async Task ApplyAsync(IReadOnlyList<RoleApplyOperation> operations)
         {
-            if (_busy || operations.Count == 0) return;
+            if (_chatAssignmentOnly || _busy || operations.Count == 0) return;
             _busy = true;
             _applyAll.IsEnabled = false;
             bool it = Italian;

@@ -128,8 +128,8 @@ public sealed class FirstModelRecommendationPresenterTests
     }
 
     [Theory]
-    [InlineData(false, "Already on this PC. No download is needed.", "Verify local Chat", "Settings > Use for")]
-    [InlineData(true, "Già presente su questo PC. Non serve scaricarlo.", "Verifica la Chat locale", "Impostazioni > Usa per")]
+    [InlineData(false, "Already on this PC. No download is needed.", "Verify local Chat", "Use for Chat")]
+    [InlineData(true, "Già presente su questo PC. Non serve scaricarlo.", "Verifica la Chat locale", "Usa per Chat")]
     public void Installed_model_without_a_repository_is_reported_as_present_not_verified(
         bool italian, string presence, string verify, string manualSettings)
     {
