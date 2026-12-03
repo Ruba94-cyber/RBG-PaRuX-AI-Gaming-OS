@@ -67,6 +67,14 @@ candidate artifact.
   access. The production policy and ALLOW set are unchanged. The 21-case
   scoped Linux run passed after the fixture update (`1703f060`); distributed
   binary and live Windows/browser security acceptance remain separate.
+- The opt-in mobile Jobs metadata list applies the existing path-free
+  projection. A complete disk-backed media result stays a desktop reference,
+  not new authority to stream an arbitrary file. Inline/desktop-only/missing
+  metadata is derived before stripping the response. The existing desktop
+  and authenticated content handlers are unchanged. 72 managed Linux tests
+  passed (`ba417dc4`); no paired phone, file-serving expansion or overall
+  security sign-off. The public source range ending at `ba417dc4` also passed
+  the existing narrow plaintext publication guard.
 - Structured archive member coordinates, typed IPC and owner-bound byte
   previews are partial boundaries. They do not prove the missing native
   decoder sandbox or authorize writes to game-save folders.
