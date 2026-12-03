@@ -184,6 +184,95 @@ public sealed class PortableGameInstallIntentJournalTests : IDisposable
         Assert.Equal("not an executable: ordinary test bytes", File.ReadAllText(installedExe));
     }
 
+    [Fact]
+    public void Missing_prepared_sidecar_does_not_let_a_completion_marker_or_existing_game_imply_ownership()
+    {
+        var intent = Prepare(Guid.NewGuid());
+        string installed = Path.Combine(GameRoot, intent.InstalledLeaf);
+        ZipFile.ExtractToDirectory(Zip, installed);
+        string exe = Path.Combine(installed, "bin", "Game.exe");
+        var added = Library.Add(new AddManualGameRequest("Ordinary fixture", exe));
+        Journal.Complete(GameRoot, intent, added.Id, CancellationToken.None);
+        string journal = Path.Combine(GameRoot, JournalLeaf);
+        string prepared = Path.Combine(journal, intent.Id.ToString("N") + ".prepared.json");
+        string completed = Path.Combine(journal, intent.Id.ToString("N") + ".completed.json");
+        string archivedEvidence = Path.Combine(_scratch, "offline-prepared.json");
+        byte[] originalZip = File.ReadAllBytes(Zip);
+        byte[] originalLibrary = File.ReadAllBytes(LibraryPath);
+        byte[] originalExecutable = File.ReadAllBytes(exe);
+        byte[] completionMarker = File.ReadAllBytes(completed);
+        File.Move(prepared, archivedEvidence); // ordinary incomplete copy of the journal
+        byte[] archived = File.ReadAllBytes(archivedEvidence);
+
+        Assert.Equal(Journal.RecoveryState.UnknownPreserve, Inspect(intent.Id));
+        Assert.Throws<InvalidDataException>(() => Journal.Complete(GameRoot, intent, added.Id, CancellationToken.None));
+        var review = Journal.Review(GameRoot, Library, CancellationToken.None);
+        Assert.Empty(review.Entries); // only actual prepared intents are reviewed
+        Assert.False(review.Truncated);
+
+        Assert.False(File.Exists(prepared));
+        Assert.Equal(completed, Assert.Single(Directory.GetFiles(journal)));
+        Assert.Equal(completionMarker, File.ReadAllBytes(completed));
+        Assert.Equal(archived, File.ReadAllBytes(archivedEvidence));
+        Assert.Equal(originalExecutable, File.ReadAllBytes(exe));
+        Assert.Equal(originalLibrary, File.ReadAllBytes(LibraryPath));
+        Assert.Equal(originalZip, File.ReadAllBytes(Zip));
+    }
+
+    [Fact]
+    public void An_ordinary_renamed_executable_is_not_mistaken_for_the_recorded_published_leaf()
+    {
+        var intent = Prepare(Guid.NewGuid());
+        string installed = Path.Combine(GameRoot, intent.InstalledLeaf);
+        ZipFile.ExtractToDirectory(Zip, installed);
+        string expected = Path.Combine(installed, "bin", "Game.exe");
+        string renamed = Path.Combine(installed, "bin", "RenamedGame.exe");
+        byte[] executableBytes = File.ReadAllBytes(expected);
+        byte[] archiveBytes = File.ReadAllBytes(Zip);
+        string journal = Assert.Single(Directory.GetFiles(Path.Combine(GameRoot, JournalLeaf)));
+        byte[] evidenceBytes = File.ReadAllBytes(journal);
+        File.Move(expected, renamed);
+
+        Assert.Equal(Journal.RecoveryState.UnknownPreserve, Inspect(intent.Id));
+        var row = Assert.Single(Journal.Review(GameRoot, Library, CancellationToken.None).Entries);
+        Assert.Equal(intent.Id.ToString("N"), row.OperationId);
+        Assert.Equal(nameof(Journal.RecoveryState.UnknownPreserve), row.State);
+        Assert.False(File.Exists(expected));
+        Assert.Equal(executableBytes, File.ReadAllBytes(renamed));
+        Assert.Equal(evidenceBytes, File.ReadAllBytes(journal));
+        Assert.Equal(archiveBytes, File.ReadAllBytes(Zip));
+
+        File.Move(renamed, expected); // explicit fixture action, not recovery
+        Assert.Equal(Journal.RecoveryState.PublishedUnregisteredOrMetadataRemovedPreserve, Inspect(intent.Id));
+        Assert.Equal(executableBytes, File.ReadAllBytes(expected));
+    }
+
+    [Fact]
+    public void A_cancelled_review_is_not_an_empty_success_and_the_next_review_remains_read_only_and_bounded()
+    {
+        var intents = Enumerable.Range(0, 33).Select(_ => Prepare(Guid.NewGuid())).ToArray();
+        string journal = Path.Combine(GameRoot, JournalLeaf);
+        var prepared = Directory.GetFiles(journal).ToDictionary(path => path, File.ReadAllBytes, StringComparer.Ordinal);
+        var cancelled = new CancellationToken(canceled: true);
+
+        Assert.ThrowsAny<OperationCanceledException>(() => Journal.Review(GameRoot, Library, cancelled));
+
+        var review = Journal.Review(GameRoot, Library, CancellationToken.None);
+        Assert.True(review.Truncated);
+        Assert.Equal(32, review.Entries.Count);
+        var known = intents.Select(intent => intent.Id.ToString("N")).ToHashSet(StringComparer.Ordinal);
+        Assert.All(review.Entries, entry =>
+        {
+            Assert.True(known.Remove(entry.OperationId));
+            Assert.Equal(nameof(Journal.RecoveryState.PreparedNoFilesystemObserved), entry.State);
+        });
+        Assert.Single(known);
+        Assert.Equal(prepared.Keys.Order(StringComparer.Ordinal), Directory.GetFiles(journal).Order(StringComparer.Ordinal));
+        Assert.All(prepared, entry => Assert.Equal(entry.Value, File.ReadAllBytes(entry.Key)));
+        Assert.Equal(journal, Assert.Single(Directory.EnumerateFileSystemEntries(GameRoot)));
+        Assert.False(File.Exists(LibraryPath));
+    }
+
     private Journal.Intent Prepare(Guid id, CancellationToken token = default)
     {
         byte[] bytes = File.ReadAllBytes(Zip);
