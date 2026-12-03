@@ -27,8 +27,24 @@ public sealed class QuickResumeRecoveryTests
 
     private static string NewJournal() => Path.Combine(Path.GetTempPath(), "parux-qrr-" + Guid.NewGuid().ToString("N"), "paused.json");
 
-    private static Process StartSleeper(string arguments = "-n 60 127.0.0.1") =>
-        Process.Start(new ProcessStartInfo("ping", arguments) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+    // The fake suspend tests need only a live, fixture-owned PID. Linux images need not
+    // install ping, and exercising the journal does not require network traffic there.
+    private static string SleeperProcessName => OperatingSystem.IsLinux() ? "sleep" : "ping";
+
+    private static Process StartSleeper()
+    {
+        bool linux = OperatingSystem.IsLinux();
+        string executable = linux ? (File.Exists("/usr/bin/sleep") ? "/usr/bin/sleep" : "/bin/sleep") : "ping";
+        var start = new ProcessStartInfo(executable)
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true
+        };
+        foreach (string argument in linux ? new[] { "60" } : new[] { "-n", "60", "127.0.0.1" })
+            start.ArgumentList.Add(argument);
+        return Process.Start(start) ?? throw new InvalidOperationException("Could not start the fixture-owned sleeper.");
+    }
 
     private static void WriteJournal(string path, object entries)
     {
@@ -63,7 +79,7 @@ public sealed class QuickResumeRecoveryTests
         using Process child = StartSleeper();
         try
         {
-            WriteJournal(journal, new[] { new { ProcessId = child.Id, StartedUtc = child.StartTime.ToUniversalTime(), ProcessName = "ping" } });
+            WriteJournal(journal, new[] { new { ProcessId = child.Id, StartedUtc = child.StartTime.ToUniversalTime(), ProcessName = SleeperProcessName } });
             var fake = new FakeSuspend();
             var service = new QuickResumeService(journal, provider: fake, childFinder: (_, _) => Array.Empty<QuickResumeChild>());
 
@@ -90,7 +106,7 @@ public sealed class QuickResumeRecoveryTests
             DateTime wrongStart = other.StartTime.ToUniversalTime().AddHours(-3); // same pid, different start: not the process PaRuX paused
             WriteJournal(journal, new[]
             {
-                new { ProcessId = other.Id, StartedUtc = wrongStart, ProcessName = "ping" },
+                new { ProcessId = other.Id, StartedUtc = wrongStart, ProcessName = SleeperProcessName },
                 new { ProcessId = 2147000000, StartedUtc = DateTime.UtcNow.AddHours(-1), ProcessName = "gone" }
             });
             var fake = new FakeSuspend();
@@ -112,7 +128,7 @@ public sealed class QuickResumeRecoveryTests
         using Process child = StartSleeper();
         try
         {
-            WriteJournal(journal, new[] { new { ProcessId = child.Id, StartedUtc = child.StartTime.ToUniversalTime(), ProcessName = "ping" } });
+            WriteJournal(journal, new[] { new { ProcessId = child.Id, StartedUtc = child.StartTime.ToUniversalTime(), ProcessName = SleeperProcessName } });
             var fake = new FakeSuspend();
             fake.FailResume.Add(child.Id);
             var service = new QuickResumeService(journal, provider: fake, childFinder: (_, _) => Array.Empty<QuickResumeChild>());
@@ -145,7 +161,7 @@ public sealed class QuickResumeRecoveryTests
         try
         {
             var fake = new FakeSuspend();
-            var children = new[] { new QuickResumeChild(kid.Id, kid.StartTime.ToUniversalTime(), "ping") };
+            var children = new[] { new QuickResumeChild(kid.Id, kid.StartTime.ToUniversalTime(), SleeperProcessName) };
             var service = new QuickResumeService(journal, provider: fake, childFinder: (_, _) => children);
             DateTime started = parent.StartTime.ToUniversalTime();
 
@@ -172,7 +188,7 @@ public sealed class QuickResumeRecoveryTests
         {
             var fake = new FakeSuspend();
             fake.FailResume.Add(kid.Id);
-            var children = new[] { new QuickResumeChild(kid.Id, kid.StartTime.ToUniversalTime(), "ping") };
+            var children = new[] { new QuickResumeChild(kid.Id, kid.StartTime.ToUniversalTime(), SleeperProcessName) };
             var service = new QuickResumeService(journal, provider: fake, childFinder: (_, _) => children);
             DateTime started = parent.StartTime.ToUniversalTime();
             await service.SuspendAsync(new QuickResumeActionRequest(parent.Id, started), CancellationToken.None, requireWindow: false);
@@ -196,7 +212,7 @@ public sealed class QuickResumeRecoveryTests
         {
             var fake = new FakeSuspend();
             // Journalled "child" has the stranger's pid but a different start time: identity check must refuse to touch it.
-            var children = new[] { new QuickResumeChild(stranger.Id, stranger.StartTime.ToUniversalTime().AddHours(-2), "ping") };
+            var children = new[] { new QuickResumeChild(stranger.Id, stranger.StartTime.ToUniversalTime().AddHours(-2), SleeperProcessName) };
             var service = new QuickResumeService(journal, provider: fake, childFinder: (_, _) => children);
             DateTime started = parent.StartTime.ToUniversalTime();
             QuickResumeActionResult paused = await service.SuspendAsync(new QuickResumeActionRequest(parent.Id, started), CancellationToken.None, requireWindow: false);
