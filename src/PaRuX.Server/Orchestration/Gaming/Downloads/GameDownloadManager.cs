@@ -1015,9 +1015,12 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         { /* Explicit resume is still possible until shutdown; do not leak secrets or claim persistence. */ }
     }
 
+    // Display history only: this is never an enqueueable transport kind.
+    private const string UnknownTerminalHistoryKind = "unknown";
+
     private sealed record HistoryItem(string Id, string FileName, string Source, string State, string? Reason, long BytesDone, long? TotalBytes,
         int Priority, bool IntegrityChecked, string? VerifiedSha256, DateTime CreatedUtc, DateTime? FinishedUtc,
-        string PostInstallState = GamePostInstallStates.None, string? PostInstallMessage = null);
+        string PostInstallState = GamePostInstallStates.None, string? PostInstallMessage = null, string? Kind = null);
 
     private void SaveHistory()
     {
@@ -1035,7 +1038,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 .Select(x => new HistoryItem(x.Id, x.FileName, x.Source, x.State, x.Reason, x.BytesDone, x.TotalBytes,
                     x.Priority, x.IntegrityChecked, x.VerifiedSha256, x.CreatedUtc, x.FinishedUtc,
                     x.PostInstallState == GamePostInstallStates.Installing ? GamePostInstallStates.Interrupted : x.PostInstallState,
-                    x.PostInstallMessage)).ToList();
+                    x.PostInstallMessage, NormalizeTerminalHistoryKind(x.Kind))).ToList();
             Directory.CreateDirectory(Path.GetDirectoryName(historyPath)!);
             string temp = historyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(items));
@@ -1044,12 +1047,27 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
+    private static string NormalizeTerminalHistoryKind(string? value) =>
+        string.IsNullOrWhiteSpace(value) || value.Length > 32
+            ? UnknownTerminalHistoryKind
+            : GameDownloadKinds.Normalize(value) ?? UnknownTerminalHistoryKind;
+
+    private static bool IsMagnetHistorySource(string source) =>
+        source.StartsWith("magnet/", StringComparison.Ordinal) && source.Length == 47 &&
+        source.AsSpan(7).IndexOfAnyExcept("0123456789abcdefABCDEF".AsSpan()) == -1;
+
+    private static string LegacyTerminalHistoryKind(string source) =>
+        IsMagnetHistorySource(source) ? GameDownloadKinds.Magnet
+        // A bare "torrent-file" can also be the hostname of a legacy HTTP
+        // source. Redaction may already have collapsed an older path to it.
+        : source.Equals("torrent-file", StringComparison.OrdinalIgnoreCase) || source == "unknown source" ? UnknownTerminalHistoryKind
+        : GameDownloadKinds.Http;
+
     private static string HistoryDisplaySource(string? source)
     {
         if (string.IsNullOrWhiteSpace(source) || source.Length > 2048)
             return "unknown source";
-        if (source.StartsWith("magnet/", StringComparison.Ordinal) &&
-            source.Length == 47 && source.AsSpan(7).IndexOfAnyExcept("0123456789abcdefABCDEF".AsSpan()) == -1)
+        if (IsMagnetHistorySource(source))
             return source;
         if (source.StartsWith("torrent-file/", StringComparison.Ordinal))
             return "torrent-file";
@@ -1066,15 +1084,17 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         {
             if (_historyPath is null || !File.Exists(_historyPath) || new FileInfo(_historyPath).Length > 4 * 1024 * 1024) return;
             var items = JsonSerializer.Deserialize<List<HistoryItem>>(File.ReadAllText(_historyPath)) ?? new();
-            bool redacted = false;
+            bool changed = false;
             foreach (HistoryItem h in items.Take(MaxHistory))
             {
                 if (h is null || !GameDownloadStates.IsTerminal(h.State)) continue;
                 string source = HistoryDisplaySource(h.Source);
-                redacted |= !string.Equals(source, h.Source, StringComparison.Ordinal);
+                string kind = h.Kind is null ? LegacyTerminalHistoryKind(source) : NormalizeTerminalHistoryKind(h.Kind);
+                changed |= !string.Equals(source, h.Source, StringComparison.Ordinal) ||
+                    !string.Equals(kind, h.Kind, StringComparison.Ordinal);
                 _entries.Add(new GameDownloadJob
                 {
-                    Id = h.Id, Kind = GameDownloadKinds.Http, Target = string.Empty, Source = source, FileName = h.FileName, Directory = string.Empty, Priority = h.Priority,
+                    Id = h.Id, Kind = kind, Target = string.Empty, Source = source, FileName = h.FileName, Directory = string.Empty, Priority = h.Priority,
                     CreatedUtc = h.CreatedUtc, State = h.State, Reason = h.Reason, BytesDone = h.BytesDone, TotalBytes = h.TotalBytes,
                     IntegrityChecked = h.IntegrityChecked, VerifiedSha256 = h.VerifiedSha256, FinishedUtc = h.FinishedUtc,
                     PostInstallState = h.PostInstallState == GamePostInstallStates.Installing
@@ -1083,7 +1103,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 });
             }
             // Rewrite only terminal history; active jobs have not been loaded yet.
-            if (redacted) SaveTerminalHistory(_historyPath);
+            if (changed) SaveTerminalHistory(_historyPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
     }
