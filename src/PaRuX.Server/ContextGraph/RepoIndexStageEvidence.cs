@@ -38,7 +38,7 @@ internal static class RepoIndexStageEvidence
         {
             if (!LocalFileProtection.RestrictToCurrentUser(directory.FullName))
                 throw new IOException("The private repository stage could not be protected.");
-            var stage = ContextGraphStore.CreateIsolatedRepoStage(directory);
+            var stage = ContextGraphStore.CreateIsolatedRepoStage(directory, root);
             RepoIndexResult projection = RepoIndexService.ProjectSnapshotForStage(stage, root, files, token,
                 afterFileForTest == null ? null : count => afterFileForTest(directory.FullName, count));
             token.ThrowIfCancellationRequested();
@@ -164,12 +164,14 @@ internal static class RepoIndexStageEvidence
         var graph = store.ExportSnapshot();
         var typed = graph.Entities.ToDictionary(e => e.Id, StringComparer.Ordinal);
         var seenFiles = new HashSet<string>(StringComparer.Ordinal);
+        var expectedMembership = new HashSet<ContextGraphStore.StageMembership>();
         int symbols = 0;
         foreach (var entity in graph.Entities)
         {
             ct.ThrowIfCancellationRequested();
             if (entity.Source == null || !sources.Contains(entity.Source))
                 throw new InvalidDataException("Repository stage contains an unowned entity.");
+            expectedMembership.Add(new(entity.EntityType, entity.Id, entity.Source));
             if (entity.EntityType == "file" && seenFiles.Add(entity.Source)) continue;
             if (entity.EntityType == "symbol") { symbols++; continue; }
             throw new InvalidDataException("Repository stage contains an unexpected entity.");
@@ -183,6 +185,7 @@ internal static class RepoIndexStageEvidence
             if (!typed.TryGetValue(input.EntityId, out var owner) || owner.EntityType != "file" ||
                 owner.Source != input.Source || !inputSources.Add(input.Source))
                 throw new InvalidDataException("Repository stage contains unowned topology inputs.");
+            expectedMembership.Add(new("topology", input.EntityId, input.Source));
             inputCount++;
         }
 
@@ -197,13 +200,24 @@ internal static class RepoIndexStageEvidence
             switch (relation.RelationType)
             {
                 case "CONTAINS" when to.EntityType == "symbol" && relation.Source == from.Source &&
-                    to.Source == from.Source && contained.Add(to.Id): contains++; break;
+                    to.Source == from.Source && contained.Add(to.Id):
+                    expectedMembership.Add(new("CONTAINS", relation.Id, from.Source!));
+                    contains++;
+                    break;
                 case "TESTS" when to.EntityType == "file" && relation.Source == scope: tests++; break;
                 case "DEPENDS_ON" when to.EntityType == "file" && relation.Source == scope: deps++; break;
                 case "CALLS" when to.EntityType == "symbol" && relation.Source == scope: calls++; break;
                 default: throw new InvalidDataException("Repository stage contains an unexpected relation.");
             }
         }
+        foreach (var member in store.ReadStageMembership(scope))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!expectedMembership.Remove(member))
+                throw new InvalidDataException("Repository stage contains unexpected membership.");
+        }
+        if (expectedMembership.Count != 0)
+            throw new InvalidDataException("Repository stage membership is incomplete.");
         if (!seenFiles.SetEquals(sources) || !inputSources.SetEquals(sources) ||
             projection.FilesIndexed != sources.Count || symbols != projection.SymbolsIndexed || contains != symbols ||
             tests != projection.TestRelationsFound || deps != projection.DependencyRelationsFound || calls != projection.CallRelationsFound)

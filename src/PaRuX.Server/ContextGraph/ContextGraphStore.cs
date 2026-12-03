@@ -28,25 +28,34 @@ public sealed class ContextGraphStore
     private readonly string _databaseDirectory;
 
     public ContextGraphStore() : this(ServerState.StateDirectory) { }
-    public ContextGraphStore(string databaseDirectory) : this(databaseDirectory, isolatedRepoStage: false) { }
+    public ContextGraphStore(string databaseDirectory) : this(databaseDirectory, stageScope: null) { }
 
-    private ContextGraphStore(string databaseDirectory, bool isolatedRepoStage)
+    private ContextGraphStore(string databaseDirectory, string? stageScope)
     {
         _databaseDirectory = databaseDirectory;
-        IsIsolatedRepoStage = isolatedRepoStage;
-        _gate = isolatedRepoStage ? new object() : LiveGate;
+        _stageScope = stageScope;
+        _stageRevision = stageScope == null ? null : Guid.NewGuid().ToString("N");
+        _gate = IsIsolatedRepoStage ? new object() : LiveGate;
     }
 
-    internal bool IsIsolatedRepoStage { get; }
+    private readonly string? _stageScope;
+    private readonly string? _stageRevision;
+    internal bool IsIsolatedRepoStage => _stageScope != null;
+
+    internal void RequireIsolatedRepoStageScope(string scope)
+    {
+        if (!IsIsolatedRepoStage || !string.Equals(scope, _stageScope, StringComparison.Ordinal))
+            throw new InvalidOperationException("Repository projection requires its exact isolated stage scope.");
+    }
 
     /// <summary>For a newly owned, protected empty directory only. Never opens a live graph.</summary>
-    internal static ContextGraphStore CreateIsolatedRepoStage(DirectoryInfo directory)
+    internal static ContextGraphStore CreateIsolatedRepoStage(DirectoryInfo directory, string repositoryRoot)
     {
         if (!directory.Exists || (directory.Attributes & FileAttributes.ReparsePoint) != 0 ||
             Directory.EnumerateFileSystemEntries(directory.FullName).Any() ||
             !PaRuX.Server.Knowledge.LocalFileProtection.IsRestricted(directory.FullName))
             throw new InvalidDataException("A fresh private repository staging directory is required.");
-        return new(directory.FullName, isolatedRepoStage: true);
+        return new(directory.FullName, stageScope: RepoIndexService.RepoScope(repositoryRoot));
     }
 
     private string DatabasePath => Path.Combine(_databaseDirectory, "context-graph.db");
@@ -160,6 +169,17 @@ BEGIN
     DELETE FROM repo_topology_call_refs WHERE source = OLD.source;
 END;";
             command.ExecuteNonQuery();
+            if (IsIsolatedRepoStage)
+            {
+                command.CommandText = @"CREATE TABLE stage_repo_membership (
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'symbol', 'CONTAINS', 'topology')),
+    member_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    PRIMARY KEY (kind, member_id));";
+                command.ExecuteNonQuery();
+            }
             EnsureTopologyRefIndexes(connection);
             _initialized = true;
         }
@@ -261,7 +281,21 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
-            DeleteSourceEntitiesInternal(connection, transaction, source);
+            if (IsIsolatedRepoStage)
+            {
+                if (!source.StartsWith(_stageScope!, StringComparison.Ordinal) || source.Length == _stageScope!.Length ||
+                    topologyInputs == null)
+                    throw new InvalidDataException("A fresh scoped repository projection and topology inputs are required.");
+                using var existing = connection.CreateCommand();
+                existing.Transaction = transaction;
+                existing.CommandText = @"SELECT EXISTS(SELECT 1 FROM context_entities WHERE source = $source
+    UNION ALL SELECT 1 FROM repo_topology_inputs WHERE source = $source
+    UNION ALL SELECT 1 FROM stage_repo_membership WHERE source = $source);";
+                existing.Parameters.AddWithValue("$source", source);
+                if (Convert.ToInt64(existing.ExecuteScalar()) != 0)
+                    throw new InvalidDataException("The private repository stage cannot replace an existing source.");
+            }
+            else DeleteSourceEntitiesInternal(connection, transaction, source);
 
             for (int i = 0; i < entities.Count; i++)
             {
@@ -279,6 +313,7 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
                 insert.Parameters.AddWithValue("$created", now.ToString("O"));
                 insert.Parameters.AddWithValue("$updated", now.ToString("O"));
                 insert.ExecuteNonQuery();
+                RecordStageMembership(connection, transaction, entity.EntityType, entity.Id, source);
 
                 if (i == 0) continue;
                 using SqliteCommand relation = connection.CreateCommand();
@@ -286,21 +321,59 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
                 relation.CommandText = @"INSERT INTO context_relations
 (id, from_entity_id, relation_type, to_entity_id, metadata_json, source, created_utc)
 VALUES ($id, $from, 'CONTAINS', $to, NULL, $source, $created);";
-                relation.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N"));
+                string relationId = Guid.NewGuid().ToString("N");
+                relation.Parameters.AddWithValue("$id", relationId);
                 relation.Parameters.AddWithValue("$from", entities[0].Id);
                 relation.Parameters.AddWithValue("$to", entity.Id);
                 relation.Parameters.AddWithValue("$source", source);
                 relation.Parameters.AddWithValue("$created", now.ToString("O"));
                 relation.ExecuteNonQuery();
+                RecordStageMembership(connection, transaction, "CONTAINS", relationId, source);
             }
 
             if (topologyInputs != null)
+            {
                 UpsertTopologyInputRow(connection, transaction, source, entities[0].Id, topologyInputs);
+                RecordStageMembership(connection, transaction, "topology", entities[0].Id, source);
+            }
 
             transaction.Commit();
         }
 
         return entities;
+    }
+
+    private void RecordStageMembership(SqliteConnection connection, SqliteTransaction transaction,
+        string kind, string id, string source)
+    {
+        if (_stageScope == null) return;
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = @"INSERT INTO stage_repo_membership (kind, member_id, source, scope, revision)
+VALUES ($kind, $id, $source, $scope, $revision);";
+        command.Parameters.AddWithValue("$kind", kind);
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$source", source);
+        command.Parameters.AddWithValue("$scope", _stageScope);
+        command.Parameters.AddWithValue("$revision", _stageRevision!);
+        command.ExecuteNonQuery();
+    }
+
+    internal sealed record StageMembership(string Kind, string Id, string Source);
+
+    internal IEnumerable<StageMembership> ReadStageMembership(string scope)
+    {
+        RequireIsolatedRepoStageScope(scope);
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT kind, member_id, source, scope, revision FROM stage_repo_membership;";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (reader.GetString(3) != _stageScope || reader.GetString(4) != _stageRevision)
+                throw new InvalidDataException("Repository stage membership has an unexpected scope or revision.");
+            yield return new(reader.GetString(0), reader.GetString(1), reader.GetString(2));
+        }
     }
 
     internal void DeleteSourceEntities(string source)

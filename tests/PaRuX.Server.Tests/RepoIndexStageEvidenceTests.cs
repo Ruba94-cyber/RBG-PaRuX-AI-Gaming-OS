@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Server.ContextGraph;
 using PaRuX.Server.Knowledge;
@@ -80,7 +81,7 @@ public sealed class RepoIndexStageEvidenceTests
             var second = new ContextGraphStore(Path.Combine(host.FullName, "live2"));
             var stagePath = host.CreateSubdirectory("stage");
             Assert.True(LocalFileProtection.RestrictToCurrentUser(stagePath.FullName));
-            var stage = ContextGraphStore.CreateIsolatedRepoStage(stagePath);
+            var stage = ContextGraphStore.CreateIsolatedRepoStage(stagePath, Path.Combine(host.FullName, "repo"));
             var gate = typeof(ContextGraphStore).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!;
             Assert.Same(gate.GetValue(first), gate.GetValue(second));
             Assert.NotSame(gate.GetValue(first), gate.GetValue(stage));
@@ -101,6 +102,106 @@ public sealed class RepoIndexStageEvidenceTests
         Assert.Throws<InvalidDataException>(() => RepoIndexStageEvidence.Build(repo,
             [new("source.cs", new byte[RepoIndexStageEvidence.MaxFileBytes + 1])], default));
         Assert.False(Directory.Exists(repo));
+    }
+
+    [Fact]
+    public void Fresh_projection_commits_exact_stage_membership_and_never_adopts_live_rows()
+    {
+        DirectoryInfo host = Directory.CreateTempSubdirectory("parux-stage-membership-");
+        try
+        {
+            string repo = Path.Combine(host.FullName, "selected");
+            string scope = RepoIndexService.RepoScope(repo);
+            var live = SeededLive(Path.Combine(host.FullName, "live"), repo);
+            live.CreateEntity(new CreateContextEntityRequest
+            {
+                EntityType = "file", Name = "Unrelated repository",
+                Source = RepoIndexService.RepoScope(Path.Combine(host.FullName, "other")) + "source.ts"
+            });
+            string unchanged = Snapshot(live);
+            string? revision = null;
+
+            RepoIndexStageEvidence.Build(repo, Files(), default, (stagePath, projectedFiles) =>
+            {
+                using var connection = OpenFixtureDatabase(stagePath);
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = @"SELECT m.kind, m.scope, m.revision,
+    CASE m.kind
+        WHEN 'file' THEN EXISTS (SELECT 1 FROM context_entities e WHERE e.id=m.member_id AND e.source=m.source AND e.entity_type='file')
+        WHEN 'symbol' THEN EXISTS (SELECT 1 FROM context_entities e WHERE e.id=m.member_id AND e.source=m.source AND e.entity_type='symbol')
+        WHEN 'CONTAINS' THEN EXISTS (SELECT 1 FROM context_relations r WHERE r.id=m.member_id AND r.source=m.source AND r.relation_type='CONTAINS')
+        WHEN 'topology' THEN EXISTS (SELECT 1 FROM repo_topology_inputs t WHERE t.entity_id=m.member_id AND t.source=m.source)
+    END FROM stage_repo_membership m;";
+                using var reader = cmd.ExecuteReader();
+                var kinds = new List<string>();
+                while (reader.Read())
+                {
+                    kinds.Add(reader.GetString(0));
+                    Assert.Equal(scope, reader.GetString(1));
+                    Assert.True(Guid.TryParseExact(reader.GetString(2), "N", out _));
+                    revision ??= reader.GetString(2);
+                    Assert.Equal(revision, reader.GetString(2));
+                    Assert.Equal(1L, reader.GetInt64(3));
+                }
+                Assert.Equal(projectedFiles * 4, kinds.Count);
+                foreach (string kind in new[] { "file", "symbol", "CONTAINS", "topology" })
+                    Assert.Equal(projectedFiles, kinds.Count(value => value == kind));
+            });
+
+            string? nextRevision = null;
+            RepoIndexStageEvidence.Build(repo, Files(), default, (stagePath, _) =>
+            {
+                using var connection = OpenFixtureDatabase(stagePath);
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "SELECT DISTINCT revision FROM stage_repo_membership;";
+                nextRevision = Assert.IsType<string>(cmd.ExecuteScalar());
+            });
+            Assert.NotNull(revision);
+            Assert.NotNull(nextRevision);
+            Assert.NotEqual(revision, nextRevision);
+            Assert.Equal(unchanged, Snapshot(live));
+            using var liveConnection = OpenFixtureDatabase(Path.Combine(host.FullName, "live"));
+            using var liveCommand = liveConnection.CreateCommand();
+            liveCommand.CommandText = "SELECT count(*) FROM sqlite_master WHERE name='stage_repo_membership';";
+            Assert.Equal(0L, liveCommand.ExecuteScalar());
+        }
+        finally { CleanLiveFixture(host); }
+    }
+
+    [Fact]
+    public void Wrong_scope_and_existing_source_in_private_stage_do_not_write_membership()
+    {
+        DirectoryInfo host = Directory.CreateTempSubdirectory("parux-stage-membership-refusal-");
+        try
+        {
+            string repo = Path.Combine(host.FullName, "selected");
+            string scope = RepoIndexService.RepoScope(repo);
+            var directory = host.CreateSubdirectory("stage");
+            Assert.True(LocalFileProtection.RestrictToCurrentUser(directory.FullName));
+            var stage = ContextGraphStore.CreateIsolatedRepoStage(directory, repo);
+            var ordinaryEntity = new CreateContextEntityRequest { EntityType = "file", Name = "Ordinary fixture",
+                Source = scope + "source.ts" };
+            stage.CreateEntity(ordinaryEntity);
+            string unchanged = Snapshot(stage);
+            Assert.Throws<InvalidOperationException>(() => RepoIndexService.ProjectSnapshotForStage(stage,
+                Path.Combine(host.FullName, "unrelated"), [], default));
+            Assert.Throws<InvalidOperationException>(() => stage.ReadStageMembership(scope + "other").ToArray());
+            Assert.Throws<InvalidDataException>(() => stage.ReplaceSourceEntitiesWithContainment(ordinaryEntity.Source!,
+                [ordinaryEntity], new("[]", "[]")));
+            Assert.Empty(stage.ReadStageMembership(scope));
+            Assert.Equal(unchanged, Snapshot(stage));
+        }
+        finally { host.Delete(recursive: true); }
+    }
+
+    private static SqliteConnection OpenFixtureDatabase(string directory)
+    {
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, "context-graph.db"), Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        connection.Open();
+        return connection;
     }
 
     private static RepoIndexStageEvidence.InputFile[] Files() =>

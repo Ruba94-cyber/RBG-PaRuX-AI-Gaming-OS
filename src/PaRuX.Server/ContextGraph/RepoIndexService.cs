@@ -103,7 +103,7 @@ public sealed class RepoIndexService
     internal static RepoIndexResult ProjectSnapshotForStage(ContextGraphStore stage, string root,
         IReadOnlyList<RepoIndexStageEvidence.CapturedFile> files, CancellationToken ct, Action<int>? afterFile = null)
     {
-        if (!stage.IsIsolatedRepoStage) throw new InvalidOperationException("Repository projection requires an isolated stage.");
+        stage.RequireIsolatedRepoStageScope(RepoScope(root));
         var projector = new RepoIndexService(stage);
         var indexed = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
         int symbols = 0;
