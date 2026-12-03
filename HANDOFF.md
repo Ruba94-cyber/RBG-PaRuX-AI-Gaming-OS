@@ -1,17 +1,17 @@
 ## 2026-12-03 — Latest scoped development checkpoint
 
 **Not release-ready.** Current Android evidence points to the [exact public
-unsigned rebuilding after the Guava update](docs/validation/ANDROID_GUAVA_UNSIGNED_2026-12-03.md):
-`2e991cc7`, 117 tests, and a complete scoped 119-coordinate advisory
+Jobs/Gallery unsigned checkpoint](docs/validation/ANDROID_JOBS_UNSIGNED_2026-12-03.md):
+`2631cd7d`, 121 tests, and a complete scoped 119-coordinate advisory
 response with zero matches. The older `7f95be5f` technical build must not
 be carried forward. No physical paired-device acceptance.
 
 Latest [instrumented managed regression](docs/validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md):
-exact `352043c2`, 1,434/1,434 selected Linux tests and 2,620/3,530 branches
-(74.22%). The measured critical scope is below 90%. Keep the separate
+exact `5cfef36f`, 1,642 selected Linux tests passed, one native device probe
+skipped and 2,640/3,548 branches (74.41%). The measured critical scope is below 90%. Keep the separate
 Playnite lock assertion in the standard diagnostic and rerun it on Windows
-without changing its behavior. The later combined standard test passed
-1,469/1,470 with that single Playnite case. Check evidence at the revision
+without changing its behavior. The expanded standard test recorded
+1,642 PASS, one Playnite FAIL and the one Windows device-ID skip. Check evidence at the revision
 that ran; do not add overlapping selections or infer native coverage.
 
 Newest managed source protects in-flight vector regeneration and ordinary
@@ -22,11 +22,19 @@ recorded executable is available again (`b09dfbd8`, `14118de7`). The
 after-sign-in list regression only cross-compiled as a FlaUI test
 (`376cff73`); native desktop automation remains to run.
 
+The newer combined scope at `f25cffba` passed 294 managed Linux tests.
+The exact manual controller receipt, canonical torrent recovery reservation,
+folder-job ownership, direct OOXML budgets and busy-safe index deletion
+are integrated. Mod detach preview and scoped emulator save-byte
+preparation are read-only with respect to live games; no native ZIP detach,
+save writer or actual rollback is enabled. Continue those plan gaps without
+turning this managed evidence into native, performance, or release PASS.
+
 On a disposable Windows development checkout use the
 [local validation runner](docs/TEST_PLAN.md) with `-ExactSourceCommit <full-sha>`.
 Native Windows MSI lifecycle, clean Corporate offline model/RAG, installed
 UI/accessibility and physical Gaming hardware gates remain open. The scope
-contract and 599 unreconciled historical references are tracked in
+contract and 596 unreconciled historical references are tracked in
 [development status](docs/DEVELOPMENT_STATUS.md) and the
 [gap ledger](docs/gap-reconciliation.json), not a feature completion percentage.
 

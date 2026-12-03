@@ -6,7 +6,7 @@ repair Gaming pauses, mod restore inventory, and the cross-compiled
 after-sign-in FlaUI fixture. Keep unresolved requirements in the
 [gap register](docs/MASTER_GAP_REGISTER.md) and
 [traceability matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md).
-Selected managed branch coverage is 74.22% (2,620/3,530) and is below 90%.
+Selected managed branch coverage is 74.41% (2,640/3,548) and is below 90%.
 No native Windows/device acceptance, complete candidate set or signing yet.
 
 ## 2026-12-02 — Release-readiness continuation (PARTIAL)

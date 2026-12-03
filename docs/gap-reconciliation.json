@@ -93,9 +93,9 @@
   {
     "id": "AUD-20261201-be2aee555a373359",
     "status": "OPEN",
-    "review_commit": "a38860619ecbf06b4f4546807cd910adaab1b49b",
-    "evidence": "GameDownloadManager loads interrupted HTTP jobs paused using DPAPI and source-identity validation, deliberately dropping auto-install intent. Restart cases in GameDownloadManagerTests are Windows-gated. This is not universal torrent restart support.",
-    "next_action": "Run native DPAPI restart and Range tests and validate torrent restart separately, with auto-install remaining a new explicit decision."
+    "review_commit": "b4f548273e4a7bfa74b9e624eec977a8ae5eb796",
+    "evidence": "GameDownloadManager loads interrupted HTTP jobs paused using DPAPI and source-identity validation, deliberately dropping auto-install intent. Restart cases in GameDownloadManagerTests are Windows-gated. This is not universal torrent restart support. Recovered native torrent records now share canonical local part-file reservation rules; actual downloaded data and peer behavior were not exercised. The new duplicate-path fixture reproduced both wrong admissions before the fix and the final 129 scoped Linux tests passed.",
+    "next_action": "Exercise same-user Windows DPAPI restart, explicit resume for a controlled authorized peer while Gaming enters/leaves, and inspect partial-file ownership and successful completion. Do not infer peer/native behavior from portable decoded-record fixtures."
   },
   {
     "id": "AUD-20261201-9848df6df0ec6d7b",
@@ -247,9 +247,9 @@
   {
     "id": "AUD-20261201-24e231632ca7c36c",
     "status": "OPEN",
-    "review_commit": "bc6f2c0c073e2b5736e0c448e578f98ccb821540",
-    "evidence": "Saved alternate per imported game and its independently approved launch were previously wired and Linux verified. A separately approved remembered save folder backup is now bound to that exact game; only verified same-game archives appear in the scoped list. The matching archive and current folder can be previewed read-only; combined Linux run passed 104/104 including owner HTTP rejection, no file writes and stale checksum/folder checks.",
-    "next_action": "Implement failure-safe scoped restore; verify real Windows game, controller/graphics profiles, WinUI and physical save lifecycle."
+    "review_commit": "b8306dda13673c48149a46b031430531a304403f",
+    "evidence": "Saved alternate per imported game and its independently approved launch were previously wired and Linux verified. A separately approved remembered save folder backup is now bound to that exact game; only verified same-game archives appear in the scoped list. The matching archive and current folder can be previewed read-only; combined Linux run passed 104/104 including owner HTTP rejection, no file writes and stale checksum/folder checks. Scoped restore preparation now validates the exact archive, approved review fingerprint and same-game folder, then publishes managed before/after bytes and a checksum-bound manifest without writing to the target. 51 selected Linux tests passed; no live emulator.",
+    "next_action": "Implement guarded scoped writes and exact rollback/recovery, then run disposable Windows tests and native emulator verification with the title stopped. Generic save restore cannot substitute."
   },
   {
     "id": "AUD-20261201-9a4d1cb5417048e1",
@@ -488,5 +488,26 @@
     "review_commit": "da7c4605e2e268fc966103666eff4bde970b268f",
     "evidence": "Fifty-three selected managed tests cover worker protocol, ownership, isolation and stop behavior with inert fixture processes. They do not select or measure a physical AMD XDNA device.",
     "next_action": "Run a supported native Windows ML provider with an actual supported NPU and real model; record the selected hardware device, fallback and observed execution."
+  },
+  {
+    "id": "AUD-20261201-6f1dee0d6995a337",
+    "status": "OPEN",
+    "review_commit": "4e19666be2d3b47709352d8e810107e10e010266",
+    "evidence": "The owner-armed virtual pad receives the exact game profile after a verified, monitored manual launch and reverts to default only when the matching Core session confirms exit. The 57-test managed slice passed.",
+    "next_action": "Run native HidHide/ViGEm and physical controller checks. Store and Playnite launches without trusted title proof must not switch profiles."
+  },
+  {
+    "id": "AUD-20261201-a7027cdaa582d02e",
+    "status": "OPEN",
+    "review_commit": "4e19666be2d3b47709352d8e810107e10e010266",
+    "evidence": "The managed manual-game profile lifecycle now has a bounded owner-scoped exact session receipt and rejects stale or ambiguous stop observations. The focused bridge tests include invalid role and transport evidence.",
+    "next_action": "Native controller remap, loss and recovery acceptance and actual before/after report validation are NOT RUN. Non-manual title association still open."
+  },
+  {
+    "id": "AUD-20261201-75ae783e5c128445",
+    "status": "OPEN",
+    "review_commit": "4e19666be2d3b47709352d8e810107e10e010266",
+    "evidence": "Manual desktop launch routing now supplies an exact session receipt for already armed forwarding. Unverified application or store launches do not mutate mappings.",
+    "next_action": "Run physical manual launch/exit and preserve open Playnite/store association until provable title identity is available."
   }
 ]

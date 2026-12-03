@@ -135,3 +135,17 @@ numeric check of Cobertura counters reports **2,620/3,530 = 74.22%**, below
 90%. Source and denominators changed from earlier snapshots. The one named
 Playnite busy-folder assertion remains in the standard diagnostic, not in this
 instrumented figure. No native acceptance or full-candidate claim.
+
+
+## 3 December: ordinary Gaming pause and streaming lifecycle
+
+Exact public `5cfef36f3323c98e26118bbf387cbcfc7b443d6f` was checked against
+the complete tracked and untracked source inventory. The managed Release build
+reported zero errors on an incremental rerun. The same five instrumented type
+patterns and an expanded selection returned **1,642 passed, zero failed, one
+Windows-only skipped**, for 1,643 discovered tests. Coverage counters are
+**2,640/3,548 = 74.41%**, still below 90% (Coverlet console truncates to
+74.40%). The uninstrumented diagnostic retains the same named Playnite
+busy-folder case; only that case was omitted from the instrumented selection.
+The explicitly skipped attached-device query is not a Windows pass. These
+results do not establish release coverage or any physical display behavior.

@@ -18,7 +18,7 @@ Main now pins the fixed Android variant (`2e991cc7`). In pre-integration
 offline testing (`6a858edd`), Gradle confirmed the affected Media3 1.4.1
 transitive request was replaced with `33.7.2-android`; 117 JVM tests, release
 lint and R8 passed. Independent fresh queries across all 119 components in the pre-integration
-and exact clean public `2e991cc7` graphs returned zero matches. The [rebuilt
+and exact clean public `2e991cc7` and `2631cd7d` Android graphs returned zero matches. The [rebuilt
 unsigned APK](validation/ANDROID_GUAVA_UNSIGNED_2026-12-03.md) was checksum-
 and source-inspected, with 117/117 JVM tests plus release lint/R8. Use the [scoped advisory
 procedure](../tools/validation-runs/ANDROID-MAVEN-OSV.md) for every promoted
