@@ -217,4 +217,37 @@ public sealed class ModelHubStartPresenterTests
     [InlineData(3L * 1024 * 1024 * 1024 + 512L * 1024 * 1024, "3.5 GB")]
     public void Sizes_are_formatted_for_people(long bytes, string expected) =>
         Assert.Equal(expected, ModelHubStartPresenter.FormatSize(bytes));
+
+    [Theory]
+    [InlineData(false, "A model is on disk. Check the Chat choice under Use for.", "Choose an installed model")]
+    [InlineData(true, "Modello presente sul disco. Controlla la scelta per Chat in Usa per.", "Scegli un modello installato")]
+    public void Installed_model_without_loaded_chat_evidence_needs_owner_choice(bool it, string detail, string action)
+    {
+        var card = Card(Engine(ready: true), Model() with { InstalledAvailable = true }, id: "chat", it: it);
+        Assert.Equal(StartReadiness.NeedsSetup, card.Readiness);
+        Assert.Equal(StartStepState.Todo, card.Steps.Last().State);
+        Assert.Equal(detail, card.Steps.Last().Detail);
+        Assert.Equal(StartActionKind.ChooseInstalledChatModel, card.Primary.Kind);
+        Assert.Equal(action, card.Primary.Label);
+    }
+
+    [Theory]
+    [InlineData("standard", "/models/chat-model.gguf", "chat-model")]
+    [InlineData("coding", "/models/coder.gguf", null)]
+    [InlineData("uncensored", "/models/alternate.gguf", null)]
+    [InlineData(null, "/models/unknown-role.gguf", null)]
+    [InlineData("standard", null, null)]
+    public void Only_observed_standard_role_has_a_loaded_chat_model(string? role, string? path, string? expected)
+    {
+        Assert.Equal(expected, ModelHubStartPresenter.LoadedStandardChatModelName(role, path));
+    }
+
+    [Fact]
+    public void Ready_chat_can_revisit_the_owner_role_panel()
+    {
+        var card = Card(Engine(ready: true), Model(active: "chat-model"), id: "chat");
+        Assert.Equal(StartReadiness.Ready, card.Readiness);
+        Assert.Equal("Loaded: chat-model", card.Steps.Last().Detail);
+        Assert.Equal(StartActionKind.ChooseInstalledChatModel, card.Secondary!.Kind);
+    }
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 
 namespace PaRuX.Services;
@@ -17,7 +18,8 @@ public enum StartActionKind
     DownloadModel,
     UseDownloadedModel,
     OpenModels,
-    OpenRuntimeSettings
+    OpenRuntimeSettings,
+    ChooseInstalledChatModel
 }
 
 /// <summary>One requirement of a capability: the engine/runtime that executes it, or the model it runs.</summary>
@@ -63,7 +65,8 @@ public sealed record StartModelInput(
     bool OfferDownloadable,
     bool Downloading,
     double DownloadProgress,
-    bool DownloadedNotInstalled);
+    bool DownloadedNotInstalled,
+    bool InstalledAvailable = false);
 
 /// <summary>Facts for one capability. A null engine/model means the capability has no such requirement.</summary>
 public sealed record StartCapabilityInput(string Id, StartEngineInput? Engine, StartModelInput? Model);
@@ -94,6 +97,13 @@ public static class ModelHubStartPresenter
         return new StartSummary(ready, total, line);
     }
 
+    /// <summary>A filename from observed runtime state, never from inventory or another role.</summary>
+    public static string? LoadedStandardChatModelName(string? activeRole, string? activeModelPath) =>
+        string.Equals(activeRole, "standard", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(activeModelPath)
+            ? Path.GetFileNameWithoutExtension(activeModelPath)
+            : null;
+
     public static string FitWords(string? fitClass, bool italian) => (fitClass ?? string.Empty).ToLowerInvariant() switch
     {
         "fits" => italian ? "gira bene sulla tua GPU" : "runs well on your GPU",
@@ -122,7 +132,7 @@ public static class ModelHubStartPresenter
 
         var steps = new List<StartStep>();
         if (e != null) steps.Add(new StartStep(e.Title, engineState, EngineDetail(c.Id, e, engineState, it)));
-        if (m != null) steps.Add(new StartStep(it ? "Modello" : "Model", modelState, ModelDetail(m, modelState, it)));
+        if (m != null) steps.Add(new StartStep(it ? "Modello" : "Model", modelState, ModelDetail(c.Id, m, modelState, it)));
 
         StartStepState[] states = steps.Select(s => s.State).ToArray();
         StartReadiness readiness =
@@ -200,17 +210,20 @@ public static class ModelHubStartPresenter
         };
     }
 
-    private static string ModelDetail(StartModelInput m, StartStepState state, bool it)
+    private static string ModelDetail(string id, StartModelInput m, StartStepState state, bool it)
     {
         switch (state)
         {
             case StartStepState.Done:
-                return m.ActiveName!;
+                return id == "chat" ? (it ? "Caricato: " : "Loaded: ") + m.ActiveName : m.ActiveName!;
             case StartStepState.Running:
                 return (it ? "Download in corso" : "Downloading") + " · " + Percent(m.DownloadProgress);
             case StartStepState.Unknown:
                 return it ? "Controllo in corso…" : "Checking…";
         }
+        if (id == "chat" && m.InstalledAvailable)
+            return it ? "Modello presente sul disco. Controlla la scelta per Chat in Usa per."
+                      : "A model is on disk. Check the Chat choice under Use for.";
         if (m.DownloadedNotInstalled) return it ? "Scaricato, manca solo l'attivazione" : "Downloaded, just needs activating";
         if (string.IsNullOrWhiteSpace(m.OfferTitle))
             return it ? "Nessun modello adatto trovato per ora" : "No suitable model found yet";
@@ -257,6 +270,9 @@ public static class ModelHubStartPresenter
             case StartStepState.Running:
                 return (new StartAction(StartActionKind.None, it ? "Download in corso…" : "Downloading…", false), null);
             case StartStepState.Todo:
+                if (c.Id == "chat" && m!.InstalledAvailable)
+                    return (new StartAction(StartActionKind.ChooseInstalledChatModel,
+                        it ? "Scegli un modello installato" : "Choose an installed model"), null);
                 if (m!.DownloadedNotInstalled)
                     return (new StartAction(StartActionKind.UseDownloadedModel, it ? "Completa e usa" : "Finish and use"), null);
                 if (!string.IsNullOrWhiteSpace(m.OfferTitle) && m.OfferDownloadable)
@@ -269,7 +285,8 @@ public static class ModelHubStartPresenter
         }
 
         return (new StartAction(StartActionKind.None, it ? "Pronto" : "Ready", false),
-            m != null ? new StartAction(StartActionKind.OpenModels, it ? "Cambia modello" : "Change model") : null);
+            m != null ? new StartAction(c.Id == "chat" ? StartActionKind.ChooseInstalledChatModel : StartActionKind.OpenModels,
+                it ? "Cambia modello" : "Change model") : null);
     }
 
     private static string StepsLeft(int n, bool it) => n <= 1

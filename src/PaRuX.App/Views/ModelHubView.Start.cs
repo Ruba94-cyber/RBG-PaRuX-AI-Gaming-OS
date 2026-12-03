@@ -144,8 +144,6 @@ namespace PaRuX.Views
             return Task.CompletedTask;
         }
 
-        private int _startAutoAssignedModelCount = -1;
-
         private static bool IsActiveEngineState(string? state) =>
             string.Equals(state, "running", StringComparison.OrdinalIgnoreCase)
             || string.Equals(state, "queued", StringComparison.OrdinalIgnoreCase)
@@ -202,17 +200,6 @@ namespace PaRuX.Views
                 _startRuntime = runtimeTask.Result ?? _startRuntime;
                 if (jobsTask.Result is { } jobs) _downloadJobs = jobs;
                 if (modelsTask.Result is { } models) { _managedModels = models; _startModelsKnown = true; }
-
-                // A freshly downloaded model must be usable at once: without a role assignment Chat still points at the
-                // factory default file (not downloaded) and fails with HTTP 503 while this board says "Ready". The server
-                // only fills roles the person has not chosen; it never replaces a choice they made.
-                if (_startModelsKnown && _managedModels.Count > 0 && _managedModels.Count != _startAutoAssignedModelCount)
-                {
-                    _startAutoAssignedModelCount = _managedModels.Count;
-                    try { await ModelDownloadClient.Current.AutoAssignRolesAsync(CancellationToken.None); }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    { Log.Write("Model Hub Start: role auto-assign after model change failed: " + ex.Message); }
-                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -316,17 +303,11 @@ namespace PaRuX.Views
             bool it = StartItalian;
             if (!known) return new StartModelInput(false, null, null, 0, null, false, false, 0, false);
 
-            string? active = null;
-            if (_managedModels.Count > 0)
-            {
-                string? loaded = string.IsNullOrWhiteSpace(_hardware?.ActiveModelPath)
-                    ? null
-                    : Path.GetFileNameWithoutExtension(_hardware!.ActiveModelPath!);
-                ManagedModelInfo first = _managedModels.OrderByDescending(m => m.LastWriteTimeUtc).First();
-                active = loaded ?? ModelHubRowPresentation.CompactManualLabel(first.Alias, first.FileName);
-                if (_managedModels.Count > 1)
-                    active += it ? $" (+{_managedModels.Count - 1} altri)" : $" (+{_managedModels.Count - 1} more)";
-            }
+            string? active = ModelHubStartPresenter.LoadedStandardChatModelName(
+                _hardware?.ActiveRole, _hardware?.ActiveModelPath);
+            // The managed inventory does not include vision-only projector parts and is not
+            // evidence of which model is configured or actually loaded into the Chat slot.
+            bool installed = _managedModels.Any(m => m.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase));
 
             RecommendedModel? offer = null;
             string? fitWords = null;
@@ -359,7 +340,7 @@ namespace PaRuX.Views
                 && j.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase));
             double progress = running is { TotalBytes: > 0 } ? Math.Clamp((double)running.BytesDownloaded / running.TotalBytes, 0, 1) : 0;
             return new StartModelInput(true, active, offer?.Title, offer?.EstimatedSizeBytes ?? 0, fitWords,
-                offer != null, running != null, progress, false);
+                offer != null, running != null, progress, false, InstalledAvailable: installed);
         }
 
         /// <summary>Null when the capability has no model of its own to choose (image-to-3D).</summary>
@@ -639,6 +620,10 @@ namespace PaRuX.Views
                         break;
                     case StartActionKind.OpenModels:
                         ShowHubTab(id == "chat" ? ModelHubTab.Text : ModelHubTab.Media);
+                        break;
+                    case StartActionKind.ChooseInstalledChatModel:
+                        // Navigation only. Model role writes remain behind the panel's own user actions.
+                        _roleProfilePanel?.StartBringIntoView();
                         break;
                     case StartActionKind.OpenRuntimeSettings:
                         // The chat engine is installed from the Runtime Manager, not from the general Settings page.
