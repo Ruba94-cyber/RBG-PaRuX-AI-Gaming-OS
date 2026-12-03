@@ -95,11 +95,20 @@ public sealed class LegacyPptCfbStreamProofTests
     internal static (byte[] Container, string Text) AuthoredContainer(bool hidden = false) =>
         (MakeCfb(reverse: false, hidden: hidden).Container, Authored);
 
-    private static Fixture MakeCfb(bool reverse, bool hidden = false)
+    internal static byte[] MixedAuthoredContainer(bool unsupportedLast = false) =>
+        MakeCfb(reverse: false, ownedInput: LegacyPptDirectTextboxProofTests.MakeFixture(
+            textboxPayload: AuthoredTextbox("first"),
+            extraSlides: [("hidden-slide", AuthoredTextbox("withhold")),
+                (unsupportedLast ? "other-shape-type" : null, AuthoredTextbox("last"))])).Container;
+
+    private static byte[] AuthoredTextbox(string text) => Atom(0x0F9F, [4, 0, 0, 0])
+        .Concat(Atom(0x0FA0, Encoding.Unicode.GetBytes(text))).ToArray();
+
+    private static Fixture MakeCfb(bool reverse, bool hidden = false,
+        (byte[] Current, byte[] Document, int ShapeOffset, int TextboxOffset)? ownedInput = null)
     {
-        byte[] authored = Atom(0x0F9F, [4, 0, 0, 0])
-            .Concat(Atom(0x0FA0, Encoding.Unicode.GetBytes(Authored))).ToArray();
-        var input = LegacyPptDirectTextboxProofTests.MakeFixture(hidden ? "hidden-slide" : null, textboxPayload: authored);
+        var input = ownedInput ?? LegacyPptDirectTextboxProofTests.MakeFixture(
+            hidden ? "hidden-slide" : null, textboxPayload: AuthoredTextbox(Authored));
         int currentCount = Ceiling(input.Current.Length, Mini), documentCount = Ceiling(input.Document.Length, Mini);
         int rootBytes = (currentCount + documentCount) * Mini, regularCount = Ceiling(rootBytes, Sector);
         uint[] rootMap = Enumerable.Range(3, regularCount).Select(n => (uint)n).ToArray();

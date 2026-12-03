@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using PaRuX.Server.Knowledge;
 using Xunit;
 
@@ -57,9 +58,11 @@ public sealed class LegacyPptDirectTextboxProofTests
     // Only structural headers, IDs, flags and opaque inert padding bytes.
     // These are not CFB files or presentations and no Office/parser opens them.
     internal static (byte[] Current, byte[] Document, int ShapeOffset, int TextboxOffset) MakeFixture(
-        string? variation = null, byte[]? textboxPayload = null)
+        string? variation = null, byte[]? textboxPayload = null, int drawingId = 1,
+        (string? Variation, byte[] Payload)[]? extraSlides = null)
     {
-        uint shapeId = variation == "ambiguous-shape-identity" ? 0x400U : 0x401U;
+        uint patriarchId = (uint)drawingId * 0x400U;
+        uint shapeId = variation == "ambiguous-shape-identity" ? patriarchId : patriarchId + 1U;
         uint shapeFlags = 0xA00U | (variation switch { "deleted" => 8U, "master-inheritance" => 0x20U, _ => 0U });
         uint groupOptions = variation switch { "hidden-shape" => 0x01A20002U, "unknown-visibility" => 0U, _ => 0x01A20000U };
         byte[] box = Record(0xF00D, 0xF, w => w.Write(textboxPayload ?? new byte[variation == "oversized-textbox" ? 65537 : 16]));
@@ -76,14 +79,14 @@ public sealed class LegacyPptDirectTextboxProofTests
         byte[] emptyPatriarch = Record(0xF004, 0xF, w =>
         {
             w.Write(Record(0xF009, 1, data => data.Write(new byte[16])));
-            w.Write(Fsp(0x400, 5, 2));
+            w.Write(Fsp(patriarchId, 5, 2));
         });
         byte[] group = Record(0xF003, 0xF, w =>
         {
             w.Write(emptyPatriarch);
             if (variation == "grouped") w.Write(target);
         });
-        byte[] fdg = Record(0xF008, 0x10, w => { w.Write(2U); w.Write(shapeId); });
+        byte[] fdg = Record(0xF008, (ushort)(drawingId << 4), w => { w.Write(2U); w.Write(shapeId); });
         byte[] drawing = Record(0x040C, 0xF, w => w.Write(Record(0xF002, 0xF, dg =>
         {
             dg.Write(fdg); dg.Write(group);
@@ -103,6 +106,14 @@ public sealed class LegacyPptDirectTextboxProofTests
         using var root = new MemoryStream();
         using var writer = new BinaryWriter(root);
         int slideOffset = Emit(writer, slide);
+        var additionalOffsets = new List<int>();
+        foreach (var extra in extraSlides ?? [])
+        {
+            var authored = MakeFixture(extra.Variation, extra.Payload, additionalOffsets.Count + 2).Document;
+            int recordLength = 8 + (int)BinaryPrimitives.ReadUInt32LittleEndian(authored.AsSpan(4, 4));
+            additionalOffsets.Add(Emit(writer, authored[..recordLength]));
+        }
+        uint highestPersist = (uint)additionalOffsets.Count + 3U;
         int master = Emit(writer, Record(0x03F8, 0xF, _ => {}));
         int doc = Emit(writer, Record(0x03E8, 0xF, w =>
         {
@@ -110,21 +121,33 @@ public sealed class LegacyPptDirectTextboxProofTests
             w.Write(Record(0x03F2, 0xF, _ => {}));
             w.Write(Record(0x040B, 0xF, data => data.Write(Record(0xF000, 0xF, dgg =>
             {
-                dgg.Write(Record(0xF006, 0, body => { body.Write(0x402U); body.Write(1U); body.Write(2U); body.Write(1U); }));
+                dgg.Write(Record(0xF006, 0, body =>
+                {
+                    uint drawings = (uint)additionalOffsets.Count + 1U;
+                    body.Write(drawings * 0x400U + 2U);
+                    body.Write(drawings + 1U); body.Write(2U * drawings); body.Write(drawings);
+                    for (uint id = 1; id <= drawings; id++) { body.Write(id); body.Write(2U); }
+                }));
                 if (variation == "document-defaults") dgg.Write(GroupOptions(0x00020002U));
             }))));
             w.Write(ReferenceList(1, 3, 0x80000000));
-            w.Write(ReferenceList(0, 2, variation == "unlisted" ? 0x101U : 0x100U));
+            w.Write(Record(0x0FF0, 0x0F, list =>
+            {
+                list.Write(Reference(2, variation == "unlisted" ? 0x101U : 0x100U));
+                for (uint i = 0; i < additionalOffsets.Count; i++)
+                    list.Write(Reference(4U + i, 0x101U + i));
+            }));
             w.Write(Record(0x03EA, 0, _ => {}));
         }));
         int directory = Emit(writer, Record(0x1772, 0, w =>
         {
-            w.Write((3U << 20) | 1U); w.Write((uint)doc); w.Write((uint)slideOffset); w.Write((uint)master);
+            w.Write((highestPersist << 20) | 1U); w.Write((uint)doc); w.Write((uint)slideOffset); w.Write((uint)master);
+            foreach (int offset in additionalOffsets) w.Write((uint)offset);
         }));
         int edit = Emit(writer, Record(0x0FF5, 0, w =>
         {
             w.Write(0U); w.Write(0x03000000U); w.Write(0U); w.Write((uint)directory);
-            w.Write(1U); w.Write(3U); w.Write(0U);
+            w.Write(1U); w.Write(highestPersist); w.Write(0U);
         }));
         byte[] current = Record(0x0FF6, 0, w =>
         {
@@ -144,8 +167,10 @@ public sealed class LegacyPptDirectTextboxProofTests
         Record(0xF00B, 0x13, w => { w.Write((ushort)0x03BF); w.Write(flags); });
 
     private static byte[] ReferenceList(int kind, uint persist, uint id) =>
-        Record(0x0FF0, (ushort)((kind << 4) | 15), w => w.Write(Record(0x03F3, 0, data =>
-        { data.Write(persist); data.Write(0U); data.Write(0U); data.Write(id); data.Write(0U); })));
+        Record(0x0FF0, (ushort)((kind << 4) | 15), w => w.Write(Reference(persist, id)));
+
+    private static byte[] Reference(uint persist, uint id) => Record(0x03F3, 0, data =>
+    { data.Write(persist); data.Write(0U); data.Write(0U); data.Write(id); data.Write(0U); });
 
     private static int Emit(BinaryWriter writer, byte[] record)
     {

@@ -38,4 +38,27 @@ public sealed class LegacyPptStoredZipTextProofTests
             LegacyPptStoredZipTextProof.Read(unrelated, 1, 512, out aggregate));
         Assert.Null(aggregate);
     }
+
+    [Fact]
+    public void Mixed_current_slides_publish_only_visible_authored_text_in_slide_list_order()
+    {
+        byte[] zip = LegacyPptStoredZipMemberProofTests.WriteZip("training.ppt", LegacyPptCfbStreamProofTests.MixedAuthoredContainer());
+        Assert.Equal(LegacyPptRevisionStatus.Proven, LegacyPptStoredZipTextProof.Read(zip, 3, 9, out var aggregate));
+        Assert.NotNull(aggregate);
+        Assert.Collection(aggregate.Slides,
+            first => Assert.Equal(new LegacyPptVisibleSlideText(0x100, "first"), first),
+            last => Assert.Equal(new LegacyPptVisibleSlideText(0x102, "last"), last));
+        Assert.Equal(LegacyPptRevisionStatus.LimitReached, LegacyPptStoredZipTextProof.Read(zip, 3, 8, out aggregate));
+        Assert.Null(aggregate);
+        Assert.Equal(LegacyPptRevisionStatus.LimitReached, LegacyPptStoredZipTextProof.Read(zip, 2, 9, out aggregate));
+        Assert.Null(aggregate);
+    }
+
+    [Fact]
+    public void Later_visible_unsupported_shape_cannot_publish_earlier_visible_text()
+    {
+        byte[] zip = LegacyPptStoredZipMemberProofTests.WriteZip("training.ppt", LegacyPptCfbStreamProofTests.MixedAuthoredContainer(unsupportedLast: true));
+        Assert.Equal(LegacyPptRevisionStatus.Unsupported, LegacyPptStoredZipTextProof.Read(zip, 3, 9, out var aggregate));
+        Assert.Null(aggregate);
+    }
 }
