@@ -1841,6 +1841,9 @@
                             <TextBox x:Name="TtsTextBox" Grid.Column="0" MaxLength="500" PlaceholderText="Text to speak…" loc:Loc.ItPlaceholder="Testo da pronunciare…" AcceptsReturn="True" MaxHeight="80" TextWrapping="Wrap" />
                             <Button x:Name="TtsSpeakButton" Grid.Column="1" Content="Speak" loc:Loc.ItContent="Pronuncia" Click="TtsSpeak_Click" VerticalAlignment="Bottom" />
                         </Grid>
+                        <CheckBox x:Name="TtsExperimentalStreaming" IsChecked="False"
+                                  Content="Stream the voice preview (experimental, this visit only)"
+                                  loc:Loc.ItContent="Riproduci l’anteprima in streaming (sperimentale, solo per questa visita)" />
                         <TextBlock x:Name="TtsStatus" Style="{StaticResource PaRuXCaptionTextStyle}" TextWrapping="Wrap" />
 
                         <TextBlock Text="Speech to text" loc:Loc.ItText="Riconoscimento vocale" Style="{StaticResource PaRuXBodyStrongTextStyle}" />

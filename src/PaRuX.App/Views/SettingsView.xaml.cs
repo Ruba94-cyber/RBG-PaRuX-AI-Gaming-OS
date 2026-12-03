@@ -39,6 +39,7 @@ namespace PaRuX.Views
         private bool _remoteAccessEnabled;
         private bool _benchmarkPollActive;
         private readonly VoicePreviewSession _voicePreview = new();
+        private int _voicePreviewGeneration;
 
         private static string T(string en, string it) => KT(en, it);
 
@@ -82,7 +83,7 @@ namespace PaRuX.Views
                 LoadFromSettings();
                 UpdateSettingsLayout(SettingsLayoutGrid.ActualWidth);
             };
-            Unloaded += (_, _) => _voicePreview.Stop();
+            Unloaded += (_, _) => ResetVoicePreview();
         }
 
         // ------------------------------------------------------------------
@@ -319,7 +320,7 @@ namespace PaRuX.Views
         private void SelectSettingsCategory(string category)
         {
             if (!_categoryButtons.ContainsKey(category)) return;
-            if (category != "Media Generation") _voicePreview.Stop();
+            if (_selectedSettingsCategory == "Media Generation" && category != "Media Generation") ResetVoicePreview();
             _selectedSettingsCategory = category;
 
             if (SettingsCompactCategoryPicker != null)
@@ -4019,6 +4020,15 @@ namespace PaRuX.Views
             }
         }
 
+        private void ResetVoicePreview()
+        {
+            _voicePreviewGeneration++;
+            _voicePreview.Stop();
+            TtsExperimentalStreaming.IsChecked = false;
+            TtsSpeakButton.Content = T("Speak", "Pronuncia");
+            TtsStatus.Text = string.Empty;
+        }
+
         private async void TtsSpeak_Click(object sender, RoutedEventArgs e)
         {
             if (_voicePreview.IsActive)
@@ -4029,33 +4039,61 @@ namespace PaRuX.Views
 
             string text = (TtsTextBox?.Text ?? string.Empty).Trim();
             if (text.Length == 0) return;
+            int generation = ++_voicePreviewGeneration;
+            bool IsCurrent() => generation == _voicePreviewGeneration;
+            bool stream = TtsExperimentalStreaming.IsChecked == true;
             TtsSpeakButton.Content = T("Stop preview", "Ferma anteprima");
-            TtsStatus.Text = T("Preparing local voice preview…", "Preparazione dell’anteprima vocale locale…");
+            TtsStatus.Text = stream
+                ? T("Starting experimental local voice preview…", "Avvio dell’anteprima vocale locale sperimentale…")
+                : T("Preparing local voice preview…", "Preparazione dell’anteprima vocale locale…");
             try
             {
-                VoicePreviewOutcome outcome = await _voicePreview.RunAsync(text,
-                    (value, ct) => SpeechClient.Current.SynthesizeBytesAsync(value, null, ct),
-                    async (bytes, ct) =>
-                    {
-                        TtsStatus.Text = T("Playing local voice preview…", "Riproduzione dell’anteprima vocale locale…");
-                        await PlayTtsPreviewAsync(bytes, ct);
-                    });
-                TtsStatus.Text = outcome switch
+                string status;
+                if (stream)
                 {
-                    VoicePreviewOutcome.Stopped => T("Preview stopped.", "Anteprima interrotta."),
-                    VoicePreviewOutcome.TimedOut => T("Preview timed out. Try a shorter text.", "Tempo scaduto. Prova con un testo più breve."),
-                    VoicePreviewOutcome.Completed => T("Preview finished.", "Anteprima terminata."),
-                    _ => T("A preview is already running.", "Un'anteprima è già in corso.")
-                };
+                    SpeechPlaybackOutcome outcome = await _voicePreview.RunStreamingAsync(text,
+                        (value, queue, ct) => SpeechClient.Current.StreamSynthesizeToPlaybackQueueAsync(value, null, queue, ct),
+                        WinRtSpeechPlaybackSink.PlayAsync);
+                    status = outcome switch
+                    {
+                        SpeechPlaybackOutcome.Completed => T("Preview finished.", "Anteprima terminata."),
+                        SpeechPlaybackOutcome.Stopped => T("Preview stopped.", "Anteprima interrotta."),
+                        SpeechPlaybackOutcome.TimedOut => T("Preview timed out. Try a shorter text.", "Tempo scaduto. Prova con un testo più breve."),
+                        SpeechPlaybackOutcome.StopUnconfirmed => T("The preview has not confirmed that it stopped. Wait before trying again.", "L’anteprima non ha ancora confermato l’arresto. Attendi prima di riprovare."),
+                        SpeechPlaybackOutcome.Busy => T("The previous preview is still running or stopping.", "L’anteprima precedente è ancora in corso o in fase di arresto."),
+                        SpeechPlaybackOutcome.ProviderFailed => T("Could not stream from the local speech engine.", "Impossibile ricevere l’audio dal motore vocale locale."),
+                        _ => T("Could not play the local voice preview.", "Impossibile riprodurre l’anteprima vocale locale.")
+                    };
+                }
+                else
+                {
+                    VoicePreviewOutcome outcome = await _voicePreview.RunAsync(text,
+                        (value, ct) => SpeechClient.Current.SynthesizeBytesAsync(value, null, ct),
+                        async (bytes, ct) =>
+                        {
+                            if (IsCurrent())
+                                TtsStatus.Text = T("Playing local voice preview…", "Riproduzione dell’anteprima vocale locale…");
+                            await PlayTtsPreviewAsync(bytes, ct);
+                        });
+                    status = outcome switch
+                    {
+                        VoicePreviewOutcome.Stopped => T("Preview stopped.", "Anteprima interrotta."),
+                        VoicePreviewOutcome.TimedOut => T("Preview timed out. Try a shorter text.", "Tempo scaduto. Prova con un testo più breve."),
+                        VoicePreviewOutcome.Completed => T("Preview finished.", "Anteprima terminata."),
+                        _ => T("The previous preview is still running or stopping.", "L’anteprima precedente è ancora in corso o in fase di arresto.")
+                    };
+                }
+                if (IsCurrent()) TtsStatus.Text = status;
             }
             catch (Exception ex)
             {
                 Log.Write("Voice preview failed: " + ex.GetType().Name);
-                TtsStatus.Text = T("Could not play the local voice preview.", "Impossibile riprodurre l’anteprima vocale locale.");
+                if (IsCurrent())
+                    TtsStatus.Text = T("Could not play the local voice preview.", "Impossibile riprodurre l’anteprima vocale locale.");
             }
             finally
             {
-                TtsSpeakButton.Content = T("Speak", "Pronuncia");
+                if (IsCurrent()) TtsSpeakButton.Content = T("Speak", "Pronuncia");
             }
         }
 

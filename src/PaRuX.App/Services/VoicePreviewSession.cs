@@ -12,19 +12,47 @@ internal sealed class VoicePreviewSession
     internal const int MaxTextLength = 500;
     internal const int MaxPlaybackBytes = 10 * 1024 * 1024;
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(90);
+    private readonly SpeechStreamingPlaybackSession _streaming;
     private CancellationTokenSource? _active;
+
+    internal VoicePreviewSession() : this(new SpeechStreamingPlaybackSession()) { }
+    internal VoicePreviewSession(SpeechStreamingPlaybackSession streaming) => _streaming = streaming;
 
     internal bool IsActive => _active is not null;
 
     internal void Stop() => _active?.Cancel();
 
+    internal async Task<SpeechPlaybackOutcome> RunStreamingAsync(string text,
+        Func<string, SpeechPcmPlaybackQueue, CancellationToken, Task> produce,
+        Func<SpeechPlaybackSource, CancellationToken, Task<SpeechSinkExit>> play)
+    {
+        if (IsActive || _streaming.IsBusy) return SpeechPlaybackOutcome.Busy;
+        ValidateText(text);
+
+        using var owner = new CancellationTokenSource();
+        _active = owner;
+        try
+        {
+            return await _streaming.RunAsync((queue, ct) => produce(text, queue, ct), play, owner.Token);
+        }
+        finally
+        {
+            _active = null;
+        }
+    }
+
+    private static void ValidateText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > MaxTextLength)
+            throw new ArgumentException("Expected a short voice preview.", nameof(text));
+    }
+
     internal async Task<VoicePreviewOutcome> RunAsync(string text,
         Func<string, CancellationToken, Task<byte[]>> synthesize,
         Func<byte[], CancellationToken, Task> play, TimeSpan? timeout = null)
     {
-        if (_active is not null) return VoicePreviewOutcome.Busy;
-        if (string.IsNullOrWhiteSpace(text) || text.Length > MaxTextLength)
-            throw new ArgumentException("Expected a short voice preview.", nameof(text));
+        if (IsActive || _streaming.IsBusy) return VoicePreviewOutcome.Busy;
+        ValidateText(text);
 
         using var owner = new CancellationTokenSource();
         using var deadline = new CancellationTokenSource(timeout ?? DefaultTimeout);

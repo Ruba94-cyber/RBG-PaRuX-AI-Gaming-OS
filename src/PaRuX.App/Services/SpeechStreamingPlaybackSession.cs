@@ -36,6 +36,8 @@ internal sealed class SpeechStreamingPlaybackSession
     private readonly TimeSpan _shutdownTimeout;
     private int _busy;
 
+    internal bool IsBusy => Volatile.Read(ref _busy) != 0;
+
     internal SpeechStreamingPlaybackSession() : this(TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(2)) { }
 
     internal SpeechStreamingPlaybackSession(TimeSpan timeout, TimeSpan shutdownTimeout)

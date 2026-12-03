@@ -91,4 +91,77 @@ public sealed class VoicePreviewSessionTests
         Assert.False(played);
         Assert.False(session.IsActive);
     }
+    [Fact]
+    public async Task UnconfirmedStreamingStopBlocksBufferedAndStreamingUntilNativeCleanup()
+    {
+        var coordinator = new SpeechStreamingPlaybackSession(TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(50));
+        var session = new VoicePreviewSession(coordinator);
+        var producerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSink = new TaskCompletionSource<SpeechSinkExit>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deadline = TimeSpan.FromSeconds(5);
+
+        Task<SpeechPlaybackOutcome> running = session.RunStreamingAsync("preview",
+            async (_, _, ct) =>
+            {
+                producerStarted.SetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            },
+            (_, _) => releaseSink.Task); // Inert stand-in for a still-pending native shutdown.
+        try
+        {
+            await producerStarted.Task.WaitAsync(deadline);
+            session.Stop(); // Same owner stop as leaving Settings.
+            Assert.Equal(SpeechPlaybackOutcome.StopUnconfirmed, await running.WaitAsync(deadline));
+            Assert.False(session.IsActive);
+            Assert.True(coordinator.IsBusy);
+            Assert.Equal(VoicePreviewOutcome.Busy, await session.RunAsync("now buffered",
+                (_, _) => throw new InvalidOperationException("unexpected synthesis"),
+                (_, _) => throw new InvalidOperationException("unexpected playback")));
+            Assert.Equal(SpeechPlaybackOutcome.Busy, await session.RunStreamingAsync("restart",
+                (_, _, _) => throw new InvalidOperationException("unexpected producer"),
+                (_, _) => throw new InvalidOperationException("unexpected sink")));
+        }
+        finally
+        {
+            releaseSink.TrySetResult(SpeechSinkExit.EndedEarly);
+        }
+
+        using var waiting = new CancellationTokenSource(deadline);
+        while (coordinator.IsBusy) await Task.Delay(10, waiting.Token);
+        Assert.Equal(VoicePreviewOutcome.Completed, await session.RunAsync("now buffered",
+            (_, _) => Task.FromResult<byte[]>([1, 2]),
+            (_, _) => Task.CompletedTask));
+    }
+
+    [Fact]
+    public async Task ActiveBufferedPreviewBlocksExperimentalStreaming()
+    {
+        var session = new VoicePreviewSession();
+        var synthesis = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<VoicePreviewOutcome> first = session.RunAsync("preview", (_, _) => synthesis.Task,
+            (_, _) => throw new InvalidOperationException("unexpected playback"));
+        try
+        {
+            Assert.Equal(SpeechPlaybackOutcome.Busy, await session.RunStreamingAsync("streaming",
+                (_, _, _) => throw new InvalidOperationException("unexpected producer"),
+                (_, _) => throw new InvalidOperationException("unexpected sink")));
+        }
+        finally
+        {
+            session.Stop();
+            synthesis.TrySetResult([1, 2]);
+        }
+        Assert.Equal(VoicePreviewOutcome.Stopped, await first.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task ExperimentalPreviewRejectsOverlongTextBeforeAnySynthesisOrPlayback()
+    {
+        var session = new VoicePreviewSession();
+        await Assert.ThrowsAsync<ArgumentException>(() => session.RunStreamingAsync(
+            new string('x', VoicePreviewSession.MaxTextLength + 1),
+            (_, _, _) => throw new InvalidOperationException("unexpected producer"),
+            (_, _) => throw new InvalidOperationException("unexpected sink")));
+        Assert.False(session.IsActive);
+    }
 }
