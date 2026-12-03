@@ -1,3 +1,11 @@
+## 2026-12-03 — Latest scoped development checkpoint
+
+See [current development status](docs/DEVELOPMENT_STATUS.md) and
+[gap reconciliation](docs/gap-reconciliation.json). Resume from current main
+instead of repeating older checks. Exact-scope emulator restore review has no writer;
+Corporate low-memory preflight has no clean native package result. Continue software
+and reconciliation work independently while native Windows and physical lanes are unavailable.
+
 ## 2026-12-03 — Source and validation continuation
 
 - Current main remains not release-ready. This tranche integrated Corporate model
@@ -181,7 +189,8 @@ Branch `integration/net10-l10n` merges `chore/net10-migration` (current stack is
 
 `main` pushed. Start from the top entry of `PARUX_EXECUTION_PLAN.md` and `docs/REQUIREMENT_MATRIX.md`; evidence rows QA-037..QA-042.
 
-- Packages on this PC (not signed, not published): `artifacts/corporate-lite/PaRuX-Corporate-Lite-Offline-win-x64.zip` built at `9300cd59` (gate PASS, QA-042). The Standard Portable ZIP is still the `3743a820` build (older than the engine pin and `--no-repack`). The MSIX from the agent worktree predates the Store gating; rebuild it with `./scripts/build-msix.ps1 -IdentityFile .ai\store\store-identity.local.json -RuntimeCacheDir artifacts\cacheuntime`.
+- Packages on this PC (not signed, not published): `artifacts/corporate-lite/PaRuX-Corporate-Lite-Offline-win-x64.zip` built at `9300cd59` (gate PASS, QA-042). The Standard Portable ZIP is still the `3743a820` build (older than the engine pin and `--no-repack`). The MSIX from the agent worktree predates the Store gating; rebuild it with `./scripts/build-msix.ps1 -IdentityFile .ai\store\store-identity.local.json -RuntimeCacheDir artifacts\cache
+untime`.
 - Store identity values live only in `.ai/store/store-identity.local.json` (ignored by `*.local.json`). Never write them into tracked files. The owner approved UAC for the MSIX install test and the certification kit; the exact commands are in `docs/store/SUBMISSION_CHECKLIST.md` section C.
 - Large-document gate: `pwsh -File tests/corporate/measure-corporate-lite.ps1 -EnforceAcceptance -LargePdfPages 30000 -WorkRoot %USERPROFILE%\PaRuX-acceptance-work` (about 50 minutes; 2,000 pages takes 3).
 - Gotchas found today: `tools/check-public-safety.ps1` in its default Working mode walks every untracked file including agent worktrees and takes many minutes - use `-Mode Range -Range origin/main..HEAD`; a harness variable named `$r` replaces the results table `$R` (again); the knowledge search API returns `page` at the top level of a hit; agent worktrees created by the Agent tool start from the commit that was HEAD when the session began, so tell the agent which commit to build on; a new upstream llama.cpp tag now needs a reviewed pin in `packaging/llama-cpu-archive.lock.json` (or pass `-RuntimeTag b12282`).

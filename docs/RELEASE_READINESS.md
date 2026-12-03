@@ -1,7 +1,7 @@
 ## Current development checkpoint (2026-12-03)
 
 **Not release-ready.** An unsigned Android technical build was produced, not a complete candidate set. Windows acceptance has not run on this source.
-See the [master gap register](MASTER_GAP_REGISTER.md) and [traceability matrix](REQUIREMENTS_TRACEABILITY_MATRIX.md)
+See the [current development status](DEVELOPMENT_STATUS.md), [master gap register](MASTER_GAP_REGISTER.md) and [traceability matrix](REQUIREMENTS_TRACEABILITY_MATRIX.md)
 for this tranche. The 4.1.0 material below is historical; the December 1 execution
 plan records the later signed 4.10.0 release, which does not certify subsequent main changes.
 
