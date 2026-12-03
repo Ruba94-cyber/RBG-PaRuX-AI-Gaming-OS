@@ -303,3 +303,20 @@ The skip rows are the Windows device and junction acceptance fixtures and
 the separately opt-in 30,000-page test. Request/projection coverage is not
 proof of a contained native decoder, and this selection cannot substitute
 for full mandatory acceptance or physical testing.
+
+## Widened scope: durable portable intent and new release checks (3 December)
+
+At public source `718071d30c90cc99df61f6897b94090ed65844e5`, all managed
+source and validation inputs matched the authoritative tree. Both instrumented
+assembly hashes matched after restoration. The checked-in selection completed
+with **1,990 PASS / 0 FAIL / 5 explicit SKIP** out of 1,995 results. It adds
+the portable intent/review, document readiness and current GPU/CPU controls.
+The two native Windows subprocess tests, Windows device and junction checks,
+and separately opted-in 30,000-page test were not run in this selection.
+
+The instrumented `PortableGameInstallIntentJournal*` is a **sixth** type
+pattern, in addition to the preceding five. Exact Cobertura counters:
+**3,236/4,030 (80.30%)**, below 90% (Coverlet display: 80.29%). The earlier
+3,107/3,846 five-pattern diagnostic cannot be compared as a fixed denominator.
+The output is not full mandatory, all-shard, Windows, Android or physical
+hardware acceptance.

@@ -16,7 +16,7 @@ review. Inputs overlap and include non-requirements; they are not a completion d
 | Local Chat and API | Provider replies and diagnostic paths bounded; 167 Local API and 150 combined Chat/journal tests pass | Real model/provider, native environment and performance confirmation still required |
 | Desktop voice | `e84c0bb2` + `d8e3dc6c`: correctly paired PCM transport/WinRT sink and exact-source opt-in fixture; 63 selected Linux tests and official SDK compile pass | Native interactive speaker test; Settings stays buffered by default with a per-visit experimental streaming option |
 | Pairing and deployment | `9b1f9a07`, `79ed66b2`, `65afbb76`: 56 combined Linux tests for durable pairing, archive promotion, portable install cleanup, journal and chat; independent 15-run journal contention check | Native LAN/tunnel, packaging, storage, real game lifecycle and phone NOT RUN |
-| Android | [`24d7c015`: exact unsigned APK and 154 JVM passes](validation/ANDROID_MEDIA_AVAILABILITY_UNSIGNED_2026-12-03.md); Gallery/Chat now distinguish PC-only output. Two separate exact builds were byte-identical; scoped Maven advisory check reported no matches, not a product-wide sign-off | Physical install, real paired Core, complete artifact audit and signing remain separate |
+| Android | [`b928ca7b`: exact unsigned APK and 158 JVM passes](validation/ANDROID_SETTINGS_UNSIGNED_2026-12-03.md), two independent identical builds; Settings separates pairing rejection and lost connection | Physical phone, real paired Core, complete artifact audit and signing remain separate |
 | Windows packaging | `0095fd63`: exact source- and hash-bound unsigned build scripts verified at the source/tool level | Native MSI and Corporate package build and lifecycle, before any signing |
 | Managed post-integration checks | `3d7808e4`: 492 Linux Release PASS and one explicit Windows skip across 50 named classes; subsequent scoped results at `a4cd32a0` (Corporate PDF, model/layout recheck), `9d7d9b02` (private repository stage) and `ba417dc4` (mobile media availability) tracked separately in [test results](TEST_RESULTS.md) | No whole mandatory suite, native device acceptance or coverage claim |
 | Regression and coverage | [1,843 PASS and 2 SKIP](TEST_RESULTS.md) in exact managed coverage subset at `202bfba4`; [80.96% scoped branches](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md). Earlier full Linux attempt aborted after 3,338 PASS / 57 FAIL / 6 SKIP. Separate v4 at `514b9d8c` attempted all 172 shards: 17,841 PASS / 143 FAIL / 94 SKIP, three shard results inadmissible and 344 cases unaccounted. Separate `27620511` attempt: 18,012 PASS / 131 FAIL / 99 SKIP, two inadmissible shard results and 235 of 18,477 cases unaccounted; focused repairs are distinct | Full mandatory suite, repaired reruns, 90% critical branch target and native evidence |
@@ -24,12 +24,12 @@ review. Inputs overlap and include non-requirements; they are not a completion d
 | Build warnings | Clean managed `cfda95ee` Release: 612 emissions at 592 distinct file/span/ID sites (251 production, 341 tests); 352 are Windows API compatibility sites. Clean `514b9d8c` repeats the build at 609 emissions and zero errors following the three unsuppressed Candidate proof fixes (`c9b90466`) | Resolve or justify remaining warnings with current whole-build evidence; do not infer WinUI/native results or suppress the platform warning group |
 | Security / performance | [Historical security review](SECURITY_REVIEW.md); [performance evidence and acceptance](PERFORMANCE_REPORT.md); matched FPS evaluator tested with synthetic data only | Current artifact-wide audit and actual repeatable Windows performance results |
 
-The exact `d812fae4` instrumented run of the expanded checked-in filter recorded
-**1,959 passes, 0 failures and three explicit skips**, 3,107/3,846 (80.79%)
-for the five selected Core patterns. The `3f42bf40` green run and prior
-`73cb7ca1` diagnostic with 18 failures are retained separately in
-[test results](TEST_RESULTS.md). The 90% target and full mandatory/native
-acceptance remain open.
+The widened `718071d3` instrumented selection recorded **1,990 passes,
+0 failures, 5 explicit skips** and 3,236/4,030 branches (80.30%) for six
+Core patterns. The earlier five-pattern `d812fae4` measured 3,107/3,846
+(80.79%) on a smaller denominator. The 90% numeric gate still fails;
+full mandatory acceptance, physical Windows and other native checks are
+separate. See [test results](TEST_RESULTS.md).
 
 Test counts above represent overlapping selections at different revisions; do not add them.
 Known Linux platform and fixture boundaries are retained in the evidence; they are not Windows passes.
