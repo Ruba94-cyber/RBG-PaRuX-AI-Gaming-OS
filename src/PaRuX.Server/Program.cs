@@ -2151,10 +2151,16 @@ app.MapPost("/api/v1/coding/web-search", async (
             results = results
                 .Where(item => CodingWebSearchPolicy.IsSafeSourceUrl(item.Url))
                 .Take(CodingWebSearchPolicy.MaximumResultCount)
-                .Select(item => new {
-                    title = (item.Title ?? string.Empty).Length > 180 ? item.Title[..180] : item.Title,
-                    url = item.Url,
-                    snippet = (item.Snippet ?? string.Empty).Length > 500 ? item.Snippet[..500] : item.Snippet
+                .Select(item =>
+                {
+                    string? title = item.Title;
+                    string? snippet = item.Snippet;
+                    return new
+                    {
+                        title = title is { Length: > 180 } ? title[..180] : title,
+                        url = item.Url,
+                        snippet = snippet is { Length: > 500 } ? snippet[..500] : snippet
+                    };
                 }).ToArray()
         });
     }
