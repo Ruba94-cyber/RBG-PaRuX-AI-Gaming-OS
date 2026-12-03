@@ -87,6 +87,12 @@ Work already integrated and validated in selected scopes:
   display, storage or sharing proof. The prior `40d41273` technical APK is
   obsolete for Gallery because it contains the reset behavior.
 
+- The new [exact unsigned Android media APK](docs/validation/ANDROID_MEDIA_AVAILABILITY_UNSIGNED_2026-12-03.md)
+  has 154 JVM passes and distinguishes PC-only/missing media from inline and
+  legacy-unknown outputs. Core opt-in mobile metadata is path-free (72 scoped
+  Linux tests). No local PC file is served by the new path; native phone,
+  paired Windows and actual sharing are unverified.
+
 - Model Hub Start refresh no longer writes roles. Setup can explicitly choose an
   installed Chat model and only confirms the exact assignment reported by Core.
   The picker does not download or run verification automatically.

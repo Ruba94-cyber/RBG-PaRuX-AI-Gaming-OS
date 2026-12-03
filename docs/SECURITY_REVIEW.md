@@ -1,6 +1,8 @@
 ## Current scoped dependency evidence (3 December 2026)
 
-The current unsigned [Android pairing APK](validation/ANDROID_PAIRING_UNSIGNED_2026-12-03.md)
+For the latest [unsigned Android media-availability APK](validation/ANDROID_MEDIA_AVAILABILITY_UNSIGNED_2026-12-03.md), the exact runtime Maven graph returned zero matches in a fresh 119-coordinate OSV batch. Eight packaged native ZIP entries each match one cached AAR JNI entry by bytes. This is scoped evidence, not overall reachability, device execution or license sign-off.
+
+The earlier unsigned [Android pairing APK](validation/ANDROID_PAIRING_UNSIGNED_2026-12-03.md)
 rebuilt byte-identically in a separate clean export. On its exact resolved
 Release Maven graph, a fresh OSV response reported no package-version matches
 across 119 coordinates. Cached POM evidence has 114 direct declarations and
