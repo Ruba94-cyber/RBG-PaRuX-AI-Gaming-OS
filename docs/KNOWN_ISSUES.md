@@ -17,8 +17,9 @@ and the [release dashboard](RELEASE_READINESS.md).
 - Scoped emulator restore can verify the same-game review and stage its exact before/after bytes,
   then revalidate them and reopen the same durable Prepared checkpoint. For one originally absent file it can assess absence, unequal contents and matching contents with ownership unknown, without writing. No writer or automatic rollback exists. A standalone native create-only fixture is prepared, not run on Windows.
   Managed ZIP prerequisites protect install, restore and legacy removal. The owner desktop Review ZIP
-  surface shows a read-only check only. Actual reversible disable, native held-handle verification and
-  real game loader acceptance remain open.
+  surface shows a read-only check only. An upgraded [disposable Windows fixture](../tools/validation-runs/windows-mod-detach-fixture/README.md)
+  compiles without errors but has not run natively. Actual reversible disable, Windows held-handle
+  verification and real game loader acceptance remain open.
 - Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
   and legacy .ppt slide visibility remains incomplete; such archive members are listed by name only. Fresh Core PPTX extraction, including supported mail and archive attachments, excludes unlisted slides and structurally hidden text owners. Older affected Core caches remain on disk but are withheld from search until a successful authorized source rescan; no rescan runs on status reads. Desktop Chat now uses the same managed visibility rules as classic Core and omits notes. Desktop WinUI/real chat delivery, legacy PPT, native Office and on-screen rendering equivalence remain unverified.
 - Windows Settings voice preview remains buffered by default. The explicit, per-visit experimental streaming option (`dd3f00df`) has portable ownership and cleanup tests only. Native Stop and audible first-audio targets

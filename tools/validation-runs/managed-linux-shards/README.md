@@ -147,3 +147,54 @@ signed. The tool cannot independently authenticate someone who constructs
 an entire fabricated report and matching local metadata.
 
 Official binding behavior: [ASP.NET Core 10.0.15 WebApplicationFactory source](https://github.com/dotnet/aspnetcore/blob/v10.0.15/src/Mvc/Mvc.Testing/src/WebApplicationFactory.cs).
+
+## Scoped managed branch coverage (separate from the all-shard verdict)
+
+The [checked-in VSTest filter](critical-managed.vstest-filter) selects the
+current managed regression and the existing archive-worker input/projection
+checks. Keep the Windows Playnite folder-lock diagnostic in its native lane.
+The filter does not define the mandatory release set. It includes explicit
+platform skips; neither an excluded native scenario nor a skip counts as pass.
+
+Use a disposable, clean Linux checkout with .NET 10/Coverlet console 10.1.0
+already installed and the opted-in native PDF benchmark unset. Compile
+Release from that exact checkout, record its source revision and both
+assembly hashes, and use distinct temporary HOME, TMPDIR, XDG and
+PARUX_DATA_ROOT. Do not build or run another test process against the
+instrumented binaries concurrently.
+
+The following invocation uses an existing Release build and assumes
+`work`, `repo`, `dotnet` and `coverlet` are absolute paths for the
+private result directory, exact checkout and trusted tools. Initialize
+the private profile before running, and export the shown arguments only:
+
+```bash
+assembly="$repo/tests/PaRuX.Server.Tests/bin/Release/net10.0/PaRuX.Server.Tests.dll"
+filter="$repo/tools/validation-runs/managed-linux-shards/critical-managed.vstest-filter"
+sut="$(dirname "$assembly")/PaRuX.Server.dll"
+sha256sum "$assembly" "$sut" > "$work/before.sha256"
+git -C "$repo" rev-parse HEAD > "$work/source"
+cat > "$work/run-vstest" <<'SCRIPT'
+#!/bin/bash
+set -eu
+exec "$DOTNET" vstest "$ASSEMBLY" --TestCaseFilter:"$(cat "$FILTER")" \
+  --ResultsDirectory:"$EVIDENCE" --Logger:'trx;LogFileName=critical-managed.trx'
+SCRIPT
+chmod u+x "$work/run-vstest"
+DOTNET="$dotnet" ASSEMBLY="$assembly" FILTER="$filter" EVIDENCE="$work" \
+  "$coverlet" "$assembly" --target "$work/run-vstest" --format cobertura \
+  --output "$work/critical-managed.xml" \
+  --include '[PaRuX.Server]*KnowledgeIndex*' --include '[PaRuX.Server]*Archive*' \
+  --include '[PaRuX.Server]*GameDownloadManager*' \
+  --include '[PaRuX.Server]*PortableGameInstallService*' \
+  --include '[PaRuX.Server]*StreamingMcpToolLoop*'
+sha256sum -c "$work/before.sha256"
+python3 "$repo/tools/validation-runs/check-branch-coverage.py" \
+  "$work/critical-managed.xml" --minimum 90
+```
+
+The threshold tool checks numeric coverage only. Inspect the matching TRX
+for failures, skips and missing results even when the check passes. Preserve
+the source identity and both raw files for a failed diagnostic as well as for
+a green run. This does not exercise an actual isolated archive worker, game
+loader, clean Windows package, or physical hardware.
