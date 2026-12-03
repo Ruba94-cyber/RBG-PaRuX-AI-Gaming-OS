@@ -156,7 +156,7 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
             using (var count = c.CreateCommand())
             {
                 count.CommandText = @"SELECT COUNT(*) FROM (SELECT k.id FROM kn_chunks k
-JOIN kn_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
+JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                     + AppendSourceRestriction(count, sources, "f") + " LIMIT $limit);";
                 count.Parameters.AddWithValue("$embedKey", identity.StableKey);
                 count.Parameters.AddWithValue("$limit", cap + 1);
@@ -170,7 +170,7 @@ JOIN kn_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=
             var graph = new HnswVectorIndex(dims);
             using (var cmd = c.CreateCommand())
             {
-                cmd.CommandText = @"SELECT k.id,k.embedding FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id
+                cmd.CommandText = @"SELECT k.id,k.embedding FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id
 WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                     + AppendSourceRestriction(cmd, sources, "f") + " ORDER BY k.id LIMIT $limit;";
                 cmd.Parameters.AddWithValue("$embedKey", identity.StableKey);

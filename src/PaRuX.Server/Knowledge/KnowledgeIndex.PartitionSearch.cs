@@ -18,7 +18,7 @@ public sealed partial class KnowledgeIndex
         {
             using var cmd = c.CreateCommand();
             cmd.CommandText = @"SELECT k.id,k.embedding FROM kn_chunks k
-JOIN kn_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
+JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                 + (range == null ? "" : " AND k.id BETWEEN $first AND $last")
                 + AppendSourceRestriction(cmd, sources, "f") + ";";
             cmd.Parameters.AddWithValue("$embedKey", provider);
@@ -82,7 +82,7 @@ JOIN kn_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=
         using (var cmd = c.CreateCommand())
         {
             cmd.CommandText = @"SELECT k.id,k.embedding FROM kn_chunks k
-JOIN kn_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
+JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                 + AppendSourceRestriction(cmd, sources, "f") + " ORDER BY k.id;";
             cmd.Parameters.AddWithValue("$embedKey", identity.StableKey);
             using var reader = cmd.ExecuteReader();

@@ -782,6 +782,8 @@ public sealed class GenericExtractorTests : IDisposable
         using var index = new KnowledgeIndex(database);
         Assert.Equal(1, (await index.IndexFolderAsync("folder", source)).Indexed);
         Assert.Equal(1, (await index.IndexFolderAsync("folder", source)).Unchanged);
+        var initial = Assert.Single(index.FindFiles("workbook.zip", new[] { "folder" }));
+        Assert.NotEmpty(index.GetPassages(initial.Id));
         using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = database, Pooling = false }.ToString()))
         {
@@ -790,6 +792,14 @@ public sealed class GenericExtractorTests : IDisposable
             old.CommandText = "UPDATE kn_files SET extractor='archive';";
             Assert.Equal(1, old.ExecuteNonQuery());
         }
+
+        // The legacy cache is still stored, but must not feed either direct
+        // passage reads or ranked retrieval while its source awaits rescan.
+        Assert.Empty(index.GetPassages(initial.Id));
+        Assert.Empty(index.ScanChunks(new[] { "folder" }, 10));
+        Assert.Empty(index.Search("Garden club", KnowledgeSearchMode.Exact));
+        Assert.Empty(index.Search("Garden club", KnowledgeSearchMode.Lexical));
+        Assert.False(index.HasAnyIndexedChunks(new[] { "folder" }));
 
         string current = rename ? Path.Combine(source, "moved.zip") : original;
         if (rename) File.Move(original, current);
@@ -800,6 +810,7 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Equal(1, (await index.IndexFolderAsync("folder", source)).Unchanged);
         Assert.Equal(zip, File.ReadAllBytes(current));
         Assert.Contains(index.Search("Garden club"), hit => hit.FilePath == current);
+        Assert.True(index.HasAnyIndexedChunks(new[] { "folder" }));
         Assert.Empty(index.Search("Second shelf", KnowledgeSearchMode.Exact));
     }
 

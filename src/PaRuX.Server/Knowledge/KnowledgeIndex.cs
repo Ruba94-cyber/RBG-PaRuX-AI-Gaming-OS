@@ -214,6 +214,10 @@ CREATE TABLE IF NOT EXISTS kn_files (
     note TEXT, duplicate_of INTEGER, indexed_utc TEXT NOT NULL, ocr_mode INTEGER NOT NULL DEFAULT 0,
     UNIQUE(source_id, path));
 CREATE INDEX IF NOT EXISTS ix_kn_files_hash ON kn_files(source_id, hash);
+-- Old archive rows predate explicit workbook visibility. Keep the source and
+-- local cache intact, but do not offer its extracted content before a rescan.
+CREATE VIEW IF NOT EXISTS kn_searchable_files AS
+    SELECT * FROM kn_files WHERE extractor IS NOT 'archive';
 CREATE TABLE IF NOT EXISTS kn_chunks (
     id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, ord INTEGER NOT NULL, text TEXT NOT NULL, heading TEXT,
     page INTEGER, sheet TEXT, cell_range TEXT, slide INTEGER, char_offset INTEGER NOT NULL DEFAULT 0, embedding BLOB);
@@ -731,7 +735,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT 1 FROM kn_files f "
+            cmd.CommandText = "SELECT 1 FROM kn_searchable_files f "
                 + "JOIN kn_chunks k ON k.file_id=f.id WHERE 1=1"
                 + AppendSourceRestriction(cmd, sourceIds, "f") + " LIMIT 1;";
             return cmd.ExecuteScalar() != null;
@@ -915,7 +919,8 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT text,heading,page,sheet,cell_range,slide,char_offset FROM kn_chunks WHERE file_id=$f ORDER BY ord;";
+            cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset
+FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f ORDER BY k.ord;";
             cmd.Parameters.AddWithValue("$f", fileId);
             using SqliteDataReader r = cmd.ExecuteReader();
             DocumentPosition? groupPos = null;
@@ -957,7 +962,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
             cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name
-FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id
+FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id
 WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')"
                 + AppendSourceRestriction(cmd, sourceIds, "f") + " ORDER BY f.id,k.ord LIMIT $limit;";
             cmd.Parameters.AddWithValue("$limit", max);
@@ -1259,21 +1264,17 @@ WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')
         try
         {
             using SqliteCommand cmd = c.CreateCommand();
-            if (sources != null)
-            {
-                string table = sql.Contains("FROM kn_tri ", StringComparison.Ordinal)
-                    ? "kn_tri" : "kn_fts";
-                // FTS LIMIT must be applied AFTER folder scoping, otherwise
-                // thousands of unrelated chunks from other folders can crowd
-                // out an exact DID/DTC result in the selected source.
-                sql = sql.Replace("SELECT rowid,", "SELECT " + table + ".rowid,", StringComparison.Ordinal)
-                    .Replace("FROM " + table + " WHERE",
-                        "FROM " + table + " JOIN kn_chunks kscope ON kscope.id=" + table
-                        + ".rowid JOIN kn_files fscope ON fscope.id=kscope.file_id WHERE",
-                        StringComparison.Ordinal);
-                string where = AppendSourceRestriction(cmd, sources, "fscope");
-                sql = sql.Replace(" ORDER BY 2", where + " ORDER BY 2", StringComparison.Ordinal);
-            }
+            string table = sql.Contains("FROM kn_tri ", StringComparison.Ordinal)
+                ? "kn_tri" : "kn_fts";
+            // Before ranking LIMIT, constrain both selected folders and eligible
+            // extraction versions. Otherwise stale archive hits can displace live ones.
+            sql = sql.Replace("SELECT rowid,", "SELECT " + table + ".rowid,", StringComparison.Ordinal)
+                .Replace("FROM " + table + " WHERE",
+                    "FROM " + table + " JOIN kn_chunks kscope ON kscope.id=" + table
+                    + ".rowid JOIN kn_searchable_files fscope ON fscope.id=kscope.file_id WHERE",
+                    StringComparison.Ordinal);
+            string where = AppendSourceRestriction(cmd, sources, "fscope");
+            sql = sql.Replace(" ORDER BY 2", where + " ORDER BY 2", StringComparison.Ordinal);
             cmd.CommandText = sql;
             cmd.Parameters.AddWithValue("$q", match); cmd.Parameters.AddWithValue("$n", limit);
             using SqliteDataReader r = cmd.ExecuteReader();
@@ -1287,7 +1288,7 @@ WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')
     private void CollectScan(SqliteConnection c, string term, int limit, IReadOnlyCollection<string>? sources, Dictionary<long, KnowledgeHit> hits)
     {
         using SqliteCommand cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT k.id FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id "
+        cmd.CommandText = "SELECT k.id FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id "
             + "WHERE k.text LIKE $q ESCAPE '\\'"
             + AppendSourceRestriction(cmd, sources, "f") + " LIMIT $n;";
         cmd.Parameters.AddWithValue("$q", "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%");
@@ -1320,7 +1321,7 @@ WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')
         if (hits.TryGetValue(chunkId, out KnowledgeHit? known)) { hits[chunkId] = known with { Score = known.Score + score }; return; }
         using SqliteCommand cmd = c.CreateCommand();
         cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id
-FROM kn_chunks k JOIN kn_files f ON f.id=k.file_id WHERE k.id=$i;";
+FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i;";
         cmd.Parameters.AddWithValue("$i", chunkId);
         using SqliteDataReader r = cmd.ExecuteReader();
         if (!r.Read()) return;

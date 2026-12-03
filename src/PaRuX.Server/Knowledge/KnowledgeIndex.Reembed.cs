@@ -13,7 +13,8 @@ public sealed partial class KnowledgeIndex
     public const int DefaultReembedLimit = 250_000;
 
     // The "File: name" passage never carries a vector, so it is not counted as missing.
-    private const string EmbeddablePassage = "COALESCE(heading,'')<>'file name'";
+    private const string EmbeddablePassage = "COALESCE(heading,'')<>'file name'"
+        + " AND file_id IN (SELECT id FROM kn_searchable_files)";
 
     /// <summary>Counts passages whose vector matches the embedder in use (Current), came from another one (Stale) or is absent (Missing).</summary>
     public KnowledgeEmbeddingState EmbeddingState()
