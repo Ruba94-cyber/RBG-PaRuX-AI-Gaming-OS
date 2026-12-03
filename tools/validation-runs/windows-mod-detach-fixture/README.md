@@ -15,21 +15,35 @@ hosts or invocation without the exact opt-in never create fixture files. The
 tool attempts scoped, nonrecursive cleanup; changed content stops cleanup
 instead of being removed. An interrupted run can leave inert fixtures.
 
-The test holds open ordinary fixture directory and file handles, confirms a
-competing write/delete-access open is share-denied, verifies independent
-single-link backup and live file identity and content, sets disposition only
-on the reviewed live handle, closes it, and requires Win32 `ERROR_FILE_NOT_FOUND`
-at the original name while the fixture parent remains held. The backup and
-unrelated file are checked against original content; the backup also reopens
-at its original name.
+The test pins each ordinary ancestor top-down from the fixed drive root.
+It retains directory handles without write/delete sharing, checks the
+normalized volume-GUID name beneath the held parent, and rechecks retained
+directory identities. It opens only generated fixture leaves and checks that
+the live ZIP, independent backup and synthetic receipt are ordinary
+single-link files, with the exact names, distinct identities and expected
+bounded SHA-256. The fixture includes a same-bytes stale-ID refusal,
+wrong-digest and wrong-leaf refusals, and an ordinary hard-linked alias of its
+own unrelated fixture file. It checks write/delete sharing refusal, sets
+disposition only on the reviewed live handle, closes it, then requires Win32
+`ERROR_FILE_NOT_FOUND` under the still-held parent. Backup and receipt must
+reopen with their retained identities and bytes; both unrelated ZIPs must be
+unchanged. The hard-link cleanup has its own exact identity and link-count
+check and also uses only the retained alias handle.
 
-A PASS is evidence only for this primitive on this test host. It does not
-validate production ancestor/reparse race defenses, games/process policy,
-general rollback, power-failure behavior, other filesystems, or PaRuX detach
-readiness. No production detach API is enabled. Linux can compile the program
-and verify NOT RUN, not execute the Windows assertions.
+A PASS is evidence only for this disposable primitive on that Windows host.
+The fixture does not create a reparse point or prove behavior under actively
+raced metadata changes; the chain rejects reparse handles, but a separate
+native negative fixture would be needed to exercise that condition.
+It does not validate production path admission/ACLs, process or Gaming state,
+cross-volume archives, crash durability, loader behavior, or actual mod
+disable and rollback. There is no production route. Do not call it from a
+real game directory or loosen ACLs to make it pass. Diagnostic only; Windows
+execution and assertions are **NOT RUN** as part of this source change.
 
 Primary references: [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
 [GetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle),
+[GetFinalPathNameByHandleW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew),
+[GetVolumeInformationByHandleW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationbyhandlew),
+[CreateHardLinkW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createhardlinkw),
 [FILE_DISPOSITION_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info), and
 [SetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle).

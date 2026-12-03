@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 
 return Fixture.Run(args);
 
-internal static class Fixture
+internal static partial class Fixture
 {
     private const uint Read = 0x80000000, Write = 0x40000000, Delete = 0x00010000;
     private const uint ShareRead = 1, AllShare = 7, OpenExisting = 3;
@@ -83,72 +83,98 @@ internal static class Fixture
         string root = Directory.CreateTempSubdirectory("parux-detach-fixture-").FullName;
         string mods = Path.Combine(root, "fixture-mods");
         string recovery = Path.Combine(root, "fixture-private");
-        string live = Path.Combine(mods, "parux-owned.zip");
-        string archive = Path.Combine(recovery, "recovery.inactive-backup");
-        string sibling = Path.Combine(mods, "unrelated.zip");
+        const string liveName = "parux-owned.zip", backupName = "recovery.inactive-backup",
+            receiptName = "synthetic-receipt.json", siblingName = "unrelated.zip", twinName = "same-bytes.zip";
+        string live = Path.Combine(mods, liveName);
+        string archive = Path.Combine(recovery, backupName);
+        string receipt = Path.Combine(recovery, receiptName);
+        string sibling = Path.Combine(mods, siblingName);
+        string twin = Path.Combine(mods, twinName);
         var dirs = new List<string> { root };
         var files = new List<(string Path, byte[] Digest)>();
         try
         {
-            Check(PlainDirectoryAncestry(root), "Fixture root was not a plain directory.");
-            using var rootPin = PinDirectory(root);
+            using var rootChain = new HeldFixtureChain(root);
             Directory.CreateDirectory(mods);
             dirs.Add(mods);
             Directory.CreateDirectory(recovery);
             dirs.Add(recovery);
-            using var modsPin = PinDirectory(mods);
-            using var recoveryPin = PinDirectory(recovery);
+            using var modsChain = new HeldFixtureChain(mods);
+            using var recoveryChain = new HeldFixtureChain(recovery);
 
             byte[] data = MakeZip("owned inert data fixture"u8);
             byte[] unrelatedData = MakeZip("unrelated inert data fixture"u8);
-            byte[] digest = SHA256.HashData(data), unrelatedDigest = SHA256.HashData(unrelatedData);
+            byte[] receiptData = "{\"scope\":\"disposable fixture only\"}"u8.ToArray();
+            byte[] digest = SHA256.HashData(data), unrelatedDigest = SHA256.HashData(unrelatedData),
+                receiptDigest = SHA256.HashData(receiptData);
             Create(live, data, digest, files);
             Create(archive, data, digest, files);
+            Create(receipt, receiptData, receiptDigest, files);
             Create(sibling, unrelatedData, unrelatedDigest, files);
+            Create(twin, data, digest, files);
 
-            NativeFileInfo archivalInfo;
-            using (var archivalHandle = OpenChecked(archive, Read))
-            using (var archivalStream = new FileStream(archivalHandle, FileAccess.Read))
+            CheckOwnedHardLinkRefusal(modsChain, siblingName, unrelatedDigest);
+            var (archiveHandle, archiveIdentity) = recoveryChain.OpenLeaf(backupName, Read);
+            using (archiveHandle)
             {
-                archivalInfo = ReadInfo(archivalHandle);
-                using (var liveHandle = OpenChecked(live, Read | Delete))
-                using (var liveStream = new FileStream(liveHandle, FileAccess.Read))
+                var (receiptHandle, receiptIdentity) = recoveryChain.OpenLeaf(receiptName, Read);
+                using (receiptHandle)
                 {
-                    var liveInfo = ReadInfo(liveHandle);
-                    Check(liveInfo.Volume == archivalInfo.Volume &&
-                        (liveInfo.IndexHigh, liveInfo.IndexLow) != (archivalInfo.IndexHigh, archivalInfo.IndexLow),
-                        "Fixture backup was not a distinct file on the expected NTFS volume.");
-                    Check(Matches(archivalStream, digest) && Matches(liveStream, digest),
-                        "The two held fixture digests did not match.");
-                    steps.Add("Held regular single-link live and backup files are distinct and match SHA-256.");
-
-                    RequiresError(root, Delete, BackupSemantics, SharingViolation, "Fixture root delete access was not share-denied.");
-                    RequiresError(mods, Delete, BackupSemantics, SharingViolation, "Fixture mod parent delete access was not share-denied.");
-                    RequiresError(recovery, Delete, BackupSemantics, SharingViolation, "Fixture recovery parent delete access was not share-denied.");
-                    foreach (string path in new[] { live, archive })
+                    var (liveHandle, liveIdentity) = modsChain.OpenLeaf(liveName, Read | Delete);
+                    using (liveHandle)
                     {
-                        RequiresError(path, Write, 0, SharingViolation, "A competing write open was not share-denied.");
-                        RequiresError(path, Delete, 0, SharingViolation, "A competing delete/rename access open was not share-denied.");
-                    }
-                    steps.Add("Held fixture directory and file handles refused competing delete access; file write access was also refused.");
+                        Check(liveIdentity.VolumeSerial == archiveIdentity.VolumeSerial &&
+                            archiveIdentity.VolumeSerial == receiptIdentity.VolumeSerial &&
+                            !liveIdentity.SameFile(archiveIdentity) && !liveIdentity.SameFile(receiptIdentity) &&
+                            !archiveIdentity.SameFile(receiptIdentity), "The fixture live, backup and receipt were not independent.");
+                        ReviewHeldLeaf(modsChain, liveName, liveHandle, liveIdentity, digest);
+                        ReviewHeldLeaf(recoveryChain, backupName, archiveHandle, archiveIdentity, digest);
+                        ReviewHeldLeaf(recoveryChain, receiptName, receiptHandle, receiptIdentity, receiptDigest);
+                        steps.Add("Pinned every ordinary fixture ancestor; live ZIP, separate backup and receipt matched exact held identities and SHA-256.");
 
-                    byte disposition = 1; // Windows FILE_DISPOSITION_INFO contains one BOOLEAN.
-                    if (!SetFileInformationByHandle(liveHandle, FileDispositionInfo, ref disposition, 1))
-                        throw new Win32Exception(Marshal.GetLastPInvokeError());
+                        var wrongDigest = (byte[])digest.Clone();
+                        wrongDigest[0] ^= 1;
+                        RequireRefusal(() => ReviewHeldLeaf(modsChain, liveName, liveHandle, liveIdentity, wrongDigest),
+                            "The fixture accepted a wrong digest.");
+                        var (twinHandle, twinIdentity) = modsChain.OpenLeaf(twinName, Read);
+                        using (twinHandle)
+                        {
+                            Check(!twinIdentity.SameFile(liveIdentity) && DigestMatches(twinHandle, digest),
+                                "Stale selection fixture must have identical bytes and a distinct file ID.");
+                            RequireRefusal(() => ReviewHeldLeaf(modsChain, liveName, liveHandle,
+                                liveIdentity with { FileId = twinIdentity.FileId }, digest),
+                                "The fixture accepted a stale selection ID with identical bytes.");
+                        }
+                        RequireRefusal(() => modsChain.VerifyLeaf(liveHandle, twinName),
+                            "The fixture accepted a different held leaf name.");
+                        steps.Add("Wrong digest, stale same-byte file ID, wrong leaf and an owned hard-linked alias refused.");
+
+                        foreach (string dir in new[] { root, mods, recovery })
+                            RequiresError(dir, Delete, BackupSemantics, SharingViolation,
+                                "A retained fixture directory permitted competing delete access.");
+                        foreach (string path in new[] { live, archive, receipt })
+                        {
+                            RequiresError(path, Write, 0, SharingViolation, "A competing write open was not share-denied.");
+                            RequiresError(path, Delete, 0, SharingViolation, "A competing delete/rename access open was not share-denied.");
+                        }
+                        steps.Add("Held directory and file handles refused competing delete access; file write access was also refused.");
+
+                        rootChain.Recheck();
+                        ReviewHeldLeaf(recoveryChain, backupName, archiveHandle, archiveIdentity, digest);
+                        ReviewHeldLeaf(recoveryChain, receiptName, receiptHandle, receiptIdentity, receiptDigest);
+                        ReviewHeldLeaf(modsChain, liveName, liveHandle, liveIdentity, digest);
+                        SetFixtureDisposition(liveHandle);
+                    }
+
+                    modsChain.Recheck();
+                    RequiresError(live, Read, 0, FileNotFound, "The exact held live leaf was not positively absent after disposition.");
+                    CheckReopenedLeaf(recoveryChain, backupName, archiveIdentity, digest);
+                    CheckReopenedLeaf(recoveryChain, receiptName, receiptIdentity, receiptDigest);
+                    Check(SHA256.HashData(File.ReadAllBytes(sibling)).SequenceEqual(unrelatedDigest), "Unrelated fixture changed.");
+                    Check(SHA256.HashData(File.ReadAllBytes(twin)).SequenceEqual(digest), "Unrelated matching-bytes fixture changed.");
                 }
-                RequiresError(live, Read, 0, FileNotFound, "Closing the disposed handle did not give positive absence at the live fixture name.");
-                Check(SHA256.HashData(File.ReadAllBytes(sibling)).SequenceEqual(unrelatedDigest),
-                    "Unrelated fixture changed.");
-                archivalStream.Position = 0;
-                Check(Matches(archivalStream, digest), "Held independent recovery content changed.");
             }
-            using var reopenedBackup = OpenChecked(archive, Read);
-            using var reopenedStream = new FileStream(reopenedBackup, FileAccess.Read);
-            var reopenedInfo = ReadInfo(reopenedBackup);
-            Check((reopenedInfo.Volume, reopenedInfo.IndexHigh, reopenedInfo.IndexLow) ==
-                (archivalInfo.Volume, archivalInfo.IndexHigh, archivalInfo.IndexLow) && Matches(reopenedStream, digest),
-                "Independent backup identity or contents at its original name changed.");
-            steps.Add("Exact handle disposition removed only the original live name; backup and unrelated ZIP bytes remained.");
+            steps.Add("Exact held-handle disposition removed only the original live name; backup, receipt and unrelated ZIP bytes remained.");
         }
         finally
         {
@@ -176,6 +202,54 @@ internal static class Fixture
                 Directory.Delete(path, recursive: false);
             }
         }
+    }
+
+    private static void CheckReopenedLeaf(HeldFixtureChain chain, string leaf, HeldIdentity expected, byte[] digest)
+    {
+        var (handle, _) = chain.OpenLeaf(leaf, Read);
+        using (handle) ReviewHeldLeaf(chain, leaf, handle, expected, digest);
+    }
+
+    // Only a second name of an already-created inert file in this fixture's own directory.
+    private static void CheckOwnedHardLinkRefusal(HeldFixtureChain chain, string original, byte[] digest)
+    {
+        const string alias = "owned-fixture-link.zip";
+        var (originalHandle, originalIdentity) = chain.OpenLeaf(original, Read);
+        using (originalHandle) ReviewHeldLeaf(chain, original, originalHandle, originalIdentity, digest);
+        string aliasPath = Path.Combine(chain.AbsolutePath, alias);
+        if (!CreateHardLinkW(aliasPath, Path.Combine(chain.AbsolutePath, original), IntPtr.Zero))
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+
+        try
+        {
+            RequireRefusal(() =>
+            {
+                var (admitted, _) = chain.OpenLeaf(alias, Read);
+                admitted.Dispose();
+            }, "A hard-linked fixture alias was admitted as single-link.");
+        }
+        finally
+        {
+            // Negative-test cleanup only: positively two names for this owned original,
+            // exact fixture alias, same ID and digest; no path-based delete fallback.
+            chain.Recheck();
+            using var handle = OpenNative(aliasPath, Read | Delete, 0, ShareRead);
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastPInvokeError());
+            var identity = HeldInfo(handle, directory: false, expectedLinks: 2);
+            Check(identity.SameFile(originalIdentity) &&
+                string.Equals(identity.FinalName, JoinName(chain.Tail.FinalName, alias), StringComparison.OrdinalIgnoreCase) &&
+                DigestMatches(handle, digest), "Fixture alias cleanup did not match the created alias.");
+            SetFixtureDisposition(handle);
+        }
+        RequiresError(aliasPath, Read, 0, FileNotFound, "The fixture alias was not removed by exact handle.");
+        CheckReopenedLeaf(chain, original, originalIdentity, digest);
+    }
+
+    private static void SetFixtureDisposition(SafeFileHandle handle)
+    {
+        byte disposition = 1; // Windows FILE_DISPOSITION_INFO is one BOOLEAN.
+        if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref disposition, 1))
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
     }
 
     private static void Create(string path, byte[] bytes, byte[] digest, List<(string, byte[])> files)
