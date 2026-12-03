@@ -8,12 +8,12 @@ plan records the later signed 4.10.0 release, which does not certify subsequent 
 | Gate | Current evidence |
 |---|---|
 | Requirements and gap closure | Reconciliation in progress; no full mandatory totals yet |
-| Selected automated tests | [Current diagnostic](TEST_RESULTS.md): 1,185 PASS / 1 FAIL, same Linux folder-lock failure as older baseline. [Earlier curated Linux regression](validation/CONTINUATION_REGRESSION_2026-12-03.md): 1,042/1,042 at `0095fd63`; exact Android technical APK snapshot tests 103/103 separately. See the traceability matrix for individual evidence boundaries; the mandatory suite is not complete |
+| Selected automated tests | [Current diagnostic](TEST_RESULTS.md): 1,185 PASS / 1 FAIL, same Linux folder-lock failure as older baseline. [Earlier curated Linux regression](validation/CONTINUATION_REGRESSION_2026-12-03.md): 1,042/1,042 at `0095fd63`; exact Android technical APK snapshot tests 113/113 separately. See the traceability matrix for individual evidence boundaries; the mandatory suite is not complete |
 | Critical branch coverage | [Current scoped Linux measurement](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md): 2,515/3,470 branches (72.48%) with all 1,185 selected tests passed, excluding the separately reported platform-specific diagnostic from this measurement, below 90%; no full-candidate coverage claim |
 | Native Windows, Corporate clean PC and Gaming hardware | Not verified on current source; Corporate archive-bound results and a host prerequisite inventory are available |
-| Android companion | Gradle unit tests 103/103; unsigned technical APK rebuilt and source embedded in the APK at `878ce334`. Paired-device acceptance, including persistence after restart, has not run |
+| Android companion | [113/113 Gradle unit tests and unsigned artifact inspection](validation/ANDROID_UNSIGNED_CHECKPOINT_2026-12-03.md) at `299b993c`. Paired-device acceptance, including persistence after restart, has not run |
 | UX, security audit and performance | No current release-wide sign-off. The .NET Core dependency audit reported no vulnerable NuGet dependencies for the tested package graph; it does not cover WinUI, Android, native assets or product behavior |
-| Artifacts and signing handoff | Technical APK: 4,541,326 bytes; SHA-256 `2499f8fdf5a310b0fad84dc3d13d21a2d0eeb736704addfce5cbfb35973085c3`. Android version metadata is technical, not an official new release version. The [pre-signing inventory](../tools/validation-runs/PRE-SIGNING-INVENTORY.md) matched the exact supplied Android receipt and is blocked on missing MSI/Corporate artifacts; no complete candidate set or signing handoff |
+| Artifacts and signing handoff | Technical APK: 4,542,610 bytes; SHA-256 `680bc5555b3af5f9fc1608d5fb38e1a02127b295170ef14c683828f9a0c20e8b`. Android version metadata is technical, not an official new release version. The [pre-signing inventory](../tools/validation-runs/PRE-SIGNING-INVENTORY.md) matched the exact supplied Android receipt and is blocked on missing MSI/Corporate artifacts; no complete candidate set or signing handoff |
 
 ## Candidate evidence dashboard
 

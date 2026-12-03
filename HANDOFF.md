@@ -1,5 +1,7 @@
 ## 2026-12-03 — Latest scoped development checkpoint
 
+Current technical Android package: [source-bound unsigned inspection and 113 tests](docs/validation/ANDROID_UNSIGNED_CHECKPOINT_2026-12-03.md). It does not replace the missing Windows/Corporate set or the physical paired-device acceptance.
+
 See [current development status](docs/DEVELOPMENT_STATUS.md) and
 [gap reconciliation](docs/gap-reconciliation.json). Resume from current main
 instead of repeating older checks. Exact-scope emulator restore review has no writer;

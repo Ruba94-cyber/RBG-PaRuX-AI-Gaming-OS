@@ -7,6 +7,10 @@ Not a release or a ready-for-signing candidate. See [current verification](docs/
 - Show controller button labels when Windows reports one for the selected device; keep raw indexes available.
 - Recheck the same Corporate text model once after clearing idle retrieval memory when measured fit is too small, without relaxing the memory limit.
 
+- Keep interrupted or failed Android stream tails visible only in that session; do not save, replay, or use them as completed context.
+- Bound Local API response sizes and raw Chat SSE framing, without changing provider approval or automatic cloud eligibility.
+- Refuse ambiguous or changed Playnite configuration before applying or rolling back the selected Aniki theme.
+
 ## 4.10.0 (release, 2026-11-30)
 
 Supersedes `4.9.0` (MSI, Android APK, signed update manifest; Corporate Lite stays at 4.9.0). Details and known limits: `docs/RELEASE_NOTES_4.10.0.md`.

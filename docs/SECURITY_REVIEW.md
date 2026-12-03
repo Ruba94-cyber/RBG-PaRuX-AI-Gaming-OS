@@ -1,3 +1,25 @@
+## Current candidate gate (2026-12-03)
+
+**Not signed off.** Selected source and fixture results do not cover the complete
+distributed Windows, Corporate and Android artifact set. The current dependency
+scope, resources and native runtime policy must each be verified on the matching
+candidate artifact.
+
+- Managed PyTorch lock admission limits new builds in reviewed binary-only
+  scopes (`51d71f4a`); source-capable engine lock closures and native onboarding
+  are not certified.
+- Signed download URLs are redacted from the transfer source summary; encrypted
+  recovery and platform-specific acceptance remain separate (`bf6bb3ed`).
+- Local compatible API bounds individual SSE messages and buffered provider
+  responses before returning them (`73efb1b2`, `776c3985`); tested with inert
+  content, not a deployed inference provider or a product-wide load exercise.
+- Structured archive member coordinates, typed IPC and owner-bound byte
+  previews are partial boundaries. They do not prove the missing native
+  decoder sandbox or authorize writes to game-save folders.
+- Current public repository pattern checks are a narrow publication guard, not
+  a secrets scanning, vulnerability severity or package supply-chain sign-off.
+  Historical review details below remain tied to their own revisions.
+
 # PaRuX Release Security Review (gate SEC-001)
 
 Date: 2026-11-09 (original read-only pass); remediation status and scanner results updated 2026-11-13
