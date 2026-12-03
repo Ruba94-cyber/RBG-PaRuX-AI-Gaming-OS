@@ -126,4 +126,24 @@ public sealed class FirstModelRecommendationPresenterTests
         updated.RecommendedId = null;
         Assert.Equal((null, false), FirstModelRecommendationPresenter.ResolveSelection(updated, "missing-model"));
     }
+
+    [Theory]
+    [InlineData(false, "Already on this PC. No download is needed.", "Verify local Chat", "Settings > Use for")]
+    [InlineData(true, "Già presente su questo PC. Non serve scaricarlo.", "Verifica la Chat locale", "Impostazioni > Usa per")]
+    public void Installed_model_without_a_repository_is_reported_as_present_not_verified(
+        bool italian, string presence, string verify, string manualSettings)
+    {
+        var local = new FirstModelCandidate
+        {
+            Model = new RecommendedModel { Id = "managed-starter", Title = "Local model", HuggingFaceRepoId = string.Empty },
+            IsInstalled = true,
+            IsCurrentlyAssigned = true,
+            AssignedRole = "standard"
+        };
+        var advice = new FirstModelAdvice { Candidates = new() { local } };
+        Assert.Equal(presence, FirstModelRecommendationPresenter.Reason(local, advice, italian));
+        string guidance = FirstModelRecommendationPresenter.InstalledChatGuidance(italian);
+        Assert.Contains(verify, guidance);
+        Assert.Contains(manualSettings, guidance);
+    }
 }

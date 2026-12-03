@@ -224,7 +224,8 @@ namespace PaRuX.Views
                 ? T("Choose a compatible chat model in Model Hub.", "Scegli un modello di chat compatibile nel Model Hub.")
                 : selectedIsRecommended
                 ? FirstModelRecommendationPresenter.Headline(selected, advice, UiText.IsItalian)
-                : T("Selected model: ", "Modello selezionato: ") + selected.Model.Title + ". " + selected.Reason
+                : T("Selected model: ", "Modello selezionato: ") + selected.Model.Title + ". "
+                  + (selected.IsInstalled ? FirstModelRecommendationPresenter.Reason(selected, advice, UiText.IsItalian) : selected.Reason)
                   + T(" This is a fit estimate, not a task-quality winner; coding, vision, image and video tasks may use different models.", " È una stima di compatibilità, non il vincitore per qualità; programmazione, visione, immagini e video possono usare modelli diversi.");
             FirstModelHeadlineText.Visibility = Visibility.Visible;
 
@@ -234,14 +235,16 @@ namespace PaRuX.Views
                 {
                     selected.Model.ApproxParams + T(" parameters", " parametri"),
                     selected.Model.QuantHint,
-                    T("About ", "Circa ") + Gigabytes(selected.Model.EstimatedSizeBytes) + T(" download; the selected file may differ", " di download; il file selezionato può differire"),
+                    selected.IsInstalled ? string.Empty : T("About ", "Circa ") + Gigabytes(selected.Model.EstimatedSizeBytes) + T(" download; the selected file may differ", " di download; il file selezionato può differire"),
                     ModelDiscoverPolicy.ConfidenceLabel(selected.EstimateConfidence, UiText.IsItalian),
                     selected.HasComparableBenchmark && selected.MeasuredTokensPerSecond is double tps
                         ? $"{tps:0.1} tok/s " + T("measured", "misurati")
                         : T("Speed unmeasured", "Velocità non misurata")
                 }.Where(part => !string.IsNullOrWhiteSpace(part)));
+                if (selected.IsInstalled)
+                    FirstModelDetailText.Text += "\n" + FirstModelRecommendationPresenter.InstalledChatGuidance(UiText.IsItalian);
                 FirstModelDetailText.Visibility = Visibility.Visible;
-                if (FirstModelInstallButton != null)
+                if (FirstModelInstallButton != null && !selected.IsInstalled)
                     FirstModelInstallButton.Content = selectedIsRecommended
                         ? T("Get the recommended model", "Scarica il modello consigliato")
                         : T("Open selected model in Model Hub", "Apri il modello selezionato nel Model Hub");
@@ -253,7 +256,7 @@ namespace PaRuX.Views
                     FirstModelInstallButton.Content = T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub");
             }
 
-            ShowFirstModelActions(installable: true);
+            ShowFirstModelActions(installable: selected?.IsInstalled != true);
             ApplyFirstModelStorage(_modelBudget);
             RenderBundledOverview(BundledRuntimeOverviewPresenter.BuildOverview(_lastComponents, _modelAdvice));
         }
@@ -261,6 +264,14 @@ namespace PaRuX.Views
         private void ApplyFirstModelStorage(AiStorageBudgetStatus? budget)
         {
             if (FirstModelStorageText == null) return;
+            FirstModelCandidate? selected =
+                FirstModelRecommendationPresenter.ResolveSelection(_modelAdvice, _explicitlySelectedFirstModelId).Candidate;
+            if (selected?.IsInstalled == true && !HasBundledStandardPortableStarter(_modelAdvice))
+            {
+                FirstModelStorageText.Visibility = Visibility.Collapsed;
+                return;
+            }
+            FirstModelStorageText.Visibility = Visibility.Visible;
             if (budget == null)
             {
                 FirstModelStorageText.Text =
@@ -279,8 +290,6 @@ namespace PaRuX.Views
             FirstModelStorageText.Text = quota + "\n" + destination
                 + T("\nThese are current snapshots, not reservations; the exact model file may differ from the estimate.", "\nSono istantanee attuali, non prenotazioni; il file esatto del modello può differire dalla stima.");
 
-            FirstModelCandidate? selected =
-                FirstModelRecommendationPresenter.ResolveSelection(_modelAdvice, _explicitlySelectedFirstModelId).Candidate;
             if (selected != null && budget.DestinationFreeBytes is long available
                 && selected.Model.EstimatedSizeBytes > 0 && available < selected.Model.EstimatedSizeBytes)
             {
@@ -307,6 +316,9 @@ namespace PaRuX.Views
                 FindModelRequested?.Invoke(string.Empty);
                 return;
             }
+
+            // Presence is neither download authority nor verification of the configured Chat.
+            if (best.IsInstalled) return;
 
             string repoId = best.Model.HuggingFaceRepoId;
             if (!_stateMachine.TryHandoffToModelHub(repoId))

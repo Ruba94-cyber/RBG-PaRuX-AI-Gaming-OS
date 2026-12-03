@@ -34,8 +34,8 @@ namespace PaRuX.Services
         /// <summary>One short sentence, e.g. "Fits your 16 GB graphics card, so replies are fast."</summary>
         public static string Reason(FirstModelCandidate candidate, FirstModelAdvice advice, bool italian)
         {
-            if (candidate.Model.Id.StartsWith("local:", StringComparison.Ordinal))
-                return italian ? "È già sul tuo PC e pronto all'uso, senza download." : "Already on your PC and ready to use, no download needed.";
+            if (candidate.IsInstalled)
+                return italian ? "Già presente su questo PC. Non serve scaricarlo." : "Already on this PC. No download is needed.";
 
             string vram = Gb(advice.VramBytes), ram = Gb(advice.RamBytes);
             switch (candidate.Suitability)
@@ -56,6 +56,11 @@ namespace PaRuX.Services
 
         public static string Headline(FirstModelCandidate candidate, FirstModelAdvice advice, bool italian) =>
             (italian ? "Consigliato per il tuo PC: " : "Recommended for your PC: ") + candidate.Model.Title + ". " + Reason(candidate, advice, italian);
+
+        /// <summary>Inventory presence does not prove that the configured local Chat can answer.</summary>
+        public static string InstalledChatGuidance(bool italian) => italian
+            ? "Per controllare se la Chat locale risponde, usa Verifica la Chat locale. Per cambiare il modello di Chat, usa Impostazioni > Usa per quando le impostazioni sono disponibili."
+            : "To check whether local Chat can answer, select Verify local Chat. To change the Chat model, use Settings > Use for when Settings is available.";
 
         /// <summary>Label for the single empty-chat button when no model is installed.</summary>
         public static string GetModelButtonText(FirstModelAdvice? advice, bool italian)
