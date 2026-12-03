@@ -38,6 +38,31 @@ checks have been mapped. A Linux or emulator pass does not replace a native or h
 - [Release readiness](RELEASE_READINESS.md) reports current gates; [QA evidence](QA_EVIDENCE.md) contains
   dated reference-PC history, not proof for a subsequent revision.
 
+### Portable game abrupt-exit fixture
+
+Run against an exact clean checkout in an authorized disposable test profile.
+It requires the trusted project .NET SDK and more than 256 MiB available on
+the temporary test volume. It builds/tests only fixture data: the two test
+rows terminate their own spawned test process, never a live PaRuX instance.
+They compare state before and after the folder rename and library write, and
+verify read-only inspection and unchanged fixture bytes. On Windows in a
+dedicated PowerShell session, execute this block from the repository root:
+
+```powershell
+$env:PARUX_PORTABLE_INSTALL_TEST_DOTNET = (Get-Command dotnet -CommandType Application).Source
+$env:PARUX_RUN_PORTABLE_INSTALL_PROCESS_TESTS = '1'
+try {
+  dotnet test tests/PaRuX.Server.Tests -c Release --filter 'FullyQualifiedName~PortableGameInstallProcessRestartTests.Kill_owned_install_host_and_inspect_exact_restart_boundary_without_repair' --logger 'trx;LogFileName=portable-process-restart.trx'
+  if ($LASTEXITCODE -ne 0) { throw "Portable restart fixture failed." }
+} finally {
+  Remove-Item Env:PARUX_RUN_PORTABLE_INSTALL_PROCESS_TESTS,Env:PARUX_PORTABLE_INSTALL_TEST_DOTNET -ErrorAction SilentlyContinue
+}
+```
+
+A passing Linux run does not prove this Windows lane. An actual power loss,
+physical game execution, and desktop Downloads interaction are separate
+scenarios; do not run this opt-in against real app/profile data.
+
 Record PASS, FAIL, NOT RUN, BLOCKED or reasoned NOT APPLICABLE separately, with exact source and
 artifact identity. Capture actionable warnings, use sanitized evidence, and do not loosen assertions
 to turn a failure into a pass. Anything not executed stays NOT RUN or BLOCKED.
