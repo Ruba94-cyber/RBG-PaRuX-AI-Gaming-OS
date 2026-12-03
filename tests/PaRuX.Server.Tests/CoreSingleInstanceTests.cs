@@ -8,18 +8,30 @@ public sealed class CoreSingleInstanceTests
     [Fact]
     public void Core_mutex_name_is_stable_per_data_root_and_differs_from_the_app_name()
     {
-        string a = SingleInstanceGuard.CoreMutexNameFor(@"C:\Tools\PaRuX\PaRuXData");
-        Assert.Equal(a, SingleInstanceGuard.CoreMutexNameFor(@"c:\tools\parux\paruxdata\"));
-        Assert.NotEqual(a, SingleInstanceGuard.CoreMutexNameFor(@"E:\PaRuX\PaRuXData"));
-        Assert.NotEqual(a, SingleInstanceGuard.AppMutexNameFor(@"C:\Tools\PaRuX\PaRuXData"));
+        string root = Path.Combine(Path.GetTempPath(), "Tools", "PaRuX", "PaRuXData");
+        string alias = Path.Combine(Path.GetDirectoryName(root)!, ".", "PaRuXData") + Path.DirectorySeparatorChar;
+        string a = SingleInstanceGuard.CoreMutexNameFor(root);
+        Assert.Equal(a, SingleInstanceGuard.CoreMutexNameFor(alias));
+        Assert.NotEqual(a, SingleInstanceGuard.CoreMutexNameFor(Path.Combine(Path.GetTempPath(), "other-data")));
+        Assert.NotEqual(a, SingleInstanceGuard.AppMutexNameFor(root));
         Assert.StartsWith(@"Local\PaRuX.Core.SingleInstance.", a, StringComparison.Ordinal);
         Assert.DoesNotContain("Tools", a, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
+    public void The_mutex_scope_uses_the_host_path_case_policy()
+    {
+        string upper = Path.Combine(Path.GetTempPath(), "PaRuXData");
+        string lower = Path.Combine(Path.GetTempPath(), "paruxdata");
+        Assert.Equal(OperatingSystem.IsWindows(),
+            string.Equals(SingleInstanceGuard.CoreMutexNameFor(upper), SingleInstanceGuard.CoreMutexNameFor(lower), StringComparison.Ordinal));
+        Assert.Equal(OperatingSystem.IsWindows(),
+            string.Equals(SingleInstanceGuard.AppMutexNameFor(upper), SingleInstanceGuard.AppMutexNameFor(lower), StringComparison.Ordinal));
+    }
+
+    [WindowsMutexFact]
     public void Second_acquire_of_the_same_name_is_refused_until_the_first_is_released()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string name = SingleInstanceGuard.CoreMutexNameFor(
             Path.Combine(Path.GetTempPath(), "parux-core-" + Guid.NewGuid().ToString("N")));
         // Mutex ownership is per thread, but the "already exists" answer is per name, so a
@@ -58,7 +70,7 @@ public sealed class CoreSingleInstanceTests
         string installed = SingleInstanceGuard.AppMutexNameFor(Path.Combine(Path.GetTempPath(), "Installed", "PaRuX"));
         Assert.NotEqual(corporate, installed);
         Assert.Equal(corporate, SingleInstanceGuard.AppMutexNameFor(
-            Path.Combine(Path.GetTempPath(), "corp", "paruxdata") + Path.DirectorySeparatorChar));
+            Path.Combine(Path.GetTempPath(), "Corp", "PaRuXData") + Path.DirectorySeparatorChar));
         Assert.StartsWith("Local", corporate, StringComparison.Ordinal);
         Assert.Contains("PaRuX.App.SingleInstance.", corporate, StringComparison.Ordinal);
     }
@@ -71,6 +83,14 @@ public sealed class CoreSingleInstanceTests
         int name = app.IndexOf("string mutexName = PaRuX.Contracts.SingleInstanceGuard.AppMutexNameFor(AppPaths.PaRuXRoot);", StringComparison.Ordinal);
         int debug = app.IndexOf("#if DEBUG", StringComparison.Ordinal);
         Assert.True(name > 0 && (debug < 0 || name < debug), "The data-root scoped name must be set outside the DEBUG-only block.");
+    }
+
+    private sealed class WindowsMutexFactAttribute : FactAttribute
+    {
+        public WindowsMutexFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows()) Skip = "Native Windows mutex ownership was not run on this host.";
+        }
     }
 
     private static string Read(params string[] path)

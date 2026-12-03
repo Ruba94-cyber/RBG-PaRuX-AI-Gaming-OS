@@ -22,8 +22,10 @@ public static class SingleInstanceGuard
     private static string Scope(string dataRoot)
     {
         string normalized = Path.GetFullPath(dataRoot)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            .ToUpperInvariant();
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // Keep the existing Windows identity, but do not collapse two distinct
+        // directory names on the supported case-sensitive Unix test/runtime path.
+        if (OperatingSystem.IsWindows()) normalized = normalized.ToUpperInvariant();
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..16];
     }
 
