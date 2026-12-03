@@ -64,7 +64,11 @@ public sealed class SeptemberCloseoutHardeningContractTests
         Assert.Contains("RelationCalls = \"CALLS\"", repoIndex, StringComparison.Ordinal);
         Assert.Contains("ProbeGitHistory", repoIndex, StringComparison.Ordinal);
         Assert.Contains("HistoryBoost", repoIndex, StringComparison.Ordinal);
-        Assert.Contains("_index.ReindexFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved, cancellationToken)", semantic, StringComparison.Ordinal);
+        Assert.Contains("_index.ReindexVerifiedFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved,", semantic, StringComparison.Ordinal);
+        Assert.Contains("cancellationToken, path => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null)", semantic, StringComparison.Ordinal);
+        // The legacy full-rebuild branch still projects current.Keys. The
+        // incremental batch must not switch back to the unchecked overload.
+        Assert.DoesNotContain("_index.ReindexFiles(root, graphChangedPaths", semantic, StringComparison.Ordinal);
         Assert.DoesNotContain("_index.ReindexFile(root, path)", semantic, StringComparison.Ordinal);
     }
 
