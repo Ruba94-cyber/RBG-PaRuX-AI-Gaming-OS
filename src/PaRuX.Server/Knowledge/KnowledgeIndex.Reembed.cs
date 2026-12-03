@@ -6,7 +6,7 @@ namespace PaRuX.Server.Knowledge;
 /// Vector bookkeeping and the bounded, cancellable re-embed used when the person changes the embedder. A passage's vector is
 /// tagged with the embedder that made it (<c>embed_key</c>); search only uses vectors from the embedder in use, so two models of
 /// the same dimension are never mixed. Re-embedding replaces a vector only after a valid new one exists; a failed or cancelled run
-/// leaves the old vector and every passage's text untouched.
+/// leaves the old vectors in uncommitted batches and every passage's text untouched.
 /// </summary>
 public sealed partial class KnowledgeIndex
 {
@@ -62,7 +62,7 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
 
     /// <summary>
     /// Embeds every passage that lacks a vector from the embedder in use, in batches. Bounded by <paramref name="maxChunks"/>,
-    /// cancellable between batches (the work done so far is kept and consistent), paced by the plan's throttle. Throws
+    /// cancellable before a batch commits (earlier committed batches are kept), paced by the plan's throttle. Throws
     /// <see cref="InvalidOperationException"/> when no embedder is usable. A damaged index file is moved aside (see
     /// <see cref="RecoverFromCorruption"/>) and reported through <see cref="KnowledgeReembedResult.RecoveredFromCorruption"/>.
     /// </summary>
@@ -115,33 +115,44 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
                 IReadOnlyList<float[]?> vectors;
                 try { vectors = embedder.TryEmbedBatch(batch.Select(b => b.text).ToList()); }
                 catch (Exception) { vectors = new float[]?[batch.Count]; }
+                ct.ThrowIfCancellationRequested();
                 if (vectors.Count != batch.Count) vectors = new float[]?[batch.Count];
 
-                int updatedBefore = updated;
+                int batchUpdated = 0, batchFailed = 0;
                 lock (_gate)
                 {
+                    ct.ThrowIfCancellationRequested();
                     using SqliteConnection c = Open();
                     using SqliteTransaction tx = c.BeginTransaction();
                     for (int i = 0; i < batch.Count; i++)
                     {
+                        ct.ThrowIfCancellationRequested();
                         float[]? v = vectors[i];
-                        if (v == null || v.Length != dims || !v.All(float.IsFinite)) { failed++; continue; }
+                        ct.ThrowIfCancellationRequested();
+                        if (v == null || v.Length != dims || !v.All(float.IsFinite)) { batchFailed++; continue; }
                         using SqliteCommand up = c.CreateCommand();
                         up.Transaction = tx;
                         up.CommandText = "UPDATE kn_chunks SET embedding=$v, embed_key=$k WHERE id=$id;";
                         up.Parameters.AddWithValue("$v", ToBlob(v)); up.Parameters.AddWithValue("$k", key); up.Parameters.AddWithValue("$id", batch[i].id);
-                        updated += up.ExecuteNonQuery();
+                        batchUpdated += up.ExecuteNonQuery();
                     }
+                    // Disposing the uncommitted transaction rolls back the entire in-flight batch.
+                    ct.ThrowIfCancellationRequested();
                     tx.Commit();
                 }
+                // Report only what survived the transaction, even when Stop arrives right after committing.
                 processed += batch.Count;
-                emptyInARow = updated == updatedBefore ? emptyInARow + 1 : 0;
+                updated += batchUpdated;
+                failed += batchFailed;
+                emptyInARow = batchUpdated == 0 ? emptyInARow + 1 : 0;
                 progress?.Report(new KnowledgeReembedProgress("running", processed, updated, failed, total));
                 if (_options.ThrottleMilliseconds > 0) await Task.Delay(_options.ThrottleMilliseconds, ct).ConfigureAwait(false);
                 else await Task.Yield();
                 if (stopAfterEmptyBatches > 0 && emptyInARow >= stopAfterEmptyBatches) break;
             }
+            ct.ThrowIfCancellationRequested();
             int remaining = CountTargets(key, missingOnly);
+            ct.ThrowIfCancellationRequested();
             return new KnowledgeReembedResult(processed, updated, failed, remaining, false, processed >= maxChunks && remaining > 0, false);
         }
         catch (OperationCanceledException)

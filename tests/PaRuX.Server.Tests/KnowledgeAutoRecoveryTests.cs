@@ -194,20 +194,33 @@ public sealed class KnowledgeAutoRecoveryTests : IDisposable
         var e = new FlakyEmbedder { Healthy = false };
         Rig r = NewRig(e);
         await r.Index.IndexFolderAsync("s", Docs("gamma", 10), null, null, default);
+        int missingBeforeRepair = r.Index.EmbeddingState().Missing;
+        int repairBatchSize = r.Svc.BuildOptions().EmbedBatchSize;
+        int secondRepairBatch = e.Batches + 2;
         e.Healthy = true;
-        var gate = new ManualResetEventSlim(false);
-        e.OnBatch = n => { if (n == 1) gate.Wait(5000); };
+        using var gate = new ManualResetEventSlim(false);
+        var enteredSecondBatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        e.OnBatch = n =>
+        {
+            if (n != secondRepairBatch) return;
+            enteredSecondBatch.TrySetResult();
+            gate.Wait(TimeSpan.FromSeconds(10));
+        };
 
         Assert.True(r.Svc.TryAutoRecoverTick());
-        await Task.Delay(100);
-        Assert.True(r.Svc.CancelReembed());
-        gate.Set();
+        try
+        {
+            await enteredSecondBatch.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(r.Svc.CancelReembed());
+        }
+        finally { gate.Set(); }
         await Settle(r.Svc);
 
         Assert.Equal("cancelled", r.Svc.ReembedStatus.State);
         Assert.Equal("cancelled", r.Svc.RecoveryStatus.State);
         int remaining = r.Index.EmbeddingState().Missing;
-        Assert.True(remaining > 0 && remaining < r.Index.EmbeddingState().TotalChunks);   // consistent: finished batches kept
+        Assert.Equal(missingBeforeRepair - repairBatchSize, remaining);                  // first committed batch kept; second rolled back
+        Assert.True(remaining > 0);
         r.Now += TimeSpan.FromHours(3);
         Assert.False(r.Svc.TryAutoRecoverTick());                                          // respected
         Assert.Equal(remaining, r.Index.EmbeddingState().Missing);
