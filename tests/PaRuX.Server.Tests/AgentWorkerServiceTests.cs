@@ -263,7 +263,9 @@ public sealed class AgentWorkerServiceTests : IDisposable
 
         await executing.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.True(client.CancellationObserved.Task.IsCompleted);
-        Assert.Equal(AgentTaskStatus.Cancelled, store.Get(task.Id)!.Status);
+        AgentTaskDto? cancelled = store.Get(task.Id);
+        Assert.Equal(AgentTaskStatus.Cancelled, cancelled!.Status);
+        Assert.Null(cancelled.ResultJson);
     }
 
     [Fact]
@@ -406,14 +408,18 @@ public sealed class AgentWorkerServiceTests : IDisposable
         public async Task<CompletionResult> CompleteAsync(string systemPrompt, string userPrompt, CancellationToken cancellationToken)
         {
             int call = Interlocked.Increment(ref _calls);
+            Task blocked = Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             if (call == 1) Started.TrySetResult();
             else if (call == 2) SecondStarted.TrySetResult();
-            using CancellationTokenRegistration registration = cancellationToken.Register(() =>
+            try { await blocked; }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                // Record observation before the fake returns, not via a second
+                // registration whose dispatch can race disposal on this continuation.
                 CancellationObserved.TrySetResult();
                 if (call == 2) SecondCancellationObserved.TrySetResult();
-            });
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                throw;
+            }
             return CompletionResult.Ok("unexpected completion");
         }
     }
