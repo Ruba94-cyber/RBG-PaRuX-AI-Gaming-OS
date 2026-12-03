@@ -57,7 +57,12 @@ public sealed class KnowledgeSkillsTests : IDisposable
         var settings = new KnowledgeSettingsStore(Path.Combine(_root, "s.json"));
         var handler = new FakeHandler(_ => Encoding.UTF8.GetBytes("not the pinned model"));
         string runtime = Path.Combine(_root, "rr");
-        using var service = new RerankerService(runtime) { Downloader = new PinnedModelDownloader(handler, settings) };
+        using var service = new RerankerService(runtime)
+        {
+            SettingsOverrideForTests = settings,
+            PreparePackForTests = (workspace, ct) => PinnedRetrievalPackStage.PrepareFixtureAsync(workspace,
+                PinnedRetrievalPackStage.Engine.MiniLmReranker, PinnedModelManifest.RerankerMsMarcoMiniLm, handler, settings, ct)
+        };
         await Assert.ThrowsAsync<ModelIntegrityException>(() => service.InstallEngineAsync(null, CancellationToken.None));
         Assert.False(service.IsInstalled);
         Assert.False(File.Exists(Path.Combine(runtime, "model.onnx")));
@@ -70,8 +75,19 @@ public sealed class KnowledgeSkillsTests : IDisposable
         var settings = new KnowledgeSettingsStore(Path.Combine(_root, "s.json"));
         settings.Save(new KnowledgeSettings { StrictOffline = true });
         var handler = new FakeHandler(_ => Array.Empty<byte>());
-        using var service = new RerankerService(Path.Combine(_root, "rr")) { Downloader = new PinnedModelDownloader(handler, settings) };
+        int attempts = 0;
+        using var service = new RerankerService(Path.Combine(_root, "rr"))
+        {
+            SettingsOverrideForTests = settings,
+            PreparePackForTests = (workspace, ct) =>
+            {
+                Interlocked.Increment(ref attempts);
+                return PinnedRetrievalPackStage.PrepareFixtureAsync(workspace,
+                    PinnedRetrievalPackStage.Engine.MiniLmReranker, PinnedModelManifest.RerankerMsMarcoMiniLm, handler, settings, ct);
+            }
+        };
         await Assert.ThrowsAsync<OfflineBlockedException>(() => service.InstallEngineAsync(null, CancellationToken.None));
+        Assert.Equal(0, attempts);
         Assert.Equal(0, handler.Requests);
     }
 

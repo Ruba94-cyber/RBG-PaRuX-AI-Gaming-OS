@@ -2,6 +2,7 @@ using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using Microsoft.ML.Tokenizers;
 using PaRuX.Contracts;
+using PaRuX.Server.Knowledge;
 
 namespace PaRuX.Server;
 
@@ -54,9 +55,15 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     private InferenceSession? _session;
     private BertTokenizer? _tokenizer;
     private string? _outputName;
+    private string? _residentDirectory;
     private bool _loadAttempted;
     private int _loadFailures;
     private long _loadFailedTicks;
+    private readonly CancellationTokenSource _shutdown = new();
+    private TaskCompletionSource? _switchDrain;
+    private TaskCompletionSource<bool>? _coldLoad;
+    private static readonly TimeSpan PackDrainBudget = TimeSpan.FromSeconds(5);
+    private sealed record NativeEngine(InferenceSession Session, BertTokenizer Tokenizer, string OutputName);
     private long _lastUsedTicks = DateTime.UtcNow.Ticks;
     private int _inFlight;
     private bool _closed;
@@ -73,13 +80,14 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     {
         lock (_loadGate)
         {
-            if (_closed || _session is null || Volatile.Read(ref _inFlight) != 0 ||
+            if (_closed || _switchDrain != null || _session is null || Volatile.Read(ref _inFlight) != 0 ||
                 DateTime.UtcNow - LastUsedUtc < idle)
                 return false;
             _session.Dispose();
             _session = null;
             _tokenizer = null;
             _outputName = null;
+            _residentDirectory = null;
             _loadAttempted = false;
             return true;
         }
@@ -101,11 +109,36 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     private static string DefaultRuntimeRoot => Path.Combine(
         PaRuX.Contracts.PaRuXDataRoot.Path, "ai-runtimes", "reranker");
 
-    private string ModelPath => Path.Combine(_runtimeRoot, "model.onnx");
-    private string VocabPath => Path.Combine(_runtimeRoot, "vocab.txt");
+    private string PackWorkspace => Path.Combine(_runtimeRoot, ".parux-packs");
+    private const PinnedRetrievalPackStage.Engine PackEngine = PinnedRetrievalPackStage.Engine.MiniLmReranker;
     private string LastErrorPath => Path.Combine(_runtimeRoot, "last-install-error.txt");
 
-    public bool IsInstalled => File.Exists(ModelPath) && File.Exists(VocabPath);
+    public bool IsInstalled
+    {
+        get
+        {
+            if (Volatile.Read(ref _closed)) return false;
+            try { return ResolveInstalledDirectory(verifyPins: false) != null; }
+            catch (Exception ex) when (IsPackReadFailure(ex)) { return false; }
+        }
+    }
+
+    private string? ResolveInstalledDirectory(bool verifyPins = true)
+    {
+        string folder = _runtimeRoot;
+        if (Directory.Exists(PackWorkspace) || File.Exists(PackWorkspace) ||
+            new DirectoryInfo(PackWorkspace).LinkTarget != null)
+        {
+            var store = PackStore(PackWorkspace);
+            folder = (verifyPins ? store.ResolveAsync(_shutdown.Token).GetAwaiter().GetResult().GenerationDirectory :
+                store.ObserveInstalledDirectory()) ?? _runtimeRoot;
+        }
+        return File.Exists(Path.Combine(folder, "model.onnx")) && File.Exists(Path.Combine(folder, "vocab.txt")) ? folder : null;
+    }
+
+    private static bool IsPackReadFailure(Exception ex) =>
+        ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or
+            NotSupportedException or OperationCanceledException;
 
     public RerankerEngineStatus GetStatus()
     {
@@ -124,35 +157,148 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     /// Explicitly requested, never automatic - same policy as EmbeddingService.</summary>
     public async Task<string> InstallEngineAsync(IProgress<string>? progress, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
-        Directory.CreateDirectory(_runtimeRoot);
+        OfflinePolicy.ThrowIfBlocked("the model download", SettingsOverrideForTests);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
+        var token = lifetime.Token;
+        PinnedRetrievalPackStage? stage = null;
+        TaskCompletionSource? drain = null;
+        bool nativeOwnershipTransferred = false;
         try
         {
-            // Strict offline / Corporate refuses before any request; every file is checked against its pinned digest at a
-            // fixed revision and discarded (fail closed) on mismatch before it can be loaded.
-            await Downloader.DownloadAsync(PaRuX.Server.Knowledge.PinnedModelManifest.RerankerMsMarcoMiniLm, _runtimeRoot, progress, ct);
-
+            token.ThrowIfCancellationRequested();
+            string workspace = PackWorkspace;
+            RequireLocalWorkspaceAncestry(workspace);
+            if (!Directory.Exists(workspace))
+            {
+                Directory.CreateDirectory(workspace);
+                RequireLocalWorkspaceAncestry(workspace);
+                if (!LocalFileProtection.RestrictToCurrentUser(workspace))
+                    throw new IOException("The reranking pack workspace could not be protected.");
+            }
+            stage = PreparePackForTests != null
+                ? await PreparePackForTests(workspace, token).ConfigureAwait(false)
+                : await PinnedRetrievalPackStage.PrepareAsync(workspace, PackEngine, null, progress, token)
+                    .ConfigureAwait(false);
+            var store = PackStore(workspace);
+            var observed = await store.ResolveAsync(token).ConfigureAwait(false);
+            string id = await store.PublishAsync(stage, token).ConfigureAwait(false);
+            string candidateFolder = await store.ResolveCandidateAsync(id, token).ConfigureAwait(false);
             lock (_loadGate)
             {
-                ct.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 ObjectDisposedException.ThrowIf(_closed, this);
-                _session?.Dispose(); _session = null; _tokenizer = null; _outputName = null; _loadAttempted = false;
+                if (_switchDrain != null) throw new InvalidOperationException("The reranking engine is switching.");
+                _switchDrain = drain = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (_inFlight == 0) drain.TrySetResult();
             }
-            if (!TryEnsureLoaded()) throw new InvalidOperationException("Downloaded files did not load as a valid reranker engine.");
 
-            try { File.Delete(LastErrorPath); } catch { /* best effort */ }
-            return "Reranker engine installed at " + _runtimeRoot;
+            await EmbeddingPackReplacement.RunAsync(drain.Task, PackDrainBudget, RetireServing,
+                () =>
+                {
+                    try { return OpenNative(candidateFolder); }
+                    catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                    {
+                        throw new InvalidOperationException("The verified reranking pack could not start. The previous pack remains selected.");
+                    }
+                },
+                async candidate =>
+                {
+                    OfflinePolicy.ThrowIfBlocked("the reranking pack activation", SettingsOverrideForTests);
+                    await store.ActivateAsync(id, observed.Selection, token, commit =>
+                    {
+                        lock (_loadGate)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            ObjectDisposedException.ThrowIf(_closed, this);
+                            OfflinePolicy.ThrowIfBlocked("the reranking pack activation", SettingsOverrideForTests);
+                            commit();
+                            _session = candidate.Session;
+                            _tokenizer = candidate.Tokenizer;
+                            _outputName = candidate.OutputName;
+                            _residentDirectory = candidateFolder;
+                            _loadAttempted = true;
+                            _loadFailures = 0;
+                            nativeOwnershipTransferred = true;
+                        }
+                    }).ConfigureAwait(false);
+                    if (!nativeOwnershipTransferred)
+                        throw new InvalidOperationException("The reranking pack commit did not bind the candidate.");
+                },
+                candidate =>
+                {
+                    if (!nativeOwnershipTransferred) candidate.Session.Dispose();
+                }, token).ConfigureAwait(false);
+            try { File.Delete(LastErrorPath); } catch { }
+            return "The verified reranking pack is active and its engine loaded.";
         }
         catch (Exception ex)
         {
             if (!Volatile.Read(ref _closed))
-                try { await File.WriteAllTextAsync(LastErrorPath, ex.Message, ct); } catch { /* best effort */ }
-            throw;
+            {
+                string detail = ex is OfflineBlockedException ? ex.Message :
+                    "The reranking engine was not switched. The previously selected pack was retained.";
+                try { await File.WriteAllTextAsync(LastErrorPath, detail, ct).ConfigureAwait(false); } catch { }
+            }
+            if (ex is OfflineBlockedException or OperationCanceledException or ObjectDisposedException) throw;
+            if (ex is ModelIntegrityException)
+                throw new ModelIntegrityException("The private reranking pack failed its pinned integrity check.");
+            // Do not surface private generation paths or native constructor details through the API.
+            throw new InvalidOperationException("The reranking engine was not switched. The previously selected pack was retained.");
+        }
+        finally
+        {
+            lock (_loadGate)
+            {
+                if (drain != null && ReferenceEquals(_switchDrain, drain)) _switchDrain = null;
+            }
+            try { stage?.Dispose(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("An reranking pack stage could not be safely cleaned.");
+            }
+        }
+
+        void RetireServing()
+        {
+            InferenceSession? retired;
+            lock (_loadGate)
+            {
+                token.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(_closed, this);
+                if (_inFlight != 0) throw new InvalidOperationException("The reranking engine did not drain.");
+                retired = _session;
+                _session = null;
+                _tokenizer = null;
+                _outputName = null;
+                _residentDirectory = null;
+                _loadAttempted = false;
+                _loadFailures = 0;
+            }
+            retired?.Dispose();
         }
     }
 
-    /// <summary>Replaceable in tests (fake HTTP handler / isolated settings).</summary>
-    internal PaRuX.Server.Knowledge.PinnedModelDownloader Downloader { get; set; } = new();
+    private static void RequireLocalWorkspaceAncestry(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
+            path.StartsWith("//", StringComparison.Ordinal) ||
+            new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network)
+            throw new InvalidDataException("A local reranking pack workspace is required.");
+        for (DirectoryInfo? directory = new(path); directory != null; directory = directory.Parent)
+        {
+            if (directory.LinkTarget != null || directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("A linked reranking pack workspace is not allowed.");
+        }
+    }
+
+    internal KnowledgeSettingsStore? SettingsOverrideForTests { get; set; }
+    internal Func<string, CancellationToken, Task<PinnedRetrievalPackStage>>? PreparePackForTests { get; set; }
+    internal Func<string, RetrievalPackGenerationStore>? PackStoreForTests { get; set; }
+    private RetrievalPackGenerationStore PackStore(string workspace) =>
+        PackStoreForTests?.Invoke(workspace) ?? new RetrievalPackGenerationStore(workspace, PackEngine);
+
 
     /// <summary>Relevance score for one (query, document) pair - higher is more relevant. Null if
     /// the engine isn't installed/loadable, either input is empty, or inference otherwise fails.
@@ -160,7 +306,9 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     public float? TryScore(string? query, string? document)
     {
         if (string.IsNullOrWhiteSpace(query) || string.IsNullOrWhiteSpace(document)) return null;
-        if (!InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed)) return null;
+        lock (_loadGate)
+            if (_switchDrain != null || !InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed))
+                return null;
         try
         {
             if (!TryEnsureLoaded()) return null;
@@ -207,8 +355,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
             // inference has fully completed, even when a score failed.
             // Publish the completion time before an idle check can observe the last lease released.
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
-            if (InferenceIdleAdmission.ExitForShutdown(_loadGate, ref _inFlight, ref _closed))
-                DisposeClosedGeneration();
+            FinishBorrow();
         }
     }
 
@@ -229,35 +376,116 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
         return topK.HasValue && topK.Value >= 0 ? scored.Take(topK.Value).ToList() : scored;
     }
 
+    private static NativeEngine OpenNative(string directory)
+    {
+        var tokenizer = BertTokenizer.Create(Path.Combine(directory, "vocab.txt"));
+        var session = new InferenceSession(Path.Combine(directory, "model.onnx"));
+        try
+        {
+            string output = session.OutputMetadata.Keys.FirstOrDefault(k => k == "logits")
+                ?? session.OutputMetadata.Keys.FirstOrDefault()
+                ?? throw new InvalidDataException("The reranking model has no output.");
+            return new(session, tokenizer, output);
+        }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
+    }
+
     private bool TryEnsureLoaded()
     {
+        TaskCompletionSource<bool>? completion = null;
+        string? resident = null;
+        bool owner = false;
         lock (_loadGate)
         {
             if (_closed) return false;
-            if (_session != null && _tokenizer != null) return true;
-            if (!IsInstalled) return false;
-            if (_loadAttempted && !OnnxLoadRetryPolicy.MayRetry(_loadFailures, _loadFailedTicks, DateTime.UtcNow)) return false; // bounded retry after a cool-down
-            _loadAttempted = true;
-            try
+            if (_session != null && _tokenizer != null) resident = _residentDirectory;
+            else if (_switchDrain != null) return false;
+            else if (_coldLoad is { } existing) completion = existing;
+            else
             {
-                _tokenizer = BertTokenizer.Create(VocabPath);
-                _session = new InferenceSession(ModelPath);
-                _outputName = _session.OutputMetadata.Keys.FirstOrDefault(k => k == "logits")
-                    ?? _session.OutputMetadata.Keys.FirstOrDefault();
-                _loadFailures = 0;
-                try { File.Delete(LastErrorPath); } catch (Exception) { /* best effort */ }
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _loadFailures++; _loadFailedTicks = DateTime.UtcNow.Ticks;
-                try { File.WriteAllText(LastErrorPath, "Failed to load reranker engine: " + ex.GetType().Name + ": " + ex.Message + (ex.InnerException is null ? "" : " | " + ex.InnerException.Message)); } catch { /* best effort */ }
-                _session?.Dispose();
-                _session = null;
-                _tokenizer = null;
-                return false;
+                if (_loadAttempted && !OnnxLoadRetryPolicy.MayRetry(_loadFailures, _loadFailedTicks, DateTime.UtcNow))
+                    return false;
+                if (!InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed)) return false;
+                _coldLoad = completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _loadAttempted = true;
+                owner = true;
             }
         }
+        if (resident != null)
+        {
+            try
+            {
+                return string.Equals(resident, ResolveInstalledDirectory(verifyPins: false), StringComparison.Ordinal);
+            }
+            catch (Exception ex) when (IsPackReadFailure(ex)) { return false; }
+        }
+        if (completion == null) return false;
+        if (!owner) return completion.Task.GetAwaiter().GetResult();
+
+        NativeEngine? candidate = null;
+        bool loaded = false;
+        try
+        {
+            string? directory = ResolveInstalledDirectory();
+            if (directory == null)
+            {
+                lock (_loadGate) _loadAttempted = false;
+                return false;
+            }
+            _shutdown.Token.ThrowIfCancellationRequested();
+            candidate = OpenNative(directory);
+            lock (_loadGate)
+            {
+                if (_closed || _switchDrain != null) return false;
+                _session = candidate.Session;
+                _tokenizer = candidate.Tokenizer;
+                _outputName = candidate.OutputName;
+                _residentDirectory = directory;
+                _loadFailures = 0;
+                loaded = true;
+            }
+            try { File.Delete(LastErrorPath); } catch { }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            lock (_loadGate)
+            {
+                _loadFailures++;
+                _loadFailedTicks = DateTime.UtcNow.Ticks;
+            }
+            if (!Volatile.Read(ref _closed))
+                try { File.WriteAllText(LastErrorPath, "Failed to verify or load the active reranking engine (" + ex.GetType().Name + ")."); } catch { }
+            return false;
+        }
+        finally
+        {
+            try { if (!loaded) candidate?.Session.Dispose(); }
+            finally
+            {
+                lock (_loadGate)
+                {
+                    _coldLoad = null;
+                    completion.TrySetResult(loaded);
+                }
+                FinishBorrow();
+            }
+        }
+    }
+
+    private void FinishBorrow()
+    {
+        bool dispose;
+        lock (_loadGate)
+        {
+            dispose = InferenceIdleAdmission.ExitForShutdown(_loadGate, ref _inFlight, ref _closed);
+            if (_inFlight == 0) _switchDrain?.TrySetResult();
+        }
+        if (dispose) DisposeClosedGeneration();
     }
 
     private static string? SafeRead(string path)
@@ -268,8 +496,9 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
 
     public void Dispose()
     {
-        if (InferenceIdleAdmission.Close(_loadGate, ref _inFlight, ref _closed))
-            DisposeClosedGeneration();
+        bool dispose = InferenceIdleAdmission.Close(_loadGate, ref _inFlight, ref _closed);
+        _shutdown.Cancel();
+        if (dispose) DisposeClosedGeneration();
     }
 
     private void DisposeClosedGeneration()
@@ -281,6 +510,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
             _session = null;
             _tokenizer = null;
             _outputName = null;
+            _residentDirectory = null;
             _loadAttempted = false;
         }
         // Never dispose under the admission lock or while an inference still borrows this generation.
