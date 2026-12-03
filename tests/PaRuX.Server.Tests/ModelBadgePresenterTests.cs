@@ -58,12 +58,26 @@ public sealed class ModelBadgePresenterTests
         {
             RecommendedId = "m1",
             VramBytes = 16 * Gb,
-            Candidates = { new FirstModelCandidate { Model = new RecommendedModel { Id = "m1", Title = "Starter 8B" }, Suitability = "FitsOnGpu", Rank = 3 } }
+            Candidates = { new FirstModelCandidate
+            {
+                Model = new RecommendedModel
+                {
+                    Id = "m1",
+                    Title = "Starter 8B",
+                    ContentProfileId = ModelContentProfileIds.Standard,
+                    CapabilityIds = [ModelCapabilityIds.GeneralChat]
+                },
+                Suitability = "FitsOnGpu",
+                Rank = 3
+            } }
         };
         Assert.Equal("Get a model — recommended: Starter 8B", FirstModelRecommendationPresenter.GetModelButtonText(advice, false));
         Assert.Equal("Scarica un modello — consigliato: Starter 8B", FirstModelRecommendationPresenter.GetModelButtonText(advice, true));
         Assert.Equal("Get a model", FirstModelRecommendationPresenter.GetModelButtonText(null, false));
-        Assert.Contains("one click", FirstModelRecommendationPresenter.NoModelDescription(null, false));
+        string noPick = FirstModelRecommendationPresenter.NoModelDescription(null, false);
+        Assert.Contains("No general-chat starter is recommended", noPick);
+        Assert.Contains("Model Hub", noPick);
+        Assert.DoesNotContain("one click", noPick);
         Assert.DoesNotContain("error", FirstModelRecommendationPresenter.NoModelDescription(advice, false), System.StringComparison.OrdinalIgnoreCase);
     }
 }

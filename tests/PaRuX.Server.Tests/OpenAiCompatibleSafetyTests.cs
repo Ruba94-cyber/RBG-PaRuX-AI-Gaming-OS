@@ -272,7 +272,7 @@ public sealed class OpenAiCompatibleSafetyTests : IDisposable
     {
         string desktop = Path.Combine(_dir, "desktop");
         Directory.CreateDirectory(desktop);
-        string store = @"C:\Program Files\WindowsApps\RBG.PaRuX_1.0.0.0_x64__x\PaRuX.exe";
+        string store = Path.Combine(_dir, "Program Files", "WindowsApps", "RBG.PaRuX_1.0.0.0_x64__x", "PaRuX.exe");
 
         GameShortcutResult lnk = GameShortcuts.CreateInFolder(desktop, "Game", "gkey", store);
 
@@ -283,9 +283,12 @@ public sealed class OpenAiCompatibleSafetyTests : IDisposable
         string config = Path.Combine(_dir, "steam", "userdata", "1", "config");
         Directory.CreateDirectory(config);
         string vdf = Path.Combine(config, "shortcuts.vdf");
-        var entry = new SteamShortcutEntry("Game", "\"" + store + "\"", "\"C:\\x\"", "--play gkey", store);
-        SteamShortcutResult steam = SteamShortcutsFile.TryAppend(vdf, entry, () => false);
+        var entry = new SteamShortcutEntry("Game", "\"" + store + "\"", "\"" + _dir + "\"", "--play gkey", store);
+        SteamShortcutResult steam = SteamShortcutsFile.TryAppend(vdf, entry,
+            () => throw new InvalidOperationException("Store rejection must happen before the Steam process probe."));
         Assert.Equal(SteamShortcutOutcome.InvalidRequest, steam.Outcome);
+        Assert.Contains("Microsoft Store", steam.Message);
         Assert.False(File.Exists(vdf));
+        Assert.Empty(Directory.GetFileSystemEntries(config));
     }
 }
