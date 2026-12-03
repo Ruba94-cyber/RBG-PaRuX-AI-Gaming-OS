@@ -221,18 +221,42 @@ public sealed class OpenAiCompatibleSafetyTests : IDisposable
     // ------------------------------------------------------------------ m3: shortcut target
 
     [Theory]
+    [InlineData(@"PaRuX.exe", ShortcutExecutableProblem.NotFound)]
+    [InlineData("", ShortcutExecutableProblem.NotFound)]
+    [InlineData(null, ShortcutExecutableProblem.NotFound)]
+    public void Shortcut_target_validation_refuses_unusable_relative_or_empty_names(string? path, ShortcutExecutableProblem expected)
+        => AssertExecutableProblem(path, expected);
+
+    [WindowsShortcutTargetTheory]
     [InlineData(@"C:\Program Files\WindowsApps\RBG.PaRuX_4.4.0.0_x64__abc\PaRuX.exe", ShortcutExecutableProblem.MicrosoftStore)]
     [InlineData(@"c:\program files\windowsapps\x\PaRuX.exe", ShortcutExecutableProblem.MicrosoftStore)]
     [InlineData(@"C:\Tools\notepad.exe", ShortcutExecutableProblem.NotPaRuXExe)]
     [InlineData(@"C:\Tools\PaRuX.App.exe", ShortcutExecutableProblem.NotPaRuXExe)]
-    [InlineData(@"PaRuX.exe", ShortcutExecutableProblem.NotFound)]
-    [InlineData("", ShortcutExecutableProblem.NotFound)]
-    [InlineData(null, ShortcutExecutableProblem.NotFound)]
     [InlineData(@"C:\definitely\missing\PaRuX.exe", ShortcutExecutableProblem.NotFound)]
-    public void Shortcut_target_validation_is_a_pure_check(string? path, ShortcutExecutableProblem expected)
+    public void Shortcut_target_validation_checks_original_windows_paths(string path, ShortcutExecutableProblem expected)
+        => AssertExecutableProblem(path, expected);
+
+    [Fact]
+    public void Shortcut_target_classifies_absolute_paths_on_this_host_without_starting_anything()
+    {
+        AssertExecutableProblem(Path.Combine(_dir, "WindowsApps", "package", "PaRuX.exe"),
+            ShortcutExecutableProblem.MicrosoftStore);
+        AssertExecutableProblem(Path.Combine(_dir, "tool.exe"), ShortcutExecutableProblem.NotPaRuXExe);
+        AssertExecutableProblem(Path.Combine(_dir, "missing", "PaRuX.exe"), ShortcutExecutableProblem.NotFound);
+    }
+
+    private static void AssertExecutableProblem(string? path, ShortcutExecutableProblem expected)
     {
         Assert.Equal(expected, GameShortcuts.CheckExecutable(path));
         Assert.Equal(expected == ShortcutExecutableProblem.None, GameShortcuts.ExecutableProblem(path) is null);
+    }
+
+    private sealed class WindowsShortcutTargetTheoryAttribute : TheoryAttribute
+    {
+        public WindowsShortcutTargetTheoryAttribute()
+        {
+            if (!OperatingSystem.IsWindows()) Skip = "Requires Windows drive-letter and path parsing.";
+        }
     }
 
     [Fact]

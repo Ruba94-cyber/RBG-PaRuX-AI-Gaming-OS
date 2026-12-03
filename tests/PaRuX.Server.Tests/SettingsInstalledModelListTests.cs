@@ -19,6 +19,19 @@ public sealed class SettingsInstalledModelListTests
     }
 
     [Fact]
+    public void A_native_full_path_shared_by_both_sources_preserves_the_managed_entry()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "fixture-model-catalog", "models");
+        var managed = new[] { M(Path.Combine(folder, "a.gguf"), 300) };
+        var external = new[] { M(Path.Combine(folder, "..", "models", "a.gguf"), 100),
+            M(Path.Combine(folder, "external", "ext.gguf")) };
+        List<GgufModelInfo> merged = InstalledModelMerge.Merge(managed, external);
+        Assert.Equal(2, merged.Count);
+        Assert.Equal(300, merged[0].SizeBytes);
+        Assert.Equal("ext.gguf", merged[1].FileName);
+    }
+
+    [WindowsFact("Exercises original Windows drive-letter, backslash and case normalization.")]
     public void A_file_visible_through_both_sources_is_listed_once_with_the_managed_entry()
     {
         var managed = new[] { M(@"C:\data\models\a.gguf", 300) };

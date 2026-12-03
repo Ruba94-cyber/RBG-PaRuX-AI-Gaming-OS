@@ -80,7 +80,17 @@ public sealed class RuntimeInstallAutoUnloadTests : IDisposable
     {
         byte[] zip = BuildFakeLlamaZip();
         string sha = "sha256:" + Convert.ToHexString(SHA256.HashData(zip)).ToLowerInvariant();
-        string assetName = $"llama-{tag}-bin-win-vulkan-x64.zip";
+        // Inert ZIP names exercise the production current-platform selector; no upstream listing is assumed.
+        string platform = RuntimeBuildCatalog.CurrentPlatform() switch
+        {
+            RuntimeBuildCatalog.RuntimePlatform.WindowsX64 => "win-vulkan-x64",
+            RuntimeBuildCatalog.RuntimePlatform.LinuxX64 => "ubuntu-vulkan-x64",
+            RuntimeBuildCatalog.RuntimePlatform.LinuxArm64 => "ubuntu-vulkan-arm64",
+            RuntimeBuildCatalog.RuntimePlatform.MacArm64 => "macos-vulkan-arm64",
+            RuntimeBuildCatalog.RuntimePlatform.MacX64 => "macos-vulkan-x64",
+            _ => throw new PlatformNotSupportedException("No synthetic runtime fixture for this host.")
+        };
+        string assetName = $"llama-{tag}-bin-{platform}.zip";
         string downloadUrl = $"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{assetName}";
         string releaseJson = $$"""
         {
@@ -141,15 +151,15 @@ public sealed class RuntimeInstallAutoUnloadTests : IDisposable
             comfyStore ?? new ComfyRuntimeStore(),
             guard,
             generationActivity: tracker,
-            getTextProcessId: getTextProcessId,
-            stopText: stopText,
-            getMediaProcessId: getMediaProcessId,
-            stopMedia: stopMedia,
+            getTextProcessId: getTextProcessId ?? (() => null),
+            stopText: stopText ?? (() => throw new InvalidOperationException("No real text runtime is owned by this fixture.")),
+            getMediaProcessId: getMediaProcessId ?? (() => null),
+            stopMedia: stopMedia ?? (() => throw new InvalidOperationException("No real media runtime is owned by this fixture.")),
             getActiveMediaOwner: getActiveMediaOwner,
             autoUnloadTimeout: autoUnloadTimeout,
             saveJobSnapshot: saveJobSnapshot,
             isGamingActive: isGamingActive,
-            reloadTextModel: reloadTextModel,
+            reloadTextModel: reloadTextModel ?? ((_, _) => throw new InvalidOperationException("This fixture never reloads a real runtime.")),
             textLifecycleVersion: textLifecycleVersion);
     }
 
@@ -331,7 +341,7 @@ public sealed class RuntimeInstallAutoUnloadTests : IDisposable
         string modelPath = Path.Combine(_root, "models", "active.gguf");
         (RuntimeInstallStatus job, List<string> reloads) = await RunAutoUnloadedTextInstallAsync("b9988");
 
-        Assert.Equal("completed", job.Stage);
+        Assert.True(job.Stage == "completed", $"Stage was {job.Stage}: {job.Error}");
         Assert.Equal(new[] { modelPath }, reloads);
         Assert.Contains("previous text model was reloaded", job.PerformanceMessage);
     }
@@ -343,7 +353,7 @@ public sealed class RuntimeInstallAutoUnloadTests : IDisposable
 
         Assert.Empty(reloads);
         Assert.Contains("not reloaded because Gaming is active", job.PerformanceMessage);
-        Assert.Equal("completed", job.Stage);
+        Assert.True(job.Stage == "completed", $"Stage was {job.Stage}: {job.Error}");
     }
 
     [Fact]
@@ -356,7 +366,7 @@ public sealed class RuntimeInstallAutoUnloadTests : IDisposable
 
         Assert.Empty(reloads);
         Assert.Contains("started or unloaded during the update", job.PerformanceMessage);
-        Assert.Equal("completed", job.Stage);
+        Assert.True(job.Stage == "completed", $"Stage was {job.Stage}: {job.Error}");
     }
 
     [Fact]
@@ -367,7 +377,7 @@ public sealed class RuntimeInstallAutoUnloadTests : IDisposable
             reload: (_, _) => Task.FromResult(new LocalAiProcessManager.RuntimeResult(false, "model file missing")));
 
         Assert.Single(reloads);
-        Assert.Equal("completed", job.Stage);
+        Assert.True(job.Stage == "completed", $"Stage was {job.Stage}: {job.Error}");
         Assert.Contains("could not be reloaded: model file missing", job.PerformanceMessage);
     }
 
