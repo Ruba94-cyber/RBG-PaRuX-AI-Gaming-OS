@@ -77,9 +77,48 @@ public sealed class GameDownloadWorkerLifetimeTests : IDisposable
         Assert.Empty(manager.List());
     }
 
-    private GameDownloadManager Create(DrainableHandler handler) =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_already_paused_download_cannot_resume_after_the_manager_shuts_down(bool gamePause)
+    {
+        using var handler = new DrainableHandler();
+        int gaming = 0;
+        using var manager = Create(handler, () => Volatile.Read(ref gaming) != 0);
+        var request = manager.Enqueue(Request("one", "preserved.bin"));
+        try
+        {
+            await handler.FirstEntered.Task.WaitAsync(Wait);
+            if (gamePause) Volatile.Write(ref gaming, 1);
+            else Assert.True(manager.Pause(request.Id));
+        }
+        finally { handler.ReleaseFirst.TrySetResult(); }
+
+        Assert.True(await manager.WhenIdleAsync(Wait));
+        var paused = Assert.Single(manager.List());
+        Assert.Equal(GameDownloadStates.Paused, paused.State);
+        Assert.Contains(gamePause ? "game" : "you", paused.Reason, StringComparison.OrdinalIgnoreCase);
+        manager.Dispose();
+        Volatile.Write(ref gaming, 0);
+
+        if (gamePause)
+        {
+            Assert.Equal(0, await manager.ResumeGamingPausedAsync(CancellationToken.None));
+        }
+        else
+        {
+            Assert.False(manager.Resume(request.Id));
+        }
+        var after = Assert.Single(manager.List());
+        Assert.Equal(paused.Id, after.Id);
+        Assert.Equal(paused.State, after.State);
+        Assert.Equal(paused.Reason, after.Reason);
+        Assert.Equal(1, handler.Requests);
+    }
+
+    private GameDownloadManager Create(DrainableHandler handler, Func<bool>? gaming = null) =>
         new(new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan },
-            () => false, _ => long.MaxValue, historyPath: null, retryDelays: []) { MaxConcurrent = 1 };
+            gaming ?? (() => false), _ => long.MaxValue, historyPath: null, retryDelays: []) { MaxConcurrent = 1 };
 
     private GameDownloadRequest Request(string source, string file) =>
         new($"http://127.0.0.1/{source}", _root, file, null, 0);
@@ -91,9 +130,12 @@ public sealed class GameDownloadWorkerLifetimeTests : IDisposable
         internal static readonly byte[] Payload = [10, 20, 30, 40];
         internal TaskCompletionSource FirstEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource ReleaseFirst { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _requests;
+        internal int Requests => Volatile.Read(ref _requests);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            Interlocked.Increment(ref _requests);
             if (request.RequestUri!.AbsolutePath == "/one")
             {
                 FirstEntered.TrySetResult();

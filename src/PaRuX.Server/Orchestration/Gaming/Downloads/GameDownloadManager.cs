@@ -280,6 +280,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     {
         lock (_gate)
         {
+            if (_disposed) return false;
             GameDownloadJob? e = Find(id);
             if (e is null || e.State != GameDownloadStates.Paused) return false;
             if (_gamingActive())
@@ -347,9 +348,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
-            // A new Gaming entry can race the check before the queue lock.
-            // Never report that downloads were resumed after hard-off.
-            if (_gamingActive()) return Task.FromResult(0);
+            // Shutdown or a new Gaming entry can race the check before the queue lock.
+            // Neither admits a worker or changes the durable pause reason.
+            if (_disposed || _gamingActive()) return Task.FromResult(0);
             var paused = _entries.Where(e => e.State == GameDownloadStates.Paused && !e.UserPause).ToList();
             foreach (GameDownloadJob e in paused) { e.State = GameDownloadStates.Queued; e.Reason = null; }
             Pump();
