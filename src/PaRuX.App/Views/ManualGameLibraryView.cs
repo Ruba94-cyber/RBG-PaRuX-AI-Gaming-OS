@@ -109,6 +109,7 @@ public sealed partial class ManualGameLibraryView : UserControl
 
     public ManualGameLibraryView()
     {
+        WireCardModInventoryLifetime();
         var root = _root;
         _heading.Text = T("Games", "Giochi");
         _heading.FontSize = 28;
@@ -428,6 +429,7 @@ public sealed partial class ManualGameLibraryView : UserControl
         }
         bar.SelectionChanged += (sender, args) =>
         {
+            CloseCardModInventory();
             string? tag = (sender.SelectedItem as SelectorBarItem)?.Tag as string;
             foreach (var pair in panels) pair.Value.Visibility = pair.Key == tag ? Visibility.Visible : Visibility.Collapsed;
         };

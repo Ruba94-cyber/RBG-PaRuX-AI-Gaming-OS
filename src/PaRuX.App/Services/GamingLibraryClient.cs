@@ -66,6 +66,36 @@ namespace PaRuX.Services
             return "/api/v1/gaming/titles" + (parts.Count == 0 ? "" : "?" + string.Join("&", parts));
         }
 
+        internal async Task<GameModCardRead> ObserveGameModsAsync(string gameId, CancellationToken ct)
+        {
+            string? path = GameModCardInventoryPolicy.InventoryPath(gameId);
+            if (path is null) return new(GameModCardReadKind.Unknown);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(15));
+            CancellationToken readToken = deadline.Token;
+            try
+            {
+                // Observe only a healthy authenticated running Core; this must not start or restart it.
+                var bootstrap = await PaRuXServerController.Current.TryGetAuthenticatedRunningAsync(readToken).ConfigureAwait(false);
+                if (bootstrap is null) return new(GameModCardReadKind.Offline);
+                using var request = new HttpRequestMessage(HttpMethod.Get, bootstrap.Endpoint.TrimEnd('/') + path);
+                request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+                using HttpResponseMessage response = await HttpClient.SendAsync(
+                    request, HttpCompletionOption.ResponseHeadersRead, readToken).ConfigureAwait(false);
+                if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                    return new(GameModCardReadKind.Unknown);
+                if (!response.IsSuccessStatusCode) return new(GameModCardReadKind.Error);
+
+                await response.Content.LoadIntoBufferAsync(64 * 1024, readToken).ConfigureAwait(false);
+                var value = await response.Content.ReadFromJsonAsync<GameModDropInCardInventoryDto>(JsonOptions, readToken).ConfigureAwait(false);
+                return value is null ? new(GameModCardReadKind.Unknown) : new(GameModCardReadKind.Result, value);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (JsonException) { return new(GameModCardReadKind.Unknown); }
+            catch (HttpRequestException) { return new(GameModCardReadKind.Error); }
+            catch (Exception) { return new(GameModCardReadKind.Error); } // Never surface raw Core/transport messages in the card.
+        }
+
         public Task<GamingCallResult<List<GameTitleDto>>> QueryTitlesAsync(GameTitleListQuery query, CancellationToken ct = default) =>
             SendAsync<List<GameTitleDto>>(HttpMethod.Get, BuildTitlesPath(query), null, ct);
 
