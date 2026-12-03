@@ -226,8 +226,8 @@
   {
     "id": "AUD-20261201-fe759aebb242c249",
     "status": "OPEN",
-    "review_commit": "e499c15432c6474382bd6a4f33d06900f9d1134a",
-    "evidence": "The startup cancellation token reaches both Corporate routes and integrity checking of smaller local files. The combined 46 selected Linux tests passed; selection and pin semantics unchanged.",
+    "review_commit": "96be903e2a10cddf7554a575e820aa264416551a",
+    "evidence": "The startup cancellation token reaches both Corporate routes and integrity checking of smaller local files. The combined 46 selected Linux tests passed; selection and pin semantics unchanged. Fallback status is committed only after serving readiness across direct CPU/Vulkan and the managed route; broader selected Linux regression 81/81.",
     "next_action": "Rebuild a clean offline package, exercise real bundled model and STOP with a non-admin 8/16 GB Windows user; measure startup and availability."
   },
   {

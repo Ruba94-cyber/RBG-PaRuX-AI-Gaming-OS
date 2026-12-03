@@ -41,3 +41,20 @@ types had **2,026 / 2,792 branches covered (72.56%)**, below the required
 real partition comparison fixtures; scope and denominator are not identical
 to earlier runs. No Windows, physical performance or release-wide percentage
 is inferred from this evidence.
+
+## 3 December checkpoint with new archive policy and protocol
+
+The working source matched every tracked file at
+`571ca3f72a6caa9e0643483476907c2d3e425acc` (verified against the fetched
+tree). The matching managed Release assembly was already built. Coverlet
+10.1.0 used the same type filters and the 16 prior test classes plus
+`ArchiveWorkerProtocolTests`. Actual TRX: **443 executed, 443 passed, 0 failed,
+0 reported skipped**. The selected coverage is **2,249/3,308 branches
+(67.99% from Cobertura counters)**, below 90%.
+
+Compared with the earlier 2,026/2,792 result, more branches were exercised,
+but the instrumented code grew, including the archive worker protocol and
+workbook relationships and legacy refresh. These are not identical
+denominators; don't interpret the percentage difference as a same-source
+coverage regression. No full release scope or native/platform evidence
+is implied. Windows-required test bodies may not execute on this host.
