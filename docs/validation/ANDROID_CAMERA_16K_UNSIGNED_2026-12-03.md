@@ -11,7 +11,7 @@ technical artifact, not a signing or release candidate.
 | Tests | **167 Release JVM PASS / 0 FAIL / 0 SKIP**. Matching CameraX/toolchain development run also had 167 Debug JVM passes and Release lint 0 errors / 36 warnings / 2 informational notices |
 | Native compatibility preflight | Official Build Tools 35 `zipalign -c -P 16 -v 4` PASS; exact receipt-bound ELF and stored ZIP alignment PASS for **12 native members across arm64-v8a, armeabi-v7a, x86 and x86_64** |
 | Scoped dependency evidence | 121 resolved Maven runtime components; CameraX runtime modules at 1.4.2, no matches in the completed OSV query for those public coordinates |
-| Repeatability and device | First clean source-bound build confirmed; independent second build not yet verified. Actual 16 KiB phone, camera/QR scanning, pairing and Core exchange NOT RUN |
+| Repeatability and device | Two independent clean working trees built offline with the build cache disabled and produced byte-identical unsigned APKs; both static checks passed independently. Actual 16 KiB phone, camera/QR scanning, pairing and Core exchange NOT RUN |
 
 The [prior exact unsigned APK](ANDROID_PICKER_UNSIGNED_2026-12-03.md) is a
 separate retained negative artifact. A static pass here does not establish

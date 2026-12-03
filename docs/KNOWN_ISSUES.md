@@ -30,8 +30,8 @@ and the [release dashboard](RELEASE_READINESS.md).
 - The current unsigned candidate set is incomplete. The [old Android picker
   APK](validation/ANDROID_PICKER_UNSIGNED_2026-12-03.md) had 4 KiB CameraX ELF
   load alignment. The [clean exact repaired technical APK](validation/ANDROID_CAMERA_16K_UNSIGNED_2026-12-03.md)
-  passes both 16 KiB static checks on all 12 libraries. Independent reproduction,
-  device/camera pairing, native MSI, Corporate lifecycle and artifact-wide
+  passes both 16 KiB static checks on all 12 libraries and reproduced byte-for-byte.
+  Device/camera pairing, native MSI, Corporate lifecycle and artifact-wide
   supply-chain acceptance remain open.
 - The bounded archive request protocol and the Microsoft consent coordinator are internal only. They do not close native decoder isolation or real OAuth/provider acceptance.
 - Final branch coverage has not reached 90% in the measured critical managed scope. No new complete
