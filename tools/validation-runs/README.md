@@ -54,6 +54,24 @@ A detected component is not a test pass; a non-Windows host reports the
 native tests as blocked. Clean setup, a real interactive desktop and
 physical controller/HDR/eGPU still need explicit confirmation.
 
+## Exact Corporate package acceptance
+
+On the isolated offline Windows test host, use the expected ZIP hash and source
+commit from the reviewed candidate evidence, not from an unverified ZIP:
+
+```powershell
+powershell -File tests/corporate/measure-corporate-lite.ps1 -EnforceAcceptance `
+  -ZipPath 'C:\candidate\PaRuX-Corporate-Lite-Offline-win-x64.zip' `
+  -ExpectedZipSha256 '<64-hex ZIP hash>' -ExpectedSourceCommit '<40-hex source commit>'
+```
+
+All three arguments are required for exact binding. A byte or manifest mismatch
+stops before extraction or app execution. Check that the local JSON shows
+`package.exactArtifactVerified: true` **and** the requested measurement status
+is `PASS`. Binding alone does not establish a clean host, physical hardware
+acceptance, or release readiness. Running without the identity pair remains
+available for diagnostics; its package binding is `NOT RUN`.
+
 ## MSI artifact acceptance
 
 On disposable clean Windows environments, run `scripts/test-msi.ps1`

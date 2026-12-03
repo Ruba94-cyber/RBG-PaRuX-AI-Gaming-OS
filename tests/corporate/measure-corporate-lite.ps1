@@ -15,6 +15,8 @@
 [CmdletBinding()]
 param(
     [string]$ZipPath = "",
+    [ValidatePattern('^[0-9a-f]{64}$')][string]$ExpectedZipSha256,
+    [ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSourceCommit,
     [string]$ResultsDir = "",
     [int]$DocCount = 300,
     [int]$StartTimeoutSeconds = 180,
@@ -108,10 +110,73 @@ function Get-AcceptanceEvidenceFailures($Result, [switch]$RequireUnicode, [switc
 }
 
 # Never serialize the raw diagnostics: they may contain local paths or engine output.
+function Test-CorporateBindingRequested([bool]$ShaSupplied, [bool]$CommitSupplied, [string]$ExplicitZipPath) {
+    if ($ShaSupplied -ne $CommitSupplied -or ($ShaSupplied -and [string]::IsNullOrWhiteSpace($ExplicitZipPath))) {
+        throw 'Exact Corporate binding requires -ExpectedZipSha256, -ExpectedSourceCommit and an explicit -ZipPath.'
+    }
+    return $ShaSupplied
+}
+
+function Read-CorporateBoundManifest([IO.Stream]$PackageStream, [string]$ZipSha256, [string]$SourceCommit, $Identity) {
+    # Never extract or even interpret archive entries before matching the caller's expected bytes.
+    $Identity.bindingStatus = 'FAIL'
+    $PackageStream.Position = 0
+    $Identity.sha256 = (Get-FileHash -InputStream $PackageStream -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($Identity.sha256 -ine $ZipSha256) { throw 'Corporate ZIP SHA-256 does not match the expected candidate.' }
+    $PackageStream.Position = 0
+    $archive = [IO.Compression.ZipArchive]::new($PackageStream, [IO.Compression.ZipArchiveMode]::Read, $true)
+    try {
+        $manifestName = 'PaRuX-Corporate-Lite/docs/MANIFEST.json'
+        $entries = @($archive.Entries | Where-Object { $_.FullName.Replace([char]92, [char]47) -ieq $manifestName } | Select-Object -First 2)
+        if ($entries.Count -ne 1 -or $entries[0].FullName -cne $manifestName) {
+            throw 'The Corporate ZIP must contain one canonical manifest.'
+        }
+        $entry = $entries[0]
+        $limit = 64KB
+        if ($entry.Length -le 0 -or $entry.Length -gt $limit) {
+            throw 'The Corporate ZIP manifest is empty or exceeds the acceptance read limit.'
+        }
+        $buffer = [byte[]]::new($limit + 1)
+        $reader = $entry.Open()
+        try {
+            $count = 0
+            while ($count -lt $buffer.Length) {
+                $read = $reader.Read($buffer, $count, $buffer.Length - $count)
+                if ($read -eq 0) { break }
+                $count += $read
+            }
+        } finally { $reader.Dispose() }
+        if ($count -ne $entry.Length -or $count -gt $limit) { throw 'The Corporate ZIP manifest length could not be verified.' }
+        $manifestText = [Text.UTF8Encoding]::new($false, $true).GetString($buffer, 0, $count)
+        if ($manifestText.StartsWith([string][char]0xfeff, [StringComparison]::Ordinal)) { $manifestText = $manifestText.Substring(1) }
+        if (-not $manifestText.TrimStart().StartsWith('{', [StringComparison]::Ordinal)) {
+            throw 'The Corporate ZIP manifest must be a JSON object.'
+        }
+        $manifest = ConvertFrom-Json -InputObject $manifestText -ErrorAction Stop
+        if ($manifest -isnot [pscustomobject] -or
+            'sourceCommit' -cnotin @($manifest.PSObject.Properties.Name) -or $manifest.sourceCommit -isnot [string] -or
+            $manifest.sourceCommit -cnotmatch '^[0-9a-f]{40}$') {
+            throw 'The Corporate ZIP manifest has no valid full source commit.'
+        }
+        $Identity.sourceCommit = $manifest.sourceCommit
+        if ($Identity.sourceCommit -ine $SourceCommit) { throw 'Corporate ZIP source commit does not match the expected candidate.' }
+        $Identity.bindingStatus = 'PASS'
+        return $manifest
+    } finally { $archive.Dispose(); $PackageStream.Position = 0 }
+}
+
+function Expand-CorporateHeldPackage([IO.Stream]$PackageStream, [string]$Destination) {
+    $PackageStream.Position = 0
+    $archive = [IO.Compression.ZipArchive]::new($PackageStream, [IO.Compression.ZipArchiveMode]::Read, $true)
+    try { [IO.Compression.ZipFileExtensions]::ExtractToDirectory($archive, $Destination) }
+    finally { $archive.Dispose(); $PackageStream.Position = 0 }
+}
+
 function New-CorporateRunSummary($Result, $HostInfo, $Package, [string]$RunId) {
     $declaredSource = [string]$Package.sourceCommit
     $packageHash = [string]$Package.sha256
-    $status = if ($Result.FATAL) { 'FAIL' }
+    $bindingStatus = if ($Package.bindingStatus -cin @('PASS', 'FAIL')) { $Package.bindingStatus } else { 'NOT RUN' }
+    $status = if ($Result.FATAL -or $bindingStatus -ceq 'FAIL') { 'FAIL' }
         elseif (-not $Result.acceptance.enforced) { 'NOT RUN' }
         elseif ($Result.acceptance.passed -is [bool] -and $Result.acceptance.passed) { 'PASS' }
         else { 'FAIL' }
@@ -131,6 +196,8 @@ function New-CorporateRunSummary($Result, $HostInfo, $Package, [string]$RunId) {
         package = [ordered]@{
             sha256 = $(if ($packageHash -cmatch '^[0-9a-f]{64}$') { $packageHash } else { $null })
             manifestSourceCommit = $(if ($declaredSource -cmatch '^[0-9a-f]{40}$') { $declaredSource } else { $null })
+            bindingStatus = $bindingStatus
+            exactArtifactVerified = ($bindingStatus -ceq 'PASS')
         }
         host = [ordered]@{ osVersion = $HostInfo.osVersion; logicalCores = $HostInfo.logicalCores; ramGiB = $HostInfo.ramGiB }
         stages = $stages
@@ -138,6 +205,8 @@ function New-CorporateRunSummary($Result, $HostInfo, $Package, [string]$RunId) {
     }
 }
 
+$bindingRequested = Test-CorporateBindingRequested ($PSBoundParameters.ContainsKey('ExpectedZipSha256')) `
+    ($PSBoundParameters.ContainsKey('ExpectedSourceCommit')) $ZipPath
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $ZipPath) {
     # The ZIP is a build artifact (not in Git); look in this checkout, then in the main checkout of the same repository.
@@ -146,7 +215,7 @@ if (-not $ZipPath) {
     if ($common) { $cands += (Join-Path (Split-Path -Parent (Resolve-Path $common).Path) "artifacts\corporate-lite\PaRuX-Corporate-Lite-Offline-win-x64.zip") }
     $ZipPath = $cands | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
-if (-not $ZipPath -or -not (Test-Path $ZipPath)) { throw "Corporate Lite ZIP not found. Build it with scripts/build-corporate-lite.ps1 or pass -ZipPath." }
+if (-not $ZipPath -or -not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) { throw "Corporate Lite ZIP not found. Build it with scripts/build-corporate-lite.ps1 or pass -ZipPath." }
 if (-not $ResultsDir) { $ResultsDir = Join-Path $repoRoot ".ai\artifacts\overnight" }
 New-Item -ItemType Directory -Force $ResultsDir | Out-Null
 
@@ -165,7 +234,7 @@ $cores = [Environment]::ProcessorCount
 $totalRamGb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
 $cpuName = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
 $os = Get-CimInstance Win32_OperatingSystem
-$packageIdentity = @{ sha256 = $null; sourceCommit = $null }
+$packageIdentity = @{ sha256 = $null; sourceCommit = $null; bindingStatus = $(if ($bindingRequested) { 'FAIL' } else { 'NOT RUN' }) }
 
 # ---------------------------------------------------------------------------------------------------------------------------
 # Synthetic corpus
@@ -506,7 +575,7 @@ function Invoke-PortableStage([string]$label, [string]$stageRoot, [bool]$readOnl
     $stageProc = $null; $denied = $false; $stageStart = Get-Date
     try {
         New-Item -ItemType Directory -Force $stageRoot | Out-Null
-        [IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $stageRoot)
+        Expand-CorporateHeldPackage $packageStream $stageRoot
         New-Item -ItemType Directory -Force $stageData | Out-Null
         if ($readOnlyData) {
             & icacls $stageData /deny "${me}:(OI)(CI)(WD,AD,DC)" | Out-Null
@@ -604,7 +673,7 @@ function Invoke-KillRecoveryStage([string]$stageRoot) {
     $ours = { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase) }) }
     try {
         New-Item -ItemType Directory -Force $stageRoot | Out-Null
-        [IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $stageRoot)
+        Expand-CorporateHeldPackage $packageStream $stageRoot
         New-Item -ItemType Directory -Force $stageData | Out-Null
         $env:PARUX_CORPORATE = "1"; $env:PARUX_DATA_ROOT = $stageData; $env:PARUX_LOCALAI_STATE_DIR = $stageData
         $boot = Join-Path $stageData "server\bootstrap.json"
@@ -676,7 +745,7 @@ function Invoke-LowMemoryFallbackStage([string]$stageRoot) {
     $ours = { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase) }) }
     try {
         New-Item -ItemType Directory -Force $stageRoot | Out-Null
-        [IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $stageRoot)
+        Expand-CorporateHeldPackage $packageStream $stageRoot
         New-Item -ItemType Directory -Force $stageData | Out-Null
         $env:PARUX_CORPORATE = "1"; $env:PARUX_DATA_ROOT = $stageData; $env:PARUX_LOCALAI_STATE_DIR = $stageData
         $proc = Start-Process (Join-Path $stageApp "PaRuX.exe") -PassThru -WorkingDirectory $stageApp
@@ -742,21 +811,29 @@ while (-not (Test-Path '$hogStop')) { Start-Sleep -Milliseconds 500 }
 # ---------------------------------------------------------------------------------------------------------------------------
 $sampler = $null; $appProc = $null; $packageStream = $null; $stopFile = Join-Path $work "stop.flag"
 $script:sampOut = Join-Path $work "samples.csv"; $connOut = Join-Path $work "conns.csv"; $netChecks = Join-Path $work "net-checks.csv"
-$outsideBefore = Get-OutsideFootprint
+$outsideBefore = $null; $bundleManifest = $null; $app = $null; $packageLaunchAttempted = $false
+$runEnvironmentChanged = $false
 try {
     Say "Machine: $cpuName, $cores logical cores, $totalRamGb GB RAM. Work dir $work"
     # Hold a read-only lease through all extraction stages; other readers are allowed, writers are not.
     $packageStream = [IO.File]::Open((Resolve-Path -LiteralPath $ZipPath).Path, [IO.FileMode]::Open,
         [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    $packageIdentity.sha256 = (Get-FileHash -InputStream $packageStream -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($bindingRequested) {
+        $bundleManifest = Read-CorporateBoundManifest $packageStream $ExpectedZipSha256 $ExpectedSourceCommit $packageIdentity
+    } else {
+        $packageIdentity.sha256 = (Get-FileHash -InputStream $packageStream -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $outsideBefore = Get-OutsideFootprint
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    [IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $extract)
+    Expand-CorporateHeldPackage $packageStream $extract
     $app = Join-Path $extract "PaRuX-Corporate-Lite"
     $R.zip_mb = [math]::Round((Get-Item $ZipPath).Length / 1MB, 0); $R.extract_s = [math]::Round($sw.Elapsed.TotalSeconds, 1)
     $R.package_extracted_mb = [math]::Round((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 0)
-    $bundleManifestPath = Join-Path $app "docs\MANIFEST.json"
-    if (-not (Test-Path -LiteralPath $bundleManifestPath -PathType Leaf)) { throw "Corporate archive has no docs\MANIFEST.json." }
-    $bundleManifest = Get-Content -LiteralPath $bundleManifestPath -Raw | ConvertFrom-Json
+    if (-not $bindingRequested) {
+        $bundleManifestPath = Join-Path $app "docs\MANIFEST.json"
+        if (-not (Test-Path -LiteralPath $bundleManifestPath -PathType Leaf)) { throw "Corporate archive has no docs\MANIFEST.json." }
+        $bundleManifest = Get-Content -LiteralPath $bundleManifestPath -Raw | ConvertFrom-Json
+    }
     $packageIdentity.sourceCommit = $bundleManifest.sourceCommit
     $R.package_model_included = [bool]$bundleManifest.modelIncluded
     $R.package_embedding_included = [bool]$bundleManifest.embeddingIncluded
@@ -774,10 +851,12 @@ try {
     $cmd = Get-Content (Join-Path $app "launchers\Start PaRuX Corporate Lite.cmd") -Raw
     if ($cmd -notmatch 'PARUX_CORPORATE=1' -or $cmd -notmatch 'PARUX_DATA_ROOT=%PARUX_PACKAGE%\\PaRuXData') { throw "Launcher no longer matches what this script replicates." }
     $dataRoot = Join-Path $app "PaRuXData"
+    $runEnvironmentChanged = $true
     $env:PARUX_CORPORATE = "1"; $env:PARUX_DATA_ROOT = $dataRoot; $env:PARUX_LOCALAI_STATE_DIR = $dataRoot
 
     $sampler = Start-Process pwsh -ArgumentList @("-NoProfile", "-File", "`"$samplerPath`"", "-Root", "`"$extract`"", "-Out", "`"$($script:sampOut)`"", "-ConnOut", "`"$connOut`"", "-NetChecks", "`"$netChecks`"", "-Stop", "`"$stopFile`"", "-Cores", $cores) -PassThru -WindowStyle Hidden
     $t0 = Get-Date
+    $packageLaunchAttempted = $true
     $appProc = Start-Process (Join-Path $app "PaRuX.exe") -PassThru -WorkingDirectory $app
     $boot = Join-Path $dataRoot "server\bootstrap.json"
     $deadline = (Get-Date).AddSeconds($StartTimeoutSeconds)
@@ -1118,6 +1197,7 @@ finally {
     # ------------------------------------------------------------------------------------------------------------------------
     try { if ($lockStream) { $lockStream.Dispose() } } catch {}
     try {
+        if ($packageLaunchAttempted) {
         if (Test-Path $script:sampOut) { $R.whole_run_stats = Fmt-Stats (Get-SampleStats ([datetime]"2000-01-01") (Get-Date).AddMinutes(1)) }
         $names = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($extract, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { "$($_.ProcessName)#$($_.Id)" })
         $R.processes_before_shutdown = $names -join ", "
@@ -1147,6 +1227,7 @@ finally {
             $R.processes_5s_after_app_killed = if ($left.Count) { ($left | ForEach-Object { "$($_.ProcessName)#$($_.Id)" }) -join ", " } else { "none" }
         }
         $left | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
     } catch { $R.shutdown_error = $_.Exception.Message }
     try {
         if ($null -ne $outsideBefore) {
@@ -1175,7 +1256,9 @@ finally {
         $R.nonloopback_outbound_detail = @($out | Select-Object -First 10 | ForEach-Object { "$($_.name) $($_.local)->$($_.remote) $($_.state)" })
         $R.listeners_on_non_loopback = @($wide | Group-Object { "$($_.name) $($_.local)" } | ForEach-Object { $_.Name })
     } catch { $R.conn_error = $_.Exception.Message }
-    Remove-Item Env:PARUX_CORPORATE, Env:PARUX_DATA_ROOT, Env:PARUX_LOCALAI_STATE_DIR -ErrorAction SilentlyContinue
+    if ($runEnvironmentChanged) {
+        Remove-Item Env:PARUX_CORPORATE, Env:PARUX_DATA_ROOT, Env:PARUX_LOCALAI_STATE_DIR -ErrorAction SilentlyContinue
+    }
 
     # An ordinary measurement writes diagnostic evidence even on failure. The explicit acceptance
     # mode must reject false-green packages instead of treating HTTP 200 or a generated report as DONE.
@@ -1267,6 +1350,9 @@ finally {
     if ($EnforceAcceptance -and $acceptanceFailures.Count -eq 0) { Say "Corporate offline synthetic-corpus acceptance PASS." }
     if (-not $KeepWorkDir) {
         Start-Sleep 2; Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($bindingRequested -and $packageIdentity.bindingStatus -cne 'PASS') {
+        throw "Exact Corporate package binding FAILED; see the local run summary."
     }
     if ($EnforceAcceptance -and $acceptanceFailures.Count -gt 0) {
         throw ("Corporate offline acceptance FAILED; evidence: $resFile; " + ($acceptanceFailures -join " | "))

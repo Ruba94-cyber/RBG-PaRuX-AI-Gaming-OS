@@ -1,0 +1,120 @@
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$tokens = $null; $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'), [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw "Corporate runner does not parse: $errors" }
+foreach ($name in @('Test-CorporateBindingRequested', 'Read-CorporateBoundManifest', 'Expand-CorporateHeldPackage', 'New-CorporateRunSummary')) {
+    $function = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+    }, $true)
+    if (-not $function) { throw "Missing helper: $name" }
+    . ([scriptblock]::Create($function.Extent.Text))
+}
+
+$checked = 0
+function Assert-Refused([scriptblock]$Operation, [string]$Expected) {
+    $failure = $null
+    try { & $Operation | Out-Null } catch { $failure = $_ }
+    if ($null -eq $failure -or $failure.Exception.Message -notmatch $Expected) {
+        throw "Expected refusal matching '$Expected'; got '$($failure.Exception.Message)'."
+    }
+    $script:checked++
+}
+
+function New-InertZip([string]$Manifest, [int]$Copies = 1) {
+    $stream = [IO.MemoryStream]::new()
+    $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
+    try {
+        for ($i = 0; $i -lt $Copies; $i++) {
+            $entry = $archive.CreateEntry('PaRuX-Corporate-Lite/docs/MANIFEST.json')
+            $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($true))
+            try { $writer.Write($Manifest) } finally { $writer.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+    $stream.Position = 0
+    return $stream
+}
+
+$source = '1' * 40
+$otherSource = '2' * 40
+$manifest = '{"sourceCommit":"' + $source + '","modelIncluded":false}'
+if (-not (Test-CorporateBindingRequested $true $true 'candidate.zip') -or
+    (Test-CorporateBindingRequested $false $false '')) { throw 'Incorrect opt-in parameter policy.' }
+$checked++
+Assert-Refused { Test-CorporateBindingRequested $false $true 'candidate.zip' } 'requires'
+Assert-Refused { Test-CorporateBindingRequested $true $true '' } 'explicit'
+
+$plain = [IO.MemoryStream]::new([Text.Encoding]::ASCII.GetBytes('not a ZIP'))
+try {
+    $identity = @{}
+    Assert-Refused { Read-CorporateBoundManifest $plain ('a' * 64) $source $identity } 'SHA-256'
+    if ($identity.bindingStatus -cne 'FAIL' -or $identity.sha256 -cnotmatch '^[0-9a-f]{64}$') {
+        throw 'Digest mismatch must refuse before opening the archive and preserve only observed identity.'
+    }
+} finally { $plain.Dispose() }
+
+$zip = New-InertZip $manifest
+try {
+    $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    $identity = @{}
+    $read = Read-CorporateBoundManifest $zip $sha $source $identity
+    if ($read.sourceCommit -cne $source -or $identity.bindingStatus -cne 'PASS' -or $zip.Position -ne 0) {
+        throw 'Matched archive was not verified on the same reusable stream.'
+    }
+    $checked++
+    # Extract only this generated inert manifest and prove the same held stream
+    # remains usable for later disposable stages. No program exists in the ZIP.
+    $target = Join-Path ([IO.Path]::GetTempPath()) ('parux-preflight-fixture-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        Expand-CorporateHeldPackage $zip $target
+        $unpacked = Get-Content -Raw -LiteralPath (Join-Path $target 'PaRuX-Corporate-Lite/docs/MANIFEST.json')
+        if ($unpacked -cne $manifest -or $zip.Position -ne 0) { throw 'Held archive extraction did not preserve the checked bytes.' }
+        $checked++
+    } finally { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }
+    $hostInfo = @{ osVersion = 'fixture'; logicalCores = 1; ramGiB = 1 }
+    $report = New-CorporateRunSummary @{} $hostInfo $identity 'fixture'
+    if (-not $report.package.exactArtifactVerified -or $report.status -cne 'NOT RUN') {
+        throw 'Exact binding alone must not become native acceptance.'
+    }
+    $checked++
+    Assert-Refused { Read-CorporateBoundManifest $zip $sha $otherSource $identity } 'source commit does not match'
+    $report = New-CorporateRunSummary @{} $hostInfo $identity 'fixture'
+    if ($report.status -cne 'FAIL' -or $report.package.exactArtifactVerified -or
+        $report.package.manifestSourceCommit -cne $source) {
+        throw 'Source mismatch must report a failed binding, with the observed source.'
+    }
+    $checked++
+    $legacy = New-CorporateRunSummary @{ acceptance = @{ enforced = $true; passed = $true } } $hostInfo @{} 'fixture'
+    if ($legacy.status -cne 'PASS' -or $legacy.package.exactArtifactVerified -or
+        $legacy.package.bindingStatus -cne 'NOT RUN') { throw 'Legacy acceptance scope or diagnostic binding changed.' }
+    $checked++
+} finally { $zip.Dispose() }
+
+foreach ($case in @(
+    @{ text = $manifest; copies = 0; error = 'canonical manifest' },
+    @{ text = $manifest; copies = 2; error = 'canonical manifest' },
+    @{ text = (' ' * 65537); copies = 1; error = 'read limit' },
+    @{ text = "[$manifest]"; copies = 1; error = 'JSON object' },
+    @{ text = '{"sourceCommit":"123"}'; copies = 1; error = 'valid full source commit' }
+)) {
+    $zip = New-InertZip $case.text $case.copies
+    try {
+        $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        Assert-Refused { Read-CorporateBoundManifest $zip $sha $source @{} } $case.error
+    } finally { $zip.Dispose() }
+}
+
+# The production entry point is not invoked here: it requires the Windows acceptance environment.
+$code = $ast.Extent.Text
+if ($code.IndexOf('$bundleManifest = Read-CorporateBoundManifest $packageStream') -lt 0 -or
+    $code.IndexOf('$bundleManifest = Read-CorporateBoundManifest $packageStream') -ge
+    $code.IndexOf('Expand-CorporateHeldPackage $packageStream $extract') -or
+    $code.IndexOf('Expand-CorporateHeldPackage $packageStream $extract') -ge
+    $code.IndexOf('$appProc = Start-Process (Join-Path $app') -or
+    $code -notmatch 'if \(\$packageLaunchAttempted\)') {
+    throw 'Package identity must precede top-level extraction and launch; cleanup must not start an unlaunched package.'
+}
+$checked++
+Write-Host "Corporate portable package-binding checks: $checked PASS. Native acceptance NOT RUN."
