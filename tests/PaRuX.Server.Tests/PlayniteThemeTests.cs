@@ -643,7 +643,7 @@ public sealed class PlayniteThemeServiceTests : IDisposable
         }
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows file sharing: FileShare.None must prevent renaming the original theme directory.")]
     public async Task A_busy_existing_folder_makes_the_swap_fail_and_the_original_stays_intact()
     {
         MakeUserTheme();

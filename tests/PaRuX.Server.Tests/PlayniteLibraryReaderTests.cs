@@ -42,10 +42,11 @@ public sealed class PlayniteLibraryReaderTests : IDisposable
 
     private (string Hash, string Exe, string Rom) BuildLibrary()
     {
-        string exe = Touch(@"games\Alpha\alpha.exe");
-        string emulatorExe = Touch(@"emu\Eden\eden.exe");
-        string rom = Touch(@"roms\Beta Quest [0100000000000000].nsp");
-        string cover = Touch(@"library\files\beta\cover.jpg");
+        string exe = Touch(Path.Combine("games", "Alpha", "alpha.exe"));
+        string emulatorExe = Touch(Path.Combine("emu", "Eden", "eden.exe"));
+        const string romName = "Beta Quest [0100000000000000].nsp";
+        string rom = Touch(Path.Combine("roms", romName));
+        Touch(Path.Combine("library", "files", "beta", "cover.jpg"));
         Guid emulatorId = Guid.NewGuid(), platformId = Guid.NewGuid();
         Write("platforms.db", "Platform", new BsonDocument { ["_id"] = Guid_(platformId), ["Name"] = "Nintendo Switch" });
         Write("emulators.db", "Emulator", new BsonDocument
@@ -58,16 +59,16 @@ public sealed class PlayniteLibraryReaderTests : IDisposable
             {
                 ["_id"] = Guid_(Guid.NewGuid()), ["Name"] = "Alpha Racer", ["InstallDirectory"] = Path.GetDirectoryName(exe),
                 ["Favorite"] = true, ["Playtime"] = 5400L, ["LastActivity"] = new DateTime(2026, 3, 1, 12, 0, 0, DateTimeKind.Utc),
-                ["GameActions"] = new BsonArray { Action("File", "{InstallDir}\\alpha.exe") },
+                ["GameActions"] = new BsonArray { Action("File", Path.Combine("{InstallDir}", "alpha.exe")) },
                 ["PlatformIds"] = new BsonArray { Guid_(platformId) },
                 ["PluginId"] = Guid_(Guid.Empty),
             },
             new BsonDocument
             {
                 ["_id"] = Guid_(Guid.NewGuid()), ["Name"] = "Beta Quest", ["InstallDirectory"] = Path.GetDirectoryName(rom), ["Hidden"] = true,
-                ["CoverImage"] = @"beta\cover.jpg",
+                ["CoverImage"] = Path.Combine("beta", "cover.jpg"),
                 ["GameActions"] = new BsonArray { Action("Emulator", emulator: emulatorId, profile: "#custom_1") },
-                ["Roms"] = new BsonArray { new BsonDocument { ["Name"] = "Beta", ["Path"] = "{InstallDir}\\Beta Quest [0100000000000000].nsp" } },
+                ["Roms"] = new BsonArray { new BsonDocument { ["Name"] = "Beta", ["Path"] = Path.Combine("{InstallDir}", romName) } },
                 ["PlatformIds"] = new BsonArray { Guid_(platformId) },
             },
             new BsonDocument
@@ -81,8 +82,8 @@ public sealed class PlayniteLibraryReaderTests : IDisposable
             },
             new BsonDocument
             {
-                ["_id"] = Guid_(Guid.NewGuid()), ["Name"] = "Escape Cover", ["InstallDirectory"] = Path.GetDirectoryName(exe), ["CoverImage"] = @"..\..\secret.txt",
-                ["GameActions"] = new BsonArray { Action("File", "{InstallDir}\\alpha.exe") },
+                ["_id"] = Guid_(Guid.NewGuid()), ["Name"] = "Escape Cover", ["InstallDirectory"] = Path.GetDirectoryName(exe), ["CoverImage"] = Path.Combine("..", "..", "secret.txt"),
+                ["GameActions"] = new BsonArray { Action("File", Path.Combine("{InstallDir}", "alpha.exe")) },
             });
         string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(Library, "games.db"))));
         return (hash, exe, rom);
@@ -109,7 +110,7 @@ public sealed class PlayniteLibraryReaderTests : IDisposable
         Assert.Equal("eden", beta.EmulatorId);
         Assert.Equal(rom, beta.GameFilePath);
         Assert.True(beta.Hidden);
-        Assert.EndsWith("cover.jpg", beta.CoverPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(Path.Combine(Library, "files", "beta", "cover.jpg"), beta.CoverPath);
 
         Assert.False(games.Single(g => g.Name == "Gamma Store").Importable);
         Assert.Contains("store", games.Single(g => g.Name == "Gamma Store").SkipReason, StringComparison.OrdinalIgnoreCase);
