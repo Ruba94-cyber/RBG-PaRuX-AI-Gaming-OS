@@ -23,6 +23,12 @@ Work already integrated and validated in selected scopes:
 - A failed Corporate Vulkan startup must re-admit the same model against
   fresh RAM before attempting CPU. Linux tests used intercepted runtime
   starts; real GPU/CPU readiness and the clean package remain unverified.
+- Corporate PDF indexing resumes at the first unstaged page and checks pause
+  before requesting any next page. The final full-file digest also honors
+  pause and Stop before publication; the previous complete index remains
+  searchable if the new revision is interrupted. The exact latest managed
+  selection passed 48 tests; clean Windows, native OCR and a new 30,000-page
+  run remain unverified.
 - Single-file emulator recovery review does not touch live saves. Equal
   content is not proof of ownership, and no automatic publication or
   rollback has been enabled.

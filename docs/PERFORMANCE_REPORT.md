@@ -13,7 +13,18 @@ historical, tied to the exact hardware, build and workload recorded there.
 | Inference and voice | Measure first token, steady-state rate and audible time to first audio as separate quantities using matching models, backend, prompt and speaker. Do not infer audible output from MediaEnded or from FIFO/token delivery. | No candidate hardware measurement. [Native PCM fixture](../tools/PaRuX.WinRtSpeechAcceptance/README.md) is prepared, not run on Windows. |
 | Corporate memory and long-running use | Verify actual CPU-only 8/16 GB recovery, capped model selection, simultaneous local RAG pressure, sustained process memory and log behavior in a clean non-admin host. | Linux measurements are control-path tests only. Actual constrained PC and soak NOT RUN. |
 
-## Managed PDF restart and capacity: synthetic 30,000-page Linux trial
+## Current managed PDF pause and restart behavior
+
+The compiled Linux selection at `a4cd32a0` passed 48 focused tests. Its
+real synthetic PDF/SQLite assertions address the requested page boundary,
+not internal PDF decoder work: resuming starts at the first unstaged page,
+cooperative pause and Stop gate verification reads (64 KiB per application
+read), and the prior complete index stays available if publication is stopped.
+A reopened fully staged PDF runs the full digest check again but makes no
+application page requests. An in-progress synchronous filesystem read or
+SQLite commit is not preempted. No current scaling, OCR, or hardware benchmark.
+
+## Managed PDF restart and capacity: historical synthetic 30,000-page Linux trial
 
 One opt-in run of `KnowledgeLargePdfBenchmarkTests` exercised real PdfPig and
 SQLite, without OCR, model inference or actual Corporate documents. The
