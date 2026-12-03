@@ -2,6 +2,7 @@
 
 Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
 
+- Model Hub Start no longer assigns roles as a side effect of browsing. Setup lets owners explicitly choose a local Chat model without downloading or verifying it.
 - First setup suggests only suitable standard Chat starters and keeps explicit selections separate from automatic choices that follow current hardware advice.
 - Refuse incomplete workbook previews before any output; preserve the original workbook and allow a new valid proposal.
 - Add separate owner approval before the internal Microsoft acquisition boundary; no live connector or provider route has been enabled.

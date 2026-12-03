@@ -30,3 +30,15 @@ shared strings and ordinary input correction. Test, Server and Contracts
 assembly checksums matched after instrumentation. This directly comparable
 narrower scope remains below 90%; the separate five-pattern scope and all
 required native behavior still need evidence.
+
+## After the benign trusted-adapter failure tests
+
+The matching `18655437f957deafb94e6a6e969a9ea712a10e89` compiled graph
+with both new exact-owner recovery cases produced **109 PASS / 0 FAIL /
+0 explicit SKIP** in the same targeted instrumented selection. The same four
+types measured **337/394 branches (85.53%)**; the internal Microsoft
+coordinator is now 125/132 and the other three counters are unchanged.
+Test, Server and Contracts assembly digests matched after instrumentation.
+No real Microsoft account or provider was used. This is still below 90%
+and not release-wide coverage. The 385-pass cross-module rehearsal is
+a separate, overlapping managed diagnostic, not native acceptance.
