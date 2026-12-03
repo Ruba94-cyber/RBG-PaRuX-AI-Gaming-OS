@@ -8,13 +8,13 @@ plan records the later signed 4.10.0 release, which does not certify subsequent 
 | Gate | Current evidence |
 |---|---|
 | Requirements and gap closure | Reconciliation in progress; no full mandatory totals yet |
-| Selected automated tests | [Current diagnostic](TEST_RESULTS.md): 1,828 PASS / 0 FAIL / 2 SKIP in the matched instrumented Linux subset at `8e0f7d9c`. The separately attempted full managed run aborted after 3,338 PASS / 57 FAIL / 6 SKIP. The newer checkout-bound v4 retry at `514b9d8c` inventories 18,422 cases. All 172 shards were attempted: admitted results are 17,841 PASS, 143 FAIL and 94 explicit skips. Three shard result sets were inadmissible and 344 cases remain unaccounted. A separate clean build at `27620511` discovered 18,477 cases; do not combine source cohorts. This is an incomplete Linux diagnostic, not mandatory acceptance. The Linux Playnite lock assertion has not been validated on Windows. Selections overlap and must not be added. [Earlier curated Linux regression](validation/CONTINUATION_REGRESSION_2026-12-03.md): 1,042/1,042 at `0095fd63`; exact Android technical APK snapshot tests 117/117 separately. See the traceability matrix for individual evidence boundaries; the mandatory suite is not complete |
+| Selected automated tests | [Latest broad Linux diagnostic](TEST_RESULTS.md) at `27620511`: all 174 shard ordinals attempted; 18,012 PASS, 131 FAIL and 99 explicit skips admitted, with 235 of 18,477 discovered rows unaccounted because two result sets were inadmissible. A newer 1,843-case passing instrumented subset is separate evidence. These results do not satisfy mandatory acceptance; distinct source cohorts, live tests and overlapping selections must not be combined. |
 | Critical branch coverage | [Current scoped Linux measurement](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md): 2,884/3,562 branches (80.96%) with 1,843 PASS, zero failures and two explicit skips at `202bfba4`; the separately reported Playnite diagnostic was excluded from that measurement. Below 90%; no full-candidate coverage claim |
 | Native Windows, Corporate clean PC and Gaming hardware | Not verified on current source; Corporate archive-bound results and a host prerequisite inventory are available |
-| Android companion | [Exact Jobs/Gallery unsigned APK](validation/ANDROID_JOBS_UNSIGNED_2026-12-03.md) at `2631cd7d`, 121/121 JVM tests and zero returned matches from the complete scoped 119-component OSV query. Physical phone and paired-device acceptance have not run |
+| Android companion | [Exact pairing technical APK](validation/ANDROID_PAIRING_UNSIGNED_2026-12-03.md) at `1a2bec71`, 133 JVM checks passed and release lint 0 errors. [Older Jobs/Gallery artifact](validation/ANDROID_JOBS_UNSIGNED_2026-12-03.md) has a separate 119-component OSV query; the result does not automatically transfer. Physical phone and paired-device acceptance NOT RUN. |
 | AI cloud scope | Local inference remains the default and no remote chat fallback is enabled. Desktop Settings now describes only the explicit credential catalogue check. The separately controlled manual-remote consent and delivery path is open; no live-provider sign-off. |
 | UX, security audit and performance | No current release-wide sign-off. The .NET Core dependency audit reported no vulnerable NuGet dependencies for the tested package graph; it does not cover WinUI, Android, native assets or product behavior. The separately queried Android graph returned the [Guava advisory](https://osv.dev/vulnerability/GHSA-xxph-c9ww-hj94) in the historical unsigned APK; the replacement’s exact 119-coordinate scan returned no matches; full security gate remains open |
-| Artifacts and signing handoff | Technical APK: 4,572,278 bytes; one independent same-toolchain unsigned rebuild matched byte-for-byte; SHA-256 `1be5a0585b38f59f753e240477685f9868e45713849615af08853d447093a315`. Android version metadata is technical, not an official new release version. The [pre-signing inventory](../tools/validation-runs/PRE-SIGNING-INVENTORY.md) matched the exact supplied Android receipt and is blocked on missing MSI/Corporate artifacts; no complete candidate set or signing handoff |
+| Artifacts and signing handoff | Latest unsigned technical APK at `1a2bec71`: 4,573,542 bytes, SHA-256 `20482f5b1a6bd3df7c02505ba7587c23acdea720decce4dacaf00a1dcf58a959`. Byte-identical rebuild evidence for older APKs is not inherited. The [pre-signing inventory](../tools/validation-runs/PRE-SIGNING-INVENTORY.md) historical Android-only receipt was blocked on absent Windows artifacts; no complete candidate or signing handoff. |
 
 ## Candidate evidence dashboard
 
@@ -27,8 +27,11 @@ it frozen, reconcile the complete mandatory list against the canonical plan
 and scope decisions. Use one check per requirement, gap or test, mark
 `NOT APPLICABLE` with a reason, and tie each `PASS` to the same candidate SHA
 and inspectable evidence. An unfrozen denominator produces no completion
-percentages. The test pass rate among executed tests is distinct from mandatory
-test execution. Exit code 1 means `NOT READY`; the tool does not run tests, sign
+percentages. For a frozen, identified candidate, overall readiness is the
+share of the 12 mandatory gate categories fully verified. An unresolved
+category cannot be outweighed by extra passing tests in another. The dashboard
+lists unverified categories and distinguishes pass rate among executed tests
+from mandatory test execution. Exit code 1 means `NOT READY`; the tool does not run tests, sign
 packages, or publish anything.
 
 > **2026-11-25:** the Standard Portable distribution is discontinued; the portable rows and paragraphs below are historical. Distributions: MSI, Corporate Lite (portable), APK.

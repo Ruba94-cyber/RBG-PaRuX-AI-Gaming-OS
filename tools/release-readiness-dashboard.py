@@ -78,11 +78,17 @@ def evaluate(ledger):
     # A pass rate among executed tests is not the fraction of all required tests executed.
     mandatory["executionPercent"] = percentage(mandatory["executed"], mandatory["eligible"]) if frozen else None
     mandatory["passRateAmongExecutedPercent"] = percentage(mandatory["passed"], mandatory["executed"])
-    ready = candidate is not None and all(row["verified"] for row in gates.values())
+    unverified = [gate for gate, row in gates.items() if not row["verified"]]
+    ready = candidate is not None and not unverified
+    # Equal weighting makes the denominator auditable and prevents a large
+    # passing test group from outweighing an unmet native or packaging gate.
+    readiness = percentage(len(gates) - len(unverified), len(gates)) if frozen and candidate is not None else None
     return {
         "candidateCommit": candidate,
         "scopeFrozen": frozen,
         "releaseReadiness": "VERIFIED — READY FOR SIGNING" if ready else "NOT READY",
+        "releaseReadinessPercent": readiness,
+        "unverifiedGates": unverified,
         "gates": gates,
     }
 

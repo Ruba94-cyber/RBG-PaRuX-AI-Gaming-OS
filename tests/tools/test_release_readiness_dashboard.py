@@ -28,13 +28,24 @@ class ReadinessDashboardTests(unittest.TestCase):
         self.assertEqual(result["releaseReadiness"], "NOT READY")
         self.assertEqual(result["gates"]["mandatory_tests"]["executionPercent"], 50)
         self.assertEqual(result["gates"]["mandatory_tests"]["passRateAmongExecutedPercent"], 100)
+        self.assertEqual(result["unverifiedGates"], ["mandatory_tests"])
+        self.assertEqual(result["releaseReadinessPercent"], 91.67)
 
     def test_matching_full_evidence_and_frozen_scope_are_both_required(self):
         ledger = complete()
-        self.assertIn("READY FOR SIGNING", evaluate(ledger)["releaseReadiness"])
+        ready = evaluate(ledger)
+        self.assertIn("READY FOR SIGNING", ready["releaseReadiness"])
+        self.assertEqual(ready["releaseReadinessPercent"], 100.0)
+        self.assertEqual(ready["unverifiedGates"], [])
         ledger["scopeFrozen"] = False
         result = evaluate(ledger)
         self.assertIsNone(result["gates"]["requirements"]["completionPercent"])
+        self.assertIsNone(result["releaseReadinessPercent"])
+
+    def test_frozen_scope_without_a_candidate_never_produces_a_release_percentage(self):
+        result = evaluate({"scopeFrozen": True, "candidateCommit": None, "checks": []})
+        self.assertIsNone(result["releaseReadinessPercent"])
+        self.assertEqual(result["unverifiedGates"], list(GATES))
         self.assertEqual(result["releaseReadiness"], "NOT READY")
 
     def test_mismatched_sha_and_duplicate_ids_rejected(self):
