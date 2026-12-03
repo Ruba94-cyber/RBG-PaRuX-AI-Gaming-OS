@@ -168,11 +168,14 @@ namespace PaRuX.Services
                 systemPrompt, out _, out projectId);
             systemPrompt = await ResolveDesktopProjectScopeAsync(systemPrompt, ct).ConfigureAwait(false);
 
+            if (continueFinalMessage && !DesktopChatWireHistory.HasUsableContinuation(history))
+                throw new InvalidOperationException("The selected assistant reply has no usable text to continue.");
+
             var wire = new List<ChatCompletionMessage>();
             if (!string.IsNullOrWhiteSpace(systemPrompt))
                 wire.Add(new ChatCompletionMessage { Role = "system", Content = systemPrompt });
 
-            foreach (Models.ChatMessage m in history)
+            foreach (Models.ChatMessage m in DesktopChatWireHistory.Select(history, continueFinalMessage))
             {
                 if (m.IsError) continue;
                 if (string.IsNullOrEmpty(m.Content) && (m.Attachments == null || m.Attachments.Count == 0)) continue;
