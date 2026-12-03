@@ -5,6 +5,10 @@ The offline evaluator measures application-present FPS, not displayed,
 generated-frame or compositor FPS. It validates files supplied by the owner;
 it neither launches a game nor installs or runs PresentMon.
 
+The [opt-in capture helper](../../tools/validation-runs/GAMING-FPS-CAPTURE.md) can
+record one already running PID on Windows and produce a CSV hash receipt. It
+does not control the game, assemble matched pairs or decide the performance gate.
+
 1. Use a dedicated Windows test PC, the exact PaRuX candidate build, one
    pinned game build and one repeatable scene. Keep resolution, preset,
    power and thermal conditions, driver, controller/input sequence and
