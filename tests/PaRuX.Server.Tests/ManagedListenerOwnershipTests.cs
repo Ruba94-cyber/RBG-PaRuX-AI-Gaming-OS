@@ -25,6 +25,8 @@ namespace PaRuX.Server.Tests;
 [Collection("OverheadBenchmarkSerial")]
 public sealed class ManagedListenerOwnershipTests
 {
+    private const string NativeOwnerTableRequired = "Requires the Windows native TCP listener ownership table.";
+
     private readonly ITestOutputHelper _output;
 
     public ManagedListenerOwnershipTests(ITestOutputHelper output) => _output = output;
@@ -151,10 +153,9 @@ public sealed class ManagedListenerOwnershipTests
     /// only has to share it - which it can do while PaRuX's runtime is running perfectly - so
     /// "our pid is among the listeners" is not the property worth checking. Sole ownership is.
     /// </summary>
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public void Sharing_the_port_is_refused_even_though_our_own_process_is_also_listening()
     {
-        if (!OperatingSystem.IsWindows()) return;
 
         var first = new TcpListener(IPAddress.Loopback, 0);
         first.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
@@ -189,7 +190,7 @@ public sealed class ManagedListenerOwnershipTests
     }
 
     [Fact]
-    public void A_listener_this_process_owns_is_recognised_as_ours()
+    public void An_active_loopback_listener_is_detected()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -198,16 +199,13 @@ public sealed class ManagedListenerOwnershipTests
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
             Assert.True(ManagedListenerOwnership.IsPortListening(port));
-            Assert.True(IsOwnedBy(port, Environment.ProcessId));
-            if (OperatingSystem.IsWindows()) Assert.True(IsStrictlyOwnedBy(port, Environment.ProcessId));
         }
         finally { listener.Stop(); }
     }
 
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public void Windows_listener_presence_before_after_latency_and_allocations()
     {
-        if (!OperatingSystem.IsWindows()) return;
 
         using var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
@@ -305,7 +303,7 @@ public sealed class ManagedListenerOwnershipTests
     /// The case that mattered: something is listening, and it is not us. Before the check, PaRuX
     /// answered a user's chat from exactly this situation.
     /// </summary>
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public void A_listener_owned_by_another_process_is_refused()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -321,10 +319,9 @@ public sealed class ManagedListenerOwnershipTests
         finally { listener.Stop(); }
     }
 
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public void The_owning_process_is_read_exactly_on_windows()
     {
-        if (!OperatingSystem.IsWindows()) return;
 
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -332,6 +329,8 @@ public sealed class ManagedListenerOwnershipTests
         {
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
+            Assert.True(IsOwnedBy(port, Environment.ProcessId));
+            Assert.True(IsStrictlyOwnedBy(port, Environment.ProcessId));
             Assert.Equal(Environment.ProcessId, FindListenerOwner(port));
         }
         finally { listener.Stop(); }
@@ -348,7 +347,7 @@ public sealed class ManagedListenerOwnershipTests
         Assert.False(IsStrictlyOwnedBy(1234, -1));
     }
 
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public void A_port_nobody_is_listening_on_has_no_owner_and_is_never_strictly_trusted()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -356,23 +355,20 @@ public sealed class ManagedListenerOwnershipTests
         int freed = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
 
-        if (!OperatingSystem.IsWindows()) return;
         Assert.False(ManagedListenerOwnership.IsPortListening(freed));
         Assert.Null(FindListenerOwner(freed));
         Assert.False(IsStrictlyOwnedBy(freed, Environment.ProcessId));
     }
 
-    [Fact]
+    [NonWindowsListenerFact]
     public void Strict_prompt_boundary_is_fail_closed_off_windows()
     {
-        if (OperatingSystem.IsWindows()) return;
         Assert.False(IsStrictlyOwnedBy(1234, Environment.ProcessId));
     }
 
-    [Fact]
+    [NativeIpv6OwnershipFact]
     public void An_ipv6_listener_this_process_owns_is_recognised_as_ours()
     {
-        if (!OperatingSystem.IsWindows() || !Socket.OSSupportsIPv6) return;
 
         TcpListener listener;
         try
@@ -396,10 +392,9 @@ public sealed class ManagedListenerOwnershipTests
         finally { listener.Stop(); }
     }
 
-    [Fact]
+    [NativeIpv6OwnershipFact]
     public void Foreign_ipv6_listener_is_refused()
     {
-        if (!OperatingSystem.IsWindows() || !Socket.OSSupportsIPv6) return;
 
         TcpListener listener;
         try
@@ -421,5 +416,25 @@ public sealed class ManagedListenerOwnershipTests
             Assert.False(IsStrictlyOwnedBy(port, notUs));
         }
         finally { listener.Stop(); }
+    }
+}
+
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+internal sealed class NonWindowsListenerFactAttribute : FactAttribute
+{
+    public NonWindowsListenerFactAttribute()
+    {
+        if (OperatingSystem.IsWindows())
+            Skip = "Exercises strict refusal when Windows native listener ownership is unavailable.";
+    }
+}
+
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+internal sealed class NativeIpv6OwnershipFactAttribute : FactAttribute
+{
+    public NativeIpv6OwnershipFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows() || !Socket.OSSupportsIPv6)
+            Skip = "Requires the Windows native TCP listener ownership table and IPv6 support.";
     }
 }

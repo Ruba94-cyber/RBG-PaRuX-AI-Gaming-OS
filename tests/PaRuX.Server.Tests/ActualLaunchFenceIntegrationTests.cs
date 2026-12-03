@@ -35,6 +35,9 @@ internal sealed class TestServerTextPortCapture(Action<int> capture) : IStartupF
 [Collection("OverheadBenchmarkSerial")]
 public sealed class ActualLaunchFenceIntegrationTests : IAsyncLifetime
 {
+    private const string NativeOwnerTableRequired =
+        "Requires Windows native TCP listener ownership and connected-peer attestation for the real child fixture.";
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-launch-fence-" + Guid.NewGuid().ToString("N"));
     private readonly string _state = Path.Combine(Path.GetTempPath(), "parux-launch-fence-state-" + Guid.NewGuid().ToString("N"));
     private readonly int _port;
@@ -117,10 +120,9 @@ public sealed class ActualLaunchFenceIntegrationTests : IAsyncLifetime
         try { Directory.Delete(_state, recursive: true); } catch { }
     }
 
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public async Task Fresh_exact_launch_records_the_planned_descriptor_bound_to_the_live_child()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string model = Path.Combine(_root, "models", "fence-candidate.gguf");
         Directory.CreateDirectory(Path.GetDirectoryName(model)!);
         await File.WriteAllBytesAsync(model, new byte[] { 1, 2, 3 });
@@ -171,10 +173,9 @@ public sealed class ActualLaunchFenceIntegrationTests : IAsyncLifetime
             LocalAiProcessManager.GetVerifiedTextLaunchDescriptor(), model, host).Reason);
     }
 
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public async Task Inherited_llama_environment_changes_both_plan_and_actual_launch_identity()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string model = Path.Combine(_root, "models", "fence-env.gguf");
         Directory.CreateDirectory(Path.GetDirectoryName(model)!);
         await File.WriteAllBytesAsync(model, new byte[] { 4, 5, 6 });
@@ -207,10 +208,9 @@ public sealed class ActualLaunchFenceIntegrationTests : IAsyncLifetime
         finally { Environment.SetEnvironmentVariable(variable, previous); }
     }
 
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public async Task Evaluator_resolves_the_planned_actual_launch_and_refuses_any_argv_that_does_not_reproduce_it()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string model = Path.Combine(_root, "models", "fence-evaluator.gguf");
         Directory.CreateDirectory(Path.GetDirectoryName(model)!);
         await File.WriteAllBytesAsync(model, new byte[] { 7, 8, 9 });

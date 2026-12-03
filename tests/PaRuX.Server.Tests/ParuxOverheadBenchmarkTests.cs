@@ -34,6 +34,9 @@ public sealed class OverheadBenchmarkSerialCollection { }
 [Collection("OverheadBenchmarkSerial")]
 public sealed class ParuxOverheadBenchmarkTests : IAsyncLifetime
 {
+    internal const string NativeOwnerTableRequired =
+        "Requires Windows native TCP ownership and connected-peer attestation for the managed benchmark listener.";
+
     private const int TokensPerResponse = 24;
     private const int TokenDelayMilliseconds = 2;
     private const int SlowTokens = 60;
@@ -336,17 +339,17 @@ public sealed class ParuxOverheadBenchmarkTests : IAsyncLifetime
         return sortedAscending[Math.Clamp(index, 0, sortedAscending.Count - 1)];
     }
 
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public async Task PaRuX_streams_every_measured_request_completely_and_reaches_the_upstream()
     {
         // Deterministic half of the overhead check: every measured request returns a complete, in-order
-        // token stream and is observed upstream under its correlation id. It asserts no timing, so it runs
-        // on every host.
+        // token stream and is observed upstream under its correlation id. It asserts no timing, but
+        // reaching the managed stub requires real Windows connected-peer attestation.
         OverheadRun run = await MeasureOverheadAsync();
         Assert.Equal(MeasuredRequests, run.TotalsMs.Count);
     }
 
-    [LatencyBudgetFact]
+    [WindowsOverheadBudgetFact]
     public async Task PaRuX_adds_a_bounded_overhead_on_top_of_the_model_runtime()
     {
         OverheadRun run = await MeasureOverheadAsync();
@@ -412,14 +415,14 @@ public sealed class ParuxOverheadBenchmarkTests : IAsyncLifetime
         return run;
     }
 
-    [Fact]
+    [WindowsFact(NativeOwnerTableRequired)]
     public async Task Exact_managed_model_lock_streams_equivalent_output_without_candidate_scan()
     {
         // Deterministic half: identical output to the automatic route, and an exact-lock routing decision.
         await MeasureExactLockAsync();
     }
 
-    [LatencyBudgetFact]
+    [WindowsOverheadBudgetFact]
     public async Task Exact_managed_model_lock_visible_latency_stays_within_budget()
     {
         ExactLockRun run = await MeasureExactLockAsync();
@@ -444,7 +447,7 @@ public sealed class ParuxOverheadBenchmarkTests : IAsyncLifetime
 
     /// <summary>
     /// Runs the exact-lock route against the automatic route. Output equivalence and the routing decision are
-    /// asserted here on every host; visible-latency samples are returned for the opt-in budget test.
+    /// asserted here with the attested Windows listener; visible-latency samples are returned for the opt-in budget test.
     /// </summary>
     private async Task<ExactLockRun> MeasureExactLockAsync()
     {
@@ -516,7 +519,7 @@ public sealed class ParuxOverheadBenchmarkTests : IAsyncLifetime
         }
     }
 
-    [LatencyBudgetFact]
+    [WindowsOverheadBudgetFact]
     public async Task Time_to_first_token_stays_bounded_on_a_slow_reply()
     {
         // Every assertion in this test is a wall-clock budget, so it has no deterministic half to keep in
@@ -555,52 +558,6 @@ public sealed class ParuxOverheadBenchmarkTests : IAsyncLifetime
             $"End-to-end TTFT regressed to {ttftP50:F0} ms; this exceeds the 3500 ms bound even after accounting for context preparation.");
         Assert.True(ttftP50 - floorP50 < 250,
             $"The bounded refusal probe added {ttftP50 - floorP50:F0} ms over the no-buffer path; context preparation is measured separately by both runs.");
-    }
-
-    [Fact]
-    public async Task Gaming_mode_cancellation_returns_a_clear_error_not_a_silent_empty_response()
-    {
-        // Physical-PC regression: ChatSchedulingEndpointExtensions.MapPost already combines the real
-        // client-disconnect token with LocalRuntimeService.GamingCancellationToken before invoking the
-        // route handler in Program.cs. That inner handler used to redundantly recombine the token it
-        // was given with GamingCancellationToken again and treat "my own token is cancelled" as proof
-        // the client disconnected - but once Gaming Mode is active that is also true, so a
-        // Gaming-triggered cancellation matched the silent "client disconnected" branch first and the
-        // request completed as an empty HTTP 200 with no error, on real hardware. This proves the fix:
-        // a Gaming-cancelled chat request must surface a non-200 status with a clear error body.
-        Assert.NotNull(_stub);
-        using var factory = new OverheadBenchmarkFactory();
-        EnsureRoleModelPlaceholdersAndRuntimeStub();
-        using HttpClient client = factory.CreateClient();
-        client.Timeout = TimeSpan.FromSeconds(30);
-        ServerState state = factory.Services.GetRequiredService<ServerState>();
-        client.DefaultRequestHeaders.Add("X-PaRuX-Token", state.Token);
-
-        LocalRuntimeService runtime = factory.Services.GetRequiredService<LocalRuntimeService>();
-        runtime.SetGamingState(true);
-        try
-        {
-            var payload = new StringContent(
-                JsonSerializer.Serialize(new
-                {
-                    model = "auto",
-                    messages = new[] { new { role = "user", content = "ping" } },
-                    stream = false
-                }),
-                Encoding.UTF8, "application/json");
-
-            HttpResponseMessage response = await client.PostAsync("/api/v1/chat/completions", payload);
-            string content = await response.Content.ReadAsStringAsync();
-
-            Assert.NotEqual(System.Net.HttpStatusCode.OK, response.StatusCode);
-            Assert.False(string.IsNullOrEmpty(content),
-                "A Gaming-Mode-cancelled chat request returned an empty body - the exact silent fake-success regression found on the physical PC.");
-            Assert.Contains("Gaming Mode", content, StringComparison.OrdinalIgnoreCase);
-        }
-        finally
-        {
-            runtime.SetGamingState(false);
-        }
     }
 
     private static async Task<StreamObservation> DriveOneAsync(
@@ -695,7 +652,7 @@ public sealed class ParuxOverheadBenchmarkTests : IAsyncLifetime
         double FirstEventMs,
         string Content);
 
-    private sealed class OverheadBenchmarkFactory : WebApplicationFactory<global::Program>
+    internal sealed class OverheadBenchmarkFactory : WebApplicationFactory<global::Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -710,5 +667,89 @@ public sealed class ParuxOverheadBenchmarkTests : IAsyncLifetime
                 services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, LoopbackRemoteAddressStartupFilter>();
             });
         }
+    }
+}
+
+/// <summary>Separate admission regression; it must run without starting the Windows-owned benchmark backend.</summary>
+[Collection("OverheadBenchmarkSerial")]
+public sealed class ParuxGamingChatCancellationTests
+{
+    [Fact]
+    public async Task Gaming_mode_cancellation_returns_a_clear_error_not_a_silent_empty_response()
+    {
+        // Physical-PC regression: ChatSchedulingEndpointExtensions.MapPost already combines the real
+        // client-disconnect token with LocalRuntimeService.GamingCancellationToken before invoking the
+        // route handler in Program.cs. That inner handler used to redundantly recombine the token it
+        // was given with GamingCancellationToken again and treat "my own token is cancelled" as proof
+        // the client disconnected - but once Gaming Mode is active that is also true, so a
+        // Gaming-triggered cancellation matched the silent "client disconnected" branch first and the
+        // request completed as an empty HTTP 200 with no error, on real hardware. This proves the fix:
+        // a Gaming-cancelled chat request must surface a non-200 status with a clear error body.
+        // A pre-admission rejection does not need a healthy runtime nor transport attestation.
+        string root = Path.Combine(Path.GetTempPath(), "parux-gaming-chat-admission-" + Guid.NewGuid().ToString("N"));
+        string previousDataRoot = PaRuXDataRoot.Path;
+        PaRuXDataRoot.UseForTests(root);
+        try
+        {
+            using IDisposable runtimeRoot = LocalAiPaths.UseRootForTests(Path.Combine(root, "runtime"));
+            using IDisposable runtimeState = LocalAiPaths.UseStateDirForTests(Path.Combine(root, "state"));
+            using IDisposable modelLibrary = ModelDownloadService.UseModelsDirectoryForTests(Path.Combine(root, "models"));
+            // Reserve/release an ephemeral loopback port to isolate even unexpected probes from
+            // the owner's canonical port. TestServer needs no network listener for the request.
+            using var reservation = new TcpListener(System.Net.IPAddress.Loopback, 0);
+            reservation.Start();
+            int isolatedPort = ((System.Net.IPEndPoint)reservation.LocalEndpoint).Port;
+            reservation.Stop();
+            using IDisposable portScope = LocalAiPaths.UseTextPortForTests(isolatedPort);
+            using var factory = new ParuxOverheadBenchmarkTests.OverheadBenchmarkFactory();
+            using HttpClient client = factory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(30);
+            ServerState state = factory.Services.GetRequiredService<ServerState>();
+            client.DefaultRequestHeaders.Add("X-PaRuX-Token", state.Token);
+
+            LocalRuntimeService runtime = factory.Services.GetRequiredService<LocalRuntimeService>();
+            runtime.SetGamingState(true);
+            try
+            {
+                var payload = new StringContent(
+                    JsonSerializer.Serialize(new
+                    {
+                        model = "auto",
+                        messages = new[] { new { role = "user", content = "ping" } },
+                        stream = false
+                    }),
+                    Encoding.UTF8, "application/json");
+
+                HttpResponseMessage response = await client.PostAsync("/api/v1/chat/completions", payload);
+                string content = await response.Content.ReadAsStringAsync();
+
+                Assert.NotEqual(System.Net.HttpStatusCode.OK, response.StatusCode);
+                Assert.False(string.IsNullOrEmpty(content),
+                    "A Gaming-Mode-cancelled chat request returned an empty body - the exact silent fake-success regression found on the physical PC.");
+                Assert.Contains("Gaming Mode", content, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                runtime.SetGamingState(false);
+            }
+        }
+        finally
+        {
+            PaRuXDataRoot.UseForTests(previousDataRoot);
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+}
+
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+internal sealed class WindowsOverheadBudgetFactAttribute : FactAttribute
+{
+    public WindowsOverheadBudgetFactAttribute()
+    {
+        Skip = OperatingSystem.IsWindows()
+            ? new LatencyBudgetFactAttribute().Skip
+            : ParuxOverheadBenchmarkTests.NativeOwnerTableRequired;
     }
 }
