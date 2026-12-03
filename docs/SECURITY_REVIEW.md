@@ -3,6 +3,9 @@
 On exact `7dd7bbb496c851948bf6d5c6bacb76e19700ed44`, the local .NET SDK
 reported no vulnerable NuGet packages for the resolved `PaRuX.Server` graph
 (37 packages including transitive dependencies, configured nuget.org source).
+An independent later OSV check of the 37 public versions resolved by
+Core, CLI, Contracts and Intelligence also returned no package-version matches.
+The checks did not include a Windows artifact or its runtime binaries.
 This check was read-only and does not cover WinUI, Android/Maven advisories,
 OS/runtime components, optional staged engines, or source vulnerabilities.
 The separate Android scan used public Maven coordinates only and queried all

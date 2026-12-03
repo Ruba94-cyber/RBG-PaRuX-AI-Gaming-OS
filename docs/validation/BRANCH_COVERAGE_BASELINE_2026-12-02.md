@@ -149,3 +149,11 @@ Windows-only skipped**, for 1,643 discovered tests. Coverage counters are
 busy-folder case; only that case was omitted from the instrumented selection.
 The explicitly skipped attached-device query is not a Windows pass. These
 results do not establish release coverage or any physical display behavior.
+
+An expanded diagnostic on exact `f25cffba` found 1,712 tests: 1,710 passed,
+one failed and one native-only case skipped. The failing Android UI
+source-contract expected the retired global stop call instead of individual
+polling leases. It was not omitted: a separate regression now verifies
+lease cleanup across both Jobs and Gallery. The failed run measured
+2,684/3,550 branches (75.61%); that number is diagnostic only, still below
+90%, and does not replace the prior passing-subset measurement.

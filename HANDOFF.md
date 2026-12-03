@@ -34,7 +34,7 @@ On a disposable Windows development checkout use the
 [local validation runner](docs/TEST_PLAN.md) with `-ExactSourceCommit <full-sha>`.
 Native Windows MSI lifecycle, clean Corporate offline model/RAG, installed
 UI/accessibility and physical Gaming hardware gates remain open. The scope
-contract and 596 unreconciled historical references are tracked in
+contract and 590 unreconciled historical references are tracked in
 [development status](docs/DEVELOPMENT_STATUS.md) and the
 [gap ledger](docs/gap-reconciliation.json), not a feature completion percentage.
 

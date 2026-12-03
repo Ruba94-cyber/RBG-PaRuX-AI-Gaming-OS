@@ -509,5 +509,47 @@
     "review_commit": "4e19666be2d3b47709352d8e810107e10e010266",
     "evidence": "Manual desktop launch routing now supplies an exact session receipt for already armed forwarding. Unverified application or store launches do not mutate mappings.",
     "next_action": "Run physical manual launch/exit and preserve open Playnite/store association until provable title identity is available."
+  },
+  {
+    "id": "AUD-20261201-d25caa2acba974a0",
+    "status": "OPEN",
+    "review_commit": "5cfef36f3323c98e26118bbf387cbcfc7b443d6f",
+    "evidence": "Scoped managed tests exercise Aniki swap and backup ownership, plus 29 streaming loop cases including refusal without the correct tool_calls finish. The separate native-busy-folder assertion fails on Linux and was not changed. This does not validate operating-system folder locking, Aniki Helper, or live model/tool behavior.",
+    "next_action": "Test exact native Playnite/Aniki lifecycle and actual model tool streaming on an authorized Windows configuration. Preserve the unchanged lock assertion and measure protocol limits rather than reusing the historical description."
+  },
+  {
+    "id": "AUD-20261201-70247c325a184beb",
+    "status": "SUPERSEDED",
+    "review_commit": "5cfef36f3323c98e26118bbf387cbcfc7b443d6f",
+    "evidence": "The active Console startup code brings up Playnite Fullscreen with the owner-selected theme and keeps PaRuX AI accessible. Its fallback distinguishes Playnite failure and Desktop mode without supplying a replacement native console frontend.",
+    "next_action": "Preserve this scope decision, while maintaining separate real Playnite, Aniki Helper, TV and controller acceptance rows."
+  },
+  {
+    "id": "AUD-20261201-35c678cacbe848a0",
+    "status": "OPEN",
+    "review_commit": "e8a711f30e9f1baeedde3063f37362f316d8e4fd",
+    "evidence": "Eight exact-source KnowledgeLargePdfTests passed in Linux, exercising paged indexing, retained checkpoint policy, OCR configuration changes and a refused OCR/Gaming transition with controlled inputs. This is not native OCR or long-corpus timing. The 30,000-page synthetic PDF opt-in trial on Linux passed a mid-run checkpoint/restart with exact sampled citations, 30,000 distinct pages, and no duplicate publication.",
+    "next_action": "Run the exact clean Windows Corporate package with real OCR/scanned media and measured memory/long duration, using source-bound evidence. The synthetic Linux result is not native coverage."
+  },
+  {
+    "id": "AUD-20261201-e69a01d1339c7b9d",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "5cfef36f3323c98e26118bbf387cbcfc7b443d6f",
+    "evidence": "SafeArchiveExtractor.ExtractAsync_uses_archive_signature_when_extension_says_7z ran in the actual selected Linux regression. Supported ZIP reading does not require trusting the declared suffix.",
+    "next_action": "Retain the archive signature case in native tests; native resource-limited extraction and 7z bounds remain separate."
+  },
+  {
+    "id": "AUD-20261201-a7e329f402937d49",
+    "status": "OPEN",
+    "review_commit": "5cfef36f3323c98e26118bbf387cbcfc7b443d6f",
+    "evidence": "GameDownloadManager and PortableGameInstallService implement a guarded ZIP deploy route requiring an independent SHA and explicit entry/title. Safe staged input handling does not demonstrate MSI/MSIX/EXE/7z/RAR/ISO transactions or automatic store ownership.",
+    "next_action": "Keep the archive sandbox, verified rollback, supported format and real store lifecycle as distinct unfinished acceptance items. Do not run untrusted scripts or infer legitimate ownership from a handoff."
+  },
+  {
+    "id": "AUD-20261201-db1206e4c1d5d62d",
+    "status": "OPEN",
+    "review_commit": "5cfef36f3323c98e26118bbf387cbcfc7b443d6f",
+    "evidence": "Fifty-one GenericExtractorTests passed in the exact selected Linux suite. Current RAG supports bounded common text/data formats and nested subset extraction. A format vocabulary is not universal coverage: RAR, legacy PowerPoint and native decoder containment remain separate known gaps.",
+    "next_action": "Maintain exact supported-format acceptance and provenance, add remaining scoped implementations and validate representative native documents with the clean Corporate package."
   }
 ]

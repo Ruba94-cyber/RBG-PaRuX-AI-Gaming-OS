@@ -19,6 +19,14 @@ playback, device reconnect, pairing or background behavior.
 | SHA-256 | `1be5a0585b38f59f753e240477685f9868e45713849615af08853d447093a315` |
 | Signature and source | Unsigned; Android SDK inspection found the exact public commit in compiled DEX |
 
+An independent assembly from a fresh source archive of the same commit
+repeated the unsigned release build offline with the same SDK, JDK 17.0.13+11,
+Gradle 8.9 and cached dependencies, with Gradle's build cache disabled. It
+executed 47 release tasks, including lint and R8. Direct byte comparison
+matched both 4,572,278-byte APKs exactly (same SHA-256 without normalization).
+The second assembly did not re-run JVM tests. This verifies one repeat under
+the same toolchain and inputs, not signed bytes or changes of host/toolchain.
+
 The exact release runtime graph still selects Guava `33.7.2-android`.
 An independent [scoped OSV check](../../tools/validation-runs/ANDROID-MAVEN-OSV.md)
 validated 119 complete Maven results without matches. The exact CycloneDX 1.5
