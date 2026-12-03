@@ -722,8 +722,7 @@ public sealed class GameDownloadManagerTests : IDisposable
         using var m = Make();
         m.SetBandwidthLimit(150_000); // slow enough to still be running
         var job = m.Enqueue(new(_server.Url(), _dir));
-        await WaitFor(m, job.Id, GameDownloadStates.Running);
-        await Task.Delay(300);
+        await WaitForRealPartial(job.Id, "file.bin");
         Assert.True(m.Pause(job.Id));
         var paused = await WaitFor(m, job.Id, GameDownloadStates.Paused);
         Assert.True(paused.BytesDone > 0);
@@ -734,12 +733,31 @@ public sealed class GameDownloadManagerTests : IDisposable
         await WaitFor(m, job.Id, GameDownloadStates.Completed);
         Assert.Equal(_server.Data, await File.ReadAllBytesAsync(Path.Combine(_dir, "file.bin")));
 
+        m.SetBandwidthLimit(150_000);
         var second = m.Enqueue(new(_server.Url("other.bin"), _dir));
-        m.SetBandwidthLimit(50_000);
+        await WaitForRealPartial(second.Id, "other.bin");
         Assert.True(m.CancelOrRemove(second.Id));
-        await Task.Delay(300);
+        await WaitFor(m, second.Id, GameDownloadStates.Cancelled);
+        var removalDeadline = System.Diagnostics.Stopwatch.StartNew();
+        while (Directory.GetFiles(_dir, "other.bin*").Length > 0 && removalDeadline.Elapsed < TimeSpan.FromSeconds(10))
+            await Task.Delay(15);
         Assert.Empty(Directory.GetFiles(_dir, "other.bin*"));
-        Assert.Equal(GameDownloadStates.Cancelled, m.List().First(d => d.Id == second.Id).State);
+
+        async Task WaitForRealPartial(string id, string fileName)
+        {
+            // Running only means the worker was scheduled. Gate on real
+            // transferred bytes and an actual temporary file before interrupting.
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            while (started.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                var dto = m.List().Single(d => d.Id == id);
+                Assert.False(GameDownloadStates.IsTerminal(dto.State), $"Unexpected state: {dto.State}");
+                if (dto.State == GameDownloadStates.Running && dto.BytesDone > 0 &&
+                    File.Exists(Path.Combine(_dir, fileName + ".parux-part"))) return;
+                await Task.Delay(15);
+            }
+            throw new TimeoutException("The transfer never produced a partial payload.");
+        }
     }
 
     [Fact]
