@@ -78,8 +78,7 @@ import com.parux.android.ui.jobs.CreateJobDialog
 fun ChatScreen(viewModel: ChatViewModel) {
     val state by viewModel.state.collectAsState()
     val localCore by viewModel.localCoreConnection.collectAsState()
-    val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore &&
-        viewModel.localCoreConnection.value === localCore
+    val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore
     var showHistory by remember(localCore, state.incognito) { mutableStateOf(false) }
     // Text is safe to preserve through Activity recreation. The base64 image
     // is deliberately NOT stored in savedInstanceState (Android binder limit).
