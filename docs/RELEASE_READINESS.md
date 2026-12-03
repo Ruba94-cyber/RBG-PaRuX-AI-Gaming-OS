@@ -22,7 +22,7 @@ plan records the later signed 4.10.0 release, which does not certify subsequent 
 python3 tools/release-readiness-dashboard.py docs/release-evidence.json
 ```
 
-The current ledger is a scoped starter, not a counted baseline. Before marking
+The current ledger links additional [canonical mandatory gates](REQUIREMENTS_TRACEABILITY_MATRIX.md#canonical-candidate-gates-best-in-class-tranche), but is not a counted baseline. Before marking
 it frozen, reconcile the complete mandatory list against the canonical plan
 and scope decisions. Use one check per requirement, gap or test, mark
 `NOT APPLICABLE` with a reason, and tie each `PASS` to the same candidate SHA

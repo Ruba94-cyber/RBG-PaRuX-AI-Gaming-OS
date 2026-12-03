@@ -91,3 +91,26 @@ Raw local reports are not for commit or public sharing.
 Release readiness is **not established**. Coverage and completion percentages
 are unreported until there is a complete, deduplicated eligible denominator
 and mandatory outcomes bound to the candidate source/artifacts.
+
+## Canonical candidate gates: Best-in-Class tranche
+
+Classification comes from the [canonical scope table](../PARUX_EXECUTION_PLAN.md#2026-10-06-release-classification-mandatory-gates-vs-documented-residuals)
+and its detailed acceptance sections. A historical DONE is not PASS for a new candidate.
+The rows below are additional exact gate links, not a complete mandatory denominator.
+
+| Canonical ID | Candidate acceptance | Existing test or evidence path | Current candidate outcome |
+|---|---|---|---|
+| BIC-01 | Durable active context with more than 10,000 events; late correction, tombstones, restart, scope and budget | `VirtualContextLedgerProjectionTests`, `ContextEngineServiceTests` | 34 component PASS on Linux; complete candidate gate NOT RUN |
+| BIC-02 | Immutable benchmark start ID with an edit audit covering committed, staged, unstaged and untracked files | `scripts/benchmark-coding-agent-competitors.ps1 -ScopeAuditSelfTest`, exact campaign audit | Isolated Git scope self-test PASS; complete candidate gate NOT RUN |
+| BIC-03 | Versioned 30-task campaign, objective verifier, at least 80% quality and all eight mandatory cases | `benchmarks/coding-agent/parux-eval-v1.json`, benchmark `-VerdictSelfTest`, retained campaign artifacts | Verdict self-test PASS; native/actual coding campaign NOT RUN. Complete multi-provider performance matrix is separately documented as a historical residual |
+| BIC-06 | Native 560×560, compact/wide/rail reachability, bounded 50-item history, folder picker fallback | `NavigationLayoutReachabilityTests`, `ResponsiveLayoutCoverageTests`, Windows UI and device matrix | BLOCKED for current native acceptance. Historical owner-manual DPI residual does not waive the current display requirements |
+| BIC-10 | Transactional semantic additions and deletions, prefix removal and parity with full rebuild | `SemanticIndexV2BoundedIncrementalTests`, `SemanticIndexV2IncrementalParityTests` | 23 component PASS on Linux; complete current gate NOT RUN. The historical 50,000-item multilingual benchmark remains separately visible |
+| BIC-11 | Loaded tokenizer identity binds cache and controls exact pre-inference budget on eligible routes | `ManagedTokenizerIdentityTests`, `LiveTokenizerBudgetTests`, `TokenizerBudgetIntegrityTests`, live local provider | NOT RUN as a complete current gate; non-llama counting estimation retained as a residual |
+| BIC-12 | Native workbook edits preserve formulas, types, styles and charts; independently recalculate and validate | `WorkbookNativeV2Tests`, `WorkbookEditProposalTests`, `scripts/new-workbook-office-acceptance.ps1` | BLOCKED for installed Windows Office run |
+| BIC-15 | SQLite pool isolation, exclusive IPv4/IPv6 listener, strict local inference and loopback-only traffic | `SqlitePoolIsolationTests`, `ManagedListenerOwnershipTests`, Windows positive-control packet capture from canonical BIC-15 | BLOCKED for current Windows capture; portable components do not establish offline-network proof |
+| BIC-17 | Real Windows loopback gateway, streaming/disconnect, key provisioning and byte-identical client config restore | `GatewayCompatibilityTests`, `GatewayStreamingTests`, `ClientIntegrationsCoverageTests`, supported client run | BLOCKED for current native integration |
+
+BIC-08 remains a documented hardware residual for the unsupported AMD XDNA provider, not an inferred pass.
+Cancellation/recovery component cases and supported runtime acceptance are separate; any actual available
+provider still follows the current target-PC acceptance matrix. Do not substitute historical emulator
+results for physical Android evidence or infer candidate pairing from the unsigned APK build.
