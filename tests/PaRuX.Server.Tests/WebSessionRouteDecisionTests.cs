@@ -86,6 +86,10 @@ public sealed class WebSessionRouteDecisionTests : IDisposable
     [InlineData("DELETE", "/api/v1/rag/sources/abc")]
     [InlineData("POST", "/api/v1/autopilot/runs/abc/approve")]
     [InlineData("POST", "/api/v1/skills")]
+    [InlineData("GET", "/api/v1/gaming/downloads/portable/recovery")]
+    [InlineData("GET", "/api/v1/knowledge/chat-readiness")]
+    [InlineData("GET", "/api/v1/gaming/library/inert-manual-id/hdr-preference")]
+    [InlineData("PATCH", "/api/v1/gaming/library/inert-manual-id/hdr-preference")]
     public async Task A_signed_in_browser_session_gets_403_on_a_route_outside_the_allowlist(string method, string path)
     {
         WebAccessService web = _factory.Services.GetRequiredService<WebAccessService>();
@@ -103,7 +107,7 @@ public sealed class WebSessionRouteDecisionTests : IDisposable
             using var request = new HttpRequestMessage(new HttpMethod(method), path);
             request.Headers.Add("Cookie", cookie);
             request.Headers.Add(WebAccessService.CsrfHeaderName, csrf);
-            if (method == "POST") request.Content = JsonContent.Create(new { });
+            if (method is "POST" or "PATCH") request.Content = JsonContent.Create(new { });
             Assert.Equal(HttpStatusCode.Forbidden, (await browser.SendAsync(request)).StatusCode);
 
             using var allowed = new HttpRequestMessage(HttpMethod.Get, "/api/v1/conversations");

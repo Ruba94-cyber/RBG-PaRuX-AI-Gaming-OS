@@ -54,3 +54,25 @@ public static class GameLaunchProfileForm
         return true;
     }
 }
+
+
+/// <summary>The exact persisted manual entry's read-only HDR launch preflight preference (no OS HDR toggle).</summary>
+public sealed record ManualGameHdrPreferenceDto(string GameId, string Revision, string HdrMode);
+
+/// <summary>Compare the directly observed preference and exact game revision before changing only this field.</summary>
+public sealed record SetManualGameHdrPreferenceRequest(string Revision, string ExpectedMode, string HdrMode);
+
+public static class ManualGameHdrPreferencePolicy
+{
+    public static bool CanEdit(ManualGameDto? entry) =>
+        entry is { Kind: ManualEntryKinds.Game } && ValidManualGameKey(entry.Id) &&
+        string.IsNullOrWhiteSpace(entry.EmulatorId) && string.IsNullOrWhiteSpace(entry.GameFilePath);
+
+    // The legacy launch-profile store accepts alphanumeric manual keys. Do
+    // not alias malformed/other identifiers into a different profile.
+    public static bool ValidManualGameKey(string? id) =>
+        id is { Length: > 0 and <= 100 } && id.All(char.IsLetterOrDigit);
+
+    public static bool ValidRevision(string? revision) => revision is { Length: 64 } && revision.All(Uri.IsHexDigit);
+    public static bool ValidMode(string? mode) => mode is "system" or "prefer" or "require";
+}

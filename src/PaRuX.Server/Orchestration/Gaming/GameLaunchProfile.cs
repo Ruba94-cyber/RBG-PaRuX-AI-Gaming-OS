@@ -76,7 +76,6 @@ public static class GameLaunchProfileValidator
     private static readonly string[] Controllers = { "auto", "xbox", "playstation", "switch", "generic", "keyboard_mouse" };
     private static readonly string[] Performance = { "balanced", "performance", "quality", "quiet" };
     private static readonly string[] Codecs = { "auto", "h264", "hevc", "av1" };
-    private static readonly string[] HdrModes = { "system", "prefer", "require" };
     private static readonly string[] Placeholders = { "{width}", "{height}", "{refresh}" };
     /// <summary>Rejected even though ArgumentList never reaches a shell: they only make sense as injection.</summary>
     private static readonly char[] Forbidden = "&|;<>^`$%\"".ToCharArray();
@@ -93,7 +92,7 @@ public static class GameLaunchProfileValidator
         if (p.RefreshHz is { } r && (r < 24 || r > 1000)) return "Refresh rate must be 24-1000 Hz.";
         if (!In(Controllers, p.ControllerPreset)) return "Unknown controller preset.";
         if (!In(Performance, p.PerformanceProfile)) return "Unknown performance profile.";
-        if (!In(HdrModes, p.HdrMode)) return "HDR mode must be system, prefer or require.";
+        if (!ManualGameHdrPreferencePolicy.ValidMode(p.HdrMode)) return "HDR mode must be system, prefer or require.";
         if (!string.Equals(p.AiConcurrency, AiHardOff, StringComparison.Ordinal))
             return "AI concurrency must be 'hard_off': AI stays off while a game runs.";
         if (p.LaunchArgs is null || p.LaunchArgs.Count > MaxArgs) return "At most 32 launch arguments.";
@@ -180,6 +179,43 @@ public sealed class GameLaunchProfileStore
             if (!Persist(next)) return "The profile could not be saved.";
             _profiles = next;
             return null;
+        }
+    }
+
+    internal enum HdrEdit { Updated, Stale, Unavailable }
+
+    internal bool TryReadHdrMode(string key, out string mode)
+    {
+        lock (_gate)
+        {
+            Load();
+            mode = string.Empty;
+            if (_loadError is not null) return false;
+            mode = _profiles.TryGetValue(key, out var profile) ? profile.HdrMode : "system";
+            return true;
+        }
+    }
+
+    internal HdrEdit CompareAndSetHdrMode(string key, string expected, string requested)
+    {
+        if (!ManualGameHdrPreferencePolicy.ValidManualGameKey(key) ||
+            !ManualGameHdrPreferencePolicy.ValidMode(expected) || !ManualGameHdrPreferencePolicy.ValidMode(requested))
+            return HdrEdit.Unavailable;
+        lock (_gate)
+        {
+            Load();
+            if (_loadError is not null) return HdrEdit.Unavailable;
+            bool exists = _profiles.TryGetValue(key, out var profile);
+            string current = profile?.HdrMode ?? "system";
+            if (!string.Equals(current, expected, StringComparison.Ordinal)) return HdrEdit.Stale;
+            if (string.Equals(current, requested, StringComparison.Ordinal)) return HdrEdit.Updated;
+            if (!exists && _profiles.Count >= MaxProfiles) return HdrEdit.Unavailable;
+            var updated = profile is null ? new GameLaunchProfile() : Clone(profile);
+            updated.HdrMode = requested;
+            var next = new Dictionary<string, GameLaunchProfile>(_profiles, StringComparer.Ordinal) { [key] = updated };
+            if (!Persist(next)) return HdrEdit.Unavailable;
+            _profiles = next;
+            return HdrEdit.Updated;
         }
     }
 

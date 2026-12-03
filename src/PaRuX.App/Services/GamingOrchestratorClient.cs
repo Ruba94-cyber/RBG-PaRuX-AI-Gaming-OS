@@ -464,6 +464,39 @@ namespace PaRuX.Services
         public Task<GamingCallResult<object>> RemoveManualGameAsync(string id, CancellationToken ct = default) =>
             SendAsync<object>(HttpMethod.Delete, "/api/v1/gaming/library/" + Uri.EscapeDataString(id), null, ct);
 
+        internal Task<ManualGameHdrPreferenceDto?> ReadManualGameHdrPreferenceAsync(string id, CancellationToken ct) =>
+            SendManualGameHdrPreferenceAsync(HttpMethod.Get, id, null, ct);
+
+        internal Task<ManualGameHdrPreferenceDto?> SaveManualGameHdrPreferenceAsync(string id,
+            SetManualGameHdrPreferenceRequest reviewed, CancellationToken ct) =>
+            SendManualGameHdrPreferenceAsync(HttpMethod.Patch, id, reviewed, ct);
+
+        private static async Task<ManualGameHdrPreferenceDto?> SendManualGameHdrPreferenceAsync(
+            HttpMethod method, string id, SetManualGameHdrPreferenceRequest? reviewed, CancellationToken ct)
+        {
+            if (!ManualGameHdrPreferencePolicy.ValidManualGameKey(id)) return null;
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            CancellationToken readToken = deadline.Token;
+            try
+            {
+                var bootstrap = await PaRuXServerController.Current.TryGetAuthenticatedRunningAsync(readToken).ConfigureAwait(false);
+                if (bootstrap is null) return null;
+                using var request = new HttpRequestMessage(method, bootstrap.Endpoint.TrimEnd('/') +
+                    "/api/v1/gaming/library/" + Uri.EscapeDataString(id) + "/hdr-preference");
+                request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+                if (reviewed is not null) request.Content = JsonContent.Create(reviewed, options: JsonOptions);
+                using var response = await HttpClient.SendAsync(request,
+                    HttpCompletionOption.ResponseHeadersRead, readToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode) return null;
+                await response.Content.LoadIntoBufferAsync(4096, readToken).ConfigureAwait(false);
+                return await response.Content.ReadFromJsonAsync<ManualGameHdrPreferenceDto>(
+                    JsonOptions, readToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) { return null; } // No host path or raw failure body is shown in the card.
+        }
+
         private static async Task<GamingCallResult<T>> SendAsync<T>(
             HttpMethod method, string path, object? body, CancellationToken ct, HttpClient? client = null)
         {

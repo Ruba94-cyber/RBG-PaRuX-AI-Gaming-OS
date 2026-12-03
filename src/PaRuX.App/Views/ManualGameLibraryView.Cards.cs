@@ -142,6 +142,7 @@ public sealed partial class ManualGameLibraryView
     private void RenderGames()
     {
         CloseCardModInventory();
+        CloseHdrPreference();
         _games.Children.Clear();
         var matches = _allGames.Where(game => game.Name.Contains(_filter.Text ?? "", StringComparison.CurrentCultureIgnoreCase)).ToList();
         if (_page * 100 >= matches.Count) _page = Math.Max(0, (matches.Count - 1) / 100);
@@ -171,6 +172,7 @@ public sealed partial class ManualGameLibraryView
             launch.Click += async (_, _) => await LaunchAsync(game);
             card.Children.Add(launch);
             AddCardModInventoryAction(card, game);
+            AddHdrPreferenceAction(card, game);
             if (!isApplicationEntry && !string.IsNullOrWhiteSpace(game.EmulatorId) &&
                 !string.IsNullOrWhiteSpace(game.GameFilePath))
             {

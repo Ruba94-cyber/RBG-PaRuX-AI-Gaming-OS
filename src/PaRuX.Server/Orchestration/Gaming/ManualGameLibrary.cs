@@ -31,6 +31,23 @@ public sealed class ManualGameLibrary
         lock (_gate) return Read().Games.ToArray();
     }
 
+    /// <summary>
+    /// Admission lease for the exact manual native entry while Core compares the HDR
+    /// preference and persists its single field. Lock ordering is library then profile.
+    /// The callback must do only local profile work, never call back into the library.
+    /// </summary>
+    internal TResult? WithNativeGameForHdrEdit<TResult>(string id, Func<ManualGameDto, TResult> edit)
+        where TResult : class
+    {
+        if (!ManualGameHdrPreferencePolicy.ValidManualGameKey(id)) return null;
+        lock (_gate)
+        {
+            using var lease = AcquireWriteLease();
+            var matches = Read().Games.Where(game => string.Equals(game.Id, id, StringComparison.Ordinal)).Take(2).ToArray();
+            return matches.Length == 1 && ManualGameHdrPreferencePolicy.CanEdit(matches[0]) ? edit(matches[0]) : null;
+        }
+    }
+
     public ManualGameDto Add(AddManualGameRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

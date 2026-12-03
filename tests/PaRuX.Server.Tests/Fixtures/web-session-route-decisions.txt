@@ -887,3 +887,7 @@ DENY PUT /api/v2/mobile/execution-profile/quality
 DENY PUT /api/v2/roles
 DENY PUT /api/v2/sampling-presets
 DENY PUT /api/v2/semantic-index/repositories
+DENY GET /api/v1/gaming/downloads/portable/recovery
+DENY GET /api/v1/gaming/library/{id}/hdr-preference
+DENY PATCH /api/v1/gaming/library/{id}/hdr-preference
+DENY GET /api/v1/knowledge/chat-readiness
