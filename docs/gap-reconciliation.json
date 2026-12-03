@@ -565,5 +565,19 @@
     "review_commit": "5bef135e0205b591d7d3b6ff106a05fd14877142",
     "evidence": "A canceled download retains its concurrency slot and partial-path reservation until its actual worker drains even after history removal. Three deterministic regressions failed before and passed after; matched Linux download/install/runtime batch 86 PASS and 15 native SKIP. It is not publisher authenticity or a store transaction.",
     "next_action": "Verify restart and cross-mode lifetime on native Windows, then implement or validate publisher provenance, authorized store adapters and transactional install/uninstall independently."
+  },
+  {
+    "id": "AUD-20261201-97d5dffab7ea7aca",
+    "status": "OPEN",
+    "review_commit": "1e20d3fdf6af800e56c2015539528405a40e3b9b",
+    "evidence": "Fixed-key model-role configuration undo retains absent, existing and corrupt previous bytes and refuses newer drift. Actual Linux Core 103 selected PASS with 12 native skips; owner-only Linux staging was exercised. Cross-store Restore is not a single transaction.",
+    "next_action": "Verify native Windows owner/ACL and crash behavior; track other optional stores and atomicity as distinct open evidence, not an accepted transaction."
+  },
+  {
+    "id": "AUD-20261201-b7b447f09f62121a",
+    "status": "OPEN",
+    "review_commit": "cfda95ee65a639716860c64146fcb85fb44d5ced",
+    "evidence": "Optional Candidate evaluation requires reported external power before admission and rechecks before expensive phases. Known battery and unavailable status are distinct; completed evidence is retained. The matched Linux group passed 170 tests with one native skip.",
+    "next_action": "Validate actual AC and battery transitions on Windows and the localized UI. Thermal policy, continuous in-phase behavior and other automatic Candidate work remain outside this repair and open."
   }
 ]

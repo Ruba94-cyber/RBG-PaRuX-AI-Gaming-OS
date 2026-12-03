@@ -17,12 +17,20 @@ specific to each revision and does not certify native tests.
 
 The bounded Linux retry inventoried 18,203 displayed cases. On exact
 `8931c618`, the first 30 shards reported 3,225 passes, 24 failures and one
-explicit skip. The next 30 reported 3,060 passes, 36 failures and one explicit
-skip in 29 complete shards; shard 44 timed out and has no validated result.
-These are partial diagnostic batches on an earlier revision, not a passing
-suite. Current code repairs include owned download drainage, cancellation
+explicit skip. Shards 31–90 reported 6,145 passes, 133 failures and 15 explicit skips
+in 59 complete shards; shard 44 timed out and has no validated result.
+These are partial diagnostics of an earlier assembly: the copied MVC manifest
+retained its original content root. A fresh checkout build will validate the
+actual selected content roots. Neither batch is a passing suite. Current code repairs include owned download drainage, cancellation
 before live backup changes, safe model filename notices and host-native
 model path comparison.
+
+Optional Candidate evaluations are now gated on confirmed external power
+(`cfda95ee`), with phase-boundary checks and explicit battery/unknown states.
+Ordinary inference is not affected. The related managed group passed 170
+cases with one Windows-only skip. Native power, thermal and desktop UI
+validation remain open. The owned model-role backup rollback tranche is
+implemented but does not establish a cross-store atomic transaction.
 
 Newest managed source protects in-flight vector regeneration and ordinary
 folder index work when Gaming starts (`f33b98d3`, `8e616566`); manual
@@ -44,7 +52,7 @@ On a disposable Windows development checkout use the
 [local validation runner](docs/TEST_PLAN.md) with `-ExactSourceCommit <full-sha>`.
 Native Windows MSI lifecycle, clean Corporate offline model/RAG, installed
 UI/accessibility and physical Gaming hardware gates remain open. The scope
-contract and 588 unreconciled historical references are tracked in
+contract and 586 unreconciled historical references are tracked in
 [development status](docs/DEVELOPMENT_STATUS.md) and the
 [gap ledger](docs/gap-reconciliation.json), not a feature completion percentage.
 
