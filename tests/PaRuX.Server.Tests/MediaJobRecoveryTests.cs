@@ -875,6 +875,100 @@ public sealed class MediaJobRecoveryTests : IDisposable
         MediaCancelIdleBound = TimeSpan.FromSeconds(10)
     };
 
+    [Fact]
+    public async Task Gaming_drains_accepted_and_queued_generation_without_publishing_a_late_result()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var store = new MediaJobStore(StateDir);
+        var jobs = new MediaJobService(null!, store, generateOverride: async (_, _, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            entered.TrySetResult();
+            await release.Task;
+            return new MediaAsset { FileName = "ordinary.png", MediaType = "image/png", Base64Data = "AQ==" };
+        });
+        MediaJobRequest request = new() { Type = "image", Prompt = "An ordinary landscape" };
+        MediaJobStatus active = jobs.Create(request);
+        await entered.Task.WaitAsync(deadline.Token);
+        MediaJobStatus queued = jobs.Create(request);
+        Task<bool> drained = jobs.StopForGamingAsync(deadline.Token);
+        try
+        {
+            Assert.False(await jobs.StopForGamingAsync(deadline.Token, TimeSpan.Zero));
+            Assert.Equal(MediaJobService.GamingAdmissionRefusal, Assert.Throws<InvalidDataException>(() => jobs.Create(request)).Message);
+            Assert.False(drained.IsCompleted);
+            Assert.False(jobs.CanReopenAfterGaming);
+            Assert.False(jobs.TryReopenAfterGaming());
+            Assert.True(jobs.IsGamingAdmissionClosed);
+        }
+        finally { release.TrySetResult(); }
+
+        Assert.True(await drained);
+        Assert.Equal(1, calls);
+        Assert.Equal("cancelled", jobs.Get(active.Id)!.Status);
+        Assert.Null(jobs.Get(active.Id)!.Asset);
+        Assert.Equal("cancelled", jobs.Get(queued.Id)!.Status);
+        Assert.True(jobs.CanReopenAfterGaming);
+        Assert.True(jobs.TryReopenAfterGaming());
+        Assert.Equal(1, calls);
+        MediaJobStatus fresh = jobs.Create(request);
+        Assert.Equal("completed", (await WaitForTerminalAsync(jobs, fresh.Id)).Status);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task Gaming_waits_for_opaque_startup_collection_and_keeps_unfinished_intent_recoverable()
+    {
+        await using FakeComfyUi comfy = await FakeComfyUi.StartAsync(startRunning: true);
+        string promptId = await PostRawPromptAsync(comfy.BaseUrl, "parux-client-gaming-recovery");
+        WriteFakeOutput(promptId);
+        comfy.CompleteAll();
+        var store = new MediaJobStore(StateDir);
+        store.Save(() => new[] { Record("job-gaming-recovery", "running", DateTime.UtcNow,
+            "parux-client-gaming-recovery", promptId) });
+        ComfyWorkflowRunner runner = NewRunner(comfy.BaseUrl);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var finishRead = new ManualResetEventSlim();
+        var jobs = NewService(store, runner, recoveredOutputReader: _ =>
+        {
+            entered.TrySetResult();
+            finishRead.Wait(deadline.Token);
+            return FinishedImage;
+        });
+
+        Task recovery = jobs.RecoverAsync(runner, deadline.Token);
+        await entered.Task.WaitAsync(deadline.Token);
+        Task<bool> drained = jobs.StopForGamingAsync(deadline.Token);
+        try
+        {
+            Assert.False(await jobs.StopForGamingAsync(deadline.Token, TimeSpan.Zero));
+            Assert.False(drained.IsCompleted);
+            Assert.False(jobs.CanReopenAfterGaming);
+            Assert.False(jobs.TryReopenAfterGaming());
+            Assert.True(jobs.IsGamingAdmissionClosed);
+        }
+        finally { finishRead.Set(); }
+
+        Assert.True(await drained);
+        await recovery;
+        Assert.Null(jobs.Get("job-gaming-recovery")!.Asset);
+        MediaJobRecord durable = Assert.Single(store.Load());
+        Assert.Equal("running", durable.Status);
+        Assert.Equal(promptId, Assert.Single(durable.PromptIds));
+
+        // A Core started while already Gaming hydrates the durable record only.
+        int queueReads = comfy.CountRequests("GET /queue");
+        var blockedCore = new MediaJobService(null!, store, isGamingActive: () => true);
+        await blockedCore.RecoverAsync(runner, deadline.Token);
+        Assert.Equal(queueReads, comfy.CountRequests("GET /queue"));
+        Assert.Equal("running", blockedCore.Get(durable.Id)!.Status);
+        Assert.Equal(promptId, Assert.Single(Assert.Single(store.Load()).PromptIds));
+    }
+
     private static MediaJobService NewService(
         MediaJobStore store,
         ComfyWorkflowRunner runner,

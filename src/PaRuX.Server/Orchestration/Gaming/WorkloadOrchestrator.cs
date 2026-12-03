@@ -794,10 +794,10 @@ public sealed class WorkloadOrchestrator : BackgroundService
         // Signal immediately after the new epoch closes AI admission. The bounded
         // wait overlaps all other stops rather than adding another sequential budget.
         Task<bool> evaluationsStopped = _stopEvaluationsForGaming?.Invoke(ct) ?? Task.FromResult(true);
-        bool speechStopped, hardOffChildrenStopped, quantizerStopped, runtimeStopped, candidateStopped;
+        Task<bool> mediaDrain = _jobs.StopForGamingAsync(ct);
+        bool speechStopped, hardOffChildrenStopped, quantizerStopped, runtimeStopped, candidateStopped, mediaStopped;
         try
         {
-            _jobs.CancelAllForGaming();
             speechStopped = _speech.StopWorkersForGaming();
             // Stop avatar / retrieval / vision now rather than deferring to the Guard.
             hardOffChildrenStopped = _runtime.HardOff.StopAll();
@@ -813,10 +813,12 @@ public sealed class WorkloadOrchestrator : BackgroundService
         finally
         {
             // Observe the bounded wait even on a failure/cancellation of another stop.
+            await Task.WhenAll(evaluationsStopped, mediaDrain).ConfigureAwait(false);
             candidateStopped = await evaluationsStopped.ConfigureAwait(false);
+            mediaStopped = await mediaDrain.ConfigureAwait(false);
         }
 
-        if (!candidateStopped)
+        if (!candidateStopped || !mediaStopped)
         {
             lock (_stateGate)
             {
@@ -824,7 +826,9 @@ public sealed class WorkloadOrchestrator : BackgroundService
                 _aiVramReleasedMib = null;
             }
             throw new InvalidOperationException(
-                "An active Candidate evaluation did not confirm shutdown; Gaming entry remains blocked.");
+                !candidateStopped
+                    ? "An active Candidate evaluation did not confirm shutdown; Gaming entry remains blocked."
+                    : "PaRuX media work did not confirm local cleanup; Gaming entry remains blocked.");
         }
         if (!quantizerStopped)
             throw new InvalidOperationException(
@@ -919,10 +923,17 @@ public sealed class WorkloadOrchestrator : BackgroundService
     /// </summary>
     public async Task RestoreAiResourcesAsync(CancellationToken ct, bool reloadRuntime = true, bool resumePausedWork = false)
     {
+        const string mediaStillDraining =
+            "PaRuX media work is still cleaning up. Retry Return to AI before resuming paused work.";
+        if (!_jobs.CanReopenAfterGaming)
+            throw new InvalidOperationException(mediaStillDraining);
+
         bool stopped = await (EndGamingForTests?.Invoke(ct) ?? _runtime.EndGamingAsync(ct)).ConfigureAwait(false);
         if (!stopped)
             throw new InvalidOperationException(
                 "A PaRuX AI process did not confirm it stopped. Retry Return to AI before resuming paused work.");
+        if (!_jobs.TryReopenAfterGaming())
+            throw new InvalidOperationException(mediaStillDraining);
         _runtime.SetGamingState(false);
         _speech.AllowWorkersAfterGaming();
         if (reloadRuntime)

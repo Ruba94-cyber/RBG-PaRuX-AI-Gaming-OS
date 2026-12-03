@@ -88,6 +88,10 @@ public sealed class LocalRuntimeService
         CancellationToken cancellationToken) =>
         MediaExecutionCoordinator.Current.AcquireTextAsync(owner, cancellationToken);
 
+    // Lock-free admission read for services that already hold their own gate.
+    // Reading cancellation state does not register callbacks or touch a token handle.
+    internal bool IsGamingEpochClosed => Volatile.Read(ref _gamingCancellation).IsCancellationRequested;
+
     public CancellationToken GamingCancellationToken
     {
         get { lock (_gamingGate) return _gamingCancellation.Token; }

@@ -28,6 +28,122 @@ public sealed class MediaJobService
         public required MediaJobStatus Status { get; init; }
         // The job's intent and its ComfyUI client and prompt ids. The ids change only under Gate.
         public required MediaJobRecord Intent { get; init; }
+        public OwnedWork? Work;
+        public Task<bool>? CancellationDispatch;
+
+    }
+
+    internal const string GamingAdmissionRefusal = "AI paused by Gaming — Return to AI.";
+    private readonly Func<bool>? _isGamingActive;
+    private readonly object _activityGate = new();
+    private readonly HashSet<OwnedWork> _activity = new();
+    private bool _gamingClosed;
+
+    private sealed class OwnedWork
+    {
+        public readonly TaskCompletionSource Drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public volatile bool StopRequested;
+        public Entry? EntryToCancel;
+        public Task<bool>? GamingCancellation;
+    }
+
+    private bool AdmissionClosedLocked() => _gamingClosed || _isGamingActive?.Invoke() == true;
+
+    internal bool IsGamingAdmissionClosed
+    {
+        get { lock (_activityGate) return AdmissionClosedLocked(); }
+    }
+
+    private void ReleaseWork(OwnedWork work)
+    {
+        Task<bool>? cancellation;
+        lock (_activityGate)
+        {
+            cancellation = work.GamingCancellation;
+            if (cancellation is null && work.EntryToCancel is { } entry)
+            {
+                lock (entry.Gate) cancellation = entry.CancellationDispatch;
+            }
+            if (cancellation is null || cancellation.IsCompleted)
+            {
+                RemoveWorkLocked(work);
+                return;
+            }
+        }
+        _ = ReleaseAfterCancellationAsync(work, cancellation);
+    }
+
+    private async Task ReleaseAfterCancellationAsync(OwnedWork work, Task<bool> cancellation)
+    {
+        await cancellation.ConfigureAwait(false);
+        lock (_activityGate) RemoveWorkLocked(work);
+    }
+
+    private void RemoveWorkLocked(OwnedWork work)
+    {
+        _activity.Remove(work);
+        work.Drained.TrySetResult();
+    }
+
+    private async Task<bool> SignalGamingStopAsync(Entry entry)
+    {
+        try
+        {
+            await Task.Run(() => CancelEntry(entry)).ConfigureAwait(false);
+            Task<bool>? callbacks;
+            lock (entry.Gate) callbacks = entry.CancellationDispatch;
+            return callbacks is null || await callbacks.ConfigureAwait(false);
+        }
+        catch (Exception) { return false; }
+    }
+
+    internal async Task<bool> StopForGamingAsync(CancellationToken ct, TimeSpan? maxWait = null)
+    {
+        Task[] workToDrain;
+        Task<bool>[] stopSignals;
+        lock (_activityGate)
+        {
+            _gamingClosed = true;
+            var pending = new List<Task>(_activity.Count * 2);
+            var signals = new List<Task<bool>>();
+            foreach (OwnedWork work in _activity)
+            {
+                work.StopRequested = true;
+                pending.Add(work.Drained.Task);
+                if (work.EntryToCancel is { } entry)
+                {
+                    // A cancellation callback or diagnostic persistence must not hold the
+                    // admission gate, or extend the caller's bounded wait.
+                    work.GamingCancellation ??= SignalGamingStopAsync(entry);
+                    pending.Add(work.GamingCancellation);
+                    signals.Add(work.GamingCancellation);
+                }
+            }
+            workToDrain = pending.ToArray();
+            stopSignals = signals.ToArray();
+        }
+        try
+        {
+            await Task.WhenAll(workToDrain).WaitAsync(maxWait ?? TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return stopSignals.All(signal => signal.Result);
+        }
+        catch (TimeoutException) { return false; }
+    }
+
+    internal bool CanReopenAfterGaming
+    {
+        get { lock (_activityGate) return !_gamingClosed || _activity.Count == 0; }
+    }
+
+    internal bool TryReopenAfterGaming()
+    {
+        lock (_activityGate)
+        {
+            if (_gamingClosed && _activity.Count != 0) return false;
+            _gamingClosed = false;
+            return true;
+        }
     }
 
     private readonly ConcurrentDictionary<string, Entry> _jobs = new();
@@ -59,9 +175,11 @@ public sealed class MediaJobService
         Func<string, byte[]>? recoveredOutputReader = null,
         ILogger<MediaJobService>? logger = null,
         Func<MediaJobRequest, IProgress<(string Stage, int Percent, int? Eta)>?, CancellationToken, Task<MediaGenerationOutcome>>? generateOutcomeOverride = null,
-        TimeSpan? cancelGateWait = null)
+        TimeSpan? cancelGateWait = null,
+        Func<bool>? isGamingActive = null)
     {
         _generator = generator;
+        _isGamingActive = isGamingActive;
         _store = store;
         _generateOverride = generateOverride;
         _generateOutcomeOverride = generateOutcomeOverride;
@@ -79,6 +197,19 @@ public sealed class MediaJobService
     internal static Func<string, PaRuX.Contracts.CharacterProfile?>? CharacterLookup { get; set; }
 
     public MediaJobStatus Create(MediaJobRequest request, string owner = "desktop")
+    {
+        var work = new OwnedWork();
+        lock (_activityGate)
+        {
+            if (AdmissionClosedLocked()) throw new InvalidDataException(GamingAdmissionRefusal);
+            _activity.Add(work);
+        }
+        bool transferred = false;
+        try { return CreateOwned(request, owner, work, ref transferred); }
+        finally { if (!transferred) ReleaseWork(work); }
+    }
+
+    private MediaJobStatus CreateOwned(MediaJobRequest request, string owner, OwnedWork work, ref bool transferred)
     {
         string type = request.Type.Trim().ToLowerInvariant();
         if (type is not ("image" or "video" or "edit" or "img2img" or "inpaint" or "upscale" or "custom" or "imported"))
@@ -133,12 +264,19 @@ public sealed class MediaJobService
                 Id = id, Type = type,
                 CreatedUtc = now, UpdatedUtc = now
             },
-            Intent = IntentOf(id, owner, type, request, now)
+            Intent = IntentOf(id, owner, type, request, now),
+            Work = work
         };
-        _jobs[id] = entry;
+        lock (_activityGate)
+        {
+            if (work.StopRequested || AdmissionClosedLocked()) throw new InvalidDataException(GamingAdmissionRefusal);
+            work.EntryToCancel = entry;
+            _jobs[id] = entry;
+        }
         PruneTerminalEntries();
         Persist();
-        _ = Task.Run(() => RunAsync(entry, request));
+        _ = RunOwnedAsync(work, () => RunAsync(entry, request));
+        transferred = true;
         return Snapshot(entry, includePayload: true);
     }
 
@@ -202,10 +340,16 @@ public sealed class MediaJobService
                 ? "Stop pending confirmation"
                 : "Cancelling";
             entry.Status.UpdatedUtc = DateTime.UtcNow;
+            entry.CancellationDispatch ??= ObserveCancellationAsync(entry.Cancellation.CancelAsync());
         }
-        entry.Cancellation.Cancel();
         Persist();
         return true;
+    }
+
+    private static async Task<bool> ObserveCancellationAsync(Task dispatch)
+    {
+        try { await dispatch.ConfigureAwait(false); return true; }
+        catch (Exception) { return false; }
     }
 
     public void CancelAllForGaming()
@@ -213,11 +357,24 @@ public sealed class MediaJobService
         foreach (Entry entry in _jobs.Values) CancelEntry(entry);
     }
 
+    private Task RunOwnedAsync(OwnedWork work, Func<Task> run) => Task.Run(async () =>
+    {
+        try { await run().ConfigureAwait(false); }
+        finally { ReleaseWork(work); }
+    });
+
+    private static void ThrowIfStopped(Entry entry)
+    {
+        if (entry.Work?.StopRequested == true) throw new OperationCanceledException();
+        entry.Cancellation.Token.ThrowIfCancellationRequested();
+    }
+
     private async Task RunAsync(Entry entry, MediaJobRequest request)
     {
         Update(entry, "queued", "Waiting for another generation to finish", 0, null);
         try
         {
+            ThrowIfStopped(entry);
             await _executionGate.WaitAsync(entry.Cancellation.Token);
         }
         catch (OperationCanceledException)
@@ -230,6 +387,7 @@ public sealed class MediaJobService
         string reservationOwner = "media-job:" + entry.Status.Id;
         try
         {
+            ThrowIfStopped(entry);
             long reservedBytes = MediaVramReservationEstimator.EstimateBytes(request);
             GpuResidencyReservationStore.Set(
                 reservationOwner,
@@ -252,10 +410,13 @@ public sealed class MediaJobService
             else
                 outcome = await _generator.GenerateForJobAsync(request, progress, entry.Cancellation.Token).ConfigureAwait(false);
 
+            ThrowIfStopped(entry);
             if (outcome is { Succeeded: false })
             {
+                lock (_activityGate)
                 lock (entry.Gate)
                 {
+                    ThrowIfStopped(entry);
                     entry.Status.Status = "failed";
                     entry.Status.Stage = "Failed";
                     entry.Status.Error = outcome.FailureMessage;
@@ -271,8 +432,10 @@ public sealed class MediaJobService
 
             if (outcome != null) asset = outcome.Asset;
             if (asset == null) throw new InvalidOperationException("The media engine returned no result.");
+            lock (_activityGate)
             lock (entry.Gate)
             {
+                ThrowIfStopped(entry);
                 entry.Status.Status = "completed";
                 entry.Status.Stage = "Completed";
                 entry.Status.ProgressPercent = 100;
@@ -292,13 +455,15 @@ public sealed class MediaJobService
         }
         catch (Exception ex)
         {
+            lock (_activityGate)
             lock (entry.Gate)
             {
-                entry.Status.Status = "failed";
-                entry.Status.Stage = "Failed";
-                entry.Status.Error = ex.Message;
+                bool interrupted = entry.Work?.StopRequested == true;
+                entry.Status.Status = interrupted ? "cancelled" : "failed";
+                entry.Status.Stage = interrupted ? "Cancelled" : "Failed";
+                entry.Status.Error = interrupted ? null : ex.Message;
                 // Carry the typed reason (missing file, node or value) to the client, not just its text.
-                entry.Status.ErrorDetail = (ex as MediaDependencyException)?.Error;
+                entry.Status.ErrorDetail = interrupted ? null : (ex as MediaDependencyException)?.Error;
                 entry.Status.EtaSeconds = null;
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
             }
@@ -318,6 +483,9 @@ public sealed class MediaJobService
         bool changed;
         lock (entry.Gate)
         {
+            if (status is "queued" or "running" &&
+                (entry.Work?.StopRequested == true || IsTerminal(entry.Status.Status) || entry.Status.Status == "cancelling"))
+                return;
             changed = entry.Status.Status != status || entry.Status.Stage != stage;
             entry.Status.Status = status;
             entry.Status.Stage = stage;
@@ -338,7 +506,8 @@ public sealed class MediaJobService
         {
             lock (entry.Gate)
             {
-                if (!IsTerminal(entry.Status.Status)) continue;
+                if (!IsTerminal(entry.Status.Status) || entry.Work?.Drained.Task.IsCompleted == false ||
+                    entry.CancellationDispatch?.IsCompleted == false) continue;
                 terminal.Add((
                     id,
                     entry.Status.UpdatedUtc,
@@ -678,28 +847,44 @@ public sealed class MediaJobService
         ArgumentNullException.ThrowIfNull(comfy);
         if (_store == null) return;
 
-        var inFlight = new List<Entry>();
-        foreach (MediaJobRecord record in _store.Load())
+        // Hydrate the durable roster even when already Gaming. A later save
+        // must not drop unfinished intents just because startup could not inspect them.
+        var recovery = new OwnedWork();
+        lock (_activityGate)
         {
-            bool terminal = IsTerminal(record.Status);
-            // Keep terminal path-backed results available across restarts without probing ComfyUI again.
-            if (terminal && string.IsNullOrWhiteSpace(record.AssetFilePath)) continue;
-            Entry entry = EntryFromRecord(record);
-            _jobs[entry.Status.Id] = entry;
-            if (!terminal) inFlight.Add(entry);
+            recovery.StopRequested = AdmissionClosedLocked();
+            _activity.Add(recovery);
         }
+        try
+        {
+            var inFlight = new List<Entry>();
+            foreach (MediaJobRecord record in _store.Load())
+            {
+                bool terminal = IsTerminal(record.Status);
+                if (terminal && string.IsNullOrWhiteSpace(record.AssetFilePath)) continue;
+                Entry entry = EntryFromRecord(record);
+                if (!terminal) entry.Work = recovery;
+                _jobs[entry.Status.Id] = entry;
+                if (!terminal) inFlight.Add(entry);
+            }
 
-        foreach (Entry entry in inFlight)
-        {
-            ct.ThrowIfCancellationRequested();
-            await DecideInterruptedAsync(entry, comfy, reattachBound ?? DefaultReattachBound).ConfigureAwait(false);
+            // The startup caller returns to routing after hydration, not after an
+            // arbitrary external probe or synchronous recovered-output collection.
+            await Task.Yield();
+            foreach (Entry entry in inFlight)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (recovery.StopRequested) return;
+                await DecideInterruptedAsync(entry, comfy, reattachBound ?? DefaultReattachBound).ConfigureAwait(false);
+            }
+            if (!recovery.StopRequested) Persist();
         }
-        // The next save writes in-flight and path-backed terminal jobs, dropping other previous terminal records.
-        Persist();
+        finally { ReleaseWork(recovery); }
     }
 
     private async Task DecideInterruptedAsync(Entry entry, ComfyWorkflowRunner comfy, TimeSpan reattachBound)
     {
+        if (entry.Work?.StopRequested == true) return;
         string lastStage = StageOf(entry);
         if (entry.Status.Type == "video" && !string.IsNullOrWhiteSpace(entry.Intent.VideoFinalPath)
             && File.Exists(entry.Intent.VideoFinalPath))
@@ -717,6 +902,7 @@ public sealed class MediaJobService
         ComfyPromptRecovery.Probe probe = await comfy
             .ProbeRecoveryAsync(entry.Intent.ClientIds, entry.Intent.PromptIds, CancellationToken.None, entry.Intent.SaveNodeId)
             .ConfigureAwait(false);
+        if (entry.Work?.StopRequested == true) return;
         bool collectable = CanCollect(entry);
 
         switch (probe.State)
@@ -730,8 +916,19 @@ public sealed class MediaJobService
                     FailInterrupted(entry, lastStage, "The running ComfyUI prompt could not be matched to a saved video clip.");
                     return;
                 }
-                Update(entry, "running", "Reattached to a ComfyUI prompt that is still running", entry.Status.ProgressPercent, null);
-                _ = Task.Run(() => ReattachAsync(entry, comfy, probe.PromptId!, runningClipIndex, reattachBound));
+                OwnedWork child;
+                lock (_activityGate)
+                {
+                    if (entry.Work?.StopRequested == true || AdmissionClosedLocked()) return;
+                    child = new OwnedWork { EntryToCancel = entry };
+                    entry.Work = child;
+                    _activity.Add(child);
+                }
+                _ = RunOwnedAsync(child, async () =>
+                {
+                    Update(entry, "running", "Reattached to a ComfyUI prompt that is still running", entry.Status.ProgressPercent, null);
+                    await ReattachAsync(entry, comfy, probe.PromptId!, runningClipIndex, reattachBound).ConfigureAwait(false);
+                });
                 return;
             case ComfyPromptRecovery.State.Finished when collectable:
                 try
@@ -743,6 +940,7 @@ public sealed class MediaJobService
                         await _executionGate.WaitAsync(entry.Cancellation.Token).ConfigureAwait(false);
                         try
                         {
+                            if (entry.Work?.StopRequested == true) return;
                             Complete(entry, await CompleteRecoveredVideoAsync(entry, comfy, probe.PromptId, probe.OutputPath, -1, entry.Cancellation.Token).ConfigureAwait(false));
                         }
                         finally
@@ -814,6 +1012,7 @@ public sealed class MediaJobService
         bool gateHeld = false;
         try
         {
+            ThrowIfStopped(entry);
             await _executionGate.WaitAsync(entry.Cancellation.Token).ConfigureAwait(false);
             gateHeld = true;
             DateTime deadline = DateTime.UtcNow + bound;
@@ -1039,8 +1238,10 @@ public sealed class MediaJobService
 
     private void Complete(Entry entry, MediaAsset asset)
     {
+        lock (_activityGate)
         lock (entry.Gate)
         {
+            if (entry.Work?.StopRequested == true) return;
             entry.Status.Status = "completed";
             entry.Status.Stage = "Completed";
             entry.Status.ProgressPercent = 100;
@@ -1055,8 +1256,10 @@ public sealed class MediaJobService
 
     private void Fail(Entry entry, string error, string? errorCode = null, MediaAsset? asset = null)
     {
+        lock (_activityGate)
         lock (entry.Gate)
         {
+            if (entry.Work?.StopRequested == true) return;
             entry.Status.Status = "failed";
             entry.Status.Stage = "Failed";
             entry.Status.Error = error;
@@ -1071,8 +1274,10 @@ public sealed class MediaJobService
     private void FailInterrupted(Entry entry, string lastStage, string detail, string? errorCode = null, MediaAsset? asset = null)
     {
         string stage = string.IsNullOrWhiteSpace(lastStage) ? "unknown" : lastStage;
+        lock (_activityGate)
         lock (entry.Gate)
         {
+            if (entry.Work?.StopRequested == true) return;
             entry.Status.Status = "failed";
             entry.Status.Stage = "Interrupted by restart";
             entry.Status.Error = errorCode == null

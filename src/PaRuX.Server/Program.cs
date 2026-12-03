@@ -151,10 +151,15 @@ builder.Services.AddSingleton<MediaGenerationService>();
 builder.Services.AddSingleton<MediaPrewarmService>();
 // Media job intent and status survive a Core restart in the local state folder (see MediaJobService.RecoverAsync).
 builder.Services.AddSingleton<MediaJobStore>(_ => new MediaJobStore(Path.Combine(LocalAiPaths.StateDir, "media-jobs")));
-builder.Services.AddSingleton<MediaJobService>(services => new MediaJobService(
-    services.GetRequiredService<MediaGenerationService>(),
-    services.GetRequiredService<MediaJobStore>(),
-    logger: services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MediaJobService>>()));
+builder.Services.AddSingleton<MediaJobService>(services =>
+{
+    var runtime = services.GetRequiredService<LocalRuntimeService>();
+    return new MediaJobService(
+        services.GetRequiredService<MediaGenerationService>(),
+        services.GetRequiredService<MediaJobStore>(),
+        logger: services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MediaJobService>>(),
+        isGamingActive: () => runtime.IsGamingEpochClosed || runtime.GamingMode);
+});
 builder.Services.AddSingleton<PaRuX.Server.CharacterStudio.CharacterStudioStore>();
 builder.Services.AddSingleton(sp => new PaRuX.Server.CharacterStudio.CharacterTrainerRuntime(sp.GetRequiredService<LocalRuntimeService>()));
 builder.Services.AddSingleton(sp => new PaRuX.Server.CharacterStudio.CharacterStudioService(
@@ -1262,8 +1267,19 @@ app.MapPost("/api/v1/ai/backends/cloud-fallback/test", async (CloudFallbackServi
 
 app.MapPost("/api/v1/jobs", (MediaJobRequest request, MediaJobService jobs, LocalRuntimeService runtime, HttpContext context, ConversationStore conversations) =>
 {
-    if (runtime.GamingMode) return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
-    return ConversationMediaEndpoints.AcceptJob(context, request, conversations, () => jobs.Create(request, RequestOwner(context)));
+    if (runtime.GamingMode || jobs.IsGamingAdmissionClosed)
+        return Results.Conflict(new { error = MediaJobService.GamingAdmissionRefusal });
+    bool gamingRefused = false;
+    IResult result = ConversationMediaEndpoints.AcceptJob(context, request, conversations, () =>
+    {
+        try { return jobs.Create(request, RequestOwner(context)); }
+        catch (InvalidDataException ex) when (ex.Message == MediaJobService.GamingAdmissionRefusal)
+        {
+            gamingRefused = true;
+            throw;
+        }
+    });
+    return gamingRefused ? Results.Conflict(new { error = MediaJobService.GamingAdmissionRefusal }) : result;
 });
 
 app.MapGet("/api/v1/jobs", (MediaJobService jobs, bool? metadataOnly) => Results.Ok(jobs.List(metadataOnly == true)));
@@ -4803,19 +4819,21 @@ if (!app.Environment.IsEnvironment("Testing"))
         catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Trace.TraceWarning("Media checkpoint migration failed: " + ex.Message); }
     });
 }
-// Media jobs that were in flight when Core last stopped are decided against ComfyUI in the background.
-_ = Task.Run(async () =>
+// Hydrate durable media intent before the server accepts writes; asynchronous probes
+// and reattachments then remain background work owned by the media service.
+_ = RecoverMediaJobsAsync();
+async Task RecoverMediaJobsAsync()
 {
     try
     {
         await app.Services.GetRequiredService<MediaJobService>()
-            .RecoverAsync(app.Services.GetRequiredService<ComfyWorkflowRunner>(), CancellationToken.None);
+            .RecoverAsync(app.Services.GetRequiredService<ComfyWorkflowRunner>(), app.Lifetime.ApplicationStopping);
     }
     catch (Exception ex)
     {
         app.Logger.LogWarning(ex, "Media job recovery stopped early; jobs that were in flight may still show as running.");
     }
-});
+}
 StartupTrace.Mark("routes-mapped");
 await app.RunAsync();
 
