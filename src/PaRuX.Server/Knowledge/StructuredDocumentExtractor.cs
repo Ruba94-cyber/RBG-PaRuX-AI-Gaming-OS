@@ -377,9 +377,13 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
         int rowsSeen = 0;
         bool truncated = false;
         using SpreadsheetDocument document = SpreadsheetDocument.Open(path, false);
-        WorkbookPart workbook = document.WorkbookPart ?? throw new InvalidDataException("No workbook.");
-        string[] shared = workbook.SharedStringTablePart?.SharedStringTable.Elements<SharedStringItem>().Select(i => i.InnerText).ToArray() ?? Array.Empty<string>();
-        foreach (Sheet sheet in workbook.Workbook.Sheets?.Elements<Sheet>() ?? Enumerable.Empty<Sheet>())
+        WorkbookPart workbook = document.WorkbookPart ?? throw new InvalidDataException("No workbook part.");
+        Workbook workbookRoot = workbook.Workbook ?? throw new InvalidDataException("No workbook root.");
+        string[] shared = workbook.SharedStringTablePart is { } sharedPart
+            ? (sharedPart.SharedStringTable ?? throw new InvalidDataException("No shared-string table root."))
+                .Elements<SharedStringItem>().Select(item => item.InnerText).ToArray()
+            : Array.Empty<string>();
+        foreach (Sheet sheet in workbookRoot.Sheets?.Elements<Sheet>() ?? Enumerable.Empty<Sheet>())
         {
             if (workbook.GetPartById(sheet.Id!) is not WorksheetPart part) continue;
             string sheetName = sheet.Name?.Value ?? "Sheet";
@@ -481,8 +485,17 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
 
     private static string CellText(Cell cell, string[] shared)
     {
-        if (cell.DataType?.Value == CellValues.SharedString && int.TryParse(cell.CellValue?.Text, out int index) && index >= 0 && index < shared.Length)
-            return shared[index].Trim();
+        if (cell.DataType?.Value == CellValues.SharedString)
+        {
+            string? reference = cell.CellValue?.Text;
+            if (string.IsNullOrWhiteSpace(reference)) return string.Empty;
+            if (int.TryParse(reference, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int index) && index >= 0 && index < shared.Length)
+                return shared[index].Trim();
+
+            // The on-disk number is a string-table index, not the value evidenced by this cell.
+            throw new InvalidDataException("The workbook has an unresolved shared-string cell.");
+        }
         if (cell.DataType?.Value == CellValues.InlineString) return cell.InlineString?.InnerText.Trim() ?? string.Empty;
         return cell.CellValue?.Text?.Trim() ?? string.Empty;
     }
