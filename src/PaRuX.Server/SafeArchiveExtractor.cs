@@ -29,6 +29,8 @@ internal static class SafeArchiveExtractor
         public long Extracted;
         public int Entries;
         public bool EnforceRatio = true;
+        // Apply the same first-file policy when the destination itself is case-sensitive.
+        public readonly HashSet<string> PublishedFiles = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>Only links and case/duplicate collisions are skipped (and listed here); traversal always throws.</summary>
         public List<string>? Skipped;
         /// <summary>When set, reparse points are only rejected at or below this PaRuX-owned folder.</summary>
@@ -181,6 +183,14 @@ internal static class SafeArchiveExtractor
             return;
         }
 
+        if (quota.PublishedFiles.Contains(normalized))
+        {
+            if (quota.Skipped is null)
+                throw new IOException("Archive contains a duplicate file name.");
+            quota.Skipped.Add(key + " (duplicate or case-colliding name)");
+            return;
+        }
+
         // Extract to a random sibling temp file and expose the final name only
         // after the entire entry passed quota and cancellation checks. Failed
         // writes or duplicate archive entries must not leave a runnable partial
@@ -210,7 +220,11 @@ internal static class SafeArchiveExtractor
             // Same-directory move does not overwrite an existing destination.
             // A duplicate entry fails closed and preserves the first file; in lenient mode (source archives) a
             // duplicate or case-colliding entry is skipped and reported instead.
-            try { File.Move(stagingPath, outputPath); }
+            try
+            {
+                File.Move(stagingPath, outputPath);
+                quota.PublishedFiles.Add(normalized);
+            }
             catch (IOException) when (quota.Skipped is not null && File.Exists(outputPath))
             {
                 quota.Skipped.Add(key + " (duplicate or case-colliding name)");
