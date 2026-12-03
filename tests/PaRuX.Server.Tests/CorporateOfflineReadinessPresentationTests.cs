@@ -1,0 +1,80 @@
+using System;
+using PaRuX.Contracts;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class CorporateOfflineReadinessPresentationTests
+{
+    [Theory]
+    [InlineData(false, "For Chat, import a local GGUF model from Model Hub.", "document semantic search present (multilingual E5)")]
+    [InlineData(true, "Per la Chat, importa un modello GGUF locale", "ricerca semantica documenti presente (multilingue E5)")]
+    public void Missing_chat_model_does_not_hide_existing_document_search_options(
+        bool italian, string chatRecovery, string semanticStatus)
+    {
+        var readiness = new CorporateOfflineReadiness(true, false, false, false, null,
+            MultilingualEmbeddingPresent: true);
+        string text = readiness.ToStatusText(italian);
+        Assert.False(readiness.HasChatAssets);
+        Assert.False(readiness.HasDocumentAssets); // existing combined Chat + retrieval asset check
+        Assert.Contains(chatRecovery, text, StringComparison.Ordinal);
+        Assert.Contains(semanticStatus, text, StringComparison.Ordinal);
+        AssertKeywordGuidance(text, italian);
+        Assert.DoesNotContain(SemanticFilesNotNeeded(italian), text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Missing_chat_and_embedding_files_still_leave_indexed_word_search_guidance(bool italian)
+    {
+        var readiness = new CorporateOfflineReadiness(false, false, false, false, null);
+        string text = readiness.ToStatusText(italian);
+        Assert.Contains(italian ? "motore CPU dal pacchetto autorizzato" : "CPU engine from the approved package",
+            text, StringComparison.Ordinal);
+        Assert.Contains(italian ? "importa un modello GGUF locale" : "import a local GGUF model",
+            text, StringComparison.Ordinal);
+        Assert.Contains(SemanticFilesNotNeeded(italian), text, StringComparison.Ordinal);
+        AssertKeywordGuidance(text, italian);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Chat_files_without_embeddings_do_not_show_chat_repair_advice(bool italian)
+    {
+        var readiness = new CorporateOfflineReadiness(true, true, false, false, "local.gguf");
+        string text = readiness.ToStatusText(italian);
+        Assert.True(readiness.HasChatAssets);
+        Assert.False(readiness.HasDocumentAssets);
+        Assert.DoesNotContain(italian ? "Per la Chat," : "For Chat,", text, StringComparison.Ordinal);
+        Assert.Contains(SemanticFilesNotNeeded(italian), text, StringComparison.Ordinal);
+        AssertKeywordGuidance(text, italian);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Complete_asset_check_stays_file_only_and_preserves_alternative_model_labels(bool italian)
+    {
+        var readiness = new CorporateOfflineReadiness(true, true, true, true, "local.gguf", true, true);
+        string text = readiness.ToStatusText(italian);
+        Assert.True(readiness.HasChatAssets);
+        Assert.True(readiness.HasDocumentAssets);
+        Assert.Contains(italian ? "solo file, non prova di funzionamento" : "not a functional test", text, StringComparison.Ordinal);
+        Assert.Contains(italian ? "multilingue E5 + MiniLM" : "multilingual E5 + MiniLM", text, StringComparison.Ordinal);
+        Assert.Contains(italian ? "multilingue mmarco + fallback" : "multilingual mmarco + fallback", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(italian ? "MANCANTE" : "MISSING", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(italian ? "Per la Chat," : "For Chat,", text, StringComparison.Ordinal);
+    }
+
+    private static void AssertKeywordGuidance(string text, bool italian)
+    {
+        Assert.Contains(italian ? "usa Esatta o Parole" : "use Exact or Words", text, StringComparison.Ordinal);
+        Assert.Contains(italian ? "cartelle già indicizzate" : "already indexed folders", text, StringComparison.Ordinal);
+        Assert.Contains(italian ? "non serve un modello Chat" : "no Chat model is needed", text, StringComparison.Ordinal);
+    }
+
+    private static string SemanticFilesNotNeeded(bool italian) =>
+        italian ? "non richiedono i file per la ricerca semantica" : "do not need the missing semantic-search files";
+}

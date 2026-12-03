@@ -34,19 +34,34 @@ public sealed record CorporateOfflineReadiness(
                 : "present (multilingual mmarco" + (RerankerPresent ? " + fallback)" : ")"))
             : Mark(RerankerPresent, italian);
 
+        bool hasSemanticSearchFiles = EmbeddingPresent || MultilingualEmbeddingPresent;
+        string chatGuidance = (CpuRuntimePresent, ChatModelPresent, italian) switch
+        {
+            (false, false, true) => " Per la Chat, ripristina il motore CPU dal pacchetto autorizzato e importa un modello GGUF locale.",
+            (false, false, false) => " For Chat, restore the CPU engine from the approved package and import a local GGUF model.",
+            (false, true, true) => " Per la Chat, ripristina il motore CPU dal pacchetto autorizzato.",
+            (false, true, false) => " For Chat, restore the CPU engine from the approved package.",
+            (true, false, true) => " Per la Chat, importa un modello GGUF locale dal catalogo modelli.",
+            (true, false, false) => " For Chat, import a local GGUF model from Model Hub.",
+            _ => string.Empty
+        };
+        string searchGuidance = italian
+            ? " In Ricerca documenti, usa Esatta o Parole nelle cartelle già indicizzate: non serve un modello Chat."
+            : " In Document Search, use Exact or Words in already indexed folders: no Chat model is needed.";
+        if (!hasSemanticSearchFiles)
+            searchGuidance += italian
+                ? " Queste modalità non richiedono i file per la ricerca semantica."
+                : " These modes do not need the missing semantic-search files.";
+
         if (italian)
             return "Verifica locale (solo file, non prova di funzionamento): motore CPU "
                 + Mark(CpuRuntimePresent, true) + " · modello Chat " + Mark(ChatModelPresent, true)
                 + " · ricerca semantica documenti " + embeddingState
-                + " · reranker " + rerankerState
-                + (HasDocumentAssets ? ". Pronto per il test reale di Chat e documenti."
-                    : ". Importa o ripristina i componenti mancanti prima di usare Chat e documenti.");
+                + " · reranker " + rerankerState + "." + chatGuidance + searchGuidance;
         return "Offline file check (not a functional test): CPU engine "
             + Mark(CpuRuntimePresent, false) + " · Chat model " + Mark(ChatModelPresent, false)
             + " · document semantic search " + embeddingState
-            + " · reranker " + rerankerState
-            + (HasDocumentAssets ? ". Ready for a real chat-and-document test."
-                : ". Restore or import missing components before using Chat and documents.");
+            + " · reranker " + rerankerState + "." + chatGuidance + searchGuidance;
     }
 
     public static CorporateOfflineReadiness Inspect(string? dataRoot)
