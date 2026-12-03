@@ -23,7 +23,8 @@ and the [release dashboard](RELEASE_READINESS.md).
 - Corporate Windows storage admission and the fresh scrubbed-profile diagnostic are implemented.
   Native drive classification, access from a second standard user, and clean Windows package lifecycle
   remain unverified. A bootstrap observation alone does not establish a healthy Core.
-- Current unsigned candidate set is incomplete: only a technical APK was built; native MSI and Corporate
+- Current unsigned candidate set is incomplete: the technical APK rebuilt byte-identically, but it is not a device-accepted candidate; native MSI and Corporate
   build/lifecycle, paired device acceptance and full artifact-wide supply-chain verification remain open.
+- The bounded archive request protocol and the Microsoft consent coordinator are internal only. They do not close native decoder isolation or real OAuth/provider acceptance.
 - Final branch coverage has not reached 90% in the measured critical managed scope. No new complete
   run or release candidate is inferred from unit/fixture tests or historic packages.

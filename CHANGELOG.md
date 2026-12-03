@@ -2,6 +2,10 @@
 
 Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
 
+- First setup suggests only suitable standard Chat starters and keeps explicit selections separate from automatic choices that follow current hardware advice.
+- Refuse incomplete workbook previews before any output; preserve the original workbook and allow a new valid proposal.
+- Add separate owner approval before the internal Microsoft acquisition boundary; no live connector or provider route has been enabled.
+- Preserve valid terminal download history when a legacy record is unreadable and retain the QR-approved Android pairing identity.
 - Resolve private Corporate storage before opening Core state; refuse stale bootstrap evidence in clean-profile diagnostics.
 - Restore Playnite launcher focus across visits and verify exact connected-display selection without using the primary as a fallback.
 - Keep AI stopped when Gaming shutdown is unconfirmed. Separate native Return-to-AI evidence and retain unknown VRAM readings instead of inventing a delta.
