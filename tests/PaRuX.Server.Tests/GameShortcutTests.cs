@@ -140,7 +140,7 @@ public sealed class GameShortcutTests : IDisposable
         Assert.Equal(GameLaunchRequestChannel.MaxQueuedRequests, GameLaunchRequestChannel.Drain(_dir).Count);
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows named event signaling.")]
     public async Task A_running_instance_is_woken_for_every_request_not_just_the_first()
     {
         string root = Path.Combine(_dir, "root-" + Guid.NewGuid().ToString("N"));
@@ -159,7 +159,7 @@ public sealed class GameShortcutTests : IDisposable
         Assert.Equal(new[] { "two" }, GameLaunchRequestChannel.Drain(root));
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows named event lookup.")]
     public void Submitting_with_no_running_instance_still_queues_for_the_next_start()
     {
         string root = Path.Combine(_dir, "root-" + Guid.NewGuid().ToString("N"));
@@ -185,6 +185,8 @@ public sealed class GameShortcutTests : IDisposable
     [InlineData("Hades", "Hades")]
     [InlineData("  Half-Life: Alyx?  ", "Half-Life Alyx")]
     [InlineData("a/b\\c*d", "a b c d")]
+    [InlineData("title<part>\"with|spaces", "title part with spaces")]
+    [InlineData("  Café\t冒険.  ", "Café 冒険")]
     [InlineData("Dots...", "Dots")]
     [InlineData("", "Game")]
     [InlineData("???", "Game")]
@@ -200,7 +202,7 @@ public sealed class GameShortcutTests : IDisposable
         Assert.True(GameShortcuts.SafeFileName(new string('x', 500)).Length <= 80);
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows shell-link COM.")]
     public void Desktop_shortcut_starts_paRuX_with_the_play_request_and_is_readable_back()
     {
         string exe = FakeExe();
@@ -220,7 +222,7 @@ public sealed class GameShortcutTests : IDisposable
         Assert.Equal(exe, read.IconPath, ignoreCase: true);
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows shell-link COM.")]
     public void Desktop_shortcut_uses_the_games_own_icon_when_it_exists()
     {
         string exe = FakeExe();
@@ -237,7 +239,7 @@ public sealed class GameShortcutTests : IDisposable
         Assert.Equal(exe, WindowsShortcutFile.TryRead(result.Path!)!.TargetPath, ignoreCase: true);
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows shell-link COM.")]
     public void An_identical_shortcut_is_left_alone()
     {
         string exe = FakeExe();
@@ -254,7 +256,7 @@ public sealed class GameShortcutTests : IDisposable
         Assert.Single(Directory.GetFiles(desktop));
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows shell-link COM.")]
     public void A_file_someone_else_made_is_never_overwritten()
     {
         string exe = FakeExe();
@@ -271,7 +273,7 @@ public sealed class GameShortcutTests : IDisposable
         Assert.Equal(theirBytes, File.ReadAllBytes(theirs));
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows shell-link COM.")]
     public void A_shortcut_for_another_game_with_the_same_name_gets_its_own_file()
     {
         string exe = FakeExe();
@@ -300,7 +302,7 @@ public sealed class GameShortcutTests : IDisposable
         Assert.Empty(Directory.GetFiles(desktop));
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows shell-link COM.")]
     public void Reading_something_that_is_not_a_shortcut_returns_null()
     {
         string path = Path.Combine(_dir, "junk.lnk");

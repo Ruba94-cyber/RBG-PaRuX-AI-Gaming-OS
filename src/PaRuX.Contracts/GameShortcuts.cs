@@ -29,7 +29,6 @@ public sealed record ShortcutTarget(string TargetPath, string Arguments, string 
 /// A file that is already there is never overwritten: an identical PaRuX shortcut is left alone, and anything else
 /// (a store-created shortcut, one the user edited) makes PaRuX pick the next free name instead.
 /// </summary>
-[SupportedOSPlatform("windows")]
 public static class GameShortcuts
 {
     private const int MaxNameLength = 80;
@@ -71,14 +70,15 @@ public static class GameShortcuts
         _ => "PaRuX could not find its own program file to point the shortcut at."
     };
 
-    /// <summary>A file-name-safe version of the game name; never empty.</summary>
+    /// <summary>A Windows shortcut file name, normalized identically on every host; never empty.</summary>
     public static string SafeFileName(string? gameName)
     {
         var builder = new StringBuilder();
-        char[] invalid = Path.GetInvalidFileNameChars();
+        // Shell links are named for Windows, even when this logic runs on another host.
         foreach (char c in gameName ?? string.Empty)
         {
-            if (char.IsControl(c) || Array.IndexOf(invalid, c) >= 0) builder.Append(' ');
+            if (char.IsControl(c) || c is '<' or '>' or ':' or '"' or '/' or '\\' or '|' or '?' or '*')
+                builder.Append(' ');
             else builder.Append(c);
         }
         string name = string.Join(' ', builder.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries)).Trim().TrimEnd('.', ' ');
@@ -93,6 +93,7 @@ public static class GameShortcuts
     /// shortcut starts; <paramref name="iconPath"/> is optional (the executable's own icon is used when it is empty or
     /// missing).
     /// </summary>
+    [SupportedOSPlatform("windows")]
     public static GameShortcutResult CreateInFolder(
         string folder, string gameName, string titleKey, string executablePath, string? iconPath = null)
     {
@@ -142,6 +143,7 @@ public static class GameShortcuts
     }
 
     /// <summary>Creates the shortcut on the user's desktop.</summary>
+    [SupportedOSPlatform("windows")]
     public static GameShortcutResult CreateOnDesktop(string gameName, string titleKey, string executablePath, string? iconPath = null) =>
         CreateInFolder(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), gameName, titleKey, executablePath, iconPath);
 
