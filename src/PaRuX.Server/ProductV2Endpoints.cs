@@ -318,8 +318,14 @@ public static class ProductV2Endpoints
             .RequireDesktopOwner();
 
         app.MapPost("/api/v2/semantic-index/search", (
-            SemanticIndexSearchRequest request, RepoIndexService index, EmbeddingService embeddings) =>
+            SemanticIndexSearchRequest request, RepoIndexService index, EmbeddingService embeddings,
+            LocalRuntimeService runtime, CancellationToken requestAborted) =>
         {
+            requestAborted.ThrowIfCancellationRequested();
+            CancellationToken gamingEpoch = runtime.GamingCancellationToken;
+            if (runtime.GamingMode || gamingEpoch.IsCancellationRequested)
+                return GamingHardOff.Conflict(new UnavailableDuringGamingException(
+                    "Repository search is unavailable during Gaming Mode. Retry after leaving Gaming."));
             try { return Results.Ok(new SemanticIndexV2Service(index, embeddings).Search(request)); }
             catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException or DirectoryNotFoundException)

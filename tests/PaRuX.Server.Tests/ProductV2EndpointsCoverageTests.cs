@@ -421,6 +421,45 @@ public sealed class ProductV2EndpointsCoverageTests : IClassFixture<ApiSecurityT
     }
 
     [Fact]
+    public async Task Semantic_search_http_does_not_admit_new_search_during_gaming()
+    {
+        LocalRuntimeService runtime = _factory.Services.GetRequiredService<LocalRuntimeService>();
+        using HttpClient client = AuthorizedClient();
+        string repository = Path.Combine(_scratch, "gaming-search");
+        Directory.CreateDirectory(repository);
+        File.WriteAllText(Path.Combine(repository, "Inventory.cs"), "public sealed class ProjectInventory {}");
+        string alias = "gaming-search-" + Guid.NewGuid().ToString("N");
+        var search = new SemanticIndexSearchRequest { Aliases = [alias], Query = "project inventory" };
+        using HttpResponseMessage registered = await client.PutAsJsonAsync("/api/v2/semantic-index/repositories",
+            new RegisterSemanticRepositoryRequest { Alias = alias, RepositoryRoot = repository });
+        registered.EnsureSuccessStatusCode();
+        try
+        {
+            using HttpResponseMessage indexed = await client.PostAsJsonAsync("/api/v2/semantic-index/sync",
+                new SemanticIndexSyncRequest { Aliases = [alias] });
+            indexed.EnsureSuccessStatusCode();
+
+            runtime.SetGamingState(true);
+            using HttpResponseMessage blocked = await client.PostAsJsonAsync("/api/v2/semantic-index/search", search);
+            Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+            using var details = JsonDocument.Parse(await blocked.Content.ReadAsStringAsync());
+            Assert.Equal(UnavailableDuringGamingException.ErrorCode, details.RootElement.GetProperty("code").GetString());
+
+            runtime.SetGamingState(false);
+            using HttpResponseMessage allowed = await client.PostAsJsonAsync("/api/v2/semantic-index/search", search);
+            allowed.EnsureSuccessStatusCode();
+            var hits = await allowed.Content.ReadFromJsonAsync<SemanticIndexSearchResponse>();
+            Assert.Equal(alias, Assert.Single(hits!.RepositoriesSearched));
+            Assert.Contains(hits.RelevantSymbols, symbol => symbol.Contains("ProjectInventory", StringComparison.Ordinal));
+        }
+        finally
+        {
+            runtime.SetGamingState(false);
+            using HttpResponseMessage remove = await client.DeleteAsync("/api/v2/semantic-index/repositories/" + alias);
+        }
+    }
+
+    [Fact]
     public void Prepared_semantic_sync_cannot_publish_after_a_gaming_epoch_or_misclassify_caller_abort()
     {
         LocalRuntimeService runtime = _factory.Services.GetRequiredService<LocalRuntimeService>();
