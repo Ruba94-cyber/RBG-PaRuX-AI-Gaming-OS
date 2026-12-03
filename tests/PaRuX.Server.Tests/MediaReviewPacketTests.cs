@@ -180,7 +180,7 @@ public sealed class MediaReviewPacketTests : IDisposable
         Assert.Equal(MediaReviewPacket.Outcome.Invalid, MediaReviewPacket.Evaluate(Packet()).Outcome);
     }
 
-    [Fact]
+    [WindowsFact("Requires a native Windows junction; this case is not portable.")]
     public void Evaluate_rejects_outputs_junction_even_when_external_content_hash_matches()
     {
         MediaReviewPacket.Build(Packet(), new[] { ItemFor("a") });
@@ -203,7 +203,7 @@ public sealed class MediaReviewPacketTests : IDisposable
         }
     }
 
-    [Fact]
+    [WindowsFact("Requires a native Windows junction; this case is not portable.")]
     public void Evaluate_rejects_reparse_point_at_content_path()
     {
         MediaReviewPacket.Build(Packet(), new[] { ItemFor("a") });
