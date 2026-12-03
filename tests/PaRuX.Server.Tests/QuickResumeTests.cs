@@ -35,7 +35,7 @@ public sealed class QuickResumeTests
         Assert.False(QuickResumePolicy.SameProcess(start, start.AddMinutes(5))); // pid reused by a different process
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows process window and session identity checks.")]
     public async Task Pausing_a_process_without_a_window_or_with_a_stale_identity_is_refused_and_nothing_is_journaled()
     {
         string journal = Path.Combine(Path.GetTempPath(), "parux-qr-" + Guid.NewGuid().ToString("N"), "paused.json");

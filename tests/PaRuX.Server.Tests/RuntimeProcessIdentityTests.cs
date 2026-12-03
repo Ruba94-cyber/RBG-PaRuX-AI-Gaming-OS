@@ -9,8 +9,7 @@ namespace PaRuX.Server.Tests;
 /// <summary>
 /// Real-process checks for the PID-file stop and launch paths. Windows reuses PIDs, so a PID file can name a
 /// process PaRuX never launched, or one that now runs under a different start time. Each test starts a real
-/// process from a temp copy of a Windows binary renamed to the expected executable name (ping.exe keeps
-/// running with any arguments PaRuX passes). The runtime and state roots are isolated, so no machine-wide
+/// process from a disposable copy of a benign local fixture executable, renamed to the expected image name. The runtime and state roots are isolated, so no machine-wide
 /// llama-server or ComfyUI process is touched.
 /// </summary>
 public sealed class RuntimeProcessIdentityTests : IDisposable
@@ -28,12 +27,39 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         try { Directory.Delete(_work, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
+    private const string LinuxSleep = "/bin/sleep";
+
+    private sealed class LocalIdentityFactAttribute : FactAttribute
+    {
+        public LocalIdentityFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows() && !(OperatingSystem.IsLinux() && File.Exists(LinuxSleep)))
+                Skip = "Requires Windows PING.EXE or the local Linux /bin/sleep process-identity fixture.";
+        }
+    }
+
+    private sealed class LinuxIdentityFactAttribute : FactAttribute
+    {
+        public LinuxIdentityFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux() || !File.Exists(LinuxSleep))
+                Skip = "Requires the local Linux /bin/sleep process-identity fixture.";
+        }
+    }
+
+    private static List<string> HoldArguments() => OperatingSystem.IsWindows()
+        ? ["-n", "120", "127.0.0.1"] : ["120"];
+
     private string CopyNamedBinary(string executableName)
     {
         string dir = Path.Combine(_work, "bin-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        string copy = Path.Combine(dir, executableName);
-        File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "PING.EXE"), copy);
+        string copy = Path.Combine(dir, OperatingSystem.IsWindows() ? executableName : Path.GetFileNameWithoutExtension(executableName));
+        File.Copy(OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "PING.EXE")
+            : LinuxSleep, copy);
+        if (OperatingSystem.IsLinux())
+            File.SetUnixFileMode(copy, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return copy;
     }
 
@@ -47,9 +73,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        start.ArgumentList.Add("-n");
-        start.ArgumentList.Add("120");
-        start.ArgumentList.Add("127.0.0.1");
+        foreach (string argument in HoldArguments()) start.ArgumentList.Add(argument);
         Process process = Process.Start(start)!;
         process.OutputDataReceived += (_, _) => { };
         process.ErrorDataReceived += (_, _) => { };
@@ -69,7 +93,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         catch (ArgumentException) { return null; }
     }
 
-    [Fact]
+    [WindowsFact("Requires the intentional Windows compatibility policy for legacy process identity records.")]
     public void StopMedia_never_kills_a_python_process_that_PaRuX_did_not_launch()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -84,7 +108,21 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.False(File.Exists(LocalAiPaths.MediaPidFile));
     }
 
-    [Fact]
+    [LinuxIdentityFact]
+    public void Linux_preserves_an_unverifiable_media_record_and_never_terminates_its_process()
+    {
+        using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
+        using IDisposable state = LocalAiPaths.UseStateDirForTests(Path.Combine(_work, "state"));
+        Process unverified = StartNamedProcess("python.exe");
+        string pid = unverified.Id.ToString();
+        File.WriteAllText(LocalAiPaths.MediaPidFile, pid);
+
+        Assert.False(new LocalAiProcessManager().StopMedia());
+        Assert.False(unverified.HasExited);
+        Assert.Equal(pid, File.ReadAllText(LocalAiPaths.MediaPidFile));
+    }
+
+    [LocalIdentityFact]
     public void StopMedia_stops_the_python_process_PaRuX_recorded_when_it_launched_it()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -99,7 +137,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.False(File.Exists(LocalAiPaths.MediaPidFile));
     }
 
-    [Fact]
+    [LocalIdentityFact]
     public void StopText_refuses_a_recorded_PID_whose_start_time_no_longer_matches()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -118,7 +156,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.False(File.Exists(LocalAiPaths.TextPidFile));
     }
 
-    [Fact]
+    [LocalIdentityFact]
     public void GetTextProcessId_restores_the_saved_port_after_a_core_restart()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -140,7 +178,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.Equal(movedPort, LocalAiPaths.TextPort);
     }
 
-    [Fact]
+    [LocalIdentityFact]
     public void A_stale_identity_does_not_restore_its_saved_port()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -164,7 +202,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.False(unrelated.HasExited);
     }
 
-    [Fact]
+    [WindowsFact("Requires the intentional Windows compatibility policy for legacy process identity records.")]
     public void GetTextProcessId_restores_the_saved_port_when_the_image_path_was_not_recorded()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -185,7 +223,29 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.Equal(movedPort, LocalAiPaths.TextPort);
     }
 
-    [Fact]
+    [LinuxIdentityFact]
+    public void Linux_does_not_restore_a_saved_port_if_the_legacy_record_lacks_an_image_path()
+    {
+        using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
+        using IDisposable state = LocalAiPaths.UseStateDirForTests(Path.Combine(_work, "state"));
+        using IDisposable port = LocalAiPaths.UseTextPortForTests(41231);
+        Process runtime = StartNamedProcess("llama-server.exe");
+        LocalAiPaths.SetChosenTextPort(41247);
+        Assert.True(LocalAiProcessManager.RecordManagedProcess(LocalAiPaths.TextPidFile, runtime));
+        string identityPath = LocalAiPaths.TextPidFile + ".identity.json";
+        var complete = Assert.IsType<LocalAiProcessManager.ManagedProcessRecord>(
+            JsonSerializer.Deserialize<LocalAiProcessManager.ManagedProcessRecord>(File.ReadAllText(identityPath)));
+        string legacy = JsonSerializer.Serialize(complete with { ImagePath = null });
+        File.WriteAllText(identityPath, legacy);
+
+        LocalAiPaths.SetChosenTextPort(41231);
+        Assert.Null(new LocalAiProcessManager().GetTextProcessId());
+        Assert.Equal(41231, LocalAiPaths.TextPort);
+        Assert.Equal(legacy, File.ReadAllText(identityPath));
+        Assert.False(runtime.HasExited);
+    }
+
+    [LocalIdentityFact]
     public async Task A_launch_that_finishes_loading_during_a_game_is_stopped_and_reported_as_failed()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -195,7 +255,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         int launchedPid = 0;
 
         LocalAiProcessManager.RuntimeResult result = await new LocalAiProcessManager(0).LaunchAndWaitAsync(
-            exe, new List<string> { "-n", "120", "127.0.0.1" }, Path.GetDirectoryName(exe)!, null, pidFile, null,
+            exe, HoldArguments(), Path.GetDirectoryName(exe)!, null, pidFile, null,
             () =>
             {
                 launchedPid = int.Parse(File.ReadAllText(pidFile).Trim());
@@ -213,7 +273,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.Null(RunningProcess(launchedPid));
     }
 
-    [Fact]
+    [LocalIdentityFact]
     public async Task StartText_does_not_launch_beside_a_runtime_that_survives_its_stop()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -233,7 +293,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.Equal(survivor.Id.ToString(), File.ReadAllText(LocalAiPaths.TextPidFile).Trim());
     }
 
-    [Fact]
+    [LocalIdentityFact]
     public void StopText_refuses_a_recorded_runtime_whose_start_time_cannot_be_verified()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -251,7 +311,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.Equal(runtime.Id.ToString(), File.ReadAllText(LocalAiPaths.TextPidFile).Trim());
     }
 
-    [Fact]
+    [LocalIdentityFact]
     public async Task A_launch_whose_start_time_cannot_be_read_is_stopped_and_reported_as_failed()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -266,7 +326,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         });
 
         LocalAiProcessManager.RuntimeResult result = await new LocalAiProcessManager(0).LaunchAndWaitAsync(
-            exe, new List<string> { "-n", "120", "127.0.0.1" }, Path.GetDirectoryName(exe)!, null, pidFile, null,
+            exe, HoldArguments(), Path.GetDirectoryName(exe)!, null, pidFile, null,
             () => Task.FromResult(true),
             () => { },
             TimeSpan.FromSeconds(30),
@@ -298,7 +358,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
             return process.WaitForExit(10_000);
         });
         LocalAiProcessManager.RuntimeResult result = await new LocalAiProcessManager(0).LaunchAndWaitAsync(
-            exe, new List<string> { "-n", "120", "127.0.0.1" }, Path.GetDirectoryName(exe)!, profileToRecord, pidFile, null,
+            exe, HoldArguments(), Path.GetDirectoryName(exe)!, profileToRecord, pidFile, null,
             () => Task.FromResult(true),
             () => { },
             TimeSpan.FromSeconds(30),
@@ -306,7 +366,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         return (result, launched, pidFile);
     }
 
-    [Fact]
+    [LocalIdentityFact]
     public async Task A_launch_whose_pid_record_cannot_be_written_is_stopped_and_reported_clearly()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -322,7 +382,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.False(File.Exists(pidFile));
     }
 
-    [Fact]
+    [LocalIdentityFact]
     public async Task A_launch_whose_profile_record_cannot_be_written_is_stopped_and_untracked()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
@@ -340,7 +400,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.False(File.Exists(LocalAiPaths.ActiveProfileFile));
     }
 
-    [Fact]
+    [LocalIdentityFact]
     public void Unload_keeps_the_role_recorded_and_reports_failure_while_the_text_runtime_survives()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));

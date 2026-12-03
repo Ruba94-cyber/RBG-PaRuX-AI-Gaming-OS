@@ -100,7 +100,7 @@ public sealed class RuntimeLaunchFailureDiagnosisTests
         Assert.Null(RuntimeLaunchFailureDiagnosis.Diagnose(3, null));
     }
 
-    [Fact]
+    [LocalExitFact]
     public async Task Early_process_exit_captures_the_final_stderr_line_and_exit_code()
     {
         string work = Path.Combine(Path.GetTempPath(), "parux-stderr-" + Guid.NewGuid().ToString("N"));
@@ -108,12 +108,35 @@ public sealed class RuntimeLaunchFailureDiagnosisTests
         using IDisposable state = LocalAiPaths.UseStateDirForTests(Path.Combine(work, "state"));
         try
         {
-            string shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            Directory.CreateDirectory(work);
+            bool windows = OperatingSystem.IsWindows();
+            string shell = windows ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
+            string release = Path.Combine(work, "identity-recorded");
+            List<string> args = windows
+                ? ["/c", "echo parux-final-stderr-marker 1>&2 & exit /b 17"]
+                : ["-c", """
+                    n=0
+                    while [ ! -f "$1" ] && [ "$n" -lt 100 ]; do
+                        /bin/sleep 0.05
+                        n=$((n + 1))
+                    done
+                    [ -f "$1" ] || exit 42
+                    printf '%s\n' parux-final-stderr-marker >&2
+                    exit 17
+                    """, "parux-fixture", release];
             var manager = new LocalAiProcessManager(0);
             LocalAiProcessManager.RuntimeResult result = await manager.LaunchAndWaitAsync(
-                shell, ["/c", "echo parux-final-stderr-marker 1>&2 & exit /b 17"], Environment.SystemDirectory, null,
+                shell, args, windows ? Environment.SystemDirectory : work, null,
                 Path.Combine(LocalAiPaths.StateDir, "stderr-probe.pid"), null,
-                () => Task.FromResult(false), () => { }, TimeSpan.FromSeconds(60), CancellationToken.None);
+                () =>
+                {
+                    // Linux does not retain a usable process start time for
+                    // a child that already vanished. Let the owned fixture
+                    // exit after identity was recorded, but never claim health.
+                    if (!windows && !File.Exists(release)) File.WriteAllText(release, "ready");
+                    return Task.FromResult(false);
+                },
+                () => { }, TimeSpan.FromSeconds(60), CancellationToken.None);
 
             Assert.False(result.Success);
             Assert.Contains("exit code 0x00000011", result.Message);
@@ -125,7 +148,7 @@ public sealed class RuntimeLaunchFailureDiagnosisTests
         }
     }
 
-    [Fact]
+    [WindowsFact("Requires a real Windows process exit status.")]
     public async Task A_real_child_that_exits_with_the_illegal_instruction_status_reports_the_cause()
     {
         string work = Path.Combine(Path.GetTempPath(), "parux-illegal-" + Guid.NewGuid().ToString("N"));
@@ -150,4 +173,13 @@ public sealed class RuntimeLaunchFailureDiagnosisTests
             try { Directory.Delete(work, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
+    private sealed class LocalExitFactAttribute : FactAttribute
+    {
+        public LocalExitFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows() && !(OperatingSystem.IsLinux() && File.Exists("/bin/sh") && File.Exists("/bin/sleep")))
+                Skip = "Requires native Windows cmd.exe or the local Linux /bin/sh terminal-output fixture.";
+        }
+    }
+
 }
