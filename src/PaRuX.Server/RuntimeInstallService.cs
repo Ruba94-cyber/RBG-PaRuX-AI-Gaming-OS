@@ -107,8 +107,8 @@ public sealed class RuntimeInstallService
         Func<string, CancellationToken, Task<LocalAiProcessManager.RuntimeResult>>? reloadTextModel = null,
         Func<long>? textLifecycleVersion = null)
     {
-        _textLifecycleVersion = textLifecycleVersion ?? (() => _process.TextLifecycleVersion);
         _process = process;
+        _textLifecycleVersion = textLifecycleVersion ?? (() => _process.TextLifecycleVersion);
         _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
         _gpu = gpuInventory;
         _comfyStore = comfyStore;
@@ -333,7 +333,8 @@ public sealed class RuntimeInstallService
     {
         if (backend == MediaBackend)
         {
-            if (!MediaExecutionCoordinator.Current.TryAcquireMaintenance("runtime-maintenance:comfyui", out MediaExecutionCoordinator.Lease? mediaMaintenance))
+            if (!MediaExecutionCoordinator.Current.TryAcquireMaintenance("runtime-maintenance:comfyui",
+                out MediaExecutionCoordinator.Lease? mediaMaintenance) || mediaMaintenance is null)
             {
                 string? activeOwner = _getActiveMediaOwner();
                 throw new InvalidOperationException(activeOwner != null
