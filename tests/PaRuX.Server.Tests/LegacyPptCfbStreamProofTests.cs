@@ -92,11 +92,14 @@ public sealed class LegacyPptCfbStreamProofTests
     private sealed record Fixture(byte[] Container, byte[] CurrentUser, byte[] Document, int RootBytes, int FirstCurrentByte);
 
     // Genuinely laid out CFB v3 sectors in memory. Inert authored records only; no file/COM/native opener.
-    private static Fixture MakeCfb(bool reverse)
+    internal static (byte[] Container, string Text) AuthoredContainer(bool hidden = false) =>
+        (MakeCfb(reverse: false, hidden: hidden).Container, Authored);
+
+    private static Fixture MakeCfb(bool reverse, bool hidden = false)
     {
         byte[] authored = Atom(0x0F9F, [4, 0, 0, 0])
             .Concat(Atom(0x0FA0, Encoding.Unicode.GetBytes(Authored))).ToArray();
-        var input = LegacyPptDirectTextboxProofTests.MakeFixture(textboxPayload: authored);
+        var input = LegacyPptDirectTextboxProofTests.MakeFixture(hidden ? "hidden-slide" : null, textboxPayload: authored);
         int currentCount = Ceiling(input.Current.Length, Mini), documentCount = Ceiling(input.Document.Length, Mini);
         int rootBytes = (currentCount + documentCount) * Mini, regularCount = Ceiling(rootBytes, Sector);
         uint[] rootMap = Enumerable.Range(3, regularCount).Select(n => (uint)n).ToArray();
