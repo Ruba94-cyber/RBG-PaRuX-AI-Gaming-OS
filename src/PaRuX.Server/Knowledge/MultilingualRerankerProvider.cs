@@ -28,6 +28,7 @@ public sealed class MultilingualRerankerProvider : IRetrievalRerankerProvider, I
     private int _loadFailures;
     private long _loadFailedTicks;
     private int _inFlight;
+    private bool _closed;
     private long _lastUsedTicks = DateTime.UtcNow.Ticks;
 
     public MultilingualRerankerProvider() : this(Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "rerank-mmarco")) { }
@@ -43,8 +44,8 @@ public sealed class MultilingualRerankerProvider : IRetrievalRerankerProvider, I
     private string LastErrorPath => Path.Combine(_root, "last-install-error.txt");
 
     public RetrievalRerankerIdentity Identity => DefaultIdentity;
-    public bool IsAvailable => File.Exists(ModelPath) && File.Exists(TokenizerPath);
-    public bool IsLoaded => _session != null;
+    public bool IsAvailable => !Volatile.Read(ref _closed) && File.Exists(ModelPath) && File.Exists(TokenizerPath);
+    public bool IsLoaded => !Volatile.Read(ref _closed) && Volatile.Read(ref _session) != null;
     public DateTime LastUsedUtc => new(Interlocked.Read(ref _lastUsedTicks), DateTimeKind.Utc);
 
     public object GetStatus(bool probe = false)
@@ -55,11 +56,17 @@ public sealed class MultilingualRerankerProvider : IRetrievalRerankerProvider, I
 
     public async Task<string> InstallAsync(IProgress<string>? progress, CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         Directory.CreateDirectory(_root);
         try
         {
             await new PinnedModelDownloader().DownloadAsync(PinnedModelManifest.MultilingualRerankerInt8, _root, progress, ct).ConfigureAwait(false);
-            lock (_gate) { ReleaseLocked(); _loadAttempted = false; }
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                ReleaseLocked();
+                _loadAttempted = false;
+            }
             try { File.Delete(LastErrorPath); } catch (Exception) { }
             return "Multilingual reranker installed at " + _root;
         }
@@ -72,25 +79,21 @@ public sealed class MultilingualRerankerProvider : IRetrievalRerankerProvider, I
 
     public IReadOnlyList<float?> TryScoreBatch(string query, IReadOnlyList<string> documents)
     {
-        var result = new List<float?>(documents.Count);
-        for (int s = 0; s < documents.Count; s += BatchSize)
-        {
-            var slice = new List<string>();
-            for (int i = s; i < Math.Min(documents.Count, s + BatchSize); i++) slice.Add(documents[i] ?? string.Empty);
-            result.AddRange(Score(query, slice));
-        }
-        return result;
+        if (string.IsNullOrWhiteSpace(query)) return new float?[documents.Count];
+        return MultilingualRetrievalBatch.Run<float?>(documents.Count, BatchSize, TryBorrow, TryEnsureLoaded,
+            (start, count) =>
+            {
+                var slice = new List<string>(count);
+                for (int i = start; i < start + count; i++) slice.Add(documents[i] ?? string.Empty);
+                return Score(query, slice);
+            }, FinishBorrow);
     }
 
     private float?[] Score(string query, IReadOnlyList<string> docs)
     {
         var output = new float?[docs.Count];
-        if (string.IsNullOrWhiteSpace(query)) return output;
-        Interlocked.Increment(ref _inFlight);
         try
         {
-            if (!TryEnsureLoaded()) return output;
-            Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
             int[] q = _tokenizer!.Encode(query, MaxTokensPerSide);                    // <s> q </s>
             var pairs = new int[docs.Count][];
             for (int b = 0; b < docs.Count; b++)
@@ -121,26 +124,21 @@ public sealed class MultilingualRerankerProvider : IRetrievalRerankerProvider, I
             return output;
         }
         catch (Exception) { return new float?[docs.Count]; }
-        finally
-        {
-            Interlocked.Decrement(ref _inFlight);
-            Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
-        }
     }
 
     private bool TryEnsureLoaded()
     {
-        if (_session != null && _tokenizer != null) return true;
-        if (!IsAvailable) return false;
         lock (_gate)
         {
+            if (_closed) return false;
             if (_session != null && _tokenizer != null) return true;
+            if (!IsAvailable) return false;
             if (_loadAttempted && !OnnxLoadRetryPolicy.MayRetry(_loadFailures, _loadFailedTicks, DateTime.UtcNow)) return false; // bounded retry after a cool-down
             _loadAttempted = true;
             try
             {
                 _tokenizer = UnigramTokenizer.Load(TokenizerPath);
-                var options = new Microsoft.ML.OnnxRuntime.SessionOptions { IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2), InterOpNumThreads = 1 };
+                using var options = new Microsoft.ML.OnnxRuntime.SessionOptions { IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2), InterOpNumThreads = 1 };
                 _session = new InferenceSession(ModelPath, options);
                 _inputNames = _session.InputMetadata.Keys.ToArray();
                 _loadFailures = 0;
@@ -161,14 +159,42 @@ public sealed class MultilingualRerankerProvider : IRetrievalRerankerProvider, I
     {
         lock (_gate)
         {
-            if (_session == null || Volatile.Read(ref _inFlight) > 0 || DateTime.UtcNow - LastUsedUtc < idle) return false;
+            if (_closed || _session == null || Volatile.Read(ref _inFlight) > 0 || DateTime.UtcNow - LastUsedUtc < idle) return false;
             ReleaseLocked(); _loadAttempted = false; return true;
         }
     }
 
     private void ReleaseLocked() { _session?.Dispose(); _session = null; _tokenizer = null; }
     private static string? SafeRead(string path) { try { return File.Exists(path) ? File.ReadAllText(path) : null; } catch (Exception) { return null; } }
-    public void Dispose() { _unloader.Dispose(); lock (_gate) ReleaseLocked(); }
+    private bool TryBorrow() => InferenceIdleAdmission.TryEnter(_gate, ref _inFlight, ref _closed);
+
+    private void FinishBorrow()
+    {
+        Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
+        if (InferenceIdleAdmission.ExitForShutdown(_gate, ref _inFlight, ref _closed))
+            DisposeClosedGeneration();
+    }
+
+    public void Dispose()
+    {
+        bool ownsCleanup = InferenceIdleAdmission.Close(_gate, ref _inFlight, ref _closed);
+        _unloader.Dispose();
+        if (ownsCleanup) DisposeClosedGeneration();
+    }
+
+    private void DisposeClosedGeneration()
+    {
+        InferenceSession? retired;
+        lock (_gate)
+        {
+            retired = _session;
+            _session = null;
+            _tokenizer = null;
+            _inputNames = Array.Empty<string>();
+            _loadAttempted = false;
+        }
+        retired?.Dispose();
+    }
 }
 
 /// <summary>Uses the multilingual reranker when installed and able to score every candidate, otherwise the legacy English one.</summary>

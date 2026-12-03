@@ -36,6 +36,7 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
     private int _loadFailures;
     private long _loadFailedTicks;
     private int _inFlight;
+    private bool _closed;
     private long _lastUsedTicks = DateTime.UtcNow.Ticks;
 
     public MultilingualE5EmbeddingProvider() : this(DefaultRoot) { }
@@ -53,8 +54,8 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
     private string LastErrorPath => Path.Combine(_root, "last-install-error.txt");
 
     public RetrievalEmbeddingIdentity Identity => DefaultIdentity;
-    public bool IsAvailable => File.Exists(ModelPath) && File.Exists(TokenizerPath);
-    public bool IsLoaded => _session != null;
+    public bool IsAvailable => !Volatile.Read(ref _closed) && File.Exists(ModelPath) && File.Exists(TokenizerPath);
+    public bool IsLoaded => !Volatile.Read(ref _closed) && Volatile.Read(ref _session) != null;
     public DateTime LastUsedUtc => new(Interlocked.Read(ref _lastUsedTicks), DateTimeKind.Utc);
 
     /// <summary>Cosine floor below which a hit is noise. Calibrated on 30 unambiguous questions over the evaluation corpus (int8 model):
@@ -72,29 +73,33 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
     public float[]? TryEmbed(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        return Embed(new[] { "query: " + text })[0];
+        return MultilingualRetrievalBatch.Run<float[]?>(1, 1, TryBorrow, TryEnsureLoaded,
+            (_, _) => Embed(new[] { "query: " + text }), FinishBorrow)[0];
     }
 
-    public IReadOnlyList<float[]?> TryEmbedBatch(IReadOnlyList<string> texts)
-    {
-        var result = new List<float[]?>(texts.Count);
-        for (int s = 0; s < texts.Count; s += BatchSize)
-        {
-            var slice = new List<string>(BatchSize);
-            for (int i = s; i < Math.Min(texts.Count, s + BatchSize); i++) slice.Add("passage: " + (texts[i] ?? string.Empty));
-            result.AddRange(Embed(slice));
-        }
-        return result;
-    }
+    public IReadOnlyList<float[]?> TryEmbedBatch(IReadOnlyList<string> texts) =>
+        MultilingualRetrievalBatch.Run<float[]?>(texts.Count, BatchSize, TryBorrow, TryEnsureLoaded,
+            (start, count) =>
+            {
+                var slice = new List<string>(count);
+                for (int i = start; i < start + count; i++) slice.Add("passage: " + (texts[i] ?? string.Empty));
+                return Embed(slice);
+            }, FinishBorrow);
 
     /// <summary>Downloads the pinned files (refused when strict offline / Corporate mode forbids the network).</summary>
     public async Task<string> InstallAsync(IProgress<string>? progress, CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         Directory.CreateDirectory(_root);
         try
         {
             await new PinnedModelDownloader().DownloadAsync(PinnedModelManifest.MultilingualE5SmallInt8, _root, progress, ct).ConfigureAwait(false);
-            lock (_gate) { ReleaseLocked(); _loadAttempted = false; }
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                ReleaseLocked();
+                _loadAttempted = false;
+            }
             try { File.Delete(LastErrorPath); } catch (Exception) { }
             return "Multilingual embedding engine installed at " + _root;
         }
@@ -109,7 +114,7 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
     {
         lock (_gate)
         {
-            if (_session == null || Volatile.Read(ref _inFlight) > 0 || DateTime.UtcNow - LastUsedUtc < idle) return false;
+            if (_closed || _session == null || Volatile.Read(ref _inFlight) > 0 || DateTime.UtcNow - LastUsedUtc < idle) return false;
             ReleaseLocked();
             _loadAttempted = false;
             return true;
@@ -119,11 +124,8 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
     private float[]?[] Embed(IReadOnlyList<string> texts)
     {
         var output = new float[]?[texts.Count];
-        Interlocked.Increment(ref _inFlight);
         try
         {
-            if (!TryEnsureLoaded()) return output;
-            Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
             var ids = texts.Select(t => _tokenizer!.Encode(t, MaxTokens)).ToArray();
             int batch = ids.Length, width = ids.Max(a => a.Length);
             var inputIds = new DenseTensor<long>(new[] { batch, width });
@@ -161,26 +163,21 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
         {
             return new float[]?[texts.Count];       // keyword search takes over; never an error for the caller
         }
-        finally
-        {
-            Interlocked.Decrement(ref _inFlight);
-            Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
-        }
     }
 
     private bool TryEnsureLoaded()
     {
-        if (_session != null && _tokenizer != null) return true;
-        if (!IsAvailable) return false;
         lock (_gate)
         {
+            if (_closed) return false;
             if (_session != null && _tokenizer != null) return true;
+            if (!IsAvailable) return false;
             if (_loadAttempted && !OnnxLoadRetryPolicy.MayRetry(_loadFailures, _loadFailedTicks, DateTime.UtcNow)) return false; // bounded retry after a cool-down
             _loadAttempted = true;
             try
             {
                 _tokenizer = UnigramTokenizer.Load(TokenizerPath);
-                var options = new Microsoft.ML.OnnxRuntime.SessionOptions();
+                using var options = new Microsoft.ML.OnnxRuntime.SessionOptions();
                 int threads = Math.Max(1, Environment.ProcessorCount / 2);
                 options.IntraOpNumThreads = threads; options.InterOpNumThreads = 1;
                 _session = new InferenceSession(ModelPath, options);
@@ -203,5 +200,33 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
 
     private static string? SafeRead(string path) { try { return File.Exists(path) ? File.ReadAllText(path) : null; } catch (Exception) { return null; } }
 
-    public void Dispose() { _unloader.Dispose(); lock (_gate) ReleaseLocked(); }
+    private bool TryBorrow() => InferenceIdleAdmission.TryEnter(_gate, ref _inFlight, ref _closed);
+
+    private void FinishBorrow()
+    {
+        Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
+        if (InferenceIdleAdmission.ExitForShutdown(_gate, ref _inFlight, ref _closed))
+            DisposeClosedGeneration();
+    }
+
+    public void Dispose()
+    {
+        bool ownsCleanup = InferenceIdleAdmission.Close(_gate, ref _inFlight, ref _closed);
+        _unloader.Dispose();
+        if (ownsCleanup) DisposeClosedGeneration();
+    }
+
+    private void DisposeClosedGeneration()
+    {
+        InferenceSession? retired;
+        lock (_gate)
+        {
+            retired = _session;
+            _session = null;
+            _tokenizer = null;
+            _inputNames = Array.Empty<string>();
+            _loadAttempted = false;
+        }
+        retired?.Dispose();
+    }
 }
