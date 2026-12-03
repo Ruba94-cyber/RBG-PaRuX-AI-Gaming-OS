@@ -46,12 +46,18 @@ read-only prerequisite inventory (no installs or registry changes):
 
 ```powershell
 powershell -File tools/validation-runs/get-acceptance-prerequisites.ps1
+# For a nonstandard local Playnite installation:
+powershell -File tools/validation-runs/get-acceptance-prerequisites.ps1 -PlayniteFolder "C:\Portable\Playnite"
 ```
 
 It reports basic OS, RAM, CPU thread count, Playnite discovery and video
-adapter classes without recording host, account or device identifiers.
-A detected component is not a test pass; a non-Windows host reports the
-native tests as blocked. Clean setup, a real interactive desktop and
+adapter classes without recording host, account, device identifiers or the
+Playnite folder path. The explicit folder inventories only the presence of
+the Desktop executable, Fullscreen executable and portable marker. An invalid
+or unavailable explicit folder is reported separately and does not trigger a
+fallback to standard locations. The script does not start Playnite, validate
+themes or controller behavior, or certify a ready installation. A non-Windows
+host reports the native tests as blocked. Clean setup, a real interactive desktop and
 physical controller/HDR/eGPU still need explicit confirmation.
 
 ## Exact Corporate package acceptance

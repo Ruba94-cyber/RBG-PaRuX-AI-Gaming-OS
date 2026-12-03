@@ -3,14 +3,15 @@
     Report the locally observed PaRuX acceptance prerequisites without changing host state.
 .DESCRIPTION
     This is planning evidence, not a test pass. An undetected Playnite installation may use
-    a custom path. GPU adapters and memory do not establish physical, clean-machine,
+    a custom path; use -PlayniteFolder for an explicit local folder. GPU adapters and memory do not establish physical, clean-machine,
     graphics-performance, eGPU, controller, or HDR acceptance.
 #>
 [CmdletBinding()]
-param()
+param([AllowEmptyString()][string]$PlayniteFolder)
 
 $ErrorActionPreference = 'Stop'
 $isWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+$playniteFolderSpecified = $PSBoundParameters.ContainsKey('PlayniteFolder')
 $record = [ordered]@{
     schemaVersion = 1
     observedUtc = [DateTime]::UtcNow.ToString('o')
@@ -19,6 +20,7 @@ $record = [ordered]@{
     windows = $null
     dotnet = $null
     playnite = $null
+    playniteComponents = $null
     gpuClasses = $null
     nativeTests = if ($isWindowsHost) { 'NOT RUN' } else { 'BLOCKED' }
 }
@@ -43,14 +45,89 @@ $record.windows = [ordered]@{
 
 $dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $record.dotnet = if ($dotnet) { 'DETECTED ON PATH' } else { 'NOT DETECTED ON PATH' }
-$roots = @($env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
-$knownPlaynite = foreach ($root in $roots) {
-    Test-Path -LiteralPath (Join-Path $root 'Playnite\Playnite.FullscreenApp.exe') -PathType Leaf
+function Get-PlainLocalPlayniteFolder([string]$Folder) {
+    if ([string]::IsNullOrWhiteSpace($Folder) -or $Folder -match '[\x00-\x1f]' -or
+        $Folder.StartsWith('\\') -or $Folder.StartsWith('//')) { return $null }
+
+    # PowerShell 5.1's .NET Framework does not expose Path.IsPathFullyQualified.
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        if ($Folder -notmatch '^[A-Za-z]:[\\/]' -or $Folder.Substring(2).Contains(':')) { return $null }
+    } elseif (-not $Folder.StartsWith('/')) { return $null }
+
+    try {
+        $full = [IO.Path]::GetFullPath($Folder)
+        $root = [IO.Path]::GetPathRoot($full)
+        $volume = [IO.DriveInfo]::new($root)
+        if ($volume.DriveType -in @([IO.DriveType]::Network, [IO.DriveType]::NoRootDirectory)) { return $null }
+
+        # Inspect existing ancestors from the volume down; never follow a linked directory.
+        $ancestors = [System.Collections.Generic.Stack[string]]::new()
+        for ($path = [IO.DirectoryInfo]::new($full); $null -ne $path; $path = $path.Parent) {
+            $ancestors.Push($path.FullName)
+        }
+        while ($ancestors.Count -gt 0) {
+            $item = Get-Item -LiteralPath ($ancestors.Pop()) -Force -ErrorAction Stop
+            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                return $null
+            }
+        }
+        return $full
+    } catch { return $null }
 }
-$record.playnite = if (($knownPlaynite -contains $true) -or
-    (Get-Command Playnite.FullscreenApp.exe -CommandType Application -ErrorAction SilentlyContinue)) {
-    'DETECTED'
-} else { 'NOT DETECTED IN STANDARD LOCATIONS' }
+
+function Test-PlainPlayniteLeaf([string]$Folder, [string]$Leaf) {
+    try {
+        $item = Get-Item -LiteralPath ([IO.Path]::Combine($Folder, $Leaf)) -Force -ErrorAction Stop
+        return (-not $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))
+    } catch { return $false }
+}
+
+$record.playniteComponents = [ordered]@{
+    scope = if ($playniteFolderSpecified) { 'EXPLICIT FOLDER' } else { 'STANDARD LOCATIONS OR LOCAL PATH' }
+    folder = 'NOT SUPPLIED'
+    desktop = 'NOT CHECKED'
+    fullscreen = 'NOT CHECKED'
+    portableMarker = 'NOT CHECKED'
+}
+
+if ($playniteFolderSpecified) {
+    $explicitFolder = Get-PlainLocalPlayniteFolder $PlayniteFolder
+    if ($explicitFolder) {
+        $paths = @($explicitFolder)
+        $record.playniteComponents.folder = 'OBSERVED LOCAL FOLDER'
+    } else {
+        $paths = @()
+        $record.playniteComponents.folder = 'INVALID OR UNAVAILABLE'
+    }
+} else {
+    $roots = @($env:LOCALAPPDATA, $env:APPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
+    $candidates = @($roots | ForEach-Object { [IO.Path]::Combine($_, 'Playnite') })
+    $candidates += @($env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ })
+    $paths = @($candidates | ForEach-Object { Get-PlainLocalPlayniteFolder $_ } | Where-Object { $_ } | Select-Object -Unique)
+}
+
+if ($record.playniteComponents.folder -eq 'INVALID OR UNAVAILABLE') {
+    $record.playnite = 'EXPLICIT FOLDER INVALID OR UNAVAILABLE'
+} else {
+    $desktop = $false
+    $fullscreen = $false
+    $portable = $false
+    foreach ($path in $paths) {
+        $hasDesktop = Test-PlainPlayniteLeaf $path 'Playnite.DesktopApp.exe'
+        $hasFullscreen = Test-PlainPlayniteLeaf $path 'Playnite.FullscreenApp.exe'
+        $desktop = $desktop -or $hasDesktop
+        $fullscreen = $fullscreen -or $hasFullscreen
+        if (($hasDesktop -or $hasFullscreen) -or $playniteFolderSpecified) {
+            $portable = $portable -or (Test-PlainPlayniteLeaf $path 'portable.dat')
+        }
+    }
+    $record.playniteComponents.desktop = if ($desktop) { 'OBSERVED' } else { 'NOT OBSERVED' }
+    $record.playniteComponents.fullscreen = if ($fullscreen) { 'OBSERVED' } else { 'NOT OBSERVED' }
+    $record.playniteComponents.portableMarker = if ($portable) { 'OBSERVED' } else { 'NOT OBSERVED' }
+    $record.playnite = if ($desktop -or $fullscreen) { 'DETECTED' }
+        elseif ($playniteFolderSpecified) { 'NOT DETECTED IN EXPLICIT FOLDER' }
+        else { 'NOT DETECTED IN STANDARD LOCATIONS' }
+}
 
 try {
     $gpuNames = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object Name)

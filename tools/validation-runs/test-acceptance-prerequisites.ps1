@@ -6,7 +6,7 @@ if ($actual.scope -cne 'prerequisite inventory only' -or
     throw 'Inventory claimed a native test result.'
 }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -and
-    ($actual.nativeTests -cne 'BLOCKED' -or $null -ne $actual.windows -or $null -ne $actual.gpuClasses)) {
+    ($actual.nativeTests -cne 'BLOCKED' -or $null -ne $actual.windows -or $null -ne $actual.gpuClasses -or $null -ne $actual.playniteComponents)) {
     throw 'Non-Windows inventory fabricated Windows evidence.'
 }
 
@@ -28,17 +28,63 @@ function Get-CimInstance($ClassName, $ErrorAction) {
     }
 }
 $env:LOCALAPPDATA = $PSScriptRoot
+$env:APPDATA = $PSScriptRoot
+$env:ProgramFiles = $PSScriptRoot
+${env:ProgramFiles(x86)} = $PSScriptRoot
+$env:PATH = $PSScriptRoot
 $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
 '@
     $text = Get-Content -LiteralPath $source -Raw
     $text = $text.Replace('$isWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT',
         $stub + [Environment]::NewLine + '$isWindowsHost = $true')
     Set-Content -LiteralPath $fixture -Value $text -Encoding UTF8
-    $savedAppData = $env:LOCALAPPDATA; $savedArchitecture = $env:PROCESSOR_ARCHITEW6432
-    try { $json = & $fixture }
-    finally { $env:LOCALAPPDATA = $savedAppData; $env:PROCESSOR_ARCHITEW6432 = $savedArchitecture }
+    function Invoke-Projection {
+        $names = 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'PATH', 'PROCESSOR_ARCHITEW6432'
+        $saved = @{}
+        foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        try { & $fixture @args }
+        finally {
+            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+        }
+    }
+    $json = Invoke-Projection
     if ($json -match 'private-test-' -or $json -like "*$temp*") { throw 'Sensitive host details leaked.' }
     $fake = $json | ConvertFrom-Json
+    if ($fake.playniteComponents.folder -cne 'NOT SUPPLIED' -or
+        $fake.playniteComponents.desktop -cne 'NOT OBSERVED' -or
+        $fake.playniteComponents.fullscreen -cne 'OBSERVED' -or
+        $fake.playniteComponents.portableMarker -cne 'NOT OBSERVED') {
+        throw 'Standard Playnite discovery did not distinguish components.'
+    }
+
+    $custom = Join-Path $temp 'private-test-[portable]'
+    [IO.Directory]::CreateDirectory($custom) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $custom 'Playnite.DesktopApp.exe'), 'inert, must never launch')
+    [IO.File]::WriteAllText((Join-Path $custom 'portable.dat'), '')
+    [IO.Directory]::CreateDirectory((Join-Path $custom 'Playnite.FullscreenApp.exe')) | Out-Null
+    $explicitJson = Invoke-Projection -PlayniteFolder $custom
+    $explicit = $explicitJson | ConvertFrom-Json
+    $missing = Invoke-Projection -PlayniteFolder (Join-Path $temp 'private-test-missing') | ConvertFrom-Json
+    $wrongType = Invoke-Projection -PlayniteFolder (Join-Path $custom 'portable.dat') | ConvertFrom-Json
+    $relative = Invoke-Projection -PlayniteFolder 'private-test-relative' | ConvertFrom-Json
+    $unc = Invoke-Projection -PlayniteFolder '//private-test-example/share' | ConvertFrom-Json
+    $empty = Invoke-Projection -PlayniteFolder '' | ConvertFrom-Json
+    $existingWithoutPlaynite = Invoke-Projection -PlayniteFolder $temp | ConvertFrom-Json
+    if ($explicitJson -match 'private-test-' -or $explicitJson.Contains($temp) -or
+        $explicit.nativeTests -cne 'NOT RUN' -or $explicit.playnite -cne 'DETECTED' -or
+        $explicit.playniteComponents.folder -cne 'OBSERVED LOCAL FOLDER' -or
+        $explicit.playniteComponents.desktop -cne 'OBSERVED' -or
+        $explicit.playniteComponents.fullscreen -cne 'NOT OBSERVED' -or
+        $explicit.playniteComponents.portableMarker -cne 'OBSERVED' -or
+        $existingWithoutPlaynite.playnite -cne 'NOT DETECTED IN EXPLICIT FOLDER') {
+        throw 'Explicit folder observation leaked metadata, overstated native checks or confused Playnite components.'
+    }
+    foreach ($invalid in @($missing, $wrongType, $relative, $unc, $empty)) {
+        if ($invalid.playnite -cne 'EXPLICIT FOLDER INVALID OR UNAVAILABLE' -or
+            $invalid.playniteComponents.folder -cne 'INVALID OR UNAVAILABLE' -or
+            $invalid.playniteComponents.desktop -cne 'NOT CHECKED' -or
+            $invalid.nativeTests -cne 'NOT RUN') { throw 'Invalid explicit folder was treated as absence or fell back.' }
+    }
     if ($fake.nativeTests -cne 'NOT RUN' -or $fake.windows.ramGiB -ne 16 -or
         $fake.windows.architecture -cne 'AMD64' -or $fake.playnite -cne 'DETECTED' -or
         ($fake.gpuClasses -join ',') -cne 'Intel,NVIDIA' -or
