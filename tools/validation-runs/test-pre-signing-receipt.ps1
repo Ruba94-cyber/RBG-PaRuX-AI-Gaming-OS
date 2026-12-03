@@ -5,7 +5,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $subjects = @('scripts/build-msi.ps1', 'scripts/build-corporate-lite.ps1',
-    'scripts/build-corporate-app-shell.ps1', 'scripts/pre-signing-receipt.ps1')
+    'scripts/build-corporate-app-shell.ps1', 'scripts/pre-signing-receipt.ps1',
+    'tools/validation-runs/verify-main-local.ps1')
 foreach ($item in $subjects) {
     $tokens = $errors = $null
     $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $item),
@@ -13,6 +14,21 @@ foreach ($item in $subjects) {
     if (@($errors).Count -ne 0) { throw "PowerShell parse errors in ${item}: $errors" }
 }
 . (Join-Path $root 'scripts/pre-signing-receipt.ps1')
+
+$validationPath = Join-Path $root 'tools/validation-runs/verify-main-local.ps1'
+$tokens = $errors = $null
+$validationAst = [System.Management.Automation.Language.Parser]::ParseFile($validationPath, [ref]$tokens, [ref]$errors)
+$exactCalls = @($validationAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.CommandAst] -and
+        $node.GetCommandName() -eq 'Assert-PaRuXCandidateSource'
+}, $true))
+$validated = $validationAst.Extent.Text.IndexOf('$results.exactSourceVerified = $true', [StringComparison]::Ordinal)
+if ($exactCalls.Count -ne 2 -or $validated -lt 0 -or
+    $exactCalls[0].Extent.StartOffset -ge $validationAst.Extent.Text.IndexOf("Invoke-Checked 'Restore server tests'") -or
+    $exactCalls[1].Extent.EndOffset -ge $validated) {
+    throw 'The Windows validation marker is not guarded before the build and immediately before acceptance.'
+}
 
 function Assert-ThrowsLike([scriptblock]$Action, [string]$Expected) {
     try { & $Action } catch {
@@ -75,7 +91,7 @@ try {
         Write-PaRuXPreSigningReceipt -Kind 'windows-msi' -ArtifactPath $file -SourceCommit $commit -ExpectedHash $hash
     } '*expected distribution*'
     if (@(Get-ChildItem -LiteralPath $fixture -File -Filter '*.tmp').Count -ne 0) { throw 'Temporary receipt residue.' }
-    Write-Host 'PASS: four PowerShell ASTs, clean and dirty Git fixtures, exact receipt fields, mismatch and no-overwrite behavior.'
+    Write-Host 'PASS: five PowerShell ASTs, exact validation wiring, clean and dirty Git fixtures, receipt metadata and no-overwrite behavior.'
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
 }

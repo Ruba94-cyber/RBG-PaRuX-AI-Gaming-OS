@@ -1,10 +1,11 @@
 # Local-only integrated PaRuX verification. No GitHub Actions, release, signing, or user-data cleanup.
-# Example: powershell -File tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke
+# Example: powershell -File tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke -ExactSourceCommit <full-sha>
 [CmdletBinding()]
 param(
     [switch]$FullSuite,
     [switch]$SandboxSmoke,
     [switch]$UiSmoke,
+    [ValidatePattern('^[0-9a-f]{40}$')] [string]$ExactSourceCommit,
     [string]$ResultsDirectory = ''
 )
 
@@ -31,6 +32,7 @@ $ResultsDirectory = Join-Path ([System.IO.Path]::GetFullPath($ResultsDirectory))
     [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $ResultsDirectory | Out-Null
 . (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
+. (Join-Path $root 'scripts\pre-signing-receipt.ps1')
 
 # This run marker is diagnostic evidence, not a Release Readiness verdict.
 $results = [ordered]@{
@@ -39,6 +41,7 @@ $results = [ordered]@{
     completedUtc = $null
     sourceCommit = $null
     trackedTreeClean = $null
+    exactSourceVerified = $false
     osVersion = [Environment]::OSVersion.Version.ToString()
     architecture = $(if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE })
     status = 'IN_PROGRESS'
@@ -91,6 +94,10 @@ function Assert-DiscoveredTests([string]$Stage, [string[]]$Required, [string]$Li
 
 Push-Location $root
 try {
+    if ($ExactSourceCommit) {
+        $results.lastStage = 'Verify exact clean source before validation'
+        Assert-PaRuXCandidateSource -RepoRoot $root -ExpectedCommit $ExactSourceCommit
+    }
     $dotnet = (Get-Command dotnet -ErrorAction Stop).Source
     Invoke-Checked 'Check pinned .NET SDK' @('--version')
     if (Get-Command git -ErrorAction SilentlyContinue) {
@@ -177,6 +184,11 @@ try {
         $endTracked = @(& git status --porcelain --untracked-files=no)
         if ($LASTEXITCODE -ne 0) { throw 'Final tracked tree status could not be resolved.' }
         $results.trackedTreeClean = $results.trackedTreeClean -and ($endTracked.Count -eq 0)
+    }
+    if ($ExactSourceCommit) {
+        $results.lastStage = 'Verify exact clean source after validation'
+        Assert-PaRuXCandidateSource -RepoRoot $root -ExpectedCommit $ExactSourceCommit
+        $results.exactSourceVerified = $true
     }
     $results.status = 'PASS'
     Write-Host "[PaRuX local validation] Requested builds/tests completed successfully. Results: $ResultsDirectory" -ForegroundColor Green

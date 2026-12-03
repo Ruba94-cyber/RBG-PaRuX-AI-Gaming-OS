@@ -20,7 +20,10 @@ checks have been mapped. A Linux or emulator pass does not replace a native or h
 ## Existing runners
 
 - [Main local Windows verification](../tools/validation-runs/verify-main-local.ps1) has explicit full,
-  AppContainer smoke and UI switches. The script is not a hardware or packaging acceptance proxy.
+  AppContainer smoke and UI switches. For exact-source evidence pass
+  `-ExactSourceCommit <full-sha>` on an isolated Windows test checkout. It refuses dirty tracked or
+  untracked source before and after validation and records that proof in the summary. A run without
+  this flag is diagnostic. The script is not a hardware or packaging acceptance proxy.
 - [Pre-signing artifact inventory](../tools/validation-runs/PRE-SIGNING-INVENTORY.md) checks the supplied
   exact bytes and receipts; the [Windows package report collector](../tools/validation-runs/WINDOWS-PACKAGE-EVIDENCE.md) joins separate reported lifecycle lanes without running them. Neither certifies provenance or native behavior by itself.
 - The [opt-in Windows PCM fixture](../tools/PaRuX.WinRtSpeechAcceptance/README.md) checks native drain,
