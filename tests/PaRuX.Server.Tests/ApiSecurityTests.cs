@@ -440,23 +440,37 @@ public sealed class ApiSecurityTests : IClassFixture<ApiSecurityTests.PaRuXFacto
         ServerState state = _factory.Services.GetRequiredService<ServerState>();
         client.DefaultRequestHeaders.Add("X-PaRuX-Token", state.Token);
 
+        string testRoot = Path.Combine(Path.GetTempPath(), $"parux-missing-rag-{Guid.NewGuid():N}");
         HttpResponseMessage rejected = await client.PostAsJsonAsync("/api/v1/rag/sources",
-            new RagAddSourceRequest { FolderPath = @"C:\this\path\does\not\exist\on\this\machine" });
+            new RagAddSourceRequest { FolderPath = Path.Combine(testRoot, "not-created") });
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
 
-        // The temp folder lives under AppData: a broad/private location that needs the person's explicit confirmation.
-        HttpResponseMessage needsConsent = await client.PostAsJsonAsync("/api/v1/rag/sources",
-            new RagAddSourceRequest { FolderPath = Path.GetTempPath() });
-        Assert.Equal(HttpStatusCode.Conflict, needsConsent.StatusCode);
+        // Temp is often inside AppData on Windows, but that is not a portable invariant.
+        // Register only a fresh, empty child of this host's actual application-data area.
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify);
+        Assert.False(string.IsNullOrWhiteSpace(appData));
+        string reviewedFolder = Path.Combine(appData, $"parux-rag-consent-fixture-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(reviewedFolder);
+        try
+        {
+            HttpResponseMessage needsConsent = await client.PostAsJsonAsync("/api/v1/rag/sources",
+                new RagAddSourceRequest { FolderPath = reviewedFolder });
+            Assert.Equal(HttpStatusCode.Conflict, needsConsent.StatusCode);
+            var refusal = await needsConsent.Content.ReadFromJsonAsync<JsonObject>();
+            Assert.Equal("consent_required", refusal?["code"]?.GetValue<string>());
 
-        HttpResponseMessage accepted = await client.PostAsJsonAsync("/api/v1/rag/sources",
-            new RagAddSourceRequest { FolderPath = Path.GetTempPath(), ConsentSensitive = true });
-        RagSourceDto? source = await accepted.Content.ReadFromJsonAsync<RagSourceDto>();
-        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
-        Assert.NotNull(source);
+            HttpResponseMessage accepted = await client.PostAsJsonAsync("/api/v1/rag/sources",
+                new RagAddSourceRequest { FolderPath = reviewedFolder, ConsentSensitive = true });
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+            RagSourceDto? source = await accepted.Content.ReadFromJsonAsync<RagSourceDto>();
+            Assert.NotNull(source);
+            Assert.Equal(reviewedFolder, source.FolderPath);
 
-        HttpResponseMessage remove = await client.DeleteAsync($"/api/v1/rag/sources/{source!.Id}");
-        Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+            HttpResponseMessage remove = await client.DeleteAsync($"/api/v1/rag/sources/{source.Id}");
+            Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+        }
+        finally { Directory.Delete(reviewedFolder); }
     }
 
     [Fact]
