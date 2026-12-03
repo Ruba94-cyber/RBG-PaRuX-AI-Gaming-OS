@@ -6,7 +6,14 @@ namespace PaRuX.Server.Knowledge;
 
 internal enum ArchiveWorkerStatus : byte { Complete = 1, Truncated = 2, Failed = 3 }
 
-internal sealed record ArchiveWorkerText(string VirtualPath, string Text);
+/// <summary>One relative member pathname and (only when nested) a second relative member pathname.</summary>
+internal sealed record ArchiveWorkerMemberPath(string Member, string? NestedMember = null);
+
+internal sealed record ArchiveWorkerText(ArchiveWorkerMemberPath MemberPath, string Text)
+{
+    // Convenience for a single literal member. In particular, '!' is never a separator here.
+    internal ArchiveWorkerText(string member, string text) : this(new ArchiveWorkerMemberPath(member), text) { }
+}
 internal sealed record ArchiveWorkerOutput(ArchiveWorkerStatus Status, IReadOnlyList<ArchiveWorkerText> Records);
 
 /// <summary>
@@ -16,10 +23,11 @@ internal sealed record ArchiveWorkerOutput(ArchiveWorkerStatus Status, IReadOnly
 /// </summary>
 internal static class ArchiveWorkerProtocol
 {
-    // Magic/version, then (LE int32 payload size, payload) frames:
-    // text = kind 1, LE int32 path byte length, strict UTF-8 path, strict UTF-8 text;
-    // terminal = kind 2, one status byte. Terminal must be followed by EOF.
-    private static readonly byte[] Preamble = "PRXA\x01"u8.ToArray();
+    // V2 magic/version, then (LE int32 payload size, payload) frames:
+    // text = kind 1, byte member count (1 or 2), then each member and the text as
+    // (LE int32 byte length, strict UTF-8). terminal = kind 2, one status byte, followed by EOF.
+    // V1 is not accepted: its flattened path cannot attest typed per-member identity.
+    private static readonly byte[] Preamble = "PRXA\x02"u8.ToArray();
     private const byte TextKind = 1;
     private const byte TerminalKind = 2;
     internal const int MaxFrameBytes = 256 * 1024;
@@ -57,9 +65,9 @@ internal static class ArchiveWorkerProtocol
             if (payload[0] != TerminalKind || payload.Length != 2) throw InvalidOutput();
             var status = (ArchiveWorkerStatus)payload[1];
             ValidateTerminal(status, staged.Count);
-            if (await input.ReadAsync(length.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) != 0)
-                throw InvalidOutput();
+            int trailingBytes = await input.ReadAsync(length.AsMemory(0, 1), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            if (trailingBytes != 0) throw InvalidOutput();
             return new ArchiveWorkerOutput(status, staged.AsReadOnly());
         }
     }
@@ -78,29 +86,36 @@ internal static class ArchiveWorkerProtocol
         for (int i = 0; i < count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var record = result.Records[i];
-            ValidatePath(record.VirtualPath);
+            ArchiveWorkerText record = result.Records[i];
+            if (record.MemberPath is not { } path) throw InvalidOutput();
+            ValidateMember(path.Member);
+            if (path.NestedMember is not null) ValidateMember(path.NestedMember);
             ValidateText(record.Text);
             try
             {
-                int pathSize = Utf8.GetByteCount(record.VirtualPath);
-                if (pathSize is <= 0 or > MaxPathBytes || record.Text.Length > MaxFrameBytes)
-                    throw InvalidOutput();
+                int firstSize = Utf8.GetByteCount(path.Member);
+                int secondSize = path.NestedMember is null ? 0 : Utf8.GetByteCount(path.NestedMember);
+                // As in the former cap, a nested boundary consumes one byte of the logical path budget.
+                int boundary = path.NestedMember is null ? 0 : 1;
+                if (firstSize + secondSize + boundary > MaxPathBytes) throw InvalidOutput();
                 int textSize = Utf8.GetByteCount(record.Text);
-                int size = 1 + sizeof(int) + pathSize + textSize;
+                int size = 2 + (2 + boundary) * sizeof(int) + firstSize + secondSize + textSize;
                 total = Charge(total, size);
                 var frame = new byte[sizeof(int) + size];
                 BinaryPrimitives.WriteInt32LittleEndian(frame, size);
                 frame[sizeof(int)] = TextKind;
-                BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(sizeof(int) + 1), pathSize);
-                Utf8.GetBytes(record.VirtualPath, frame.AsSpan(2 * sizeof(int) + 1, pathSize));
-                Utf8.GetBytes(record.Text, frame.AsSpan(2 * sizeof(int) + 1 + pathSize));
+                frame[sizeof(int) + 1] = (byte)(1 + boundary);
+                int offset = sizeof(int) + 2;
+                WriteField(frame, ref offset, path.Member, firstSize);
+                if (path.NestedMember is not null) WriteField(frame, ref offset, path.NestedMember, secondSize);
+                WriteField(frame, ref offset, record.Text, textSize);
                 frames.Add(frame);
             }
             catch (EncoderFallbackException) { throw InvalidOutput(); }
         }
 
         _ = Charge(total, 2);
+        cancellationToken.ThrowIfCancellationRequested();
         await output.WriteAsync(Preamble, cancellationToken).ConfigureAwait(false);
         foreach (var frame in frames)
         {
@@ -110,6 +125,7 @@ internal static class ArchiveWorkerProtocol
         cancellationToken.ThrowIfCancellationRequested();
         byte[] terminal = [2, 0, 0, 0, TerminalKind, (byte)result.Status];
         await output.WriteAsync(terminal, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private static int Charge(int total, int payloadBytes)
@@ -121,27 +137,51 @@ internal static class ArchiveWorkerProtocol
 
     private static ArchiveWorkerText DecodeText(byte[] payload)
     {
-        const int offset = 1 + sizeof(int);
-        if (payload.Length <= offset) throw InvalidOutput();
-        int pathSize = BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(1));
-        if (pathSize is <= 0 or > MaxPathBytes || pathSize >= payload.Length - offset) throw InvalidOutput();
+        if (payload.Length < 2 || payload[1] is not (1 or 2)) throw InvalidOutput();
+        int offset = 2;
+        ReadOnlySpan<byte> first = ReadField(payload, ref offset, MaxPathBytes);
+        ReadOnlySpan<byte> second = payload[1] == 2
+            ? ReadField(payload, ref offset, MaxPathBytes - first.Length - 1)
+            : default;
+        ReadOnlySpan<byte> textBytes = ReadField(payload, ref offset, MaxFrameBytes);
+        if (offset != payload.Length) throw InvalidOutput();
         try
         {
-            string path = Utf8.GetString(payload.AsSpan(offset, pathSize));
-            string text = Utf8.GetString(payload.AsSpan(offset + pathSize));
-            ValidatePath(path);
+            string member = Utf8.GetString(first);
+            string? nested = second.IsEmpty ? null : Utf8.GetString(second);
+            string text = Utf8.GetString(textBytes);
+            ValidateMember(member);
+            if (nested is not null) ValidateMember(nested);
             ValidateText(text);
-            return new ArchiveWorkerText(path, text);
+            return new ArchiveWorkerText(new ArchiveWorkerMemberPath(member, nested), text);
         }
         catch (DecoderFallbackException) { throw InvalidOutput(); }
     }
 
-    private static void ValidatePath(string path)
+    private static ReadOnlySpan<byte> ReadField(ReadOnlySpan<byte> payload, ref int offset, int maxBytes)
     {
-        if (path.Length is 0 or > MaxPathBytes) throw InvalidOutput();
-        // Reject unpaired UTF-16 from the writer before normalization; the reader's UTF-8 decoder
-        // already guarantees valid scalars. Controls, spoofing format marks and drive/path aliases
-        // are not permitted. '!' is a boundary between nested relative member paths.
+        if (payload.Length - offset < sizeof(int)) throw InvalidOutput();
+        int size = BinaryPrimitives.ReadInt32LittleEndian(payload[offset..]);
+        offset += sizeof(int);
+        if (size <= 0 || size > maxBytes || size > payload.Length - offset) throw InvalidOutput();
+        ReadOnlySpan<byte> value = payload.Slice(offset, size);
+        offset += size;
+        return value;
+    }
+
+    private static void WriteField(Span<byte> frame, ref int offset, string value, int size)
+    {
+        BinaryPrimitives.WriteInt32LittleEndian(frame[offset..], size);
+        offset += sizeof(int);
+        Utf8.GetBytes(value, frame.Slice(offset, size));
+        offset += size;
+    }
+
+    private static void ValidateMember(string? path)
+    {
+        if (path is not { Length: > 0 and <= MaxPathBytes }) throw InvalidOutput();
+        // Reject unpaired UTF-16 before normalization. Only '/' separates components of this relative member path.
+        // Literal '!' is an ordinary character; the explicit wire member count carries archive nesting.
         try
         {
             _ = Utf8.GetByteCount(path);
@@ -154,7 +194,7 @@ internal static class ArchiveWorkerProtocol
                 or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
                 throw InvalidOutput();
 
-        foreach (var segment in path.Split('/', '!'))
+        foreach (var segment in path.Split('/'))
             if (segment.Length == 0 || segment is "." or ".." || char.IsWhiteSpace(segment[0])
                 || char.IsWhiteSpace(segment[^1]) || segment.EndsWith('.')
                 || segment.AsSpan().ContainsAny("\\:\"<>|?*#"))
@@ -176,7 +216,8 @@ internal static class ArchiveWorkerProtocol
     private static async Task ReadExactAsync(Stream input, Memory<byte> output, CancellationToken cancellationToken)
     {
         try { await input.ReadExactlyAsync(output, cancellationToken).ConfigureAwait(false); }
-        catch (EndOfStreamException) { throw InvalidOutput(); }
+        catch (EndOfStreamException) { cancellationToken.ThrowIfCancellationRequested(); throw InvalidOutput(); }
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private static InvalidDataException InvalidOutput() => new("Invalid archive worker output.");
