@@ -46,6 +46,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ConsoleTvSettingsSync.cs" Link="Linked\ConsoleTvSettingsSync.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ControllerLiveModel.cs" Link="Linked\ControllerLiveModel.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ManualGamePadSessionTracker.cs" Link="Linked\ManualGamePadSessionTracker.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ManualGamePadProfilePicker.cs" Link="Linked\ManualGamePadProfilePicker.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelHubSearchRequest.cs" Link="Linked\ModelHubSearchRequest.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelHubRefreshRequest.cs" Link="Linked\ModelHubRefreshRequest.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CandidateUtilityReadFence.cs" Link="Linked\CandidateUtilityReadFence.cs" />

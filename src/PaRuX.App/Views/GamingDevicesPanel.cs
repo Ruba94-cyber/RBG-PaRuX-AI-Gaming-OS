@@ -783,19 +783,20 @@ internal sealed class GamingDevicesPanel : StackPanel
     private UIElement BuildGameProfileRow()
     {
         var panel = new StackPanel { Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
-        panel.Children.Add(new TextBlock
+        var guidance = new TextBlock
         {
-            Text = T("Per-game profile — used automatically when PaRuX starts that game; other games use this controller's mapping above.",
-                     "Profilo per gioco — usato automaticamente quando PaRuX avvia quel gioco; gli altri giochi usano la mappatura del controller qui sopra."),
+            Text = ManualGamePadProfilePicker.Help(Italian),
             TextWrapping = TextWrapping.Wrap
-        });
-        _gameChoice.Header = T("Game", "Gioco");
+        };
+        AutomationProperties.SetAutomationId(guidance, "GameDevices_GameProfile_Guidance_Text");
+        panel.Children.Add(guidance);
+        _gameChoice.Header = T("Saved library entry", "Voce salvata in libreria");
         AutomationProperties.SetAutomationId(_gameChoice, "GameDevices_GameProfile_Game_ComboBox");
-        var load = MakeButton(T("List games", "Elenca giochi"), "GameDevices_GameProfile_ListGames_Button", LoadGameChoicesAsync);
-        var loadProfile = MakeButton(T("Load game profile", "Carica profilo gioco"), "GameDevices_GameProfile_Load_Button", LoadGameProfileAsync);
-        var saveProfile = MakeButton(T("Save as game profile", "Salva come profilo gioco"), "GameDevices_GameProfile_Save_Button", SaveGameProfileAsync);
-        var deleteProfile = MakeButton(T("Delete game profile", "Elimina profilo gioco"), "GameDevices_GameProfile_Delete_Button", DeleteGameProfileAsync);
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var load = MakeButton(T("List library entries", "Elenca voci della libreria"), "GameDevices_GameProfile_ListGames_Button", LoadGameChoicesAsync);
+        var loadProfile = MakeButton(T("Load profile", "Carica profilo"), "GameDevices_GameProfile_Load_Button", LoadGameProfileAsync);
+        var saveProfile = MakeButton(T("Save profile", "Salva profilo"), "GameDevices_GameProfile_Save_Button", SaveGameProfileAsync);
+        var deleteProfile = MakeButton(T("Delete profile", "Elimina profilo"), "GameDevices_GameProfile_Delete_Button", DeleteGameProfileAsync);
+        var row = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 8 };
         row.Children.Add(load);
         row.Children.Add(_gameChoice);
         row.Children.Add(loadProfile);
@@ -810,18 +811,25 @@ internal sealed class GamingDevicesPanel : StackPanel
         try
         {
             var games = await GamingOrchestratorClient.Current.ListManualGamesAsync();
+            if (!games.Succeeded || games.Value is not { } entries)
+            {
+                _rawDeviceStatus.Text = ManualGamePadProfilePicker.ListStatus(false, 0, Italian);
+                return;
+            }
+
+            // Preserve explicit/manual mappings for applications and older entries, too.
+            var choices = entries.ToList();
+            int selection = ManualGamePadProfilePicker.SelectionIndex(choices, SelectedGameId);
             _gameChoice.Items.Clear();
             _gameChoice.Items.Add(new ComboBoxItem { Content = T("(none — controller mapping)", "(nessuno — mappatura del controller)"), Tag = null });
-            if (games.Succeeded && games.Value is { } list)
-                foreach (var game in list)
-                    _gameChoice.Items.Add(new ComboBoxItem { Content = game.Name, Tag = game.Id });
-            _gameChoice.SelectedIndex = 0;
-            _rawDeviceStatus.Text = T("Games listed. Pick one to load or save its profile.",
-                "Giochi elencati. Sceglierne uno per caricare o salvare il suo profilo.");
+            foreach (var entry in choices)
+                _gameChoice.Items.Add(new ComboBoxItem { Content = ManualGamePadProfilePicker.ChoiceLabel(entry, Italian), Tag = entry.Id });
+            _gameChoice.SelectedIndex = selection;
+            _rawDeviceStatus.Text = ManualGamePadProfilePicker.ListStatus(true, choices.Count, Italian);
         }
         catch (Exception)
         {
-            _rawDeviceStatus.Text = T("Could not list games.", "Impossibile elencare i giochi.");
+            _rawDeviceStatus.Text = ManualGamePadProfilePicker.ListStatus(false, 0, Italian);
         }
     }
 
@@ -965,8 +973,8 @@ internal sealed class GamingDevicesPanel : StackPanel
         if (mapping is null) { _rawDeviceStatus.Text = problem; return Task.CompletedTask; }
         bool saved = VirtualPadActivationController.Current.Profiles.Save(game, device, mapping, out _);
         _rawDeviceStatus.Text = saved
-            ? T("Game profile saved locally. It applies when PaRuX starts that game with forwarding armed.",
-                "Profilo del gioco salvato in locale. Si applica quando PaRuX avvia quel gioco con l'inoltro attivo.")
+            ? T("Profile saved locally. Saving does not start forwarding or change the current mapping.",
+                "Profilo salvato in locale. Il salvataggio non avvia l’inoltro e non cambia la mappatura attiva.")
             : T("Invalid mapping or the saved file is damaged; nothing was overwritten.",
                 "Mappatura non valida o file danneggiato; nessun dato è stato sovrascritto.");
         return Task.CompletedTask;
