@@ -996,8 +996,8 @@
   {
     "id": "AUD-20261201-666680f46d9fa8f7",
     "status": "SOURCE VERIFIED",
-    "review_commit": "c4986efd7c39e80b9e556d1874d31e43d5710ead",
-    "evidence": "The embedded and externally configured torrent transports remain in the Core selection; 267 compiled Linux cases passed in the download, transport, recovery and portable-install selection, with two explicit restart cases skipped. Orderly shutdown preserves owned staging (5d615a26); the later fix drains a stalled queue after an adapter fault. Managed fixtures do not prove a real seeded-peer transfer or native client restart.",
+    "review_commit": "416a85bca9896a1719c81b70fcf85b446e1317a0",
+    "evidence": "Both transports remain in the Core. Coverage includes a real embedded MonoTorrent transfer over a single confined loopback peer: 40,321 exact synthetic bytes and matching SHA-256 (416a85bc). The PaRuX-managed partial file was not published. This does not prove external qBittorrent or native client restart.",
     "next_action": "Run dedicated legal seeded content against the actual transports and explicit external client on Windows; record restart and correct ownership of retained bytes."
   },
   {
