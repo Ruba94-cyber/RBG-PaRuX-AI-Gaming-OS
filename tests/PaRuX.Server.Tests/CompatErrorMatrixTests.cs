@@ -213,6 +213,27 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
         AssertTerminalError(s, payload);
     }
 
+    public static IEnumerable<object[]> IncompleteOrFailedEvent()
+    {
+        foreach (Surface surface in Enum.GetValues<Surface>())
+        {
+            yield return [surface, "data: [DONE]"];
+            yield return [surface, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}"];
+            yield return [surface, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\" \"}]}\n\n"];
+            yield return [surface, "data: {\"error\":{\"message\":\"provider-internal-detail\"}}\n\ndata: [DONE]\n\n"];
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(IncompleteOrFailedEvent))]
+    public async Task Unframed_terminal_or_explicit_provider_error_has_no_normal_completion(Surface surface, string ending)
+    {
+        using var up = new FakeUpstream(_ => FakeUpstream.Stream(new ScriptedStream(PartialChunk + ending, ScriptedStream.End.CleanEof)));
+        string payload = await ReadStreamBounded(surface, up);
+        AssertTerminalError(surface, payload);
+        Assert.DoesNotContain("provider-internal-detail", payload, StringComparison.Ordinal);
+    }
+
     private async Task<string> ReadStreamBounded(Surface s, FakeUpstream up)
     {
         using HttpResponseMessage r = await Post(s, ValidBody(s, true), up, TimeSpan.FromSeconds(20));

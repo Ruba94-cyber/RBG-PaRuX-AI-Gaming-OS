@@ -552,8 +552,9 @@ public sealed class LocalApiServerService
             try
             {
                 bool completed = false;
-                while (await bounded.ReadLineAsync(cancellationToken) is { } line)
+                while (await bounded.ReadFramedLineAsync(cancellationToken) is { IsTerminated: true, Text: var line })
                 {
+                    ThrowIfProviderErrorEvent(line);
                     if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                     string data = line[5..].Trim();
                     if (data.Length == 0) continue;
@@ -582,6 +583,7 @@ public sealed class LocalApiServerService
         try { chunk = JsonNode.Parse(data) as JsonObject; }
         catch (JsonException) { return null; }
         if (chunk == null) return null;
+        ThrowIfProviderErrorPayload(chunk);
 
         JsonObject? choice = chunk["choices"] is JsonArray choices && choices.Count > 0 ? choices[0] as JsonObject : null;
         JsonObject? delta = choice?["delta"] as JsonObject;
@@ -598,6 +600,7 @@ public sealed class LocalApiServerService
             }
         }
         string? finish = choice?["finish_reason"] is JsonValue finishValue && finishValue.TryGetValue(out string? reason) ? reason : null;
+        if (string.IsNullOrWhiteSpace(finish)) finish = null;
         JsonNode? usage = chunk["usage"] is JsonObject usageObject ? usageObject.DeepClone() : null;
         if (text == null && tools.Count == 0 && finish == null && usage == null) return null;
         return new ChatStreamChunk(text, tools, finish, usage);
@@ -769,11 +772,12 @@ public sealed class LocalApiServerService
         var bounded = new BoundedSseLineReader(reader);
         bool completed = false;
 
-        while (await bounded.ReadLineAsync(cancellationToken) is { } line)
+        while (await bounded.ReadFramedLineAsync(cancellationToken) is { IsTerminated: true, Text: var line })
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!completed && IsTerminalSseLine(line)) completed = true;
-            string rewritten = RewriteSseDataLine(line, requestedModel);
+            ThrowIfProviderErrorEvent(line);
+            (string rewritten, bool terminal) = RewriteSseDataLine(line, requestedModel);
+            completed |= terminal;
             byte[] bytes = Encoding.UTF8.GetBytes(rewritten + "\n");
             await destination.WriteAsync(bytes, cancellationToken);
             if (line.Length == 0) await destination.FlushAsync(cancellationToken);
@@ -785,44 +789,52 @@ public sealed class LocalApiServerService
 
     private const string IncompleteStreamMessage = "the stream ended before the model finished its answer";
 
-    /// <summary>True for the provider's [DONE] sentinel or a chunk that carries a finish_reason.</summary>
-    private static bool IsTerminalSseLine(string line)
+    private const string ProviderStreamError = "the model reported a streaming error";
+
+    private static void ThrowIfProviderErrorEvent(string line)
     {
-        if (!line.StartsWith("data:", StringComparison.Ordinal)) return false;
-        string data = line[5..].Trim();
-        if (data == "[DONE]") return true;
-        if (data.Length == 0) return false;
-        try
-        {
-            return JsonNode.Parse(data) is JsonObject chunk
-                && chunk["choices"] is JsonArray { Count: > 0 } choices
-                && choices[0] is JsonObject choice
-                && choice["finish_reason"] is JsonValue finish && finish.TryGetValue(out string? _);
-        }
-        catch (JsonException) { return false; }
+        if (line.StartsWith("event:", StringComparison.Ordinal) && line.AsSpan(6).Trim().SequenceEqual("error"))
+            throw new IOException(ProviderStreamError);
     }
 
-    private static string RewriteSseDataLine(string line, string requestedModel)
+    private static void ThrowIfProviderErrorPayload(JsonObject chunk)
     {
-        if (!line.StartsWith("data:", StringComparison.Ordinal)) return line;
+        // Provider-owned text need not be safe to repeat in the client error response.
+        if (chunk["error"] is not null) throw new IOException(ProviderStreamError);
+    }
+
+    // Caller must have observed a physical line delimiter. Never turn an EOF
+    // fragment into a terminal protocol frame by adding a newline downstream.
+    private static (string Line, bool Terminal) RewriteSseDataLine(string line, string requestedModel)
+    {
+        if (!line.StartsWith("data:", StringComparison.Ordinal)) return (line, false);
 
         string data = line[5..].Trim();
-        if (data.Length == 0 || data == "[DONE]") return line;
+        if (data == "[DONE]") return (line, true);
+        if (data.Length == 0) return (line, false);
 
         try
         {
-            if (JsonNode.Parse(data) is JsonObject chunk && chunk.ContainsKey("model"))
+            if (JsonNode.Parse(data) is not JsonObject chunk) return (line, false);
+            ThrowIfProviderErrorPayload(chunk);
+            JsonObject? choice = chunk["choices"] is JsonArray { Count: > 0 } choices ? choices[0] as JsonObject : null;
+            bool terminal = choice?["finish_reason"] is JsonValue value &&
+                value.TryGetValue(out string? finish) && !string.IsNullOrWhiteSpace(finish);
+            bool rewrite = chunk.ContainsKey("model");
+            if (rewrite) chunk["model"] = requestedModel;
+            if (!terminal && choice?["finish_reason"] is not null)
             {
-                chunk["model"] = requestedModel;
-                return "data: " + chunk.ToJsonString();
+                choice["finish_reason"] = null;
+                rewrite = true;
             }
+            return (rewrite ? "data: " + chunk.ToJsonString() : line, terminal);
         }
         catch (JsonException)
         {
             // A non-JSON SSE data line is still valid SSE; proxy it untouched.
         }
 
-        return line;
+        return (line, false);
     }
 
     private sealed record PreparedCompletion(JsonObject Body, string RequestedModel);
