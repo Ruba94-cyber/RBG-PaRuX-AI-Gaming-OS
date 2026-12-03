@@ -133,6 +133,32 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
     }
 
     [Fact]
+    public async Task An_optional_model_disappearing_during_preselection_keeps_other_verified_fallbacks()
+    {
+        string starter = Gguf("Starter.gguf", 400);
+        string small = Gguf("Small.gguf", 80);
+        string moving = Gguf("Moving.gguf", 200);
+        string mid = Gguf("Mid.gguf", 160);
+        var manifest = new[] { small, moving, mid }.Select(path => new CorporateSmallModelFallback.AdmittedModel(
+            Path.GetFileName(path), Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))))).ToArray();
+        var checkedHeaders = new List<string>();
+
+        IReadOnlyList<string> verified = await CorporateSmallModelFallback.AdmittedAlternatesAsync(
+            starter, _models, manifest, path =>
+            {
+                checkedHeaders.Add(path);
+                // A disposable optional fixture leaves the package between the size and header checks.
+                if (path == moving) File.Delete(path);
+                using FileStream stream = File.OpenRead(path);
+                return stream.ReadByte() == 'G';
+            }, CorporateSmallModelFallback.VerifyAgainstManifestAsync, CancellationToken.None);
+
+        Assert.Equal(new[] { small, moving, mid }, checkedHeaders);
+        Assert.Equal(new[] { mid, small }, verified);
+        Assert.DoesNotContain(moving, verified);
+    }
+
+    [Fact]
     public async Task Precancelled_candidate_work_never_opens_manifest_path_header_or_warm_hash()
     {
         using var stopped = new CancellationTokenSource();

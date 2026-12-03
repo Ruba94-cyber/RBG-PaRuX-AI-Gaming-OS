@@ -120,16 +120,27 @@ internal static class CorporateSmallModelFallback
         Func<string, bool> isUsable, Func<string, string?, CancellationToken, Task<bool>> verifyIntegrity, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var found = new List<(string Path, long Size)>();
+        long defaultSize;
+        string defaultFull;
         try
         {
             if (!File.Exists(defaultModelPath)) return Array.Empty<string>();
             ct.ThrowIfCancellationRequested();
-            long defaultSize = new FileInfo(defaultModelPath).Length;
-            string defaultFull = Path.GetFullPath(defaultModelPath);
-            foreach (AdmittedModel m in manifest)
+            defaultSize = new FileInfo(defaultModelPath).Length;
+            defaultFull = Path.GetFullPath(defaultModelPath);
+        }
+        catch (Exception ex) when (IsFileAdmissionFailure(ex))
+        {
+            ct.ThrowIfCancellationRequested();
+            return Array.Empty<string>(); // An unknown starter size cannot anchor any smaller-model admission.
+        }
+
+        var found = new List<(string Path, long Size)>();
+        foreach (AdmittedModel m in manifest)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
             {
-                ct.ThrowIfCancellationRequested();
                 string path = Path.GetFullPath(Path.Combine(modelsDirectory, m.FileName));
                 if (string.Equals(path, defaultFull, StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) continue;
                 ct.ThrowIfCancellationRequested();
@@ -142,15 +153,19 @@ internal static class CorporateSmallModelFallback
                 ct.ThrowIfCancellationRequested();
                 found.Add((path, size));
             }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            ct.ThrowIfCancellationRequested();
-            return Array.Empty<string>();
+            catch (Exception ex) when (IsFileAdmissionFailure(ex))
+            {
+                // This optional file may have disappeared or become unreadable. It is not admitted;
+                // independently verified alternates before and after it remain eligible.
+                ct.ThrowIfCancellationRequested();
+            }
         }
         ct.ThrowIfCancellationRequested();
         return found.OrderByDescending(f => f.Size).Select(f => f.Path).ToList();
     }
+
+    private static bool IsFileAdmissionFailure(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 
     private static readonly object HashGate = new();
     private static readonly Dictionary<string, (long Length, DateTime Stamp, string Sha)> HashCache = new(StringComparer.OrdinalIgnoreCase);
