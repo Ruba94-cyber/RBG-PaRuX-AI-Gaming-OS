@@ -286,3 +286,20 @@ the preceding diagnostic and below the required 90%. The instrumented
 type set does not include the watcher itself. The two skips are the native
 Windows device probe and the separate opt-in large PDF trial. This is
 not a release-wide denominator, an all-shard rerun, or native certification.
+
+## Expanded checked-in filter with archive control contracts
+
+At public source `d812fae4b6001be415c10a7413093001018ee9ea`, the checked-in
+[managed filter](../../tools/validation-runs/managed-linux-shards/critical-managed.vstest-filter)
+retains the preceding managed selection and adds the typed archive worker
+request/projection tests and Dogfood host-refusal test. The five instrumented
+Core type patterns are unchanged. The exact tracked-source and build check
+ran **1,959 PASS / 0 FAIL / 3 explicit SKIP** out of 1,962 results; pre-run
+and restored instrumented/test assembly hashes match. Numeric branch gate:
+**3,107 / 3,846 (80.79%)**, below 90%. Coverlet displays 80.78% with its own
+rounding; the gate uses exact counters.
+
+The skip rows are the Windows device and junction acceptance fixtures and
+the separately opt-in 30,000-page test. Request/projection coverage is not
+proof of a contained native decoder, and this selection cannot substitute
+for full mandatory acceptance or physical testing.

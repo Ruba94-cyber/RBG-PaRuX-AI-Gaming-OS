@@ -6,6 +6,7 @@ Not a release or a ready-for-signing candidate. See [current verification](docs/
 - Corporate document indexing pauses between initial hash reads and resumes large PDFs at the first unstaged page. The prior searchable revision stays available if replacement is stopped.
 - Gaming handoff refuses while an owned evaluation or media scope has not confirmed local cleanup. The initial media recovery probe now cooperates with Gaming cancellation without claiming the remote prompt stopped. Native VRAM, FPS and game launch results are separate.
 - Watched folders wait for the most recent change before reindexing. A callback from a replaced watcher cannot consume new work, and Gaming deferral preserves pending updates.
+- A closed download queue no longer claims a paused download was resumed. Both manual and Gaming-triggered resume retain the last pause state and reason once the worker manager closes.
 - ZIP removal refuses when an exact installed dependent requires the mod or the bounded receipt scan cannot establish that removal is safe. The owner-only Review ZIP dialog shows verified backup and reverse-dependency evidence separately, without making file changes.
 - Model Hub Start no longer assigns roles as a side effect of browsing. Setup lets owners explicitly choose a local Chat model without downloading or verifying it.
 - First setup suggests only suitable standard Chat starters and keeps explicit selections separate from automatic choices that follow current hardware advice.

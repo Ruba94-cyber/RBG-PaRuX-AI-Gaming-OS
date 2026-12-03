@@ -114,8 +114,10 @@ Work already integrated and validated in selected scopes:
   old extracts. Legacy binary .ppt remains listing-only. The latest expiry
   fix uses elapsed time for local workbook approval.
 
-The five-pattern rerun at `3f42bf40` passed 1,929 tests, zero failed and
-two explicit skips; 79.02% scoped branch coverage remains below 90%.
+The expanded five-pattern rerun at `d812fae4` passed 1,959 tests, zero
+failed and three explicit skips; 80.79% scoped branch coverage remains
+below 90%. The download manager now refuses both manual and Gaming
+resume after disposal (117 scoped Linux passes).
 The preceding 18-failure diagnostic is retained in [test results](docs/TEST_RESULTS.md).
 The watched-folder fix also passed 66 managed cases with a separate real OS
 notification smoke. These are not whole mandatory or Windows evidence.
