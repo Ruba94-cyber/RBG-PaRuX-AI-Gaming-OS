@@ -2385,15 +2385,31 @@ app.MapPost("/api/v1/context/build", async (ContextBuildRequest request, Context
     catch (ConversationNotFoundException exception) { return Results.BadRequest(new { error = exception.Message }); }
 }).RequireDesktopOwner();
 
-app.MapPost("/api/v1/repo-index", (IndexRepositoryRequest request, RepoIndexService index) =>
+app.MapPost("/api/v1/repo-index", (IndexRepositoryRequest request, RepoIndexService index,
+    LocalRuntimeService runtime, CancellationToken ct) =>
 {
+    ct.ThrowIfCancellationRequested();
+    CancellationToken gamingToken = runtime.GamingCancellationToken;
+    if (runtime.GamingMode || gamingToken.IsCancellationRequested)
+        return GamingHardOff.Conflict(new UnavailableDuringGamingException("Repository indexing is unavailable during Gaming Mode. Retry after leaving Gaming."));
     if (string.IsNullOrWhiteSpace(request.RepositoryPath) || !Directory.Exists(request.RepositoryPath))
         return Results.BadRequest(new { error = "repositoryPath does not exist." });
+
+    // Admission only. The legacy rebuild deletes and replaces the graph in multiple
+    // transactions; cancellation after it starts cannot safely restore the old index.
+    ct.ThrowIfCancellationRequested();
+    if (runtime.GamingMode || gamingToken.IsCancellationRequested)
+        return GamingHardOff.Conflict(new UnavailableDuringGamingException("Repository indexing is unavailable during Gaming Mode. Retry after leaving Gaming."));
     return Results.Ok(index.IndexRepository(request.RepositoryPath));
 }).RequireDesktopOwner();
 
-app.MapPost("/api/v1/repo-index/search", (RepoContextSearchRequest request, RepoIndexService index) =>
+app.MapPost("/api/v1/repo-index/search", (RepoContextSearchRequest request, RepoIndexService index,
+    LocalRuntimeService runtime, CancellationToken ct) =>
 {
+    ct.ThrowIfCancellationRequested();
+    CancellationToken gamingToken = runtime.GamingCancellationToken;
+    if (runtime.GamingMode || gamingToken.IsCancellationRequested)
+        return GamingHardOff.Conflict(new UnavailableDuringGamingException("Repository search is unavailable during Gaming Mode. Retry after leaving Gaming."));
     if (string.IsNullOrWhiteSpace(request.RepositoryPath))
         return Results.BadRequest(new { error = "repositoryPath is required." });
     return Results.Ok(index.SearchContext(request.RepositoryPath, request.GoalText, request.MaxFiles, request.MaxSymbols));
