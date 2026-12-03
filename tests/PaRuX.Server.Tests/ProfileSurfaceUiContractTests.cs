@@ -366,11 +366,18 @@ public sealed class ProfileSurfaceUiContractTests
         string owner = Read("src", "PaRuX.Android", "app", "src", "main", "java",
             "com", "parux", "android", "ui", "jobs", "JobsReadOwner.kt");
         Assert.Contains("val isSubmitting: Boolean", jobsModel, StringComparison.Ordinal);
-        Assert.Contains("completionNotifications.newlyCompleted(jobs)", jobsModel, StringComparison.Ordinal);
+        Assert.Contains("jobs.groupBy { it.id }.values.mapNotNull { it.singleOrNull() }", jobsModel, StringComparison.Ordinal);
+        Assert.Contains("completionNotifications.newlyCompleted(unique)", jobsModel, StringComparison.Ordinal);
+        Assert.DoesNotContain("completionNotifications.newlyCompleted(jobs)", jobsModel, StringComparison.Ordinal);
         Assert.Contains("if (!observers.remove(lease)) return", jobsModel, StringComparison.Ordinal);
         Assert.Contains("pollingJob?.cancel()", jobsModel, StringComparison.Ordinal);
         Assert.Contains("visible.remove(lease) && visible.isEmpty()", owner, StringComparison.Ordinal);
-        Assert.Contains("onAccepted()", jobsModel, StringComparison.Ordinal);
+        Assert.Contains("createOwner.execute(attempt, ::createRoute,", jobsModel, StringComparison.Ordinal);
+        Assert.Contains("onAccepted = onAccepted", jobsModel, StringComparison.Ordinal);
+        string createOwner = Read("src", "PaRuX.Android", "app", "src", "main", "java",
+            "com", "parux", "android", "ui", "jobs", "JobsCreateOwner.kt");
+        Assert.Contains("return active === attempt && attempt.isFor(client, route)", createOwner, StringComparison.Ordinal);
+        Assert.Contains("if (owns()) onAccepted()", createOwner, StringComparison.Ordinal);
     }
 
     [Fact]
