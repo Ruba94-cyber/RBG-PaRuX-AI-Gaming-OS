@@ -25,12 +25,16 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal const string LegacyName = "archive";
     internal const string VisibilityOnlyName = "archive-visible-workbook-v2";
     internal const string TypedMembersName = "archive-typed-members-v3";
-    internal const string CurrentName = "archive-visible-presentation-v4";
+    internal const string VisibleSlidesName = "archive-visible-presentation-v4";
+    internal const string CurrentName = "archive-visible-shapes-v5";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
     internal static bool NeedsContentRefresh(string path, string storedExtractor) =>
-        (storedExtractor is LegacyName or VisibilityOnlyName or TypedMembersName) && Exts.Contains(Path.GetExtension(path));
+        IsWithheldVersion(storedExtractor) && Exts.Contains(Path.GetExtension(path));
+
+    internal static bool IsWithheldVersion(string? storedExtractor) =>
+        storedExtractor is LegacyName or VisibilityOnlyName or TypedMembersName or VisibleSlidesName;
 
     internal sealed record Item(string Name, long Size, long CompressedSize, bool IsDirectory, bool IsLink,
         Func<Stream> Open, Action? CancelBeforeDrain = null, bool IndependentSevenZipMember = false);

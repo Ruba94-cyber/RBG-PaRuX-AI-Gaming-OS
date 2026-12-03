@@ -18,6 +18,7 @@ public sealed class ArchiveCacheRescanGuidanceTests : IDisposable
     [InlineData("archive")]
     [InlineData("archive-visible-workbook-v2")]
     [InlineData("archive-typed-members-v3")]
+    [InlineData("archive-visible-presentation-v4")]
     public async Task Only_loopback_desktop_owner_sees_pathless_guidance_for_requested_source(string formerExtractor)
     {
         using var index = new KnowledgeIndex(Database);

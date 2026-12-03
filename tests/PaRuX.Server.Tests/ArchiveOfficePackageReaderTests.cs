@@ -5,7 +5,11 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
 using PaRuX.Server.Knowledge;
+using A = DocumentFormat.OpenXml.Drawing;
+using P = DocumentFormat.OpenXml.Presentation;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -142,6 +146,15 @@ public sealed class ArchiveOfficePackageReaderTests
     private static string Slide(string data, string p = PptNs, string a = DrawingNs) =>
         $"<p:sld xmlns:p='{p}' xmlns:a='{a}'>{data}</p:sld>";
     private static string Paragraph(string text) => $"<a:p><a:r><a:t>{text}</a:t></a:r></a:p>";
+    private static string ShapeMarkup(string paragraphs) =>
+        "<p:sp><p:nvSpPr><p:cNvPr id='2' name='Text'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/>" +
+        "<p:txBody><a:bodyPr/><a:lstStyle/>" + paragraphs + "</p:txBody></p:sp>";
+    private static string ShapeTreeMarkup(string owners) =>
+        "<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id='1' name=''/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>" +
+        "<p:grpSpPr/>" + owners + "</p:spTree></p:cSld>";
+    private static string ShapeSlide(string paragraphs, string p = PptNs, string a = DrawingNs) =>
+        Slide(ShapeTreeMarkup(ShapeMarkup(paragraphs)), p, a);
+
     private const string PresentationRels = "ppt/_rels/presentation.xml.rels";
     private static Dictionary<string, string> Presentation(IEnumerable<int> liveSlides, bool strict = false)
     {
@@ -407,7 +420,7 @@ public sealed class ArchiveOfficePackageReaderTests
     {
         var parts = Presentation([1]);
         const string part = "ppt/slides/slide1.xml";
-        parts[part] = Slide("<p:cSld>" + Paragraph("unpublished") + "</p:cSld>");
+        parts[part] = ShapeSlide(Paragraph("unpublished"));
         switch (condition)
         {
             case "types": parts.Remove("[Content_Types].xml"); break;
@@ -417,7 +430,7 @@ public sealed class ArchiveOfficePackageReaderTests
             case "empty-slide": parts[part] = ""; break;
             case "wrong-root": parts[part] = $"<p:layout xmlns:p='{PptNs}'/>"; break;
             case "wrong-namespace": parts[part] = Slide("<p:cSld/>", "urn:fixture"); break;
-            case "nested-text": parts[part] = Slide("<p:cSld>" + Paragraph("ordinary <a:r/>") + "</p:cSld>"); break;
+            case "nested-text": parts[part] = ShapeSlide(Paragraph("ordinary <a:r/>")); break;
             case "no-common": parts[part] = Slide(Paragraph("outside slide data")); break;
             case "duplicate-common": parts[part] = parts[part].Replace("</p:sld>", "<p:cSld/></p:sld>", StringComparison.Ordinal); break;
         }
@@ -434,10 +447,10 @@ public sealed class ArchiveOfficePackageReaderTests
     {
         var parts = Presentation([12], strict: true);
         const string part = "ppt/slides/slide12.xml";
-        parts[part] = Slide("<p:cSld><a:p/><a:p><a:r><a:t>one</a:t><a:t/></a:r><a:br/>" +
+        parts[part] = Slide(ShapeTreeMarkup(ShapeMarkup("<a:p/><a:p><a:r><a:t>one</a:t></a:r><a:r><a:t/></a:r><a:br/>" +
             "<a:r><a:t><![CDATA[two]]></a:t></a:r><a:tab/><a:r><a:t>three</a:t></a:r></a:p>" +
-            "<a:p><a:r><a:t/></a:r></a:p></p:cSld>" + Paragraph("outside"), StrictPptNs, StrictDrawingNs);
-        parts["ppt/slides/slide012.xml"] = Slide("<p:cSld>" + Paragraph("noncanonical") + "</p:cSld>");
+            "<a:p><a:r><a:t/></a:r></a:p>")) + Paragraph("outside"), StrictPptNs, StrictDrawingNs);
+        parts["ppt/slides/slide012.xml"] = ShapeSlide(Paragraph("noncanonical"));
         parts["ppt/slides/slide2147483648.xml"] = Slide("<p:cSld/>");
         parts["ppt/slides/slideextra.xml"] = Slide("<p:cSld/>");
         parts["ppt/slides/slide.xml"] = Slide("<p:cSld/>");
@@ -456,8 +469,8 @@ public sealed class ArchiveOfficePackageReaderTests
         var parts = Presentation([1, 2, 3]);
         parts["ppt/slides/slide1.xml"] = Slide("<p:cSld>" + string.Concat(Enumerable.Repeat("<p:group>", 128)) +
             Paragraph("too deep") + string.Concat(Enumerable.Repeat("</p:group>", 128)) + "</p:cSld>");
-        parts["ppt/slides/slide2.xml"] = Slide("<p:cSld>" + Paragraph(new string('x', 5000)) + "</p:cSld>");
-        parts["ppt/slides/slide3.xml"] = Slide("<p:cSld>" + Paragraph("small retained") + "</p:cSld>");
+        parts["ppt/slides/slide2.xml"] = ShapeSlide(Paragraph(new string('x', 5000)));
+        parts["ppt/slides/slide3.xml"] = ShapeSlide(Paragraph("small retained"));
         long depthBytes = Encoding.UTF8.GetByteCount(parts["ppt/slides/slide1.xml"]);
         long smallBytes = Encoding.UTF8.GetByteCount(parts["ppt/slides/slide3.xml"]);
         using var zip = Zip(parts);
@@ -475,7 +488,7 @@ public sealed class ArchiveOfficePackageReaderTests
     {
         var parts = Presentation(Enumerable.Range(1, 257));
         for (int slide = 257; slide >= 1; slide--)
-            parts.Add($"ppt/slides/slide{slide}.xml", Slide("<p:cSld>" + Paragraph("example") + "</p:cSld>"));
+            parts.Add($"ppt/slides/slide{slide}.xml", ShapeSlide(Paragraph("example")));
         using var zip = Zip(parts);
         var sink = new ExtractionSink(ExtractionLimits.Default, default);
         Assert.False(ArchivePresentationTextReader.Read(zip, sink, 1_000_000));
@@ -493,11 +506,11 @@ public sealed class ArchiveOfficePackageReaderTests
         var parts = Presentation([3, 2, 1]);
         const string visibleFirst = "ppt/slides/slide3.xml", hidden = "ppt/slides/slide2.xml";
         const string visibleSecond = "ppt/slides/slide1.xml", unlisted = "ppt/slides/slide4.xml";
-        parts[visibleSecond] = Slide("<p:cSld>" + Paragraph("visible later") + "</p:cSld>");
-        parts[unlisted] = Slide("<p:cSld>" + Paragraph("deleted draft notes") + "</p:cSld>");
-        parts[hidden] = Slide("<p:cSld>" + Paragraph("hidden meeting notes") + "</p:cSld>")
+        parts[visibleSecond] = ShapeSlide(Paragraph("visible later"));
+        parts[unlisted] = ShapeSlide(Paragraph("deleted draft notes"));
+        parts[hidden] = ShapeSlide(Paragraph("hidden meeting notes"))
             .Replace("<p:sld ", $"<p:sld show='{hide}' ", StringComparison.Ordinal);
-        parts[visibleFirst] = Slide("<p:cSld>" + Paragraph("visible first") + "</p:cSld>")
+        parts[visibleFirst] = ShapeSlide(Paragraph("visible first"))
             .Replace("<p:sld ", "<p:sld show='true' ", StringComparison.Ordinal);
         using var zip = Zip(parts);
         var sink = new ExtractionSink(ExtractionLimits.Default, default);
@@ -516,10 +529,76 @@ public sealed class ArchiveOfficePackageReaderTests
     public void Metadata_budget_stops_before_publishing_slide_text()
     {
         var parts = Presentation([1]);
-        parts["ppt/slides/slide1.xml"] = Slide("<p:cSld>" + Paragraph("visible") + "</p:cSld>");
+        parts["ppt/slides/slide1.xml"] = ShapeSlide(Paragraph("visible"));
         using var zip = Zip(parts);
         var sink = new ExtractionSink(ExtractionLimits.Default, default);
         Assert.False(ArchivePresentationTextReader.Read(zip, sink, PresentationMetadataBytes(parts) - 1));
         Assert.Empty(sink.Build("fixture.pptx", "archive").Segments);
+    }
+
+    [Fact]
+    public void Sdk_slide_proves_shape_and_ancestor_group_visibility_before_indexing()
+    {
+        using var buffer = new MemoryStream();
+        using (var document = PresentationDocument.Create(buffer, PresentationDocumentType.Presentation))
+        {
+            var deck = document.AddPresentationPart();
+            var slide = deck.AddNewPart<SlidePart>();
+            slide.Slide = new P.Slide(new P.CommonSlideData(new P.ShapeTree(
+                GroupProperties(1), new P.GroupShapeProperties(),
+                SdkShape(2, "visible textbox", textBox: true),
+                SdkShape(3, "hidden shape", hidden: true),
+                new P.GroupShape(GroupProperties(4, hidden: true), new P.GroupShapeProperties(),
+                    new P.GroupShape(GroupProperties(5), new P.GroupShapeProperties(),
+                        SdkShape(6, "child of hidden ancestor", hidden: false))),
+                new P.GroupShape(GroupProperties(7), new P.GroupShapeProperties(),
+                    SdkShape(8, "visible grouped placeholder", placeholder: true)),
+                SdkShape(9, "visible sibling", hidden: false))));
+            deck.Presentation = new P.Presentation(new P.SlideIdList(
+                new P.SlideId { Id = 256U, RelationshipId = deck.GetIdOfPart(slide) }));
+        }
+        buffer.Position = 0;
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.True(ArchivePresentationTextReader.Read(buffer, sink, 1_000_000));
+        var segment = Assert.Single(sink.Build("fixture.pptx", "archive").Segments);
+        Assert.Equal("visible textbox\nvisible grouped placeholder\nvisible sibling", segment.Text);
+        Assert.Equal("ppt/slides/slide1.xml", segment.Position.Heading);
+    }
+
+    private static P.NonVisualGroupShapeProperties GroupProperties(uint id, bool? hidden = null)
+    {
+        var descriptor = new P.NonVisualDrawingProperties { Id = id, Name = "Group " + id };
+        if (hidden is bool hide) descriptor.Hidden = hide;
+        return new(descriptor, new P.NonVisualGroupShapeDrawingProperties(), new P.ApplicationNonVisualDrawingProperties());
+    }
+
+    private static P.Shape SdkShape(uint id, string text, bool? hidden = null, bool textBox = false, bool placeholder = false)
+    {
+        var descriptor = new P.NonVisualDrawingProperties { Id = id, Name = "Shape " + id };
+        if (hidden is bool hide) descriptor.Hidden = hide;
+        var app = new P.ApplicationNonVisualDrawingProperties();
+        if (placeholder) app.Append(new P.PlaceholderShape());
+        return new(new P.NonVisualShapeProperties(descriptor, new P.NonVisualShapeDrawingProperties { TextBox = textBox }, app),
+            new P.ShapeProperties(), new P.TextBody(new A.BodyProperties(), new A.ListStyle(), new A.Paragraph(new A.Run(new A.Text(text)))));
+    }
+
+    [Fact]
+    public void Only_visible_inline_table_cells_contribute_owned_text()
+    {
+        var parts = Presentation([1]);
+        const string inline = "http://schemas.openxmlformats.org/drawingml/2006/table";
+        string Frame(int id, bool hidden, string first, string covered) =>
+            $"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id='{id}' name='Table' hidden='{(hidden ? 1 : 0)}'/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>" +
+            "<p:xfrm><a:off x='0' y='0'/><a:ext cx='100000' cy='100000'/></p:xfrm>" +
+            $"<a:graphic><a:graphicData uri='{inline}'><a:tbl><a:tblGrid><a:gridCol w='50000'/><a:gridCol w='50000'/></a:tblGrid><a:tr h='10000'>" +
+            $"<a:tc gridSpan='2'><a:txBody><a:bodyPr/><a:lstStyle/>{Paragraph(first)}</a:txBody><a:tcPr/></a:tc>" +
+            $"<a:tc hMerge='1'><a:txBody><a:bodyPr/><a:lstStyle/>{Paragraph(covered)}</a:txBody><a:tcPr/></a:tc>" +
+            "</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>";
+        parts["ppt/slides/slide1.xml"] = Slide(ShapeTreeMarkup(
+            Frame(2, false, "visible table cell", "covered merged cell") + Frame(3, true, "hidden table frame", "hidden merged cell")));
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.True(ArchivePresentationTextReader.Read(zip, sink, 1_000_000));
+        Assert.Equal("visible table cell", Assert.Single(sink.Build("fixture.pptx", "archive").Segments).Text);
     }
 }

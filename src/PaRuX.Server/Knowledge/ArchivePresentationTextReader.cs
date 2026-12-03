@@ -13,7 +13,7 @@ internal static class ArchivePresentationTextReader
     private const int MaxParts = 1024;
     private const int MaxSlideParts = 256;
     private const int MaxXmlDepth = 128;
-    private const int MaxMetadataNodes = 100_000;
+    private const int MaxXmlNodes = 100_000;
     private const int MaxSlideXmlBytes = 4 * 1024 * 1024;
     private const string PackageRelations = "http://schemas.openxmlformats.org/package/2006/relationships";
     private const string TransitionalRelations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -99,7 +99,7 @@ internal static class ArchivePresentationTextReader
             expandedBytesRemaining -= xmlBytes;
             sink.ExpandedBytes += xmlBytes;
             using var source = new BoundedReadStream(entry.Open(), xmlBytes);
-            var paragraphs = ReadSlide(source, sink.Ct);
+            var paragraphs = ReadSlide(source, (int)xmlBytes, sink.Ct);
             if (paragraphs == null) { allWithinLimits = false; continue; }
             if (paragraphs.Count == 0) continue;
 
@@ -120,17 +120,21 @@ internal static class ArchivePresentationTextReader
         if (size > Math.Min(remaining, MaxSlideXmlBytes)) return null;
         remaining -= size;
         sink.ExpandedBytes += size;
-        using var buffer = new MemoryStream((int)size);
-        using (var bounded = new BoundedReadStream(entry.Open(), size))
+        using var bounded = new BoundedReadStream(entry.Open(), size);
+        return ReadBoundedXml(bounded, (int)size, sink.Ct);
+    }
+
+    private static XElement? ReadBoundedXml(Stream source, int bytes, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream(bytes);
+        byte[] chunk = new byte[32 * 1024];
+        for (int n; (n = source.Read(chunk, 0, chunk.Length)) > 0;)
         {
-            byte[] chunk = new byte[32 * 1024];
-            for (int n; (n = bounded.Read(chunk, 0, chunk.Length)) > 0;)
-            {
-                sink.Ct.ThrowIfCancellationRequested();
-                buffer.Write(chunk, 0, n);
-            }
+            ct.ThrowIfCancellationRequested();
+            buffer.Write(chunk, 0, n);
         }
         var settings = XmlExtractor.SecureSettings();
+        settings.IgnoreWhitespace = false;
         settings.MaxCharactersInDocument = MaxSlideXmlBytes;
         buffer.Position = 0;
         using (XmlReader verifier = XmlReader.Create(buffer, settings))
@@ -138,13 +142,14 @@ internal static class ArchivePresentationTextReader
             int nodes = 0;
             while (verifier.Read())
             {
-                sink.Ct.ThrowIfCancellationRequested();
-                if (verifier.Depth > MaxXmlDepth || ++nodes > MaxMetadataNodes) return null;
+                ct.ThrowIfCancellationRequested();
+                if (verifier.Depth > MaxXmlDepth || ++nodes > MaxXmlNodes) return null;
             }
         }
         buffer.Position = 0;
         using XmlReader reader = XmlReader.Create(buffer, settings);
-        return XDocument.Load(reader).Root ?? throw new InvalidDataException("No presentation metadata root.");
+        return XDocument.Load(reader, LoadOptions.PreserveWhitespace).Root
+            ?? throw new InvalidDataException("No presentation XML root.");
     }
 
     private static Dictionary<string, XElement> ReadRelationships(XElement root)
@@ -183,72 +188,93 @@ internal static class ArchivePresentationTextReader
         return int.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0;
     }
 
-    // Only publish text after the complete, bounded slide XML has been validated.
-    private static List<string>? ReadSlide(Stream source, CancellationToken ct)
+    // Structural evidence only: do not walk unknown owners, alternate choices, extensions,
+    // inherited templates or relationships for text. Direct supported shape bodies are allowed.
+    private static List<string>? ReadSlide(Stream source, int bytes, CancellationToken ct)
     {
-        var settings = XmlExtractor.SecureSettings();
-        settings.IgnoreWhitespace = false;
-        settings.MaxCharactersInDocument = MaxSlideXmlBytes;
-        using XmlReader reader = XmlReader.Create(source, settings);
+        XElement? slide = ReadBoundedXml(source, bytes, ct);
+        if (slide == null) return null;
+        XNamespace p = slide.Name.Namespace;
+        if (slide.Name.LocalName != "sld" || p.NamespaceName is not (TransitionalPresentation or StrictPresentation))
+            throw new InvalidDataException("Not a presentation slide.");
+        if (((string?)slide.Attribute("show"))?.Trim() is not (null or "1" or "true")) return [];
+        XNamespace a = p.NamespaceName == StrictPresentation ? StrictDrawing : TransitionalDrawing;
+        XElement common = OnlyChild(slide, p + "cSld") ?? throw new InvalidDataException("Missing or repeated common slide data.");
+        XElement? tree = OnlyChild(common, p + "spTree");
         var paragraphs = new List<string>();
-        var paragraph = new StringBuilder();
-        string? presentationNamespace = null, drawingNamespace = null;
-        int paragraphDepth = -1, textDepth = -1;
-        bool inCommonSlide = false, foundCommonSlide = false;
-        while (reader.Read())
+        if (tree != null) ReadGroup(tree, p, a, paragraphs, ct);
+        return paragraphs;
+    }
+
+    private static XElement? OnlyChild(XElement parent, XName name)
+    {
+        var named = parent.Elements(name).Take(2).ToArray();
+        return named.Length == 1 ? named[0] : null;
+    }
+
+    private static bool IsVisible(XElement owner, XName properties, XNamespace p)
+    {
+        XElement? nonvisual = OnlyChild(owner, properties);
+        XElement? descriptor = nonvisual == null ? null : OnlyChild(nonvisual, p + "cNvPr");
+        return descriptor != null && (((string?)descriptor.Attribute("hidden"))?.Trim() is null or "0" or "false");
+    }
+
+    private static void ReadGroup(XElement group, XNamespace p, XNamespace a, List<string> text, CancellationToken ct)
+    {
+        if (!IsVisible(group, p + "nvGrpSpPr", p)) return;
+        foreach (var owner in group.Elements())
         {
             ct.ThrowIfCancellationRequested();
-            if (reader.Depth > MaxXmlDepth) return null;
-            if (textDepth >= 0)
-            {
-                if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == textDepth) textDepth = -1;
-                else if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace)
-                    paragraph.Append(reader.Value);
-                else throw new InvalidDataException("Invalid slide text node.");
-                continue;
-            }
-            if (reader.NodeType == XmlNodeType.Element && reader.Depth == 0)
-            {
-                if (reader.LocalName != "sld" || reader.NamespaceURI is not (TransitionalPresentation or StrictPresentation))
-                    throw new InvalidDataException("Not a presentation slide.");
-                // Default is visible. Unknown lexical values fail closed without publishing text.
-                if (reader.GetAttribute("show")?.Trim() is not (null or "1" or "true")) return [];
-                presentationNamespace = reader.NamespaceURI;
-                drawingNamespace = presentationNamespace == StrictPresentation ? StrictDrawing : TransitionalDrawing;
-                continue;
-            }
-            if (reader.Depth == 1 && reader.NamespaceURI == presentationNamespace && reader.LocalName == "cSld")
-            {
-                if (reader.NodeType == XmlNodeType.Element)
-                {
-                    if (foundCommonSlide) throw new InvalidDataException("Duplicate common slide data.");
-                    foundCommonSlide = true;
-                    inCommonSlide = !reader.IsEmptyElement;
-                }
-                else if (reader.NodeType == XmlNodeType.EndElement) inCommonSlide = false;
-                continue;
-            }
-            if (!inCommonSlide || reader.NamespaceURI != drawingNamespace) continue;
-
-            if (reader.NodeType == XmlNodeType.Element)
-            {
-                if (reader.LocalName == "p" && paragraphDepth < 0 && !reader.IsEmptyElement)
-                    paragraphDepth = reader.Depth;
-                else if (paragraphDepth >= 0)
-                {
-                    if (reader.LocalName == "t" && !reader.IsEmptyElement) textDepth = reader.Depth;
-                    else if (reader.LocalName == "br") paragraph.Append('\n');
-                    else if (reader.LocalName == "tab") paragraph.Append('\t');
-                }
-            }
-            else if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == paragraphDepth && reader.LocalName == "p")
-            {
-                if (paragraph.Length > 0) paragraphs.Add(paragraph.ToString());
-                paragraph.Clear();
-                paragraphDepth = -1;
-            }
+            if (owner.Name == p + "grpSp")
+                ReadGroup(owner, p, a, text, ct);
+            else if (owner.Name == p + "sp" && IsVisible(owner, p + "nvSpPr", p))
+                ReadBody(OnlyChild(owner, p + "txBody"), a, text, ct);
+            else if (owner.Name == p + "graphicFrame" && IsVisible(owner, p + "nvGraphicFramePr", p))
+                ReadInlineTable(owner, a, text, ct);
         }
-        if (!foundCommonSlide) throw new InvalidDataException("No common slide data.");
-        return paragraphs;
+    }
+
+    private static void ReadInlineTable(XElement frame, XNamespace a, List<string> text, CancellationToken ct)
+    {
+        XElement? graphic = OnlyChild(frame, a + "graphic");
+        XElement? data = graphic == null ? null : OnlyChild(graphic, a + "graphicData");
+        if (data == null || (string?)data.Attribute("uri") is not
+            ("http://schemas.openxmlformats.org/drawingml/2006/table" or "http://purl.oclc.org/ooxml/drawingml/table"))
+            return;
+        XElement? table = OnlyChild(data, a + "tbl");
+        if (table == null) return;
+        foreach (var row in table.Elements(a + "tr"))
+        foreach (var cell in row.Elements(a + "tc"))
+        {
+            ct.ThrowIfCancellationRequested();
+            // The text of a covered grid position has no independently rendered cell owner.
+            if (((string?)cell.Attribute("hMerge"))?.Trim() is not (null or "0" or "false") ||
+                ((string?)cell.Attribute("vMerge"))?.Trim() is not (null or "0" or "false"))
+                continue;
+            ReadBody(OnlyChild(cell, a + "txBody"), a, text, ct);
+        }
+    }
+
+    private static void ReadBody(XElement? body, XNamespace a, List<string> text, CancellationToken ct)
+    {
+        if (body == null) return;
+        foreach (var paragraph in body.Elements(a + "p"))
+        {
+            ct.ThrowIfCancellationRequested();
+            var value = new StringBuilder();
+            foreach (var item in paragraph.Elements())
+            {
+                if (item.Name == a + "br") value.Append('\n');
+                else if (item.Name == a + "tab") value.Append('\t');
+                else if (item.Name == a + "r" || item.Name == a + "fld")
+                {
+                    XElement? leaf = OnlyChild(item, a + "t");
+                    if (leaf == null) continue;
+                    if (leaf.HasElements) throw new InvalidDataException("Invalid slide text node.");
+                    value.Append(leaf.Value);
+                }
+            }
+            if (value.Length > 0) text.Add(value.ToString());
+        }
     }
 }

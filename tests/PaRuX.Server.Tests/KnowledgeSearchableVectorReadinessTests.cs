@@ -14,6 +14,7 @@ public sealed class KnowledgeSearchableVectorReadinessTests : IDisposable
     [InlineData("archive")]
     [InlineData("archive-visible-workbook-v2")]
     [InlineData("archive-typed-members-v3")]
+    [InlineData("archive-visible-presentation-v4")]
     public async Task Withheld_vectors_do_not_advertise_semantic_readiness_but_visible_matching_vectors_do(string priorVersion)
     {
         string archiveSource = Directory.CreateDirectory(Path.Combine(_root, "archived")).FullName;

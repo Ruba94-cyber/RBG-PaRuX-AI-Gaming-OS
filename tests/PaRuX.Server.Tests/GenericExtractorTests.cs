@@ -700,7 +700,14 @@ public sealed class GenericExtractorTests : IDisposable
         {
             var deck = document.AddPresentationPart();
             var first = deck.AddNewPart<SlidePart>();
-            first.Slide = new Ppt.Slide(SlideData("Prepare the paper handouts", "Place pencils on both tables"));
+            var visibleSlide = SlideData("Prepare the paper handouts", "Place pencils on both tables");
+            var hiddenShape = (Ppt.Shape)SlideData("Concealed meeting shape")
+                .GetFirstChild<Ppt.ShapeTree>()!.GetFirstChild<Ppt.Shape>()!.CloneNode(true);
+            var hiddenProperties = hiddenShape.GetFirstChild<Ppt.NonVisualShapeProperties>()!.GetFirstChild<Ppt.NonVisualDrawingProperties>()!;
+            hiddenProperties.Id = 3U;
+            hiddenProperties.Hidden = true;
+            visibleSlide.GetFirstChild<Ppt.ShapeTree>()!.Append(hiddenShape);
+            first.Slide = new Ppt.Slide(visibleSlide);
             var second = deck.AddNewPart<SlidePart>();
             second.Slide = new Ppt.Slide(SlideData("Open the side entrance"));
             var hidden = deck.AddNewPart<SlidePart>();
@@ -728,6 +735,7 @@ public sealed class GenericExtractorTests : IDisposable
             && s.Position.Slide == null && s.Text.Contains("Open the side entrance"));
         Assert.DoesNotContain("Speaker-only garden reminder", doc.FullText);
         Assert.DoesNotContain("Hidden meeting minutes", doc.FullText);
+        Assert.DoesNotContain("Concealed meeting shape", doc.FullText);
         Assert.DoesNotContain("Unlisted rehearsal slide", doc.FullText);
         Assert.Contains(doc.Segments, s => s.Position.Heading == "talks.zip!nested.zip > contents" && s.Text.Contains("no-macros.pptm"));
         Assert.DoesNotContain(doc.Segments, s => s.Position.Heading?.Contains("no-macros.pptm", StringComparison.Ordinal) == true);
@@ -752,8 +760,9 @@ public sealed class GenericExtractorTests : IDisposable
                 root.Write($"<p:presentation xmlns:p='http://schemas.openxmlformats.org/presentationml/2006/main' xmlns:r='{officeRel}'><p:sldIdLst><p:sldId id='256' r:id='r1'/><p:sldId id='257' r:id='r2'/></p:sldIdLst></p:presentation>");
             using (var rels = new StreamWriter(package.CreateEntry("ppt/_rels/presentation.xml.rels", CompressionLevel.NoCompression).Open()))
                 rels.Write($"<Relationships xmlns='{packageRel}'><Relationship Id='r1' Type='{officeRel}/slide' Target='slides/slide1.xml'/><Relationship Id='r2' Type='{officeRel}/slide' Target='slides/slide2.xml'/></Relationships>");
-            const string open = "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:cSld><a:p><a:r><a:t>";
-            const string close = "</a:t></a:r></a:p></p:cSld></p:sld>";
+            const string open = "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id='1' name=''/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>" +
+                "<p:sp><p:nvSpPr><p:cNvPr id='2' name='Text'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>";
+            const string close = "</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>";
             using (var large = new StreamWriter(package.CreateEntry("ppt/slides/slide1.xml", CompressionLevel.NoCompression).Open()))
             {
                 large.Write(open + "Unused garden meeting notes: ");

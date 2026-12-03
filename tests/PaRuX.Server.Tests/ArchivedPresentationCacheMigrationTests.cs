@@ -15,6 +15,7 @@ public sealed class ArchivedPresentationCacheMigrationTests : IDisposable
     [InlineData("archive")]
     [InlineData("archive-visible-workbook-v2")]
     [InlineData("archive-typed-members-v3")]
+    [InlineData("archive-visible-presentation-v4")]
     public async Task Upgraded_view_retains_old_data_but_withholds_it_until_a_successful_rescan(string oldExtractor)
     {
         string source = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
@@ -34,14 +35,14 @@ public sealed class ArchivedPresentationCacheMigrationTests : IDisposable
         }
         using (var db = OpenDatabase())
         {
-            // Recreate the actual old view definition and older persisted extractor marker.
+            // Recreate the view from before archive visibility gating or from the slide-only version.
             using var cmd = db.CreateCommand();
-            cmd.CommandText = """
-                DROP VIEW kn_searchable_files;
-                CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files WHERE extractor IS NOT 'archive';
-                UPDATE kn_files SET extractor=$old WHERE id=$id;
-                UPDATE kn_files SET extractor=NULL WHERE name='ordinary.txt';
-                """;
+            const string firstView = "CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files WHERE extractor IS NOT 'archive';";
+            const string slideView = "CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files " +
+                "WHERE extractor IS NULL OR extractor NOT IN ('archive', 'archive-visible-workbook-v2', 'archive-typed-members-v3');";
+            cmd.CommandText = "DROP VIEW kn_searchable_files; " +
+                (oldExtractor == ArchiveExtractor.VisibleSlidesName ? slideView : firstView) +
+                " UPDATE kn_files SET extractor=$old WHERE id=$id; UPDATE kn_files SET extractor=NULL WHERE name='ordinary.txt';";
             cmd.Parameters.AddWithValue("$old", oldExtractor);
             cmd.Parameters.AddWithValue("$id", id);
             cmd.ExecuteNonQuery();

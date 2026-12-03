@@ -274,17 +274,19 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     private const string PriorArchive = ArchiveExtractor.LegacyName;
     private const string PriorVisibleWorkbookArchive = ArchiveExtractor.VisibilityOnlyName;
     private const string PriorTypedMemberArchive = ArchiveExtractor.TypedMembersName;
+    private const string PriorSlideVisibilityArchive = ArchiveExtractor.VisibleSlidesName;
 
     private static bool IsWithheldArchiveExtractor(string? extractor) =>
-        extractor is PriorArchive or PriorVisibleWorkbookArchive or PriorTypedMemberArchive;
+        ArchiveExtractor.IsWithheldVersion(extractor);
 
     private static void EnsureSearchableFilesView(SqliteConnection c)
     {
-        // Prior text may have been read from non-visible presentation slides. Older indexes do not
+        // Prior text may have been read from hidden presentation slides or drawing shapes. Older indexes do not
         // carry enough evidence to distinguish safe members. Withhold retrieval, not the stored data.
         const string sql = "CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files WHERE extractor IS NULL OR extractor NOT IN ('"
-            + PriorArchive + "', '" + PriorVisibleWorkbookArchive + "', '" + PriorTypedMemberArchive + "')";
-        string? previous = Scalar(c, "SELECT sql FROM sqlite_master WHERE type='view' AND name='kn_searchable_files';") as string;
+            + PriorArchive + "', '" + PriorVisibleWorkbookArchive + "', '" + PriorTypedMemberArchive + "', '" + PriorSlideVisibilityArchive + "')";
+        const string currentViewQuery = "SELECT sql FROM sqlite_master WHERE type='view' AND name='kn_searchable_files';";
+        string? previous = Scalar(c, currentViewQuery) as string;
         if (string.Equals(previous, sql, StringComparison.Ordinal)) return;
 
         // CREATE VIEW IF NOT EXISTS would leave the old filter on actual upgraded databases.
@@ -292,6 +294,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         using SqliteTransaction tx = c.BeginTransaction();
         using SqliteCommand cmd = c.CreateCommand();
         cmd.Transaction = tx;
+        // An independent opener may have completed the same upgrade before we acquired the write lock.
+        cmd.CommandText = currentViewQuery;
+        previous = cmd.ExecuteScalar() as string;
+        if (string.Equals(previous, sql, StringComparison.Ordinal))
+        {
+            tx.Commit();
+            return;
+        }
         cmd.CommandText = "DROP VIEW IF EXISTS kn_searchable_files";
         cmd.ExecuteNonQuery();
         cmd.CommandText = sql;
@@ -805,8 +815,8 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
         {
             using SqliteConnection c = Open();
             return Convert.ToInt64(Scalar(c, @"SELECT EXISTS (
-SELECT 1 FROM kn_files WHERE source_id=$source AND extractor IN ($v1,$v2,$v3));",
-                ("$source", sourceId), ("$v1", PriorArchive), ("$v2", PriorVisibleWorkbookArchive), ("$v3", PriorTypedMemberArchive))) != 0;
+SELECT 1 FROM kn_files WHERE source_id=$source AND extractor IN ($v1,$v2,$v3,$v4));",
+                ("$source", sourceId), ("$v1", PriorArchive), ("$v2", PriorVisibleWorkbookArchive), ("$v3", PriorTypedMemberArchive), ("$v4", PriorSlideVisibilityArchive))) != 0;
         }
     }
 
