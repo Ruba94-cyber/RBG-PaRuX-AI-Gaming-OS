@@ -20,7 +20,8 @@ public sealed record ChatTokenUsage
 
     public int? TotalTokens => PromptTokens is { } p && CompletionTokens is { } c
         && p >= 0 && c >= 0 && (long)p + c <= int.MaxValue ? p + c : null;
-    public bool HasAnyData => PromptTokens != null || CompletionTokens != null || CompletionTokensPerSecond != null;
+    public bool HasAnyData => PromptTokens != null || CompletionTokens != null
+        || CompletionTokensPerSecond != null || PromptTokensPerSecond != null;
 }
 
 public static class ChatTokenUsageParser
@@ -108,6 +109,8 @@ public static class ChatTokenUsageFormatter
         if (usage.PromptTokens is { } p) parts.Add(N(p) + (italian ? " in ingresso" : " in"));
         if (usage.CompletionTokens is { } c) parts.Add(N(c) + (italian ? " in uscita" : " out"));
         if (usage.CompletionTokensPerSecond is { } s) parts.Add(s.ToString("0.0", CultureInfo.InvariantCulture) + " tok/s");
+        else if (usage.PromptTokensPerSecond is { } promptRate)
+            parts.Add(promptRate.ToString("0.0", CultureInfo.InvariantCulture) + (italian ? " tok/s sul prompt" : " prompt tok/s"));
         if (usage.CachedPromptTokens is { } k && k > 0) parts.Add(N(k) + (italian ? " dalla cache" : " cached"));
         return string.Join(" · ", parts);
     }

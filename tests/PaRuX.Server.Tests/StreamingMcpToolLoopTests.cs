@@ -672,3 +672,142 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
         Assert.Equal("OK", Text(h));
     }
 }
+
+/// <summary>Ordinary SSE compatibility fixtures using one injected stream and no server or tool calls.</summary>
+public sealed class StreamingMcpToolLoopTests_OrdinaryEvents
+{
+    [Theory]
+    [InlineData("p>Local formatting notes.</p>")]
+    [InlineData(null)]
+    public async Task A_literal_prefix_is_released_on_disambiguation_or_successful_stop_tail(string? continuation)
+    {
+        var output = new List<string>();
+        var steps = new List<ReadStep> { new(Delta("<")) };
+        if (continuation != null)
+        {
+            // StreamReader asks for this chunk only after processing the previous SSE lines.
+            steps.Add(new ReadStep(Delta(continuation), () => Assert.Empty(TextDeltas(output))));
+        }
+        steps.Add(new ReadStep(FinishAndDone(), () =>
+        {
+            // If the ordinary continuation disambiguated the prefix, text must already
+            // be visible before the provider even supplies its successful terminal frame.
+            if (continuation == null) Assert.Empty(TextDeltas(output));
+            else Assert.Equal(new[] { "<", continuation }, TextDeltas(output));
+        }));
+
+        await RunOneRoundAsync(steps, output);
+
+        Assert.Equal(continuation == null ? new[] { "<" } : new[] { "<", continuation }, TextDeltas(output));
+        Assert.Single(Payloads(output), p => p["choices"] is JsonArray { Count: > 0 } choices
+            && choices[0]?["finish_reason"]?.GetValue<string>() == "stop");
+        Assert.Equal("data: [DONE]\n\n", output[^1]);
+        Assert.Single(output, frame => frame.Trim() == "data: [DONE]");
+    }
+
+    [Fact]
+    public async Task Single_round_provider_rate_without_token_counts_is_reported_without_inventing_usage()
+    {
+        var output = new List<string>();
+        string rateOnly = Event(new JsonObject
+        {
+            ["choices"] = new JsonArray(),
+            ["timings"] = new JsonObject { ["prompt_per_second"] = 31.5 }
+        });
+
+        await RunOneRoundAsync([new(Delta("Local formatting notes.")), new(rateOnly), new(FinishAndDone())], output);
+
+        Assert.Equal(new[] { "Local formatting notes." }, TextDeltas(output));
+        JsonNode timingFrame = Assert.Single(Payloads(output), p => p["timings"] != null);
+        Assert.Equal(31.5, timingFrame["timings"]!["prompt_per_second"]!.GetValue<double>());
+        Assert.Single(timingFrame["timings"]!.AsObject());
+        Assert.All(Payloads(output), p => Assert.Null(p["usage"]));
+        Assert.Equal("data: [DONE]\n\n", output[^1]);
+        Assert.Single(output, frame => frame.Trim() == "data: [DONE]");
+    }
+
+    private static async Task RunOneRoundAsync(IReadOnlyList<ReadStep> steps, List<string> output)
+    {
+        int requests = 0, invocations = 0;
+        using var input = new SteppedResponseStream(steps);
+        var loop = new StreamingMcpToolLoop(
+            new JsonObject { ["messages"] = new JsonArray() },
+            new JsonArray(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "local_lookup" } }),
+            open: (_, _) =>
+            {
+                Assert.Equal(1, ++requests);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(input) });
+            },
+            invokeTool: (_, _, _) =>
+            {
+                invocations++;
+                throw new InvalidOperationException("The ordinary text fixture must not invoke a tool.");
+            },
+            writeFrame: (frame, _) => { output.Add(frame); return Task.CompletedTask; },
+            maxCallsPerRound: 1, maxCallsPerTurn: 1, maxToolResultCharactersPerTurn: 1000);
+
+        var first = Assert.IsType<HttpResponseMessage>(await loop.OpenFirstAsync(CancellationToken.None));
+        Assert.True(await loop.RunAsync(first, CancellationToken.None));
+        Assert.Equal(1, requests);
+        Assert.Equal(0, invocations);
+    }
+
+    private static string Event(JsonObject payload) => "data: " + payload.ToJsonString() + "\n\n";
+
+    private static string Delta(string text) => Event(new JsonObject
+    {
+        ["choices"] = new JsonArray(new JsonObject { ["delta"] = new JsonObject { ["content"] = text } })
+    });
+
+    private static string FinishAndDone() => Event(new JsonObject
+    {
+        ["choices"] = new JsonArray(new JsonObject { ["delta"] = new JsonObject(), ["finish_reason"] = "stop" })
+    }) + "data: [DONE]\n\n";
+
+    private static IEnumerable<JsonNode> Payloads(IEnumerable<string> frames) => frames
+        .Select(frame => frame.Trim())
+        .Where(frame => frame.StartsWith("data: {", StringComparison.Ordinal))
+        .Select(frame => JsonNode.Parse(frame[6..])!);
+
+    private static string[] TextDeltas(IEnumerable<string> frames) => Payloads(frames)
+        .Select(p => p["choices"] is JsonArray { Count: > 0 } choices
+            ? choices[0]?["delta"]?["content"]?.GetValue<string>() : null)
+        .OfType<string>().ToArray();
+
+    private sealed record ReadStep(string Data, Action? BeforeRead = null);
+
+    private sealed class SteppedResponseStream(IReadOnlyList<ReadStep> steps) : Stream
+    {
+        private readonly byte[][] _chunks = steps.Select(step => Encoding.UTF8.GetBytes(step.Data)).ToArray();
+        private int _step, _offset;
+
+        private int ReadNext(Span<byte> buffer)
+        {
+            if (buffer.IsEmpty || _step == _chunks.Length) return 0;
+            if (_offset == 0) steps[_step].BeforeRead?.Invoke();
+            byte[] chunk = _chunks[_step];
+            int count = Math.Min(buffer.Length, chunk.Length - _offset);
+            chunk.AsSpan(_offset, count).CopyTo(buffer);
+            _offset += count;
+            if (_offset == chunk.Length) { _step++; _offset = 0; }
+            return count;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => ReadNext(buffer.AsSpan(offset, count));
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(ReadNext(buffer.Span));
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}

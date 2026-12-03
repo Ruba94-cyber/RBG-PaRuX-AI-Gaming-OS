@@ -35,6 +35,28 @@ public sealed class ChatTokenUsageTests
     }
 
     [Fact]
+    public void Prefill_rate_only_remains_measured_while_all_token_counts_remain_unknown()
+    {
+        var parsed = ChatTokenUsageParser.TryParse("""{"timings":{"prompt_per_second":31.5}}""");
+        Assert.NotNull(parsed);
+        Assert.Equal(31.5, parsed.PromptTokensPerSecond);
+        Assert.Null(parsed.PromptTokens);
+        Assert.Null(parsed.CompletionTokens);
+        Assert.Null(parsed.TotalTokens);
+        Assert.Null(parsed.CompletionTokensPerSecond);
+        Assert.Equal("31.5 prompt tok/s", ChatTokenUsageFormatter.FormatLine(parsed, italian: false));
+        Assert.Equal("31.5 tok/s sul prompt", ChatTokenUsageFormatter.FormatLine(parsed, italian: true));
+
+        var summary = ChatTokenUsageFormatter.Summarize(new[] { parsed });
+        Assert.Equal(1, summary.RepliesWithUsage);
+        Assert.Equal(0, summary.RepliesWithPromptCount);
+        Assert.Equal(0, summary.RepliesWithCompletionCount);
+        string report = ChatTokenUsageFormatter.BuildReport(summary, parsed, italian: false);
+        Assert.Contains("input token counts not reported", report);
+        Assert.Contains("output token counts not reported", report);
+    }
+
+    [Fact]
     public void Provider_counts_cannot_overflow_into_negative_totals()
     {
         var usage = new ChatTokenUsage { PromptTokens = int.MaxValue, CompletionTokens = 1 };
@@ -63,6 +85,7 @@ public sealed class ChatTokenUsageTests
     [InlineData("{\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}")]
     [InlineData("{\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":\"x\"}}")]
     [InlineData("{\"timings\":{\"predicted_per_second\":0}}")]
+    [InlineData("{\"timings\":{\"prompt_per_second\":0}}")]
     [InlineData("[1,2]")]
     public void Frames_without_real_numbers_yield_nothing_never_a_guess(string? data) =>
         Assert.Null(ChatTokenUsageParser.TryParse(data));
