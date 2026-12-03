@@ -208,8 +208,19 @@
     <string name="docs_counts">%1$d documents · %2$d chunks</string>
     <string name="docs_add">Add document…</string>
     <string name="docs_adding">Sending to your PC…</string>
-    <string name="docs_added">Added %1$s. Indexing runs on your PC.</string>
-    <string name="docs_failed">Could not add this document: %1$s</string>
+    <string name="docs_reading">Reading selected document…</string>
+    <string name="docs_pair_to_add">Pair a PC before adding a document.</string>
+    <string name="docs_upload_received">%1$s received by the PC. Indexing for this file has not been confirmed.</string>
+    <string name="docs_upload_rejected">The PC refused the upload. Check pairing and the file type or size.</string>
+    <string name="docs_upload_unconfirmed">Upload could not be confirmed. Check the PC before uploading again.</string>
+    <string name="docs_index_checking">Checking the PC inbox status…</string>
+    <string name="docs_index_unconfirmed">Inbox indexing status is unavailable. The PC may still be working.</string>
+    <string name="docs_index_retry">Check status again</string>
+    <string name="docs_inbox_index_done">The PC inbox scan finished: %1$d passages in total.</string>
+    <string name="docs_inbox_index_failed">The PC inbox scan failed.</string>
+    <string name="docs_inbox_index_cancelled">The PC inbox scan was cancelled.</string>
+    <string name="docs_inbox_index_paused">The PC inbox scan is paused.</string>
+    <string name="docs_inbox_index_running">Indexing the PC inbox…</string>
     <string name="docs_too_big">The document is larger than 8 MB.</string>
     <string name="docs_reindex">Reindex</string>
 
@@ -553,10 +564,7 @@
     <string name="runtime_unload">Unload model</string>
     <string name="runtime_unload_failed">The PC could not unload the model.</string>
     <string name="runtime_unload_gaming">Gaming Mode is active on your PC, so there is nothing to unload.</string>
-    <string name="docs_indexing">Indexing %1$s on your PC…</string>
     <string name="docs_index_pages">Page %1$d of %2$d</string>
-    <string name="docs_index_done">%1$s is ready: %2$d passages indexed.</string>
-    <string name="docs_index_failed">Indexing %1$s failed on the PC.</string>
     <string name="media_adv_show">Advanced options</string>
     <string name="media_adv_hide">Hide advanced options</string>
     <string name="media_aspect">Shape</string>

@@ -204,8 +204,19 @@
     <string name="docs_counts">%1$d documenti · %2$d frammenti</string>
     <string name="docs_add">Aggiungi documento…</string>
     <string name="docs_adding">Invio al PC…</string>
-    <string name="docs_added">Aggiunto %1$s. L\'indicizzazione prosegue sul PC.</string>
-    <string name="docs_failed">Impossibile aggiungere il documento: %1$s</string>
+    <string name="docs_reading">Lettura del documento selezionato…</string>
+    <string name="docs_pair_to_add">Associa un PC prima di aggiungere un documento.</string>
+    <string name="docs_upload_received">%1$s ricevuto dal PC. L\'indicizzazione di questo file non è confermata.</string>
+    <string name="docs_upload_rejected">Il PC ha rifiutato il caricamento. Verifica l\'associazione e il tipo o le dimensioni del file.</string>
+    <string name="docs_upload_unconfirmed">Caricamento non confermato. Controlla il PC prima di riprovare.</string>
+    <string name="docs_index_checking">Verifica dello stato della cartella di ricezione…</string>
+    <string name="docs_index_unconfirmed">Stato dell\'indicizzazione non disponibile. Il PC potrebbe essere ancora al lavoro.</string>
+    <string name="docs_index_retry">Ricontrolla lo stato</string>
+    <string name="docs_inbox_index_done">Scansione della cartella di ricezione terminata: %1$d passaggi totali.</string>
+    <string name="docs_inbox_index_failed">Scansione della cartella di ricezione non riuscita.</string>
+    <string name="docs_inbox_index_cancelled">Scansione della cartella di ricezione annullata.</string>
+    <string name="docs_inbox_index_paused">Scansione della cartella di ricezione in pausa.</string>
+    <string name="docs_inbox_index_running">Indicizzazione della cartella di ricezione sul PC…</string>
     <string name="docs_too_big">Il documento supera gli 8 MB.</string>
     <string name="docs_reindex">Reindicizza</string>
 
@@ -549,10 +560,7 @@
     <string name="runtime_unload">Scarica il modello</string>
     <string name="runtime_unload_failed">Il PC non è riuscito a scaricare il modello.</string>
     <string name="runtime_unload_gaming">La Modalità Gaming è attiva sul PC, quindi non c\'è nulla da scaricare.</string>
-    <string name="docs_indexing">Indicizzazione di %1$s sul PC…</string>
     <string name="docs_index_pages">Pagina %1$d di %2$d</string>
-    <string name="docs_index_done">%1$s è pronto: %2$d passaggi indicizzati.</string>
-    <string name="docs_index_failed">Indicizzazione di %1$s non riuscita sul PC.</string>
     <string name="media_adv_show">Opzioni avanzate</string>
     <string name="media_adv_hide">Nascondi le opzioni avanzate</string>
     <string name="media_aspect">Formato</string>

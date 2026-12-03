@@ -8,11 +8,14 @@ import com.parux.android.core.network.AiStorageBudgetStatus
 import com.parux.android.core.network.AvatarGenerateRequest
 import com.parux.android.core.network.AvatarProviderStatus
 import com.parux.android.core.network.CreateAgentTaskRequest
+import com.parux.android.core.network.EndpointRouter
 import com.parux.android.core.network.MemoryAddRequest
 import com.parux.android.core.network.MemoryEntryDto
+import com.parux.android.core.network.MobileIndexStatusDto
 import com.parux.android.core.network.ModelDownloadRequest
 import com.parux.android.core.network.ModelDownloadStatus
 import com.parux.android.core.network.ModelSearchResult
+import com.parux.android.core.network.PaRuXHttpClient
 import com.parux.android.core.network.PresentationResponse
 import com.parux.android.core.network.RagSourceDto
 import com.parux.android.core.network.ResearchRequest
@@ -23,13 +26,21 @@ import com.parux.android.core.network.SynthesizeRequest
 import com.parux.android.core.network.ThreedEngineStatus
 import com.parux.android.core.network.ThreedGenerateRequest
 import com.parux.android.core.network.TranscribeRequest
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A user-facing message held as a string resource so it follows the phone language. */
 data class UiNotice(@androidx.annotation.StringRes val res: Int, val arg: String? = null)
@@ -39,12 +50,16 @@ data class ToolsUiState(
     val runtimeLoading: Boolean = false,
     val runtimeNotice: UiNotice? = null,
     val documentUploading: Boolean = false,
-    val documentIndex: com.parux.android.core.network.MobileIndexStatusDto? = null,
-    val documentIndexName: String? = null,
+    val documentIndex: MobileIndexStatusDto? = null,
+    val documentIndexChecking: Boolean = false,
+    val documentIndexUnconfirmed: Boolean = false,
+    val documentIndexRetryable: Boolean = false,
+    val documentPickerAvailable: Boolean = false,
     val documentNotice: UiNotice? = null,
     val internetEnabled: Boolean = false,
     val memory: List<MemoryEntryDto> = emptyList(),
     val ragSources: List<RagSourceDto> = emptyList(),
+    val ragSourceEpoch: Long = 0,
     val skills: List<SkillManifest> = emptyList(),
     val researchAnswer: ResearchResult? = null,
     val researchLoading: Boolean = false,
@@ -87,7 +102,9 @@ data class ToolsUiState(
  * or raw Windows input privileges.
  */
 private const val MAX_DOCUMENT_BYTES = 8 * 1024 * 1024
-private val ERROR_FIELD = Regex("\"error\"\\s*:\\s*\"([^\"]+)\"")
+
+internal typealias DocumentChoice = DocumentUploadOwner.Selection<PaRuXHttpClient.AuthenticatedClient, EndpointRouter.Route?>
+private typealias DocumentReceipt = DocumentUploadOwner.Receipt<PaRuXHttpClient.AuthenticatedClient, EndpointRouter.Route?>
 
 class ToolsViewModel(private val container: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(ToolsUiState())
@@ -149,50 +166,137 @@ class ToolsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    private var indexPoll: kotlinx.coroutines.Job? = null
+    private val documentOwner = DocumentUploadOwner<PaRuXHttpClient.AuthenticatedClient, EndpointRouter.Route?>()
+    private var indexPoll: Job? = null
+    private var uploadJob: Job? = null
+    private var latestReceipt: DocumentReceipt? = null
+    private var documentStateClient: PaRuXHttpClient.AuthenticatedClient? = null
+    private var documentStateRoute: EndpointRouter.Route? = null
+    private var sourceListClient: PaRuXHttpClient.AuthenticatedClient? = null
+    private var sourceListRoute: EndpointRouter.Route? = null
+    private var sourceReadRevision = 0L
 
-    /** Follows the PC's own indexing of an uploaded document until it finishes (bounded: ~10 minutes). */
-    private fun watchDocumentIndexing(sourceId: String, name: String) {
-        val client = container.client.value ?: return
-        indexPoll?.cancel()
-        _state.value = _state.value.copy(documentIndexName = name, documentIndex = com.parux.android.core.network.MobileIndexStatusDto(state = "running"))
-        indexPoll = viewModelScope.launch {
-            var misses = 0
-            repeat(400) {
-                try {
-                    val status = client.api.getMobileDocumentStatus(sourceId)
-                    _state.value = _state.value.copy(documentIndex = status)
-                    if (status.state == "done" || status.state == "failed") { refreshRag(); return@launch }
-                    misses = 0
-                } catch (_: Exception) {
-                    if (++misses >= 5) return@launch
+    private fun docOwnerSnapshot() = container.client.value.let { it to it?.router?.route?.value }
+
+    private fun isConnection(client: PaRuXHttpClient.AuthenticatedClient, route: EndpointRouter.Route?): Boolean {
+        val (now, currentRoute) = docOwnerSnapshot()
+        return now === client && currentRoute == route
+    }
+
+    init {
+        viewModelScope.launch {
+            container.client.collectLatest { client ->
+                fun observe() {
+                    val (now, route) = docOwnerSnapshot()
+                    val retired = documentOwner.retireUnless(now, route)
+                    if (retired || (documentStateClient != null && (documentStateClient !== now || documentStateRoute != route))) {
+                        documentStateClient = null
+                        documentStateRoute = null
+                        latestReceipt = null
+                        indexPoll?.cancel()
+                        uploadJob?.cancel()
+                        _state.value = _state.value.copy(documentUploading = false, documentIndex = null,
+                            documentIndexChecking = false, documentIndexUnconfirmed = false, documentIndexRetryable = false, documentNotice = null)
+                    }
+                    if (sourceListClient != null && (sourceListClient !== now || sourceListRoute != route)) {
+                        sourceListClient = null
+                        sourceListRoute = null
+                        _state.value = _state.value.copy(ragSources = emptyList(), ragSourceEpoch = _state.value.ragSourceEpoch + 1)
+                        refreshRag()
+                    }
+                    _state.value = _state.value.copy(documentPickerAvailable = now != null)
                 }
-                delay(1500)
+                observe()
+                client?.router?.route?.collect { observe() }
             }
         }
     }
 
-    // ---- Documents: the phone sends a file into the PC's Core-owned inbox; Core validates and indexes it. ----
-    fun uploadDocument(fileName: String, bytes: ByteArray) {
-        val client = container.client.value ?: return
-        if (_state.value.documentUploading) return
+    internal fun beginDocumentPicker(): DocumentChoice? {
+        val (client, route) = docOwnerSnapshot()
+        return documentOwner.begin(client, route)?.also {
+            documentStateClient = client
+            documentStateRoute = route
+        }
+    }
+
+    internal fun ownsDocumentPicker(choice: DocumentChoice): Boolean {
+        val (client, route) = docOwnerSnapshot()
+        return documentOwner.owns(choice, client, route)
+    }
+
+    internal fun abandonDocumentPicker(choice: DocumentChoice) = documentOwner.abandon(choice)
+
+    // A receipt confirms file delivery, not that this particular file was indexed.
+    internal fun uploadDocument(choice: DocumentChoice, fileName: String, bytes: ByteArray) {
+        if (!ownsDocumentPicker(choice) || _state.value.documentUploading) return
         if (bytes.isEmpty() || bytes.size > MAX_DOCUMENT_BYTES) {
-            _state.value = _state.value.copy(documentNotice = UiNotice(com.parux.android.R.string.docs_too_big))
+            documentOwner.abandon(choice)
+            _state.value = _state.value.copy(documentNotice = UiNotice(R.string.docs_too_big))
             return
         }
         _state.value = _state.value.copy(documentUploading = true, documentNotice = null)
-        viewModelScope.launch {
+        uploadJob = viewModelScope.launch {
             try {
-                val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                val response = client.api.uploadMobileDocument(com.parux.android.core.network.MobileDocumentUploadRequest(fileName, encoded))
-                _state.value = _state.value.copy(documentUploading = false, documentNotice = UiNotice(com.parux.android.R.string.docs_added, response.fileName))
-                refreshRag()
-                watchDocumentIndexing(response.sourceId, response.fileName)
-            } catch (e: retrofit2.HttpException) {
-                val reason = e.response()?.errorBody()?.string()?.let { ERROR_FIELD.find(it)?.groupValues?.get(1) } ?: "HTTP ${e.code()}"
-                _state.value = _state.value.copy(documentUploading = false, documentNotice = UiNotice(com.parux.android.R.string.docs_failed, reason))
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(documentUploading = false, documentNotice = UiNotice(com.parux.android.R.string.docs_failed, e.javaClass.simpleName))
+                val encoded = withContext(Dispatchers.Default) {
+                    android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                }
+                if (!ownsDocumentPicker(choice)) return@launch
+                val response = withTimeoutOrNull(35_000) {
+                    choice.client.api.uploadMobileDocument(com.parux.android.core.network.MobileDocumentUploadRequest(fileName, encoded))
+                } ?: throw IOException("Document admission unconfirmed")
+                currentCoroutineContext().ensureActive()
+                val (client, route) = docOwnerSnapshot()
+                if (!documentOwner.owns(choice, client, route)) return@launch
+                if (response.fileName.isBlank()) throw IOException("Document admission unconfirmed")
+                val receipt = documentOwner.accept(choice, client, route, response.sourceId)
+                latestReceipt = receipt
+                _state.value = _state.value.copy(documentUploading = false, documentIndex = null,
+                    documentIndexChecking = false, documentIndexUnconfirmed = receipt == null,
+                    documentIndexRetryable = receipt != null,
+                    documentNotice = UiNotice(R.string.docs_upload_received, response.fileName))
+                if (receipt == null) {
+                    documentOwner.abandon(choice)
+                    indexPoll?.cancel()
+                } else watchDocumentIndexing(receipt)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (failure: Exception) {
+                if (!ownsDocumentPicker(choice)) return@launch
+                documentOwner.abandon(choice)
+                val refused = (failure as? retrofit2.HttpException)?.code() in setOf(400, 401, 403, 413, 415)
+                _state.value = _state.value.copy(documentUploading = false,
+                    documentNotice = UiNotice(if (refused) R.string.docs_upload_rejected else R.string.docs_upload_unconfirmed))
+            }
+        }
+    }
+
+    fun retryDocumentIndexStatus() {
+        val receipt = latestReceipt ?: return
+        if (_state.value.documentIndexUnconfirmed && indexPoll?.isActive != true) watchDocumentIndexing(receipt)
+    }
+
+    private fun watchDocumentIndexing(receipt: DocumentReceipt) {
+        fun current(): Boolean {
+            val (client, route) = docOwnerSnapshot()
+            return documentOwner.owns(receipt, client, route)
+        }
+        if (!current()) return
+        indexPoll?.cancel()
+        _state.value = _state.value.copy(documentIndex = null, documentIndexChecking = true, documentIndexUnconfirmed = false)
+        indexPoll = viewModelScope.launch {
+            val terminal = pollOwnedDocument(current = ::current, read = {
+                receipt.selection.client.api.getMobileDocumentStatus(receipt.sourceId).also {
+                    currentCoroutineContext().ensureActive()
+                }
+            }, status = { it.state }, publish = {
+                _state.value = _state.value.copy(documentIndex = it, documentIndexChecking = false)
+            })
+            if (!current()) return@launch
+            if (!terminal) {
+                _state.value = _state.value.copy(documentIndex = null, documentIndexChecking = false, documentIndexUnconfirmed = true)
+            } else if (_state.value.documentIndex?.state == "done") {
+                readDocumentSources(receipt.selection.client, receipt.selection.route)
             }
         }
     }
@@ -235,21 +339,44 @@ class ToolsViewModel(private val container: AppContainer) : ViewModel() {
 
     // ---- RAG: source paths are selected on Windows; Android only manages existing Core ids. ----
     fun refreshRag() {
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            try { _state.value = _state.value.copy(ragSources = client.api.listRagSources()) } catch (e: Exception) { fail(e) }
-        }
+        val (client, route) = docOwnerSnapshot()
+        if (client != null) viewModelScope.launch { readDocumentSources(client, route) }
     }
-    fun reindexRag(id: String) {
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            try { client.api.reindexRagSource(id); refreshRag() } catch (e: Exception) { fail(e) }
-        }
+
+    private suspend fun readDocumentSources(client: PaRuXHttpClient.AuthenticatedClient, route: EndpointRouter.Route?) {
+        if (!isConnection(client, route)) return
+        val revision = ++sourceReadRevision
+        try {
+            val sources = withTimeoutOrNull(8_000) { client.api.listRagSources() } ?: return
+            currentCoroutineContext().ensureActive()
+            if (revision == sourceReadRevision && isConnection(client, route)) {
+                sourceListClient = client
+                sourceListRoute = route
+                _state.value = _state.value.copy(ragSources = sources, ragSourceEpoch = _state.value.ragSourceEpoch + 1)
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { }
     }
-    fun removeRag(id: String) {
-        val client = container.client.value ?: return
+
+    fun reindexRag(id: String, epoch: Long) = mutateKnownSource(id, epoch) { client -> client.api.reindexRagSource(id) }
+    fun removeRag(id: String, epoch: Long) = mutateKnownSource(id, epoch) { client -> client.api.removeRagSource(id) }
+
+    private fun mutateKnownSource(id: String, epoch: Long, mutate: suspend (PaRuXHttpClient.AuthenticatedClient) -> Unit) {
+        val client = sourceListClient ?: return
+        val route = sourceListRoute
+        fun stillPresented() = isConnection(client, route) && _state.value.ragSourceEpoch == epoch &&
+            _state.value.ragSources.any { it.id == id }
+        if (!stillPresented()) return
         viewModelScope.launch {
-            try { client.api.removeRagSource(id); refreshRag() } catch (e: Exception) { fail(e) }
+            if (!stillPresented()) return@launch
+            try {
+                mutate(client)
+                if (isConnection(client, route)) readDocumentSources(client, route)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (isConnection(client, route)) _state.value =
+                    _state.value.copy(errorMessage = container.appContext.getString(R.string.common_error_generic))
+            }
         }
     }
 

@@ -38,11 +38,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +61,9 @@ import androidx.compose.ui.unit.dp
 import com.parux.android.core.network.MemoryEntryDto
 import com.parux.android.core.network.RagSourceDto
 import com.parux.android.core.network.SkillManifest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Mobile control plane for Core-owned capabilities. Workstation runtime installation, raw Windows
@@ -82,9 +87,16 @@ fun ToolsScreen(viewModel: ToolsViewModel) {
             item { InternetSection(state.internetEnabled, viewModel::setInternet) }
             item { MemorySection(state.memory, viewModel::addMemory, viewModel::deleteMemory) }
             item {
+                val displayedSourceEpoch = state.ragSourceEpoch
                 RagSection(
-                    state.ragSources, state.documentUploading, state.documentNotice, state.documentIndex, state.documentIndexName,
-                    viewModel::reindexRag, viewModel::removeRag, viewModel::uploadDocument
+                    sources = state.ragSources, uploading = state.documentUploading, notice = state.documentNotice,
+                    index = state.documentIndex, checking = state.documentIndexChecking,
+                    unconfirmed = state.documentIndexUnconfirmed, retryable = state.documentIndexRetryable,
+                    pickerAvailable = state.documentPickerAvailable, beginPicker = viewModel::beginDocumentPicker,
+                    ownsPicker = viewModel::ownsDocumentPicker, abandonPicker = viewModel::abandonDocumentPicker,
+                    onReindex = { id -> viewModel.reindexRag(id, displayedSourceEpoch) },
+                    onRemove = { id -> viewModel.removeRag(id, displayedSourceEpoch) },
+                    onUpload = viewModel::uploadDocument, retryIndexStatus = viewModel::retryDocumentIndexStatus,
                 )
             }
             item { SkillsSection(state.skills, viewModel::setSkillEnabled, viewModel::deleteSkill, viewModel::createSkill) }
@@ -344,13 +356,15 @@ private fun readPickedDocument(resolver: ContentResolver, uri: Uri): Pair<String
 } catch (_: Exception) { null }
 
 @Composable
-private fun IndexProgressBlock(index: com.parux.android.core.network.MobileIndexStatusDto, name: String?) {
+private fun IndexProgressBlock(index: com.parux.android.core.network.MobileIndexStatusDto) {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         when (index.state) {
-            "done" -> Text(stringResource(R.string.docs_index_done, name ?: "", index.chunks), style = MaterialTheme.typography.bodySmall)
-            "failed" -> Text(stringResource(R.string.docs_index_failed, name ?: ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            else -> {
-                Text(stringResource(R.string.docs_indexing, name ?: ""), style = MaterialTheme.typography.bodySmall)
+            "done" -> Text(stringResource(R.string.docs_inbox_index_done, index.chunks), style = MaterialTheme.typography.bodySmall)
+            "failed" -> Text(stringResource(R.string.docs_inbox_index_failed), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            "cancelled" -> Text(stringResource(R.string.docs_inbox_index_cancelled), style = MaterialTheme.typography.bodySmall)
+            "paused", "deferred" -> Text(stringResource(R.string.docs_inbox_index_paused), style = MaterialTheme.typography.bodySmall)
+            "running" -> {
+                Text(stringResource(R.string.docs_inbox_index_running), style = MaterialTheme.typography.bodySmall)
                 val pages = index.totalPages
                 val page = index.currentPage
                 if (pages != null && pages > 0 && page != null) {
@@ -370,28 +384,71 @@ private fun RagSection(
     uploading: Boolean,
     notice: UiNotice?,
     index: com.parux.android.core.network.MobileIndexStatusDto?,
-    indexName: String?,
+    checking: Boolean, unconfirmed: Boolean, retryable: Boolean, pickerAvailable: Boolean,
+    beginPicker: () -> DocumentChoice?,
+    ownsPicker: (DocumentChoice) -> Boolean,
+    abandonPicker: (DocumentChoice) -> Unit,
     onReindex: (String) -> Unit,
     onRemove: (String) -> Unit,
-    onUpload: (String, ByteArray) -> Unit
+    onUpload: (DocumentChoice, String, ByteArray) -> Unit,
+    retryIndexStatus: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf<DocumentChoice?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose { pending?.let(abandonPicker) }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            // An oversized or unreadable file is reported through the same bounded path as a server refusal.
-            val picked = readPickedDocument(context.contentResolver, uri)
-            if (picked != null) onUpload(picked.first, picked.second) else onUpload("document", ByteArray(0))
+        val choice = pending ?: return@rememberLauncherForActivityResult
+        if (uri == null || !ownsPicker(choice)) {
+            pending = null
+            abandonPicker(choice)
+            return@rememberLauncherForActivityResult
+        }
+        reading = true
+        scope.launch {
+            var handedOff = false
+            try {
+                val picked = withContext(Dispatchers.IO) { readPickedDocument(context.contentResolver, uri) }
+                if (ownsPicker(choice)) {
+                    onUpload(choice, picked?.first ?: "document", picked?.second ?: ByteArray(0))
+                    handedOff = true
+                }
+            } finally {
+                if (!handedOff) abandonPicker(choice)
+                reading = false
+                if (pending === choice) pending = null
+            }
         }
     }
     SectionCard(stringResource(R.string.docs_title), stringResource(R.string.docs_hint)) {
-        Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !uploading) {
-            Text(stringResource(if (uploading) R.string.docs_adding else R.string.docs_add))
+        Button(onClick = {
+            beginPicker()?.let { choice ->
+                pending = choice
+                try { picker.launch(arrayOf("*/*")) }
+                catch (_: Exception) { pending = null; abandonPicker(choice) }
+            }
+        }, enabled = pickerAvailable && !uploading && !reading && pending == null) {
+            val label = when {
+                uploading -> R.string.docs_adding
+                reading -> R.string.docs_reading
+                else -> R.string.docs_add
+            }
+            Text(stringResource(label))
         }
+        if (!pickerAvailable) Text(stringResource(R.string.docs_pair_to_add), style = MaterialTheme.typography.bodySmall)
         notice?.let {
             val text = if (it.arg != null) stringResource(it.res, it.arg) else stringResource(it.res)
-            Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
-        if (index != null) IndexProgressBlock(index, indexName)
+        if (unconfirmed) {
+            Text(stringResource(R.string.docs_index_unconfirmed), style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (retryable) TextButton(onClick = retryIndexStatus) { Text(stringResource(R.string.docs_index_retry)) }
+        } else if (checking) ToolsBusy(R.string.docs_index_checking)
+        else if (index != null) IndexProgressBlock(index)
         if (sources.isEmpty()) Text(stringResource(R.string.docs_none), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         sources.forEach { source ->
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
