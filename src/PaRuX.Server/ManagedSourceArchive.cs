@@ -64,6 +64,7 @@ public static class ManagedSourceArchive
     internal static async Task<IReadOnlyList<string>> ExtractArchiveAsync(
         string archive, string destination, CancellationToken ct, int maxEntries = MaxEntries)
     {
+        ct.ThrowIfCancellationRequested();
         var skipped = new List<string>();
         string staging = destination + ".staging-" + Guid.NewGuid().ToString("N");
         try
@@ -71,11 +72,14 @@ public static class ManagedSourceArchive
             await SafeArchiveExtractor.ExtractAsync(archive, staging, ct,
                 maxExtractedBytes: MaxExtractedBytes, maxEntries: maxEntries,
                 ownedRoot: staging, skippedEntries: skipped).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
 
             string[] top = Directory.GetFileSystemEntries(staging);
             if (top.Length != 1 || !Directory.Exists(top[0]))
                 throw new InvalidDataException("Managed source archive must contain exactly one top-level folder.");
 
+            // Stop can still cancel staged work. Once the rename starts, finish or roll it back as one unit.
+            ct.ThrowIfCancellationRequested();
             Promote(top[0], destination);
             return skipped;
         }
