@@ -20,6 +20,7 @@ internal sealed class VirtualPadActivationController
 
     private readonly object _gate = new();
     private bool _subscribed;
+    private readonly ManualGamePadSessionTracker _manualPadSessions;
 
     public VirtualPadForwardingService Service { get; }
     public GamePadProfileStore Profiles { get; }
@@ -35,6 +36,9 @@ internal sealed class VirtualPadActivationController
             new CoreIsolation(),
             Profiles,
             feelResolver: ResolveFeelAsync);
+        _manualPadSessions = new(GamingOrchestratorClient.Current.ObserveManualPadSessionAsync,
+            () => Service.Status.Phase is VirtualPadPhase.Running or VirtualPadPhase.PausedRemoved,
+            ApplyOwnedGameProfileAsync, RestoreDefaultProfileAsync);
     }
 
     // Library title key of the game each pad-profile game id belongs to (the controller feel is stored per title).
@@ -60,7 +64,10 @@ internal sealed class VirtualPadActivationController
         Subscribe();
         try
         {
-            return await Service.StartAsync(IdentityFor(device), consentToHide, gameId, default, allowUnhidden).ConfigureAwait(false);
+            return await _manualPadSessions.RunOwnerActionAsync(
+                () => Service.StartAsync(IdentityFor(device), consentToHide, gameId, default, allowUnhidden),
+                () => Service.Status.Phase is not (VirtualPadPhase.Running or VirtualPadPhase.Starting))
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -78,7 +85,7 @@ internal sealed class VirtualPadActivationController
     {
         try
         {
-            return await Service.StopAsync().ConfigureAwait(false);
+            return await _manualPadSessions.RunOwnerActionAsync(() => Service.StopAsync(), () => true).ConfigureAwait(false);
         }
         finally
         {
@@ -93,21 +100,30 @@ internal sealed class VirtualPadActivationController
 
     public async Task<VirtualPadServiceStatus> RearmAsync()
     {
-        VirtualPadServiceStatus status = await Service.RearmAsync().ConfigureAwait(false);
+        VirtualPadServiceStatus status = await _manualPadSessions.RunOwnerActionAsync(() => Service.RearmAsync()).ConfigureAwait(false);
         Changed?.Invoke();
         return status;
     }
 
-    /// <summary>A game was launched by PaRuX: switch the active forwarding to that game's profile. Never starts forwarding.</summary>
-    public async Task NotifyGameStartedAsync(string gameId, string? titleKey = null)
+    /// <summary>Only a Core-owned verified manual session can switch an owner-armed mapping.</summary>
+    public async Task NotifyGameStartedAsync(ManualGamePadSessionReceipt receipt)
     {
-        try
-        {
-            if (!string.IsNullOrWhiteSpace(titleKey) && (_titleKeys.Count < 2000 || _titleKeys.ContainsKey(gameId))) _titleKeys[gameId] = titleKey;
-            await Service.OnGameStartedAsync(gameId).ConfigureAwait(false);
-            Changed?.Invoke();
-        }
+        try { await _manualPadSessions.BeginAsync(receipt).ConfigureAwait(false); }
         catch (Exception) { /* a profile switch must never break launching a game */ }
+    }
+
+    private async Task ApplyOwnedGameProfileAsync(ManualGamePadSessionReceipt receipt)
+    {
+        string id = receipt.Identity.GameId;
+        if (_titleKeys.Count < 2000 || _titleKeys.ContainsKey(id)) _titleKeys[id] = receipt.TitleKey;
+        await Service.OnGameStartedAsync(id).ConfigureAwait(false);
+        Changed?.Invoke();
+    }
+
+    private async Task RestoreDefaultProfileAsync()
+    {
+        await Service.OnGameStoppedAsync().ConfigureAwait(false);
+        Changed?.Invoke();
     }
 
     private void Subscribe()

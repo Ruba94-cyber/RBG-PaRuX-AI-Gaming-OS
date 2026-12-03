@@ -31,6 +31,7 @@ public sealed class ManualGameSessionService : IDisposable
     private readonly GameLaunchProfileStore? _launchProfiles;
     private readonly SemaphoreSlim _launchGate = new(1, 1);
     private readonly object _monitorGate = new();
+    internal ManualGamePadSessionLedger PadSessions { get; } = new();
     private CancellationTokenSource? _monitorStop;
     private CancellationTokenSource? _launcherTrackStop;
     private bool _disposed;
@@ -248,9 +249,13 @@ public sealed class ManualGameSessionService : IDisposable
                     _monitorStop = stop;
                 }
                 try { previous?.Cancel(); } catch (ObjectDisposedException) { }
+                string titleKey = SessionTitleKey(game);
+                ManualGamePadSessionReceipt? padSession = !useAlternateEmulator &&
+                    _orchestrator.ActiveManualGameSessionVersion == sessionVersion
+                        ? PadSessions.TryRegister(sessionVersion.Value, game.Id, titleKey) : null;
                 // This monitor never kills the process. Its cancellation only stops observation.
                 _ = ObserveOwnedExitAsync(process, sessionVersion.Value, verifiedStartUtc, stop,
-                    SessionTitleKey(game), DateTime.UtcNow);
+                    titleKey, DateTime.UtcNow, padSession?.Identity);
 
                 string placement = string.Empty;
                 if (targetDisplayId is { Length: > 0 } && _windowPlacement is not null)
@@ -294,6 +299,7 @@ public sealed class ManualGameSessionService : IDisposable
                 return new ManualGameLaunchResult(true, true,
                     "Game started. PaRuX monitors this exact process; early bootstrap exits require manual Return to AI.")
                 {
+                    ManualPadSession = padSession,
                     WindowPlacement = placement,
                     PostLaunch = postLaunch,
                     HdrReadiness = hdr.Status,
@@ -798,7 +804,8 @@ public sealed class ManualGameSessionService : IDisposable
     /// suspend, or terminate any child. Uncertainty requires manual Return.
     /// </summary>
     private async Task ObserveOwnedExitAsync(Process process, long sessionVersion,
-        DateTime verifiedStartUtc, CancellationTokenSource stop, string titleKey, DateTime startedUtc)
+        DateTime verifiedStartUtc, CancellationTokenSource stop, string titleKey, DateTime startedUtc,
+        ManualGamePadSessionIdentity? padSession = null)
     {
         var uptime = Stopwatch.StartNew();
         try
@@ -824,6 +831,7 @@ public sealed class ManualGameSessionService : IDisposable
                 return;
             }
             if (stop.IsCancellationRequested) return;
+            if (padSession is not null) PadSessions.Finish(padSession, exactExitConfirmed: true);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             bool restored = await _orchestrator.ExitManualGameSessionAfterProcessExitAsync(
                 sessionVersion, timeout.Token).ConfigureAwait(false);
@@ -839,6 +847,7 @@ public sealed class ManualGameSessionService : IDisposable
         }
         finally
         {
+            if (padSession is not null) PadSessions.Finish(padSession, exactExitConfirmed: false);
             // Play time counts the time PaRuX actually observed the owned process, whether it exited or the
             // user returned to AI first. Very short runs (bootstrap stubs) are not play time.
             if (uptime.Elapsed >= MinimumMonitoredLifetime && titleKey.Length > 0)
@@ -890,6 +899,9 @@ public sealed class ManualGameSessionService : IDisposable
             return false;
         }
     }
+
+    internal ManualGamePadSessionStatus? GetPadSessionStatus(string gameId, Guid epoch, long version) =>
+        PadSessions.Get(new ManualGamePadSessionIdentity(epoch, version, gameId));
 
     /// <summary>Detaches from an owned game without affecting the Windows process.</summary>
     public void StopTracking()

@@ -375,6 +375,25 @@ namespace PaRuX.Services
                 (string.IsNullOrWhiteSpace(displayId) ? "" : "?displayId=" + Uri.EscapeDataString(displayId)),
                 null, ct);
 
+        internal async Task<ManualGamePadSessionStatus?> ObserveManualPadSessionAsync(
+            ManualGamePadSessionIdentity session, CancellationToken ct)
+        {
+            ServerBootstrap? bootstrap = await PaRuXServerController.Current.TryGetAuthenticatedRunningAsync(ct)
+                .ConfigureAwait(false);
+            if (bootstrap is null) return null;
+            string path = "/api/v1/gaming/library/" + Uri.EscapeDataString(session.GameId) + "/controller-session?epoch="
+                + session.CoreEpoch.ToString("D") + "&version=" + session.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            using var request = new HttpRequestMessage(HttpMethod.Get, bootstrap.Endpoint.TrimEnd('/') + path);
+            request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+            using HttpResponseMessage response = await HttpClient.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                return new(session, ManualGamePadSessionStates.Unknown);
+            if (!response.IsSuccessStatusCode) return null;
+            await response.Content.LoadIntoBufferAsync(4096, ct).ConfigureAwait(false);
+            return await response.Content.ReadFromJsonAsync<ManualGamePadSessionStatus>(JsonOptions, ct).ConfigureAwait(false);
+        }
+
         public Task<GamingCallResult<object>> RemoveManualGameAsync(string id, CancellationToken ct = default) =>
             SendAsync<object>(HttpMethod.Delete, "/api/v1/gaming/library/" + Uri.EscapeDataString(id), null, ct);
 

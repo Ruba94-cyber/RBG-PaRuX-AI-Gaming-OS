@@ -335,6 +335,8 @@ public static class GamingEndpoints
             return result.Launched ? Results.Ok(result) : Results.Conflict(result);
         }).RequireDesktopOwner();
 
+        MapManualPadSessionStatus(app);
+
         app.MapDelete("/api/v1/gaming/library/{id}", (
             string id, ManualGameLibrary library, GameTitleReadCache cache) =>
         {
@@ -644,5 +646,15 @@ public static class GamingEndpoints
 
         app.MapGet("/api/v1/gaming/providers", (WorkloadOrchestrator orchestrator) =>
             Results.Ok(orchestrator.GetProviderStatuses()));
+    }
+    internal static void MapManualPadSessionStatus(WebApplication app)
+    {
+        app.MapGet("/api/v1/gaming/library/{id}/controller-session", (
+            string id, Guid epoch, long version, ManualGameSessionService sessions, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            ManualGamePadSessionStatus? status = sessions.GetPadSessionStatus(id, epoch, version);
+            return status is null ? Results.NotFound() as IResult : Results.Ok(status);
+        }).RequireDesktopOwner();
     }
 }

@@ -91,6 +91,15 @@ namespace PaRuX.Services
             }
         }
 
+        // Passive observation must never start or restart Core, nor send
+        // a session token before the same existing local identity checks.
+        internal async Task<ServerBootstrap?> TryGetAuthenticatedRunningAsync(CancellationToken ct)
+        {
+            ServerBootstrap? current = ReadBootstrap();
+            return await ProbeServerAsync(current, ct).ConfigureAwait(false) == ServerProbeResult.Healthy
+                ? current : null;
+        }
+
         public ServerBootstrap GetCurrentBootstrap()
         {
             ServerBootstrap? value = _bootstrap ?? ReadBootstrap();

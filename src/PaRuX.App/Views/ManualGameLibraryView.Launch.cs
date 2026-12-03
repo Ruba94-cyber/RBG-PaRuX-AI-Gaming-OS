@@ -16,21 +16,6 @@ using Windows.Storage.Pickers;
 namespace PaRuX.Views;
 public sealed partial class ManualGameLibraryView
 {
-    /// <summary>A store client was asked to start a game: switch an owner-armed virtual pad to that game's controller settings.</summary>
-    /// <summary>Same rule as the Core's title catalogue (GameTitleCatalog.KeyFor), which the per-game controller settings are keyed by.</summary>
-    private static string TitleKeyFor(string? name, string installationId)
-    {
-        string key = GameLibraryQuery.NormalizeName(name);
-        return key.Length >= 2 ? key : "id:" + installationId;
-    }
-
-    private static void NotifyStoreGameStarted(DiscoveredGameDto game)
-    {
-        string installationId = game.ProviderId.ToLowerInvariant() + ":" + game.ProviderGameId;
-        _ = VirtualPadActivationController.Current.NotifyGameStartedAsync(installationId,
-            TitleKeyFor(game.Name, installationId));
-    }
-
     private async Task LaunchSteamAsync(DiscoveredGameDto game)
     {
         if (_busy || !string.Equals(game.ProviderId, "steam", StringComparison.OrdinalIgnoreCase)) return;
@@ -51,7 +36,6 @@ public sealed partial class ManualGameLibraryView
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             var result = await GamingOrchestratorClient.Current.RequestSteamGameLaunchAsync(game.ProviderGameId);
             await UpdateGamingStatusAsync();
-            if (result.Succeeded && result.Value is { Launched: true }) NotifyStoreGameStarted(game);
             _discoveryStatus.Text = result.Succeeded && result.Value is { Launched: true }
                 ? T("Launch request sent to Steam. Return to AI manually after playing.",
                     "Richiesta di avvio inviata a Steam. Torna manualmente all'AI dopo aver giocato.")
@@ -85,7 +69,6 @@ public sealed partial class ManualGameLibraryView
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             var result = await GamingOrchestratorClient.Current.RequestEpicGameLaunchAsync(game.ProviderGameId);
             await UpdateGamingStatusAsync();
-            if (result.Succeeded && result.Value is { Launched: true }) NotifyStoreGameStarted(game);
             _discoveryStatus.Text = result.Succeeded && result.Value is { Launched: true }
                 ? T("Epic protocol request dispatched. Game start is not verified; return to AI manually.",
                     "Richiesta al protocollo Epic inviata. L'avvio del gioco non è verificato: torna manualmente all'AI.")
@@ -120,7 +103,6 @@ public sealed partial class ManualGameLibraryView
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             var result = await GamingOrchestratorClient.Current.RequestExtraStoreGameLaunchAsync(game.ProviderId, game.ProviderGameId);
             await UpdateGamingStatusAsync();
-            if (result.Succeeded && result.Value is { Launched: true }) NotifyStoreGameStarted(game);
             _discoveryStatus.Text = result.Succeeded && result.Value is { Launched: true }
                 ? T("Launch request sent through the store client. Return to AI manually after playing.",
                     "Richiesta di avvio inviata tramite il client dello store. Torna manualmente all'AI dopo aver giocato.")
@@ -154,7 +136,6 @@ public sealed partial class ManualGameLibraryView
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             var result = await GamingOrchestratorClient.Current.RequestGogGameLaunchAsync(game.ProviderGameId);
             await UpdateGamingStatusAsync();
-            if (result.Succeeded && result.Value is { Launched: true }) NotifyStoreGameStarted(game);
             _discoveryStatus.Text = result.Succeeded && result.Value is { Launched: true }
                 ? T("Launch request sent to GOG GALAXY. Return to AI manually after playing.",
                     "Richiesta di avvio inviata a GOG GALAXY. Torna manualmente all'AI dopo aver giocato.")
@@ -263,17 +244,17 @@ public sealed partial class ManualGameLibraryView
                 return;
             }
             await UpdateGamingStatusAsync();
-            // Switches an owner-armed virtual pad to this game's profile; never starts forwarding by itself.
-            string manualSource = string.IsNullOrEmpty(game.EmulatorId) ? GameInstallationSources.Manual : GameInstallationSources.Emulator;
-            if (alternate is null)
-                _ = VirtualPadActivationController.Current.NotifyGameStartedAsync(game.Id,
-                    TitleKeyFor(game.Name, manualSource + ":" + game.Id));
             if (isApplication)
             {
                 _status.Text = T("Application started. PaRuX does not monitor it and AI state is unchanged.",
                     "Applicazione avviata. PaRuX non la monitora e lo stato AI resta invariato.");
                 return;
             }
+            // A launcher handoff or an unverified process is not the
+            // profile's game. This never starts owner-disarmed forwarding.
+            if (ManualGamePadSessionPolicy.CanSwitchForManualLaunch(game.Kind, alternate is not null, launch) &&
+                launch.ManualPadSession is { } pad && pad.Identity?.GameId == game.Id)
+                _ = VirtualPadActivationController.Current.NotifyGameStartedAsync(pad);
             _status.Text = launch.StartState == GameStartStates.Verified
                 ? T("Game process verified. Automatic return to AI is monitoring it.",
                     "Processo del gioco verificato. Il ritorno automatico all'AI lo sta monitorando.")

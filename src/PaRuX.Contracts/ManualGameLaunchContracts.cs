@@ -72,6 +72,10 @@ public sealed record ManualGameLaunchResult(
     /// "placed" is not a guarantee of emulator exclusive-fullscreen output.</summary>
     public string WindowPlacement { get; init; } = GameWindowPlacementStates.NotRequested;
 
+    /// <summary>Exact owner-visible controller scope, absent when Core does not own a monitored default manual game.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ManualGamePadSessionReceipt? ManualPadSession { get; init; }
+
     /// <summary>Observed/posting outcome of optional one-shot owned-window actions.
     /// Not proof of fullscreen or an actual in-game click.</summary>
     public string PostLaunch { get; init; } = GamePostLaunchStates.NotRequested;
