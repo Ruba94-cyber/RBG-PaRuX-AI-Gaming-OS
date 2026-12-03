@@ -86,11 +86,31 @@ public sealed class MobileRuntimeDocumentEndpointTests : IClassFixture<ApiSecuri
             Assert.Equal(HttpStatusCode.OK, known.StatusCode);
             using var unknown = await client.GetAsync(path + "/" + Guid.NewGuid().ToString("N") + "/status");
             Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+            if (OperatingSystem.IsLinux())
+            {
+                string unrelated = Directory.CreateDirectory(Path.Combine(root, "PHONE-DOCUMENTS")).FullName;
+                var misleading = _factory.Services.GetRequiredService<RagStore>().AddSource(unrelated);
+                using var wrongFolder = await client.GetAsync(path + "/" + misleading.Id + "/status");
+                Assert.Equal(HttpStatusCode.NotFound, wrongFolder.StatusCode);
+            }
         }
         finally
         {
             foreach (var upload in uploads) upload.Dispose();
         }
+    }
+
+    [Fact]
+    public void Inbox_folder_identity_does_not_grant_a_relative_or_different_local_path()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "parux-mobile-path-test");
+        string inbox = Path.Combine(root, "phone-documents");
+        Assert.True(MobileRuntimeDocumentEndpoints.IsExactInboxFolder(inbox, Path.Combine(root, ".", "phone-documents") +
+            Path.DirectorySeparatorChar));
+        Assert.False(MobileRuntimeDocumentEndpoints.IsExactInboxFolder(inbox, "phone-documents"));
+        Assert.False(MobileRuntimeDocumentEndpoints.IsExactInboxFolder(inbox, Path.Combine(root, "other-documents")));
+        Assert.Equal(OperatingSystem.IsWindows(),
+            MobileRuntimeDocumentEndpoints.IsExactInboxFolder(inbox, Path.Combine(root, "PHONE-DOCUMENTS")));
     }
 
     [Fact]

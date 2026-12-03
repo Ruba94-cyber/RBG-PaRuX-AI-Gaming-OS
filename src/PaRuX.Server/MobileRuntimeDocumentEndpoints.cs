@@ -74,9 +74,9 @@ public static class MobileRuntimeDocumentEndpoints
         // Indexing progress for the phone inbox only: any other source id is "not found" so this cannot probe desktop folders.
         app.MapGet("/api/v2/mobile/documents/{sourceId}/status", (string sourceId, RagStore rag, KnowledgeJobService knowledge) =>
         {
-            string inboxFull = Path.GetFullPath(Path.Combine(PaRuXDataRoot.Path, InboxFolderName)).TrimEnd('\\', '/');
-            bool isInbox = rag.ListSources().Any(s => s.Id == sourceId
-                && string.Equals(Path.GetFullPath(s.FolderPath).TrimEnd('\\', '/'), inboxFull, StringComparison.OrdinalIgnoreCase));
+            string inboxPath = Path.Combine(PaRuXDataRoot.Path, InboxFolderName);
+            bool isInbox = rag.ListSources().Any(s => s.Id == sourceId &&
+                IsExactInboxFolder(inboxPath, s.FolderPath));
             if (!isInbox) return Results.NotFound(new { error = "not_found" });
             (int files, int chunks) = knowledge.Index.Stats(sourceId);
             return Results.Ok(ProjectIndexStatus(knowledge.Status(sourceId), files, chunks));
@@ -103,17 +103,31 @@ public static class MobileRuntimeDocumentEndpoints
             var indexing = TryStartInboxIndexing(() =>
             {
                 string inbox = Path.Combine(root, InboxFolderName);
-                string inboxFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(inbox));
                 lock (SourceRegistrationGate)
                 {
-                    return (rag.ListSources().FirstOrDefault(s =>
-                        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(s.FolderPath)), inboxFull,
-                            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    return (rag.ListSources().FirstOrDefault(s => IsExactInboxFolder(inbox, s.FolderPath))
                         ?? rag.AddSource(inbox)).Id;
                 }
             }, knowledge.Start);
             return Results.Ok(new { fileName, sourceId = indexing.SourceId, indexingStarted = indexing.Started });
         });
+    }
+
+    // The source ID only scopes the registered inbox, not similar spellings on
+    // case-sensitive filesystems or a malformed/relative path loaded from storage.
+    internal static bool IsExactInboxFolder(string inboxPath, string registeredPath)
+    {
+        if (!Path.IsPathFullyQualified(inboxPath) || !Path.IsPathFullyQualified(registeredPath)) return false;
+        try
+        {
+            return string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(inboxPath)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(registeredPath)),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Phone-safe indexing progress: counts and a bare file name, never a path or exception text.</summary>
