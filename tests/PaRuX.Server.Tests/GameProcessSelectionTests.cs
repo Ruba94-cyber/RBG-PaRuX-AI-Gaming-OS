@@ -27,15 +27,23 @@ public sealed class GameProcessSelectionTests
     }
 
     [Fact]
-    public void Windows_components_and_desktop_apps_are_never_the_game_even_when_started_later()
+    public void Browsers_and_Playnite_are_never_the_game_even_when_started_later()
     {
         var running = new[]
         {
-            new Candidate(10, "TextInputHost", Path.Combine(Windows, @"SystemApps\x\TextInputHost.exe"), Session.AddMinutes(1), true),
             new Candidate(11, "chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe", Session.AddMinutes(2), true),
             new Candidate(12, "Playnite.FullscreenApp", @"C:\Users\u\AppData\Local\Playnite\Playnite.FullscreenApp.exe", Session.AddMinutes(1), true)
         };
         Assert.Null(WorkloadOrchestrator.SelectGameProcess(running, Session, foregroundProcessId: 11));
+    }
+
+    [WindowsFact("Uses the real Windows-directory classification, but no process or file is opened.")]
+    public void Windows_system_apps_are_never_the_game_even_when_started_later()
+    {
+        Assert.False(string.IsNullOrEmpty(Windows));
+        string candidate = Path.Combine(Windows, "SystemApps", "fixture", "TextInputHost.exe");
+        var running = new[] { new Candidate(10, "TextInputHost", candidate, Session.AddMinutes(1), true) };
+        Assert.Null(WorkloadOrchestrator.SelectGameProcess(running, Session, foregroundProcessId: 10));
     }
 
     [Fact]
