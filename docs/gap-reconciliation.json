@@ -355,5 +355,54 @@
     "review_commit": "a245079532aecfee2dcae7d784bfc2a379139c81",
     "evidence": "There is an actual unsigned Android technical build and a read-only Windows package collector that checks independent clean/upgrade MSI and synthetic Corporate result reports against exact candidate bytes. 73 portable tool tests passed. With only the real Android artifact available, collection correctly reports BLOCKED and every Windows package lane NOT RUN.",
     "next_action": "Use the correct separate Windows hosts, authorized WiX setup, disposable native package acceptance, and physical TV/pad and Android. Keep signing distinct and pending."
+  },
+  {
+    "id": "AUD-20261201-e2cf2c64e43720a8",
+    "status": "BLOCKED",
+    "review_commit": "3c4b1c9d89e44c7da6b493b93ac0af79dbec4a71",
+    "evidence": "Current evidence includes selected real Windows SDK reference compilation for the raw adapter, not WinUI or physical input. No fresh physical controller, TV, Playnite or forwarding timing was run.",
+    "next_action": "Verify on Windows with the reference handheld, real Stadia and supported 8BitDo layouts, controller reconnect/forwarding and HDR TV."
+  },
+  {
+    "id": "AUD-20261201-d34cef1683dbaee6",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "3c4b1c9d89e44c7da6b493b93ac0af79dbec4a71",
+    "evidence": "Native Playnite source and owned theme workflows exist. Recent Linux fixtures verify bounded ZIP admission, config freshness and installed manifest identity. The existing Windows busy-folder assertion fails on Linux with the same outcome on an independent older revision.",
+    "next_action": "Run the current source on Windows with Playnite installed, verify focus and controller navigation and exercise the retained busy-folder/restore acceptance."
+  },
+  {
+    "id": "AUD-20261201-c31973ccaf11677a",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "3c4b1c9d89e44c7da6b493b93ac0af79dbec4a71",
+    "evidence": "Scoped Playnite configuration, installed Aniky identity and ZIP admission each have Linux fixture evidence. No actual Playnite instance or theme load was run.",
+    "next_action": "Validate optional owner-managed integration with real Playnite and the installed Aniky theme on Windows."
+  },
+  {
+    "id": "AUD-20261201-8050057c96667654",
+    "status": "OPEN",
+    "review_commit": "299b993c697d1c94e3433701d0ba0d83ec41435f",
+    "evidence": "A clean offline build produced and verified the unsigned technical APK and ran all 113 Android Gradle unit tests. That is not live pairing, voice or remote PC acceptance.",
+    "next_action": "On a paired physical phone and Windows Core, exercise Media, Jobs, PC, Goals, Tools, Live Voice, revoke and reconnect; carry forward unresolved UI gaps."
+  },
+  {
+    "id": "AUD-20261201-98c088b81796b412",
+    "status": "OPEN",
+    "review_commit": "75c42896e554cbc35b38e17012237142c5531787",
+    "evidence": "The exact 299b unsigned technical APK and separately scoped 118-component Maven BOM have bound evidence, and eight packaged native members were individually hashed. There is no complete unsigned package set, full product SBOM or license determination.",
+    "next_action": "Generate fresh unsigned Windows MSI and Corporate portable, verify artifact-bound manifests/bundles and complete license obligations and exact release-set checks."
+  },
+  {
+    "id": "AUD-20261201-39a1cd344552226c",
+    "status": "OPEN",
+    "review_commit": "75c42896e554cbc35b38e17012237142c5531787",
+    "evidence": "Android-only evidence contains the exact unsigned APK, a schema-validated scoped graph BOM and exact packaged lib member hashes; five Maven modules lack direct license declarations. No full native distributions, final localization run or whole-artifact audit.",
+    "next_action": "Verify inherited and transitive obligations for the complete package set, then audit current user-visible literals and retention of public-safe metadata."
+  },
+  {
+    "id": "AUD-20261201-3d1d5a41affeb678",
+    "status": "OPEN",
+    "review_commit": "3c4b1c9d89e44c7da6b493b93ac0af79dbec4a71",
+    "evidence": "Bounded PCM transport and coordinator, SDK-compiled unselected WinRT sink, and opt-in exact-source Windows speaker fixture exist. Linux tests exercise the portable coordinator; Windows test correctly returned BLOCKED, and the Settings consumer remains buffered.",
+    "next_action": "Run native speaker/latency verification and wire live streaming/explicit barge-in only after observable native completion and cancellation."
   }
 ]

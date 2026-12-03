@@ -1,11 +1,11 @@
 # PaRuX development status
 
-Current checkpoint: 2026-12-03, source revision `5ec267c5c11fa48e9e37720d0c5493b7bc0e5587`.
+Current checkpoint: 2026-12-03, source revision `3c4b1c9d89e44c7da6b493b93ac0af79dbec4a71`.
 **NOT READY.** A technical APK exists; there is no current complete, unsigned release candidate.
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
 [gap register](MASTER_GAP_REGISTER.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The historical reconciliation currently contains 669 input rows, of which 618 await current
+The historical reconciliation currently contains 669 input rows, of which 611 await current
 review. Inputs overlap and include non-requirements; they are not a completion denominator.
 
 | Area | Verified this cycle | Remaining gate |
@@ -17,7 +17,7 @@ review. Inputs overlap and include non-requirements; they are not a completion d
 | Desktop voice | `e84c0bb2` + `d8e3dc6c`: correctly paired PCM transport/WinRT sink and exact-source opt-in fixture; 63 selected Linux tests and official SDK compile pass | Native interactive speaker test; Settings playback remains buffered |
 | Android | [`299b993c`: exact unsigned technical APK and 113 Gradle unit tests](validation/ANDROID_UNSIGNED_CHECKPOINT_2026-12-03.md), package and SHA verified | Install and pair a physical phone with the candidate Core |
 | Windows packaging | `0095fd63`: exact source- and hash-bound unsigned build scripts verified at the source/tool level | Native MSI and Corporate package build and lifecycle, before any signing |
-| Regression and coverage | [Current diagnostic: 1,304 PASS / 1 FAIL](TEST_RESULTS.md), same Linux folder-lock failure as older baseline; [earlier 1,042 selected PASS](validation/CONTINUATION_REGRESSION_2026-12-03.md) at `0095fd63`; [72.48% scoped branch coverage](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md) at `51d71f4a` | Full mandatory suite, higher critical branch coverage, and freshly bound evidence |
+| Regression and coverage | [Current diagnostic: 1,304 PASS / 1 FAIL](TEST_RESULTS.md), same Linux folder-lock failure as older baseline; [earlier 1,042 selected PASS](validation/CONTINUATION_REGRESSION_2026-12-03.md) at `0095fd63`; [72.62% scoped branch coverage, 1,313 PASS / 1 journal FAIL](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md) at `661bd43b` | Full mandatory suite, higher critical branch coverage, and freshly bound evidence |
 | Security / performance | [Historical security review](SECURITY_REVIEW.md); [performance evidence and acceptance](PERFORMANCE_REPORT.md); matched FPS evaluator tested with synthetic data only | Current artifact-wide audit and actual repeatable Windows performance results |
 
 Test counts above represent overlapping selections at different revisions; do not add them.

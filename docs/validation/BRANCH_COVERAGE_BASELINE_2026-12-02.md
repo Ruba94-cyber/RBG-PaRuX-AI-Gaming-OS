@@ -88,3 +88,17 @@ Cobertura counters: **2,515 / 3,470 branches (72.48%)**. Coverlet displays
 72.47% with its own rounding; the gate uses exact counters. The required
 90% remains **FAIL**. The denominator changed as source changed and does
 not represent full release-critical logic or a same-source A/B comparison.
+
+## Broader 3 December rerun
+
+The exact fetched tree at `661bd43b65408fdc0aee29bb6e373b17d753acee` was
+checked before running the same five type patterns. The wider selection omitted
+only the same separate Playnite folder-lock diagnostic. Its TRX records
+**1,314 executed, 1,313 PASS, 1 FAIL, 0 skipped**. The failing case is
+`ScopedEmulatorRestoreJournalTests.Concurrent_publication_cannot_overwrite_the_winner_or_reuse_old_evidence`:
+two competing callers reported publication of the same revision. This is
+distinct from the Playnite diagnostic and cannot be waived as a Windows-only test.
+
+Cobertura counters are **2,520 / 3,470 (72.62%)**. The numeric 90% threshold
+is **FAIL**, and the suite itself failed. These are observations from the
+named source, not evidence that a newer fixes-only build or native lane passed.
