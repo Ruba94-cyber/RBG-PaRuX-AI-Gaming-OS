@@ -40,6 +40,40 @@ namespace PaRuX.Views
         private static string T(string en, string it) =>
             System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it" ? it : en;
 
+        private static string LocalizeCodingVerificationBadge(CodingVerificationPresentation verification) =>
+            verification.Badge switch
+            {
+                CodingVerificationPresentation.VerifiedBadge => T(verification.Badge, "Completato e verificato"),
+                CodingVerificationPresentation.UnverifiedBadge => T(verification.Badge, "Completato, non verificato"),
+                CodingVerificationPresentation.FailedBadge => T(verification.Badge, "Verifica non riuscita"),
+                _ => T(verification.Badge, "Completato, verifica non confermata")
+            };
+
+        private static string LocalizeCodingReviewStatus(CodingTaskReviewModel review) =>
+            T(review.FormatReviewStatus(),
+                review.TotalFiles == 0 ? "Nessuna modifica da rivedere."
+                : review.AllAccepted ? $"File accettati: tutti ({review.TotalFiles})."
+                : review.NoneAccepted ? $"File rifiutati: tutti ({review.TotalFiles}). Seleziona almeno un file per applicare le modifiche."
+                : $"File accettati: {review.AcceptedCount} di {review.TotalFiles} (rifiutati: {review.RejectedCount}).");
+
+        private static string LocalizeCodingStageFallback(string status) =>
+            status.ToLowerInvariant() switch
+            {
+                "queued" => T("Queued", "In coda"),
+                "completed" => T("Completed", "Completato"),
+                "failed" => T("Failed", "Non riuscito"),
+                "blocked" => T("Blocked", "Bloccato"),
+                "cancelled" => T("Cancelled", "Annullato"),
+                "running" => T("Running", "In esecuzione"),
+                _ => T("Unknown status", "Stato sconosciuto")
+            };
+
+        private static void SetCodingActionHelp(FrameworkElement element, string help)
+        {
+            ToolTipService.SetToolTip(element, help);
+            AutomationProperties.SetHelpText(element, help);
+        }
+
         private readonly Dictionary<ChatMessage, Border> _codingTaskCards = new();
         private readonly Dictionary<string, CancellationTokenSource> _activeCodingMonitors = new(StringComparer.Ordinal);
         private readonly HashSet<ChatMessage> _autoLaunchingCodingTasks = new();
@@ -294,8 +328,9 @@ namespace PaRuX.Views
                 // shown as unverified/unapproved, never as verified.
                 CodingVerificationPresentation verification = CodingVerificationPresentation.For(task?.VerificationStatus);
                 bool isAccepted = verification.IsVerified && CodingTaskApplyAdmissionPolicy.CanApply(task, message.CodeTaskId);
-                badgeText.Text = isAccepted ? verification.Badge
-                    : verification.IsVerified ? T("Completed · evidence not approved", "Completato · prove non approvate") : verification.Badge;
+                badgeText.Text = verification.IsVerified && !isAccepted
+                    ? T("Completed · evidence not approved", "Completato · prove non approvate")
+                    : LocalizeCodingVerificationBadge(verification);
                 string brush = isAccepted ? "SystemFillColorSuccessBackgroundBrush" : "SystemFillColorCautionBackgroundBrush";
                 if (Application.Current.Resources.TryGetValue(brush, out object? b) && b is Brush bb)
                     badge.Background = bb;
@@ -365,7 +400,7 @@ namespace PaRuX.Views
                 return;
             }
 
-            string stage = !string.IsNullOrWhiteSpace(task?.Stage) ? task.Stage : (task?.Status ?? T("Running", "In esecuzione"));
+            string stage = !string.IsNullOrWhiteSpace(task?.Stage) ? task.Stage : LocalizeCodingStageFallback(statusStr);
             panel.Children.Add(AutoId(new TextBlock
             {
                 Text = stage,
@@ -692,7 +727,7 @@ namespace PaRuX.Views
                     var headerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
                     var statusText = AutoId(new TextBlock
                     {
-                        Text = reviewModel.FormatReviewStatus(),
+                        Text = LocalizeCodingReviewStatus(reviewModel),
                         FontSize = 12,
                         FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
                     }, "Chat_CodingTask_ReviewStatus_Text");
@@ -720,7 +755,7 @@ namespace PaRuX.Views
 
                     void UpdateApplyEnabled()
                     {
-                        statusText.Text = reviewModel.FormatReviewStatus();
+                        statusText.Text = LocalizeCodingReviewStatus(reviewModel);
                         if (applyButtonRef != null)
                             applyButtonRef.IsEnabled = reviewModel.HasAcceptedFiles;
                     }
@@ -782,6 +817,12 @@ namespace PaRuX.Views
                     Padding = new Thickness(16, 6, 16, 6),
                     Visibility = Visibility.Collapsed
                 }, "Chat_CodingTask_Undo_Button");
+                SetCodingActionHelp(applyButton, T(
+                    "Review the selected changes and confirm before applying. PaRuX will not commit or push.",
+                    "Rivedi le modifiche selezionate e conferma prima di applicarle. PaRuX non esegue commit o push."));
+                SetCodingActionHelp(undoButton, T(
+                    "Undo the changes PaRuX applied if the affected files have not since changed.",
+                    "Annulla le modifiche applicate da PaRuX se nel frattempo i file interessati non sono cambiati."));
                 applyButton.Click += async (_, _) => await ApplyReviewedChangesAsync(message, applyButton, undoButton);
                 undoButton.Click += async (_, _) => await UndoAppliedChangesAsync(applyButton, undoButton);
                 AutomationProperties.SetAutomationId(applyButton, "parux-coding-apply");
@@ -943,9 +984,9 @@ namespace PaRuX.Views
                         Padding = new Thickness(12, 4, 12, 4),
                         IsEnabled = !revert.Requested
                     }, "CodingTask_Revert_Button");
-                    ToolTipService.SetToolTip(revertButton,
-                        T("Verification failed. Undo only the ", "Verifica non riuscita. Annulla solo i ") + revert.OwnChangedFiles
-                        + T(" file(s) the agent changed; your own edits are never touched.", " file modificati dall'agente; le tue modifiche non vengono toccate."));
+                    SetCodingActionHelp(revertButton, T(
+                        $"Verification failed. Undo changes only in the {revert.OwnChangedFiles} file(s) the agent changed; your own edits are never touched.",
+                        $"Verifica non riuscita. Annulla solo le modifiche dell'agente ({revert.OwnChangedFiles} file); le tue modifiche non vengono toccate."));
                     revertButton.Click += async (_, _) =>
                     {
                         revertButton.IsEnabled = false;
