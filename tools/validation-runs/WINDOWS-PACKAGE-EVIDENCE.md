@@ -1,0 +1,37 @@
+# Collect the Windows package check reports offline
+
+Use each existing harness on its separately authorized Windows host. The
+clean MSI case and the upgrade/downgrade case require separate disposable
+snapshots and operator opt-in. The Corporate synthetic-package run uses its
+own approved offline setup. Do not run the interactive development suite
+or these installer scenarios as part of the collection command.
+
+Copy only the structured run summaries into a private, stable evidence
+directory beside the [pre-signing candidate plan](PRE-SIGNING-INVENTORY.md).
+Keep raw logs local. From any machine with Python 3:
+
+```text
+python tools/validation-runs/collect-windows-package-evidence.py candidate.json --msi-clean reports/clean.json --msi-upgrade reports/upgrade.json --corporate reports/corporate.json --previous-msi-sha256 <trusted-previous-hash> --previous-msi-size-bytes <trusted-previous-byte-count>
+```
+
+The collector reads the exact Windows candidate packages and their producer
+receipts referenced by the plan. It checks the two MSI lifecycle summaries
+independently and matches both to the current installer bytes. The upgrade
+summary must also match a distinct previously accepted installer identity.
+The Corporate summary must match both the candidate ZIP and source commit
+and include the observed recovery, Unicode, read-only and low-memory stages.
+An optional `--corporate-not-before-utc YYYY-MM-DDTHH:MM:SSZ` rejects a
+Corporate summary whose declared run time is older than the cutoff. The
+current MSI harness does not record timestamps. This collector reports that
+absence instead of inferring the run age from a file path or modification time.
+
+With no report flags, all lanes stay NOT RUN. A supplied report that cannot
+be read, does not match, or has missing required results cannot pass.
+Exit 0 means only that the three supplied Windows package reports match the
+candidate and their declared lanes; exit 1 means a report is missing,
+blocked or inconsistent; exit 2 means the candidate plan or arguments are
+invalid. The collector does not authenticate a supplied receipt, prove
+clean or independent machines, certify clean-host Corporate acceptance,
+run Windows UI or physical gaming tests, or establish overall readiness.
+It emits only redacted summaries to stdout. It never elevates, installs,
+launches, signs, deletes or copies packages.
