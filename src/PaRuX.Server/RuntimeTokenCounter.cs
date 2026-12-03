@@ -208,15 +208,12 @@ public sealed class RuntimeTokenCounter
     {
         ArgumentNullException.ThrowIfNull(providerPayload);
 
-        JsonObject body = (JsonObject)providerPayload.DeepClone();
-        body.Remove("stream");
-        body.Remove("cache_prompt");
-        body.Remove("n_cache_reuse");
+        string body = SerializeRenderedPrompt(providerPayload);
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, endpoint + "/v1/chat/completions/input_tokens")
             {
-                Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
             };
             using HttpResponseMessage response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return null;
@@ -231,6 +228,15 @@ public sealed class RuntimeTokenCounter
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return null; }
+    }
+
+    internal static string SerializeRenderedPrompt(JsonObject providerPayload)
+    {
+        var body = (JsonObject)providerPayload.DeepClone();
+        body.Remove("stream");
+        body.Remove("cache_prompt");
+        body.Remove("n_cache_reuse");
+        return body.ToJsonString();
     }
 
     internal static string ResolveRuntimeTokenizerIdentity(

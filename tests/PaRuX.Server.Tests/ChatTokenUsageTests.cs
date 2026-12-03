@@ -147,11 +147,15 @@ public sealed class ChatTokenUsageSourceContractTests
     public void Tool_enabled_stream_also_requests_the_usage_frame_from_the_managed_local_runtime()
     {
         string source = Read("src", "PaRuX.Server", "ChatProxyService.cs").Replace("\r\n", "\n");
+        int prepare = source.IndexOf("private async Task<JsonObject> PrepareMcpProviderPayloadAsync", StringComparison.Ordinal);
         int loop = source.IndexOf("private async Task<StreamingMcpToolLoop> CreateMcpToolLoopAsync", StringComparison.Ordinal);
         int create = source.IndexOf("return new StreamingMcpToolLoop(", loop, StringComparison.Ordinal);
-        Assert.True(loop > 0 && create > loop);
+        Assert.True(prepare > 0 && loop > prepare && create > loop);
+        string sharedPreparation = source[prepare..loop];
+        Assert.Contains("if (!_runtime.UsesExternalProvider)\n            payload[\"stream_options\"] = new JsonObject { [\"include_usage\"] = true };", sharedPreparation, StringComparison.Ordinal);
         string head = source.Substring(loop, create - loop);
-        Assert.Contains("if (!_runtime.UsesExternalProvider)\n            payload[\"stream_options\"] = new JsonObject { [\"include_usage\"] = true };", head, StringComparison.Ordinal);
+        Assert.Contains("JsonObject payload = await PrepareMcpProviderPayloadAsync(request, cancellationToken)", head, StringComparison.Ordinal);
+        Assert.Contains("return new StreamingMcpToolLoop(\n            payload,", source[create..], StringComparison.Ordinal);
     }
 
     [Fact]

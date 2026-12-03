@@ -82,6 +82,87 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
         Assert.Equal(0, handler.Requests);
     }
 
+    [Fact]
+    public async Task One_verified_identical_first_round_avoids_second_render_but_grown_round_is_measured()
+    {
+        var runtime = new ExpectedPeerIdentity(11, 100, "owned-local-runtime");
+        var handler = new RenderedHandler { ReturnedTokens = 777 };
+        var counter = new RuntimeTokenCounter(new HttpClient(handler));
+        string endpoint = LocalRuntimeService.CurrentManagedProviderEndpoint;
+        var body = new JsonObject
+        {
+            ["model"] = "local-default",
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "text" }),
+            ["tools"] = new JsonArray(new JsonObject { ["type"] = "function" }),
+            ["stream_options"] = new JsonObject { ["include_usage"] = true },
+            ["stream"] = true
+        };
+        var reuse = new RenderedToolPromptReuse();
+        int? actual = await counter.TryCountRenderedChatPromptAsync(endpoint, body, default);
+        reuse.Observe(endpoint, runtime, runtime, body, actual);
+        var exactFirst = (JsonObject)body.DeepClone();
+        exactFirst["n_cache_reuse"] = 1024;
+        int? first = reuse.Take(endpoint, runtime, exactFirst, default) ??
+            await counter.TryCountRenderedChatPromptAsync(endpoint, exactFirst, default);
+        Assert.Equal(777, first);
+        Assert.Equal(1, handler.Requests);
+        exactFirst["messages"]!.AsArray().Add(new JsonObject { ["role"] = "tool", ["content"] = "inert fixture" });
+        handler.ReturnedTokens = 900;
+        int? second = reuse.Take(endpoint, runtime, exactFirst, default) ??
+            await counter.TryCountRenderedChatPromptAsync(endpoint, exactFirst, default);
+        Assert.Equal(900, second);
+        Assert.Equal(2, handler.Requests);
+        Assert.Equal(2, handler.Body!["messages"]!.AsArray().Count);
+    }
+
+    [Theory]
+    [InlineData("messages")]
+    [InlineData("tools")]
+    [InlineData("model")]
+    [InlineData("chat_template_kwargs")]
+    [InlineData("response_format")]
+    [InlineData("stream_options")]
+    public void A_change_in_any_counted_field_requires_an_independent_measurement(string field)
+    {
+        var runtime = new ExpectedPeerIdentity(11, 100, "owned-local-runtime");
+        const string endpoint = "owned-endpoint";
+        var early = new JsonObject { [field] = "before" };
+        var reuse = new RenderedToolPromptReuse();
+        reuse.Observe(endpoint, runtime, runtime, early, 500);
+        Assert.True(reuse.HasProof);
+        Assert.Null(reuse.Take(endpoint, runtime, new JsonObject { [field] = "changed" }, default));
+        Assert.False(reuse.HasProof);
+        Assert.Null(reuse.Take(endpoint, runtime, early, default));
+    }
+
+    [Fact]
+    public void Cancelled_restarted_unknown_or_newer_unmeasured_counts_are_never_reused()
+    {
+        var first = new ExpectedPeerIdentity(11, 100, "owned-local-runtime");
+        var restarted = first with { StartTimeUtcTicks = 200 };
+        const string endpoint = "owned-endpoint";
+        var payload = new JsonObject { ["model"] = "owned-model" };
+        var reuse = new RenderedToolPromptReuse();
+        reuse.Observe(endpoint, first, restarted, payload, 300);
+        Assert.False(reuse.HasProof);
+        reuse.Observe(endpoint, first, first, payload, 300);
+        Assert.Null(reuse.Take(endpoint, restarted, payload, default));
+        reuse.Observe(endpoint, first, first, payload, 300);
+        Assert.Null(reuse.Take("other-endpoint", first, payload, default));
+        reuse.Observe(endpoint, first, first, payload, 300);
+        reuse.Observe(endpoint, first, first, payload, null);
+        Assert.False(reuse.HasProof);
+        reuse.Observe(endpoint, first, first, payload, 300);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => reuse.Take(endpoint, first, payload, stop.Token));
+        Assert.Null(reuse.Take(endpoint, first, payload, default));
+        reuse.Observe(endpoint, null, null, payload, 300);
+        Assert.False(reuse.HasProof);
+        reuse.Observe(endpoint, first, first, new JsonObject { ["content"] = new string('x', 256 * 1024) }, 500);
+        Assert.False(reuse.HasProof);
+    }
+
     [Theory]
     [InlineData("{}")]
     [InlineData("{\"input_tokens\":0}")]

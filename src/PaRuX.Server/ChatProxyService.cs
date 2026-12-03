@@ -367,8 +367,10 @@ public sealed class ChatProxyService
         }
 
         trace?.Mark("engine_prepare");
+        var renderedToolPrompt = mcpTools.Count > 0 ? new RenderedToolPromptReuse() : null;
         ConversationWindowPlanner.WindowPlan? window = await FitConversationWindowAsync(
-            request, mcpTools, structuredOutput, contextWindowSnapshot, enginePreparation, cancellationToken, modelRoute?.ModelPath)
+            request, mcpTools, structuredOutput, contextWindowSnapshot, enginePreparation, renderedToolPrompt,
+            cancellationToken, modelRoute?.ModelPath)
             .ConfigureAwait(false);
 
         trace?.Mark("window_fit");
@@ -382,7 +384,7 @@ public sealed class ChatProxyService
         if (mcpTools.Count > 0)
         {
             toolLoop = await CreateMcpToolLoopAsync(
-                request, mcpTools, advertisedToolNames, contextWindowSnapshot, downstream, cancellationToken)
+                request, mcpTools, advertisedToolNames, contextWindowSnapshot, downstream, renderedToolPrompt, cancellationToken)
                 .ConfigureAwait(false);
             // Opened before the response starts so growth / transport failures keep their real status code.
             trace?.Mark("toolloop_created");
@@ -525,6 +527,7 @@ public sealed class ChatProxyService
         LocalStructuredOutputRequest? structuredOutput,
         int contextTokens,
         LocalInferenceChatPreparation enginePreparation,
+        RenderedToolPromptReuse? renderedToolPrompt,
         CancellationToken cancellationToken,
         string? modelPath = null) =>
         FitConversationWindowCoreAsync(
@@ -532,7 +535,7 @@ public sealed class ChatProxyService
             directEngine: enginePreparation.Selection != null,
             (texts, token) => _tokenCounter.PrepareWithBasisAsync(
                 _runtime.ProviderEndpoint, request.Model ?? string.Empty, texts, token, modelPath),
-            token => TryCountFinalRenderedPromptAsync(request, toolSchemas, enginePreparation, token),
+            token => TryCountFinalRenderedPromptAsync(request, toolSchemas, enginePreparation, renderedToolPrompt, token),
             cancellationToken);
 
     /// <summary>
@@ -728,6 +731,7 @@ public sealed class ChatProxyService
         ChatCompletionRequest request,
         JsonArray toolSchemas,
         LocalInferenceChatPreparation preparation,
+        RenderedToolPromptReuse? renderedToolPrompt,
         CancellationToken cancellationToken)
     {
         if (preparation.Selection != null)
@@ -736,10 +740,29 @@ public sealed class ChatProxyService
                 request, toolSchemas, preparation, cancellationToken).ConfigureAwait(false);
         }
 
-        JsonObject payload = await PrepareProviderPayloadAsync(request, stream: false, cancellationToken).ConfigureAwait(false);
-        if (toolSchemas.Count > 0) payload["tools"] = toolSchemas.DeepClone();
-        return await _tokenCounter.TryCountRenderedChatPromptAsync(
-            _runtime.ProviderEndpoint, payload, cancellationToken).ConfigureAwait(false);
+        string endpoint = _runtime.ProviderEndpoint;
+        ExpectedPeerIdentity? before = renderedToolPrompt is not null ? ReadPromptCountLaunch() : null;
+        JsonObject payload;
+        if (toolSchemas.Count > 0)
+        {
+            payload = await PrepareMcpProviderPayloadAsync(request, cancellationToken).ConfigureAwait(false);
+            payload["tools"] = toolSchemas.DeepClone();
+        }
+        else payload = await PrepareProviderPayloadAsync(request, stream: false, cancellationToken).ConfigureAwait(false);
+        int? count = await _tokenCounter.TryCountRenderedChatPromptAsync(endpoint, payload, cancellationToken).ConfigureAwait(false);
+        renderedToolPrompt?.Observe(endpoint, before, ReadPromptCountLaunch(), payload, count);
+        return count;
+    }
+
+    private ExpectedPeerIdentity? ReadPromptCountLaunch() =>
+        !_runtime.UsesExternalProvider && LocalAiProcessManager.TryGetTextLaunchIdentity(out var identity) ? identity : null;
+
+    private ExpectedPeerIdentity? VerifyPromptCountLaunch()
+    {
+        if (ReadPromptCountLaunch() is not { } recorded ||
+            LocalAiProcessManager.GetVerifiedTextLaunchProcessId() != recorded.ProcessId || ReadPromptCountLaunch() != recorded)
+            return null;
+        return recorded;
     }
 
     internal static async Task<int?> CountDirectRenderedPromptAsync(
@@ -1088,19 +1111,25 @@ public sealed class ChatProxyService
         return true;
     }
 
+    private async Task<JsonObject> PrepareMcpProviderPayloadAsync(ChatCompletionRequest request, CancellationToken ct)
+    {
+        var payload = await PrepareProviderPayloadAsync(request, stream: true, ct).ConfigureAwait(false);
+        // This exact request also supplies the first rendered-count proof.
+        if (!_runtime.UsesExternalProvider)
+            payload["stream_options"] = new JsonObject { ["include_usage"] = true };
+        return payload;
+    }
+
     private async Task<StreamingMcpToolLoop> CreateMcpToolLoopAsync(
         ChatCompletionRequest request,
         JsonArray tools,
         IReadOnlyCollection<string> advertisedToolNames,
         int contextTokens,
         HttpResponse downstream,
+        RenderedToolPromptReuse? renderedToolPrompt,
         CancellationToken cancellationToken)
     {
-        JsonObject payload = await PrepareProviderPayloadAsync(request, stream: true, cancellationToken).ConfigureAwait(false);
-        // Same terminal usage frame as the plain stream (OpenAI-compatible clients and the /usage report read it); without it the
-        // tool-enabled path (every request that advertises tools) streamed timings but never a usage frame.
-        if (!_runtime.UsesExternalProvider)
-            payload["stream_options"] = new JsonObject { ["include_usage"] = true };
+        JsonObject payload = await PrepareMcpProviderPayloadAsync(request, cancellationToken).ConfigureAwait(false);
         return new StreamingMcpToolLoop(
             payload,
             tools,
@@ -1108,8 +1137,11 @@ public sealed class ChatProxyService
             {
                 if (contextTokens > ReplyReserveTokens)
                 {
-                    int? exact = await _tokenCounter.TryCountRenderedChatPromptAsync(
-                        _runtime.ProviderEndpoint, body, ct).ConfigureAwait(false);
+                    string endpoint = _runtime.ProviderEndpoint;
+                    int? reused = renderedToolPrompt is { HasProof: true }
+                        ? renderedToolPrompt.Take(endpoint, VerifyPromptCountLaunch(), body, ct) : null;
+                    int? exact = reused ?? await _tokenCounter.TryCountRenderedChatPromptAsync(endpoint, body, ct).ConfigureAwait(false);
+                    if (reused.HasValue) ChatPhaseTrace.Current?.MarkOnce("toolloop_count_reused");
                     int maximum = contextTokens - ReplyReserveTokens;
                     PromptExceedsContextException? growth = ChatProxyFailureResponse.CreateToolLoopGrowthFailure(exact, maximum);
                     if (growth is not null) throw growth;
