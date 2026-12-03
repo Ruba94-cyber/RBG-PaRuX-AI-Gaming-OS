@@ -124,7 +124,7 @@ public sealed partial class GameSaveBackupService
         string target = ValidateEmulatorSaveFolder(admittedFolder);
         try
         {
-            var plan = await BuildScopedReviewAsync(gameId, id, target, selected, RequireIdle, ct);
+            var (plan, _) = await BuildScopedReviewAsync(gameId, id, target, selected, RequireIdle, ct);
             RequireIdle();
             ValidateEmulatorSaveFolder(target);
             return plan;
@@ -139,7 +139,7 @@ public sealed partial class GameSaveBackupService
     private const long ScopedReviewZipBytes = ScopedReviewBytes + 1024 * 1024;
     internal const int ScopedReviewFiles = 128;
 
-    private static async Task<GameSaveRestorePlanDto> BuildScopedReviewAsync(string gameId, string id, string target,
+    private static async Task<(GameSaveRestorePlanDto Preview, ScopedEmulatorRestoreReviewedPlan Reviewed)> BuildScopedReviewAsync(string gameId, string id, string target,
         Manifest manifest, Action requireIdle, CancellationToken ct)
     {
         var changes = new List<ScopedEmulatorRestoreReviewedPlan.FileChange>();
@@ -172,9 +172,9 @@ public sealed partial class GameSaveBackupService
         }
         var reviewed = ScopedEmulatorRestoreReviewedPlan.Build(gameId, id, manifest.Backup.ArchiveSha256, target, changes);
         int count = items.Count(i => i.Action != "unchanged");
-        return new(id, true, count == 0 ? "The target already matches this backup."
+        return (new(id, true, count == 0 ? "The target already matches this backup."
             : count + " file(s) would be written in a restore. Preview only; nothing was changed.", items)
-            { ReviewedFingerprint = reviewed.Fingerprint };
+            { ReviewedFingerprint = reviewed.Fingerprint }, reviewed);
     }
 
     private static bool IsDeviceName(string part)
