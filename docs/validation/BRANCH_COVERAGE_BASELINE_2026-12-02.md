@@ -439,3 +439,27 @@ whole mandatory-suite acceptance result.
 | TRX | aa894686eb2e3ffafdc72d08e487cb92c57b1c100622d7d9903f6449ef386b23 |
 | Cobertura | 7b48931e574ed62856fed659b0ad8bd7056d1899564249d1d42f9c629f928ad8 |
 | Numeric gate | 865d83dfa8d49bb5a5776931af2594f4efb474f5f1e9ca768da0fbfc7c9f2111 |
+
+## Exact archive-session and recovery follow-up
+
+Clean source `6fdf4592750420cc4b3cab1019c3423b1082e98c` built Release on Linux
+with 0 errors and 582 warning emissions. The same six type patterns include
+the new archive stream adapter and the selected recovery cases. **2,104 PASS /
+1 FAIL / 6 explicit SKIP** of 2,111. The one failure was a retained source
+assertion still expecting the old unverified incremental repository call.
+A later correction is separate and cannot alter the result of this run.
+
+**3,371 / 4,127 branches (81.68%)**. Both the test process and the 90% numeric
+gate returned exit 1. The broader run on this clean, restored assembly is a
+separate diagnostic; no build acceptance, native or candidate claim follows
+from this coverage number. Inputs and assemblies were restored and hashed.
+
+| Evidence and verified restored inputs | SHA-256 |
+|---|---|
+| Tests DLL | 4b3735e53bf99fb697f7a422999090ca3459c20748f7c1ac85d247736470138e |
+| Core DLL | 9eb02f11b08477bd85ca3e72287bcc6356ccb53544f0c3a658840092981a1026 |
+| Filter | b6348ea41127de81ea2b3dcf0fb3519b2f48d87742e2547398f461efbfbc6a3c |
+| MVC manifest | b1c4a0de446f0d6d6a2b76f97d3bd494fae719bb1352aa11f90e3c0d14c926fa |
+| TRX | 65d8fcff6d272d6ef5ebbe99753f665c2c00aef52571bcebc44da426401a6752 |
+| Cobertura | a117997eee7eba2559fbc6addc7e06ad26e46619c19c800667beb2b96383acb2 |
+| Numeric gate | fad1f2b9ebb9946d8fb95de6fdc8770339b9934be53087c4b1a356fd68e326ec |

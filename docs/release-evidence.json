@@ -12,9 +12,9 @@
       "evidence": "validation/MANAGED_LINUX_BROAD_2026-12-03.md"
     },
     "criticalBranchCoverage": {
-      "commit": "f31163aff5dbe0c4dfe54fb5dbcdb675394f516c",
-      "covered": 3362,
-      "total": 4111,
+      "commit": "6fdf4592750420cc4b3cab1019c3423b1082e98c",
+      "covered": 3371,
+      "total": 4127,
       "evidence": "validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md"
     }
   },
