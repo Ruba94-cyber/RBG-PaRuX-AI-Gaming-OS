@@ -8,6 +8,23 @@ public sealed class DogfoodHarnessContractTests
     [DogfoodPowerShellFact]
     public async Task Acceptance_script_selftest_exercises_the_harness_refusal_and_verdict_contracts()
     {
+        var result = await RunAcceptanceSelfTestAsync();
+        Assert.True(result.ExitCode == 0, "The acceptance script self-test failed. stdout: " + result.Output + " stderr: " + result.Errors);
+        Assert.Contains("PASS", result.Output);
+    }
+
+    [NonWindowsDogfoodPowerShellFact]
+    public async Task Acceptance_script_refuses_non_Windows_before_starting_native_self_tests()
+    {
+        var result = await RunAcceptanceSelfTestAsync();
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("Dogfood acceptance requires Windows and a junction-capable temporary volume.",
+            result.Errors, StringComparison.Ordinal);
+        Assert.DoesNotContain("PASS", result.Output, StringComparison.Ordinal);
+    }
+
+    private static async Task<(int ExitCode, string Output, string Errors)> RunAcceptanceSelfTestAsync()
+    {
         string? powerShell = FindPowerShellOnPath();
         Assert.True(powerShell is not null, "PowerShell is not on PATH; the dogfood harness contract test requires pwsh or powershell.");
 
@@ -40,10 +57,7 @@ public sealed class DogfoodHarnessContractTests
             Assert.True(false, "The acceptance script self-test exceeded three minutes.");
         }
 
-        string output = await stdout;
-        string errors = await stderr;
-        Assert.True(process.ExitCode == 0, "The acceptance script self-test failed. stdout: " + output + " stderr: " + errors);
-        Assert.Contains("PASS", output);
+        return (process.ExitCode, await stdout, await stderr);
     }
 
     internal static string? FindPowerShellOnPath()
@@ -78,9 +92,21 @@ internal sealed class DogfoodPowerShellFactAttribute : FactAttribute
 {
     public DogfoodPowerShellFactAttribute()
     {
-        if (DogfoodHarnessContractTests.FindPowerShellOnPath() is null)
-        {
+        if (!OperatingSystem.IsWindows())
+            Skip = "Native dogfood acceptance requires Windows junction and process-tree behavior. NOT RUN on this host.";
+        else if (DogfoodHarnessContractTests.FindPowerShellOnPath() is null)
             Skip = "Neither pwsh nor powershell was found on PATH; the dogfood acceptance self-test did not run.";
-        }
+    }
+}
+
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+internal sealed class NonWindowsDogfoodPowerShellFactAttribute : FactAttribute
+{
+    public NonWindowsDogfoodPowerShellFactAttribute()
+    {
+        if (OperatingSystem.IsWindows())
+            Skip = "The unsupported-host refusal fixture applies only on a non-Windows host.";
+        else if (DogfoodHarnessContractTests.FindPowerShellOnPath() is null)
+            Skip = "PowerShell is unavailable; the unsupported-host refusal fixture did not run.";
     }
 }

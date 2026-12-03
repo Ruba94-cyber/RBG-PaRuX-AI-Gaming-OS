@@ -12,6 +12,14 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# The acceptance contract checks actual NTFS junctions, Windows path semantics
+# and Windows process-tree cleanup. Do not reach fixture or workspace operations
+# on a non-Windows host simply because pwsh happens to be installed there.
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    [Console]::Error.WriteLine('Dogfood acceptance requires Windows and a junction-capable temporary volume.')
+    exit 2
+}
+
 function Get-FullPath([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path) -or $Path -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$))') {
         throw 'Paths must be supplied as absolute paths.'
