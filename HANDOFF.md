@@ -14,7 +14,9 @@ Work already integrated and validated in selected scopes:
   before further publication, and requires an explicit retry after Gaming.
   Context Build also defers explicitly selected repository retrieval without
   deferring memory-only requests. Legacy and direct search already admitted
-  are not canceled; native load and FPS were not measured.
+  are not canceled; native load and FPS were not measured. The private stage
+  now binds derived links between files to their exact typed endpoints and
+  revision (74 managed tests); it still cannot promote into the live graph.
 - The Playnite launcher distinguishes Desktop and Fullscreen installations,
   keeps Locate available when one is missing and verifies the selected mode
   before launch or switching. The separate per-game PaRuX ZIP inventory is
