@@ -150,6 +150,12 @@ internal sealed class StreamingMcpToolLoop
             }
         }
         catch (OperationCanceledException) { throw; }
+        catch (PromptExceedsContextException refusal)
+        {
+            await WriteTerminalErrorAsync(refusal.Message, cancellationToken, PromptExceedsContextException.ErrorCode)
+                .ConfigureAwait(false);
+            return false;
+        }
         catch (Exception failure)
         {
             // Headers are already on the wire: a rethrow would end the stream with a clean-looking 200.
@@ -615,11 +621,14 @@ internal sealed class StreamingMcpToolLoop
         return "data: " + frame.ToJsonString() + "\n\n";
     }
 
-    private async Task WriteTerminalErrorAsync(string message, CancellationToken cancellationToken)
+    private async Task WriteTerminalErrorAsync(string message, CancellationToken cancellationToken, string? code = null)
     {
         try
         {
-            await _writeFrame("data: " + JsonSerializer.Serialize(new { error = new { message, type = "provider_error" } }) + "\n\n",
+            string json = code == null
+                ? JsonSerializer.Serialize(new { error = new { message, type = "provider_error" } })
+                : JsonSerializer.Serialize(new { error = new { message, type = "provider_error", code } });
+            await _writeFrame("data: " + json + "\n\n",
                 cancellationToken).ConfigureAwait(false);
             await _writeFrame("data: [DONE]\n\n", cancellationToken).ConfigureAwait(false);
         }

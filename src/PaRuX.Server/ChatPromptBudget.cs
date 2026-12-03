@@ -194,6 +194,16 @@ internal static class ChatPromptBudget
         return tightenedMessageContextTokens < currentMessageContextTokens;
     }
 
+    // The actual assembled provider request includes assistant tool arguments and
+    // tool results, not just the original chat messages or the first-round estimate.
+    internal static int EstimateMcpRoundTokens(JsonObject body)
+    {
+        int estimate = LocalProtocolCompatibilityEndpoints.EstimateInputTokens(body);
+        return (int)Math.Min(int.MaxValue, (long)estimate + CountFixedTokens(
+            new[] { body["response_format"]?.ToJsonString() ?? "", body["chat_template_kwargs"]?.ToJsonString() ?? "" },
+            PaRuX.Intelligence.ConversationWindowPlanner.EstimateTokens));
+    }
+
     /// <summary>User-visible statement of how the final prompt size was obtained when it was not exact.</summary>
     internal static string DescribeUnverifiedCount(
         RuntimeTokenCounter.CountBasis basis, int marginTokens, bool tightened)

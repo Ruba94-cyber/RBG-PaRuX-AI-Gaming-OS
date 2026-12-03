@@ -1142,26 +1142,26 @@ public sealed class ChatProxyService
         return new StreamingMcpToolLoop(
             payload,
             tools,
-            open: async (body, ct) =>
+            open: (body, ct) =>
             {
-                if (contextTokens > ReplyReserveTokens)
-                {
-                    string endpoint = _runtime.ProviderEndpoint;
-                    int? reused = renderedToolPrompt is { HasProof: true }
-                        ? renderedToolPrompt.Take(endpoint, VerifyPromptCountLaunch(), body, ct) : null;
-                    int? exact = reused ?? await _tokenCounter.TryCountRenderedChatPromptAsync(endpoint, body, ct).ConfigureAwait(false);
-                    if (reused.HasValue) ChatPhaseTrace.Current?.MarkOnce("toolloop_count_reused");
-                    int maximum = contextTokens - ReplyReserveTokens;
-                    PromptExceedsContextException? growth = ChatProxyFailureResponse.CreateToolLoopGrowthFailure(exact, maximum);
-                    if (growth is not null) throw growth;
-                    ChatPhaseTrace.Current?.MarkOnce("toolloop_count");
-                }
-                using var upstreamRequest = new HttpRequestMessage(HttpMethod.Post, _runtime.ProviderEndpoint + "/v1/chat/completions")
-                {
-                    Content = new StringContent(body.ToJsonString(JsonOptions), Encoding.UTF8, "application/json")
-                };
-                ExternalTextProviderService.ApplyRemoteAuthorization(upstreamRequest, _runtime.ProviderEndpoint);
-                return await Http.SendAsync(upstreamRequest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                string endpoint = _runtime.ProviderEndpoint;
+                return OpenMcpRoundWithinBudgetAsync(body, contextTokens,
+                    async (candidate, token) =>
+                    {
+                        int? reused = renderedToolPrompt is { HasProof: true }
+                            ? renderedToolPrompt.Take(endpoint, VerifyPromptCountLaunch(), candidate, token) : null;
+                        if (reused.HasValue) ChatPhaseTrace.Current?.MarkOnce("toolloop_count_reused");
+                        return reused ?? await _tokenCounter.TryCountRenderedChatPromptAsync(endpoint, candidate, token).ConfigureAwait(false);
+                    },
+                    async (candidate, token) =>
+                    {
+                        using var upstreamRequest = new HttpRequestMessage(HttpMethod.Post, endpoint + "/v1/chat/completions")
+                        {
+                            Content = new StringContent(candidate.ToJsonString(JsonOptions), Encoding.UTF8, "application/json")
+                        };
+                        ExternalTextProviderService.ApplyRemoteAuthorization(upstreamRequest, endpoint);
+                        return await Http.SendAsync(upstreamRequest, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                    }, ct, routeStillCurrent: () => string.Equals(endpoint, _runtime.ProviderEndpoint, StringComparison.Ordinal));
             },
             invokeTool: (name, args, ct) => _mcp.CallToolAsync(name, args, ct, advertisedToolNames,
                 DesktopOwnerRouteExtensions.IsDesktopOwner(downstream.HttpContext) && !_runtime.UsesExternalProvider ? request.ConversationId : null, downstream.HttpContext.Items["WorkbookTurnId"] as string,
@@ -1179,6 +1179,30 @@ public sealed class ChatProxyService
             MaxMcpToolCallsPerRound,
             MaxMcpToolCallsPerTurn,
             MaxMcpToolResultCharactersPerTurn);
+    }
+
+    internal static async Task<HttpResponseMessage> OpenMcpRoundWithinBudgetAsync(
+        JsonObject body, int contextTokens,
+        Func<JsonObject, CancellationToken, Task<int?>> tryCountRendered,
+        StreamingMcpToolLoop.OpenRound dispatch,
+        CancellationToken ct,
+        Func<bool>? routeStillCurrent = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (contextTokens > 0)
+        {
+            int? exact = await tryCountRendered(body, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            int maximum = Math.Max(0, contextTokens - ReplyReserveTokens);
+            int? estimate = exact.HasValue ? null : ChatPromptBudget.EstimateMcpRoundTokens(body);
+            PromptExceedsContextException? refusal = ChatProxyFailureResponse.CreateToolLoopGrowthFailure(exact, maximum, estimate);
+            if (refusal is not null) throw refusal;
+            ChatPhaseTrace.Current?.MarkOnce("toolloop_count");
+        }
+        ct.ThrowIfCancellationRequested();
+        if (routeStillCurrent?.Invoke() == false)
+            throw new InvalidOperationException("The chat runtime changed before the MCP prompt could be sent. Retry the request.");
+        return await dispatch(body, ct).ConfigureAwait(false);
     }
 
     internal static async Task StreamWithFallbackAsync(

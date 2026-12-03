@@ -101,22 +101,32 @@ internal static class ChatProxyFailureResponse
     }
 
     /// <summary>
-    /// The tool loop re-counts the provider payload after tool results are appended. Growth past the
-    /// safe input budget is a deterministic over-budget prompt, so it uses the same typed 413 failure
-    /// as the planner instead of a retryable 503.
+    /// Prefer an exact provider count. If it was unavailable, an assembled
+    /// prompt estimate may refuse admission but never becomes tokenizer evidence.
     /// </summary>
     internal static PromptExceedsContextException? CreateToolLoopGrowthFailure(
         int? exactRenderedPromptTokens,
-        int maximumRenderedPromptTokens)
+        int maximumRenderedPromptTokens,
+        int? estimatedPromptTokens = null)
     {
-        if (!exactRenderedPromptTokens.HasValue || exactRenderedPromptTokens.Value <= maximumRenderedPromptTokens)
-            return null;
+        if (exactRenderedPromptTokens is int exact)
+        {
+            if (exact <= maximumRenderedPromptTokens) return null;
+            return new PromptExceedsContextException(
+                "The MCP conversation needs " + exact.ToString("N0")
+                + " rendered input tokens, exceeding the safe "
+                + maximumRenderedPromptTokens.ToString("N0")
+                + "-token input budget. PaRuX stopped before sending an overflowing prompt; reduce tool output or use a larger-context model.");
+        }
 
+        int margin = ChatPromptBudget.UnverifiedSafetyMarginTokens(maximumRenderedPromptTokens);
+        if (estimatedPromptTokens is not int estimated || (long)estimated + margin <= maximumRenderedPromptTokens)
+            return null;
         return new PromptExceedsContextException(
-            "The MCP conversation grew to " + exactRenderedPromptTokens.Value.ToString("N0")
-            + " rendered input tokens after tool results, exceeding the safe "
-            + maximumRenderedPromptTokens.ToString("N0")
-            + "-token input budget. PaRuX stopped before sending an overflowing prompt; reduce tool output or use a larger-context model.");
+            "The runtime could not verify the MCP prompt size. The estimate is " + estimated.ToString("N0")
+            + " input tokens and is not exact. It does not fit the " + maximumRenderedPromptTokens.ToString("N0")
+            + "-token input budget with a " + margin.ToString("N0")
+            + "-token safety margin. Reduce tool output or use a larger-context model.");
     }
 
     internal static async Task WriteExceptionAsync(
