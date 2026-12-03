@@ -71,6 +71,12 @@ Work already integrated and validated in selected scopes:
   submission reached a PC: 141 JVM tests passed; Release lint 0 errors and
   22 warnings. The earlier exact unsigned APK is not the follow-up build.
 
+- Android Jobs cancellation now permits one request per exact active row and
+  separates request acknowledgment from Core-reported completion, failure or
+  cancellation. Delayed, missing and ambiguous reads do not allow silent
+  retry. `40d41273` has 147 passing JVM tests; the physical device and actual
+  PC cancellation remain NOT RUN.
+
 - Model Hub Start refresh no longer writes roles. Setup can explicitly choose an
   installed Chat model and only confirms the exact assignment reported by Core.
   The picker does not download or run verification automatically.

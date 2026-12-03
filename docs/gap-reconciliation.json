@@ -772,9 +772,9 @@
   {
     "id": "AUD-20261201-e2c2b583092319e6",
     "status": "OPEN",
-    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
-    "evidence": "PRX-AND-006: Jobs queue ownership and the separate Gallery lease are tested, and ChatScreen enforces the 8 MiB input limit. Jobs exposes cancel/ETA. Source review found a separate stale create-submission callback across Core replacement.",
-    "next_action": "Verify actual Jobs/Gallery on a phone, and fix the exact create-attempt ownership separately."
+    "review_commit": "40d41273c163b024b3cacb91e090eb510ddf5c1f",
+    "evidence": "PRX-AND-006, 006a and 006b: exact queue/create/cancel ownership, separate Gallery lease, 8 MiB input cap and visible ETA. Latest managed Android selected all 147 JVM tests, including six exact cancellation races; acknowledgment is not terminal.",
+    "next_action": "Verify on a paired physical phone and actual PC across route changes; observe the authoritative terminal media job and process shutdown with no duplicate request."
   },
   {
     "id": "AUD-20261201-30a41feac1b01754",
