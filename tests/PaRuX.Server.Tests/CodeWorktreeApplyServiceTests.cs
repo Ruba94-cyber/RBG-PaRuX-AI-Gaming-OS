@@ -340,7 +340,7 @@ public sealed class CodeWorktreeApplyServiceTests : IDisposable
         Assert.Contains("same directory", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
+    [WindowsFact("Requires cmd.exe and the existing Windows child process fixture.")]
     public async Task Timed_out_git_process_tree_is_stopped_and_exited_before_return()
     {
         var start = new ProcessStartInfo
@@ -529,5 +529,52 @@ public sealed class CodeWorktreeApplyServiceTests : IDisposable
     {
         try { Git(_repo, "worktree", "remove", "--force", _worktree); } catch { }
         try { Directory.Delete(_root, recursive: true); } catch { }
+    }
+}
+
+
+// This fixture deliberately does not construct a repository or launch Git. It only
+// observes the leaf that RunProcessAsync itself started, not any descendants.
+public sealed class CodeWorktreeApplyProcessFixtureTests
+{
+    private const string Sleep = "/bin/sleep";
+
+    [LinuxSleepFixtureFact]
+    public async Task Timed_out_owned_linux_leaf_exits_before_runner_returns()
+    {
+        var start = new ProcessStartInfo
+        {
+            FileName = Sleep,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add("6"); // finite fallback even if the helper does not stop its child
+
+        CodeWorktreeApplyService.GitProcessRunResult result = await CodeWorktreeApplyService.RunProcessAsync(
+            start, TimeSpan.FromMilliseconds(250), CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(4));
+
+        Assert.True(result.TimedOut, result.Error);
+        Assert.True(result.ProcessId > 0);
+        Assert.Empty(result.Output);
+        Assert.Contains("Git command timed out", result.Error, StringComparison.Ordinal);
+        try
+        {
+            // The PID is from this test's successful start and is only observed, never killed here.
+            using var child = Process.GetProcessById(result.ProcessId);
+            Assert.True(child.HasExited, "The owned sleeper was still running after the helper returned.");
+        }
+        catch (ArgumentException) { } // the launched process has already been reaped
+    }
+
+    private sealed class LinuxSleepFixtureFactAttribute : FactAttribute
+    {
+        public LinuxSleepFixtureFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux() || !File.Exists(Sleep))
+                Skip = "Requires the local Linux /bin/sleep fixture; no process assertions ran.";
+        }
     }
 }
