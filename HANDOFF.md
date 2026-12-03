@@ -58,7 +58,7 @@ Work already integrated and validated in selected scopes:
   manifest. Actual migration on Android is NOT RUN. A later pairing fix preserves
   the QR-approved LAN certificate identity and rejects tunnel updates from a
   replaced pairing (133 JVM passes and an [unsigned technical APK](docs/validation/ANDROID_PAIRING_UNSIGNED_2026-12-03.md)
-  from exact `1a2bec71`); actual paired PCs and phone still require validation.
+  from exact `1a2bec71`). [A newer Stop fix](docs/validation/ANDROID_STOP_UNSIGNED_2026-12-03.md) keeps interrupted turns session-only (135 JVM tests and an exact unsigned APK at `936efbc0`); paired PCs and phone still require validation.
 
 - Model Hub Start refresh no longer writes roles. Setup can explicitly choose an
   installed Chat model and only confirms the exact assignment reported by Core.
