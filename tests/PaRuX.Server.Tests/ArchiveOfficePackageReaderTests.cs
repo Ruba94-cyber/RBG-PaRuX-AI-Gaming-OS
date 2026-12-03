@@ -58,6 +58,87 @@ public sealed class ArchiveOfficePackageReaderTests
             [SheetPart] = Sheet(rows)
         };
 
+    private const string StyledReportPart = "xl/worksheets/Report_2026-Q4.xml";
+
+    private static Dictionary<string, string> StyledWorkbook(string firstRows, string laterRows)
+    {
+        var parts = Workbook(firstRows);
+        parts["[Content_Types].xml"] =
+            "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'>" +
+            "<Default Extension='rels' ContentType='application/vnd.openxmlformats-package.relationships+xml'/>" +
+            "<Default Extension='xml' ContentType='application/xml'/>" +
+            "<Override PartName='/xl/workbook.xml' ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'/>" +
+            "<Override PartName='/xl/styles.xml' ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml'/>" +
+            "<Override PartName='/" + SheetPart + "' ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'/>" +
+            "<Override PartName='/" + StyledReportPart + "' ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'/>" +
+            "</Types>";
+        parts["xl/workbook.xml"] = Book(NamedSheet("report") +
+            "<sheet name='Quarterly report' sheetId='2' r:id='quarter' state='visible'/>");
+        parts[BookRels] = Rels(Relation("report", "worksheet", "worksheets/report.xml") +
+            $"<Relationship Id='quarter' Type='{Rel}/worksheet' TargetMode='Internal' Target='worksheets/Report_2026-Q4.xml'/>" +
+            Relation("styles", "styles", "styles.xml"));
+        parts["xl/styles.xml"] = $"<styleSheet xmlns='{SheetNs}'>" +
+            "<fonts count='1'><font/></fonts>" +
+            "<fills count='2'><fill><patternFill patternType='none'/></fill><fill><patternFill patternType='gray125'/></fill></fills>" +
+            "<borders count='1'><border/></borders>" +
+            "<cellStyleXfs count='1'><xf numFmtId='0' fontId='0' fillId='0' borderId='0'/></cellStyleXfs>" +
+            "<cellXfs count='2'><xf numFmtId='0' fontId='0' fillId='0' borderId='0' xfId='0'/>" +
+            "<xf numFmtId='9' fontId='0' fillId='0' borderId='0' xfId='0' applyNumberFormat='1'/></cellXfs>" +
+            "<cellStyles count='1'><cellStyle name='Normal' xfId='0' builtinId='0'/></cellStyles></styleSheet>";
+        parts[StyledReportPart] = Sheet(laterRows);
+        return parts;
+    }
+
+    [Fact]
+    public void Workbook_styled_empty_and_formula_only_rows_do_not_create_citations()
+    {
+        var parts = StyledWorkbook(
+            "<row r='1'><c r='A1' s='1'/><c r='C1'><f>1+2</f><v>3</v></c>" +
+            "<c r='D1' t='inlineStr'><is><t/></is></c></row>",
+            "<row r='12'><c s='1'/><c t='inlineStr'><is><t>Quarterly stationery</t></is></c></row>");
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default) { ArchiveMemberPath = ["report.xlsx"] };
+        Assert.True(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        var segment = Assert.Single(sink.Build("fixture.xlsx", "archive").Segments);
+        Assert.Equal("B12=Quarterly stationery", segment.Text);
+        Assert.Equal("B12", segment.Position.CellRange);
+        Assert.Equal(StyledReportPart, segment.Position.Sheet);
+        Assert.Equal(new[] { "report.xlsx" }, segment.Position.ArchiveMemberPath.ToArray());
+        long visitedXmlBytes = new[] { "_rels/.rels", "xl/workbook.xml", BookRels, SheetPart, StyledReportPart }
+            .Sum(name => (long)Encoding.UTF8.GetByteCount(parts[name]));
+        Assert.Equal(visitedXmlBytes, sink.ExpandedBytes); // the stylesheet was not opened
+    }
+
+    [Fact]
+    public void Workbook_exhausted_shared_text_budget_does_not_open_a_later_visible_sheet()
+    {
+        const string unread = "xl/worksheets/later.xml";
+        var parts = StyledWorkbook(
+            "<row r='1'><c r='A1' t='inlineStr'><is><t>first</t></is></c></row>",
+            "<row r='3'><c r='A3' t='inlineStr'><is><t>retained prefix and remainder</t></is></c></row>");
+        parts["xl/workbook.xml"] = parts["xl/workbook.xml"].Replace("</sheets>",
+            "<sheet name='Later' sheetId='3' r:id='later' state='visible'/></sheets>", StringComparison.Ordinal);
+        parts[BookRels] = parts[BookRels].Replace("</Relationships>",
+            Relation("later", "worksheet", "worksheets/later.xml") + "</Relationships>", StringComparison.Ordinal);
+        parts["[Content_Types].xml"] = parts["[Content_Types].xml"].Replace("</Types>",
+            "<Override PartName='/" + unread + "' ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'/></Types>",
+            StringComparison.Ordinal);
+        parts[unread] = Sheet("<row r='1'><c r='A1' t='inlineStr'><is><t>later visible text</t></is></c></row>");
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(new ExtractionLimits(MaxCharacters: 20), default);
+        Assert.True(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        Assert.True(sink.Exhausted);
+        var doc = sink.Build("fixture.xlsx", "archive");
+        Assert.True(doc.Truncated);
+        Assert.Collection(doc.Segments,
+            first => { Assert.Equal("A1=first", first.Text); Assert.Equal(SheetPart, first.Position.Sheet); },
+            second => { Assert.Equal("A3=retained", second.Text); Assert.Equal("A3", second.Position.CellRange);
+                Assert.Equal(StyledReportPart, second.Position.Sheet); });
+        long visitedXmlBytes = new[] { "_rels/.rels", "xl/workbook.xml", BookRels, SheetPart, StyledReportPart }
+            .Sum(name => (long)Encoding.UTF8.GetByteCount(parts[name]));
+        Assert.Equal(visitedXmlBytes, sink.ExpandedBytes); // later sheet must not be opened
+    }
+
     private static string Slide(string data, string p = PptNs, string a = DrawingNs) =>
         $"<p:sld xmlns:p='{p}' xmlns:a='{a}'>{data}</p:sld>";
     private static string Paragraph(string text) => $"<a:p><a:r><a:t>{text}</a:t></a:r></a:p>";

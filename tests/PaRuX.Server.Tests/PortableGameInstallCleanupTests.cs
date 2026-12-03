@@ -86,6 +86,44 @@ public sealed class PortableGameInstallCleanupTests : IDisposable
     }
 
     [Fact]
+    public async Task Empty_selected_entry_cleans_staging_and_allows_a_corrected_retry()
+    {
+        string archive = Path.Combine(_root, "empty-entry.zip");
+        using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+        {
+            zip.CreateEntry("bin/Fixture.exe");
+            using var notes = new StreamWriter(zip.CreateEntry("README.txt").Open());
+            notes.Write("inert fixture documentation");
+        }
+        string hash = Sha(archive);
+        var library = new ManualGameLibrary(LibraryPath);
+        var installer = NewService(library);
+        string unrelated = AddUnrelatedFile();
+        string unrelatedFile = Path.Combine(unrelated, "keep.txt");
+
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            installer.InstallAsync(archive, hash, "bin/Fixture.exe", "Fixture", default));
+
+        Assert.Equal("The selected game executable is missing or linked.", failure.Message);
+        Assert.Empty(library.List());
+        Assert.Empty(Directory.EnumerateDirectories(GameRoot, "*.partial"));
+        Assert.Equal(unrelated, Assert.Single(Directory.GetDirectories(GameRoot)));
+        Assert.Equal("existing user-owned bytes", File.ReadAllText(unrelatedFile));
+        Assert.Equal(hash, Sha(archive));
+
+        string corrected = FixtureArchive();
+        string correctedHash = Sha(corrected);
+        var installed = await installer.InstallAsync(corrected, correctedHash, "bin/Fixture.exe", "Fixture", default);
+
+        Assert.Equal(installed.Id, Assert.Single(library.List()).Id);
+        Assert.Equal("inert placeholder bytes", File.ReadAllText(installed.ExecutablePath));
+        Assert.Empty(Directory.EnumerateDirectories(GameRoot, "*.partial"));
+        Assert.Equal("existing user-owned bytes", File.ReadAllText(unrelatedFile));
+        Assert.Equal(hash, Sha(archive));
+        Assert.Equal(correctedHash, Sha(corrected));
+    }
+
+    [Fact]
     public async Task Removing_library_metadata_at_completion_does_not_delete_the_successful_install()
     {
         string archive = FixtureArchive();
