@@ -74,6 +74,40 @@ public sealed class GameSaveBackupSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Existing_pair_counts_presence_without_reading_payload_but_not_with_a_different_length()
+    {
+        var a = Pc("A");
+        var b = Pc("B");
+        string id = await Backup(a, "Slot", "original archive");
+        string mirror = Mirror();
+        a.SetSyncFolder(mirror);
+        b.SetSyncFolder(mirror);
+        Assert.Equal(1, (await a.SyncAsync(default)).Pushed);
+
+        string zip = Path.Combine(mirror, "PaRuX-save-backups", "save-" + id + ".zip");
+        byte[] bytes = File.ReadAllBytes(zip);
+        byte[] sameLength = new byte[bytes.Length];
+        File.WriteAllBytes(zip, sameLength);
+        var present = await a.SyncAsync(default);
+        Assert.Equal(1, present.AlreadyThere); // no hashing/inflating a no-op
+        Assert.Equal(0, present.Pushed);
+        Assert.Equal(sameLength, File.ReadAllBytes(zip));
+
+        var refusedImport = await b.SyncAsync(default);
+        Assert.Equal(0, refusedImport.Pulled); // actual new transfer still verifies all bytes
+        Assert.Single(refusedImport.Problems);
+        Assert.Empty(b.List());
+
+        byte[] differentLength = new byte[bytes.Length + 1];
+        File.WriteAllBytes(zip, differentLength);
+        var different = await a.SyncAsync(default);
+        Assert.Equal(0, different.AlreadyThere);
+        Assert.Equal(0, different.Pushed);
+        Assert.Single(different.Problems);
+        Assert.Equal(differentLength, File.ReadAllBytes(zip));
+    }
+
+    [Fact]
     public async Task A_mirror_archive_that_was_tampered_with_is_refused_and_leaves_nothing_behind()
     {
         var a = Pc("A"); var b = Pc("B");
@@ -92,6 +126,81 @@ public sealed class GameSaveBackupSyncTests : IDisposable
         Assert.NotEmpty(result.Problems);
         Assert.Empty(b.List());
         Assert.Empty(Directory.GetFiles(Path.Combine(_root, "B", "backups"), "save-*"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_existing_orphan_archive_is_neither_adopted_nor_deleted_in_either_direction(bool fromMirror)
+    {
+        var a = Pc("A");
+        var b = Pc("B");
+        string id = await Backup(a, "Slot", "portable backup");
+        string mirror = Mirror();
+        a.SetSyncFolder(mirror);
+        b.SetSyncFolder(mirror);
+        string mirrorData = Directory.CreateDirectory(Path.Combine(mirror, "PaRuX-save-backups")).FullName;
+        if (fromMirror) Assert.Equal(1, (await a.SyncAsync(default)).Pushed);
+        string destination = fromMirror
+            ? Directory.CreateDirectory(Path.Combine(_root, "B", "backups")).FullName
+            : mirrorData;
+        string zip = Path.Combine(destination, "save-" + id + ".zip");
+        string json = Path.Combine(destination, "save-" + id + ".json");
+        byte[] owned = "previously retained user backup bytes"u8.ToArray();
+        File.WriteAllBytes(zip, owned);
+
+        GameSaveSyncResultDto result = await (fromMirror ? b : a).SyncAsync(default);
+
+        Assert.Equal(0, result.Pulled);
+        Assert.Equal(0, result.Pushed);
+        Assert.Single(result.Problems);
+        Assert.Equal(owned, File.ReadAllBytes(zip));
+        Assert.False(File.Exists(json));
+        Assert.Empty(Directory.EnumerateFiles(destination, ".parux-save-sync-*"));
+        Assert.True((await a.VerifyAsync(id, default)).Valid);
+    }
+
+    [Fact]
+    public async Task A_manifest_collision_after_verified_archive_publication_preserves_both_files_for_owner_review()
+    {
+        var a = Pc("A");
+        string id = await Backup(a, "Slot", "archive bytes");
+        string mirror = Mirror();
+        a.SetSyncFolder(mirror);
+        string mirrorData = Directory.CreateDirectory(Path.Combine(mirror, "PaRuX-save-backups")).FullName;
+        string zip = Path.Combine(mirrorData, "save-" + id + ".zip");
+        string json = Path.Combine(mirrorData, "save-" + id + ".json");
+        string backup = Path.Combine(_root, "A", "backups", "save-" + id + ".zip");
+        byte[] expected = File.ReadAllBytes(backup);
+        bool appeared = false;
+        bool ObserveLocalWriter()
+        {
+            if (!appeared && File.Exists(zip) && !File.Exists(json))
+            {
+                // Another ordinary writer wins the destination name at the
+                // manifest publication boundary, without touching the ZIP.
+                using var occupied = new FileStream(json, FileMode.CreateNew);
+                occupied.Write("other owner metadata"u8);
+                appeared = true;
+            }
+            return false;
+        }
+        var service = new GameSaveBackupService(Path.GetDirectoryName(backup)!, ObserveLocalWriter, () => CancellationToken.None);
+
+        GameSaveSyncResultDto result = await service.SyncAsync(default);
+
+        Assert.True(appeared);
+        Assert.Equal(0, result.Pushed);
+        Assert.Single(result.Problems);
+        Assert.Equal(expected, File.ReadAllBytes(zip));
+        Assert.Equal("other owner metadata", File.ReadAllText(json));
+        Assert.Empty(Directory.EnumerateFiles(mirrorData, ".parux-save-sync-*"));
+        Assert.True((await a.VerifyAsync(id, default)).Valid);
+
+        GameSaveSyncResultDto repeated = await a.SyncAsync(default);
+        Assert.Equal(0, repeated.Pushed);
+        Assert.Equal(0, repeated.AlreadyThere);
+        Assert.Single(repeated.Problems);
     }
 
     [Fact]

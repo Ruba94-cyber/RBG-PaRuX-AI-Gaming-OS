@@ -385,10 +385,10 @@ public sealed partial class GameSaveBackupService
     }
 
     private async Task<GameSaveVerificationDto> VerifyManifestAsync(string id, Manifest? manifest, CancellationToken ct,
-        Func<bool>? gameRunning, long? scopedArchiveLimit = null)
+        Func<bool>? gameRunning, long? scopedArchiveLimit = null, string? archivePath = null)
     {
         bool Active() => _gaming() || gameRunning?.Invoke() == true;
-        string path = Path.Combine(_root, "save-" + id + ".zip");
+        string path = archivePath ?? Path.Combine(_root, "save-" + id + ".zip");
         if (manifest is null || !File.Exists(path) ||
             (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
             new FileInfo(path).Length > (scopedArchiveLimit ?? MaxBytes + 16L * 1024 * 1024))

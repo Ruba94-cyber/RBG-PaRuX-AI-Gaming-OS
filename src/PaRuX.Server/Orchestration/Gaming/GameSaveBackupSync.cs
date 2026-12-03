@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using PaRuX.Contracts;
 
@@ -71,12 +70,28 @@ public sealed partial class GameSaveBackupService
         if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
         string? configured = ReadSyncConfig();
         if (configured is null) throw new InvalidDataException("Choose a sync folder first.");
-        string target = Path.Combine(ValidateSyncFolder(configured), SyncSubfolder);
-        Directory.CreateDirectory(target);
-        Directory.CreateDirectory(_root);
-        CheckLocalDirectory(_root);
-
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
+        string mirror = ValidateSyncFolder(configured);
+        EnsurePlainSyncDirectory(mirror);
+        string target = Path.Combine(mirror, SyncSubfolder);
+        if (!Directory.Exists(_root))
+        {
+            // Validate the existing local ancestor before making the backup
+            // directory, then validate the exact new directory before any files.
+            string ancestor = Path.GetDirectoryName(_root)!;
+            while (!Directory.Exists(ancestor))
+                ancestor = Path.GetDirectoryName(ancestor)
+                    ?? throw new InvalidDataException("The managed backup directory has no readable local ancestor.");
+            CheckLocalDirectory(ancestor);
+            RequireSyncIdle(linked.Token);
+            Directory.CreateDirectory(_root);
+        }
+        CheckLocalDirectory(_root);
+        RequireSyncIdle(linked.Token);
+        using var lease = await AcquireLeaseAsync(linked.Token);
+        RequireSyncIdle(linked.Token);
+        Directory.CreateDirectory(target);
+        EnsurePlainSyncDirectory(target);
         int pushed = 0, pulled = 0, already = 0;
         var problems = new List<string>();
         // Games whose histories forked are not merged silently: both sides' newer backups stay where they are until the owner chooses.
@@ -87,17 +102,16 @@ public sealed partial class GameSaveBackupService
         {
             linked.Token.ThrowIfCancellationRequested();
             if (_gaming()) throw new InvalidOperationException("Gaming interrupted the sync.");
-            string zipName = "save-" + backup.Id + ".zip", jsonName = "save-" + backup.Id + ".json";
-            if (File.Exists(Path.Combine(target, jsonName)) && File.Exists(Path.Combine(target, zipName))) { already++; continue; }
             if (held.Contains(backup.Id)) continue;
             try
             {
-                await CopyVerifiedAsync(Path.Combine(_root, zipName), Path.Combine(target, zipName), backup.ArchiveSha256, linked.Token);
-                CopyPlain(Path.Combine(_root, jsonName), Path.Combine(target, jsonName));   // the manifest last: its presence marks a complete backup
-                pushed++;
+                if (await TransferSyncPairAsync(backup.Id, _root, target, allowAlreadyThere: true, linked.Token))
+                    pushed++;
+                else
+                    already++;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-            { problems.Add("Could not copy " + Shorten(backup.Id) + " to the sync folder."); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+            { problems.Add("Could not copy " + Shorten(backup.Id) + " to the sync folder. Existing files were preserved; review incomplete backup pairs separately."); }
         }
 
         // Pull: mirror backups this PC lacks.
@@ -112,58 +126,152 @@ public sealed partial class GameSaveBackupService
             string remoteZip = Path.Combine(target, "save-" + id + ".zip");
             if (!File.Exists(remoteZip)) continue;
             if (local.Count >= MaxArchives) { problems.Add("The local capacity of 100 backups was reached."); break; }
-            string localZip = Path.Combine(_root, "save-" + id + ".zip"), localJson = Path.Combine(_root, "save-" + id + ".json");
             try
             {
-                CopyPlain(remoteZip, localZip);
-                CopyPlain(manifestPath, localJson);
-                GameSaveVerificationDto verdict = await VerifyAsync(id, linked.Token);
-                if (!verdict.Valid)
-                {
-                    TryDelete(localZip); TryDelete(localJson);
-                    problems.Add("Skipped " + Shorten(id) + ": " + verdict.Message);
-                    continue;
-                }
+                await TransferSyncPairAsync(id, target, _root, allowAlreadyThere: false, linked.Token);
                 local.Add(id);
                 pulled++;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-            {
-                TryDelete(localZip); TryDelete(localJson);
-                problems.Add("Could not bring " + Shorten(id) + " from the sync folder.");
-            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+            { problems.Add("Could not bring " + Shorten(id) + " from the sync folder. Existing files were preserved; review incomplete backup pairs separately."); }
         }
         return new GameSaveSyncResultDto(pushed, pulled, already, problems) { Conflicts = heldLabels };
     }
 
     private static string Shorten(string id) => id.Length > 8 ? id[..8] : id;
 
-    private static void TryDelete(string path)
+    private static void EnsurePlainSyncDirectory(string path)
     {
-        try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        // A mirror may be a user-selected NAS; retain that policy while
+        // refusing reparse directories, including a redirected mirror subfolder.
+        for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
+        {
+            FileAttributes attributes = File.GetAttributes(current);
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                throw new InvalidDataException("A sync directory is missing, linked or not a directory.");
+        }
     }
 
-    private static void CopyPlain(string from, string to)
+    private static bool SyncPathOccupied(string path)
     {
-        if (File.Exists(to)) return;   // never overwrite
-        string temp = to + ".partial";
-        File.Copy(from, temp, overwrite: true);
-        File.Move(temp, to);
+        try { _ = File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        // A missing parent or lack of permission is not proof of an empty slot.
     }
 
-    private static async Task CopyVerifiedAsync(string from, string to, string expectedSha256, CancellationToken ct)
+    private async Task<bool> TransferSyncPairAsync(string id, string from, string to, bool allowAlreadyThere, CancellationToken ct)
     {
-        if (File.Exists(to)) return;
-        string temp = to + ".partial";
+        RequireSyncIdle(ct);
+        const long maxArchiveBytes = MaxBytes + 16L * 1024 * 1024;
+        EnsurePlainSyncDirectory(from);
+        EnsurePlainSyncDirectory(to);
+        string stem = "save-" + id;
+        string sourceJson = Path.Combine(from, stem + ".json");
+        string sourceZip = Path.Combine(from, stem + ".zip");
+        string finalJson = Path.Combine(to, stem + ".json");
+        string finalZip = Path.Combine(to, stem + ".zip");
+        bool occupiedJson = SyncPathOccupied(finalJson), occupiedZip = SyncPathOccupied(finalZip);
+        if (occupiedJson || occupiedZip)
+        {
+            if (!allowAlreadyThere || !occupiedJson || !occupiedZip)
+                throw new InvalidDataException("A destination backup filename is already occupied.");
+
+            Manifest? source = ReadManifestIn(from, id);
+            Manifest? destination = ReadManifestIn(to, id);
+            if (source is null || destination is null || source.Backup != destination.Backup ||
+                source.ImportedGameId != destination.ImportedGameId || !source.Items.SequenceEqual(destination.Items))
+                throw new InvalidDataException("The destination pair does not match the local backup.");
+            // AlreadyThere is presence, not integrity acceptance. Do not
+            // stream or inflate existing backups on every no-op sync; use
+            // explicit Verify to establish archive and per-file integrity.
+            using var sourceArchive = OpenScopedRegularFile(sourceZip);
+            using var destinationArchive = OpenScopedRegularFile(finalZip);
+            long size = sourceArchive.Length;
+            if (size <= 0 || size > maxArchiveBytes || destinationArchive.Length != size)
+                throw new InvalidDataException("The destination archive size does not match the local backup.");
+            RequireSyncIdle(ct);
+            return false;
+        }
+
+        // Random, create-new, same-volume staging names do not match the
+        // canonical save-* listing. Verify the exact staged pair first.
+        string stage = Path.Combine(to, ".parux-save-sync-" + Guid.NewGuid().ToString("N"));
+        string stagedJson = stage + ".json", stagedZip = stage + ".zip";
+        bool ownsJson = false, ownsZip = false;
         try
         {
-            File.Copy(from, temp, overwrite: true);
-            await using var stream = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous);
-            string digest = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
-            if (!digest.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("The copied archive does not match its checksum.");
+            RequireSyncIdle(ct);
+            await using (var output = new FileStream(stagedJson, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+            {
+                ownsJson = true;
+                await CopyBoundedSyncFileAsync(sourceJson, output, MaxManifestBytes, ct);
+            }
+            Manifest? manifest;
+            await using (var input = OpenScopedRegularFile(stagedJson))
+                manifest = ValidateManifest(await JsonSerializer.DeserializeAsync<Manifest>(input, cancellationToken: ct), id);
+            if (manifest is null) throw new InvalidDataException("The staged manifest was not verified.");
+
+            EnsurePlainSyncDirectory(to);
+            RequireSyncIdle(ct);
+            await using (var output = new FileStream(stagedZip, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+            {
+                ownsZip = true;
+                await CopyBoundedSyncFileAsync(sourceZip, output, maxArchiveBytes, ct);
+            }
+            var verdict = await VerifyManifestAsync(id, manifest, ct, gameRunning: null,
+                scopedArchiveLimit: maxArchiveBytes, archivePath: stagedZip);
+            RequireSyncIdle(ct);
+            if (!verdict.Valid) throw new InvalidDataException("The staged backup was not verified.");
+
+            EnsurePlainSyncDirectory(to);
+            if (SyncPathOccupied(finalJson) || SyncPathOccupied(finalZip))
+                throw new InvalidDataException("A destination backup filename became occupied.");
+
+            File.Move(stagedZip, finalZip, overwrite: false);
+            ownsZip = false;
+            // A manifest is the completion marker. If publication fails or
+            // stops here, leave even our archive untouched; it may already
+            // be observed by a sync client. Never retract a canonical name.
+            RequireSyncIdle(ct);
+            File.Move(stagedJson, finalJson, overwrite: false);
+            ownsJson = false;
+            return true;
         }
-        catch { TryDelete(temp); throw; }
-        File.Move(temp, to);
+        finally
+        {
+            if (ownsJson) DeleteOwnedSyncStaging(stagedJson);
+            if (ownsZip) DeleteOwnedSyncStaging(stagedZip);
+        }
+    }
+
+    private void RequireSyncIdle(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_gaming()) throw new InvalidOperationException("Gaming interrupted the sync.");
+    }
+
+    private async Task CopyBoundedSyncFileAsync(string path, FileStream output, long cap, CancellationToken ct)
+    {
+        await using var input = OpenScopedRegularFile(path);
+        long expected = input.Length;
+        if (expected <= 0 || expected > cap)
+            throw new InvalidDataException("A sync input has an invalid size.");
+        byte[] buffer = new byte[65536];
+        long remaining = expected;
+        while (remaining > 0)
+        {
+            RequireSyncIdle(ct);
+            int read = await input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), ct);
+            if (read == 0) throw new InvalidDataException("A sync input shrank during copy.");
+            await output.WriteAsync(buffer.AsMemory(0, read), ct);
+            remaining -= read;
+        }
+        if (input.Length != expected || await input.ReadAsync(buffer.AsMemory(0, 1), ct) != 0)
+            throw new InvalidDataException("A sync input grew during copy.");
+    }
+
+    private static void DeleteOwnedSyncStaging(string path)
+    {
+        try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }
