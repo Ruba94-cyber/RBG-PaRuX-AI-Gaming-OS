@@ -101,7 +101,7 @@ public sealed class McpRoundPromptBudgetTests
         const string selected = "original-local-runtime";
         string current = selected;
         int sends = 0;
-        InvalidOperationException refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        McpRouteChangedException refusal = await Assert.ThrowsAsync<McpRouteChangedException>(() =>
             ChatProxyService.OpenMcpRoundWithinBudgetAsync(new JsonObject(), Context,
                 (_, _) => { current = "new-local-runtime"; return Task.FromResult<int?>(250); },
                 (_, _) => { sends++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)); }, default,

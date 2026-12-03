@@ -46,6 +46,7 @@ internal sealed class StreamingMcpToolLoop
     private readonly OpenRound _open;
     private readonly Func<string, string, CancellationToken, Task<string>> _invokeTool;
     private readonly Func<string, CancellationToken, Task> _writeFrame;
+    private readonly Action<CancellationToken>? _verifyRoute;
     private const int MaxPendingCallsPerRound = 64;
     private const int MaxToolNameCharacters = 128;
     private readonly int _maxCallsPerRound;
@@ -67,7 +68,8 @@ internal sealed class StreamingMcpToolLoop
         Func<string, CancellationToken, Task> writeFrame,
         int maxCallsPerRound,
         int maxCallsPerTurn,
-        int maxToolResultCharactersPerTurn)
+        int maxToolResultCharactersPerTurn,
+        Action<CancellationToken>? verifyRoute = null)
     {
         _payload = payload;
         _tools = tools;
@@ -75,6 +77,7 @@ internal sealed class StreamingMcpToolLoop
         _open = open;
         _invokeTool = invokeTool;
         _writeFrame = writeFrame;
+        _verifyRoute = verifyRoute;
         _maxCallsPerRound = maxCallsPerRound;
         _maxCallsPerTurn = maxCallsPerTurn;
         _toolResultCharactersRemaining = maxToolResultCharactersPerTurn;
@@ -106,6 +109,7 @@ internal sealed class StreamingMcpToolLoop
         {
             for (int round = 0; ; round++)
             {
+                _verifyRoute?.Invoke(cancellationToken);
                 bool toolsAllowed = round < MaxToolRounds && !_forceNoTools;
                 if (response == null)
                 {
@@ -150,6 +154,12 @@ internal sealed class StreamingMcpToolLoop
             }
         }
         catch (OperationCanceledException) { throw; }
+        catch (McpRouteChangedException changed)
+        {
+            await WriteTerminalErrorAsync(changed.Message, cancellationToken, McpRouteChangedException.ErrorCode)
+                .ConfigureAwait(false);
+            return false;
+        }
         catch (PromptExceedsContextException refusal)
         {
             await WriteTerminalErrorAsync(refusal.Message, cancellationToken, PromptExceedsContextException.ErrorCode)
@@ -299,8 +309,12 @@ internal sealed class StreamingMcpToolLoop
                 cancellationToken).ConfigureAwait(false);
 
         // 3. Execute what is valid.
+        _verifyRoute?.Invoke(cancellationToken);
         IReadOnlyList<McpToolCallBatchExecutor.Result> results = await McpToolCallBatchExecutor.ExecuteAsync(
             admittedCalls, _invokeTool, cancellationToken).ConfigureAwait(false);
+        // The executor maps ordinary tool exceptions to result text. A witnessed route
+        // change stays latched and stops the turn here rather than forwarding that result.
+        _verifyRoute?.Invoke(cancellationToken);
         _toolCallsUsed += admittedCalls.Count;
 
         var nameById = prepared.ToDictionary(p => p.Id, p => p.Name, StringComparer.Ordinal);

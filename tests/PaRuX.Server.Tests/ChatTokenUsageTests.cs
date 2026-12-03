@@ -159,11 +159,17 @@ public sealed class ChatTokenUsageSourceContractTests
     [Fact]
     public void Server_requests_the_usage_frame_only_from_the_managed_local_runtime()
     {
-        string source = Read("src", "PaRuX.Server", "ChatProxyService.cs");
-        Assert.Contains("[\"stream_options\"] = new JsonObject { [\"include_usage\"] = true }", source, StringComparison.Ordinal);
-        int guard = source.IndexOf("if (!_runtime.UsesExternalProvider)\n            streamPayload[\"stream_options\"]", StringComparison.Ordinal);
-        int guardCrLf = source.IndexOf("if (!_runtime.UsesExternalProvider)\r\n            streamPayload[\"stream_options\"]", StringComparison.Ordinal);
-        Assert.True(guard >= 0 || guardCrLf >= 0, "include_usage must be limited to the managed local runtime");
+        string source = Read("src", "PaRuX.Server", "ChatProxyService.cs").Replace("\r\n", "\n");
+        int open = source.IndexOf("private async Task<HttpResponseMessage> OpenUpstreamAsync(", StringComparison.Ordinal);
+        Assert.True(open > 0);
+        int send = source.IndexOf("HttpResponseMessage upstream = await Http.SendAsync", open, StringComparison.Ordinal);
+        Assert.True(send > open);
+        string requestPreparation = source[open..send];
+        // Follow the actual request path: a pinned MCP route is authoritative,
+        // and an ordinary unpinned request still checks the local runtime.
+        Assert.Contains("if (!(mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider))\n            streamPayload[\"stream_options\"] = new JsonObject { [\"include_usage\"] = true };",
+            requestPreparation, StringComparison.Ordinal);
+        Assert.Contains("mcpRoute?.RequireCurrent(cancellationToken);", requestPreparation, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -175,9 +181,10 @@ public sealed class ChatTokenUsageSourceContractTests
         int create = source.IndexOf("return new StreamingMcpToolLoop(", loop, StringComparison.Ordinal);
         Assert.True(prepare > 0 && loop > prepare && create > loop);
         string sharedPreparation = source[prepare..loop];
-        Assert.Contains("if (!_runtime.UsesExternalProvider)\n            payload[\"stream_options\"] = new JsonObject { [\"include_usage\"] = true };", sharedPreparation, StringComparison.Ordinal);
+        Assert.Contains("if (!route.UsesExternalProvider)\n            payload[\"stream_options\"] = new JsonObject { [\"include_usage\"] = true };", sharedPreparation, StringComparison.Ordinal);
+        Assert.Contains("route.RequireCurrent(ct);", sharedPreparation, StringComparison.Ordinal);
         string head = source.Substring(loop, create - loop);
-        Assert.Contains("JsonObject payload = await PrepareMcpProviderPayloadAsync(request, cancellationToken)", head, StringComparison.Ordinal);
+        Assert.Contains("JsonObject payload = await PrepareMcpProviderPayloadAsync(request, route, cancellationToken)", head, StringComparison.Ordinal);
         Assert.Contains("return new StreamingMcpToolLoop(\n            payload,", source[create..], StringComparison.Ordinal);
     }
 

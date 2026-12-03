@@ -91,6 +91,24 @@ public sealed class ChatProxyService
         ChatPhaseTrace? trace = ChatPhaseTrace.Start();
         if (trace != null) downstream.HttpContext.Items[nameof(ChatPhaseTrace)] = trace;
         try { await ProxyCoreAsync(request, downstream, trace, cancellationToken).ConfigureAwait(false); }
+        catch (McpRouteChangedException changed)
+        {
+            if (!downstream.HasStarted)
+            {
+                downstream.StatusCode = StatusCodes.Status409Conflict;
+                await downstream.WriteAsJsonAsync(new { error = new { message = changed.Message, code = McpRouteChangedException.ErrorCode } },
+                    cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await WriteEventAsync(downstream, new
+                {
+                    error = new { message = changed.Message, type = "provider_error", code = McpRouteChangedException.ErrorCode }
+                }, cancellationToken).ConfigureAwait(false);
+                await downstream.WriteAsync("data: [DONE]\n\n", cancellationToken).ConfigureAwait(false);
+                await downstream.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
         catch (SseLineTooLongException oversized)
         {
             if (!await TryReportStartedStreamFailureAsync(downstream, oversized, cancellationToken).ConfigureAwait(false)) throw;
@@ -169,9 +187,10 @@ public sealed class ChatProxyService
         // the external server switched on it is refused instead of silently running somewhere else.
         bool toolUseTurn = modality.Route is { Capability: var capability }
             && string.Equals(capability, PaRuX.Server.ModalityRoles.CapabilityFor(PaRuX.Server.ModalityRoles.ToolUse), StringComparison.Ordinal);
-        if (_openAiProvider != null && (request.ForcedModelRoute == null || toolUseTurn)
-            && StructuredOutputRequestTransport.TryRead(request) == null
-            && _openAiProvider.IsActiveForChat())
+        bool canSelectConfiguredChat = _openAiProvider != null && (request.ForcedModelRoute == null || toolUseTurn)
+            && StructuredOutputRequestTransport.TryRead(request) == null;
+        bool ConfiguredChatSelected() => canSelectConfiguredChat && _openAiProvider!.IsActiveForChat();
+        if (ConfiguredChatSelected())
         {
             await ServeFromOpenAiCompatibleAsync(request, hasVisualInput, documentMode, toolUseTurn, downstream, cancellationToken);
             return;
@@ -304,6 +323,12 @@ public sealed class ChatProxyService
         if (useLowLatencyPath) considerFallback = false;
         ApplyPersonaPrompt(request, _personas.GetActive());
 
+        // Model routing itself may choose a new managed port. Pin it now, after
+        // that decision but before retrieving/projecting an eventual MCP prompt.
+        McpTurnRoute? mcpRoute = null;
+        McpTurnRoute RouteCandidate() => new(
+            new(_runtime.ProviderEndpoint, _runtime.UsesExternalProvider, ConfiguredChatSelected: false),
+            () => new(_runtime.ProviderEndpoint, _runtime.UsesExternalProvider, ConfiguredChatSelected()));
         List<string> sources;
         JsonArray mcpTools;
         int? capturedWindow = null;
@@ -316,8 +341,9 @@ public sealed class ChatProxyService
         {
             // Size the retrieved context to the window of the model that will answer: a fixed
             // 12,000-character pack overflowed the 4,096-token CPU profile on one document question.
+            McpTurnRoute? candidate = documentMode || request.ContinueFinalMessage ? null : RouteCandidate();
             int windowForContext = await ChatContextWindowSnapshot.CaptureAsync(
-                Http, _runtime.ProviderEndpoint, modelRoute, cancellationToken).ConfigureAwait(false);
+                Http, candidate?.Endpoint ?? _runtime.ProviderEndpoint, modelRoute, cancellationToken).ConfigureAwait(false);
             capturedWindow = windowForContext;
             trace?.Mark("ctx_window");
             ChatContextResult context = await _context.BuildForChatAsync(
@@ -331,17 +357,25 @@ public sealed class ChatProxyService
             // Document questions are answered from the cited passages only. Tool definitions (about 1,200 tokens) add nothing there and, on a
             // 2,048-token window chosen under memory pressure, left no room for the passages and the reply.
             mcpTools = documentMode || request.ContinueFinalMessage ? new JsonArray() : context.ToolSchemas;
+            if (mcpTools.Count > 0)
+            {
+                mcpRoute = candidate!;
+                mcpRoute.RequireCurrent(cancellationToken);
+            }
         }
 
         // Workbook review is available only to the local desktop owner and a scoped conversation.
         bool workbookReviewAvailable = DesktopOwnerRouteExtensions.IsDesktopOwner(downstream.HttpContext)
-            && WorkbookEditProposalService.ValidConversation(request.ConversationId) && !_runtime.UsesExternalProvider;
+            && WorkbookEditProposalService.ValidConversation(request.ConversationId)
+            && !(mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider);
         if (!workbookReviewAvailable)
         {
             for (int i = mcpTools.Count - 1; i >= 0; i--)
                 if (string.Equals(mcpTools[i]?["function"]?["name"]?.GetValue<string>(), DocumentWriteTools.EditWorkbookToolName, StringComparison.Ordinal))
                     mcpTools.RemoveAt(i);
         }
+
+        if (mcpTools.Count == 0) mcpRoute = null;
 
         // Snapshot the physical context while the baseline resident is still available. A direct
         // engine transition may legitimately stop llama.cpp before prompt fitting; querying /props
@@ -368,7 +402,8 @@ public sealed class ChatProxyService
         catch (OperationCanceledException) { throw; }
         catch (Exception localFailure)
         {
-            if (!manualModelLock && await TryServeFromCloudFallbackAsync(request, downstream, localFailure, cancellationToken))
+            mcpRoute?.RequireCurrent(cancellationToken);
+            if (mcpRoute == null && !manualModelLock && await TryServeFromCloudFallbackAsync(request, downstream, localFailure, cancellationToken))
                 return;
             throw;
         }
@@ -377,7 +412,7 @@ public sealed class ChatProxyService
         var renderedToolPrompt = mcpTools.Count > 0 ? new RenderedToolPromptReuse() : null;
         ConversationWindowPlanner.WindowPlan? window = await FitConversationWindowAsync(
             request, mcpTools, structuredOutput, contextWindowSnapshot, enginePreparation, renderedToolPrompt,
-            cancellationToken, modelRoute?.ModelPath)
+            cancellationToken, modelRoute?.ModelPath, mcpRoute)
             .ConfigureAwait(false);
 
         trace?.Mark("window_fit");
@@ -391,7 +426,7 @@ public sealed class ChatProxyService
         if (mcpTools.Count > 0)
         {
             toolLoop = await CreateMcpToolLoopAsync(
-                request, mcpTools, advertisedToolNames, contextWindowSnapshot, downstream, renderedToolPrompt, cancellationToken)
+                request, mcpTools, advertisedToolNames, contextWindowSnapshot, downstream, renderedToolPrompt, mcpRoute!, cancellationToken)
                 .ConfigureAwait(false);
             // Opened before the response starts so growth / transport failures keep their real status code.
             trace?.Mark("toolloop_created");
@@ -411,7 +446,7 @@ public sealed class ChatProxyService
                 parux_event = "structured_output",
                 applied = structuredOutput != null,
                 name = structuredOutput?.Name,
-                provider = _runtime.UsesExternalProvider ? "user-managed" : "parux-managed-llama",
+                provider = (mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider) ? "user-managed" : "parux-managed-llama",
                 fallbackReason = structuredOutputFallbackReason
             }) + "\n\n";
             await downstream.WriteAsync(structuredLine, cancellationToken);
@@ -422,7 +457,8 @@ public sealed class ChatProxyService
         {
             string routeLine = "data: " + BuildModelRoutedEvent(
                 modelRoute, enginePreparation, manualModelLock, structuredOutput != null,
-                request.Model, _runtime.UsesExternalProvider, _runtime.ProviderEndpoint, modality.Route).ToJsonString() + "\n\n";
+                request.Model, mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider,
+                mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint, modality.Route).ToJsonString() + "\n\n";
             await downstream.WriteAsync(routeLine, cancellationToken);
             await downstream.Body.FlushAsync(cancellationToken);
         }
@@ -473,11 +509,14 @@ public sealed class ChatProxyService
 
         if (enginePreparation.Selection != null)
         {
+            mcpRoute?.RequireCurrent(cancellationToken);
             LocalInferenceChatStreamResult engineResult = await _engineBridge.StreamAsync(
                 enginePreparation, request, downstream, cancellationToken);
             if (engineResult.Completed || !engineResult.CanFallbackToBaseline) return;
 
+            mcpRoute?.RequireCurrent(cancellationToken);
             await _runtime.EnsureReadyAsync(cancellationToken);
+            mcpRoute?.RequireCurrent(cancellationToken);
             string fallbackLine = "data: " + JsonSerializer.Serialize(new
             {
                 parux_event = "engine_fallback",
@@ -489,11 +528,13 @@ public sealed class ChatProxyService
             await downstream.Body.FlushAsync(cancellationToken);
 
             HttpResponseMessage baseline;
-            try { baseline = await OpenUpstreamAsync(request, cancellationToken); }
+            try { baseline = await OpenUpstreamAsync(request, cancellationToken, mcpRoute); }
             catch (OperationCanceledException) { throw; }
+            catch (McpRouteChangedException) { throw; }
             catch (Exception localFailure)
             {
-                if (await TryServeFromCloudFallbackAsync(request, downstream, localFailure, cancellationToken))
+                mcpRoute?.RequireCurrent(cancellationToken);
+                if (mcpRoute == null && await TryServeFromCloudFallbackAsync(request, downstream, localFailure, cancellationToken))
                     return;
                 if (await TryReportStartedStreamFailureAsync(downstream, localFailure, cancellationToken)) return;
                 throw;
@@ -508,11 +549,13 @@ public sealed class ChatProxyService
         }
 
         HttpResponseMessage upstream;
-        try { upstream = await OpenUpstreamAsync(request, cancellationToken); trace?.Mark("upstream_headers"); }
+        try { upstream = await OpenUpstreamAsync(request, cancellationToken, mcpRoute); trace?.Mark("upstream_headers"); }
         catch (OperationCanceledException) { throw; }
+        catch (McpRouteChangedException) { throw; }
         catch (Exception localFailure)
         {
-            if (await TryServeFromCloudFallbackAsync(request, downstream, localFailure, cancellationToken))
+            mcpRoute?.RequireCurrent(cancellationToken);
+            if (mcpRoute == null && await TryServeFromCloudFallbackAsync(request, downstream, localFailure, cancellationToken))
                 return;
             if (await TryReportStartedStreamFailureAsync(downstream, localFailure, cancellationToken)) return;
             throw;
@@ -523,7 +566,7 @@ public sealed class ChatProxyService
             await using Stream stream = await upstream.Content.ReadAsStreamAsync(cancellationToken);
             using var reader = new StreamReader(stream, Encoding.UTF8);
 
-            if (considerFallback)
+            if (considerFallback && mcpRoute == null)
                 await StreamWithFallbackAsync(reader, downstream,
                     ct => TryEscalateAndRestartAsync(request, downstream, ct), cancellationToken);
             else await PumpRawAsync(reader, downstream, cancellationToken);
@@ -538,13 +581,18 @@ public sealed class ChatProxyService
         LocalInferenceChatPreparation enginePreparation,
         RenderedToolPromptReuse? renderedToolPrompt,
         CancellationToken cancellationToken,
-        string? modelPath = null) =>
+        string? modelPath = null,
+        McpTurnRoute? mcpRoute = null) =>
         FitConversationWindowCoreAsync(
             request, toolSchemas, structuredOutput, contextTokens,
             directEngine: enginePreparation.Selection != null,
-            (texts, token) => _tokenCounter.PrepareWithBasisAsync(
-                _runtime.ProviderEndpoint, request.Model ?? string.Empty, texts, token, modelPath),
-            token => TryCountFinalRenderedPromptAsync(request, toolSchemas, enginePreparation, renderedToolPrompt, token),
+            (texts, token) =>
+            {
+                mcpRoute?.RequireCurrent(token);
+                return _tokenCounter.PrepareWithBasisAsync(
+                    mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint, request.Model ?? string.Empty, texts, token, modelPath);
+            },
+            token => TryCountFinalRenderedPromptAsync(request, toolSchemas, enginePreparation, renderedToolPrompt, mcpRoute, token),
             cancellationToken);
 
     /// <summary>
@@ -741,24 +789,28 @@ public sealed class ChatProxyService
         JsonArray toolSchemas,
         LocalInferenceChatPreparation preparation,
         RenderedToolPromptReuse? renderedToolPrompt,
+        McpTurnRoute? mcpRoute,
         CancellationToken cancellationToken)
     {
+        mcpRoute?.RequireCurrent(cancellationToken);
         if (preparation.Selection != null)
         {
             return await CountDirectRenderedPromptAsync(
                 request, toolSchemas, preparation, cancellationToken).ConfigureAwait(false);
         }
 
-        string endpoint = _runtime.ProviderEndpoint;
+        string endpoint = mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint;
         ExpectedPeerIdentity? before = renderedToolPrompt is not null ? ReadPromptCountLaunch() : null;
         JsonObject payload;
         if (toolSchemas.Count > 0)
         {
-            payload = await PrepareMcpProviderPayloadAsync(request, cancellationToken).ConfigureAwait(false);
+            payload = await PrepareMcpProviderPayloadAsync(request, mcpRoute!, cancellationToken).ConfigureAwait(false);
             payload["tools"] = toolSchemas.DeepClone();
         }
         else payload = await PrepareProviderPayloadAsync(request, stream: false, cancellationToken).ConfigureAwait(false);
+        mcpRoute?.RequireCurrent(cancellationToken);
         int? count = await _tokenCounter.TryCountRenderedChatPromptAsync(endpoint, payload, cancellationToken).ConfigureAwait(false);
+        mcpRoute?.RequireCurrent(cancellationToken);
         renderedToolPrompt?.Observe(endpoint, before, ReadPromptCountLaunch(), payload, count);
         return count;
     }
@@ -1120,11 +1172,15 @@ public sealed class ChatProxyService
         return true;
     }
 
-    private async Task<JsonObject> PrepareMcpProviderPayloadAsync(ChatCompletionRequest request, CancellationToken ct)
+    private async Task<JsonObject> PrepareMcpProviderPayloadAsync(
+        ChatCompletionRequest request, McpTurnRoute route, CancellationToken ct)
     {
-        var payload = await PrepareProviderPayloadAsync(request, stream: true, ct).ConfigureAwait(false);
+        route.RequireCurrent(ct);
+        var payload = await PrepareProviderPayloadAsync(request, stream: true, ct,
+            token => ReasoningEffortCompatibility.GetCompatibilityAsync(Http, route.Endpoint, token), route).ConfigureAwait(false);
+        route.RequireCurrent(ct);
         // This exact request also supplies the first rendered-count proof.
-        if (!_runtime.UsesExternalProvider)
+        if (!route.UsesExternalProvider)
             payload["stream_options"] = new JsonObject { ["include_usage"] = true };
         return payload;
     }
@@ -1136,18 +1192,23 @@ public sealed class ChatProxyService
         int contextTokens,
         HttpResponse downstream,
         RenderedToolPromptReuse? renderedToolPrompt,
+        McpTurnRoute route,
         CancellationToken cancellationToken)
     {
-        JsonObject payload = await PrepareMcpProviderPayloadAsync(request, cancellationToken).ConfigureAwait(false);
+        JsonObject payload = await PrepareMcpProviderPayloadAsync(request, route, cancellationToken).ConfigureAwait(false);
+        bool localDesktopOwner = DesktopOwnerRouteExtensions.IsDesktopOwner(downstream.HttpContext)
+            && !route.UsesExternalProvider;
         return new StreamingMcpToolLoop(
             payload,
             tools,
             open: (body, ct) =>
             {
-                string endpoint = _runtime.ProviderEndpoint;
+                route.RequireCurrent(ct);
+                string endpoint = route.Endpoint;
                 return OpenMcpRoundWithinBudgetAsync(body, contextTokens,
                     async (candidate, token) =>
                     {
+                        route.RequireCurrent(token);
                         int? reused = renderedToolPrompt is { HasProof: true }
                             ? renderedToolPrompt.Take(endpoint, VerifyPromptCountLaunch(), candidate, token) : null;
                         if (reused.HasValue) ChatPhaseTrace.Current?.MarkOnce("toolloop_count_reused");
@@ -1160,16 +1221,17 @@ public sealed class ChatProxyService
                             Content = new StringContent(candidate.ToJsonString(JsonOptions), Encoding.UTF8, "application/json")
                         };
                         ExternalTextProviderService.ApplyRemoteAuthorization(upstreamRequest, endpoint);
+                        route.RequireCurrent(token);
                         return await Http.SendAsync(upstreamRequest, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-                    }, ct, routeStillCurrent: () => string.Equals(endpoint, _runtime.ProviderEndpoint, StringComparison.Ordinal));
+                    }, ct, routeStillCurrent: route.IsCurrent);
             },
-            invokeTool: (name, args, ct) => _mcp.CallToolAsync(name, args, ct, advertisedToolNames,
-                DesktopOwnerRouteExtensions.IsDesktopOwner(downstream.HttpContext) && !_runtime.UsesExternalProvider ? request.ConversationId : null, downstream.HttpContext.Items["WorkbookTurnId"] as string,
-                // Earlier-chat search reads the owner's own history: only for the desktop owner on a local engine, never LAN or cloud.
-                DesktopOwnerRouteExtensions.IsDesktopOwner(downstream.HttpContext) && !_runtime.UsesExternalProvider
-                    ? new PaRuX.Server.AgentSkills.ChatHistoryScope(request.ConversationId,
+            invokeTool: (name, args, ct) => route.InvokeToolAsync(() =>
+                _mcp.CallToolAsync(name, args, ct, advertisedToolNames,
+                    localDesktopOwner ? request.ConversationId : null, downstream.HttpContext.Items["WorkbookTurnId"] as string,
+                    // Earlier-chat search is allowed only for the desktop owner on the admitted local lane.
+                    localDesktopOwner ? new PaRuX.Server.AgentSkills.ChatHistoryScope(request.ConversationId,
                         request.SkillParameters.TryGetValue(PromptCacheScopePolicy.ProjectScopeParameter, out string? historyProject) ? historyProject : null)
-                    : null),
+                        : null), ct),
             writeFrame: async (frame, ct) =>
             {
                 if (ChatPhaseTrace.Enabled) (downstream.HttpContext.Items[nameof(ChatPhaseTrace)] as ChatPhaseTrace)?.MarkOnce("first_frame");
@@ -1178,7 +1240,8 @@ public sealed class ChatProxyService
             },
             MaxMcpToolCallsPerRound,
             MaxMcpToolCallsPerTurn,
-            MaxMcpToolResultCharactersPerTurn);
+            MaxMcpToolResultCharactersPerTurn,
+            verifyRoute: route.RequireCurrent);
     }
 
     internal static async Task<HttpResponseMessage> OpenMcpRoundWithinBudgetAsync(
@@ -1201,7 +1264,7 @@ public sealed class ChatProxyService
         }
         ct.ThrowIfCancellationRequested();
         if (routeStillCurrent?.Invoke() == false)
-            throw new InvalidOperationException("The chat runtime changed before the MCP prompt could be sent. Retry the request.");
+            throw new McpRouteChangedException();
         return await dispatch(body, ct).ConfigureAwait(false);
     }
 
@@ -1472,19 +1535,25 @@ public sealed class ChatProxyService
         }
     }
 
-    private async Task<HttpResponseMessage> OpenUpstreamAsync(ChatCompletionRequest request, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> OpenUpstreamAsync(ChatCompletionRequest request, CancellationToken cancellationToken,
+        McpTurnRoute? mcpRoute = null)
     {
+        mcpRoute?.RequireCurrent(cancellationToken);
         request.Stream = true;
-        using var upstreamRequest = new HttpRequestMessage(HttpMethod.Post, _runtime.ProviderEndpoint + "/v1/chat/completions");
-        JsonObject streamPayload = await PrepareProviderPayloadAsync(request, stream: true, cancellationToken).ConfigureAwait(false);
+        string endpoint = mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint;
+        using var upstreamRequest = new HttpRequestMessage(HttpMethod.Post, endpoint + "/v1/chat/completions");
+        JsonObject streamPayload = mcpRoute == null
+            ? await PrepareProviderPayloadAsync(request, stream: true, cancellationToken).ConfigureAwait(false)
+            : await PrepareMcpProviderPayloadAsync(request, mcpRoute, cancellationToken).ConfigureAwait(false);
         ChatPhaseTrace.Current?.Mark("payload_built");
         // Real per-reply token usage for the chat indicator and /usage: ask the managed local server for
         // its terminal usage frame. Relayed untouched; the desktop parses it (ChatTokenUsageParser).
-        if (!_runtime.UsesExternalProvider)
+        if (!(mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider))
             streamPayload["stream_options"] = new JsonObject { ["include_usage"] = true };
         upstreamRequest.Content = new StringContent(
             streamPayload.ToJsonString(JsonOptions), Encoding.UTF8, "application/json");
-        ExternalTextProviderService.ApplyRemoteAuthorization(upstreamRequest, _runtime.ProviderEndpoint);
+        ExternalTextProviderService.ApplyRemoteAuthorization(upstreamRequest, mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint);
+        mcpRoute?.RequireCurrent(cancellationToken);
         HttpResponseMessage upstream = await Http.SendAsync(
             upstreamRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!upstream.IsSuccessStatusCode)
@@ -1493,7 +1562,7 @@ public sealed class ChatProxyService
             upstream.Dispose();
             throw new HttpRequestException($"The model provider returned HTTP {(int)upstream.StatusCode}: {Trim(detail)}");
         }
-        if (!_runtime.UsesExternalProvider) LocalAiProcessManager.NoteTextHealthyFromTraffic();
+        if (!(mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider)) LocalAiProcessManager.NoteTextHealthyFromTraffic();
         return upstream;
     }
 
@@ -1549,9 +1618,10 @@ public sealed class ChatProxyService
 
     // Isolates payload policy from the production attested transport in portable tests.
     internal async Task<JsonObject> PrepareProviderPayloadAsync(ChatCompletionRequest request, bool stream,
-        CancellationToken cancellationToken, Func<CancellationToken, Task<ReasoningEffortCompatibility.TemplateCompatibility>> readCompatibility)
+        CancellationToken cancellationToken, Func<CancellationToken, Task<ReasoningEffortCompatibility.TemplateCompatibility>> readCompatibility,
+        McpTurnRoute? mcpRoute = null)
     {
-        JsonObject payload = PrepareProviderPayload(request, stream);
+        JsonObject payload = PrepareProviderPayload(request, stream, mcpRoute);
         if (payload["chat_template_kwargs"] is JsonObject kwargs
             && kwargs["reasoning_effort"] is JsonValue effortValue
             && effortValue.TryGetValue(out string? effort)
@@ -1576,7 +1646,7 @@ public sealed class ChatProxyService
         return payload;
     }
 
-    private JsonObject PrepareProviderPayload(ChatCompletionRequest request, bool stream)
+    private JsonObject PrepareProviderPayload(ChatCompletionRequest request, bool stream, McpTurnRoute? mcpRoute = null)
     {
         JsonObject payload = BuildProviderPayload(request);
         payload["stream"] = stream;
@@ -1585,9 +1655,9 @@ public sealed class ChatProxyService
         if (structuredOutput != null)
             payload["response_format"] = StructuredOutputJson.BuildOpenAiResponseFormat(structuredOutput);
 
-        if (!_runtime.UsesExternalProvider)
+        if (!(mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider))
         {
-            PromptCacheDecision cache = _promptCache.Decide(request, _runtime.ProviderEndpoint);
+            PromptCacheDecision cache = _promptCache.Decide(request, mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint);
             payload["cache_prompt"] = cache.Reuse;
             payload["n_cache_reuse"] = cache.ReuseChunkTokens;
 
