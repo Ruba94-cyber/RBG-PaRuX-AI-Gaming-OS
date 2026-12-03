@@ -47,7 +47,7 @@ public sealed class CorporateLiteCoreTests : IDisposable
         File.WriteAllText(Path.Combine(models, "notes.txt"), "x");
         Assert.Null(LocalAiPaths.FindBundledCorporateModel(models));
         string model = Path.Combine(models, "Tiny-1B-Q8_0.gguf");
-        File.WriteAllText(model, "x");
+        WritePlausibleGgufFixture(model);
         Assert.Equal(model, LocalAiPaths.FindBundledCorporateModel(models));
     }
 
@@ -63,7 +63,7 @@ public sealed class CorporateLiteCoreTests : IDisposable
             fs.SetLength(70_000);
             fs.Write(new byte[] { (byte)'G', (byte)'G', (byte)'U', (byte)'F' });
         }
-        File.WriteAllText(other, "synthetic-model-bytes");
+        WritePlausibleGgufFixture(other);
         File.WriteAllText(Path.Combine(dir, ".portable-default-model"), "z-starter.gguf");
         Assert.Equal(starter, LocalAiPaths.FindBundledPortableModel(dir));
         Assert.Equal(other, LocalAiPaths.FindBundledCorporateModel(dir));
@@ -124,12 +124,19 @@ public sealed class CorporateLiteCoreTests : IDisposable
         string models = Path.Combine(_root, "corporate-models");
         Directory.CreateDirectory(models);
         string fallback = Path.Combine(models, "z-original.gguf");
-        File.WriteAllText(fallback, "synthetic");
-        File.WriteAllText(Path.Combine(models, "a-new.gguf"), "synthetic");
+        WritePlausibleGgufFixture(fallback);
+        WritePlausibleGgufFixture(Path.Combine(models, "a-new.gguf"));
         File.WriteAllText(Path.Combine(models, ".corporate-default-model"), "z-original.gguf");
         Assert.Equal(fallback, LocalAiPaths.FindBundledCorporateModel(models));
         File.WriteAllText(Path.Combine(models, ".corporate-default-model"), "../outside.gguf");
         Assert.Equal(Path.Combine(models, "a-new.gguf"), LocalAiPaths.FindBundledCorporateModel(models));
+    }
+
+    private static void WritePlausibleGgufFixture(string path)
+    {
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        file.SetLength(70_000);
+        file.Write("GGUF"u8);
     }
 
     [Fact]

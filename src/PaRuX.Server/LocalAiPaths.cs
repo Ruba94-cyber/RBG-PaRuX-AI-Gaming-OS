@@ -181,7 +181,7 @@ public static class LocalAiPaths
     /// Importing another GGUF must never silently change the active fallback just because
     /// its filename sorts earlier. The explicit user-owned Chat role still takes precedence.</summary>
     public static string? FindBundledCorporateModel(string? modelsDirectory = null) =>
-        FindBundledModel(modelsDirectory, ".corporate-default-model");
+        CorporateOfflineReadiness.FindChatModelCandidate(modelsDirectory ?? ModelDownloadService.ModelsDirectory).Candidate;
 
     /// <summary>The Standard Portable's explicitly pinned starter model. Never
     /// switch to an arbitrary imported GGUF when this file is missing/corrupt:
@@ -217,35 +217,6 @@ public static class LocalAiPaths
         if (corporate || !portableLayout) return null;
         string? path = FindBundledPortableModel(modelsDirectory);
         return path == null ? null : Path.GetFileName(path);
-    }
-
-    private static string? FindBundledModel(string? modelsDirectory, string markerName)
-    {
-        string dir = modelsDirectory ?? ModelDownloadService.ModelsDirectory;
-        if (!Directory.Exists(dir)) return null;
-        try
-        {
-            string marker = Path.Combine(dir, markerName);
-            if (File.Exists(marker))
-            {
-                string name = File.ReadAllText(marker).Trim().Trim('\uFEFF');
-                if (PaRuXPathSafety.IsSimpleFileName(name)
-                    && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
-                    && !name.Contains("mmproj", StringComparison.OrdinalIgnoreCase)
-                    && !name.Contains("projector", StringComparison.OrdinalIgnoreCase))
-                {
-                    string pinned = Path.Combine(dir, name);
-                    if (File.Exists(pinned)) return pinned;
-                }
-            }
-        }
-        catch (IOException) { /* unreadable marker: use legacy deterministic fallback */ }
-        catch (UnauthorizedAccessException) { /* directory may be read-only */ }
-        return Directory.EnumerateFiles(dir, "*.gguf", SearchOption.TopDirectoryOnly)
-            .Where(f => !Path.GetFileName(f).Contains("mmproj", StringComparison.OrdinalIgnoreCase)
-                && !Path.GetFileName(f).Contains("projector", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault();
     }
 
     public static string RuntimeCudaPath

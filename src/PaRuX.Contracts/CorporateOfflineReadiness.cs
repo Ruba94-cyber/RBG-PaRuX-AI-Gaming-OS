@@ -11,6 +11,8 @@ public sealed record CorporateOfflineReadiness(
     bool MultilingualEmbeddingPresent = false,
     bool MultilingualRerankerPresent = false)
 {
+    public bool PinnedChatModelUnavailable { get; init; }
+
     public bool HasChatAssets => CpuRuntimePresent && ChatModelPresent;
     public bool HasDocumentAssets => HasChatAssets && (EmbeddingPresent || MultilingualEmbeddingPresent);
 
@@ -45,6 +47,14 @@ public sealed record CorporateOfflineReadiness(
             (true, false, false) => " For Chat, import a local GGUF model from Model Hub.",
             _ => string.Empty
         };
+        if (PinnedChatModelUnavailable)
+            chatGuidance = (CpuRuntimePresent, italian) switch
+            {
+                (true, true) => " Il modello Chat del pacchetto è incompleto o illeggibile. Nel catalogo modelli scegli esplicitamente un GGUF locale oppure ripristina quello del pacchetto autorizzato.",
+                (true, false) => " The packaged Chat model is incomplete or unreadable. In Model Hub, explicitly choose a local GGUF or restore the one from the approved package.",
+                (false, true) => " Ripristina il motore CPU dal pacchetto autorizzato. Il modello Chat del pacchetto è incompleto o illeggibile: ripristinalo oppure scegli esplicitamente un GGUF locale nel catalogo modelli.",
+                _ => " Restore the CPU engine from the approved package. The packaged Chat model is incomplete or unreadable: restore it or explicitly choose a local GGUF in Model Hub."
+            };
         string searchGuidance = italian
             ? " In Ricerca documenti, usa Esatta o Parole nelle cartelle già indicizzate: non serve un modello Chat."
             : " In Document Search, use Exact or Words in already indexed folders: no Chat model is needed.";
@@ -75,27 +85,8 @@ public sealed record CorporateOfflineReadiness(
                 .EnumerateDirectories(runtimeRoot, "llama.cpp-*-cpu", SearchOption.TopDirectoryOnly)
                 .Any(dir => Nonempty(Path.Combine(dir, "llama-server.exe"), 4096));
 
-            string models = Path.Combine(dataRoot, "models");
-            string? selected = null;
-            if (Directory.Exists(models))
-            {
-                string marker = Path.Combine(models, ".corporate-default-model");
-                if (File.Exists(marker) && new FileInfo(marker).Length <= 4096)
-                {
-                    string name = File.ReadAllText(marker).Trim().Trim('\uFEFF');
-                    if (SafeGgufName(name))
-                    {
-                        string candidate = Path.Combine(models, name);
-                        if (PlausibleGguf(candidate)) selected = name;
-                    }
-                }
-                if (selected == null)
-                {
-                    selected = Directory.EnumerateFiles(models, "*.gguf", SearchOption.TopDirectoryOnly)
-                        .Where(f => SafeGgufName(Path.GetFileName(f)) && PlausibleGguf(f))
-                        .Select(Path.GetFileName).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
-                }
-            }
+            var (candidate, pinnedUnavailable) = FindChatModelCandidate(Path.Combine(dataRoot, "models"));
+            string? selected = Path.GetFileName(candidate);
 
             string embed = Path.Combine(dataRoot, "ai-runtimes", "embeddings");
             bool embeddings = Nonempty(Path.Combine(embed, "model.onnx"), 100_000)
@@ -111,7 +102,10 @@ public sealed record CorporateOfflineReadiness(
             string mmarco = Path.Combine(dataRoot, "ai-runtimes", "rerank-mmarco");
             bool mmarcoPresent = Nonempty(Path.Combine(mmarco, "model.onnx"), 100_000)
                 && Nonempty(Path.Combine(mmarco, "tokenizer.json"), 1_000);
-            return new(cpu, selected != null, embeddings, reranker, selected, e5Present, mmarcoPresent);
+            return new(cpu, selected != null, embeddings, reranker, selected, e5Present, mmarcoPresent)
+            {
+                PinnedChatModelUnavailable = pinnedUnavailable
+            };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
@@ -127,14 +121,56 @@ public sealed record CorporateOfflineReadiness(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
+    /// <summary>A bounded file plausibility check, shared by first-run guidance and Core.
+    /// A named, present but unusable package default never silently becomes another model.
+    /// Only the established unpinned legacy search skips incomplete candidates.</summary>
+    public static (string? Candidate, bool PinnedUnavailable) FindChatModelCandidate(string modelsDirectory)
+    {
+        if (!Directory.Exists(modelsDirectory)) return (null, false);
+        try
+        {
+            string marker = Path.Combine(modelsDirectory, ".corporate-default-model");
+            string? name = ReadStarterMarker(marker);
+            if (SafeGgufName(name))
+            {
+                string pinned = Path.Combine(modelsDirectory, name!);
+                if (File.Exists(pinned))
+                    return PlausibleGguf(pinned) ? (pinned, false) : (null, true);
+            }
+
+            return (Directory.EnumerateFiles(modelsDirectory, "*.gguf", SearchOption.TopDirectoryOnly)
+                .Where(path => SafeGgufName(Path.GetFileName(path)))
+                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(path => path, StringComparer.Ordinal)
+                .FirstOrDefault(PlausibleGguf), false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return (null, false);
+        }
+    }
+
+    private static string? ReadStarterMarker(string marker)
+    {
+        try
+        {
+            const int MaxMarkerBytes = 4096;
+            if (!File.Exists(marker)) return null;
+            using var stream = File.OpenRead(marker);
+            byte[] buffer = new byte[MaxMarkerBytes + 1];
+            int length = stream.ReadAtLeast(buffer, buffer.Length, false);
+            if (length > MaxMarkerBytes) return null;
+            using var reader = new StreamReader(new MemoryStream(buffer, 0, length, writable: false));
+            return reader.ReadToEnd().Trim().Trim('\uFEFF');
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     private static bool SafeGgufName(string? name) =>
-        !string.IsNullOrWhiteSpace(name)
-        && name == Path.GetFileName(name)
-        && !name.Contains('/') && !name.Contains('\\')
-        && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
-        && !name.Contains("..", StringComparison.Ordinal)
-        && !name.Contains("mmproj", StringComparison.OrdinalIgnoreCase)
-        && !name.Contains("projector", StringComparison.OrdinalIgnoreCase);
+        CorporateModelImportPolicy.IsAcceptableModel(name, 65536)
+        && name != null
+        && name.Equals(name.Trim(), StringComparison.Ordinal)
+        && !name.Any(c => c is '/' or '\\' or ':' || char.IsControl(c));
 
     private static bool PlausibleGguf(string path) =>
         Nonempty(path, 65536) && CorporateModelImportPolicy.HasGgufHeader(path);
