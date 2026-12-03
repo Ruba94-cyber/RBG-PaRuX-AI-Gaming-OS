@@ -845,5 +845,19 @@
     "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
     "evidence": "The historical 3.0.0 row combines real phone pairing, MSI upgrade and Lifecycle Lab training. Technical APK and managed checks cannot retroactively pass these separate native cases.",
     "next_action": "Cross-link current physical phone, exact upgrade, and GPU training evidence lanes without dropping the historical clauses."
+  },
+  {
+    "id": "AUD-20261201-255911d50ea1a1b2",
+    "status": "SUPERSEDED",
+    "review_commit": "9f60a54dd23312e3fe193703bb2f9952a1185391",
+    "evidence": "The current plan and Gaming removal map step 3 select Playnite Fullscreen and remove the native fallback. The current tree retains Playnite availability/readiness guards, not MainWindow.ConsoleMode.cs.",
+    "next_action": "Keep the Playnite-first handoff in PRX-GAM-001/001b; verify native launch, focus, Aniky and controller. Do not restore the retired fallback."
+  },
+  {
+    "id": "AUD-20261201-c80bab7ca2e6d770",
+    "status": "SUPERSEDED",
+    "review_commit": "9f60a54dd23312e3fe193703bb2f9952a1185391",
+    "evidence": "Gaming removal map step 3 explicitly retires the native TV/Console presenter. The current tree has neither MainWindow.ConsoleMode.cs nor ConsoleModeUiTests.cs; launcher-specific pad and fullscreen policy are not the removed presenter.",
+    "next_action": "Validate the retained launcher and controller on Windows under PRX-GAM-001/001b; do not count Playnite evidence as approval of the retired presenter."
   }
 ]
