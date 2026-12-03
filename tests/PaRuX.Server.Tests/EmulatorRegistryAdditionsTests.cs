@@ -64,41 +64,56 @@ public sealed class EmulatorRegistryAdditionsTests : IDisposable
     // ------------------------------------------------------------------ exact launch arguments
 
     [Theory]
-    [InlineData("shadps4", "-g C:\\x\\game\\eboot.bin", "-f true -g C:\\x\\game\\eboot.bin", "-f false -g C:\\x\\game\\eboot.bin", "C:\\x\\game\\eboot.bin")]
-    [InlineData("mgba", "C:\\x\\a.gba", "-f C:\\x\\a.gba", null, "C:\\x\\a.gba")]
-    [InlineData("xenia", "C:\\x\\a.iso", "--fullscreen C:\\x\\a.iso", "--fullscreen=false C:\\x\\a.iso", "C:\\x\\a.iso")]
-    [InlineData("snes9x", "C:\\x\\a.sfc", "-fullscreen C:\\x\\a.sfc", null, "C:\\x\\a.sfc")]
-    public void Recipes_expand_to_exactly_the_documented_arguments(string id, string normal, string fullscreen, string? windowed, string rom)
+    [InlineData("shadps4", "eboot.bin", "-g", "-f true -g", "-f false -g")]
+    [InlineData("mgba", "a.gba", "", "-f", null)]
+    [InlineData("xenia", "a.iso", "", "--fullscreen", "--fullscreen=false")]
+    [InlineData("snes9x", "a.sfc", "", "-fullscreen", null)]
+    public void Recipes_expand_to_exactly_the_documented_arguments(string id, string file, string normal, string fullscreen, string? windowed)
     {
         EmulatorDefinition d = EmulatorRegistry.Find(id)!;
-        Assert.Equal(normal, EmulatorCommandBuilder.Build(d, rom, false, null, null).Arguments);
-        Assert.Equal(fullscreen, EmulatorCommandBuilder.Build(d, rom, true, null, null).Arguments);
-        if (windowed != null)
-            Assert.Equal(windowed, EmulatorCommandBuilder.Build(d, rom, false, null, null, EmulatorLaunchModes.Windowed).Arguments);
+        // A space deliberately makes the expected quoting independent of the host temp directory.
+        string rom = Path.Combine(_root, "Fixture Games", file);
+        Verify(EmulatorCommandBuilder.Build(d, rom, false, null, null), normal);
+        Verify(EmulatorCommandBuilder.Build(d, rom, true, null, null), fullscreen);
+        EmulatorLaunchPlan windowedPlan = EmulatorCommandBuilder.Build(d, rom, false, null, null, EmulatorLaunchModes.Windowed);
+        if (windowed is not null)
+            Verify(windowedPlan, windowed);
         else
-            Assert.NotNull(EmulatorCommandBuilder.Build(d, rom, false, null, null, EmulatorLaunchModes.Windowed).Error);   // no documented switch: refused, not guessed
+            Assert.NotNull(windowedPlan.Error); // no documented switch: refused, not guessed
+
+        void Verify(EmulatorLaunchPlan plan, string expectedFlags)
+        {
+            Assert.Null(plan.Error);
+            string quotedRom = "\"" + rom + "\"";
+            Assert.Equal(expectedFlags.Length == 0 ? quotedRom : expectedFlags + " " + quotedRom, plan.Arguments);
+            Assert.Equal(expectedFlags.Split(' ', StringSplitOptions.RemoveEmptyEntries).Append(rom), plan.ArgumentList);
+        }
     }
 
     [Fact]
     public void ScummVM_starts_the_game_found_in_the_chosen_folder()
     {
         EmulatorDefinition d = EmulatorRegistry.Find("scummvm")!;
-        EmulatorLaunchPlan plan = EmulatorCommandBuilder.Build(d, @"C:\Adventures\Monkey Island\monkey.scummvm", true, null, null);
+        string directory = Path.Combine(_root, "Adventures", "Monkey Island");
+        EmulatorLaunchPlan plan = EmulatorCommandBuilder.Build(d, Path.Combine(directory, "monkey.scummvm"), true, null, null);
 
         Assert.Null(plan.Error);
-        Assert.Equal(new[] { "--fullscreen", @"--path=C:\Adventures\Monkey Island", "--auto-detect" }, plan.ArgumentList);
-        Assert.Equal("--fullscreen \"--path=C:\\Adventures\\Monkey Island\" --auto-detect", plan.Arguments);   // one quoted argument, not two
+        Assert.Equal(new[] { "--fullscreen", "--path=" + directory, "--auto-detect" }, plan.ArgumentList);
+        Assert.Equal("--fullscreen \"--path=" + directory + "\" --auto-detect", plan.Arguments); // one quoted argument, not two
     }
 
     [Fact]
     public void Extra_arguments_go_first_and_unsafe_input_is_refused()
     {
         EmulatorDefinition d = EmulatorRegistry.Find("shadps4")!;
-        Assert.Equal("--log-level debug -g C:\\x\\eboot.bin", EmulatorCommandBuilder.Build(d, "C:\\x\\eboot.bin", false, "--log-level debug", null).Arguments);
-        Assert.NotNull(EmulatorCommandBuilder.Build(d, "C:\\x\\eboot.bin", false, "a\nb", null).Error);
-        Assert.NotNull(EmulatorCommandBuilder.Build(d, "relative\\eboot.bin", false, null, null).Error);
-        Assert.NotNull(EmulatorCommandBuilder.Build(d, "C:\\x\\ebo\0ot.bin", false, null, null).Error);
-        Assert.Contains("\"C:\\My Games\\eboot.bin\"", EmulatorCommandBuilder.Build(d, "C:\\My Games\\eboot.bin", false, null, null).Arguments);
+        string rom = Path.Combine(_root, "My Games", "eboot.bin");
+        EmulatorLaunchPlan plan = EmulatorCommandBuilder.Build(d, rom, false, "--log-level debug", null);
+        Assert.Null(plan.Error);
+        Assert.Equal("--log-level debug -g \"" + rom + "\"", plan.Arguments);
+        Assert.Equal(new[] { "--log-level debug", "-g", rom }, plan.ArgumentList);
+        Assert.NotNull(EmulatorCommandBuilder.Build(d, rom, false, "a\nb", null).Error);
+        Assert.NotNull(EmulatorCommandBuilder.Build(d, Path.Combine("relative", "eboot.bin"), false, null, null).Error);
+        Assert.NotNull(EmulatorCommandBuilder.Build(d, rom.Replace("eboot.bin", "ebo\0ot.bin", StringComparison.Ordinal), false, null, null).Error);
     }
 
     // ------------------------------------------------------------------ detection and ROM-folder matching
@@ -148,8 +163,8 @@ public sealed class EmulatorRegistryAdditionsTests : IDisposable
     public void The_game_file_rule_matches_what_scanning_finds()
     {
         EmulatorDefinition d = EmulatorRegistry.Find("shadps4")!;
-        Assert.True(EmulatorRegistry.IsGameFile(d, @"C:\g\CUSA1\EBOOT.BIN"));
-        Assert.False(EmulatorRegistry.IsGameFile(d, @"C:\g\CUSA1\param.sfo"));
-        Assert.True(EmulatorRegistry.IsGameFile(EmulatorRegistry.Find("mgba")!, @"C:\g\X.GBC"));
+        Assert.True(EmulatorRegistry.IsGameFile(d, Path.Combine(_root, "g", "CUSA1", "EBOOT.BIN")));
+        Assert.False(EmulatorRegistry.IsGameFile(d, Path.Combine(_root, "g", "CUSA1", "param.sfo")));
+        Assert.True(EmulatorRegistry.IsGameFile(EmulatorRegistry.Find("mgba")!, Path.Combine(_root, "g", "X.GBC")));
     }
 }
