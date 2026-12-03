@@ -14,6 +14,10 @@ namespace PaRuX.Server.ContextGraph;
 public sealed class SemanticIndexV2Service
 {
     private static readonly object Gate = new();
+    // Endpoint requests construct separate services. Pin an in-process ownership entry only while
+    // an operation still has an outstanding snapshot or mutation for this database and alias.
+    // Lock order for both is scope then Gate; snapshot pinning never waits for a scope.
+    private static readonly Dictionary<(string Database, string Alias), PublicationScope> PublicationScopes = new();
     private static readonly HashSet<string> IndexableExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".cs", ".ts", ".tsx", ".js", ".jsx", ".py", ".java", ".kt", ".go", ".rb",
@@ -117,11 +121,58 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
         }
     }
 
+    private sealed class PublicationScope
+    {
+        internal int References;
+        internal long Revision;
+    }
+
+    private sealed class ScopeLease((string Database, string Alias) key, PublicationScope scope) : IDisposable
+    {
+        internal PublicationScope Scope { get; } = scope;
+
+        public void Dispose()
+        {
+            lock (Gate)
+                if (--Scope.References == 0)
+                    PublicationScopes.Remove(key);
+        }
+    }
+
+    private ScopeLease RetainScope(string alias)
+    {
+        string database = Path.GetFullPath(DatabasePath);
+        var key = (OperatingSystem.IsWindows() ? database.ToUpperInvariant() : database, alias.ToUpperInvariant());
+        lock (Gate)
+        {
+            if (!PublicationScopes.TryGetValue(key, out PublicationScope? scope))
+                PublicationScopes.Add(key, scope = new PublicationScope());
+            scope.References++;
+            return new ScopeLease(key, scope);
+        }
+    }
+
+    private sealed record SyncSnapshot(SemanticRepositoryRegistrationDto Repository, ScopeLease Lease, long Revision)
+    {
+        internal void RequireCurrent()
+        {
+            if (Lease.Scope.Revision != Revision)
+                throw new SyncSupersededException();
+        }
+    }
+
+    internal sealed class SyncSupersededException()
+        : IOException("The semantic repository changed during sync. Start a new sync.");
+
+    internal Action? BeforePublishForTests { get; init; }
+
     public SemanticRepositoryRegistrationDto Register(RegisterSemanticRepositoryRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         string alias = NormalizeAlias(request.Alias);
         string root = NormalizeRoot(request.RepositoryRoot);
+        using ScopeLease lease = RetainScope(alias);
+        lock (lease.Scope)
         lock (Gate)
         {
             using SqliteConnection connection = Open();
@@ -132,7 +183,10 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
                 throw new InvalidDataException("Repository root is already registered as alias '" + duplicatePath.Alias + "'.");
 
             SemanticRepositoryRegistrationDto? existing = GetInternal(connection, alias);
-            if (existing != null && !PathEquals(existing.RepositoryRoot, root))
+            bool changedRoot = existing != null && !PathEquals(existing.RepositoryRoot, root);
+            if (existing == null || !string.Equals(existing.RepositoryRoot, root, StringComparison.Ordinal))
+                lease.Scope.Revision++;
+            if (existing != null && changedRoot)
             {
                 _index.RemoveRepositoryIndex(existing.RepositoryRoot);
                 using SqliteCommand clear = connection.CreateCommand();
@@ -160,11 +214,14 @@ ON CONFLICT(alias) DO UPDATE SET
     public bool Unregister(string alias, bool removeIndex = true)
     {
         string normalized = NormalizeAlias(alias);
+        using ScopeLease lease = RetainScope(normalized);
+        lock (lease.Scope)
         lock (Gate)
         {
             using SqliteConnection connection = Open();
             SemanticRepositoryRegistrationDto? existing = GetInternal(connection, normalized);
             if (existing == null) return false;
+            lease.Scope.Revision++;
             if (removeIndex) _index.RemoveRepositoryIndex(existing.RepositoryRoot);
             using SqliteTransaction transaction = connection.BeginTransaction();
             using (SqliteCommand files = connection.CreateCommand())
@@ -198,11 +255,28 @@ ON CONFLICT(alias) DO UPDATE SET
     public SemanticIndexSyncResponse Sync(SemanticIndexSyncRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        List<SemanticRepositoryRegistrationDto> registrations = ResolveRepositories(request.Aliases);
-        var response = new SemanticIndexSyncResponse();
-        foreach (SemanticRepositoryRegistrationDto repository in registrations)
-            response.Repositories.Add(SyncOne(repository, request.ForceFull, request.VerifyAllHashes, cancellationToken));
-        return response;
+        List<SyncSnapshot> snapshots = new();
+        try
+        {
+            lock (Gate)
+            {
+                using SqliteConnection connection = Open();
+                foreach (SemanticRepositoryRegistrationDto item in SelectRepositories(ListInternal(connection), request.Aliases))
+                {
+                    ScopeLease lease = RetainScope(item.Alias);
+                    snapshots.Add(new SyncSnapshot(item, lease, lease.Scope.Revision));
+                }
+            }
+
+            var response = new SemanticIndexSyncResponse();
+            foreach (SyncSnapshot snapshot in snapshots)
+                response.Repositories.Add(SyncOne(snapshot, request.ForceFull, request.VerifyAllHashes, cancellationToken));
+            return response;
+        }
+        finally
+        {
+            foreach (SyncSnapshot snapshot in snapshots) snapshot.Lease.Dispose();
+        }
     }
 
     public SemanticIndexSearchResponse Search(SemanticIndexSearchRequest request)
@@ -234,18 +308,28 @@ ON CONFLICT(alias) DO UPDATE SET
     }
 
     private SemanticRepositorySyncResult SyncOne(
-        SemanticRepositoryRegistrationDto repository, bool forceFull, bool verifyAllHashes,
+        SyncSnapshot snapshot, bool forceFull, bool verifyAllHashes,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        SemanticRepositoryRegistrationDto repository = snapshot.Repository;
         string root = NormalizeRoot(repository.RepositoryRoot);
         Dictionary<string, FileFingerprint> previous;
         HashSet<string> pending;
+        bool hasCompletedSync;
+        lock (snapshot.Lease.Scope)
         lock (Gate)
         {
+            snapshot.RequireCurrent();
             using SqliteConnection connection = Open();
             previous = ReadManifest(connection, repository.Alias);
             pending = ReadPending(connection, repository.Alias);
+            // A snapshot may be captured during an earlier publication. Read its final marker
+            // under the scope along with the manifest, not from the earlier DTO.
+            using SqliteCommand marker = connection.CreateCommand();
+            marker.CommandText = "SELECT last_synced_utc FROM semantic_repositories WHERE alias=$alias;";
+            marker.Parameters.AddWithValue("$alias", repository.Alias);
+            hasCompletedSync = marker.ExecuteScalar() is string;
         }
 
         var current = new Dictionary<string, FileFingerprint>(StringComparer.OrdinalIgnoreCase);
@@ -299,26 +383,39 @@ ON CONFLICT(alias) DO UPDATE SET
             .Select(pair => pair.Key)
             .ToList();
 
-        bool full = forceFull || repository.LastSyncedUtc == null
+        bool full = forceFull || !hasCompletedSync
             || (current.Count >= FullRebuildMinimumFiles
                 && graphChangedPaths.Count > FullRebuildChangeRatio * current.Count);
         cancellationToken.ThrowIfCancellationRequested();
-        if (full)
+        BeforePublishForTests?.Invoke();
+        DateTime synced;
+        lock (snapshot.Lease.Scope)
         {
-            MarkSyncIncomplete(repository.Alias);
-            _index.RemoveRepositoryIndex(root);
-            _index.ReindexFiles(root, current.Keys, null, cancellationToken);
-        }
-        else if (graphChangedPaths.Count > 0)
-        {
-            // Journal the paths first: from here until the manifest commit the graph and the manifest
-            // may disagree, and a crash/cancel must not let a later hash comparison hide that.
-            RecordPending(repository.Alias, graphChangedPaths);
-            _index.ReindexFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved, cancellationToken);
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (Gate)
+            {
+                snapshot.RequireCurrent();
+                // Capture/validation reads the same revision under Gate. Invalidate other prepared
+                // publishers before touching their shared pending journal, even if our work fails.
+                snapshot.Lease.Scope.Revision++;
+            }
+            if (full)
+            {
+                MarkSyncIncomplete(repository.Alias);
+                _index.RemoveRepositoryIndex(root);
+                _index.ReindexFiles(root, current.Keys, null, cancellationToken);
+            }
+            else if (graphChangedPaths.Count > 0)
+            {
+                // Journal the paths first: from here until the manifest commit the graph and the manifest
+                // may disagree, and a crash/cancel must not let a later hash comparison hide that.
+                RecordPending(repository.Alias, graphChangedPaths);
+                _index.ReindexFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved, cancellationToken);
+            }
 
-        DateTime synced = DateTime.UtcNow;
-        PersistManifest(repository.Alias, current, manifestUpserts, removed, synced, full);
+            synced = DateTime.UtcNow;
+            PersistManifest(repository.Alias, current, manifestUpserts, removed, synced, full);
+        }
         return new SemanticRepositorySyncResult
         {
             Alias = repository.Alias,
@@ -454,9 +551,12 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
         }
     }
 
-    private List<SemanticRepositoryRegistrationDto> ResolveRepositories(IEnumerable<string>? requestedAliases)
+    private List<SemanticRepositoryRegistrationDto> ResolveRepositories(IEnumerable<string>? requestedAliases) =>
+        SelectRepositories(ListRepositories().ToList(), requestedAliases);
+
+    private static List<SemanticRepositoryRegistrationDto> SelectRepositories(
+        List<SemanticRepositoryRegistrationDto> all, IEnumerable<string>? requestedAliases)
     {
-        List<SemanticRepositoryRegistrationDto> all = ListRepositories().ToList();
         List<string> aliases = (requestedAliases ?? Array.Empty<string>())
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .Select(NormalizeAlias)

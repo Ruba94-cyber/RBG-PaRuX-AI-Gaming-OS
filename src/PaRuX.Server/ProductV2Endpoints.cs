@@ -312,10 +312,12 @@ public static class ProductV2Endpoints
         }).RequireDesktopOwner();
 
         app.MapPost("/api/v2/semantic-index/sync", (
-            SemanticIndexSyncRequest request, RepoIndexService index, EmbeddingService embeddings) =>
+            SemanticIndexSyncRequest request, HttpContext context, RepoIndexService index, EmbeddingService embeddings) =>
         {
-            try { return Results.Ok(new SemanticIndexV2Service(index, embeddings).Sync(request)); }
+            try { return Results.Ok(new SemanticIndexV2Service(index, embeddings).Sync(request, context.RequestAborted)); }
             catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (SemanticIndexV2Service.SyncSupersededException ex)
+            { return Results.Conflict(new { error = "semantic_index_sync_superseded", message = ex.Message }); }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException or DirectoryNotFoundException or IOException)
             { return Results.BadRequest(new { error = ex.Message }); }
         }).RequireDesktopOwner();
