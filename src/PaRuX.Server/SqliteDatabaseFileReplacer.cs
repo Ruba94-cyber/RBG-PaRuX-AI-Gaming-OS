@@ -24,8 +24,14 @@ public static class SqliteDatabaseFileReplacer
 
     public static string StagingPathFor(string databasePath) => databasePath + StagingSuffix;
 
-    public static void Replace(string databasePath, string databaseDirectory, string sourceFilePath)
+    public static void Replace(string databasePath, string databaseDirectory, string sourceFilePath) =>
+        Replace(databasePath, databaseDirectory, sourceFilePath,
+            static (staged, target) => File.Move(staged, target, overwrite: true));
+
+    internal static void Replace(string databasePath, string databaseDirectory, string sourceFilePath,
+        Action<string, string> moveStagedDatabase)
     {
+        ArgumentNullException.ThrowIfNull(moveStagedDatabase);
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceFilePath);
 
@@ -38,7 +44,7 @@ public static class SqliteDatabaseFileReplacer
         {
             File.Copy(sourceFilePath, staging, overwrite: true);
             // Move first: if it fails, the original database and its WAL/SHM stay intact and consistent.
-            File.Move(staging, databasePath, overwrite: true);
+            moveStagedDatabase(staging, databasePath);
             // Only now drop the old database's sidecars; they must never be replayed against the new file.
             // A sidecar that cannot be removed is an error (fail closed), not something to ignore.
             foreach (string sidecar in new[] { databasePath + "-wal", databasePath + "-shm" })

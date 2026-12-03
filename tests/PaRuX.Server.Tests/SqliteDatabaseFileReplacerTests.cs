@@ -100,6 +100,34 @@ public sealed class SqliteDatabaseFileReplacerTests : IDisposable
     }
 
     [Fact]
+    public void An_injected_final_move_failure_keeps_database_sidecars_and_unrelated_data_intact()
+    {
+        string database = Write("store.db", "old");
+        string wal = Write("store.db-wal", "live wal");
+        string shm = Write("store.db-shm", "live shm");
+        string source = Write("backup.db", "restored");
+        string unrelated = Write("other.db", "unrelated");
+        string expectedStage = SqliteDatabaseFileReplacer.StagingPathFor(database);
+        string[] preserved = [database, wal, shm, source, unrelated];
+        byte[][] before = preserved.Select(File.ReadAllBytes).ToArray();
+        var failure = new IOException("Fixture refused the final move.");
+
+        IOException actual = Assert.Throws<IOException>(() => SqliteDatabaseFileReplacer.Replace(database, _root, source,
+            (stage, target) =>
+            {
+                Assert.Equal(expectedStage, stage);
+                Assert.Equal(database, target);
+                Assert.Equal(before[3], File.ReadAllBytes(stage));
+                throw failure;
+            }));
+
+        Assert.Same(failure, actual);
+        Assert.False(File.Exists(expectedStage));
+        for (int i = 0; i < preserved.Length; i++)
+            Assert.Equal(before[i], File.ReadAllBytes(preserved[i]));
+    }
+
+    [WindowsFact("Requires native Windows FileShare.Delete enforcement for a held destination handle.")]
     public void A_failed_move_keeps_the_original_database_and_its_wal_and_shm_intact()
     {
         string database = Write("store.db", "old");
