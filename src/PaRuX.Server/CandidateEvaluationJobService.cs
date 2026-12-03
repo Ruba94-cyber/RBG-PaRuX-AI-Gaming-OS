@@ -185,19 +185,23 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
     {
         lock (_gate)
         {
+            // History and stop authority are separate. A known active runner
+            // must stop even if a preceding read/prune already marked its
+            // ledger unavailable, or pruning/persisting fails in this call.
+            if (_active is { } active && string.Equals(active.Id, id, StringComparison.Ordinal)
+                && !active.Cancellation.IsCancellationRequested)
+            {
+                active.Status = "Cancelling";
+                active.Cancellation.Cancel();
+                EnsureSummaryStoreAvailable();
+                Prune();
+                PersistLocked();
+                return Snapshot(active);
+            }
+
             EnsureSummaryStoreAvailable();
             if (Prune()) PersistLocked();
-            if (!_jobs.TryGetValue(id, out Job? job)) return null;
-            if (ReferenceEquals(_active, job) && !job.Cancellation.IsCancellationRequested)
-            {
-                job.Status = "Cancelling";
-                InvalidDataException? persistenceFailure = null;
-                try { PersistLocked(); }
-                catch (InvalidDataException ex) { persistenceFailure = ex; }
-                job.Cancellation.Cancel();
-                if (persistenceFailure is not null) throw persistenceFailure;
-            }
-            return Snapshot(job);
+            return _jobs.TryGetValue(id, out Job? job) ? Snapshot(job) : null;
         }
     }
 
