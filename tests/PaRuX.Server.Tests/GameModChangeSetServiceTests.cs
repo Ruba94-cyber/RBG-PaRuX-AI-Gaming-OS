@@ -40,13 +40,11 @@ public sealed class GameModChangeSetServiceTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(Game, "config"));
         Directory.CreateDirectory(Path.Combine(Game, "lang"));
-        Directory.CreateDirectory(Path.Combine(Game, "textures"));
         File.WriteAllText(Path.Combine(Game, "Demo.exe"), "inert");
         File.WriteAllText(Path.Combine(Game, "Game.dll"), "MZ-inert");
         File.WriteAllBytes(Path.Combine(Game, "settings.ini"), Encoding.UTF8.GetBytes(Ini));
         File.WriteAllText(Path.Combine(Game, "config", "rules.json"), Json);
         File.WriteAllText(Path.Combine(Game, "lang", "en.txt"), "hello=Hello\nbye=Bye\n");
-        File.WriteAllBytes(Path.Combine(Game, "textures", "ui.png"), GameModFileValidatorTests.Png(32, 32, 10));
         _library = new ManualGameLibrary(Path.Combine(_root, "games.json"));
         _gameId = _library.Add(new AddManualGameRequest("Synthetic Game", Path.Combine(Game, "Demo.exe"))).Id;
     }
@@ -61,6 +59,18 @@ public sealed class GameModChangeSetServiceTests : IDisposable
         () => _gaming, _ => _running, (pid, _, _) => _paused && pid == 4242,
         (_, user, _) => { _lastUserPrompt = user; _duringModel?.Invoke(); return Task.FromResult(_answer); },
         (_, _, _) => Task.FromResult(_restyled));
+
+    private byte[] WriteTexture(byte[] png)
+    {
+        Directory.CreateDirectory(Path.Combine(Game, "textures"));
+        File.WriteAllBytes(Path.Combine(Game, "textures", "ui.png"), png);
+        return png;
+    }
+
+    // Only tests that inspect the file list or refuse an absent replacement
+    // use this portable fixture. Those paths do not decode any pixels.
+    private void WritePortableTexture() => WriteTexture(Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9/xS8AAAAASUVORK5CYII="));
 
     private GameModPromptRequest Request(params string[] paths) =>
         new(_gameId, "make it better", paths, null, 0, default, true);
@@ -120,10 +130,10 @@ public sealed class GameModChangeSetServiceTests : IDisposable
         Assert.Single(service.ListBackups());
     }
 
-    [Fact]
+    [WindowsFact("Requires the Windows GDI+ image decode and texture replacement fixture.")]
     public async Task A_texture_replacement_keeps_size_and_restores_exactly()
     {
-        byte[] original = File.ReadAllBytes(Path.Combine(Game, "textures", "ui.png"));
+        byte[] original = WriteTexture(GameModFileValidatorTests.Png(32, 32, 10));
         _restyled = GameModFileValidatorTests.Png(32, 32, 222);
         var service = Service();
         GameModChangeSetDto set = await service.ProposeFromPromptAsync(Request("textures/ui.png"), default);
@@ -137,9 +147,10 @@ public sealed class GameModChangeSetServiceTests : IDisposable
         Assert.Equal(original, File.ReadAllBytes(Path.Combine(Game, "textures", "ui.png")));
     }
 
-    [Fact]
+    [WindowsFact("Requires the Windows GDI+ image validation fixture.")]
     public async Task A_texture_with_other_dimensions_or_appended_data_is_refused()
     {
+        WriteTexture(GameModFileValidatorTests.Png(32, 32, 10));
         var service = Service();
         _restyled = GameModFileValidatorTests.Png(64, 64, 1);
         await Assert.ThrowsAsync<ArgumentException>(() => service.ProposeFromPromptAsync(Request("textures/ui.png"), default));
@@ -284,13 +295,13 @@ public sealed class GameModChangeSetServiceTests : IDisposable
         return p.ExitCode == 0 && Directory.Exists(link);
     }
 
-    [Fact]
+    [WindowsFact("Requires a native Windows directory junction.")]
     public async Task A_junction_inside_the_game_folder_is_never_followed()
     {
         string outside = Path.Combine(_root, "outside");
         Directory.CreateDirectory(outside);
         File.WriteAllText(Path.Combine(outside, "victim.ini"), "[a]\nb=1\n");
-        if (!OperatingSystem.IsWindows() || !TryJunction(Path.Combine(Game, "linked"), outside)) return;
+        Assert.True(TryJunction(Path.Combine(Game, "linked"), outside), "The owned Windows junction fixture could not be created.");
         _answer = Edit("linked/victim.ini", "b=1", "b=2");
         await Assert.ThrowsAsync<InvalidOperationException>(() => Service().ProposeFromPromptAsync(Request("linked/victim.ini"), default));
         Assert.Equal("[a]\nb=1\n", File.ReadAllText(Path.Combine(outside, "victim.ini")));
@@ -318,7 +329,7 @@ public sealed class GameModChangeSetServiceTests : IDisposable
         Assert.NotEmpty(service.ListCandidates(_gameId, Path.Combine(Game, "config")));
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows system and user folder mappings.")]
     public void System_drive_profile_and_other_user_folders_are_forbidden_roots()
     {
         Assert.True(GameModChangeSetService.IsForbiddenRoot(Path.GetPathRoot(_root)!));
@@ -331,7 +342,7 @@ public sealed class GameModChangeSetServiceTests : IDisposable
         Assert.False(GameModChangeSetService.IsForbiddenRoot(Game));
     }
 
-    [Fact]
+    [WindowsFact("Requires the Windows system folder and Notepad metadata fixture.")]
     public async Task A_game_installed_in_a_forbidden_folder_is_refused()
     {
         string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
@@ -576,6 +587,7 @@ public sealed class GameModChangeSetServiceTests : IDisposable
     [Fact]
     public void Candidates_list_only_existing_allow_listed_files_never_binaries()
     {
+        WritePortableTexture();
         var found = Service().ListCandidates(_gameId, null);
         Assert.Contains(found, c => c.RelativePath == "settings.ini" && c.Kind == "text");
         Assert.Contains(found, c => c.RelativePath == "textures/ui.png" && c.Kind == "image");
@@ -596,6 +608,7 @@ public sealed class GameModChangeSetServiceTests : IDisposable
     [Fact]
     public async Task Explicit_files_API_validates_every_entry_and_rejects_duplicates()
     {
+        WritePortableTexture();
         var service = Service();
         Assert.Throws<ArgumentException>(() => service.ProposeFiles(_gameId, null, "p", "s",
             [new("settings.ini", "[a]\nb=1\n", null), new("SETTINGS.ini", "[a]\nb=2\n", null)]));
