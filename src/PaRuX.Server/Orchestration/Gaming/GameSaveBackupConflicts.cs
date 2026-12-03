@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
 
@@ -13,6 +12,12 @@ namespace PaRuX.Server.Orchestration.Gaming;
 /// </summary>
 public sealed partial class GameSaveBackupService
 {
+    private const string ConflictRevisionPrefix = "v2-";
+    private readonly object _saveConflictDecisionGate = new();
+
+    internal sealed class StaleSaveConflictException() : InvalidOperationException(
+        "The save conflict changed or has not been reviewed. Refresh it and choose again.");
+
     private string DecisionsPath => Path.Combine(Path.GetDirectoryName(_root)!, "game-save-sync-decisions.json");
 
     private sealed record StoredDecision(string Label, string Choice, string? PreferredId, string Fingerprint, DateTime DecidedUtc);
@@ -34,18 +39,28 @@ public sealed partial class GameSaveBackupService
         {
             List<GameSaveBackupDto> all = group.ToList();
             List<GameSaveBackupDto> common = all.Where(b => localIds.Contains(b.Id) && mirrorIds.Contains(b.Id)).ToList();
-            List<GameSaveBackupDto> localOnly = all.Where(b => localIds.Contains(b.Id) && !mirrorIds.Contains(b.Id)).OrderByDescending(b => b.CreatedUtc).ToList();
-            List<GameSaveBackupDto> mirrorOnly = all.Where(b => mirrorIds.Contains(b.Id) && !localIds.Contains(b.Id)).OrderByDescending(b => b.CreatedUtc).ToList();
+            List<GameSaveBackupDto> localOnly = all.Where(b => localIds.Contains(b.Id) && !mirrorIds.Contains(b.Id)).OrderByDescending(b => b.CreatedUtc).ThenBy(b => b.Id, StringComparer.Ordinal).ToList();
+            List<GameSaveBackupDto> mirrorOnly = all.Where(b => mirrorIds.Contains(b.Id) && !localIds.Contains(b.Id)).OrderByDescending(b => b.CreatedUtc).ThenBy(b => b.Id, StringComparer.Ordinal).ToList();
             if (localOnly.Count == 0 || mirrorOnly.Count == 0) continue;
             DateTime baseline = common.Count == 0 ? DateTime.MinValue : common.Max(b => b.CreatedUtc);
             if (localOnly[0].CreatedUtc <= baseline || mirrorOnly[0].CreatedUtc <= baseline) continue;   // old stragglers, not a fork
-            string fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                string.Join('|', localOnly.Select(b => b.Id).OrderBy(i => i, StringComparer.Ordinal))
-                + "#" + string.Join('|', mirrorOnly.Select(b => b.Id).OrderBy(i => i, StringComparer.Ordinal))))).ToLowerInvariant();
+            // Both bounded inventories contribute: bind decisions to the shown
+            // candidates and to the shared baseline that makes this a fork.
+            var localEntries = local.Where(b => Key(b.Label) == group.Key).OrderBy(b => b.Id, StringComparer.Ordinal);
+            var mirrorEntries = mirror.Where(b => Key(b.Label) == group.Key).OrderBy(b => b.Id, StringComparer.Ordinal);
+            string fingerprint = Digest(new { group.Key, Local = localEntries, Mirror = mirrorEntries });
             result.Add(new Divergence(localOnly[0].Label, localOnly, mirrorOnly, common.Count, fingerprint));
         }
         return result;
     }
+
+    private static string Digest<T>(T payload) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload))).ToLowerInvariant();
+
+    // Bind to the configured folder too. Earlier ID-only choices remain visible
+    // in history but cannot release a current hold without a fresh review.
+    private static string ReviewRevision(string target, Divergence divergence) =>
+        ConflictRevisionPrefix + Digest(new { Target = Path.TrimEndingDirectorySeparator(target), divergence.Fingerprint });
 
     private IReadOnlyList<GameSaveBackupDto> ReadMirror(string target)
     {
@@ -99,30 +114,53 @@ public sealed partial class GameSaveBackupService
         List<StoredDecision> decisions = ReadDecisions();
         var conflicts = Detect(List(), ReadMirror(target)).Select(d =>
         {
-            StoredDecision? decided = decisions.FirstOrDefault(x => Key(x.Label) == Key(d.Label) && x.Fingerprint == d.Fingerprint);
-            return new GameSaveSyncConflictDto(d.Label, Side(d.LocalOnly[0]), Side(d.MirrorOnly[0]), d.LocalOnly.Count, d.MirrorOnly.Count, d.CommonCount, decided?.Choice);
+            string revision = ReviewRevision(target, d);
+            StoredDecision? decided = decisions.FirstOrDefault(x => Key(x.Label) == Key(d.Label) && x.Fingerprint == revision);
+            return new GameSaveSyncConflictDto(d.Label, Side(d.LocalOnly[0]), Side(d.MirrorOnly[0]), d.LocalOnly.Count, d.MirrorOnly.Count, d.CommonCount, decided?.Choice)
+                { ReviewRevision = revision };
         }).ToList();
         return new GameSaveSyncConflictsDto(conflicts,
             decisions.Select(x => new GameSaveSyncDecisionDto(x.Label, x.Choice, x.PreferredId, x.DecidedUtc)).ToList());
     }
 
-    /// <summary>Records the owner's choice for one diverged game. Throws <see cref="InvalidDataException"/> for a bad choice or a game that is not diverged.</summary>
-    public GameSaveSyncDecisionDto ResolveConflict(string label, string choice)
+    /// <summary>Records a choice only for the exact previously reviewed conflict, not an unseen update.</summary>
+    public GameSaveSyncDecisionDto ResolveConflict(string label, string choice, string? reviewRevision)
     {
         if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
+        if (string.IsNullOrWhiteSpace(label) || label.Length > 100 || label.Any(char.IsControl))
+            throw new InvalidDataException("Choose a valid game label.");
         if (!GameSaveConflictChoices.IsValid(choice)) throw new InvalidDataException("The choice must be keep-local, keep-mirror or keep-both.");
-        string target = MirrorTarget() ?? throw new InvalidDataException("Choose a sync folder first.");
-        Divergence? divergence = Detect(List(), ReadMirror(target)).FirstOrDefault(d => Key(d.Label) == Key(label));
-        if (divergence is null) throw new InvalidDataException("That game has no conflict to resolve.");
+        if (string.IsNullOrEmpty(reviewRevision)) throw new StaleSaveConflictException();
+        if (reviewRevision.Length != ConflictRevisionPrefix.Length + 64 ||
+            !reviewRevision.StartsWith(ConflictRevisionPrefix, StringComparison.Ordinal) ||
+            !IsLowerHex(reviewRevision.AsSpan(ConflictRevisionPrefix.Length)))
+            throw new InvalidDataException("Invalid save conflict review revision.");
 
-        string? preferred = choice == GameSaveConflictChoices.KeepLocal ? divergence.LocalOnly[0].Id
-            : choice == GameSaveConflictChoices.KeepMirror ? divergence.MirrorOnly[0].Id : null;
-        var stored = new StoredDecision(divergence.Label, choice, preferred, divergence.Fingerprint, DateTime.UtcNow);
-        List<StoredDecision> all = ReadDecisions();
-        all.RemoveAll(x => Key(x.Label) == Key(divergence.Label));
-        all.Add(stored);
-        WriteDecisions(all);
-        return new GameSaveSyncDecisionDto(stored.Label, stored.Choice, stored.PreferredId, stored.DecidedUtc);
+        lock (_saveConflictDecisionGate)
+        {
+            if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
+            string target = MirrorTarget() ?? throw new StaleSaveConflictException();
+            CheckLocalDirectory(_root);
+            Divergence? divergence = Detect(List(), ReadMirror(target)).FirstOrDefault(d => Key(d.Label) == Key(label));
+            if (divergence is null || !string.Equals(ReviewRevision(target, divergence), reviewRevision, StringComparison.Ordinal))
+                throw new StaleSaveConflictException();
+
+            string? preferred = choice == GameSaveConflictChoices.KeepLocal ? divergence.LocalOnly[0].Id
+                : choice == GameSaveConflictChoices.KeepMirror ? divergence.MirrorOnly[0].Id : null;
+            var stored = new StoredDecision(divergence.Label, choice, preferred, reviewRevision, DateTime.UtcNow);
+            List<StoredDecision> all = ReadDecisions();
+            all.RemoveAll(x => Key(x.Label) == Key(divergence.Label));
+            all.Add(stored);
+            WriteDecisions(all);
+            return new GameSaveSyncDecisionDto(stored.Label, stored.Choice, stored.PreferredId, stored.DecidedUtc);
+        }
+    }
+
+    private static bool IsLowerHex(ReadOnlySpan<char> input)
+    {
+        foreach (char c in input)
+            if (c is not (>= '0' and <= '9' or >= 'a' and <= 'f')) return false;
+        return true;
     }
 
     /// <summary>The labels (normalized) whose ids must be held back this run: diverged and not decided for this exact divergence.</summary>
@@ -133,7 +171,8 @@ public sealed partial class GameSaveBackupService
         var labels = new List<string>();
         foreach (Divergence d in Detect(List(), ReadMirror(target)))
         {
-            if (decisions.Any(x => Key(x.Label) == Key(d.Label) && x.Fingerprint == d.Fingerprint)) continue;
+            string revision = ReviewRevision(target, d);
+            if (decisions.Any(x => Key(x.Label) == Key(d.Label) && x.Fingerprint == revision)) continue;
             foreach (GameSaveBackupDto b in d.LocalOnly.Concat(d.MirrorOnly)) held.Add(b.Id);
             labels.Add(d.Label);
         }

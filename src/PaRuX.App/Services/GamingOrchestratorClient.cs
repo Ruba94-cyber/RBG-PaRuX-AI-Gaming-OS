@@ -204,8 +204,8 @@ namespace PaRuX.Services
         public Task<GamingCallResult<GameSaveSyncConflictsDto>> GetGameSaveConflictsAsync(CancellationToken ct = default) =>
             SendAsync<GameSaveSyncConflictsDto>(HttpMethod.Get, "/api/v1/gaming/save-backups/sync/conflicts", null, ct);
 
-        public Task<GamingCallResult<GameSaveSyncDecisionDto>> ResolveGameSaveConflictAsync(string label, string choice, CancellationToken ct = default) =>
-            SendAsync<GameSaveSyncDecisionDto>(HttpMethod.Post, "/api/v1/gaming/save-backups/sync/resolve", new GameSaveConflictChoiceRequest(label, choice), ct);
+        public Task<GamingCallResult<GameSaveSyncDecisionDto>> ResolveGameSaveConflictAsync(string label, string choice, string reviewRevision, CancellationToken ct = default) =>
+            SendAsync<GameSaveSyncDecisionDto>(HttpMethod.Post, "/api/v1/gaming/save-backups/sync/resolve", new GameSaveConflictChoiceRequest(label, choice, reviewRevision), ct);
 
         public Task<GamingCallResult<GameSaveSyncResultDto>> RunGameSaveSyncAsync(CancellationToken ct = default) =>
             SendAsync<GameSaveSyncResultDto>(HttpMethod.Post, "/api/v1/gaming/save-backups/sync", null, ct, InspectionHttpClient);

@@ -194,10 +194,17 @@ internal sealed class GameSaveBackupPanel : StackPanel
             card.Children.Add(grid);
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            buttons.Children.Add(ChoiceButton(conflict.Label, GameSaveConflictChoices.KeepLocal, T("Keep this PC's version", "Tieni la versione di questo PC")));
-            buttons.Children.Add(ChoiceButton(conflict.Label, GameSaveConflictChoices.KeepMirror, T("Keep the sync folder's version", "Tieni la versione della cartella")));
-            buttons.Children.Add(ChoiceButton(conflict.Label, GameSaveConflictChoices.KeepBoth, T("Keep both", "Tieni entrambe")));
+            buttons.Children.Add(ChoiceButton(conflict.Label, conflict.ReviewRevision, GameSaveConflictChoices.KeepLocal, T("Keep this PC's version", "Tieni la versione di questo PC")));
+            buttons.Children.Add(ChoiceButton(conflict.Label, conflict.ReviewRevision, GameSaveConflictChoices.KeepMirror, T("Keep the sync folder's version", "Tieni la versione della cartella")));
+            buttons.Children.Add(ChoiceButton(conflict.Label, conflict.ReviewRevision, GameSaveConflictChoices.KeepBoth, T("Keep both", "Tieni entrambe")));
             card.Children.Add(buttons);
+            if (string.IsNullOrEmpty(conflict.ReviewRevision))
+                card.Children.Add(new TextBlock
+                {
+                    Text = T("Update Core to review and resolve this conflict.",
+                        "Aggiorna il Core per verificare e risolvere questo conflitto."),
+                    TextWrapping = TextWrapping.Wrap
+                });
             AutomationProperties.SetAutomationId(card, Id("GameSaves_Conflict_" + conflict.Label));
             _conflicts.Children.Add(card);
         }
@@ -214,14 +221,15 @@ internal sealed class GameSaveBackupPanel : StackPanel
         return panel;
     }
 
-    private Button ChoiceButton(string label, string choice, string text)
+    private Button ChoiceButton(string label, string? reviewRevision, string choice, string text)
     {
-        var button = new Button { Content = text, MinHeight = 44 };
+        var button = new Button { Content = text, MinHeight = 44, IsEnabled = !string.IsNullOrEmpty(reviewRevision) };
         AutomationProperties.SetAutomationId(button, Id("GameSaves_Conflict_" + choice + "_" + label));
         button.Click += async (_, _) =>
         {
+            if (string.IsNullOrEmpty(reviewRevision)) return;
             button.IsEnabled = false;
-            var result = await GamingOrchestratorClient.Current.ResolveGameSaveConflictAsync(label, choice);
+            var result = await GamingOrchestratorClient.Current.ResolveGameSaveConflictAsync(label, choice, reviewRevision);
             _syncStatus.Text = result.Succeeded
                 ? T("Saved your choice. Press Sync now to bring both sides together.", "Scelta salvata. Premi Sincronizza ora per riunire le due parti.")
                 : T("The choice was not saved (sync is paused while a game is running, or the conflict changed).",

@@ -54,7 +54,11 @@ public sealed record GameSaveSideDto(string Id, DateTime CreatedUtc, int Files, 
 /// "right"; the owner compares the metadata and chooses. Decision is null until chosen.
 /// </summary>
 public sealed record GameSaveSyncConflictDto(
-    string Label, GameSaveSideDto Local, GameSaveSideDto Mirror, int LocalOnlyCount, int MirrorOnlyCount, int CommonCount, string? Decision);
+    string Label, GameSaveSideDto Local, GameSaveSideDto Mirror, int LocalOnlyCount, int MirrorOnlyCount, int CommonCount, string? Decision)
+{
+    /// <summary>The exact opaque review revision, absent on older Core versions.</summary>
+    public string? ReviewRevision { get; init; }
+}
 
 /// <summary>A recorded choice. PreferredId is the backup marked as the current one (null for keep-both).</summary>
 public sealed record GameSaveSyncDecisionDto(string Label, string Choice, string? PreferredId, DateTime DecidedUtc);
@@ -62,7 +66,7 @@ public sealed record GameSaveSyncDecisionDto(string Label, string Choice, string
 public sealed record GameSaveSyncConflictsDto(IReadOnlyList<GameSaveSyncConflictDto> Conflicts, IReadOnlyList<GameSaveSyncDecisionDto> Decisions);
 
 /// <summary>Choice for one game: "keep-local", "keep-mirror" or "keep-both". Every backup on both sides is kept either way.</summary>
-public sealed record GameSaveConflictChoiceRequest(string Label, string Choice);
+public sealed record GameSaveConflictChoiceRequest(string Label, string Choice, string? ReviewRevision = null);
 
 public static class GameSaveConflictChoices
 {

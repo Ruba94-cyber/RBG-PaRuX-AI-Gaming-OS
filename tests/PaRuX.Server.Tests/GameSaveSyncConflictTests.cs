@@ -1,3 +1,12 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using PaRuX.Server.Orchestration.Gaming.Emulators;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration.Gaming;
 using Xunit;
@@ -106,7 +115,7 @@ public sealed class GameSaveSyncConflictTests : IDisposable
     {
         var (a, b, mirror, baseId, a1, b1) = await Fork();
 
-        GameSaveSyncDecisionDto decision = b.ResolveConflict("Hades", choice);
+        GameSaveSyncDecisionDto decision = Choose(b, "Hades", choice);
         Assert.Equal(choice, decision.Choice);
         Assert.Equal(choice == "keep-local" ? b1 : choice == "keep-mirror" ? a1 : null, decision.PreferredId);
 
@@ -131,7 +140,7 @@ public sealed class GameSaveSyncConflictTests : IDisposable
     public async Task A_decision_does_not_cover_a_later_fork()
     {
         var (a, b, mirror, baseId, a1, b1) = await Fork();
-        b.ResolveConflict("Hades", "keep-local");
+        Choose(b, "Hades", "keep-local");
         await b.SyncAsync(CancellationToken.None);
         await a.SyncAsync(CancellationToken.None);
 
@@ -174,7 +183,7 @@ public sealed class GameSaveSyncConflictTests : IDisposable
     {
         var (a, b, mirror, baseId, a1, b1) = await Fork("Hades", "  hades ");
         Assert.Single(b.SyncConflicts().Conflicts);
-        b.ResolveConflict("HADES", "keep-both");
+        Choose(b, "HADES", "keep-both");
         GameSaveSyncResultDto result = await b.SyncAsync(CancellationToken.None);
         Assert.Empty(result.Conflicts);
         _ = (a, mirror, baseId, a1, b1);
@@ -185,9 +194,9 @@ public sealed class GameSaveSyncConflictTests : IDisposable
     {
         var (a, b, mirror, baseId, a1, b1) = await Fork();
 
-        Assert.Throws<InvalidDataException>(() => b.ResolveConflict("Hades", "delete-mirror"));
-        Assert.Throws<InvalidDataException>(() => b.ResolveConflict("Hades", ""));
-        Assert.Throws<InvalidDataException>(() => b.ResolveConflict("Unknown game", "keep-both"));
+        Assert.Throws<InvalidDataException>(() => b.ResolveConflict("Hades", "delete-mirror", null));
+        Assert.Throws<InvalidDataException>(() => b.ResolveConflict("Hades", "", null));
+        Assert.Throws<GameSaveBackupService.StaleSaveConflictException>(() => b.ResolveConflict("Unknown game", "keep-both", Revision(b)));
         Assert.Empty(b.SyncConflicts().Decisions);
         Assert.Equal(new[] { "Hades" }, (await b.SyncAsync(CancellationToken.None)).Conflicts);
         _ = (a, mirror, baseId, a1, b1);
@@ -199,15 +208,105 @@ public sealed class GameSaveSyncConflictTests : IDisposable
         var (a, b, mirror, baseId, a1, b1) = await Fork();
         _gaming = true;
         Assert.Throws<InvalidOperationException>(() => b.SyncConflicts());
-        Assert.Throws<InvalidOperationException>(() => b.ResolveConflict("Hades", "keep-both"));
+        Assert.Throws<InvalidOperationException>(() => b.ResolveConflict("Hades", "keep-both", null));
         _gaming = false;
         Assert.Empty(b.SyncConflicts().Decisions);
 
         var lonely = Pc("C");
         Assert.Empty(lonely.SyncConflicts().Conflicts);
-        Assert.Throws<InvalidDataException>(() => lonely.ResolveConflict("Hades", "keep-both"));
+        Assert.Throws<GameSaveBackupService.StaleSaveConflictException>(() => lonely.ResolveConflict("Hades", "keep-both", null));
         _ = (a, mirror, baseId, a1, b1);
         await Task.CompletedTask;
+    }
+
+    private static string Revision(GameSaveBackupService service) =>
+        Assert.IsType<string>(Assert.Single(service.SyncConflicts().Conflicts).ReviewRevision);
+
+    private static GameSaveSyncDecisionDto Choose(GameSaveBackupService service, string label, string choice) =>
+        service.ResolveConflict(label, choice, Revision(service));
+
+    [Fact]
+    public async Task The_owner_route_rejects_a_new_backup_after_preview_and_requires_a_new_choice()
+    {
+        var (_, b, _, _, _, oldB) = await Fork();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(b);
+        builder.Services.AddSingleton(new ManualGameLibrary(Path.Combine(_root, "games.json")));
+        builder.Services.AddSingleton(new PaRuX.Server.Orchestration.Gaming.Playnite.PlayniteSessionService(null!, null!, null!, null!, null!));
+        await using var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Items["PaRuXOwner"] = "desktop";
+            await next(context);
+        });
+        app.MapGameSaveBackupEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        const string route = "/api/v1/gaming/save-backups/sync";
+        async Task<GameSaveSyncConflictDto> Preview() =>
+            Assert.Single((await client.GetFromJsonAsync<GameSaveSyncConflictsDto>(route + "/conflicts"))!.Conflicts);
+
+        var stale = await Preview();
+        Assert.Equal(oldB, stale.Local.Id);
+        Assert.Matches("^v2-[a-f0-9]{64}$", stale.ReviewRevision!);
+        using var malformed = await client.PostAsJsonAsync(route + "/resolve", new GameSaveConflictChoiceRequest("Hades", "keep-local", "invalid"));
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        string newB = await Backup(b, "Hades", "new local save");
+        foreach (string? revision in new[] { stale.ReviewRevision, null })
+        {
+            using var rejected = await client.PostAsJsonAsync(route + "/resolve", new GameSaveConflictChoiceRequest("Hades", "keep-local", revision));
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+            var payload = await rejected.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("save_conflict_review_required", payload.GetProperty("code").GetString());
+        }
+        Assert.Empty(b.SyncConflicts().Decisions);
+        Assert.Single((await b.SyncAsync(default)).Conflicts);
+        var updated = await Preview();
+        Assert.NotEqual(stale.ReviewRevision, updated.ReviewRevision);
+        Assert.Equal(newB, updated.Local.Id);
+
+        using var accepted = await client.PostAsJsonAsync(route + "/resolve",
+            new GameSaveConflictChoiceRequest(updated.Label, "keep-local", updated.ReviewRevision));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Equal(newB, (await accepted.Content.ReadFromJsonAsync<GameSaveSyncDecisionDto>())!.PreferredId);
+    }
+
+    [Fact]
+    public async Task Metadata_correction_to_the_same_backup_id_invalidates_the_review()
+    {
+        var (_, b, mirror, _, a1, _) = await Fork();
+        string before = Revision(b);
+        string manifest = Path.Combine(mirror, "PaRuX-save-backups", "save-" + a1 + ".json");
+        string json = await File.ReadAllTextAsync(manifest);
+        string corrected = json.Replace("\"Label\":\"Hades\"", "\"Label\":\"hades\"", StringComparison.Ordinal);
+        Assert.NotEqual(json, corrected);
+        await File.WriteAllTextAsync(manifest, corrected);
+
+        Assert.Equal(a1, Assert.Single(b.SyncConflicts().Conflicts).Mirror.Id);
+        Assert.NotEqual(before, Revision(b));
+        Assert.Throws<GameSaveBackupService.StaleSaveConflictException>(() => b.ResolveConflict("Hades", "keep-mirror", before));
+        Assert.Empty(b.SyncConflicts().Decisions);
+    }
+
+    [Fact]
+    public async Task Legacy_id_only_choice_stays_visible_but_cannot_release_a_current_hold()
+    {
+        var (_, b, _, _, a1, b1) = await Fork();
+        string legacy = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(b1 + "#" + a1))).ToLowerInvariant();
+        await File.WriteAllTextAsync(Path.Combine(_root, "B", "game-save-sync-decisions.json"),
+            JsonSerializer.Serialize(new[] { new { Label = "Hades", Choice = "keep-local", PreferredId = b1, Fingerprint = legacy, DecidedUtc = DateTime.UtcNow } }));
+
+        var preview = b.SyncConflicts();
+        Assert.Equal(b1, Assert.Single(preview.Decisions).PreferredId);
+        Assert.Null(Assert.Single(preview.Conflicts).Decision);
+        var held = await b.SyncAsync(default);
+        Assert.Single(held.Conflicts);
+        Assert.Equal(0, held.Pushed);
+        Assert.Equal(0, held.Pulled);
+        Assert.Equal(b1, Choose(b, "Hades", "keep-local").PreferredId);
     }
 
     private static GameSaveBackupDto Dto(string id, string label, int minute) =>

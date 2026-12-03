@@ -71,7 +71,9 @@ public static class GameSaveBackupEndpoints
         app.MapPost("/api/v1/gaming/save-backups/sync/resolve", (GameSaveConflictChoiceRequest request, GameSaveBackupService backup) =>
         {
             if (request is null) return Results.BadRequest();
-            try { return Results.Ok(backup.ResolveConflict(request.Label, request.Choice)); }
+            try { return Results.Ok(backup.ResolveConflict(request.Label, request.Choice, request.ReviewRevision)); }
+            catch (GameSaveBackupService.StaleSaveConflictException ex)
+            { return Results.Conflict(new { code = "save_conflict_review_required", error = ex.Message }); }
             catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
             catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Results.Problem("The choice could not be saved."); }
