@@ -9,6 +9,21 @@ No definitive tag, signing, or publication was performed.
 
 Work already integrated and validated in selected scopes:
 
+- Portable ZIP deployment records its verified intent before touching the
+  candidate tree. Two real Linux process terminations at the rename/Add and
+  Add/receipt boundaries preserved the exact files and metadata. Downloads now
+  has an explicit, read-only owner review of bounded records. The live Core
+  routes passed verification; WinUI interaction, Windows process termination,
+  and abrupt power loss remain unverified. A library at actual capacity
+  rolls back only its new transaction; it never grants deletion on restart.
+- Android Settings distinguishes an unreachable PC from an invalid or refused
+  pairing and checks it again without forgetting it. The exact unsigned APK
+  at `b928ca7b` is a technical checkpoint (158 JVM checks, zero Release lint
+  errors), not a signed candidate. Physical pairing and LAN/tunnel switching
+  still require native validation.
+- Classic RAG source counts now distinguish eligible excerpts from retained
+  physical rows, which matters for old withheld PowerPoint data. The
+  Structured document index used by Corporate Chat is validated separately.
 - Direct repository index and search requests now respect Gaming admission.
   The v2 sync also keeps its captured Gaming epoch, cancels cooperatively
   before further publication, and requires an explicit retry after Gaming.

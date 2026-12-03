@@ -2,6 +2,9 @@
 
 Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
 
+- Downloads can review portable install records after a restart without changing files, re-installing anything, or treating a missing library entry as permission to delete.
+- Android Settings separates an invalid pairing from connection failure and can retry without removing the device.
+- Classic RAG shows searchable source counts separately from physically retained content.
 - PowerPoint extraction keeps words together across formatting changes, preserves authored line breaks, and continues to omit hidden and unlisted content.
 - The strict Corporate offline package check now has a one-command disposable-Windows runner with pinned artifact identity and fresh required stage evidence.
 - Android keeps job drafts across PC changes, treats a cancellation request separately from its final result, and opens Gallery outputs according to their actual image/video format. Chat and Gallery label PC-only results instead of offering broken downloads.
