@@ -26,6 +26,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
 
     private readonly object _gate = new();
     private readonly List<GameDownloadJob> _entries = new();
+    // Transfer ownership survives a terminal UI state, and even history
+    // removal, until the worker has stopped touching the partial and sidecars.
+    private readonly HashSet<GameDownloadJob> _transferWorkers = new();
     private readonly HttpClient _http;
     private readonly Dictionary<string, IGameDownloadTransport> _transports = new(StringComparer.Ordinal);
     private readonly ExternalTorrentClientTransport? _torrent;
@@ -234,10 +237,13 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             // Gaming can start after the first admission check but before
             // acquiring the queue lock. Refuse rather than accept a stale job.
             if (_gamingActive()) throw new GameDownloadException("Downloads are paused while a game is running.");
+            if (_disposed) throw new GameDownloadException("The download manager is shutting down.");
             if (_entries.Count(e => !GameDownloadStates.IsTerminal(e.State)) >= 200) throw new GameDownloadException("Too many active downloads.");
             // Two active jobs for the same target file would corrupt each other's part file.
-            if (_entries.Any(e => !GameDownloadStates.IsTerminal(e.State) &&
-                                  string.Equals(e.PartPath, Path.Combine(directory, name + PartExtension), StringComparison.OrdinalIgnoreCase)))
+            string partPath = Path.Combine(directory, name + PartExtension);
+            if (_transferWorkers.Any(e => string.Equals(e.PartPath, partPath, StringComparison.OrdinalIgnoreCase)) ||
+                _entries.Any(e => !GameDownloadStates.IsTerminal(e.State) &&
+                                  string.Equals(e.PartPath, partPath, StringComparison.OrdinalIgnoreCase)))
                 throw new GameDownloadException("A download to that file is already in progress.");
             var entry = new GameDownloadJob
             {
@@ -317,7 +323,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 SaveHistory();
                 return true;
             }
-            bool running = e.State == GameDownloadStates.Running;
+            bool running = _transferWorkers.Contains(e);
             e.State = GameDownloadStates.Cancelled;
             e.Reason = "Cancelled by you.";
             e.FinishedUtc = DateTime.UtcNow;
@@ -358,7 +364,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         while (DateTime.UtcNow < deadline)
         {
             lock (_gate)
-                if (!_entries.Any(e => e.Run is not null || e.InstallerRun is not null ||
+                if (_transferWorkers.Count == 0 && !_entries.Any(e => e.InstallerRun is not null ||
                     e.State == GameDownloadStates.Running || (e.State == GameDownloadStates.Queued && !_gamingActive()))) return true;
             await Task.Delay(10);
         }
@@ -370,11 +376,10 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     private void Pump()
     {
         if (_disposed || _gamingActive()) return;
-        int running = _entries.Count(e => e.State == GameDownloadStates.Running);
         foreach (GameDownloadJob next in _entries.Where(e => e.State == GameDownloadStates.Queued)
                      .OrderByDescending(e => e.Priority).ThenBy(e => e.CreatedUtc).ToList())
         {
-            if (running >= _maxConcurrent) break;
+            if (_transferWorkers.Count >= _maxConcurrent) break;
             next.State = GameDownloadStates.Running;
             next.Reason = null;
             var run = new CancellationTokenSource();
@@ -382,7 +387,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             // Cancel/Pause may finish and dispose next.Run before Task.Run
             // executes. Capture a stable token now, not from the mutable slot.
             CancellationToken token = run.Token;
-            running++;
+            _transferWorkers.Add(next);
             _ = Task.Run(() => RunAsync(next, token));
         }
     }
@@ -466,6 +471,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 e.State = GameDownloadStates.Paused;
                 e.Reason = e.UserPause ? "Paused by you." : "Paused while a game is running.";
             }
+            _transferWorkers.Remove(e);
             SaveHistory();
             Pump();
         }
@@ -1133,7 +1139,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         {
             _disposed = true;
             SaveHttpRecovery();
-            foreach (GameDownloadJob e in _entries)
+            foreach (GameDownloadJob e in _entries.Concat(_transferWorkers).Distinct())
             {
                 e.Run?.Cancel();
                 e.InstallerRun?.Cancel();
