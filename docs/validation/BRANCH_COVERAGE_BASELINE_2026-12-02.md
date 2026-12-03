@@ -270,3 +270,19 @@ release-coverage or same-source performance comparison. Both the test
 and Core assembly hashes matched before and after instrumentation.
 No changes to test selection were used to conceal the result. Native
 device and separately opt-in large PDF results are not counted as passes.
+
+## Same-scope rerun after fixture and watcher repairs
+
+A fresh exact-source check at `3f42bf403da63312808add84b18c6afdddb5f680`
+matched the tracked and untracked test inputs before instrumenting. The
+five filter patterns were unchanged. The rerun retained the previous
+test selection and added the seven deterministic watcher cases, completing
+with **1,929 PASS / 0 FAIL / 2 explicit SKIP** out of 1,931 discovered.
+The earlier 18 failing results remain visible above. The test runner and
+Core binaries were SHA-256 identical before and after instrumentation.
+
+Coverlet counters are **3,036 / 3,842 (79.02%)**, the same exact counters as
+the preceding diagnostic and below the required 90%. The instrumented
+type set does not include the watcher itself. The two skips are the native
+Windows device probe and the separate opt-in large PDF trial. This is
+not a release-wide denominator, an all-shard rerun, or native certification.

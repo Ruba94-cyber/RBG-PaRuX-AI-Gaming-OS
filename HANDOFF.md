@@ -114,11 +114,11 @@ Work already integrated and validated in selected scopes:
   old extracts. Legacy binary .ppt remains listing-only. The latest expiry
   fix uses elapsed time for local workbook approval.
 
-The latest five-pattern instrumented diagnostic at `73cb7ca1` observed
-1,892 passes, 18 failures and two explicit skips. Read the exact failure
-categories before reporting coverage or acceptance. The paused initial
-file-digest change has its own 52-pass scoped run; neither counts as whole
-mandatory or native acceptance.
+The five-pattern rerun at `3f42bf40` passed 1,929 tests, zero failed and
+two explicit skips; 79.02% scoped branch coverage remains below 90%.
+The preceding 18-failure diagnostic is retained in [test results](docs/TEST_RESULTS.md).
+The watched-folder fix also passed 66 managed cases with a separate real OS
+notification smoke. These are not whole mandatory or Windows evidence.
 
 Use [test results](docs/TEST_RESULTS.md) for exact counts and failures. An
 isolated managed run at `3d7808e4` recorded 492 passes in 50 classes, zero

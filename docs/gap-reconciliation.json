@@ -859,5 +859,26 @@
     "review_commit": "9f60a54dd23312e3fe193703bb2f9952a1185391",
     "evidence": "Gaming removal map step 3 explicitly retires the native TV/Console presenter. The current tree has neither MainWindow.ConsoleMode.cs nor ConsoleModeUiTests.cs; launcher-specific pad and fullscreen policy are not the removed presenter.",
     "next_action": "Validate the retained launcher and controller on Windows under PRX-GAM-001/001b; do not count Playnite evidence as approval of the retired presenter."
+  },
+  {
+    "id": "AUD-20261201-6b90d7f49fcf913e",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "a4cd32a06a10de32a1ab15ee200d0bb02ba9fbe2",
+    "evidence": "Real synthetic Linux PdfPig/SQLite ran 30,000 pages with exact durable resume and unique citations; 48 focused pause/Stop cases and 43 separately verify native SQLite quota recovery. OCR behavior is not native proof.",
+    "next_action": "Run real scanned/mixed-language OCR, Windows volume exhaustion/restart and clean Corporate package; keep each acceptance independent."
+  },
+  {
+    "id": "AUD-20261201-4e5272588b30caec",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "364ab671bdde9e7134b689c02c069cd958a6a58e",
+    "evidence": "PRX-GAM-014-EVAL: exact Candidate owned runner plus one cancellation dispatch from Gaming/manual/host. Local handoff refuses unconfirmed completion despite stable injected telemetry; 142 compiled Linux passes.",
+    "next_action": "Verify a real model and owned runtime lifecycle on Windows; measure matched physical VRAM and FPS separately."
+  },
+  {
+    "id": "AUD-20261201-ddd0590830366ff6",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "3f42bf403da63312808add84b18c6afdddb5f680",
+    "evidence": "PRX-GAM-016 and PRX-RAG-WATCH: local SQLite indexing, explicit pause/cancel/retry with exact initial digest, 52 scoped passes, plus 66 real Linux watcher/index tests on exact registration. Existing incremental rename and cancellation cases execute in that suite.",
+    "next_action": "Validate restricted clean Corporate Windows, watcher behavior after sleep/restart, large corpus and native document formats."
   }
 ]
