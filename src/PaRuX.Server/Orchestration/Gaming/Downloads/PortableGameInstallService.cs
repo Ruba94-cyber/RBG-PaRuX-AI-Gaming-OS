@@ -50,6 +50,14 @@ public sealed class PortableGameInstallService
         _root = Path.GetFullPath(root);
     }
 
+    internal PortableGameInstallIntentJournal.ReviewResult ReviewInterruptedInstalls(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        // Do not enumerate managed metadata while a game session owns the machine.
+        if (_gaming()) throw new InvalidOperationException("Portable install review is paused during Gaming.");
+        return PortableGameInstallIntentJournal.Review(_root, _library, ct);
+    }
+
     /// <summary>Validates only data the user entered, never untrusted archive content.</summary>
     public static bool ValidPortableEntryPoint(string? relative)
     {

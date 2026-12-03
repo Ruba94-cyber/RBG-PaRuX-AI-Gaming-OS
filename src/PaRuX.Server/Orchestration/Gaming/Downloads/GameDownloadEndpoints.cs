@@ -50,6 +50,22 @@ public static class GameDownloadEndpoints
             { return Results.Problem("The completed package could not be staged."); }
         }).RequireDesktopOwner();
 
+        // Explicit desktop owner only. Opaque operation IDs and conservative
+        // state labels; no paths, enrollment, cleanup, resume or other writes.
+        app.MapGet("/api/v1/gaming/downloads/portable/recovery", (
+            PortableGameInstallService installer, HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!StoreEditionPolicy.AllowsExecutableDownloads || !StoreEditionPolicy.AllowsTorrent)
+                return Results.NotFound();
+            try { return Results.Ok(installer.ReviewInterruptedInstalls(ct)) as IResult; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            { return Results.StatusCode(499); }
+            catch (Exception e) when (e is InvalidDataException or InvalidOperationException
+                or IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            { return Results.Conflict(new { error = "Portable install review is unavailable." }); }
+        }).RequireDesktopOwner();
+
         // Retry after Gaming interruption or disk pressure without redownloading,
         // only for a verified completed ZIP still owned in this Core session.
         // Does not accept a path, archive URL, script, setup command or EULA waiver.

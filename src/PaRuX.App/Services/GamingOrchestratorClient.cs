@@ -9,6 +9,18 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
+    internal enum PortableInstallRecoveryState
+    {
+        UnknownPreserve,
+        PreparedNoFilesystemObserved,
+        StagingObservedPreserve,
+        PublishedUnregisteredOrMetadataRemovedPreserve,
+        ReferencedPreserve
+    }
+
+    internal sealed record PortableInstallRecoveryReview(
+        IReadOnlyList<PortableInstallRecoveryState> Entries, bool Partial);
+
     public sealed class GamingOrchestratorClient
     {
         public static GamingOrchestratorClient Current { get; } = new GamingOrchestratorClient();
@@ -65,6 +77,61 @@ namespace PaRuX.Services
         // Transfers never execute the downloaded file or run while Gaming is active.
         public Task<GamingCallResult<List<GameDownloadDto>>> ListGameDownloadsAsync(CancellationToken ct = default) =>
             SendAsync<List<GameDownloadDto>>(HttpMethod.Get, "/api/v1/gaming/downloads", null, ct);
+
+        private sealed record PortableRecoveryWireEntry(string? OperationId, string? State);
+        private sealed record PortableRecoveryWire(List<PortableRecoveryWireEntry?>? Entries, bool? Truncated);
+
+        /// <summary>Explicit owner restart review only. Reads a running Core, never starts it or changes files.</summary>
+        internal async Task<PortableInstallRecoveryReview?> ReviewPortableInstallRecoveryAsync(CancellationToken ct)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            CancellationToken readToken = deadline.Token;
+            try
+            {
+                var bootstrap = await PaRuXServerController.Current.TryGetAuthenticatedRunningAsync(readToken).ConfigureAwait(false);
+                if (bootstrap is null) return null;
+                using var request = new HttpRequestMessage(HttpMethod.Get, bootstrap.Endpoint.TrimEnd('/') +
+                    "/api/v1/gaming/downloads/portable/recovery");
+                request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+                using var response = await HttpClient.SendAsync(request,
+                    HttpCompletionOption.ResponseHeadersRead, readToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode) return null;
+                await response.Content.LoadIntoBufferAsync(64 * 1024, readToken).ConfigureAwait(false);
+                var wire = await response.Content.ReadFromJsonAsync<PortableRecoveryWire>(JsonOptions, readToken).ConfigureAwait(false);
+                if (wire is not { Entries: { } entries, Truncated: bool partial }) return null;
+
+                var projected = new List<PortableInstallRecoveryState>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var row in entries)
+                {
+                    readToken.ThrowIfCancellationRequested();
+                    if (row?.OperationId is not { Length: > 0 and <= 100 } id ||
+                        string.IsNullOrWhiteSpace(id) || !seen.Add(id))
+                    {
+                        partial = true;
+                        continue;
+                    }
+                    if (row.State == "CompletedPreserve") continue;
+                    if (projected.Count == 50) { partial = true; break; }
+                    var state = row.State switch
+                    {
+                        "UnknownPreserve" => PortableInstallRecoveryState.UnknownPreserve,
+                        "PreparedNoFilesystemObserved" => PortableInstallRecoveryState.PreparedNoFilesystemObserved,
+                        "StagingObservedPreserve" => PortableInstallRecoveryState.StagingObservedPreserve,
+                        "PublishedUnregisteredOrMetadataRemovedPreserve" =>
+                            PortableInstallRecoveryState.PublishedUnregisteredOrMetadataRemovedPreserve,
+                        "ReferencedPreserve" => PortableInstallRecoveryState.ReferencedPreserve,
+                        _ => (PortableInstallRecoveryState?)null
+                    };
+                    partial |= state is null;
+                    projected.Add(state ?? PortableInstallRecoveryState.UnknownPreserve);
+                }
+                return new(projected, partial);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) { return null; } // Old Core, refused/unavailable or malformed reply: not verified-empty.
+        }
 
         public Task<GamingCallResult<GameDownloadDto>> EnqueueGameDownloadAsync(GameDownloadRequest request, CancellationToken ct = default) =>
             SendAsync<GameDownloadDto>(HttpMethod.Post, "/api/v1/gaming/downloads", request, ct);

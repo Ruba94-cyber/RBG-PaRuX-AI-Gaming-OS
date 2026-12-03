@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -44,6 +45,10 @@ internal sealed class GameDownloadsPanel : StackPanel
     private readonly TextBlock _torrentStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly DispatcherTimer _activeRefresh = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly StackPanel _jobs = new() { Spacing = 8 };
+    private readonly Button _reviewRecovery = new();
+    private readonly TextBlock _recoveryStatus = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel _recoveryRows = new() { Spacing = 4 };
+    private CancellationTokenSource? _recoveryReview;
     private bool _busy;
 
     public GameDownloadsPanel()
@@ -212,6 +217,7 @@ internal sealed class GameDownloadsPanel : StackPanel
         Children.Add(_torrentStatus);
         Children.Add(_status);
         Children.Add(_jobs);
+        BuildPortableRecoveryReview();
         _activeRefresh.Tick += async (_, _) =>
         {
             // The timer is UI-only, in effect solely while active transfers are
@@ -224,8 +230,109 @@ internal sealed class GameDownloadsPanel : StackPanel
             await RefreshTorrentStatusAsync();
             await RefreshAsync();
         };
-        Unloaded += (_, _) => _activeRefresh.Stop();
+        Unloaded += (_, _) =>
+        {
+            _activeRefresh.Stop();
+            var prior = _recoveryReview;
+            _recoveryReview = null;
+            prior?.Cancel();
+            _reviewRecovery.IsEnabled = true;
+            ResetPortableRecoveryReview();
+        };
     }
+
+    private void BuildPortableRecoveryReview()
+    {
+        Children.Add(new TextBlock
+        {
+            Text = T("Portable install restart review", "Controllo delle installazioni portatili dopo il riavvio"),
+            TextWrapping = TextWrapping.Wrap,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+        });
+        _reviewRecovery.Content = T("Check portable installs", "Controlla installazioni portatili");
+        _reviewRecovery.MinHeight = 44;
+        AutomationProperties.SetAutomationId(_reviewRecovery, "GameDownloads_PortableRecovery_Check");
+        AutomationProperties.SetName(_reviewRecovery, T(
+            "Check recorded portable installs after restart; read only",
+            "Controlla le installazioni portatili registrate dopo il riavvio; sola lettura"));
+        _reviewRecovery.Click += async (_, _) => await ReviewPortableRecoveryAsync();
+        Children.Add(_reviewRecovery);
+        AutomationProperties.SetAutomationId(_recoveryStatus, "GameDownloads_PortableRecovery_Status");
+        AutomationProperties.SetLiveSetting(_recoveryStatus, AutomationLiveSetting.Polite);
+        Children.Add(_recoveryStatus);
+        AutomationProperties.SetAutomationId(_recoveryRows, "GameDownloads_PortableRecovery_Rows");
+        Children.Add(_recoveryRows);
+        ResetPortableRecoveryReview();
+    }
+
+    private void ResetPortableRecoveryReview()
+    {
+        _recoveryRows.Children.Clear();
+        _recoveryStatus.Text = T("Check for portable installs without a confirmed completion. The check does not change files.",
+            "Controlla se ci sono installazioni portatili senza una conferma di completamento. Il controllo non modifica i file.");
+    }
+
+    private async Task ReviewPortableRecoveryAsync()
+    {
+        if (_recoveryReview != null || !IsLoaded || Visibility != Visibility.Visible) return;
+        using var attempt = new CancellationTokenSource();
+        _recoveryReview = attempt;
+        _reviewRecovery.IsEnabled = false;
+        _recoveryRows.Children.Clear();
+        _recoveryStatus.Text = T("Checking recorded portable installs…", "Controllo delle installazioni portatili registrate…");
+        try
+        {
+            var review = await GamingOrchestratorClient.Current.ReviewPortableInstallRecoveryAsync(attempt.Token);
+            if (!ReferenceEquals(_recoveryReview, attempt) || !IsLoaded || Visibility != Visibility.Visible) return;
+            string status = review switch
+            {
+                null => T("Recovery review unavailable. Make sure PaRuX Core is running and supports this check.",
+                    "Controllo di recupero non disponibile. Verifica che il servizio PaRuX sia in esecuzione e supporti questo controllo."),
+                { Partial: true } => T("Only partial results are available. Other records may exist.",
+                    "Sono disponibili solo risultati parziali. Potrebbero esserci altre registrazioni."),
+                { Entries.Count: 0 } => T("No portable installs without a confirmed completion were found in the PaRuX records checked.",
+                    "Nelle registrazioni controllate non risultano installazioni senza una conferma di completamento."),
+                _ => T("Some portable installs have no confirmed completion. Review the observed states below.",
+                    "Alcune installazioni portatili non hanno una conferma di completamento. Controlla gli stati qui sotto.")
+            };
+            _recoveryStatus.Text = status + " " + T("This check did not change files.",
+                "Questo controllo non ha modificato i file.");
+            if (review is null) return;
+            foreach (var state in review.Entries)
+                _recoveryRows.Children.Add(new TextBlock
+                {
+                    Text = PortableRecoveryLabel(state),
+                    TextWrapping = TextWrapping.Wrap
+                });
+        }
+        catch (OperationCanceledException) when (attempt.IsCancellationRequested) { }
+        finally
+        {
+            if (ReferenceEquals(_recoveryReview, attempt))
+            {
+                _recoveryReview = null;
+                _reviewRecovery.IsEnabled = true;
+            }
+        }
+    }
+
+    private static string PortableRecoveryLabel(PortableInstallRecoveryState state) => state switch
+    {
+        PortableInstallRecoveryState.PreparedNoFilesystemObserved =>
+            T("Install was prepared; no install or staging folder was observed.",
+                "Installazione preparata; non è stata rilevata alcuna cartella di installazione o di preparazione."),
+        PortableInstallRecoveryState.StagingObservedPreserve =>
+            T("A staging folder was observed. PaRuX left it untouched.",
+                "È stata rilevata una cartella di preparazione. PaRuX l’ha lasciata invariata."),
+        PortableInstallRecoveryState.PublishedUnregisteredOrMetadataRemovedPreserve =>
+            T("An install folder was observed without a matching library entry. PaRuX left it untouched.",
+                "È stata rilevata una cartella di installazione senza una voce corrispondente nella libreria. PaRuX l’ha lasciata invariata."),
+        PortableInstallRecoveryState.ReferencedPreserve =>
+            T("The library still references the install folder. PaRuX left it untouched.",
+                "La libreria fa ancora riferimento alla cartella di installazione. PaRuX l’ha lasciata invariata."),
+        _ => T("The record could not be verified. PaRuX left any files untouched.",
+            "Non è stato possibile verificare la registrazione. PaRuX non ha modificato alcun file.")
+    };
 
     private string SelectedKind =>
         (_sourceKind.SelectedItem as ComboBoxItem)?.Tag as string ?? GameDownloadKinds.Http;

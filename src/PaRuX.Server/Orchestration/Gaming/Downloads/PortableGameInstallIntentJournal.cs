@@ -14,6 +14,9 @@ internal static class PortableGameInstallIntentJournal
         PublishedUnregisteredOrMetadataRemovedPreserve, ReferencedPreserve, CompletedPreserve
     }
 
+    internal sealed record ReviewEntry(string OperationId, string State);
+    internal sealed record ReviewResult(IReadOnlyList<ReviewEntry> Entries, bool Truncated);
+
     internal sealed record Intent(Guid Id, string PreparedFileSha256)
     {
         internal string StagingLeaf => PortableGameInstallIntentJournal.StagingLeaf(Id);
@@ -74,6 +77,38 @@ internal static class PortableGameInstallIntentJournal
             // marker fails. Keep lower-level paths and JSON outside that surface.
             throw Unknown();
         }
+    }
+
+    /// <summary>Read only PaRuX's private intent envelope names, not game folders or source archives.</summary>
+    internal static ReviewResult Review(string managedRoot, ManualGameLibrary library, CancellationToken ct)
+    {
+        const int maximumScanned = 256, maximumResults = 32;
+        const string preparedSuffix = ".prepared.json";
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(library);
+        // A fresh data root is normal. Denied/malformed roots are not represented as verified-empty.
+        if (AttributesOrMissing(managedRoot) is null) return new([], false);
+        string root = CheckRoot(managedRoot);
+        string journal = Path.Combine(root, JournalLeaf);
+        if (!ObserveDirectory(journal)) return new([], false);
+        var entries = new List<ReviewEntry>();
+        int scanned = 0;
+        foreach (string file in Directory.EnumerateFileSystemEntries(journal))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (scanned++ >= maximumScanned || entries.Count >= maximumResults)
+                return new(entries, true);
+            string name = Path.GetFileName(file);
+            if (name.Length != 32 + preparedSuffix.Length ||
+                !name.EndsWith(preparedSuffix, StringComparison.Ordinal) ||
+                !Guid.TryParseExact(name.AsSpan(0, 32), "N", out Guid id) ||
+                id == Guid.Empty || !name.AsSpan(0, 32).SequenceEqual(id.ToString("N")))
+                continue;
+            var state = Inspect(root, id, library, ct);
+            if (state != RecoveryState.CompletedPreserve)
+                entries.Add(new(id.ToString("N"), state.ToString()));
+        }
+        return new(entries, false);
     }
 
     /// <summary>Examine a known ID; do not enumerate candidate siblings, invoke software or modify files.</summary>
