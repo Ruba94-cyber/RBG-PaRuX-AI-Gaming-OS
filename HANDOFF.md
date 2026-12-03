@@ -32,7 +32,10 @@ Work already integrated and validated in selected scopes:
   the older artifact's reproducibility/advisory evidence or prove native pairing.
   The [later unsigned privacy build](docs/validation/ANDROID_PRIVACY_UNSIGNED_2026-12-03.md)
   has 127 JVM passes and explicit backup/device-transfer rules in its compiled
-  manifest. Actual migration on Android is NOT RUN.
+  manifest. Actual migration on Android is NOT RUN. A later pairing fix preserves
+  the QR-approved LAN certificate identity and rejects tunnel updates from a
+  replaced pairing (`1a2bec71`, 133 JVM passes); actual paired PCs and phone still
+  require validation.
 
 Use [test results](docs/TEST_RESULTS.md) for exact counts and failures. The
 five-pattern managed coverage is **2,884/3,562 (80.96%)**, below 90%.

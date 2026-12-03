@@ -6,6 +6,8 @@ not a desktop, native package, real game/controller or connected-provider run.
 
 | Check | Source | Outcome |
 |---|---|---|
+| Android pairing owner and LAN certificate identity | `1a2bec71` | **133 JVM PASS / 0 FAIL / 0 SKIP** across 30 suites, including six new cases. Release lint zero errors, 22 warnings. Clean base export plus exact seven checked files matched Android source; native Android, actual LAN and tunnel NOT RUN. |
+| Archive worker V2 member-text producer | `ce72e955` | **62 PASS / 0 FAIL / 0 SKIP** in compiled Linux protocol, admission and ordinary archive fixtures. Producer projects typed member paths and bounded text only; no worker launch, process containment, rich coordinates or production route claimed. |
 | Android private-data transfer policy | `202bfba4` | [Unsigned technical APK](validation/ANDROID_PRIVACY_UNSIGNED_2026-12-03.md): 127 JVM PASS, release lint zero errors and 22 warnings, packaged manifest and DEX source stamp inspected. Device migration, pairing and installed behavior NOT RUN. |
 | Checkout-bound v4 broad Linux regression | `27620511` | All 174 shard ordinals attempted. **18,012 PASS / 131 FAIL / 99 explicit SKIP** admitted; ordinals 45 and 146 have no admissible result sets and **235 of 18,477** discovered rows are unaccounted. The strict evidence verdict is incomplete, not a pass. Later focused reruns do not amend this older source. |
 | Android Jobs/Gallery exact public artifact | `2631cd7d` | [Unsigned technical APK](validation/ANDROID_JOBS_UNSIGNED_2026-12-03.md), 121/121 in 26 JVM suites, release lint/R8, checked SHA and no matches in the scoped 119-entry OSV reply. Pairing, physical device and operating-system media acceptance NOT RUN. |
