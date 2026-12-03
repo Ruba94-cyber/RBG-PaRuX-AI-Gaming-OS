@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using ExcelDataReader;
+using PaRuX.Documents;
 
 namespace PaRuX.Services
 {
@@ -38,7 +39,7 @@ namespace PaRuX.Services
             string text;
             if (IsTextDocument(path)) text = ReadTextCapped(path);
             else if (extension == ".docx") text = ExtractWord(path);
-            else if (extension == ".pptx") text = ExtractPresentation(path);
+            else if (extension == ".pptx") text = PresentationSdkText.ExtractWithoutNotes(path, MaximumCharacters, ct);
             else if (extension == ".xls" || extension == ".xlsx" || extension == ".xlsb") text = ExtractWorkbook(path, ct);
             else throw new InvalidDataException("This document format is not supported.");
             if (text.Length > MaximumCharacters)
@@ -68,21 +69,6 @@ namespace PaRuX.Services
             {
                 string value = paragraph.InnerText.Trim();
                 if (!string.IsNullOrWhiteSpace(value)) builder.AppendLine(value);
-            }
-            return builder.ToString();
-        }
-
-        private static string ExtractPresentation(string path)
-        {
-            using PresentationDocument document = PresentationDocument.Open(path, false);
-            var builder = new StringBuilder();
-            int slide = 0;
-            foreach (SlidePart part in document.PresentationPart?.SlideParts ?? Enumerable.Empty<SlidePart>())
-            {
-                builder.AppendLine("[Slide " + (++slide) + "]");
-                if (part.Slide == null) continue;
-                foreach (DocumentFormat.OpenXml.Drawing.Text text in part.Slide.Descendants<DocumentFormat.OpenXml.Drawing.Text>())
-                    if (!string.IsNullOrWhiteSpace(text.Text)) builder.AppendLine(text.Text);
             }
             return builder.ToString();
         }

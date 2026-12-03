@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Text;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
-using Ppt = DocumentFormat.OpenXml.Presentation;
+using PaRuX.Documents;
 using Draw = DocumentFormat.OpenXml.Drawing;
 using DocumentFormat.OpenXml.Spreadsheet;
 using DocumentFormat.OpenXml.Wordprocessing;
@@ -311,10 +311,6 @@ internal sealed class WordExtractor : IDocumentExtractor
 // ------------------------------------------------------------------------------------------------------------------ PowerPoint
 internal sealed class PresentationExtractor : IDocumentExtractor
 {
-    private const int MaxGroupDepth = 64;
-    private const string TableUri = "http://schemas.openxmlformats.org/drawingml/2006/table";
-    private const string StrictTableUri = "http://purl.oclc.org/ooxml/drawingml/table";
-
     public string Name => "pptx-visible-slides-v2";
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".pptx" or ".pptm";
 
@@ -338,7 +334,7 @@ internal sealed class PresentationExtractor : IDocumentExtractor
             var sb = new StringBuilder();
             int remaining = (int)Math.Clamp(limits.MaxCharacters - total, 0, int.MaxValue);
             bool drawingTruncated = false;
-            WriteOwnedDrawingText(slide, sb, remaining, ref drawingTruncated, ref unverifiedDrawing, ct);
+            PresentationSdkText.WriteOwnedDrawingText(slide, sb, remaining, ref drawingTruncated, ref unverifiedDrawing, ct);
             if (drawingTruncated) { truncated = true; break; }
             var notes = part.NotesSlidePart?.NotesSlide?.Descendants<Draw.Text>();
             bool wroteNoteHeading = false, notesLimited = false;
@@ -365,99 +361,6 @@ internal sealed class PresentationExtractor : IDocumentExtractor
         }
         return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured,
             segments, truncated, unverifiedDrawing ? "Some slide drawing objects did not have verified text ownership and were skipped." : null, Name);
-    }
-
-    // Same structural owner rules as archived slide text, over the already-open SDK tree.
-    // Do not traverse fallback/extension/relationship objects, templates, or unknown shapes.
-    internal static void WriteOwnedDrawingText(Ppt.Slide slide, StringBuilder output, int maxLength,
-        ref bool truncated, ref bool unverifiedDrawing, CancellationToken ct)
-    {
-        Ppt.CommonSlideData? common = OnlyChild<Ppt.CommonSlideData>(slide);
-        Ppt.ShapeTree? tree = common == null ? null : OnlyChild<Ppt.ShapeTree>(common);
-        if (tree != null)
-            ReadDrawingGroup(tree, output, maxLength, 0, ref truncated, ref unverifiedDrawing, ct);
-    }
-
-    private static void ReadDrawingGroup(OpenXmlElement group, StringBuilder output, int maxLength, int depth,
-        ref bool truncated, ref bool unverifiedDrawing, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (!IsVisible<Ppt.NonVisualGroupShapeProperties>(group)) return;
-        if (depth > MaxGroupDepth) { truncated = true; return; }
-        foreach (var owner in group.ChildElements)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (output.Length >= maxLength) { truncated = true; return; }
-            switch (owner)
-            {
-                case Ppt.GroupShape children:
-                    ReadDrawingGroup(children, output, maxLength, depth + 1, ref truncated, ref unverifiedDrawing, ct);
-                    break;
-                case Ppt.Shape shape when IsVisible<Ppt.NonVisualShapeProperties>(shape):
-                    ReadTextBody(OnlyChild<Ppt.TextBody>(shape), output, maxLength, ref truncated, ct);
-                    break;
-                case Ppt.GraphicFrame frame when IsVisible<Ppt.NonVisualGraphicFrameProperties>(frame):
-                    if (!ReadInlineTable(frame, output, maxLength, ref truncated, ct)) unverifiedDrawing = true;
-                    break;
-                case AlternateContent or OpenXmlUnknownElement or Ppt.ConnectionShape:
-                    unverifiedDrawing = true;
-                    break;
-            }
-        }
-    }
-
-    private static T? OnlyChild<T>(OpenXmlElement owner) where T : OpenXmlElement
-    {
-        using IEnumerator<T> matches = owner.Elements<T>().GetEnumerator();
-        if (!matches.MoveNext()) return null;
-        T first = matches.Current;
-        return matches.MoveNext() ? null : first;
-    }
-
-    private static bool IsVisible<T>(OpenXmlElement owner) where T : OpenXmlElement
-    {
-        T? nonvisual = OnlyChild<T>(owner);
-        Ppt.NonVisualDrawingProperties? descriptor = nonvisual == null ? null : OnlyChild<Ppt.NonVisualDrawingProperties>(nonvisual);
-        return descriptor != null && descriptor.Hidden?.InnerText?.Trim() is null or "0" or "false";
-    }
-
-    private static bool ReadInlineTable(Ppt.GraphicFrame frame, StringBuilder output, int maxLength, ref bool truncated, CancellationToken ct)
-    {
-        Draw.Graphic? graphic = OnlyChild<Draw.Graphic>(frame);
-        Draw.GraphicData? data = graphic == null ? null : OnlyChild<Draw.GraphicData>(graphic);
-        if (data == null || data.Uri?.Value is not (TableUri or StrictTableUri)) return false;
-        Draw.Table? table = OnlyChild<Draw.Table>(data);
-        if (table == null) return false;
-        foreach (Draw.TableRow row in table.Elements<Draw.TableRow>())
-        foreach (Draw.TableCell cell in row.Elements<Draw.TableCell>())
-        {
-            ct.ThrowIfCancellationRequested();
-            if (cell.HorizontalMerge?.InnerText?.Trim() is not (null or "0" or "false") ||
-                cell.VerticalMerge?.InnerText?.Trim() is not (null or "0" or "false"))
-                continue;
-            ReadTextBody(OnlyChild<Draw.TextBody>(cell), output, maxLength, ref truncated, ct);
-            if (output.Length >= maxLength) { truncated = true; return true; }
-        }
-        return true;
-    }
-
-    private static void ReadTextBody(OpenXmlElement? body, StringBuilder output, int maxLength, ref bool truncated, CancellationToken ct)
-    {
-        if (body == null) return;
-        foreach (Draw.Paragraph paragraph in body.Elements<Draw.Paragraph>())
-        foreach (OpenXmlElement item in paragraph.ChildElements)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (item is not (Draw.Run or Draw.Field)) continue;
-            Draw.Text? text = OnlyChild<Draw.Text>(item);
-            if (string.IsNullOrWhiteSpace(text?.Text)) continue;
-            if (text.Text.Length + Environment.NewLine.Length > maxLength - output.Length)
-            {
-                truncated = true;
-                return;
-            }
-            output.AppendLine(text.Text);
-        }
     }
 }
 

@@ -67,6 +67,7 @@
 
   <!-- The one capability taxonomy (coding / vision / reasoning) the role screen and the search screen share. Pure static file. -->
   <ItemGroup>
+    <Compile Include="..\PaRuX.Server\Knowledge\PresentationSdkText.cs" Link="Services\PresentationSdkText.cs" />
     <Compile Include="..\PaRuX.Server\ModelCategoryClassifier.cs" Link="Models\ModelCategoryClassifier.cs" />
   </ItemGroup>
 

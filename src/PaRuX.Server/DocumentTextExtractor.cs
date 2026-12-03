@@ -2,8 +2,7 @@ using System.Text;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using ExcelDataReader;
-using Ppt = DocumentFormat.OpenXml.Presentation;
-using PaRuX.Server.Knowledge;
+using PaRuX.Documents;
 
 namespace PaRuX.Server;
 
@@ -46,7 +45,7 @@ public static class DocumentTextExtractor
         string text;
         if (IsTextDocument(path)) text = ReadTextCapped(path);
         else if (extension == ".docx") text = ExtractWord(path);
-        else if (extension == ".pptx") text = ExtractPresentation(path, ct);
+        else if (extension == ".pptx") text = PresentationSdkText.ExtractWithoutNotes(path, MaximumCharacters, ct);
         else if (extension is ".xls" or ".xlsx" or ".xlsb") text = ExtractWorkbook(path, ct);
         else throw new InvalidDataException("This document format is not supported.");
         if (text.Length > MaximumCharacters)
@@ -76,48 +75,6 @@ public static class DocumentTextExtractor
         {
             string value = paragraph.InnerText.Trim();
             if (!string.IsNullOrWhiteSpace(value)) builder.AppendLine(value);
-        }
-        return builder.ToString();
-    }
-
-    private static string ExtractPresentation(string path, CancellationToken ct)
-    {
-        using PresentationDocument document = PresentationDocument.Open(path, false);
-        var deck = document.PresentationPart;
-        var presentation = deck?.Presentation;
-        if (deck == null || presentation == null) throw new InvalidDataException("This presentation has no slide manifest.");
-        var lists = presentation.Elements<Ppt.SlideIdList>().Take(2).ToArray();
-        if (lists.Length == 0) return string.Empty;
-        if (lists.Length != 1) throw new InvalidDataException("This presentation has more than one slide list.");
-
-        // Resolve the complete ordered live list before reading any slide text. A slide
-        // relationship that is not listed here is not a current slide. Do not read notes.
-        var live = new List<SlidePart>();
-        var seen = new HashSet<Uri>();
-        var ids = new HashSet<uint>();
-        foreach (var item in lists[0].Elements<Ppt.SlideId>())
-        {
-            ct.ThrowIfCancellationRequested();
-            string? id = item.RelationshipId?.Value;
-            if (string.IsNullOrWhiteSpace(id) || item.Id?.Value is not uint slideId || !ids.Add(slideId) ||
-                !deck.TryGetPartById(id, out var linked) || linked is not SlidePart part || !seen.Add(part.Uri))
-                throw new InvalidDataException("This presentation has an unresolved or repeated slide.");
-            live.Add(part);
-        }
-
-        var builder = new StringBuilder();
-        for (int position = 0; position < live.Count; position++)
-        {
-            ct.ThrowIfCancellationRequested();
-            var slide = live[position].Slide ?? throw new InvalidDataException("This presentation has an unreadable slide.");
-            // Read only the unqualified XML Schema boolean, including both standard lexical forms.
-            string? show = slide.GetAttributes().FirstOrDefault(attr => string.IsNullOrEmpty(attr.NamespaceUri) && attr.LocalName == "show").Value;
-            if (show?.Trim() is not (null or "1" or "true")) continue;
-            builder.AppendLine("[Slide " + (position + 1) + "]");
-            bool truncated = false, unverifiedDrawing = false;
-            PresentationExtractor.WriteOwnedDrawingText(slide, builder, MaximumCharacters,
-                ref truncated, ref unverifiedDrawing, ct);
-            if (builder.Length >= MaximumCharacters || truncated) break;
         }
         return builder.ToString();
     }
