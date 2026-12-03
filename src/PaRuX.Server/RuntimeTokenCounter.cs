@@ -202,32 +202,126 @@ public sealed class RuntimeTokenCounter
             .ConfigureAwait(false);
     }
 
+    internal const int MaximumRenderedTokenResponseBytes = 4 * 1024;
+
     /// <summary>Ungated rendered-count request. Production callers go through the ownership gate above.</summary>
     internal async Task<int?> CountRenderedChatPromptCoreAsync(
         string endpoint, JsonObject providerPayload, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(providerPayload);
+        cancellationToken.ThrowIfCancellationRequested();
 
         string body = SerializeRenderedPrompt(providerPayload);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // ResponseHeadersRead ends HttpClient's own timeout at the headers. Keep an independent
+        // deadline across headers and body to preserve the former whole-response time budget.
+        if (_http.Timeout != Timeout.InfiniteTimeSpan) budget.CancelAfter(_http.Timeout);
+        CancellationToken ct = budget.Token;
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, endpoint + "/v1/chat/completions/input_tokens")
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             };
-            using HttpResponseMessage response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return null;
-            using JsonDocument document = JsonDocument.Parse(
-                await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+            using HttpResponseMessage response = await AwaitRenderedCountAsync(
+                _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct), ct,
+                static late => late.Dispose()).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            int maximum = (int)Math.Min(MaximumRenderedTokenResponseBytes, _http.MaxResponseContentBufferSize);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maximum) return null;
+
+            // Do not ask HttpContent for a string or a stream backed by its full buffered body.
+            // Copy directly into a fixed-capacity sink and enforce the cap even without a length.
+            using var output = new RenderedCountBuffer(maximum, ct);
+            await AwaitRenderedCountAsync(response.Content.CopyToAsync(output, ct), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+
+            // Let HttpContent apply the same charset/BOM rules, only to bytes already inside the cap.
+            using var bounded = new ByteArrayContent(output.Buffer, 0, output.Count);
+            bounded.Headers.ContentType = response.Content.Headers.ContentType;
+            string json = await bounded.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("input_tokens", out JsonElement tokens)
+                || tokens.ValueKind != JsonValueKind.Number
                 || !tokens.TryGetInt32(out int count)
                 || count <= 0)
                 return null;
+            ct.ThrowIfCancellationRequested();
             return count;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch { return null; }
+        catch
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    private static async Task<T> AwaitRenderedCountAsync<T>(Task<T> operation, CancellationToken ct, Action<T> disposeLate)
+    {
+        try { return await operation.WaitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            _ = operation.ContinueWith(task =>
+            {
+                if (task.Status == TaskStatus.RanToCompletion)
+                {
+                    try { disposeLate(task.Result); } catch { }
+                }
+                else _ = task.Exception;
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    private static async Task AwaitRenderedCountAsync(Task operation, CancellationToken ct)
+    {
+        try { await operation.WaitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // An uncooperative transport can finish after STOP/deadline; never return its count.
+            _ = operation.ContinueWith(static task => _ = task.Exception, CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    private sealed class RenderedCountBuffer(int maximum, CancellationToken ct) : Stream
+    {
+        internal byte[] Buffer { get; } = new byte[maximum];
+        internal int Count { get; private set; }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => Count;
+        public override long Position { get => Count; set => throw new NotSupportedException(); }
+
+        public override void Write(ReadOnlySpan<byte> bytes)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (bytes.Length > Buffer.Length - Count)
+                throw new InvalidDataException("The rendered token response exceeds its limit.");
+            bytes.CopyTo(Buffer.AsSpan(Count));
+            Count += bytes.Length;
+        }
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Flush() { }
     }
 
     internal static string SerializeRenderedPrompt(JsonObject providerPayload)

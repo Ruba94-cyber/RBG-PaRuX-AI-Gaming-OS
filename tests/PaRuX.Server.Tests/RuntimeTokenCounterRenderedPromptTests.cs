@@ -167,6 +167,8 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
     [InlineData("{}")]
     [InlineData("{\"input_tokens\":0}")]
     [InlineData("{\"input_tokens\":\"bad\"}")]
+    [InlineData("{\"input_tokens\":1,\"input_tokens\":2}")]
+    [InlineData("{\"input_tokens\":2147483648}")]
     public async Task Missing_or_invalid_final_count_degrades_to_unknown_instead_of_faking_a_number(string responseJson)
     {
         var handler = new RawHandler(responseJson);
@@ -178,6 +180,141 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
             CancellationToken.None);
 
         Assert.Null(counted);
+    }
+
+    [Fact]
+    public async Task Unknown_length_reply_stops_copy_at_the_actual_cap_even_with_a_valid_prefix()
+    {
+        int maximum = RuntimeTokenCounter.MaximumRenderedTokenResponseBytes;
+        using var content = new ChunkedContent(maximum + 1024, false);
+        using var http = new HttpClient(new ContentHandler(content));
+        var counter = new RuntimeTokenCounter(http);
+
+        Assert.Null(await Invoke(counter, CancellationToken.None));
+        Assert.InRange(content.BytesAttempted, maximum + 1, maximum + ChunkedContent.ChunkSize);
+        Assert.False(content.Finished);
+    }
+
+    [Fact]
+    public async Task Declared_large_reply_is_rejected_before_the_content_is_read()
+    {
+        using var content = new ChunkedContent(RuntimeTokenCounter.MaximumRenderedTokenResponseBytes + 1, true);
+        using var http = new HttpClient(new ContentHandler(content));
+        Assert.Null(await Invoke(new RuntimeTokenCounter(http), CancellationToken.None));
+        Assert.Equal(0, content.BytesAttempted);
+    }
+
+    [Fact]
+    public async Task Exact_cap_and_smaller_HttpClient_cap_are_respected()
+    {
+        using var exact = new ChunkedContent(RuntimeTokenCounter.MaximumRenderedTokenResponseBytes, false);
+        using var exactHttp = new HttpClient(new ContentHandler(exact));
+        Assert.Equal(321, await Invoke(new RuntimeTokenCounter(exactHttp), CancellationToken.None));
+        Assert.True(exact.Finished);
+
+        using var smaller = new ChunkedContent(200, false);
+        using var smallerHttp = new HttpClient(new ContentHandler(smaller)) { MaxResponseContentBufferSize = 128 };
+        Assert.Null(await Invoke(new RuntimeTokenCounter(smallerHttp), CancellationToken.None));
+        Assert.False(smaller.Finished);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Bounded_decode_retains_declared_charset_and_BOM_detection(bool bomOnly)
+    {
+        const string json = "{\"input_tokens\":19}";
+        using HttpContent content = bomOnly
+            ? new ByteArrayContent(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(json)).ToArray())
+            : new StringContent(json, Encoding.Unicode, "application/json");
+        using var http = new HttpClient(new ContentHandler(content));
+        Assert.Equal(19, await Invoke(new RuntimeTokenCounter(http), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Whole_response_timeout_after_headers_cannot_return_late_body_count()
+    {
+        using var content = new HeldContent();
+        using var http = new HttpClient(new ContentHandler(content)) { Timeout = TimeSpan.FromMilliseconds(250) };
+        Task<int?> pending = Invoke(new RuntimeTokenCounter(http), CancellationToken.None);
+        await content.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        try
+        {
+            Assert.Null(await pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        }
+        finally { content.Release.TrySetResult(); }
+        await content.Finished.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task Caller_Stop_after_headers_is_cancellation_and_never_the_late_count()
+    {
+        using var stopped = new CancellationTokenSource();
+        using var content = new HeldContent();
+        using var http = new HttpClient(new ContentHandler(content));
+        Task<int?> pending = Invoke(new RuntimeTokenCounter(http), stopped.Token);
+        await content.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        stopped.Cancel();
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        }
+        finally { content.Release.TrySetResult(); }
+        await content.Finished.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    private static Task<int?> Invoke(RuntimeTokenCounter counter, CancellationToken ct) =>
+        counter.TryCountRenderedChatPromptAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
+            new JsonObject { ["messages"] = new JsonArray() }, ct);
+
+    private sealed class ContentHandler(HttpContent content) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+    }
+
+    private sealed class ChunkedContent(int size, bool declared) : HttpContent
+    {
+        internal const int ChunkSize = 64;
+        internal int BytesAttempted { get; private set; }
+        internal bool Finished { get; private set; }
+
+        protected override bool TryComputeLength(out long length) { length = declared ? size : 0; return declared; }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            byte[] chunk = new byte[ChunkSize];
+            Array.Fill(chunk, (byte)' ');
+            "{\"input_tokens\":321}"u8.CopyTo(chunk);
+            for (int remaining = size; remaining > 0; remaining -= ChunkSize)
+            {
+                int length = Math.Min(remaining, ChunkSize);
+                BytesAttempted += length;
+                await stream.WriteAsync(chunk.AsMemory(0, length));
+                Array.Fill(chunk, (byte)' ');
+            }
+            Finished = true;
+        }
+    }
+
+    private sealed class HeldContent : HttpContent
+    {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            Started.SetResult();
+            try
+            {
+                await Release.Task;  // Deliberately completes without cooperating with the passed cancellation token.
+                await stream.WriteAsync("{\"input_tokens\":44}"u8.ToArray());
+            }
+            finally { Finished.SetResult(); }
+        }
     }
 
     private sealed class RawHandler : HttpMessageHandler
