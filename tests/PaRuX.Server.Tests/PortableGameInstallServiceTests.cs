@@ -141,6 +141,52 @@ public sealed class PortableGameInstallServiceTests : IDisposable
         Assert.False(Directory.Exists(InstallRoot));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Gaming_entering_after_publication_rolls_back_only_the_incomplete_install(bool afterLibraryRegistration)
+    {
+        string existingZip = Path.Combine(_root, "existing.zip");
+        WriteZip(existingZip, ("Existing.exe", "inert previously installed game"));
+        var existing = await NewService().InstallAsync(existingZip, Sha(existingZip),
+            "Existing.exe", "Existing Game", CancellationToken.None);
+        string existingFolder = Path.GetDirectoryName(existing.ExecutablePath)!;
+        string existingBytes = Sha(existing.ExecutablePath);
+        string pendingZip = CreateZip(("Pending.exe", "inert candidate game"));
+        string pendingHash = Sha(pendingZip);
+        int observedBoundary = 0;
+
+        // Observe real persisted state instead of relying on the number or timing of callbacks.
+        bool GamingStartsAtTheSelectedBoundary()
+        {
+            bool placed = Directory.GetDirectories(InstallRoot, "game-*").Any(p => p != existingFolder);
+            bool registered = Library.List().Any(game => game.Name == "Pending Game");
+            if (!placed || registered != afterLibraryRegistration) return false;
+            observedBoundary++;
+            return true;
+        }
+
+        var interrupted = new PortableGameInstallService(Library, GamingStartsAtTheSelectedBoundary,
+            () => CancellationToken.None, InstallRoot);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => interrupted.InstallAsync(
+            pendingZip, pendingHash, "Pending.exe", "Pending Game", CancellationToken.None));
+
+        Assert.Equal(1, observedBoundary);
+        Assert.Equal(existing.Id, Assert.Single(Library.List()).Id);
+        Assert.Equal(existingFolder, Assert.Single(Directory.GetDirectories(InstallRoot)));
+        Assert.Equal(existingBytes, Sha(existing.ExecutablePath));
+        Assert.Equal(pendingHash, Sha(pendingZip));
+
+        // The incomplete operation must not keep its lease or reserve the game afterward.
+        var retry = await NewService().InstallAsync(pendingZip, pendingHash,
+            "Pending.exe", "Pending Game", CancellationToken.None);
+        Assert.Equal("Pending Game", retry.Name);
+        Assert.Equal(new[] { existing.Id, retry.Id }.Order(), Library.List().Select(game => game.Id).Order());
+        Assert.Empty(Directory.GetDirectories(InstallRoot, "*.partial"));
+        Assert.Equal(existingBytes, Sha(existing.ExecutablePath));
+        Assert.Equal(pendingHash, Sha(pendingZip));
+    }
+
     [Fact]
     public async Task Cancelled_request_does_not_create_an_installed_game()
     {
