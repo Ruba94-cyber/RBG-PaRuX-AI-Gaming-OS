@@ -402,6 +402,59 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Equal(1, (await job).Indexed);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Initial_hash_stops_reading_between_chunks_without_publishing_a_partial_replacement(bool manual)
+    {
+        string path = W("manual.txt", "stable old corpus marker alphapersist");
+        Assert.Equal(1, (await Index()).Indexed);
+        W("manual.txt", "replacement marker omegaunique " + new string(' ', 150_000));
+        string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+        int gaming = 0, observed = 0;
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var control = new IndexControl(() => Volatile.Read(ref gaming) != 0);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        _index.InitialHashReadForTests = bytes =>
+        {
+            if (Interlocked.Increment(ref observed) == 1)
+            {
+                Assert.InRange(bytes, 1, 64 * 1024);
+                if (manual) control.Pause();
+                else Volatile.Write(ref gaming, 1);
+            }
+        };
+        Task<IndexProgress> working = _index.IndexFolderAsync("s1", _docs,
+            new InlineProgressForHash(p => { if (p.State == "paused") paused.TrySetResult(); }), control, stop.Token);
+        try
+        {
+            await paused.Task.WaitAsync(deadline.Token);
+            Assert.Equal(1, Volatile.Read(ref observed));
+            Assert.False(working.IsCompleted);
+            Assert.Single(_index.Search("alphapersist", KnowledgeSearchMode.Exact));
+            Assert.Empty(_index.Search("omegaunique", KnowledgeSearchMode.Exact));
+        }
+        finally
+        {
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => working);
+            _index.InitialHashReadForTests = null;
+        }
+
+        Volatile.Write(ref gaming, 0);
+        control.Resume();
+        Assert.Equal(1, (await Index(control, deadline.Token)).Indexed);
+        Assert.Empty(_index.Search("alphapersist", KnowledgeSearchMode.Exact));
+        Assert.Single(_index.Search("omegaunique", KnowledgeSearchMode.Exact));
+        Assert.Equal(digest, Assert.Single(_index.FindFiles("manual.txt", ["s1"])).Hash);
+    }
+
+    private sealed class InlineProgressForHash(Action<IndexProgress> callback) : IProgress<IndexProgress>
+    {
+        public void Report(IndexProgress value) => callback(value);
+    }
+
     [Fact]
     public async Task Removing_a_source_deletes_only_the_index_never_the_documents()
     {

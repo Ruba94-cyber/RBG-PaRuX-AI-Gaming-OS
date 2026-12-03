@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Numerics;
 using System.Security.Cryptography;
@@ -103,6 +104,7 @@ public sealed partial class KnowledgeIndex : IDisposable
     private readonly object _gate = new();
     private bool _hasFts5;
     private bool _ready;
+    internal Action<int>? InitialHashReadForTests { get; set; }
 
     public KnowledgeIndex(string dbPath, KnowledgeIndexOptions? options = null, IRetrievalEmbeddingProvider? embedder = null,
         IRetrievalRerankerProvider? reranker = null)
@@ -424,7 +426,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             { unchanged++; continue; }
 
             string hash;
-            try { hash = await HashAsync(file, ct).ConfigureAwait(false); }
+            try { hash = await HashAsync(file, ct, control == null ? null : Checkpoint, InitialHashReadForTests).ConfigureAwait(false); }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { failed++; AddProblem(sourceId, Rel(root, file), "access", "File could not be read (in use or no permission)."); continue; }
 
@@ -566,10 +568,37 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
 
     private static string Rel(string root, string path) => Path.GetRelativePath(root, path);
 
-    private static async Task<string> HashAsync(string path, CancellationToken ct)
+    private static async Task<string> HashAsync(string path, CancellationToken ct,
+        Func<Task>? checkpoint, Action<int>? afterRead)
     {
+        if (checkpoint != null) await checkpoint().ConfigureAwait(false);
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 81920, true);
-        return Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false));
+        if (checkpoint == null)
+            return Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false));
+
+        // A controlled indexing job must not keep reading a single large file
+        // while manually paused or Gaming is active. Previously the whole first hash
+        // ran between folder-level checkpoints. Keep exact SHA-256 and no partial publication.
+        const int chunkBytes = 64 * 1024;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(chunkBytes);
+        try
+        {
+            while (true)
+            {
+                await checkpoint().ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                int read = await stream.ReadAsync(buffer.AsMemory(0, chunkBytes), ct).ConfigureAwait(false);
+                if (read == 0) return Convert.ToHexString(hash.GetHashAndReset());
+                hash.AppendData(buffer, 0, read);
+                afterRead?.Invoke(read);
+            }
+        }
+        finally
+        {
+            // The buffer can contain private local documents. Do not return them to the shared pool.
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
     }
 
     private void AddProblem(string sourceId, string rel, string kind, string reason)
