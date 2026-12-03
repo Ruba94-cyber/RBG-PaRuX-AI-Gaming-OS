@@ -46,7 +46,26 @@ public sealed partial class KnowledgeJobService : IDisposable
     private readonly IdleModelUnloader? _unloader;
     private readonly RerankerService? _reranker;
     private readonly IdleModelUnloader? _rerankerUnloader;
-    private readonly ConcurrentDictionary<string, (CancellationTokenSource Cts, IndexControl Control, Task Task)> _jobs = new();
+    private sealed class FolderJob(Func<bool> gamingActive)
+    {
+        public CancellationTokenSource Cts { get; } = new();
+        public IndexControl Control { get; } = new(gamingActive);
+        public Task Task { get; set; } = System.Threading.Tasks.Task.CompletedTask;
+        public Task? CancellationNotifications { get; private set; }
+        public bool Finishing { get; set; }
+
+        // Called under the ownership gate. CancelAsync signals immediately but runs any
+        // registered callbacks outside the gate; worker retirement keeps the CTS alive.
+        public void RequestStop()
+        {
+            if (!Finishing) CancellationNotifications ??= Cts.CancelAsync();
+        }
+    }
+
+    // Admission and status ownership only. Decoder, hashing, SQLite and waits never run under this gate.
+    private readonly object _folderJobGate = new();
+    private readonly ConcurrentDictionary<string, FolderJob> _jobs = new();
+    private volatile bool _disposed;
     private readonly ConcurrentDictionary<string, KnowledgeJobStatus> _status = new();
 
     public KnowledgeIndex Index { get; }
@@ -89,7 +108,7 @@ public sealed partial class KnowledgeJobService : IDisposable
     public int ReleaseIdleRetrievalModelsForMemoryPressure()
     {
         if (!MayReclaimIdleRetrieval(CorporateMode.IsActive,
-                _jobs.Any(job => !job.Value.Task.IsCompleted)))
+                !_jobs.IsEmpty))
             return 0;
         int released = Index.ReleaseAnn() ? 1 : 0;
         if (_embeddings?.UnloadIfIdle(TimeSpan.Zero) == true) released++;
@@ -99,10 +118,35 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     public void Dispose()
     {
+        List<Task> pending;
+        lock (_folderJobGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            pending = _jobs.Values.Select(job => job.Task).ToList();
+            if (_activeRecoveryTick is { } tick) pending.Add(tick.Task);
+            foreach (FolderJob job in _jobs.Values) job.RequestStop();
+        }
         StopAutoRecovery();
+        lock (_reembedGate)
+        {
+            if (_reembedTask is { IsCompleted: false } reembed) pending.Add(reembed);
+            _reembedCts?.Cancel();
+        }
         _unloader?.Dispose();
         _rerankerUnloader?.Dispose();
-        Index.Dispose();
+        if (pending.All(task => task.IsCompleted)) Index.Dispose();
+        else _ = DisposeIndexAfterJobsAsync(pending);
+    }
+
+    private async Task DisposeIndexAfterJobsAsync(List<Task> pending)
+    {
+        // A decoder or provider can outlive shutdown briefly. Do not release the index
+        // under it, or block Dispose indefinitely waiting for a synchronous decoder.
+        try { await Task.WhenAll(pending).ConfigureAwait(false); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Knowledge jobs did not shut down cleanly: " + ex.GetType().Name); }
+        try { Index.Dispose(); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Knowledge index did not dispose cleanly: " + ex.GetType().Name); }
     }
 
     /// <summary>The resource plan the current settings and this PC resolve to.</summary>
@@ -165,46 +209,83 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     public bool Start(string sourceId)
     {
+        if (_disposed) return false;
         RagSourceDto? source = _sources.ListSources().Find(s => s.Id == sourceId);
         if (source == null) return false;
-        if (SensitivePathPolicy.EvaluateFolder(source.FolderPath).Verdict == SensitiveVerdict.Blocked)
+        bool blocked = SensitivePathPolicy.EvaluateFolder(source.FolderPath).Verdict == SensitiveVerdict.Blocked;
+
+        lock (_folderJobGate)
         {
-            _status[sourceId] = new KnowledgeJobStatus(sourceId, "failed", null, "blocked_sensitive_path", DateTime.UtcNow);
-            return false;   // a folder added before the policy existed is still refused
+            if (_disposed) return false;
+            if (_jobs.ContainsKey(sourceId)) return true;
+            if (blocked)
+            {
+                _status[sourceId] = new KnowledgeJobStatus(sourceId, "failed", null, "blocked_sensitive_path", DateTime.UtcNow);
+                return false;   // a folder added before the policy existed is still refused
+            }
+
+            var job = new FolderJob(() => GamingActive());
+            _jobs[sourceId] = job;
+            _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow);
+            job.Task = Task.Run(() => RunFolderJobAsync(sourceId, source.FolderPath, job));
+            return true;
         }
-        if (_jobs.TryGetValue(sourceId, out var running) && !running.Task.IsCompleted) return true;
-        Index.UpdateOptions(BuildOptions());
-        var cts = new CancellationTokenSource();
-        var control = new IndexControl(() => GamingActive());
+    }
+
+    private async Task RunFolderJobAsync(string sourceId, string folder, FolderJob job)
+    {
         IndexProgress? lastProgress = null;
         var progress = new InlineProgress<IndexProgress>(p =>
         {
             lastProgress = p;
-            _status[sourceId] = new KnowledgeJobStatus(sourceId, p.State, p, null, DateTime.UtcNow);
+            // Only the owner publishes its terminal state, together with retiring the reservation.
+            if (p.State is "done" or "cancelled") return;
+            lock (_folderJobGate)
+                if (ReferenceEquals(_jobs.GetValueOrDefault(sourceId), job))
+                    _status[sourceId] = new KnowledgeJobStatus(sourceId, p.State, p, null, DateTime.UtcNow);
         });
-        _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow);
-        Task task = Task.Run(async () =>
+        KnowledgeJobStatus final;
+        try
         {
-            try
+            CancellationToken ct = job.Cts.Token;
+            ct.ThrowIfCancellationRequested();
+            Index.UpdateOptions(BuildOptions());
+            IndexProgress result = await Index.IndexFolderAsync(sourceId, folder, progress, job.Control, ct).ConfigureAwait(false);
+            final = new KnowledgeJobStatus(sourceId, result.State, result, null, DateTime.UtcNow);
+        }
+        catch (OperationCanceledException) { final = new KnowledgeJobStatus(sourceId, "cancelled", null, null, DateTime.UtcNow); }
+        catch (Exception ex) when (KnowledgeIndex.IsIndexDiskFull(ex))
+        {
+            // Do not write to the full database to report this error. Committed documents and
+            // completed PDF batches remain available; a fresh Start can use the checkpoints.
+            final = new KnowledgeJobStatus(sourceId, "failed",
+                lastProgress is null ? null : lastProgress with { State = "failed" },
+                "index_disk_full", DateTime.UtcNow);
+        }
+        catch (Exception ex) { final = new KnowledgeJobStatus(sourceId, "failed", null, ex.GetType().Name, DateTime.UtcNow); }
+
+        Task? cancellationNotifications;
+        lock (_folderJobGate)
+        {
+            job.Finishing = true;
+            cancellationNotifications = job.CancellationNotifications;
+        }
+        if (cancellationNotifications != null)
+        {
+            try { await cancellationNotifications.ConfigureAwait(false); }
+            catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Folder indexing cancellation callback failed: " + ex.GetType().Name); }
+        }
+        lock (_folderJobGate)
+        {
+            if (ReferenceEquals(_jobs.GetValueOrDefault(sourceId), job))
             {
-                IndexProgress final = await Index.IndexFolderAsync(sourceId, source.FolderPath, progress, control, cts.Token).ConfigureAwait(false);
-                _status[sourceId] = new KnowledgeJobStatus(sourceId, "done", final, null, DateTime.UtcNow);
-                KickAutoRecovery();   // documents indexed while the model could not run are repaired once it can
+                _status[sourceId] = final;
+                _jobs.TryRemove(sourceId, out _);
             }
-            catch (OperationCanceledException) { _status[sourceId] = new KnowledgeJobStatus(sourceId, "cancelled", null, null, DateTime.UtcNow); }
-            catch (Exception ex) when (KnowledgeIndex.IsIndexDiskFull(ex))
-            {
-                // Do not write to the full database to report this error.
-                // Committed documents and completed PDF batches remain available;
-                // a fresh Start after freeing space uses the existing checkpoints.
-                _status[sourceId] = new KnowledgeJobStatus(sourceId, "failed",
-                    lastProgress is null ? null : lastProgress with { State = "failed" },
-                    "index_disk_full", DateTime.UtcNow);
-            }
-            catch (Exception ex) { _status[sourceId] = new KnowledgeJobStatus(sourceId, "failed", null, ex.GetType().Name, DateTime.UtcNow); }
-        });
-        _jobs[sourceId] = (cts, control, task);
-        return true;
+            job.Cts.Dispose();
+        }
+        if (final.State == "done" && !_disposed)
+            KickAutoRecovery();   // documents indexed while the model could not run are repaired once it can
     }
 
     // ---------------------------------------------------------------------------------------- retrieval mode and re-embed
@@ -239,6 +320,8 @@ public sealed partial class KnowledgeJobService : IDisposable
         refusal = null;
         lock (_reembedGate)
         {
+            if (_disposed) { refusal = "disposed"; return false; }
+            if (automatic && !_jobs.IsEmpty) { refusal = "indexing"; return false; }
             Task? predecessor = null;
             if (_reembedTask is { IsCompleted: false } running)
             {
@@ -344,9 +427,19 @@ public sealed partial class KnowledgeJobService : IDisposable
     public KnowledgeJobStatus? Status(string sourceId) => _status.TryGetValue(sourceId, out var s) ? s : null;
     public OcrAvailability OcrAvailability() => _ocr.CheckAvailability();
 
-    public bool Pause(string id) { if (!_jobs.TryGetValue(id, out var j)) return false; j.Control.Pause(); return true; }
-    public bool Resume(string id) { if (!_jobs.TryGetValue(id, out var j)) return false; j.Control.Resume(); return true; }
-    public bool Cancel(string id) { if (!_jobs.TryGetValue(id, out var j)) return false; j.Cts.Cancel(); return true; }
+    public bool Pause(string id) => ControlFolderJob(id, job => job.Control.Pause());
+    public bool Resume(string id) => ControlFolderJob(id, job => job.Control.Resume());
+    public bool Cancel(string id) => ControlFolderJob(id, job => job.RequestStop());
+
+    private bool ControlFolderJob(string id, Action<FolderJob> control)
+    {
+        lock (_folderJobGate)
+        {
+            if (_disposed || !_jobs.TryGetValue(id, out FolderJob? job) || job.Finishing) return false;
+            control(job);
+            return true;
+        }
+    }
 
     /// <summary>Stops the folder's job (waiting briefly so it cannot write after the delete), then securely removes its index data.</summary>
     public SecureDeletionResult Remove(string sourceId)
@@ -370,11 +463,15 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     private void StopAndWait(string sourceId)
     {
-        Cancel(sourceId);
-        if (_jobs.TryRemove(sourceId, out var job))
+        Task? task;
+        lock (_folderJobGate)
         {
-            try { job.Task.Wait(TimeSpan.FromSeconds(10)); } catch (Exception) { /* cancelled or failed: either way it has stopped */ }
+            if (!_jobs.TryGetValue(sourceId, out FolderJob? job)) return;
+            job.RequestStop();
+            task = job.Task;
+            // Only the job can retire its reservation after indexing actually returns.
         }
+        try { task.Wait(TimeSpan.FromSeconds(10)); } catch (Exception) { /* cancelled or failed: either way it has stopped */ }
     }
 }
 

@@ -35,7 +35,9 @@ public sealed partial class KnowledgeJobService
 
     private readonly object _autoGate = new();
     private Timer? _recoveryTimer;
-    private int _tickBusy;
+    // One check may touch the shared index before a re-embed task exists. Track it
+    // under the folder admission gate so shutdown can also drain this ownership.
+    private TaskCompletionSource? _activeRecoveryTick;
     private int _autoFailures;
     private long _autoLastFailureTicks;
     private int _autoRearms;
@@ -50,7 +52,9 @@ public sealed partial class KnowledgeJobService
     /// <summary>Begins the periodic check (first after 30 s). Idempotent. Production wiring only; tests call <see cref="TryAutoRecoverTick"/>.</summary>
     public void StartAutoRecovery()
     {
-        lock (_autoGate) _recoveryTimer ??= new Timer(_ => KickAutoRecovery(), null, TimeSpan.FromSeconds(30), RecoveryPollInterval);
+        lock (_autoGate)
+            if (!_disposed)
+                _recoveryTimer ??= new Timer(_ => KickAutoRecovery(), null, TimeSpan.FromSeconds(30), RecoveryPollInterval);
     }
 
     internal void StopAutoRecovery()
@@ -60,7 +64,7 @@ public sealed partial class KnowledgeJobService
 
     private void KickAutoRecovery()
     {
-        if (_recoveryTimer == null) return;
+        if (_disposed || _recoveryTimer == null) return;
         _ = Task.Run(() => { try { TryAutoRecoverTick(); } catch (Exception) { /* a failed check must never surface; the next one retries */ } });
     }
 
@@ -73,7 +77,11 @@ public sealed partial class KnowledgeJobService
     /// </summary>
     internal bool TryAutoRecoverTick()
     {
-        if (Interlocked.CompareExchange(ref _tickBusy, 1, 0) != 0) return false;
+        lock (_folderJobGate)
+        {
+            if (_disposed || _activeRecoveryTick != null) return false;
+            _activeRecoveryTick = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
         try
         {
             if (ReembedRunning) return false;   // one job at a time (a manual re-embed, or the repair itself)
@@ -82,11 +90,12 @@ public sealed partial class KnowledgeJobService
                 SetRecovery("waiting", _recovery.Missing, "no_embedder");
                 return false;
             }
-            if (_jobs.Any(j => !j.Value.Task.IsCompleted)) { SetRecovery("deferred", _recovery.Missing, "indexing"); return false; }
+            if (!_jobs.IsEmpty) { SetRecovery("deferred", _recovery.Missing, "indexing"); return false; }
 
             int missing;
             try { missing = Index.CountMissingVectors(); }
             catch (Exception) { return false; }
+            if (_disposed) return false;
             DateTime now = UtcNow();
             lock (_autoGate)
             {
@@ -121,14 +130,21 @@ public sealed partial class KnowledgeJobService
             }
             return true;
         }
-        finally { Interlocked.Exchange(ref _tickBusy, 0); }
+        finally
+        {
+            lock (_folderJobGate)
+            {
+                _activeRecoveryTick!.SetResult();
+                _activeRecoveryTick = null;
+            }
+        }
     }
 
     /// <summary>Why the repair must not run right now, or null when it may.</summary>
     private string? RecoveryDeferral()
     {
         if (GamingActive()) return "gaming";
-        if (_jobs.Any(j => !j.Value.Task.IsCompleted)) return "indexing";
+        if (!_jobs.IsEmpty) return "indexing";
         SystemRamSnapshot? ram = RamSnapshot();
         if (CorporateActive())
         {
