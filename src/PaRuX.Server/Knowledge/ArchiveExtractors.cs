@@ -28,9 +28,10 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal const string TypedMembersName = "archive-typed-members-v3";
     internal const string VisibleSlidesName = "archive-visible-presentation-v4";
     internal const string VisibleShapesName = "archive-visible-shapes-v5";
-    internal const string SafeListingName = "archive-visible-attachments-v6";
-    internal const string SafeMiniLegacySlidesName = "archive-visible-legacy-slides-v7";
-    internal const string CurrentName = "archive-visible-legacy-regular-v8";
+    internal const string PriorAttachmentName = "archive-visible-attachments-v6";
+    internal const string PriorMiniLegacySlidesName = "archive-visible-legacy-slides-v7";
+    internal const string PriorRegularLegacySlidesName = "archive-visible-legacy-regular-v8";
+    internal const string CurrentName = "archive-visible-legacy-mail-v9";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
@@ -38,7 +39,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
         IsWithheldVersion(storedExtractor) && Exts.Contains(Path.GetExtension(path));
 
     internal static bool IsWithheldVersion(string? storedExtractor) =>
-        storedExtractor is LegacyName or VisibilityOnlyName or TypedMembersName or VisibleSlidesName or VisibleShapesName;
+        storedExtractor is LegacyName or VisibilityOnlyName or TypedMembersName or VisibleSlidesName or VisibleShapesName
+            or PriorAttachmentName or PriorMiniLegacySlidesName or PriorRegularLegacySlidesName;
 
     internal sealed record Item(string Name, long Size, long CompressedSize, bool IsDirectory, bool IsLink,
         Func<Stream> Open, Action? CancelBeforeDrain = null, bool IndependentSevenZipMember = false);
@@ -57,11 +59,6 @@ internal sealed class ArchiveExtractor : StreamExtractor
         }
         return parts.Count == 0 ? null : string.Join("/", parts);
     }
-
-    // v6 and v7 are already safe. Revisit only newly eligible small root ZIPs on
-    // an ordinary owner-authorized scan without excluding old safe rows from search.
-    internal static bool HasAdditiveRefresh(string path, long length, string? storedExtractor) =>
-        (storedExtractor is SafeListingName or SafeMiniLegacySlidesName) && IsSmallZipCandidate(path, length);
 
     private static bool IsSmallZipCandidate(string path, long length) =>
         length is > 0 and <= LegacyPptStoredZipMemberProof.MaximumZipBytes &&

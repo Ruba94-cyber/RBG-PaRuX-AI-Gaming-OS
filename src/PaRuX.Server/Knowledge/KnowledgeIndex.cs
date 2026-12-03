@@ -275,24 +275,30 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
 
     private const string PriorArchiveExtractorsSql =
         "'" + ArchiveExtractor.LegacyName + "', '" + ArchiveExtractor.VisibilityOnlyName + "', '"
-        + ArchiveExtractor.TypedMembersName + "', '" + ArchiveExtractor.VisibleSlidesName + "', '" + ArchiveExtractor.VisibleShapesName + "'";
+        + ArchiveExtractor.TypedMembersName + "', '" + ArchiveExtractor.VisibleSlidesName + "', '" + ArchiveExtractor.VisibleShapesName + "', '"
+        + ArchiveExtractor.PriorAttachmentName + "', '" + ArchiveExtractor.PriorMiniLegacySlidesName + "', '"
+        + ArchiveExtractor.PriorRegularLegacySlidesName + "'";
     private const string PriorPresentationExtractor = "pptx";
     private const string PriorEmlExtractor = "eml";
     private const string PriorMsgExtractor = "msg";
     private const string PriorPresentationExtractorsSql =
-        "'" + PriorPresentationExtractor + "', '" + PriorEmlExtractor + "', '" + PriorMsgExtractor + "'";
+        "'" + PriorPresentationExtractor + "', '" + LegacyPptExtractor.PriorName + "', '"
+        + PriorEmlExtractor + "', '" + PriorMsgExtractor + "', '"
+        + EmailExtractor.PriorAttachmentName + "', '" + MsgExtractor.PriorAttachmentName + "'";
 
     private static string? VisibilityRefreshTarget(string? extractor) => extractor switch
     {
         PriorPresentationExtractor => "pptx-visible-slides-v2",
-        PriorEmlExtractor => "eml-visible-attachments-v2",
-        PriorMsgExtractor => "msg-visible-attachments-v2",
+        LegacyPptExtractor.PriorName => LegacyPptExtractor.CurrentName,
+        PriorEmlExtractor or EmailExtractor.PriorAttachmentName => EmailExtractor.CurrentName,
+        PriorMsgExtractor or MsgExtractor.PriorAttachmentName => MsgExtractor.CurrentName,
         _ => ArchiveExtractor.IsWithheldVersion(extractor) ? ArchiveExtractor.CurrentName : null
     };
 
     private static void EnsureSearchableFilesView(SqliteConnection c)
     {
-        // Prior presentations and containers may have included non-visible slide text. Old rows lack
+        // Prior presentations and containers (including mail nested in archives) may
+        // have included non-visible legacy slide text. Old rows lack
         // proof of safe extraction. Change retrieval eligibility, not stored content or source settings.
         const string sql = "CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files WHERE extractor IS NULL OR extractor NOT IN ("
             + PriorArchiveExtractorsSql + ", " + PriorPresentationExtractorsSql + ")";
@@ -420,11 +426,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                     || Path.GetExtension(file).Equals(".jpg", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".tiff", StringComparison.OrdinalIgnoreCase));
             string? withheldTarget = VisibilityRefreshTarget(existing?.extractor);
-            bool additiveArchiveRefresh = ArchiveExtractor.HasAdditiveRefresh(file, info.Length, existing?.extractor);
             // A failed decode is an observation, not a successfully reusable projection.
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
-                && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveArchiveRefresh);
+                && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null);
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !refreshParser)
             { unchanged++; continue; }
 
@@ -442,8 +447,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             long? duplicateOf = null;
             string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor);
             if (existing == null) withheldTarget = twinRefreshTarget;
-            if (twin is { failed: false } t && twinRefreshTarget == null &&
-                !ArchiveExtractor.HasAdditiveRefresh(file, info.Length, t.extractor))
+            if (twin is { failed: false } t && twinRefreshTarget == null)
             {
                 if (!File.Exists(t.path) && existing == null)
                 {
@@ -485,32 +489,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // until it clears. No SQLite transaction or index lock is held while waiting.
             await Checkpoint().ConfigureAwait(false);
             // The independent source hash and extraction can observe different bytes
-            // after an ordinary writer changes the ZIP. Admit only the exact byte proof.
+            // after an ordinary writer changes a file. Admit only the exact byte proof.
             if (doc.ProvenSnapshotSha256 is { } snapshot && !string.Equals(snapshot, hash, StringComparison.OrdinalIgnoreCase))
             {
                 failed++;
-                AddProblem(sourceId, Rel(root, file), "changed", "Archive changed while being indexed; retry this source.");
-                // No replacement, duplicate, or rename of the prior content is published.
+                AddProblem(sourceId, Rel(root, file), "changed", "Document changed while being indexed; retry this source.");
+                // Retain the private retry row even if a previously withheld source moved.
+                if (existing == null && withheldTarget != null && twin is { } changedTwin) onDisk.Add(changedTwin.path);
                 continue;
             }
 
-            // The additive upgrade has no privacy reason to drop already safe v6/v7
-            // passages on a failed or budget-limited scan of unchanged bytes.
-            if (additiveArchiveRefresh && existing?.hash == hash &&
-                (doc.Tier == DocumentTier.Failed || doc.Truncated))
-            {
-                if (doc.Tier == DocumentTier.Failed)
-                {
-                    failed++;
-                    AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Archive rescan failed; the prior safe index was kept.");
-                }
-                else
-                {
-                    unchanged++;
-                    AddProblem(sourceId, Rel(root, file), "truncated", "Archive rescan reached the configured limit; the prior safe index was kept.");
-                }
-                continue;
-            }
             if (doc.Tier == DocumentTier.Failed || (withheldTarget != null && doc.Extractor != withheldTarget))
             {
                 failed++;
@@ -528,7 +516,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (doc.Truncated) AddProblem(sourceId, Rel(root, file), "truncated", "Read up to the configured limit; the rest is not indexed.");
 
             Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id, ocrMode,
-                withheldTarget != null || additiveArchiveRefresh ? ct : CancellationToken.None);
+                withheldTarget != null ? ct : CancellationToken.None);
             // Duty cycle: after real work, rest for (1/duty - 1) times as long, so a light PC stays responsive.
             if (plan is { DutyCycle: > 0 and < 1 })
             {

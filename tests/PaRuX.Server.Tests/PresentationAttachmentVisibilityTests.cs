@@ -11,7 +11,7 @@ namespace PaRuX.Server.Tests;
 public sealed class PresentationAttachmentVisibilityTests
 {
     [Theory]
-    [InlineData(false, "eml-visible-attachments-v2")]
+    [InlineData(false, EmailExtractor.CurrentName)]
     [InlineData(true, ArchiveExtractor.CurrentName)]
     public void Ordinary_email_attachment_keeps_visible_notes_and_excludes_hidden_slide_content(
         bool nestedInArchive, string expectedExtractionVersion)
@@ -43,16 +43,18 @@ public sealed class PresentationAttachmentVisibilityTests
         finally { Directory.Delete(workspace, recursive: true); }
     }
 
-    private static string OrdinaryMessage(byte[] presentation)
+    internal static string OrdinaryMessage(byte[] presentation, string attachmentName = "agenda.pptx")
     {
         const string boundary = "parux-fixture-ordinary-mime";
         string attachment = Convert.ToBase64String(presentation, Base64FormattingOptions.InsertLineBreaks);
+        string mimeType = attachmentName.EndsWith(".ppt", StringComparison.OrdinalIgnoreCase)
+            ? "application/vnd.ms-powerpoint" : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
         return "From: adafix@example.invalid\r\nTo: fixture@example.invalid\r\nSubject: Ordinary agenda\r\n" +
                "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=" + boundary + "\r\n\r\n" +
                "--" + boundary + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
                "Ordinary mail introduction\r\n" +
-               "--" + boundary + "\r\nContent-Type: application/vnd.openxmlformats-officedocument.presentationml.presentation; name=agenda.pptx\r\n" +
-               "Content-Disposition: attachment; filename=agenda.pptx\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+               "--" + boundary + "\r\nContent-Type: " + mimeType + "; name=" + attachmentName + "\r\n" +
+               "Content-Disposition: attachment; filename=" + attachmentName + "\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
                attachment + "\r\n--" + boundary + "--\r\n";
     }
 

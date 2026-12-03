@@ -16,6 +16,12 @@ public sealed class StructuredPresentationCacheEligibilityTests : IDisposable
     [InlineData("eml", true, false)]
     [InlineData("msg", true, false)]
     [InlineData("archive-visible-shapes-v5", false, true)]
+    [InlineData(LegacyPptExtractor.PriorName, true, false)]
+    [InlineData(EmailExtractor.PriorAttachmentName, true, false)]
+    [InlineData(MsgExtractor.PriorAttachmentName, true, false)]
+    [InlineData(ArchiveExtractor.PriorAttachmentName, false, true)]
+    [InlineData(ArchiveExtractor.PriorMiniLegacySlidesName, false, true)]
+    [InlineData(ArchiveExtractor.PriorRegularLegacySlidesName, false, true)]
     public async Task Upgraded_v5_view_withholds_old_text_and_reports_only_source_scoped_metadata(
         string oldVersion, bool presentation, bool archive)
     {
@@ -97,7 +103,7 @@ public sealed class StructuredPresentationCacheEligibilityTests : IDisposable
         Assert.Equal(1, refreshed.Indexed);
         Assert.Equal(0, refreshed.Renamed);
         Assert.False(retry.HasWithheldPresentationRows("mail"));
-        Assert.Equal("eml-visible-attachments-v2", ReadExtractor(Assert.Single(retry.FindFiles(Path.GetFileName(current), ["mail"])).Id));
+        Assert.Equal(EmailExtractor.CurrentName, ReadExtractor(Assert.Single(retry.FindFiles(Path.GetFileName(current), ["mail"])).Id));
         Assert.Contains(retry.Search("orchardbody", KnowledgeSearchMode.Lexical), h => h.FilePath == current);
         Assert.Equal(1, (await retry.IndexFolderAsync("mail", source)).Unchanged);
         Assert.Equal(original, File.ReadAllBytes(current));

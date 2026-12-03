@@ -27,7 +27,23 @@ internal static class LegacyPptStoredZipTextProof
                 _ => LegacyPptRevisionStatus.Invalid
             };
 
-        var status = LegacyPptCfbStreamProof.Read(member.Bytes.Span, out var streams, ct);
+        var status = ReadCompound(member.Bytes.Span, maxSlides, remaining, out var slides, ct);
+        if (status != LegacyPptRevisionStatus.Proven || slides is null) return status;
+        result = new(member.Name, slides);
+        return LegacyPptRevisionStatus.Proven;
+    }
+
+    // Direct .ppt and the admitted archive member share precisely the same
+    // all-or-nothing projection from owned, bounded in-memory CFB bytes.
+    internal static LegacyPptRevisionStatus ReadCompound(ReadOnlySpan<byte> bytes, int slideLimit, int characterLimit,
+        out IReadOnlyList<LegacyPptVisibleSlideText>? result, CancellationToken ct = default)
+    {
+        result = null;
+        ct.ThrowIfCancellationRequested();
+        int maxSlides = Math.Min(slideLimit, MaximumSlides);
+        int remaining = Math.Min(characterLimit, MaximumAggregateCharacters);
+        if (maxSlides <= 0 || remaining <= 0) return LegacyPptRevisionStatus.LimitReached;
+        var status = LegacyPptCfbStreamProof.Read(bytes, out var streams, ct);
         if (status != LegacyPptRevisionStatus.Proven) return status;
         status = LegacyPptCurrentRevisionProof.ReadCurrentSlides(streams.CurrentUser.Span,
             streams.PowerPointDocument.Span, out var slides, ct);
@@ -56,7 +72,7 @@ internal static class LegacyPptStoredZipTextProof
         }
         if (captured.Count == 0) return LegacyPptRevisionStatus.Unsupported;
         ct.ThrowIfCancellationRequested();
-        result = new(member.Name, captured.AsReadOnly());
+        result = captured.AsReadOnly();
         return LegacyPptRevisionStatus.Proven;
     }
 }

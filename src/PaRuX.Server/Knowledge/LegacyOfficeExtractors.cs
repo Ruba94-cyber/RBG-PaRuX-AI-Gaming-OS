@@ -243,7 +243,9 @@ internal sealed class CompoundFile
 /// <summary>Outlook messages (".msg"): headers, recipients, body (plain or HTML), attachments (their text is indexed too) and embedded messages.</summary>
 internal sealed class MsgExtractor : IDocumentExtractor
 {
-    public string Name => "msg-visible-attachments-v2";
+    internal const string PriorAttachmentName = "msg-visible-attachments-v2";
+    internal const string CurrentName = "msg-visible-attachments-v3";
+    public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).Equals(".msg", StringComparison.OrdinalIgnoreCase);
     private const long MaxAttachmentBytes = 25L * 1024 * 1024;
     private const int MaxAttachments = 40;

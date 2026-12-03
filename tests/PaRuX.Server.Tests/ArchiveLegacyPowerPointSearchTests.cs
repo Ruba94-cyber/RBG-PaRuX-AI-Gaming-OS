@@ -74,16 +74,16 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, ArchiveExtractor.SafeListingName)]
-    [InlineData(true, ArchiveExtractor.SafeListingName)]
-    [InlineData(false, ArchiveExtractor.SafeMiniLegacySlidesName)]
-    [InlineData(true, ArchiveExtractor.SafeMiniLegacySlidesName)]
-    public async Task Existing_safe_listing_keeps_visibility_then_explicit_scan_publishes_verified_typed_bodies(
-        bool moved, string safeVersion)
+    [InlineData(false, ArchiveExtractor.PriorAttachmentName)]
+    [InlineData(true, ArchiveExtractor.PriorAttachmentName)]
+    [InlineData(false, ArchiveExtractor.PriorMiniLegacySlidesName)]
+    [InlineData(true, ArchiveExtractor.PriorMiniLegacySlidesName)]
+    [InlineData(false, ArchiveExtractor.PriorRegularLegacySlidesName)]
+    [InlineData(true, ArchiveExtractor.PriorRegularLegacySlidesName)]
+    public async Task Existing_archive_row_is_withheld_until_an_explicit_scan_rebuilds_typed_bodies(
+        bool moved, string priorVersion)
     {
-        // v7 could see the one ordinary member but could not prove its
-        // regular FAT document. v8 must refresh that exact safe listing.
-        byte[] bytes = safeVersion == ArchiveExtractor.SafeMiniLegacySlidesName
+        byte[] bytes = priorVersion is ArchiveExtractor.PriorMiniLegacySlidesName or ArchiveExtractor.PriorRegularLegacySlidesName
             ? LegacyPptStoredZipMemberProofTests.WriteZip(Member, LegacyPptCfbStreamProofTests.RegularAuthoredContainer())
             : OrdinaryZip();
         string path = CreateArchive(bytes);
@@ -95,22 +95,15 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
             Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
             id = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
         }
-        MarkAsSafeListing(id, safeVersion);
+        SetExtractor(id, priorVersion);
 
-        using (var limited = new KnowledgeIndex(Database, limitedOptions))
+        using (var reopened = new KnowledgeIndex(Database))
         {
-            Assert.False(limited.HasWithheldArchiveRows("chosen"));
-            Assert.Contains(limited.GetPassages(id), hit => hit.Text.Contains(Member, StringComparison.Ordinal));
-            Assert.Empty(limited.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
-
-            if (!moved)
-            {
-                IndexProgress deferred = await limited.IndexFolderAsync("chosen", folder);
-                Assert.Equal(1, deferred.Unchanged);
-                Assert.Equal(0, deferred.Indexed);
-                Assert.Equal(safeVersion, ReadVersion(id));
-                Assert.Contains(limited.GetPassages(id), hit => hit.Text.Contains(Member, StringComparison.Ordinal));
-            }
+            Assert.True(reopened.HasWithheldArchiveRows("chosen"));
+            Assert.Empty(reopened.GetPassages(id));
+            Assert.Empty(reopened.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+            Assert.Equal(id, Assert.Single(reopened.FindFiles(Archive, ["chosen"])).Id);
+            Assert.Equal(priorVersion, ReadVersion(id));
         }
         if (moved)
         {
@@ -141,7 +134,7 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Same_size_edit_after_initial_hash_never_publishes_text_under_a_different_digest(bool safeV6Exists)
+    public async Task Same_size_edit_after_initial_hash_never_publishes_text_under_a_different_digest(bool priorV6Exists)
     {
         byte[] initial = OrdinaryZip();
         byte[] edited = LegacyPptStoredZipMemberProofTests.WriteZip(Member,
@@ -151,13 +144,13 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
         string path = CreateArchive(initial);
         string folder = Path.GetDirectoryName(path)!;
         long? priorId = null;
-        if (safeV6Exists)
+        if (priorV6Exists)
         {
             using var seed = new KnowledgeIndex(Database,
                 new KnowledgeIndexOptions { Limits = new ExtractionLimits(MaxCharacters: 17) });
             Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
             priorId = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
-            MarkAsSafeListing(priorId.Value, ArchiveExtractor.SafeListingName);
+            SetExtractor(priorId.Value, ArchiveExtractor.PriorAttachmentName);
         }
 
         using var index = new KnowledgeIndex(Database);
@@ -177,8 +170,9 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
         Assert.Empty(index.Search("fresh", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
         if (priorId is { } retained)
         {
-            Assert.Equal(ArchiveExtractor.SafeListingName, ReadVersion(retained));
-            Assert.Contains(index.GetPassages(retained), hit => hit.Text.Contains(Member, StringComparison.Ordinal));
+            Assert.Equal(ArchiveExtractor.PriorAttachmentName, ReadVersion(retained));
+            Assert.True(index.HasWithheldArchiveRows("chosen"));
+            Assert.Empty(index.GetPassages(retained));
         }
         else Assert.Empty(index.FindFiles(Archive, ["chosen"]));
 
@@ -237,7 +231,7 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
         return path;
     }
 
-    private void MarkAsSafeListing(long id, string version)
+    private void SetExtractor(long id, string version)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();

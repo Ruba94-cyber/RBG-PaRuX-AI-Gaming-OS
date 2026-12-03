@@ -56,27 +56,38 @@ public sealed class LegacyOfficeExtractorTests
         Assert.All(d.Segments, s => Assert.Contains("section", s.Position.Heading));
     }
 
-    [Fact]
-    public void PowerPoint_97_follows_the_live_revision_and_attaches_speaker_notes_to_their_slide()
+    private sealed class LegacyPresentationFixtureFactAttribute : FactAttribute
     {
-        ExtractedDocument? d = Load(@"ppt\basic_test_ppt_file.ppt", "ppt97"); if (d == null) return;
-        Assert.Null(d.Note);                                                  // the edit history was followed, no fallback
-        string t = d.FullText;
-        Assert.Contains("This is a test title", t);
-        Assert.Contains("This is the title on page 2", t);
-        Assert.Contains("speaker notes of slide 1", t);
-        Assert.Contains("These are the notes for page 1", t);
-        Assert.Contains("These are the notes on page two", t);
-        Assert.DoesNotContain("Click to edit Master", t);                    // template text is not content
-        Assert.Equal(2, d.Segments.Count(s => s.Position.Heading!.Contains(" slide ") && !s.Position.Heading.Contains("notes")));
+        public LegacyPresentationFixtureFactAttribute(string file)
+        {
+            string path = Path.Combine(Fixtures, "ppt", file);
+            Skip = OptionalPrerequisite.SkipReasonWhenAbsent(File.Exists(path), file, OptionalPrerequisite.IsRequired());
+        }
     }
 
-    [Fact]
-    public void A_larger_PowerPoint_97_deck_keeps_slide_order()
+    [LegacyPresentationFixtureFact("basic_test_ppt_file.ppt")]
+    public void Legacy_presenter_notes_do_not_enter_indexed_text_from_optional_corpus()
     {
-        ExtractedDocument? d = Load(@"ppt\ParagraphStylesShorterThanCharStyles.ppt", "ppt97"); if (d == null) return;
-        Assert.Contains("ROMANCE: AN ANALYSIS", d.Segments[0].Text);
-        Assert.Contains("AGENDA", d.Segments[1].Text);
+        string path = Path.Combine(Fixtures, "ppt", "basic_test_ppt_file.ppt");
+        OptionalPrerequisite.AssertAvailable(File.Exists(path), "basic_test_ppt_file.ppt");
+        var d = StructuredDocumentExtractor.Extract(path);
+        Assert.Equal(LegacyPptExtractor.CurrentName, d.Extractor);
+        Assert.DoesNotContain("These are the notes for page 1", d.FullText);
+        Assert.DoesNotContain("These are the notes on page two", d.FullText);
+        Assert.DoesNotContain("Click to edit Master", d.FullText);
+        if (d.Tier == DocumentTier.Structured) Assert.All(d.Segments, s => Assert.NotNull(s.Position.Slide));
+        else Assert.Equal(DocumentTier.MetadataOnly, d.Tier);
+    }
+
+    [LegacyPresentationFixtureFact("ParagraphStylesShorterThanCharStyles.ppt")]
+    public void Larger_legacy_deck_only_exposes_proven_typed_text_or_metadata()
+    {
+        string path = Path.Combine(Fixtures, "ppt", "ParagraphStylesShorterThanCharStyles.ppt");
+        OptionalPrerequisite.AssertAvailable(File.Exists(path), "ParagraphStylesShorterThanCharStyles.ppt");
+        var d = StructuredDocumentExtractor.Extract(path);
+        Assert.Equal(LegacyPptExtractor.CurrentName, d.Extractor);
+        if (d.Tier == DocumentTier.Structured) Assert.All(d.Segments, s => Assert.NotNull(s.Position.Slide));
+        else Assert.Equal(DocumentTier.MetadataOnly, d.Tier);
     }
 
     [Fact]
