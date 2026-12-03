@@ -1,0 +1,65 @@
+# Shared by intentional unsigned candidate builds. A receipt binds bytes, not signing or native acceptance.
+function Assert-PaRuXCandidateSource {
+    param([string]$RepoRoot, [string]$ExpectedCommit)
+
+    if ($ExpectedCommit -cnotmatch '^[0-9a-f]{40}$') {
+        throw "Unsigned candidate mode requires a lowercase 40-hex source commit."
+    }
+    $head = @(& git -C $RepoRoot rev-parse --verify 'HEAD^{commit}' 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $head.Count -ne 1 -or $head[0] -cne $ExpectedCommit) {
+        throw "Unsigned candidate source does not match the requested exact Git HEAD."
+    }
+    $dirty = @(& git -C $RepoRoot status --porcelain=v1 --untracked-files=all --ignore-submodules=none 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) {
+        throw "Unsigned candidate mode requires a clean tracked and untracked source tree."
+    }
+}
+
+function Write-PaRuXPreSigningReceipt {
+    param(
+        [ValidateSet('windows-msi', 'corporate-portable')] [string]$Kind,
+        [string]$ArtifactPath,
+        [string]$SourceCommit,
+        [string]$ExpectedHash
+    )
+
+    if ($SourceCommit -cnotmatch '^[0-9a-f]{40}$' -or $ExpectedHash -cnotmatch '^[0-9a-f]{64}$') {
+        throw "Invalid source commit or measured artifact hash."
+    }
+    $candidate = Get-Item -LiteralPath $ArtifactPath -ErrorAction Stop
+    $extension = if ($Kind -eq 'windows-msi') { '.msi' } else { '.zip' }
+    if ($candidate -isnot [IO.FileInfo] -or $candidate.Extension -ine $extension -or
+        ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Candidate artifact is not a regular file of the expected distribution."
+    }
+    $destination = $candidate.FullName + '.pre-signing-receipt.json'
+    if (Test-Path -LiteralPath $destination) { throw "Candidate receipt already exists; refusing to replace it." }
+    $temporary = $destination + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+    $source = [IO.File]::Open($candidate.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $size = $source.Length
+        if ($size -le 0) { throw "Candidate artifact is empty." }
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        try {
+            $hash = [BitConverter]::ToString($algorithm.ComputeHash($source)).Replace('-', '').ToLowerInvariant()
+        } finally { $algorithm.Dispose() }
+        if ($hash -cne $ExpectedHash -or $size -ne $source.Length) {
+            throw "Candidate artifact changed after the build measured it; receipt not written."
+        }
+        $receipt = [ordered]@{
+            schemaVersion = 1
+            kind = $Kind
+            fileName = $candidate.Name
+            sourceCommit = $SourceCommit
+            sizeBytes = $size
+            sha256 = $hash
+        }
+        [IO.File]::WriteAllText($temporary, ($receipt | ConvertTo-Json -Compress) + [Environment]::NewLine,
+            [Text.UTF8Encoding]::new($false))
+        [IO.File]::Move($temporary, $destination)
+    } finally {
+        $source.Dispose()
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
+    }
+    Write-Host "Pre-signing receipt: $destination"
+}

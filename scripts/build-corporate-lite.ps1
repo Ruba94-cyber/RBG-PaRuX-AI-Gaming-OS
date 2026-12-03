@@ -62,7 +62,8 @@ param(
     [switch]$AllowUnpinnedLlamaCpuRuntime,
     [switch]$SkipPublish,
     [switch]$Smoke,
-    [int]$SmokeTimeoutSeconds = 120
+    [int]$SmokeTimeoutSeconds = 120,
+    [string]$UnsignedCandidateSourceCommit = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -86,26 +87,47 @@ if ($Fetch -and (-not [string]::IsNullOrWhiteSpace($ModelOrigin) -or
     throw "Pinned -Fetch has its own model origin and licence. Do not attach custom metadata."
 }
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$unsignedCandidate = $PSBoundParameters.ContainsKey('UnsignedCandidateSourceCommit')
+if ($unsignedCandidate) {
+    if ($SkipPublish -or $NoModel -or $WithoutSmallAlternateModel -or $WithoutMultilingualSearch -or $AllowUnpinnedLlamaCpuRuntime) {
+        throw "Unsigned candidate mode requires fresh full Corporate packaging without diagnostic or unpinned-runtime switches."
+    }
+    . (Join-Path $PSScriptRoot "pre-signing-receipt.ps1")
+    Assert-PaRuXCandidateSource -RepoRoot $repoRoot -ExpectedCommit $UnsignedCandidateSourceCommit
+}
+
 # Keep experimental low-memory builds separate from the existing standard Corporate
 # stage, archive, manifest and downloaded assets. Never overwrite a verified 4B package.
-$outRoot = Join-Path $repoRoot $(if ($LowMemoryStarter) { "artifacts\corporate-lite-low-memory" } else { "artifacts\corporate-lite" })
+$outRoot = Join-Path $repoRoot $(if ($unsignedCandidate) {
+        if ($LowMemoryStarter) { "artifacts\pre-signing\corporate-low-memory" } else { "artifacts\pre-signing\corporate" }
+    } elseif ($LowMemoryStarter) { "artifacts\corporate-lite-low-memory" } else { "artifacts\corporate-lite" })
 $work = Join-Path $outRoot "stage"
 $stage = Join-Path $work "PaRuX-Corporate-Lite"
 $assets = Join-Path $outRoot "assets"
+$zipName = if ($LowMemoryStarter) { "PaRuX-Corporate-Lite-LowMemory-Offline-win-x64.zip" } else { "PaRuX-Corporate-Lite-Offline-win-x64.zip" }
+$zipPath = Join-Path $outRoot $zipName
+if ($unsignedCandidate -and ((Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath ($zipPath + '.pre-signing-receipt.json')))) {
+    throw "Move the existing Corporate candidate and receipt before rebuilding; they will not be overwritten."
+}
+
 New-Item -ItemType Directory -Force $outRoot, $assets | Out-Null
 
 # --- 1. The application (reuse the internal CPU shell; it already excludes models, indexes and tokens) --------------------------
 # Reuse only the dedicated, CPU-only build shell.
 # (it shares no stage with any other package).
-$portableStage = Join-Path $repoRoot "artifacts\corporate-lite\app-shell-stage\PaRuX"
+$portableStage = Join-Path $repoRoot $(if ($unsignedCandidate) { "artifacts\pre-signing\corporate-shell\PaRuX" } else { "artifacts\corporate-lite\app-shell-stage\PaRuX" })
 if (-not $SkipPublish) {
     $pv = @{}; if ($Version) { $pv["Version"] = $Version }
+    if ($unsignedCandidate) { $pv["UnsignedCandidate"] = $true }
     # Corporate Lite has its own CPU engine; the shell carries no Vulkan pack.
     & (Join-Path $PSScriptRoot "build-corporate-app-shell.ps1") @pv
     if ($LASTEXITCODE -ne 0) { throw "Corporate shell build failed." }
 }
 if (-not (Test-Path (Join-Path $portableStage "PaRuX.exe"))) { throw "Corporate shell stage not found. Run without -SkipPublish." }
 $sourceCommit = ([string](& git -C $repoRoot rev-parse HEAD)).Trim().ToLowerInvariant()
+if ($unsignedCandidate -and $sourceCommit -cne $UnsignedCandidateSourceCommit) {
+    throw "Unsigned candidate source changed while building the Corporate shell."
+}
 $sourceMarker = Join-Path $portableStage "app\.parux-publish-source"
 if ($sourceCommit -notmatch '^[a-f0-9]{40}$' -or
     -not (Test-Path -LiteralPath $sourceMarker -PathType Leaf) -or
@@ -542,8 +564,6 @@ $manifest | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $docsStage "MANIFES
 
 # --- 5. ZIP ('/' separators, one top-level folder) -----------------------------------------------------------------------
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-$zipName = if ($LowMemoryStarter) { "PaRuX-Corporate-Lite-LowMemory-Offline-win-x64.zip" } else { "PaRuX-Corporate-Lite-Offline-win-x64.zip" }
-$zipPath = Join-Path $outRoot $zipName
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 $fs = [IO.File]::Open($zipPath, [IO.FileMode]::Create, [IO.FileAccess]::Write)
 try {
@@ -564,6 +584,19 @@ $z = [IO.Compression.ZipFile]::OpenRead($zipPath)
 try {
     $names = @($z.Entries | ForEach-Object { $_.FullName })
     if (@($names | Where-Object { $_.Contains('\') }).Count -gt 0) { throw "ZIP has backslash entries." }
+    if ($unsignedCandidate) {
+        $manifestEntry = $z.GetEntry("PaRuX-Corporate-Lite/docs/MANIFEST.json")
+        if ($null -eq $manifestEntry -or $manifestEntry.Length -le 0 -or $manifestEntry.Length -gt 4MB) {
+            throw "Unsigned Corporate candidate lacks its expected bounded ZIP manifest."
+        }
+        $candidateReader = [IO.StreamReader]::new($manifestEntry.Open())
+        try { $candidateManifest = $candidateReader.ReadToEnd() | ConvertFrom-Json }
+        finally { $candidateReader.Dispose() }
+        if ($candidateManifest.sourceCommit -cne $UnsignedCandidateSourceCommit -or
+            $candidateManifest.product -cne "PaRuX Corporate Lite Offline" -or $candidateManifest.fileCount -ne $manifest.fileCount) {
+            throw "Finished Corporate ZIP does not identify the expected source and edition."
+        }
+    }
     $rel = @($names | ForEach-Object { $_.Substring("PaRuX-Corporate-Lite/".Length) })
     # Root = ONLY PaRuX.exe + app/, PaRuXData/, docs/, launchers/ (the build fails on anything else).
     Assert-PaRuXPackageLayout -Names $rel -Label "Corporate Lite ZIP"
@@ -752,5 +785,9 @@ if ($Smoke) {
         Remove-Item Env:PARUX_CORPORATE, Env:PARUX_CORPORATE_MODEL_DOWNLOADS, Env:PARUX_DATA_ROOT, Env:PARUX_LOCALAI_STATE_DIR -ErrorAction SilentlyContinue
         Start-Sleep 2; Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+if ($unsignedCandidate) {
+    Assert-PaRuXCandidateSource -RepoRoot $repoRoot -ExpectedCommit $UnsignedCandidateSourceCommit
+    Write-PaRuXPreSigningReceipt -Kind 'corporate-portable' -ArtifactPath $zipPath -SourceCommit $UnsignedCandidateSourceCommit -ExpectedHash $sha
 }
 Write-Host "Done."

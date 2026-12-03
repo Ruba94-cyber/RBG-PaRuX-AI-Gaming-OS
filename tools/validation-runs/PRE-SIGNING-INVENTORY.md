@@ -44,3 +44,33 @@ Do not use the report as a release-readiness input or as a substitute for
 [`verify-release-assets.ps1`](../../scripts/verify-release-assets.ps1). When
 signing changes file bytes, measure the signed artifacts again and use the
 separate post-signing verification.
+
+## Produce new receipts on the authorized build host
+
+On Windows, start from an exact, clean checkout and keep it unchanged during
+the build. Use a single builder at a time; the candidate work directories are
+not designed for concurrent invocations. Pass the exact full commit:
+
+```powershell
+$commit = git rev-parse --verify HEAD
+./scripts/build-msi.ps1 -UnsignedCandidateSourceCommit $commit
+./scripts/build-corporate-lite.ps1 -UnsignedCandidateSourceCommit $commit -Fetch -RequireReranker
+```
+
+The MSI command still requires the operator's separate explicit WiX v7
+EULA/OSMF acceptance. It refuses Release, signing-release, SkipPublish and
+NoRedist switches in this lane. It does not read first-party signing-key
+configuration, invoke signing, or create a release update envelope.
+Corporate builds fresh, revalidates the finished ZIP, and runs its existing
+native smoke only if separately requested. The Corporate shell leaves its
+first-party binaries unsigned in candidate mode. Both paths still validate
+vendor-provided payloads as applicable; “unsigned candidate” does not mean
+removing existing third-party signatures.
+
+Look for `*.pre-signing-receipt.json` beside each package under
+`artifacts/pre-signing/msi` and `artifacts/pre-signing/corporate` (or
+`corporate-low-memory`). Save/move existing completed candidates out of these
+build locations before rebuilding. A failure is not a valid new receipt.
+These producer receipts bind bytes to the declared clean source checkout;
+they are not authenticated and do not replace clean-Windows lifecycle,
+Corporate acceptance, licenses, signing or post-signing verification.

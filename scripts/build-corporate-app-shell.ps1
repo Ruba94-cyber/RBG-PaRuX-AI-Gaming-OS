@@ -25,7 +25,8 @@
 [CmdletBinding()]
 param(
     [string]$Version = "",
-    [switch]$SkipPublish
+    [switch]$SkipPublish,
+    [switch]$UnsignedCandidate
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,7 +38,10 @@ if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appProject = Join-Path $repoRoot "src\PaRuX.App\PaRuX.App.csproj"
 $coreProject = Join-Path $repoRoot "src\PaRuX.Server\PaRuX.Server.csproj"
-$shellRoot = Join-Path $repoRoot "artifacts\corporate-lite\app-shell-stage"
+if ($UnsignedCandidate -and $SkipPublish) {
+    throw "Unsigned candidate shell must be freshly published."
+}
+$shellRoot = Join-Path $repoRoot $(if ($UnsignedCandidate) { "artifacts\pre-signing\corporate-shell" } else { "artifacts\corporate-lite\app-shell-stage" })
 $stageDir = Join-Path $shellRoot "PaRuX"
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -101,7 +105,9 @@ Copy-Item -LiteralPath (Join-Path $repoRoot "llama-cpp-conversion\LICENSE-llama.
 
 # Authenticode: every first-party PE (PaRuX*.exe/.dll, parux.exe) is signed so Corporate Lite's file manifest describes the signed
 # bytes. Third-party/runtime binaries are not touched. Without PARUX_SIGN_PFX the stage is unsigned (local/test builds).
-if (-not [string]::IsNullOrWhiteSpace($env:PARUX_SIGN_PFX)) {
+if ($UnsignedCandidate) {
+    Write-Host "Leaving candidate shell's first-party binaries unsigned."
+} elseif (-not [string]::IsNullOrWhiteSpace($env:PARUX_SIGN_PFX)) {
     & (Join-Path $PSScriptRoot "sign-first-party.ps1") -Root $stageDir
     if (-not $?) { throw "First-party Authenticode signing of the Corporate Lite shell failed." }
 } else {

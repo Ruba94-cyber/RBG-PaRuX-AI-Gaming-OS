@@ -4,7 +4,8 @@ param(
     [switch]$SkipPublish,
     [switch]$Release,
     [switch]$AllowUnsignedRelease,
-    [switch]$NoRedist
+    [switch]$NoRedist,
+    [string]$UnsignedCandidateSourceCommit = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,6 +24,11 @@ Then run this script again. The repository deliberately does not auto-accept the
 "@
 }
 
+$unsignedCandidate = $PSBoundParameters.ContainsKey('UnsignedCandidateSourceCommit')
+if ($unsignedCandidate -and ($Release -or $AllowUnsignedRelease -or $SkipPublish -or $NoRedist)) {
+    throw "Unsigned candidate mode requires a fresh full MSI and cannot use release/signing or diagnostic switches."
+}
+
 if ($AllowUnsignedRelease -and -not $Release) {
     throw "-AllowUnsignedRelease is meaningful only together with -Release."
 }
@@ -31,6 +37,11 @@ if ($Release -and $SkipPublish) {
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
+if ($unsignedCandidate) {
+    . (Join-Path $PSScriptRoot "pre-signing-receipt.ps1")
+    Assert-PaRuXCandidateSource -RepoRoot $repoRoot -ExpectedCommit $UnsignedCandidateSourceCommit
+}
+
 $appProject = Join-Path $repoRoot "src\PaRuX.App\PaRuX.App.csproj"
 $coreProject = Join-Path $repoRoot "src\PaRuX.Server\PaRuX.Server.csproj"
 $cliProject = Join-Path $repoRoot "src\PaRuX.Cli\PaRuX.Cli.csproj"
@@ -39,12 +50,15 @@ $winMlWorkerProject = Join-Path $repoRoot "src\PaRuX.WinMlWorker\PaRuX.WinMlWork
 $releaseToolProject = Join-Path $repoRoot "tools\PaRuX.ReleaseTool\PaRuX.ReleaseTool.csproj"
 $trustAnchorPath = Join-Path $repoRoot "src\PaRuX.App\Services\ReleaseTrustAnchor.cs"
 $wixProject = Join-Path $repoRoot "installer\PaRuX.Setup\PaRuX.Setup.wixproj"
-$publishDir = Join-Path $repoRoot "artifacts\publish\win-x64"
+$publishDir = Join-Path $repoRoot $(if ($unsignedCandidate) { "artifacts\pre-signing\msi-publish" } else { "artifacts\publish\win-x64" })
 $corePublishDir = Join-Path $publishDir "PaRuX.Server"
 $winMlPublishDir = Join-Path $corePublishDir "winml"
 $cliPublishDir = Join-Path $publishDir "Cli"
 $updateHelperPublishDir = Join-Path $publishDir "UpdateHelper"
-$installerDir = Join-Path $repoRoot "artifacts\installer"
+$installerDir = Join-Path $repoRoot $(if ($unsignedCandidate) { "artifacts\pre-signing\msi" } else { "artifacts\installer" })
+if ($unsignedCandidate -and (Test-Path -LiteralPath $installerDir)) {
+    throw "Move the existing MSI candidate directory before rebuilding; it will not be overwritten."
+}
 
 # Collect the whole output before reading the exit code. "| Select-Object -First 1" stops the
 # pipeline as soon as it has its line, which can leave $LASTEXITCODE unassigned - and under
@@ -66,6 +80,9 @@ if ($Release) {
     if ($dirty.Count -gt 0) {
         throw "Release mode requires a clean Git checkout so artifact provenance cannot be assigned to an uncommitted source tree."
     }
+}
+if ($unsignedCandidate -and $sourceCommit -cne $UnsignedCandidateSourceCommit) {
+    throw "Unsigned candidate source changed while resolving Git HEAD."
 }
 Write-Host "Source commit: $sourceCommit"
 
@@ -132,21 +149,23 @@ function Find-SignTool {
     return $null
 }
 
-$pfx = $env:PARUX_SIGN_PFX
-$pfxPassword = $env:PARUX_SIGN_PFX_PASSWORD
 $signTool = $null
-if (-not [string]::IsNullOrWhiteSpace($pfx)) {
-    if (-not (Test-Path -LiteralPath $pfx -PathType Leaf)) { throw "PARUX_SIGN_PFX does not point to a file." }
-    if ([string]::IsNullOrWhiteSpace($pfxPassword)) { throw "PARUX_SIGN_PFX_PASSWORD is required when PARUX_SIGN_PFX is set." }
-    $signTool = Find-SignTool
-    if (-not $signTool) { throw "signtool.exe was not found. Install the Windows SDK or add signtool to PATH." }
-} elseif ($Release -and -not $AllowUnsignedRelease) {
-    throw @"
+if (-not $unsignedCandidate) {
+    $pfx = $env:PARUX_SIGN_PFX
+    $pfxPassword = $env:PARUX_SIGN_PFX_PASSWORD
+    if (-not [string]::IsNullOrWhiteSpace($pfx)) {
+        if (-not (Test-Path -LiteralPath $pfx -PathType Leaf)) { throw "PARUX_SIGN_PFX does not point to a file." }
+        if ([string]::IsNullOrWhiteSpace($pfxPassword)) { throw "PARUX_SIGN_PFX_PASSWORD is required when PARUX_SIGN_PFX is set." }
+        $signTool = Find-SignTool
+        if (-not $signTool) { throw "signtool.exe was not found. Install the Windows SDK or add signtool to PATH." }
+    } elseif ($Release -and -not $AllowUnsignedRelease) {
+        throw @"
 Release mode has no Authenticode certificate configured.
 Set PARUX_SIGN_PFX + PARUX_SIGN_PFX_PASSWORD, or deliberately add -AllowUnsignedRelease.
 An unsigned public MSI/update helper can trigger Microsoft Defender SmartScreen / Unknown Publisher warnings.
 The detached PaRuX release-manifest signature protects in-app update authenticity but does not replace Windows publisher trust.
 "@
+    }
 }
 
 $fourPartVersion = "$Version.0"
@@ -257,7 +276,7 @@ New-Item -ItemType Directory -Path $installerDir -Force | Out-Null
 # Optional vendor payloads (ViGEmBus + HidHide drivers, Sunshine portable package). They come ONLY from the pinned, hash-locked
 # release assets of packaging/redist-installers.lock.json; any size/SHA-256/Authenticode mismatch or missing download stops the
 # build here with a clear message. -NoRedist builds the MSI without them (tests, quick local builds).
-$redistDir = Join-Path $repoRoot "artifacts\redist-stage"
+$redistDir = Join-Path $repoRoot $(if ($unsignedCandidate) { "artifacts\pre-signing\msi-redist" } else { "artifacts\redist-stage" })
 if ($NoRedist) {
     Write-Warning "-NoRedist: this MSI carries NO optional controller-driver or Sunshine payload (the setup then has no such features)."
 } else {
@@ -279,12 +298,20 @@ Write-Host "Building PaRuX MSI with WiX v7..."
     "-p:PaRuXWinMlPrepublished=$(if (Test-Path -LiteralPath (Join-Path $winMlPublishDir 'PaRuX.WinMlWorker.exe') -PathType Leaf) { 'true' } else { 'false' })"
 if ($LASTEXITCODE -ne 0) { throw "WiX MSI build failed with exit code $LASTEXITCODE." }
 
-$msi = Get-ChildItem -LiteralPath $installerDir -Recurse -File -Filter "PaRuX-$Version-win-x64.msi" |
-    Select-Object -First 1
-if ($null -eq $msi) {
-    $msi = Get-ChildItem -LiteralPath $installerDir -Recurse -File -Filter "*.msi" | Select-Object -First 1
+if ($unsignedCandidate) {
+    $outputs = @(Get-ChildItem -LiteralPath $installerDir -Recurse -File -Filter "*.msi")
+    if ($outputs.Count -ne 1 -or $outputs[0].Name -cne "PaRuX-$Version-win-x64.msi") {
+        throw "Unsigned candidate build requires exactly one MSI with the expected name."
+    }
+    $msi = $outputs[0]
+} else {
+    $msi = Get-ChildItem -LiteralPath $installerDir -Recurse -File -Filter "PaRuX-$Version-win-x64.msi" |
+        Select-Object -First 1
+    if ($null -eq $msi) {
+        $msi = Get-ChildItem -LiteralPath $installerDir -Recurse -File -Filter "*.msi" | Select-Object -First 1
+    }
+    if ($null -eq $msi) { throw "WiX completed but no MSI was found under $installerDir." }
 }
-if ($null -eq $msi) { throw "WiX completed but no MSI was found under $installerDir." }
 
 if ($signTool) {
     Write-Host "Authenticode signing final MSI..."
@@ -321,6 +348,11 @@ if ($Release) {
     if (-not (Test-Path -LiteralPath $provenancePath -PathType Leaf)) {
         throw "Release provenance generation completed without producing $provenancePath."
     }
+}
+
+if ($unsignedCandidate) {
+    Assert-PaRuXCandidateSource -RepoRoot $repoRoot -ExpectedCommit $UnsignedCandidateSourceCommit
+    Write-PaRuXPreSigningReceipt -Kind 'windows-msi' -ArtifactPath $msi.FullName -SourceCommit $UnsignedCandidateSourceCommit -ExpectedHash $hash.Hash.ToLowerInvariant()
 }
 
 Write-Host ""
