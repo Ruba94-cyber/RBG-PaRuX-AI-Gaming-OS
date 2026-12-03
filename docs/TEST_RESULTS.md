@@ -1,11 +1,12 @@
 # Current test results
 
-Current scoped Linux diagnostic: source `17e3150acd7602527458acc2b81957286c6b0039`.
+Current scoped Linux diagnostic: exact source `5ec267c5c11fa48e9e37720d0c5493b7bc0e5587`.
 **Not a release acceptance pass.** This is standard Release Core compilation and xUnit,
 not a desktop, native package, real game/controller or connected-provider run.
 
 | Check | Source | Outcome |
 |---|---|---|
+| Current expanded Linux diagnostic with Local API, raw Chat, voice, and save journal regressions | `5ec267c5` | 1,305 executed: **1,304 passed, 1 failed, 0 skipped** in 45 seconds of fixture execution. The unchanged Playnite busy-folder case is the only failure. |
 | Expanded Linux diagnostic, prior exact fragment scope plus new tests and Playnite/save sync | `17e3150a` | 1,186 executed, **1,185 passed, 1 failed, 0 skipped** in 43 seconds of fixture execution |
 | Windows-specific busy folder behavior under Linux | `17e3150a`, compared with independent older assembly based on `a97cbcd1` | Exactly the same Playnite busy-folder test failed on both (Linux allowed the rename). The assertion was retained. **Windows behavior NOT RUN.** |
 | New bounded Aniki archive checks | `17e3150a` | Eight new tests passed within the above run; actual install/theme/game not run |
@@ -16,6 +17,7 @@ not a desktop, native package, real game/controller or connected-provider run.
 | Bounded Local API provider bodies | `776c3985` | 167/167 standard Release Linux, including ordinary buffered compatibility, incremental cap, cancellation and preserved error status; no provider/model process. |
 | Playnite selection and installed Aniki identity | `69e239cb`, `1637f25a` | 89 and 92 passing, overlapping selected Linux tests. The native exclusive-folder case remains separately documented. |
 | Scoped emulator journal and bounded raw desktop Chat | `53702274`, `dbaa15ed` | 150/150 selected Linux. Journal fixtures operate only on their own temporary checkpoints, no live game writer. Raw streaming preserves already-buffered frames across handoff. |
+| Selected Windows controller adapters, compile-only | `5ec267c5` | Exact source compiles against Microsoft.Windows.SDK.NET.Ref 10.0.19041.57 with no errors or warnings. Does not compile WinUI or exercise an actual controller, button labels, or reconnect. |
 | Current Android artifact | `299b993c` | [Exact unsigned APK](validation/ANDROID_UNSIGNED_CHECKPOINT_2026-12-03.md) built and inspected; 113/113 offline Gradle unit tests. Phone and paired Core NOT RUN. |
 | Managed feature branch coverage | `51d71f4a` | [2,515 / 3,470 (72.48%)](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md), below 90%; instrumented TRX 1,185/1,185. This selection omits only the named Playnite folder-lock diagnostic above. |
 | Scoped managed Python wheel admission and Aniki policy | `51d71f4a` | Portable lane 75/75. Wider run 109 PASS / 2 FAIL; both Linux Windows-path formatting assertions also fail unchanged on older `a97cbcd1`. No native uv install, engine execution, or actual Aniki installation was tested. |
