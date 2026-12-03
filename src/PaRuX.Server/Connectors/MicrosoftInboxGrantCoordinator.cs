@@ -18,7 +18,8 @@ internal sealed record MicrosoftInboxAccount(
 /// <summary>
 /// Trusted internal acquisition boundary. An eventual supported provider adapter must validate the application,
 /// issuer/signature as appropriate, Graph audience, delegated token type, tenant/account/home-account, scopes,
-/// and real expiry before attesting a result. Never implement this with browser input or a bearer import.
+/// and real expiry before attesting a result. This trusted call must return its task promptly (no synchronous
+/// waiting or callbacks into the coordinator before return). Never implement it with browser input or a bearer import.
 /// </summary>
 internal interface IMicrosoftInboxTrustedAcquirer
 {
@@ -40,14 +41,26 @@ internal sealed class MicrosoftInboxAttestation(
     public override string ToString() => "Microsoft inbox acquisition (redacted)";
 }
 
+/// <summary>Opaque, local-only request for the first owner decision; issuance itself grants nothing.</summary>
+internal sealed record MicrosoftInboxAcquisitionPrompt(Guid IntentId)
+{
+    internal const string Scope = MicrosoftOAuthTransactions.MailReadBasicScope;
+    internal const string ConsentText =
+        "Connect to Microsoft to let PaRuX read basic Inbox message information for the selected account. " +
+        "PaRuX will not read message bodies or attachments, send mail, or make changes.";
+
+    public override string ToString() => "Microsoft inbox acquisition prompt (redacted)";
+}
+
 /// <summary>
-/// One in-memory owner grant, one pending acquisition, and one scoped read. This is internal groundwork: no route,
+/// One in-memory owner grant, one pending approval or acquisition, and one scoped read. This is internal groundwork: no route,
 /// persistence, browser integration, or provider registration. No new work is admitted while a non-cooperative old
 /// operation is still finishing. A sent request cannot be recalled: revocation cancels in-flight transport and
 /// prevents old results from being returned, but is not a provider-side revocation.
 /// </summary>
 internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
 {
+    internal static readonly TimeSpan AcquisitionIntentLifetime = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan ConfirmationLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ReadBudget = TimeSpan.FromSeconds(12);
     private readonly object _gate = new();
@@ -55,6 +68,7 @@ internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
     private readonly InternetSettingsService _internet;
     private readonly TimeProvider _clock;
     private Session? _session;
+    private PendingIntent? _pendingIntent;
     private int _acquiring, _reading;
     private bool _disposed;
 
@@ -66,23 +80,51 @@ internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
         _clock = clock ?? TimeProvider.System;
     }
 
-    /// <summary>Acquisition cannot publish an active grant. Only the authenticated owner may see the opaque decision ID.</summary>
-    internal async Task<Guid?> PrepareAsync(MicrosoftInboxAccount selected, CancellationToken cancellationToken = default)
+    /// <summary>Called by the future trusted local owner surface before it prompts. Never invokes acquisition.</summary>
+    internal MicrosoftInboxAcquisitionPrompt? TryCreateAcquisitionPrompt(MicrosoftInboxAccount selected)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         if (!selected.IsValid) return null;
+        lock (_gate)
+        {
+            PruneLocked();
+            if (_disposed || _pendingIntent != null || _session != null || Volatile.Read(ref _acquiring) != 0)
+                return null;
 
+            CancellationToken internetEpoch = _internet.SwitchOffToken;
+            if (internetEpoch.IsCancellationRequested) return null;
+            var prompt = new MicrosoftInboxAcquisitionPrompt(Guid.NewGuid());
+            _pendingIntent = new(selected, prompt.IntentId, internetEpoch, _clock.GetTimestamp());
+            return prompt;
+        }
+    }
+
+    /// <summary>
+    /// A trusted local surface reports an explicit decision for this exact selected identity. This is
+    /// distinct from the post-acquisition decision; accepting this prompt cannot publish an active grant.
+    /// </summary>
+    internal async Task<Guid?> PrepareAsync(MicrosoftInboxAccount selected, Guid intentId, bool approved,
+        CancellationToken cancellationToken = default)
+    {
         using var deadline = new CancellationTokenSource(ConfirmationLifetime, _clock);
         Session session;
         CancellationTokenSource linked;
         lock (_gate)
         {
             PruneLocked();
-            if (_disposed || _session != null || !_internet.GetEnabled()) return null;
-            CancellationToken internetEpoch = _internet.SwitchOffToken;
-            if (internetEpoch.IsCancellationRequested || Interlocked.CompareExchange(ref _acquiring, 1, 0) != 0) return null;
-            _session = session = new Session(selected, internetEpoch, _clock.GetTimestamp());
-            linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, session.Revoked, internetEpoch, deadline.Token);
+            if (_pendingIntent is not { } intent || intent.Id != intentId || intent.Account != selected)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return null;
+            }
+
+            // A matching decline or canceled dispatch also consumes the prompt; it cannot be replayed.
+            _pendingIntent = null;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!approved || _session != null || !IsCurrentEpoch(intent.InternetEpoch)
+                || Interlocked.CompareExchange(ref _acquiring, 1, 0) != 0)
+                return null;
+            _session = session = new Session(selected, intent.InternetEpoch, _clock.GetTimestamp());
+            linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, session.Revoked, intent.InternetEpoch, deadline.Token);
         }
 
         using (linked)
@@ -90,10 +132,18 @@ internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
             bool prepared = false, started = false;
             try
             {
-                linked.Token.ThrowIfCancellationRequested();
-                Task<MicrosoftInboxAttestation?> operation = _acquirer.AcquireAsync(selected, linked.Token);
-                Track(operation, () => Interlocked.Exchange(ref _acquiring, 0));
-                started = true;
+                Task<MicrosoftInboxAttestation?> operation;
+                lock (_gate)
+                {
+                    // Serialize the synchronous handoff with local disconnect/disposal. Never
+                    // await the trusted acquirer here; it must return its task promptly.
+                    PruneLocked();
+                    linked.Token.ThrowIfCancellationRequested();
+                    if (!IsCurrentLocked(session)) return null;
+                    operation = _acquirer.AcquireAsync(selected, linked.Token);
+                    Track(operation, () => Interlocked.Exchange(ref _acquiring, 0));
+                    started = true;
+                }
                 MicrosoftInboxAttestation? acquired = await operation.WaitAsync(linked.Token).ConfigureAwait(false);
                 lock (_gate)
                 {
@@ -138,6 +188,11 @@ internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
     {
         lock (_gate)
         {
+            if (_pendingIntent?.Account.OwnerSessionId == ownerSessionId)
+            {
+                _pendingIntent = null;
+                return true;
+            }
             if (_session is null || _session.Account.OwnerSessionId != ownerSessionId) return false;
             RevokeLocked();
             return true;
@@ -195,11 +250,17 @@ internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
         }
     }
 
+    private bool IsCurrentEpoch(CancellationToken epoch) =>
+        !epoch.IsCancellationRequested && _internet.SwitchOffToken == epoch;
+
     private bool IsCurrentLocked(Session session) =>
-        !_disposed && ReferenceEquals(_session, session) && !session.InternetEpoch.IsCancellationRequested && _internet.GetEnabled();
+        !_disposed && ReferenceEquals(_session, session) && IsCurrentEpoch(session.InternetEpoch);
 
     private void PruneLocked()
     {
+        if (_pendingIntent is { } pending && (_disposed || !IsCurrentEpoch(pending.InternetEpoch) ||
+            _clock.GetElapsedTime(pending.Started) >= AcquisitionIntentLifetime))
+            _pendingIntent = null;
         if (_session is not { } current) return;
         if (!IsCurrentLocked(current) ||
             (!current.Approved && _clock.GetElapsedTime(current.Started) >= ConfirmationLifetime) ||
@@ -227,9 +288,12 @@ internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
         lock (_gate)
         {
             _disposed = true;
+            _pendingIntent = null;
             RevokeLocked();
         }
     }
+
+    private sealed record PendingIntent(MicrosoftInboxAccount Account, Guid Id, CancellationToken InternetEpoch, long Started);
 
     private sealed class Session
     {

@@ -17,10 +17,106 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task Prompt_is_local_and_missing_or_wrong_decision_never_invokes_acquirer()
+    {
+        int invocations = 0;
+        using var coordinator = Coordinator((selected, _) =>
+        {
+            invocations++;
+            return Task.FromResult<MicrosoftInboxAttestation?>(Attest(selected));
+        });
+
+        Assert.Null(await coordinator.PrepareAsync(_owner, Guid.NewGuid(), approved: true));
+        var prompt = Assert.IsType<MicrosoftInboxAcquisitionPrompt>(coordinator.TryCreateAcquisitionPrompt(_owner));
+        Assert.Equal("https://graph.microsoft.com/Mail.ReadBasic", MicrosoftInboxAcquisitionPrompt.Scope);
+        Assert.DoesNotContain(prompt.IntentId.ToString(), prompt.ToString(), StringComparison.Ordinal);
+        Assert.Equal("Connect to Microsoft to let PaRuX read basic Inbox message information for the selected account. " +
+            "PaRuX will not read message bodies or attachments, send mail, or make changes.", MicrosoftInboxAcquisitionPrompt.ConsentText);
+        Assert.Null(coordinator.TryCreateAcquisitionPrompt(_owner));
+        Assert.Null(await coordinator.PrepareAsync(_owner with { OwnerSessionId = Guid.NewGuid() }, prompt.IntentId, approved: true));
+        Assert.Null(await coordinator.PrepareAsync(_owner with { TenantId = Guid.NewGuid() }, prompt.IntentId, approved: true));
+        Assert.Null(await coordinator.PrepareAsync(_owner with { AccountObjectId = Guid.NewGuid() }, prompt.IntentId, approved: true));
+        Assert.Null(await coordinator.PrepareAsync(_owner with { HomeAccountId = "another-home" }, prompt.IntentId, approved: true));
+        Assert.Null(await coordinator.PrepareAsync(_owner with { Authority = "another-authority" }, prompt.IntentId, approved: true));
+        Assert.Equal(0, invocations);
+
+        Guid? separateDecision = await coordinator.PrepareAsync(_owner, prompt.IntentId, approved: true);
+        Assert.NotNull(separateDecision);
+        Assert.NotEqual(prompt.IntentId, separateDecision.Value);
+        Assert.Null(await coordinator.PrepareAsync(_owner, prompt.IntentId, approved: true));
+        Assert.Equal(1, invocations);
+        Assert.Null(await coordinator.ReadAsync(_owner, GrantRead));
+        Assert.False(coordinator.TryDecide(_owner, prompt.IntentId, approved: true));
+        Assert.True(coordinator.TryDecide(_owner, separateDecision.Value, approved: true));
+        Assert.NotNull(await coordinator.ReadAsync(_owner, GrantRead));
+    }
+
+    [Theory]
+    [InlineData("decline")]
+    [InlineData("offline")]
+    [InlineData("expiry")]
+    [InlineData("disconnect")]
+    [InlineData("cancel")]
+    [InlineData("dispose")]
+    public async Task Invalidated_prompt_cannot_dispatch_or_be_replayed(string how)
+    {
+        int invocations = 0;
+        using var coordinator = Coordinator((selected, _) =>
+        {
+            invocations++;
+            return Task.FromResult<MicrosoftInboxAttestation?>(Attest(selected));
+        });
+        Guid intent = Assert.IsType<MicrosoftInboxAcquisitionPrompt>(coordinator.TryCreateAcquisitionPrompt(_owner)).IntentId;
+
+        switch (how)
+        {
+            case "decline": Assert.Null(await coordinator.PrepareAsync(_owner, intent, approved: false)); break;
+            case "offline":
+                _internet.SetEnabled(false);
+                Assert.Null(coordinator.TryCreateAcquisitionPrompt(_owner));
+                _internet.SetEnabled(true); // not the epoch in which the owner was prompted
+                break;
+            case "expiry": _clock.Advance(MicrosoftInboxGrantCoordinator.AcquisitionIntentLifetime); break;
+            case "disconnect":
+                Assert.False(coordinator.Disconnect(Guid.NewGuid()));
+                Assert.True(coordinator.Disconnect(_owner.OwnerSessionId));
+                break;
+            case "cancel":
+                using (var caller = new CancellationTokenSource())
+                {
+                    caller.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                        coordinator.PrepareAsync(_owner, intent, approved: true, cancellationToken: caller.Token));
+                }
+                break;
+            case "dispose": coordinator.Dispose(); break;
+        }
+
+        Assert.Null(await coordinator.PrepareAsync(_owner, intent, approved: true));
+        Assert.Equal(0, invocations);
+    }
+
+    [Fact]
+    public async Task Concurrent_decision_attempt_can_dispatch_the_acquirer_only_once()
+    {
+        int invocations = 0;
+        var pending = new TaskCompletionSource<MicrosoftInboxAttestation?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var coordinator = Coordinator((_, _) => { Interlocked.Increment(ref invocations); return pending.Task; });
+        Guid intent = Assert.IsType<MicrosoftInboxAcquisitionPrompt>(coordinator.TryCreateAcquisitionPrompt(_owner)).IntentId;
+
+        Task<Guid?> admitted = coordinator.PrepareAsync(_owner, intent, approved: true);
+        Assert.Null(await coordinator.PrepareAsync(_owner, intent, approved: true));
+        Assert.Null(coordinator.TryCreateAcquisitionPrompt(_owner));
+        Assert.Equal(1, invocations);
+        pending.SetResult(Attest(_owner));
+        Assert.NotNull(await admitted);
+    }
+
+    [Fact]
     public async Task Trusted_attestation_remains_unpublished_until_exact_owner_and_identity_confirm()
     {
         using var coordinator = Coordinator((selected, _) => Task.FromResult<MicrosoftInboxAttestation?>(Attest(selected)));
-        Guid decision = (await coordinator.PrepareAsync(_owner))!.Value;
+        Guid decision = (await PrepareAfterOwnerApprovalAsync(coordinator))!.Value;
         Assert.Null(await coordinator.ReadAsync(_owner, GrantRead));
         Assert.False(coordinator.TryDecide(_owner with { OwnerSessionId = Guid.NewGuid() }, decision, approved: true));
         Assert.False(coordinator.TryDecide(_owner with { HomeAccountId = "different-home" }, decision, approved: true));
@@ -35,12 +131,12 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
     public async Task Decline_and_stale_confirmation_do_not_publish_and_cannot_be_replayed()
     {
         using var coordinator = Coordinator((selected, _) => Task.FromResult<MicrosoftInboxAttestation?>(Attest(selected, hours: 3)));
-        Guid declined = (await coordinator.PrepareAsync(_owner))!.Value;
+        Guid declined = (await PrepareAfterOwnerApprovalAsync(coordinator))!.Value;
         Assert.True(coordinator.TryDecide(_owner, declined, approved: false));
         Assert.False(coordinator.TryDecide(_owner, declined, approved: true));
         Assert.Null(await coordinator.ReadAsync(_owner, GrantRead));
 
-        Guid stale = (await coordinator.PrepareAsync(_owner))!.Value;
+        Guid stale = (await PrepareAfterOwnerApprovalAsync(coordinator))!.Value;
         _clock.Advance(TimeSpan.FromMinutes(5));
         Assert.False(coordinator.TryDecide(_owner, stale, approved: true));
         Assert.Null(await coordinator.ReadAsync(_owner, GrantRead));
@@ -70,7 +166,7 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
             mismatch == "audience" ? "another-audience" : MicrosoftGraphInboxGrant.GlobalAudience,
             mismatch == "scope" ? "Mail.ReadBasic Mail.Read" : MicrosoftGraphInboxGrant.BasicScope,
             _clock.GetUtcNow().AddHours(mismatch == "expiry" ? 0 : 1), "synthetic-fixture")));
-        Assert.Null(await coordinator.PrepareAsync(_owner));
+        Assert.Null(await PrepareAfterOwnerApprovalAsync(coordinator));
         Assert.Null(await coordinator.ReadAsync(_owner, GrantRead));
     }
 
@@ -97,7 +193,7 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
             return Success();
         }));
         Assert.True(offlineRechecked);
-        Assert.Null(await coordinator.PrepareAsync(_owner));
+        Assert.Null(await PrepareAfterOwnerApprovalAsync(coordinator));
         _internet.SetEnabled(true);
         Assert.Null(await coordinator.ReadAsync(_owner, GrantRead)); // old Internet epoch cannot be revived
     }
@@ -109,12 +205,12 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
         var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var coordinator = Coordinator((_, token) => { entered.SetResult(token); return provider.Task; });
         using var caller = new CancellationTokenSource();
-        Task<Guid?> preparing = coordinator.PrepareAsync(_owner, caller.Token);
+        Task<Guid?> preparing = PrepareAfterOwnerApprovalAsync(coordinator, caller.Token);
         CancellationToken observed = await entered.Task;
         caller.Cancel();
         Assert.True(observed.IsCancellationRequested);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => preparing);
-        Assert.Null(await coordinator.PrepareAsync(_owner)); // non-cooperative acquirer still occupies its slot
+        Assert.Null(await PrepareAfterOwnerApprovalAsync(coordinator)); // non-cooperative acquirer still occupies its slot
         provider.SetResult(Attest(_owner));
         Assert.Null(await coordinator.ReadAsync(_owner, GrantRead));
     }
@@ -125,7 +221,7 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
         var provider = new TaskCompletionSource<MicrosoftInboxAttestation?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var coordinator = Coordinator((_, token) => { entered.SetResult(token); return provider.Task; });
-        Task<Guid?> preparing = coordinator.PrepareAsync(_owner);
+        Task<Guid?> preparing = PrepareAfterOwnerApprovalAsync(coordinator);
 
         CancellationToken observed = await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.True(coordinator.Disconnect(_owner.OwnerSessionId));
@@ -184,9 +280,16 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
         return Success();
     }
 
+    private Task<Guid?> PrepareAfterOwnerApprovalAsync(MicrosoftInboxGrantCoordinator coordinator, CancellationToken ct = default)
+    {
+        MicrosoftInboxAcquisitionPrompt? prompt = coordinator.TryCreateAcquisitionPrompt(_owner);
+        return prompt == null ? Task.FromResult<Guid?>(null)
+            : coordinator.PrepareAsync(_owner, prompt.IntentId, approved: true, cancellationToken: ct);
+    }
+
     private async Task ConfirmAsync(MicrosoftInboxGrantCoordinator coordinator)
     {
-        Guid? id = await coordinator.PrepareAsync(_owner);
+        Guid? id = await PrepareAfterOwnerApprovalAsync(coordinator);
         Assert.NotNull(id);
         Assert.True(coordinator.TryDecide(_owner, id.Value, approved: true));
     }
