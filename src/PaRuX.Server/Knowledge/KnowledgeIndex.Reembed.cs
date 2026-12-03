@@ -48,7 +48,7 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
         }
     }
 
-    /// <summary>True when at least one passage has a vector from the embedder in use (so embedding-only search can answer).</summary>
+    /// <summary>True when at least one searchable passage has a vector from the embedder in use.</summary>
     public bool HasCurrentVectors()
     {
         if (_embedder is not { IsAvailable: true }) return false;
@@ -56,7 +56,8 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
         lock (_gate)
         {
             using SqliteConnection c = Open();
-            return Scalar(c, "SELECT 1 FROM kn_chunks WHERE embedding IS NOT NULL AND embed_key=$k LIMIT 1;", ("$k", _embedder.Identity.StableKey)) != null;
+            return Scalar(c, "SELECT 1 FROM kn_chunks WHERE " + EmbeddablePassage
+                + " AND embedding IS NOT NULL AND embed_key=$k LIMIT 1;", ("$k", _embedder.Identity.StableKey)) != null;
         }
     }
 
