@@ -1,6 +1,7 @@
 package com.parux.android
 
 import java.io.File
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,7 +43,7 @@ class LocalizationResourcesTest {
         for (file in localeFiles()) {
             val have = read(file).map { it.name }.toSet()
             val missing = (needed - have).sorted()
-            assertTrue("${file.parentFile.name} is missing translations for: $missing", missing.isEmpty())
+            assertTrue("${file.parentFile?.name ?: file.name} is missing translations for: $missing", missing.isEmpty())
         }
     }
 
@@ -51,7 +52,7 @@ class LocalizationResourcesTest {
         val all = defaults.map { it.name }.toSet()
         for (file in localeFiles()) {
             val extra = (read(file).map { it.name }.toSet() - all).sorted()
-            assertTrue("${file.parentFile.name} has keys without a default string: $extra", extra.isEmpty())
+            assertTrue("${file.parentFile?.name ?: file.name} has keys without a default string: $extra", extra.isEmpty())
         }
     }
 
@@ -63,7 +64,7 @@ class LocalizationResourcesTest {
             for (entry in read(file)) {
                 val original = byName[entry.name] ?: continue
                 assertEquals(
-                    "${file.parentFile.name}/${entry.name}: placeholders differ",
+                    "${file.parentFile?.name ?: file.name}/${entry.name}: placeholders differ",
                     placeholder.findAll(original.value).map { it.value }.sorted().toList(),
                     placeholder.findAll(entry.value).map { it.value }.sorted().toList()
                 )
@@ -81,9 +82,26 @@ class LocalizationResourcesTest {
                 assertTrue("${entry.name} is empty", entry.value.isNotBlank())
                 val original = byName[entry.name] ?: continue
                 if (entry.name !in sameInBoth) {
-                    assertTrue("${file.parentFile.name}/${entry.name} is still the English text", entry.value != original.value)
+                    assertTrue("${file.parentFile?.name ?: file.name}/${entry.name} is still the English text", entry.value != original.value)
                 }
             }
+        }
+    }
+
+    @Test
+    fun preferredContextDisplaysExactTokensWithLocalizedGrouping() {
+        val format = defaults.single { it.name == "settings_context_token_count" }
+        assertTrue("The common integer format is not locale-specific text", !format.translatable)
+        val italian = Locale.forLanguageTag("it-IT")
+        val presets = listOf(
+            Triple(16_384, "16,384", "16.384"),
+            Triple(65_536, "65,536", "65.536"),
+            Triple(524_288, "524,288", "524.288"),
+            Triple(1_048_576, "1,048,576", "1.048.576"),
+        )
+        for ((tokens, english, italianText) in presets) {
+            assertEquals(english, String.format(Locale.US, format.value, tokens))
+            assertEquals(italianText, String.format(italian, format.value, tokens))
         }
     }
 

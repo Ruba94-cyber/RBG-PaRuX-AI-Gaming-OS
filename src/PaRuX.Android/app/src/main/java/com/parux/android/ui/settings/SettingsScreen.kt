@@ -148,9 +148,11 @@ fun SettingsScreen(viewModel: SettingsViewModel, onForgetDevice: () -> Unit) {
                     QualityProfileRow(stringResource(R.string.settings_quality_maximum), "maximum-quality", state, viewModel)
                     QualityProfileRow(stringResource(R.string.settings_quality_overnight), "overnight", state, viewModel)
                     Divider(Modifier.padding(vertical = 10.dp))
-                    StatusRow(stringResource(R.string.settings_preferred_context),
-                        if (state.executionQualityProfile == null) "—"
-                        else formatTokens(state.preferredContextTokens, stringResource(R.string.settings_auto)))
+                    StatusRow(stringResource(R.string.settings_preferred_context), when {
+                        state.executionQualityProfile == null -> "—"
+                        state.preferredContextTokens <= 0 -> stringResource(R.string.settings_auto)
+                        else -> stringResource(R.string.settings_context_token_count, state.preferredContextTokens)
+                    })
                     StatusRow(stringResource(R.string.settings_reasoning_effort), state.reasoningEffort?.toString() ?: "—")
                     if (state.executionEvidenceSource.isNotBlank())
                         StatusRow(stringResource(R.string.settings_policy_evidence), state.executionEvidenceSource)
@@ -258,11 +260,4 @@ private fun StatusRow(label: String, value: String) {
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value)
     }
-}
-
-private fun formatTokens(tokens: Int, autoLabel: String): String = when {
-    tokens >= 1_000_000 -> String.format("%.2fM", tokens / 1_000_000.0)
-    tokens >= 1_000 -> String.format("%.0fk", tokens / 1_000.0)
-    tokens > 0 -> tokens.toString()
-    else -> autoLabel
 }

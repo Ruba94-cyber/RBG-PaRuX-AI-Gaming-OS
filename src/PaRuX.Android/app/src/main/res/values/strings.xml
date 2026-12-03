@@ -27,7 +27,8 @@
     <string name="settings_quality_balanced">Balanced</string>
     <string name="settings_quality_maximum">Maximum Quality</string>
     <string name="settings_quality_overnight">Overnight</string>
-    <string name="settings_preferred_context">Preferred context</string>
+    <string name="settings_preferred_context">Preferred context (tokens)</string>
+    <string name="settings_context_token_count" translatable="false">%1$,d</string>
     <string name="settings_reasoning_effort">Reasoning effort</string>
     <string name="settings_policy_evidence">Policy evidence</string>
     <string name="settings_section_health">Workstation health</string>

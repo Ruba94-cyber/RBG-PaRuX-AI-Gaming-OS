@@ -24,7 +24,7 @@
     <string name="settings_quality_balanced">Bilanciato</string>
     <string name="settings_quality_maximum">Qualità massima</string>
     <string name="settings_quality_overnight">Notturno</string>
-    <string name="settings_preferred_context">Contesto preferito</string>
+    <string name="settings_preferred_context">Contesto preferito (token)</string>
     <string name="settings_reasoning_effort">Impegno di ragionamento</string>
     <string name="settings_policy_evidence">Evidenza del criterio</string>
     <string name="settings_section_health">Stato della workstation</string>
