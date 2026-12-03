@@ -1,0 +1,154 @@
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using PaRuX.Server.Knowledge;
+using Xunit;
+using A = DocumentFormat.OpenXml.Drawing;
+using P = DocumentFormat.OpenXml.Presentation;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class StandalonePresentationVisibilityTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Hidden_slide_and_its_notes_are_omitted_but_visible_notes_and_live_ordinals_remain(bool macroContainer)
+    {
+        string temporary = Directory.CreateTempSubdirectory("parux-visible-deck-").FullName;
+        try
+        {
+            string path = Path.Combine(temporary, macroContainer ? "agenda.pptm" : "agenda.pptx");
+            using (var document = PresentationDocument.Create(path, macroContainer
+                       ? PresentationDocumentType.MacroEnabledPresentation : PresentationDocumentType.Presentation))
+            {
+                PresentationPart presentation = document.AddPresentationPart();
+                // Physical part insertion order differs from live presentation order.
+                SlidePart third = AddSlide(presentation, "Visible discussion.", "Visible follow-up note.", show: true);
+                SlidePart hidden = AddSlide(presentation, "Hidden rehearsal slide.", "Hidden rehearsal notes.", show: false);
+                _ = AddSlide(presentation, "Unreferenced part text.", "Unreferenced part notes.", show: true);
+                SlidePart first = AddSlide(presentation, "Visible opening.", "Visible speaker cue.", show: null);
+                presentation.Presentation = new P.Presentation(new P.SlideIdList(
+                    new P.SlideId { Id = 256, RelationshipId = presentation.GetIdOfPart(first) },
+                    new P.SlideId { Id = 257, RelationshipId = presentation.GetIdOfPart(hidden) },
+                    new P.SlideId { Id = 258, RelationshipId = presentation.GetIdOfPart(third) }));
+            }
+
+            var extractor = new PresentationExtractor();
+            Assert.True(extractor.CanHandle(path));
+            ExtractedDocument indexed = StructuredDocumentExtractor.Extract(path);
+            Assert.Equal(DocumentTier.Structured, indexed.Tier);
+            Assert.Equal(extractor.Name, indexed.Extractor);
+            Assert.False(indexed.Truncated);
+            Assert.Collection(indexed.Segments,
+                first =>
+                {
+                    Assert.Equal(1, first.Position.Slide);
+                    Assert.Contains("Visible opening.", first.Text, StringComparison.Ordinal);
+                    Assert.Contains("[Notes]", first.Text, StringComparison.Ordinal);
+                    Assert.Contains("Visible speaker cue.", first.Text, StringComparison.Ordinal);
+                },
+                third =>
+                {
+                    Assert.Equal(3, third.Position.Slide);
+                    Assert.Contains("Visible discussion.", third.Text, StringComparison.Ordinal);
+                    Assert.Contains("Visible follow-up note.", third.Text, StringComparison.Ordinal);
+                });
+            Assert.DoesNotContain("Hidden rehearsal", indexed.FullText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Unreferenced part", indexed.FullText, StringComparison.Ordinal);
+        }
+        finally { Directory.Delete(temporary, recursive: true); }
+    }
+
+    [Fact]
+    public void Standalone_body_keeps_owned_shapes_groups_and_table_cells_but_not_hidden_owners()
+    {
+        string temporary = Directory.CreateTempSubdirectory("parux-owned-drawing-").FullName;
+        try
+        {
+            string path = Path.Combine(temporary, "agenda.pptx");
+            using (var document = PresentationDocument.Create(path, PresentationDocumentType.Presentation))
+            {
+                PresentationPart presentation = document.AddPresentationPart();
+                SlidePart part = AddSlide(presentation, "Visible top-level shape.", "Intentional visible-slide note.", show: true);
+                var tree = part.Slide!.CommonSlideData!.ShapeTree!;
+                tree.Append(
+                    DrawingShape(3, "Hidden stand-alone shape.", hidden: true),
+                    Group(4, hidden: false,
+                        DrawingShape(5, "Visible grouped shape."),
+                        Group(6, hidden: false, DrawingShape(7, "Visible deeper shape.")),
+                        Group(8, hidden: true, DrawingShape(9, "Hidden group child."))),
+                    GraphicTable(10, "Visible inline table cell.", "Covered table position.", hidden: false),
+                    GraphicTable(11, "Hidden frame cell.", "Hidden covered frame position.", hidden: true));
+                presentation.Presentation = new P.Presentation(new P.SlideIdList(
+                    new P.SlideId { Id = 256, RelationshipId = presentation.GetIdOfPart(part) }));
+            }
+
+            ExtractedDocument indexed = StructuredDocumentExtractor.Extract(path);
+            Assert.Equal(DocumentTier.Structured, indexed.Tier);
+            Assert.False(indexed.Truncated);
+            Assert.Null(indexed.Note);
+            DocumentSegment slide = Assert.Single(indexed.Segments);
+            Assert.Equal(1, slide.Position.Slide);
+            Assert.Equal(string.Join(Environment.NewLine,
+                "Visible top-level shape.",
+                "Visible grouped shape.",
+                "Visible deeper shape.",
+                "Visible inline table cell.",
+                "[Notes]",
+                "Intentional visible-slide note."), slide.Text);
+        }
+        finally { Directory.Delete(temporary, recursive: true); }
+    }
+
+    private static P.Shape DrawingShape(uint id, string text, bool hidden = false) => new(
+        new P.NonVisualShapeProperties(new P.NonVisualDrawingProperties { Id = id, Name = "Fixture shape", Hidden = hidden },
+            new P.NonVisualShapeDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+        new P.ShapeProperties(), new P.TextBody(new A.BodyProperties(), new A.ListStyle(),
+            new A.Paragraph(new A.Run(new A.Text(text)))));
+
+    private static P.GroupShape Group(uint id, bool hidden, params OpenXmlElement[] children)
+    {
+        var group = new P.GroupShape(
+            new P.NonVisualGroupShapeProperties(new P.NonVisualDrawingProperties { Id = id, Name = "Fixture group", Hidden = hidden },
+                new P.NonVisualGroupShapeDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+            new P.GroupShapeProperties());
+        group.Append(children);
+        return group;
+    }
+
+    private static P.GraphicFrame GraphicTable(uint id, string visible, string covered, bool hidden)
+    {
+        static A.TableCell Cell(string text) => new(new A.TextBody(new A.BodyProperties(), new A.ListStyle(),
+            new A.Paragraph(new A.Run(new A.Text(text)))), new A.TableCellProperties());
+        A.TableCell left = Cell(visible), right = Cell(covered);
+        left.GridSpan = 2;
+        right.HorizontalMerge = true;
+        var table = new A.Table(new A.TableProperties(),
+            new A.TableGrid(new A.GridColumn { Width = 900000 }, new A.GridColumn { Width = 900000 }),
+            new A.TableRow(left, right) { Height = 250000 });
+        return new P.GraphicFrame(
+            new P.NonVisualGraphicFrameProperties(new P.NonVisualDrawingProperties { Id = id, Name = "Fixture inline table", Hidden = hidden },
+                new P.NonVisualGraphicFrameDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+            new P.Transform(new A.Offset { X = 0, Y = 0 }, new A.Extents { Cx = 1800000, Cy = 250000 }),
+            new A.Graphic(new A.GraphicData(table) { Uri = "http://schemas.openxmlformats.org/drawingml/2006/table" }));
+    }
+
+    private static SlidePart AddSlide(PresentationPart presentation, string body, string note, bool? show)
+    {
+        SlidePart part = presentation.AddNewPart<SlidePart>();
+        part.Slide = new P.Slide(Common(body));
+        if (show is { } flag) part.Slide.Show = flag;
+        part.AddNewPart<NotesSlidePart>().NotesSlide = new P.NotesSlide(Common(note));
+        return part;
+    }
+
+    private static P.CommonSlideData Common(string text) => new(new P.ShapeTree(
+        new P.NonVisualGroupShapeProperties(
+            new P.NonVisualDrawingProperties { Id = 1, Name = "" },
+            new P.NonVisualGroupShapeDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+        new P.GroupShapeProperties(),
+        new P.Shape(new P.NonVisualShapeProperties(new P.NonVisualDrawingProperties { Id = 2, Name = "Notes text" },
+                new P.NonVisualShapeDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+            new P.ShapeProperties(), new P.TextBody(new A.BodyProperties(), new A.ListStyle(),
+                new A.Paragraph(new A.Run(new A.Text(text)))))));
+}

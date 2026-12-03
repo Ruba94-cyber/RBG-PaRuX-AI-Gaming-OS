@@ -13,7 +13,7 @@ internal sealed class EmailExtractor : StreamExtractor
     private const int MaxBytes = 64 * 1024 * 1024;
     private static readonly Regex EncodedWord = new(@"=\?([^?\s]+)\?([bBqQ])\?([^?]*)\?=", RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
 
-    public override string Name => "eml";
+    public override string Name => "eml-visible-attachments-v2";
     protected override IReadOnlySet<string> Extensions => Exts;
 
     private sealed class Parsed

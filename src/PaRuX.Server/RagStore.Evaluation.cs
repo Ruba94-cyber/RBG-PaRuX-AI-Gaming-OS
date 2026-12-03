@@ -33,22 +33,22 @@ public sealed partial class RagStore
             using Microsoft.Data.Sqlite.SqliteConnection connection = Open();
             using (Microsoft.Data.Sqlite.SqliteCommand count = connection.CreateCommand())
             {
-                count.CommandText = @"
+                count.CommandText = $@"
 SELECT COUNT(*)
 FROM rag_chunks c
 JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
-WHERE s.enabled = 1;";
+WHERE s.enabled = 1 AND {ReadableDocumentSql};";
                 total = Convert.ToInt32(count.ExecuteScalar());
             }
 
             using Microsoft.Data.Sqlite.SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
 SELECT c.id, c.document_id, d.file_path, c.content
 FROM rag_chunks c
 JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
-WHERE s.enabled = 1
+WHERE s.enabled = 1 AND {ReadableDocumentSql}
 ORDER BY d.id, c.chunk_index
 LIMIT $limit;";
             command.Parameters.AddWithValue("$limit", maximumChunks);
@@ -72,12 +72,12 @@ LIMIT $limit;";
         {
             using Microsoft.Data.Sqlite.SqliteConnection connection = Open();
             using Microsoft.Data.Sqlite.SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
 SELECT d.id, d.file_path, COUNT(c.id)
 FROM rag_documents d
 JOIN rag_sources s ON s.id = d.source_id
 LEFT JOIN rag_chunks c ON c.document_id = d.id
-WHERE s.enabled = 1
+WHERE s.enabled = 1 AND {ReadableDocumentSql}
 GROUP BY d.id, d.file_path
 ORDER BY d.file_path;";
             using Microsoft.Data.Sqlite.SqliteDataReader reader = command.ExecuteReader();

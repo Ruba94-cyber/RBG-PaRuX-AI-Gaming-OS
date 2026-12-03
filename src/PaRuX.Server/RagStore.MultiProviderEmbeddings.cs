@@ -123,7 +123,7 @@ ON CONFLICT(chunk_id, provider_key) DO UPDATE SET
             using SqliteConnection connection = Open();
             EnsureEmbeddingSideTableSchema(connection);
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
 SELECT COUNT(*),
        COALESCE(SUM(CASE WHEN e.chunk_id IS NOT NULL THEN 1 ELSE 0 END), 0)
 FROM rag_chunks c
@@ -133,7 +133,7 @@ LEFT JOIN rag_chunk_embeddings e
   ON e.chunk_id = c.id
  AND e.provider_key = $provider
  AND e.dimensions = $dimensions
-WHERE s.enabled = 1;";
+WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             command.Parameters.AddWithValue("$provider", identity.StableKey);
             command.Parameters.AddWithValue("$dimensions", identity.Dimensions);
             using SqliteDataReader reader = command.ExecuteReader();
@@ -150,7 +150,7 @@ WHERE s.enabled = 1;";
             using SqliteConnection connection = Open();
             EnsureEmbeddingSideTableSchema(connection);
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
 SELECT c.id, c.content, d.file_path,
        e.embedding, e.provider_key,
        c.embedding, c.embedding_provider_key
@@ -161,7 +161,7 @@ LEFT JOIN rag_chunk_embeddings e
   ON e.chunk_id = c.id
  AND e.provider_key = $provider
  AND e.dimensions = $dimensions
-WHERE s.enabled = 1;";
+WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             command.Parameters.AddWithValue("$provider", identity.StableKey);
             command.Parameters.AddWithValue("$dimensions", identity.Dimensions);
             using SqliteDataReader reader = command.ExecuteReader();
@@ -201,7 +201,7 @@ LEFT JOIN rag_chunk_embeddings e
   ON e.chunk_id = c.id
  AND e.provider_key = $provider
  AND e.dimensions = $dimensions
-WHERE s.enabled = 1 AND c.id IN ({string.Join(",", names)});";
+WHERE s.enabled = 1 AND {ReadableDocumentSql} AND c.id IN ({string.Join(",", names)});";
                 using SqliteDataReader reader = command.ExecuteReader();
                 while (reader.Read()) rows.Add(ReadProviderRow(reader, identity));
             }
@@ -234,7 +234,7 @@ WHERE s.enabled = 1 AND c.id IN ({string.Join(",", names)});";
             using SqliteConnection connection = Open();
             EnsureEmbeddingSideTableSchema(connection);
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
 SELECT c.id, e.embedding
 FROM rag_chunks c
 JOIN rag_documents d ON d.id = c.document_id
@@ -243,7 +243,7 @@ JOIN rag_chunk_embeddings e
   ON e.chunk_id = c.id
  AND e.provider_key = $provider
  AND e.dimensions = $dimensions
-WHERE s.enabled = 1;";
+WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             command.Parameters.AddWithValue("$provider", identity.StableKey);
             command.Parameters.AddWithValue("$dimensions", identity.Dimensions);
             using SqliteDataReader reader = command.ExecuteReader();

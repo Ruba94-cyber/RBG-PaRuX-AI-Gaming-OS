@@ -271,20 +271,29 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private const string PriorArchive = ArchiveExtractor.LegacyName;
-    private const string PriorVisibleWorkbookArchive = ArchiveExtractor.VisibilityOnlyName;
-    private const string PriorTypedMemberArchive = ArchiveExtractor.TypedMembersName;
-    private const string PriorSlideVisibilityArchive = ArchiveExtractor.VisibleSlidesName;
+    private const string PriorArchiveExtractorsSql =
+        "'" + ArchiveExtractor.LegacyName + "', '" + ArchiveExtractor.VisibilityOnlyName + "', '"
+        + ArchiveExtractor.TypedMembersName + "', '" + ArchiveExtractor.VisibleSlidesName + "', '" + ArchiveExtractor.VisibleShapesName + "'";
+    private const string PriorPresentationExtractor = "pptx";
+    private const string PriorEmlExtractor = "eml";
+    private const string PriorMsgExtractor = "msg";
+    private const string PriorPresentationExtractorsSql =
+        "'" + PriorPresentationExtractor + "', '" + PriorEmlExtractor + "', '" + PriorMsgExtractor + "'";
 
-    private static bool IsWithheldArchiveExtractor(string? extractor) =>
-        ArchiveExtractor.IsWithheldVersion(extractor);
+    private static string? VisibilityRefreshTarget(string? extractor) => extractor switch
+    {
+        PriorPresentationExtractor => "pptx-visible-slides-v2",
+        PriorEmlExtractor => "eml-visible-attachments-v2",
+        PriorMsgExtractor => "msg-visible-attachments-v2",
+        _ => ArchiveExtractor.IsWithheldVersion(extractor) ? ArchiveExtractor.CurrentName : null
+    };
 
     private static void EnsureSearchableFilesView(SqliteConnection c)
     {
-        // Prior text may have been read from hidden presentation slides or drawing shapes. Older indexes do not
-        // carry enough evidence to distinguish safe members. Withhold retrieval, not the stored data.
-        const string sql = "CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files WHERE extractor IS NULL OR extractor NOT IN ('"
-            + PriorArchive + "', '" + PriorVisibleWorkbookArchive + "', '" + PriorTypedMemberArchive + "', '" + PriorSlideVisibilityArchive + "')";
+        // Prior presentations and containers may have included non-visible slide text. Old rows lack
+        // proof of safe extraction. Change retrieval eligibility, not stored content or source settings.
+        const string sql = "CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files WHERE extractor IS NULL OR extractor NOT IN ("
+            + PriorArchiveExtractorsSql + ", " + PriorPresentationExtractorsSql + ")";
         const string currentViewQuery = "SELECT sql FROM sqlite_master WHERE type='view' AND name='kn_searchable_files';";
         string? previous = Scalar(c, currentViewQuery) as string;
         if (string.Equals(previous, sql, StringComparison.Ordinal)) return;
@@ -408,9 +417,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                     || Path.GetExtension(file).Equals(".png", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".jpg", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".tiff", StringComparison.OrdinalIgnoreCase));
+            string? withheldTarget = VisibilityRefreshTarget(existing?.extractor);
             bool refreshParser = existing is { } old
-                && (ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged")
-                    || ArchiveExtractor.NeedsContentRefresh(file, old.extractor));
+                && (ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null);
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !refreshParser)
             { unchanged++; continue; }
 
@@ -426,7 +435,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // Same bytes under another path: a rename if the old path is gone, a duplicate otherwise.
             (long id, string path, string extractor)? twin = FindByHash(sourceId, hash, file);
             long? duplicateOf = null;
-            if (twin is { } t && !ArchiveExtractor.NeedsContentRefresh(file, t.extractor))
+            string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor);
+            if (existing == null) withheldTarget = twinRefreshTarget;
+            if (twin is { } t && twinRefreshTarget == null)
             {
                 if (!File.Exists(t.path) && existing == null)
                 {
@@ -438,7 +449,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 dupes++;
             }
 
-            if (largePdf)
+            if (largePdf && withheldTarget == null)
             {
                 try
                 {
@@ -467,21 +478,24 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // A single decoder may finish after a pause; do not begin a new storage/embedding step
             // until it clears. No SQLite transaction or index lock is held while waiting.
             await Checkpoint().ConfigureAwait(false);
-            bool withheldArchive = existing is { } oldArchive && IsWithheldArchiveExtractor(oldArchive.extractor);
-            if (doc.Tier == DocumentTier.Failed ||
-                (withheldArchive && (doc.Extractor != ArchiveExtractor.CurrentName || IsWithheldArchiveExtractor(doc.Extractor))))
+            if (doc.Tier == DocumentTier.Failed || (withheldTarget != null && doc.Extractor != withheldTarget))
             {
                 failed++;
                 AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Could not be read.");
                 // A failed or unversioned rescan cannot replace a withheld row or lose its refresh marker.
-                if (withheldArchive) continue;
+                if (withheldTarget != null)
+                {
+                    // A byte-identical moved source must not lose the private retry row during end-of-walk cleanup.
+                    if (existing == null && twin is { } withheldTwin) onDisk.Add(withheldTwin.path);
+                    continue;
+                }
             }
             else if (doc.Tier == DocumentTier.MetadataOnly) { metaOnly++; if (doc.Note != null) AddProblem(sourceId, Rel(root, file), "metadata-only", doc.Note); }
             else { indexed++; if (doc.Note != null) AddProblem(sourceId, Rel(root, file), "partial", doc.Note); }
             if (doc.Truncated) AddProblem(sourceId, Rel(root, file), "truncated", "Read up to the configured limit; the rest is not indexed.");
 
             Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id, ocrMode,
-                withheldArchive ? ct : CancellationToken.None);
+                withheldTarget != null ? ct : CancellationToken.None);
             // Duty cycle: after real work, rest for (1/duty - 1) times as long, so a light PC stays responsive.
             if (plan is { DutyCycle: > 0 and < 1 })
             {
@@ -807,16 +821,23 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
         return list;
     }
 
-    /// <summary>Whether this source still has cached rows from a withheld archive extractor. No files are opened.</summary>
-    internal bool HasWithheldArchiveRows(string sourceId)
+    /// <summary>Whether this source has withheld archive-generation rows. No source files or cached passages are read.</summary>
+    internal bool HasWithheldArchiveRows(string sourceId) =>
+        HasWithheldExtractorRows(sourceId, PriorArchiveExtractorsSql);
+
+    /// <summary>Whether this source has withheld standalone presentation or mail-container rows.</summary>
+    internal bool HasWithheldPresentationRows(string sourceId) =>
+        HasWithheldExtractorRows(sourceId, PriorPresentationExtractorsSql);
+
+    private bool HasWithheldExtractorRows(string sourceId, string extractorConstants)
     {
         EnsureSchema();
         lock (_gate)
         {
             using SqliteConnection c = Open();
-            return Convert.ToInt64(Scalar(c, @"SELECT EXISTS (
-SELECT 1 FROM kn_files WHERE source_id=$source AND extractor IN ($v1,$v2,$v3,$v4));",
-                ("$source", sourceId), ("$v1", PriorArchive), ("$v2", PriorVisibleWorkbookArchive), ("$v3", PriorTypedMemberArchive), ("$v4", PriorSlideVisibilityArchive))) != 0;
+            // extractorConstants comes only from the private compile-time lists above.
+            return Convert.ToInt64(Scalar(c, "SELECT EXISTS (SELECT 1 FROM kn_files WHERE source_id=$source AND extractor IN ("
+                + extractorConstants + "));", ("$source", sourceId))) != 0;
         }
     }
 

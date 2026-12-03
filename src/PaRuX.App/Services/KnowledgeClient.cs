@@ -17,9 +17,11 @@ namespace PaRuX.Services
         string? Current = null, int? CurrentPage = null, int? TotalPages = null);
 
     public enum KnowledgeArchiveCacheGuidance { RescanRequired }
+    public enum KnowledgePresentationCacheGuidance { RescanRequired }
 
     public sealed record KnowledgeFullStatus(string State, KnowledgeProgress? Progress, int Files, int Chunks,
-        IReadOnlyList<KnowledgeProblem> Problems, string? Error, KnowledgeArchiveCacheGuidance? ArchiveCacheGuidance = null);
+        IReadOnlyList<KnowledgeProblem> Problems, string? Error, KnowledgeArchiveCacheGuidance? ArchiveCacheGuidance = null,
+        KnowledgePresentationCacheGuidance? PresentationCacheGuidance = null);
 
     public sealed record KnowledgeSettingsView(bool OcrEnabled, bool StrictOffline, bool CorporateOffline, string Profile, bool ProfileIsAutomatic,
         string RecommendedProfile, int MemoryBudgetMb, int EmbeddingThreads, int TotalRamMb, bool? OcrAvailable, string? OcrReason, string OcrLanguages);
@@ -109,7 +111,12 @@ namespace PaRuX.Services
             if (e.TryGetProperty("archiveCacheGuidance", out JsonElement guidance) && guidance.ValueKind == JsonValueKind.Object
                 && NullableStr(guidance, "code") == "archive_rescan_required")
                 archiveCacheGuidance = KnowledgeArchiveCacheGuidance.RescanRequired;
-            return new KnowledgeFullStatus(state, progress, Int(e, "files"), Int(e, "chunks"), problems, error, archiveCacheGuidance);
+            KnowledgePresentationCacheGuidance? presentationCacheGuidance = null;
+            if (e.TryGetProperty("presentationCacheGuidance", out JsonElement presentation) && presentation.ValueKind == JsonValueKind.Object
+                && NullableStr(presentation, "code") == "presentation_rescan_required")
+                presentationCacheGuidance = KnowledgePresentationCacheGuidance.RescanRequired;
+            return new KnowledgeFullStatus(state, progress, Int(e, "files"), Int(e, "chunks"), problems, error,
+                archiveCacheGuidance, presentationCacheGuidance);
         }
 
         public async Task<KnowledgeSettingsView> GetSettingsAsync(bool probeOcr, CancellationToken ct)

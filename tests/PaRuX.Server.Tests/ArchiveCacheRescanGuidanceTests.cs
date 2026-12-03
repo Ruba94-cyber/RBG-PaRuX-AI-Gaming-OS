@@ -84,6 +84,58 @@ public sealed class ArchiveCacheRescanGuidanceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("pptx")]
+    [InlineData("eml")]
+    [InlineData("msg")]
+    public async Task Presentation_cache_notice_is_pathless_scoped_and_owner_only(string formerExtractor)
+    {
+        using var index = new KnowledgeIndex(Database);
+        _ = index.Stats("presentation");
+        RecordFile("presentation", formerExtractor);
+        RecordFile("neighbor", "plain-text");
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        await using WebApplication app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            var fixtureRole = context.Request.Headers["X-Fixture-Role"].ToString();
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            if (fixtureRole.Length > 0) context.Items["PaRuXOwner"] = fixtureRole;
+            await next(context);
+        });
+        app.MapGet("/api/v1/knowledge/sources/{id}/status",
+            (string id, Microsoft.AspNetCore.Http.HttpContext context) =>
+                KnowledgeSourceStatusResponse.Create(context, id, index, job: null));
+        await app.StartAsync();
+
+        using var client = app.GetTestClient();
+        foreach (var (scope, role, include) in new[]
+        {
+            ("presentation", "desktop", true),
+            ("presentation", "paired", false),
+            ("presentation", "", false),
+            ("neighbor", "desktop", false)
+        })
+        {
+            using var request = Request(scope, role);
+            using var response = await client.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal(include, json.RootElement.TryGetProperty("presentationCacheGuidance", out var guidance));
+            Assert.False(json.RootElement.TryGetProperty("archiveCacheGuidance", out _));
+            if (include)
+            {
+                Assert.True(response.Headers.CacheControl?.NoStore);
+                Assert.Equal("presentation_rescan_required", guidance.GetProperty("code").GetString());
+                Assert.Single(guidance.EnumerateObject());
+            }
+            else Assert.Equal(new[] { "chunks", "files", "job", "problems" },
+                json.RootElement.EnumerateObject().Select(field => field.Name).OrderBy(name => name));
+        }
+        Assert.Equal(formerExtractor, ExtractorAt("presentation"));
+    }
+
     [Fact]
     public void Production_get_client_and_localized_row_are_wired_without_a_rescan_call_in_the_get()
     {

@@ -28,6 +28,15 @@ public sealed partial class RagStore
         float[]? Embedding,
         string? EmbeddingProviderKey);
 
+    // Provenance is only for classic direct PPTX. A raw historical SHA can never
+    // authorize old extracted text; non-PowerPoint documents keep their current checksum semantics.
+    private const string PptxCachePrefix = "pptx-live-slides-v1:";
+    private static readonly string ReadableDocumentSql =
+        $"(lower(substr(d.file_path, -5)) <> '.pptx' OR (" +
+        $"length(d.checksum) = {PptxCachePrefix.Length + 64} AND " +
+        $"substr(d.checksum, 1, {PptxCachePrefix.Length}) = '{PptxCachePrefix}' AND " +
+        $"substr(d.checksum, {PptxCachePrefix.Length + 1}) NOT GLOB '*[^0-9A-F]*'))";
+
     private const int ChunkSize = 900;
     private const int ChunkOverlap = 150;
     private const int RerankOverfetchFactor = 4;
@@ -328,10 +337,14 @@ WHERE embedding IS NOT NULL
 
             string text;
             try { text = await DocumentTextExtractor.ExtractAsync(file, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { throw; }
             catch { continue; }
 
             List<string> chunks = Chunk(text);
             IReadOnlyList<float[]?> embeddings = EmbedBatchSafe(chunks);
+            ct.ThrowIfCancellationRequested();
+            if (!PresentationChecksumStillMatches(file, checksum)) continue;
+            ct.ThrowIfCancellationRequested();
             ReplaceDocument(sourceId, file, checksum, chunks, embeddings);
         }
 
@@ -824,18 +837,18 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = includeEmbeddings
-                ? @"
+                ? $@"
 SELECT c.id, c.content, d.file_path, c.embedding, c.embedding_provider_key
 FROM rag_chunks c
 JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
-WHERE s.enabled = 1;"
-                : @"
+WHERE s.enabled = 1 AND {ReadableDocumentSql};"
+                : $@"
 SELECT c.id, c.content, d.file_path
 FROM rag_chunks c
 JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
-WHERE s.enabled = 1;";
+WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             using SqliteDataReader reader = command.ExecuteReader();
             if (includeEmbeddings)
             {
@@ -872,7 +885,7 @@ SELECT c.id, c.content, d.file_path, c.embedding, c.embedding_provider_key
 FROM rag_chunks c
 JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
-WHERE s.enabled = 1 AND c.id IN ({string.Join(",", names)});";
+WHERE s.enabled = 1 AND {ReadableDocumentSql} AND c.id IN ({string.Join(",", names)});";
                 using SqliteDataReader reader = command.ExecuteReader();
                 while (reader.Read()) rows.Add(ReadRow(reader));
             }
@@ -898,12 +911,12 @@ WHERE s.enabled = 1 AND c.id IN ({string.Join(",", names)});";
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
 SELECT c.id, c.embedding
 FROM rag_chunks c
 JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
-WHERE s.enabled = 1
+WHERE s.enabled = 1 AND {ReadableDocumentSql}
   AND c.embedding IS NOT NULL
   AND c.embedding_provider_key = $provider;";
             command.Parameters.AddWithValue("$provider", providerKey);
@@ -927,12 +940,12 @@ WHERE s.enabled = 1
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
 SELECT c.id, c.content
 FROM rag_chunks c
 JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
-WHERE s.enabled = 1;";
+WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             using SqliteDataReader reader = command.ExecuteReader();
             while (reader.Read())
             {
@@ -955,7 +968,7 @@ WHERE s.enabled = 1;";
             string maxIndexed;
             using (SqliteCommand summary = connection.CreateCommand())
             {
-                summary.CommandText = @"
+                summary.CommandText = $@"
 SELECT COUNT(*),
        COALESCE(SUM(LENGTH(c.content)), 0),
        COALESCE(MAX(d.indexed_utc), ''),
@@ -963,7 +976,7 @@ SELECT COUNT(*),
 FROM rag_chunks c
 JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
-WHERE s.enabled = 1;";
+WHERE s.enabled = 1 AND {ReadableDocumentSql};";
                 summary.Parameters.AddWithValue("$provider", providerKey);
                 using SqliteDataReader reader = summary.ExecuteReader();
                 reader.Read();
@@ -984,6 +997,7 @@ WHERE s.enabled = 1;";
 
             string raw = string.Join(
                 "|",
+                PptxCachePrefix,
                 providerKey,
                 chunkCount.ToString(),
                 textBytes.ToString(),
@@ -1015,11 +1029,21 @@ WHERE s.enabled = 1;";
         return chunks;
     }
 
+    private static bool IsPresentationPath(string path) =>
+        string.Equals(Path.GetExtension(path), ".pptx", StringComparison.OrdinalIgnoreCase);
+
     private static string ComputeChecksum(string filePath)
     {
         using var stream = File.OpenRead(filePath);
         byte[] hash = SHA256.HashData(stream);
-        return Convert.ToHexString(hash);
+        return (IsPresentationPath(filePath) ? PptxCachePrefix : string.Empty) + Convert.ToHexString(hash);
+    }
+
+    private static bool PresentationChecksumStillMatches(string filePath, string checksum)
+    {
+        if (!IsPresentationPath(filePath)) return true;
+        try { return string.Equals(ComputeChecksum(filePath), checksum, StringComparison.Ordinal); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static float Dot(float[] left, float[] right)

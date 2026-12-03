@@ -177,6 +177,7 @@ public sealed partial class RagStore
 
             string text;
             try { text = await DocumentTextExtractor.ExtractAsync(file, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { throw; }
             catch { continue; }
             List<string> chunks = Chunk(text);
 
@@ -192,6 +193,9 @@ public sealed partial class RagStore
                 ? activeEmbeddings
                 : EmbedBatchSafe(chunks);
 
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!PresentationChecksumStillMatches(file, checksum)) continue;
+            cancellationToken.ThrowIfCancellationRequested();
             ReplaceDocumentForProvider(
                 sourceId,
                 file,
@@ -526,7 +530,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
             string maxIndexed;
             using (SqliteCommand summary = connection.CreateCommand())
             {
-                summary.CommandText = @"
+                summary.CommandText = $@"
 SELECT COUNT(*),
        COALESCE(SUM(LENGTH(c.content)), 0),
        COALESCE(MAX(d.indexed_utc), ''),
@@ -536,7 +540,7 @@ JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
 LEFT JOIN rag_chunk_embeddings e
   ON e.chunk_id = c.id AND e.provider_key = $provider
-WHERE s.enabled = 1;";
+WHERE s.enabled = 1 AND {ReadableDocumentSql};";
                 summary.Parameters.AddWithValue("$provider", providerKey);
                 using SqliteDataReader reader = summary.ExecuteReader();
                 reader.Read();
@@ -555,6 +559,7 @@ WHERE s.enabled = 1;";
             }
             string raw = string.Join(
                 "|",
+                PptxCachePrefix,
                 providerKey,
                 chunkCount.ToString(),
                 textBytes.ToString(),

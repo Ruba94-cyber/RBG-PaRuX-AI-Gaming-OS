@@ -101,7 +101,11 @@ namespace PaRuX.Views
                         ? " · " + current : string.Empty;
                 ui.Status.Text = stateText + " · " + st.Files + KT(" documents", " documenti")
                     + ", " + st.Chunks + KT(" passages", " passaggi") + counts + location;
-                if (st.ArchiveCacheGuidance == KnowledgeArchiveCacheGuidance.RescanRequired)
+                if (st.PresentationCacheGuidance == KnowledgePresentationCacheGuidance.RescanRequired)
+                    ui.Status.Text += "\n" + KT(
+                        "Some older results are hidden until you rescan this source. Source files have not been changed.",
+                        "Alcuni risultati precedenti restano nascosti finché non esegui una nuova indicizzazione di questa fonte. I file originali non sono stati modificati.");
+                else if (st.ArchiveCacheGuidance == KnowledgeArchiveCacheGuidance.RescanRequired)
                     ui.Status.Text += "\n" + KT(
                         "Some archive results are hidden until you rescan this source. Source files have not been changed.",
                         "Alcuni risultati degli archivi restano nascosti finché non esegui una nuova indicizzazione di questa fonte. I file originali non sono stati modificati.");

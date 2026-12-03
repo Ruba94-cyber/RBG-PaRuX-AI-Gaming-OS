@@ -2,17 +2,26 @@ namespace PaRuX.Server.Knowledge;
 
 internal static class KnowledgeSourceStatusResponse
 {
-    private sealed record ArchiveCacheGuidance(string Code);
-    private static readonly ArchiveCacheGuidance RescanRequired = new("archive_rescan_required");
+    private sealed record CacheGuidance(string Code);
+    private static readonly CacheGuidance ArchiveRescanRequired = new("archive_rescan_required");
+    private static readonly CacheGuidance PresentationRescanRequired = new("presentation_rescan_required");
 
     internal static IResult Create(HttpContext context, string sourceId, KnowledgeIndex index, KnowledgeJobStatus? job)
     {
         var (files, chunks) = index.Stats(sourceId);
         IReadOnlyList<IndexFileProblem> problems = index.Problems(sourceId);
-        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context) || !index.HasWithheldArchiveRows(sourceId))
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context))
+            return Results.Ok(new { job, files, chunks, problems });
+
+        bool archiveRescan = index.HasWithheldArchiveRows(sourceId);
+        bool presentationRescan = index.HasWithheldPresentationRows(sourceId);
+        if (!archiveRescan && !presentationRescan)
             return Results.Ok(new { job, files, chunks, problems });
 
         context.Response.Headers.CacheControl = "no-store";
-        return Results.Ok(new { job, files, chunks, problems, archiveCacheGuidance = RescanRequired });
+        var response = new Dictionary<string, object?> { ["job"] = job, ["files"] = files, ["chunks"] = chunks, ["problems"] = problems };
+        if (archiveRescan) response["archiveCacheGuidance"] = ArchiveRescanRequired;
+        if (presentationRescan) response["presentationCacheGuidance"] = PresentationRescanRequired;
+        return Results.Ok(response);
     }
 }
