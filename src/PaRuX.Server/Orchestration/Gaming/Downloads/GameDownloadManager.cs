@@ -937,15 +937,30 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         if (_nativeRecovery is null || _nativeTorrent is null || !StoreEditionPolicy.AllowsTorrent) return;
         try
         {
-            foreach (NativeTorrentRecoveryStore.Entry job in _nativeRecovery.Load())
+            RestoreDecodedNativeTorrentJobs(_nativeRecovery.Load());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            InvalidDataException or ArgumentException or System.Security.Cryptography.CryptographicException)
+        {
+            // A corrupt or undecryptable sidecar cannot start network activity.
+            // Never log or echo the original magnet's private tracker parameters.
+        }
+    }
+
+    // In-memory admission seam. Production supplies only records decrypted by the
+    // CurrentUser sidecar above; this does not read or accept plaintext files.
+    internal void RestoreDecodedNativeTorrentJobs(IReadOnlyList<NativeTorrentRecoveryStore.Entry> decoded)
+    {
+        if (_nativeTorrent is null || !StoreEditionPolicy.AllowsTorrent) return;
+        lock (_gate)
+        {
+            foreach (NativeTorrentRecoveryStore.Entry job in decoded)
             {
                 if (_entries.Count >= 400) break;
                 if (job.Id is not { Length: 32 } || !job.Id.All(Uri.IsHexDigit) ||
                     job.InfoHash is not { Length: 40 } || !job.InfoHash.All(Uri.IsHexDigit) ||
                     job.Kind is not (GameDownloadKinds.Magnet or GameDownloadKinds.TorrentFile) ||
                     job.FileName is null || !string.Equals(SafeFileName(job.FileName), job.FileName, StringComparison.Ordinal) ||
-                    job.Directory is null || !Path.IsPathFullyQualified(job.Directory) ||
-                    !Directory.Exists(job.Directory) || !ManualGameLibrary.IsSafeDirectory(job.Directory) ||
                     job.Target is null || job.Target.Length > 4096 ||
                     _entries.Any(x => x.Id == job.Id))
                     continue;
@@ -963,13 +978,23 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 else if (!Path.IsPathFullyQualified(job.Target) ||
                          !string.Equals(Path.GetExtension(job.Target), ".torrent", StringComparison.OrdinalIgnoreCase))
                     continue;
+                string directory;
+                try { directory = ValidateDirectory(job.Directory); }
+                catch (Exception ex) when (ex is GameDownloadException or IOException or
+                    UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                { continue; }
+                string partPath = Path.Combine(directory, job.FileName + PartExtension);
+                // The native transport eventually publishes the staged data to this same
+                // partial path. A second paused job must not be able to claim it.
+                if (_entries.Any(x => !GameDownloadStates.IsTerminal(x.State) &&
+                    string.Equals(x.PartPath, partPath, StringComparison.OrdinalIgnoreCase))) continue;
                 // Require an explicit human resume after a restart. Never re-run
                 // auto-install from a recovered job without a new confirmation.
                 _entries.Add(new GameDownloadJob
                 {
                     Id = job.Id, Kind = job.Kind, Target = job.Target,
                     Source = job.Kind == GameDownloadKinds.Magnet ? "magnet/" + job.InfoHash : "torrent-file",
-                    FileName = job.FileName, Directory = job.Directory,
+                    FileName = job.FileName, Directory = directory,
                     InfoHash = job.InfoHash, ChosenTransport = _nativeTorrent,
                     ExpectedSha256 = job.ExpectedSha256, Priority = Math.Clamp(job.Priority, -10, 10),
                     CreatedUtc = job.CreatedUtc, BytesDone = Math.Max(0, job.BytesDone),
@@ -979,12 +1004,6 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                     AutoInstallPortable = false, PostInstallState = GamePostInstallStates.None
                 });
             }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-            InvalidDataException or ArgumentException or System.Security.Cryptography.CryptographicException)
-        {
-            // A corrupt or undecryptable sidecar cannot start network activity.
-            // Never log or echo the original magnet's private tracker parameters.
         }
     }
 
