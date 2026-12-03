@@ -525,6 +525,41 @@ public sealed class GameModDropInService
     }
 
     /// <summary>
+    /// Read-only prerequisite evidence for a possible future handle-based detach.
+    /// This method neither grants consent nor proves that the paths will stay
+    /// unchanged after inspection. No detach action is registered.
+    /// </summary>
+    public GameModDropInDetachPreviewDto PreviewDetach(GameModDropInDetachPreviewRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!ValidId(request.ReceiptId) || !ValidSha(request.InstalledSha256))
+            throw new ArgumentException("Choose a reviewed mod receipt and its installed ZIP digest.");
+        if (_gaming()) throw new InvalidOperationException("Detach review is unavailable during Gaming Mode.");
+        lock (_gate)
+        {
+            Receipt receipt = ReadReceipts().SingleOrDefault(x => x.Id == request.ReceiptId)
+                ?? throw new InvalidOperationException("The mod receipt is no longer available.");
+            if (!string.Equals(request.InstalledSha256, receipt.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The selected mod no longer matches the reviewed receipt.");
+            string executable = RequireStoppedGame(receipt.GameExecutablePath);
+            string target = RequireArchiveScope(receipt, executable);
+            string archive = ArchivePath(receipt.Id);
+            RequireFinalArchive(archive);
+            _ = ReadArchiveBoundBytes(archive, receipt.InstalledSha256, MaxBundleBytes);
+            byte[] installed = ReadArchiveBoundBytes(target, receipt.InstalledSha256, MaxBundleBytes);
+            long budget = OverlayScanBudget;
+            _ = ValidateBundle(installed, ref budget);
+            if (_gaming()) throw new InvalidOperationException("Detach review is unavailable during Gaming Mode.");
+            RequireStoppedGame(executable);
+            RequireArchiveScope(receipt, executable);
+            RequireFinalArchive(archive);
+            if (TargetMayExist(RestoreStagePath(receipt.ModFolder, receipt.Id)))
+                throw new InvalidOperationException("A restore copy occupies the recorded recovery slot; manual review is required.");
+            return new(receipt.Id, receipt.InstalledSha256, "verified-pair");
+        }
+    }
+
+    /// <summary>
     /// Restore the exact archived bytes for the reviewed receipt to an absent
     /// target. Do not remove or overwrite installed files, the archive, or the
     /// receipt. This does not disable a mod or start the game/loader.

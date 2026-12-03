@@ -30,6 +30,12 @@ public sealed record GameModDropInRemoveRequest(
 public sealed record GameModDropInArchiveRequest(
     string ReceiptId, string InstalledSha256, bool Consent, bool OfflineGameClosedConfirmed);
 
+/// <summary>Requests a point-in-time check; never authorizes modification.</summary>
+public sealed record GameModDropInDetachPreviewRequest(string ReceiptId, string InstalledSha256);
+
+/// <summary>The installed ZIP and separate final backup were both verified. Not a detach capability or approval.</summary>
+public sealed record GameModDropInDetachPreviewDto(string ReceiptId, string InstalledSha256, string State);
+
 /// <summary>Owner-confirmed create-only restoration of a verified archive to its absent recorded ZIP path.</summary>
 public sealed record GameModDropInRestoreRequest(
     string ReceiptId, string InstalledSha256, bool Consent, bool OfflineGameClosedConfirmed);

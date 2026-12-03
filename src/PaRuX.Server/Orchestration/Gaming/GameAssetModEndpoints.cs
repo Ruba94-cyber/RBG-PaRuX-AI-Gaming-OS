@@ -49,6 +49,17 @@ public static class GameAssetModEndpoints
             { return MapArchiveFailure(ex); }
         }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(8_192));
 
+        app.MapPost("/api/v1/gaming/mods/drop-in/preview-detach", (
+            GameModDropInDetachPreviewRequest request, GameModDropInService service, HttpResponse response) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            try { return Results.Ok(service.PreviewDetach(request)) as IResult; }
+            catch (ArgumentException) { return Results.BadRequest(new { error = "Choose a valid mod receipt and reviewed installed ZIP digest." }); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or
+                InvalidDataException or JsonException or FormatException or NotSupportedException or System.Security.SecurityException)
+            { return Results.Conflict(new { error = "The installed ZIP and separate backup could not both be verified for detach review. No files were changed." }); }
+        }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(8_192));
+
         app.MapPost("/api/v1/gaming/mods/drop-in/restore-backup", (
             GameModDropInRestoreRequest request, GameModDropInService service) =>
         {

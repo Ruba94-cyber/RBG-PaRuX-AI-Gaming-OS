@@ -49,6 +49,87 @@ public sealed class GameModDropInServiceTests : IDisposable
         catch (UnauthorizedAccessException) { }
     }
 
+    [Theory]
+    [InlineData("ready")]
+    [InlineData("no-backup")]
+    [InlineData("changed-archive")]
+    [InlineData("changed-live")]
+    [InlineData("wrong-review")]
+    [InlineData("pending-archive")]
+    [InlineData("pending-restore")]
+    [InlineData("game-running")]
+    [InlineData("gaming")]
+    public void Detach_preview_only_reports_verified_exact_pairs_and_never_mutates(string state)
+    {
+        var service = Service();
+        var bundle = WriteBundle();
+        var installed = service.Install(Request(bundle.Path, bundle.Sha));
+        if (state != "no-backup") service.StageDisable(ArchiveRequest(installed));
+        string archive = Path.Combine(Receipts, "parux-mod-" + installed.Id + ".inactive-backup");
+        static void MutateSameLength(string path)
+        {
+            byte[] file = File.ReadAllBytes(path);
+            file[^1] ^= 0x01;
+            File.WriteAllBytes(path, file);
+        }
+        if (state == "changed-archive") MutateSameLength(archive);
+        if (state == "changed-live") MutateSameLength(installed.InstalledFile);
+        if (state == "pending-archive") File.Copy(archive, archive + ".partial");
+        if (state == "pending-restore")
+            File.Copy(archive, Path.Combine(Mods, ".parux-mod-" + installed.Id + ".restore.partial"));
+        File.WriteAllText(Path.Combine(Mods, "unrelated.txt"), "unrelated fixture");
+        _gameRunning = state == "game-running";
+        _gaming = state == "gaming";
+        var request = new GameModDropInDetachPreviewRequest(installed.Id,
+            state == "wrong-review" ? new string('0', 64) : installed.InstalledSha256);
+        string[] Snapshot() => Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order()
+            .Select(path => path + ":" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))).ToArray();
+        var before = Snapshot();
+        if (state == "ready")
+            Assert.Equal(new(installed.Id, installed.InstalledSha256, "verified-pair"), service.PreviewDetach(request));
+        else
+            Assert.Throws<InvalidOperationException>(() => service.PreviewDetach(request));
+        Assert.Equal(before, Snapshot());
+    }
+
+    [Theory]
+    [InlineData("desktop", HttpStatusCode.OK)]
+    [InlineData("browser", HttpStatusCode.Forbidden)]
+    [InlineData("paired", HttpStatusCode.Forbidden)]
+    public async Task Detach_preview_route_is_owner_only_and_does_not_expose_paths(string role, HttpStatusCode expected)
+    {
+        const string endpoint = "/api/v1/gaming/mods/drop-in/preview-detach";
+        var service = Service();
+        var bundle = WriteBundle();
+        var installed = service.Install(Request(bundle.Path, bundle.Sha));
+        service.StageDisable(ArchiveRequest(installed));
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(service);
+        builder.Services.AddSingleton<GameAssetModService>(_ => throw new InvalidOperationException("Unused fixture"));
+        builder.Services.AddSingleton<LocalRuntimeService>(_ => throw new InvalidOperationException("Unused fixture"));
+        await using var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Items["PaRuXOwner"] = role;
+            await next(context);
+        });
+        app.MapGameAssetModEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        using var response = await client.PostAsJsonAsync(endpoint,
+            new GameModDropInDetachPreviewRequest(installed.Id, installed.InstalledSha256));
+        Assert.Equal(expected, response.StatusCode);
+        if (expected != HttpStatusCode.OK) return;
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var parsed = await response.Content.ReadFromJsonAsync<GameModDropInDetachPreviewDto>();
+        Assert.Equal(new(installed.Id, installed.InstalledSha256, "verified-pair"), parsed);
+        Assert.DoesNotContain("inactive-backup", await response.Content.ReadAsStringAsync());
+        Assert.True(File.Exists(installed.InstalledFile));
+    }
+
     private GameModDropInService Service() =>
         new(() => _gaming, Exports, Receipts, _ => _gameRunning);
 
