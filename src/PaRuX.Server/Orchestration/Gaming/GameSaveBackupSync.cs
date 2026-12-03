@@ -95,17 +95,20 @@ public sealed partial class GameSaveBackupService
         int pushed = 0, pulled = 0, already = 0;
         var problems = new List<string>();
         // Games whose histories forked are not merged silently: both sides' newer backups stay where they are until the owner chooses.
-        (HashSet<string> held, List<string> heldLabels) = UndecidedConflicts(target);
+        IReadOnlyList<GameSaveBackupDto> localSnapshot = List();
+        IReadOnlyList<GameSaveBackupDto> mirrorSnapshot = ReadMirror(target);
+        (HashSet<string> held, List<string> heldLabels) = UndecidedConflicts(target, localSnapshot, mirrorSnapshot);
 
-        // Push: local backups the mirror lacks.
-        foreach (GameSaveBackupDto backup in List())
+        // The same admission vectors govern the whole operation. A new
+        // mirror file may only participate in a later explicit sync.
+        foreach (GameSaveBackupDto backup in localSnapshot)
         {
             linked.Token.ThrowIfCancellationRequested();
             if (_gaming()) throw new InvalidOperationException("Gaming interrupted the sync.");
             if (held.Contains(backup.Id)) continue;
             try
             {
-                if (await TransferSyncPairAsync(backup.Id, _root, target, allowAlreadyThere: true, linked.Token))
+                if (await TransferSyncPairAsync(backup, _root, target, allowAlreadyThere: true, linked.Token))
                     pushed++;
                 else
                     already++;
@@ -115,20 +118,16 @@ public sealed partial class GameSaveBackupService
         }
 
         // Pull: mirror backups this PC lacks.
-        var local = new HashSet<string>(List().Select(b => b.Id), StringComparer.Ordinal);
-        foreach (string manifestPath in Directory.EnumerateFiles(target, "save-*.json").Take(MaxArchives * 2))
+        var local = new HashSet<string>(localSnapshot.Select(b => b.Id), StringComparer.Ordinal);
+        foreach (GameSaveBackupDto backup in mirrorSnapshot)
         {
-            linked.Token.ThrowIfCancellationRequested();
-            string name = Path.GetFileNameWithoutExtension(manifestPath);
-            if (name.Length != 37) continue;
-            string id = name[5..];
-            if (!ValidId(id) || local.Contains(id) || held.Contains(id)) continue;
-            string remoteZip = Path.Combine(target, "save-" + id + ".zip");
-            if (!File.Exists(remoteZip)) continue;
+            RequireSyncIdle(linked.Token);
+            string id = backup.Id;
+            if (local.Contains(id) || held.Contains(id)) continue;
             if (local.Count >= MaxArchives) { problems.Add("The local capacity of 100 backups was reached."); break; }
             try
             {
-                await TransferSyncPairAsync(id, target, _root, allowAlreadyThere: false, linked.Token);
+                await TransferSyncPairAsync(backup, target, _root, allowAlreadyThere: false, linked.Token);
                 local.Add(id);
                 pulled++;
             }
@@ -159,12 +158,13 @@ public sealed partial class GameSaveBackupService
         // A missing parent or lack of permission is not proof of an empty slot.
     }
 
-    private async Task<bool> TransferSyncPairAsync(string id, string from, string to, bool allowAlreadyThere, CancellationToken ct)
+    private async Task<bool> TransferSyncPairAsync(GameSaveBackupDto admitted, string from, string to, bool allowAlreadyThere, CancellationToken ct)
     {
         RequireSyncIdle(ct);
         const long maxArchiveBytes = MaxBytes + 16L * 1024 * 1024;
         EnsurePlainSyncDirectory(from);
         EnsurePlainSyncDirectory(to);
+        string id = admitted.Id;
         string stem = "save-" + id;
         string sourceJson = Path.Combine(from, stem + ".json");
         string sourceZip = Path.Combine(from, stem + ".zip");
@@ -178,7 +178,7 @@ public sealed partial class GameSaveBackupService
 
             Manifest? source = ReadManifestIn(from, id);
             Manifest? destination = ReadManifestIn(to, id);
-            if (source is null || destination is null || source.Backup != destination.Backup ||
+            if (source is null || destination is null || source.Backup != admitted || destination.Backup != admitted ||
                 source.ImportedGameId != destination.ImportedGameId || !source.Items.SequenceEqual(destination.Items))
                 throw new InvalidDataException("The destination pair does not match the local backup.");
             // AlreadyThere is presence, not integrity acceptance. Do not
@@ -209,7 +209,8 @@ public sealed partial class GameSaveBackupService
             Manifest? manifest;
             await using (var input = OpenScopedRegularFile(stagedJson))
                 manifest = ValidateManifest(await JsonSerializer.DeserializeAsync<Manifest>(input, cancellationToken: ct), id);
-            if (manifest is null) throw new InvalidDataException("The staged manifest was not verified.");
+            if (manifest is null || manifest.Backup != admitted)
+                throw new InvalidDataException("The staged manifest no longer matches the admitted backup.");
 
             EnsurePlainSyncDirectory(to);
             RequireSyncIdle(ct);

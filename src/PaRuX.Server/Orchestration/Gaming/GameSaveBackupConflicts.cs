@@ -164,12 +164,13 @@ public sealed partial class GameSaveBackupService
     }
 
     /// <summary>The labels (normalized) whose ids must be held back this run: diverged and not decided for this exact divergence.</summary>
-    private (HashSet<string> HeldIds, List<string> HeldLabels) UndecidedConflicts(string target)
+    private (HashSet<string> HeldIds, List<string> HeldLabels) UndecidedConflicts(string target,
+        IReadOnlyList<GameSaveBackupDto> localSnapshot, IReadOnlyList<GameSaveBackupDto> mirrorSnapshot)
     {
         List<StoredDecision> decisions = ReadDecisions();
         var held = new HashSet<string>(StringComparer.Ordinal);
         var labels = new List<string>();
-        foreach (Divergence d in Detect(List(), ReadMirror(target)))
+        foreach (Divergence d in Detect(localSnapshot, mirrorSnapshot))
         {
             string revision = ReviewRevision(target, d);
             if (decisions.Any(x => Key(x.Label) == Key(d.Label) && x.Fingerprint == revision)) continue;
