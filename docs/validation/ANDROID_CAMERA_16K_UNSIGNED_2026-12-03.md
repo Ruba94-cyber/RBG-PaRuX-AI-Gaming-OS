@@ -27,3 +27,25 @@ or Windows packaging results.
 See [Android page sizes](https://developer.android.com/guide/practices/page-sizes),
 [AGP 8.7 release compatibility](https://developer.android.com/build/releases/agp-8-7-0-release-notes),
 and [Kotlin build compatibility](https://kotlinlang.org/docs/gradle-configure-project.html).
+
+## Later exact APK with localized context
+
+The clean tracked source 2daee1a2601134dfa8701b5a8fd722170fd373fe includes the
+Android localized exact context readout. A bounded one-worker offline Gradle
+retry built the ordinary minified unsigned Release artifact after the initial
+multi-task daemon disappeared. This is one completed build, not a new pair
+of independent matching builds.
+
+- APK: **4,644,433 bytes**, SHA-256
+  **48f6dd7e3b2629f742996597f25bf9e0621f9dee85546018b5ca657985fae368**.
+  Exact source marker, com.parux.android, version 4.10.0 (33), min SDK 26,
+  target SDK 35 and unsigned status verified.
+- **168 Release JVM PASS / 0 FAIL / 0 SKIP** in 38 suites. Release lint:
+  **0 errors, 19 warnings, 2 informational notices**.
+- All **12** native members across the four configured ABIs passed the
+  exact-artifact 16 KiB ELF and ZIP preflight. The official Android Build
+  Tools 35 full zipalign check passed. Static inventory SHA-256:
+  9bfe00adc69c6fa6a7d695ebe3cfae7627ef02df57e1414acfd8bfbcb7ef3962.
+- The earlier two-build reproduction and 121-coordinate OSV receipt above
+  remain historical. This technical APK was not signed, installed, paired,
+  or approved for release. Physical 16 KiB handset and real camera NOT RUN.
