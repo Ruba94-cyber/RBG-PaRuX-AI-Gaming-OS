@@ -3,7 +3,7 @@ namespace PaRuX.Server.Knowledge;
 /// <summary>A verified, private retrieval pack that has not been installed or selected.</summary>
 internal sealed class PinnedRetrievalPackStage : IDisposable
 {
-    internal enum Engine { MiniLmEmbedding, MiniLmReranker }
+    internal enum Engine { MiniLmEmbedding, MiniLmReranker, MultilingualE5 }
 
     internal sealed class BusyException() : InvalidOperationException("Another install is preparing this retrieval engine.") { }
 
@@ -21,6 +21,7 @@ internal sealed class PinnedRetrievalPackStage : IDisposable
         {
             Engine.MiniLmEmbedding => PinnedModelManifest.MiniLmL6V2,
             Engine.MiniLmReranker => PinnedModelManifest.RerankerMsMarcoMiniLm,
+            Engine.MultilingualE5 => PinnedModelManifest.MultilingualE5SmallInt8,
             _ => throw new ArgumentOutOfRangeException(nameof(engine))
         }, new PinnedModelDownloader(settings: settings), settings, progress, ct);
 
@@ -40,6 +41,7 @@ internal sealed class PinnedRetrievalPackStage : IDisposable
         {
             Engine.MiniLmEmbedding => "embedding-minilm",
             Engine.MiniLmReranker => "reranker-minilm",
+            Engine.MultilingualE5 => "embedding-e5",
             _ => throw new ArgumentOutOfRangeException(nameof(engine))
         };
         manifest = FreezeManifest(manifest);
