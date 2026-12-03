@@ -51,8 +51,8 @@
   {
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
-    "review_commit": "ccbcd5b50b24ef4e8ac4cec78db05cb38a28e4d3",
-    "evidence": "Earlier focused Linux runs verified supported nested formats and blocked outdated archived workbook passages pending refresh. The index now retains bounded typed names for one or two archive members; safe older records are refreshed on the next scan. An actual ZIP and SQLite reload regression detects distinct members that render the same caption. Selected Linux run passed 223/223.",
+    "review_commit": "69c4d978bbfcf14fbbddb1a68872bfd44eac8626",
+    "evidence": "Earlier focused Linux runs verified supported nested formats and blocked outdated archived workbook passages pending refresh. The index now retains bounded typed names for one or two archive members; safe older records are refreshed on the next scan. An actual ZIP and SQLite reload regression detects distinct members that render the same caption. Selected Linux run passed 223/223. Narrow legacy PowerPoint STORED ZIP admission and ordered visible-slide proofs (hidden withheld, late refusal all-or-nothing) passed; legacy production still listing-only. Other open formats and native boundaries are unchanged.",
     "next_action": "Verify native scheduling and citation display; complete separately hard-bounded RAR/7z and legacy visibility acceptance. Typed identity does not contain the native decoder."
   },
   {
@@ -492,8 +492,8 @@
   {
     "id": "AUD-20261201-6f1dee0d6995a337",
     "status": "OPEN",
-    "review_commit": "4e19666be2d3b47709352d8e810107e10e010266",
-    "evidence": "The owner-armed virtual pad receives the exact game profile after a verified, monitored manual launch and reverts to default only when the matching Core session confirms exit. The 57-test managed slice passed.",
+    "review_commit": "8d0453f1c4e3c3f7bd9bd2cd6baec6cf07ab8e11",
+    "evidence": "The owner-armed virtual pad receives the exact game profile after a verified, monitored manual launch and reverts to default only when the matching Core session confirms exit. The 57-test managed slice passed. Equivalent mappings now update the displayed exact source without reconnecting in both managed modes; combined 178 Linux tests passed, not native forwarding.",
     "next_action": "Run native HidHide/ViGEm and physical controller checks. Store and Playnite launches without trusted title proof must not switch profiles."
   },
   {
@@ -880,5 +880,26 @@
     "review_commit": "3f42bf403da63312808add84b18c6afdddb5f680",
     "evidence": "PRX-GAM-016 and PRX-RAG-WATCH: local SQLite indexing, explicit pause/cancel/retry with exact initial digest, 52 scoped passes, plus 66 real Linux watcher/index tests on exact registration. Existing incremental rename and cancellation cases execute in that suite.",
     "next_action": "Validate restricted clean Corporate Windows, watcher behavior after sleep/restart, large corpus and native document formats."
+  },
+  {
+    "id": "AUD-20261201-3d060548dea105f9",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "fd923b8420ca13fbf3b8cd93cd4b08127dfe2758",
+    "evidence": "Managed display rollback and confirmation retain the journal unless the exact observed display state matches. Combined run passed 200 cases, including 29 GamingDisplayModeService tests and overlapping prior scoped results.",
+    "next_action": "Verify real Windows monitor persistence, native driver rejection, restart and unplug/restore; do not close this release requirement."
+  },
+  {
+    "id": "AUD-20261201-e631a1259dda1337",
+    "status": "BLOCKED",
+    "review_commit": "fd923b8420ca13fbf3b8cd93cd4b08127dfe2758",
+    "evidence": "Managed topology, mode recovery and HDR code exist. The 200-test Linux mix includes 29 display and 29 HDR readiness fixtures; actual device topology and restoration remain NOT RUN.",
+    "next_action": "Exercise display topology, HDR and unplug/rollback on an authorized native Windows desktop plus OLED/eGPU hardware."
+  },
+  {
+    "id": "AUD-20261201-5785e56871d2f76f",
+    "status": "BLOCKED",
+    "review_commit": "8d0453f1c4e3c3f7bd9bd2cd6baec6cf07ab8e11",
+    "evidence": "Equivalent mappings now update the exact reported source without reconnecting the virtual pad in managed activation tests; neither native sign-in nor physical controller was run.",
+    "next_action": "Run physical controller and TV sign-in/launch with native HidHide/ViGEm as applicable; retain explicit unknown when a Playnite or store title is unverified."
   }
 ]

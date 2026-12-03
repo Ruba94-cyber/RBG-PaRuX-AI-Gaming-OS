@@ -5,7 +5,7 @@ Current checkpoint: 2026-12-03. Evidence is tied to the revision or matched chan
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
 [gap register](MASTER_GAP_REGISTER.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The historical reconciliation currently contains 669 input rows, of which 543 await current
+The historical reconciliation currently contains 669 input rows, of which 540 await current
 review. Inputs overlap and include non-requirements; they are not a completion denominator.
 
 | Area | Verified this cycle | Remaining gate |
@@ -30,6 +30,14 @@ Core patterns. The earlier five-pattern `d812fae4` measured 3,107/3,846
 (80.79%) on a smaller denominator. The 90% numeric gate still fails;
 full mandatory acceptance, physical Windows and other native checks are
 separate. See [test results](TEST_RESULTS.md).
+
+The clean `d196a556` rerun retained 3,236/4,030 (80.30%) but
+returned 1,989 managed passes, one mod fixture failure and five skips.
+The 191-test focused correction separated capped enumeration from a
+known blocker; it does not retroactively pass that run. Related 178 scoped
+passes verify earlier failed document reprocessing and exact controller status.
+The keyboard Help focus fix was API type-checked and its FlaUI fixture
+cross-compiled; full desktop XAML compilation and UI runtime remain native gates.
 
 Test counts above represent overlapping selections at different revisions; do not add them.
 Known Linux platform and fixture boundaries are retained in the evidence; they are not Windows passes.
