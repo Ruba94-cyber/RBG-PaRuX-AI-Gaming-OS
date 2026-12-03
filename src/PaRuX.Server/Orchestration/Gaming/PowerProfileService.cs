@@ -101,17 +101,28 @@ internal sealed class PowerProfileService
             PowerProfileJournalEntry? entry = Load(out bool corrupt);
             if (entry is null)
                 return new(PowerProfileOutcome.Ok, corrupt ? "A damaged power plan restore point was set aside." : "Nothing to restore.");
-            string? active = Safe(_api.GetActive);
-            if (active is not null && active != entry.AppliedPlanId)
+            if (!TryNormalizeId(Safe(_api.GetActive), out string active))
+                return new(PowerProfileOutcome.Failed, "The active power plan could not be verified; nothing was changed and the restore point is kept.");
+            if (active != entry.AppliedPlanId) return LeaveObservedPlanAlone();
+
+            string target = SafeList().Any(p => p.Id == entry.PreviousPlanId) ? entry.PreviousPlanId : BalancedPlanId;
+            // Scheme listing can take time. Reconfirm ownership immediately before
+            // the write; Windows does not provide an atomic compare-and-set here.
+            if (!TryNormalizeId(Safe(_api.GetActive), out active))
+                return new(PowerProfileOutcome.Failed, "The active power plan could not be verified; nothing was changed and the restore point is kept.");
+            if (active != entry.AppliedPlanId) return LeaveObservedPlanAlone();
+
+            if (!SafeBool(() => _api.SetActive(target)) ||
+                !TryNormalizeId(Safe(_api.GetActive), out string observed) || observed != target)
+                return new(PowerProfileOutcome.Failed, "Restoration could not be confirmed; the power plan restore point is kept.");
+            Delete();
+            return new(PowerProfileOutcome.Ok, "Previous power plan restored.");
+
+            PowerProfileResult LeaveObservedPlanAlone()
             {
                 Delete();
                 return new(PowerProfileOutcome.Ok, "The power plan was changed meanwhile; it was left as you set it.");
             }
-            string target = SafeList().Any(p => p.Id == entry.PreviousPlanId) ? entry.PreviousPlanId : BalancedPlanId;
-            if (!SafeBool(() => _api.SetActive(target)))
-                return new(PowerProfileOutcome.Failed, "The previous power plan could not be restored yet; the restore point is kept and retried.");
-            Delete();
-            return new(PowerProfileOutcome.Ok, "Previous power plan restored.");
         }
     }
 

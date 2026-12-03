@@ -20,9 +20,11 @@ public sealed class PowerProfileServiceTests : IDisposable
         public string Active = Balanced;
         public List<PowerPlanInfo> Plans = new() { new(Balanced, "Balanced"), new(High, "High performance") };
         public bool RejectSet, SetThrows, SilentlyIgnoreSet;
+        public Func<string?>? ReadActive;
+        public Action? WhileListing;
         public readonly List<string> Sets = new();
-        public string? GetActive() => Active;
-        public IReadOnlyList<PowerPlanInfo> List() => Plans;
+        public string? GetActive() => ReadActive is null ? Active : ReadActive();
+        public IReadOnlyList<PowerPlanInfo> List() { WhileListing?.Invoke(); return Plans; }
         public bool SetActive(string id)
         {
             Sets.Add(id);
@@ -114,6 +116,83 @@ public sealed class PowerProfileServiceTests : IDisposable
         Assert.Equal(PowerProfileOutcome.Ok, r.Outcome);
         Assert.Empty(api.Sets);
         Assert.Equal(Custom, api.Active);
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("non-GUID")]
+    public void Unobservable_active_plan_never_overwrites_an_owner_choice_and_keeps_restore_evidence(string? result)
+    {
+        var (svc, api) = Make();
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Apply(High, true).Outcome);
+        string saved = File.ReadAllText(JournalPath);
+        api.Active = Custom;
+        api.ReadActive = () => result;
+        api.Sets.Clear();
+
+        Assert.Equal(PowerProfileOutcome.Failed, svc.RecoverAfterCrash().Outcome);
+        Assert.Empty(api.Sets);
+        Assert.Equal(Custom, api.Active);
+        Assert.Equal(saved, File.ReadAllText(JournalPath));
+
+        api.ReadActive = null;
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Restore().Outcome);
+        Assert.Empty(api.Sets);
+        Assert.Equal(Custom, api.Active);
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Fact]
+    public void A_manual_change_during_plan_listing_wins_over_restore()
+    {
+        var (svc, api) = Make();
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Apply(High, true).Outcome);
+        api.WhileListing = () => api.Active = Custom;
+        api.Sets.Clear();
+
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Restore().Outcome);
+        Assert.Empty(api.Sets);
+        Assert.Equal(Custom, api.Active);
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Fact]
+    public void An_unknown_late_admission_read_does_not_attempt_a_write()
+    {
+        var (svc, api) = Make();
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Apply(High, true).Outcome);
+        string saved = File.ReadAllText(JournalPath);
+        api.WhileListing = () => api.ReadActive = () => null;
+        api.Sets.Clear();
+
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Restore().Outcome);
+        Assert.Empty(api.Sets);
+        Assert.Equal(High, api.Active);
+        Assert.Equal(saved, File.ReadAllText(JournalPath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_restore_write_needs_target_readback_and_an_unconfirmed_operation_is_recoverable(bool unavailable)
+    {
+        var (svc, api) = Make();
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Apply(High, true).Outcome);
+        string saved = File.ReadAllText(JournalPath);
+        api.Sets.Clear();
+        if (unavailable) api.ReadActive = () => api.Sets.Count == 0 ? api.Active : null;
+        else api.SilentlyIgnoreSet = true;
+
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Restore().Outcome);
+        Assert.Equal(Balanced, Assert.Single(api.Sets));
+        Assert.Equal(saved, File.ReadAllText(JournalPath));
+
+        api.ReadActive = null;
+        api.SilentlyIgnoreSet = false;
+        var restarted = new PowerProfileService(api, JournalPath);
+        Assert.Equal(PowerProfileOutcome.Ok, restarted.RecoverAfterCrash().Outcome);
+        Assert.Equal(Balanced, api.Active);
         Assert.False(File.Exists(JournalPath));
     }
 
