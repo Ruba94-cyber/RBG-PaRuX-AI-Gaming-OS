@@ -59,8 +59,9 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     private long _loadFailedTicks;
     private long _lastUsedTicks = DateTime.UtcNow.Ticks;
     private int _inFlight;
+    private bool _closed;
 
-    public bool IsLoaded => Volatile.Read(ref _session) is not null;
+    public bool IsLoaded => !Volatile.Read(ref _closed) && Volatile.Read(ref _session) is not null;
     public DateTime LastUsedUtc => new(Interlocked.Read(ref _lastUsedTicks), DateTimeKind.Utc);
 
     /// <summary>
@@ -72,7 +73,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     {
         lock (_loadGate)
         {
-            if (_session is null || Volatile.Read(ref _inFlight) != 0 ||
+            if (_closed || _session is null || Volatile.Read(ref _inFlight) != 0 ||
                 DateTime.UtcNow - LastUsedUtc < idle)
                 return false;
             _session.Dispose();
@@ -123,6 +124,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     /// Explicitly requested, never automatic - same policy as EmbeddingService.</summary>
     public async Task<string> InstallEngineAsync(IProgress<string>? progress, CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         Directory.CreateDirectory(_runtimeRoot);
         try
         {
@@ -130,7 +132,12 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
             // fixed revision and discarded (fail closed) on mismatch before it can be loaded.
             await Downloader.DownloadAsync(PaRuX.Server.Knowledge.PinnedModelManifest.RerankerMsMarcoMiniLm, _runtimeRoot, progress, ct);
 
-            lock (_loadGate) { _session?.Dispose(); _session = null; _tokenizer = null; _outputName = null; _loadAttempted = false; }
+            lock (_loadGate)
+            {
+                ct.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(_closed, this);
+                _session?.Dispose(); _session = null; _tokenizer = null; _outputName = null; _loadAttempted = false;
+            }
             if (!TryEnsureLoaded()) throw new InvalidOperationException("Downloaded files did not load as a valid reranker engine.");
 
             try { File.Delete(LastErrorPath); } catch { /* best effort */ }
@@ -138,7 +145,8 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
         }
         catch (Exception ex)
         {
-            try { await File.WriteAllTextAsync(LastErrorPath, ex.Message, ct); } catch { /* best effort */ }
+            if (!Volatile.Read(ref _closed))
+                try { await File.WriteAllTextAsync(LastErrorPath, ex.Message, ct); } catch { /* best effort */ }
             throw;
         }
     }
@@ -152,7 +160,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     public float? TryScore(string? query, string? document)
     {
         if (string.IsNullOrWhiteSpace(query) || string.IsNullOrWhiteSpace(document)) return null;
-        InferenceIdleAdmission.Enter(_loadGate, ref _inFlight);
+        if (!InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed)) return null;
         try
         {
             if (!TryEnsureLoaded()) return null;
@@ -199,7 +207,8 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
             // inference has fully completed, even when a score failed.
             // Publish the completion time before an idle check can observe the last lease released.
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
-            Interlocked.Decrement(ref _inFlight);
+            if (InferenceIdleAdmission.ExitForShutdown(_loadGate, ref _inFlight, ref _closed))
+                DisposeClosedGeneration();
         }
     }
 
@@ -222,12 +231,11 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
 
     private bool TryEnsureLoaded()
     {
-        if (_session != null && _tokenizer != null) return true;
-        if (!IsInstalled) return false;
-
         lock (_loadGate)
         {
+            if (_closed) return false;
             if (_session != null && _tokenizer != null) return true;
+            if (!IsInstalled) return false;
             if (_loadAttempted && !OnnxLoadRetryPolicy.MayRetry(_loadFailures, _loadFailedTicks, DateTime.UtcNow)) return false; // bounded retry after a cool-down
             _loadAttempted = true;
             try
@@ -258,5 +266,24 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
         catch { return null; }
     }
 
-    public void Dispose() => _session?.Dispose();
+    public void Dispose()
+    {
+        if (InferenceIdleAdmission.Close(_loadGate, ref _inFlight, ref _closed))
+            DisposeClosedGeneration();
+    }
+
+    private void DisposeClosedGeneration()
+    {
+        InferenceSession? retired;
+        lock (_loadGate)
+        {
+            retired = _session;
+            _session = null;
+            _tokenizer = null;
+            _outputName = null;
+            _loadAttempted = false;
+        }
+        // Never dispose under the admission lock or while an inference still borrows this generation.
+        retired?.Dispose();
+    }
 }

@@ -106,6 +106,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     /// automatic.</summary>
     public async Task<string> InstallEngineAsync(IProgress<string>? progress, CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         Directory.CreateDirectory(_runtimeRoot);
         try
         {
@@ -113,7 +114,12 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             // SHA-256 (or content-address digest) at a fixed revision before it can be loaded.
             await Downloader.DownloadAsync(PaRuX.Server.Knowledge.PinnedModelManifest.MiniLmL6V2, _runtimeRoot, progress, ct);
 
-            lock (_loadGate) { _session?.Dispose(); _session = null; _tokenizer = null; _loadAttempted = false; }
+            lock (_loadGate)
+            {
+                ct.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(_closed, this);
+                _session?.Dispose(); _session = null; _tokenizer = null; _loadAttempted = false;
+            }
             if (!TryEnsureLoaded()) throw new InvalidOperationException("Downloaded files did not load as a valid embedding engine.");
 
             try { File.Delete(LastErrorPath); } catch { }
@@ -122,7 +128,8 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         catch (Exception ex)
         {
             string detail = ex.Message;
-            try { await File.WriteAllTextAsync(LastErrorPath, detail, ct); } catch { }
+            if (!Volatile.Read(ref _closed))
+                try { await File.WriteAllTextAsync(LastErrorPath, detail, ct); } catch { }
             throw;
         }
     }
@@ -135,7 +142,8 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
 
     private long _lastUsedTicks = DateTime.UtcNow.Ticks;
     private int _inFlight;
-    public bool IsLoaded => _session != null;
+    private bool _closed;
+    public bool IsLoaded => !Volatile.Read(ref _closed) && Volatile.Read(ref _session) != null;
     public DateTime LastUsedUtc => new(Interlocked.Read(ref _lastUsedTicks), DateTimeKind.Utc);
 
     /// <summary>Releases the model's memory when it has been idle; it reloads on the next use. Never unloads mid-inference.</summary>
@@ -143,7 +151,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     {
         lock (_loadGate)
         {
-            if (_session == null || Volatile.Read(ref _inFlight) > 0) return false;
+            if (_closed || _session == null || Volatile.Read(ref _inFlight) > 0) return false;
             if (DateTime.UtcNow - LastUsedUtc < idle) return false;
             _session.Dispose();
             _session = null;
@@ -161,7 +169,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     public float[]? TryEmbed(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        InferenceIdleAdmission.Enter(_loadGate, ref _inFlight);
+        if (!InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed)) return null;
         try
         {
             if (!TryEnsureLoaded()) return null;
@@ -212,7 +220,8 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         {
             // Publish the completion time before an idle check can observe the last lease released.
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
-            Interlocked.Decrement(ref _inFlight);
+            if (InferenceIdleAdmission.ExitForShutdown(_loadGate, ref _inFlight, ref _closed))
+                DisposeClosedGeneration();
         }
     }
 
@@ -243,12 +252,11 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
 
     private bool TryEnsureLoaded()
     {
-        if (_session != null && _tokenizer != null) return true;
-        if (!IsInstalled) return false;
-
         lock (_loadGate)
         {
+            if (_closed) return false;
             if (_session != null && _tokenizer != null) return true;
+            if (!IsInstalled) return false;
             if (_loadAttempted && !OnnxLoadRetryPolicy.MayRetry(_loadFailures, _loadFailedTicks, DateTime.UtcNow)) return false; // bounded retry after a cool-down
             _loadAttempted = true;
             try
@@ -288,5 +296,23 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         catch { return null; }
     }
 
-    public void Dispose() => _session?.Dispose();
+    public void Dispose()
+    {
+        if (InferenceIdleAdmission.Close(_loadGate, ref _inFlight, ref _closed))
+            DisposeClosedGeneration();
+    }
+
+    private void DisposeClosedGeneration()
+    {
+        InferenceSession? retired;
+        lock (_loadGate)
+        {
+            retired = _session;
+            _session = null;
+            _tokenizer = null;
+            _loadAttempted = false;
+        }
+        // Never dispose under the admission lock or while an inference still borrows this generation.
+        retired?.Dispose();
+    }
 }

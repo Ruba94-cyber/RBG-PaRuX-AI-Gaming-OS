@@ -67,10 +67,45 @@ public sealed class InferenceIdleAdmissionTests
         fixture.Release();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Shutdown_closes_admission_and_only_the_last_borrow_can_dispose(bool borrowBeforeClose)
+    {
+        object gate = new();
+        int active = 0, releases = 0;
+        bool closed = false;
+        void DisposeFixture() => releases++;
+        if (borrowBeforeClose)
+        {
+            Assert.True(InferenceIdleAdmission.TryEnter(gate, ref active, ref closed));
+            Assert.True(InferenceIdleAdmission.TryEnter(gate, ref active, ref closed));
+        }
+
+        bool closeOwnsCleanup = InferenceIdleAdmission.Close(gate, ref active, ref closed);
+        Assert.Equal(!borrowBeforeClose, closeOwnsCleanup);
+        if (closeOwnsCleanup) DisposeFixture();
+        Assert.False(InferenceIdleAdmission.TryEnter(gate, ref active, ref closed));
+        Assert.False(InferenceIdleAdmission.Close(gate, ref active, ref closed));
+        if (borrowBeforeClose)
+        {
+            Assert.Equal(0, releases);
+            Assert.False(InferenceIdleAdmission.ExitForShutdown(gate, ref active, ref closed));
+            Assert.Equal(0, releases);
+            Assert.True(InferenceIdleAdmission.ExitForShutdown(gate, ref active, ref closed));
+            DisposeFixture();
+        }
+        Assert.Equal(1, releases);
+        Assert.False(InferenceIdleAdmission.Close(gate, ref active, ref closed));
+        Assert.False(InferenceIdleAdmission.TryEnter(gate, ref active, ref closed));
+        Assert.Equal(0, active);
+    }
+
     private sealed class Fixture
     {
         private readonly object _loadGate = new();
         private int _inFlight;
+        private bool _closed;
         internal int Active => Volatile.Read(ref _inFlight);
 
         internal sealed class Resource { internal bool Disposed; }
@@ -78,13 +113,13 @@ public sealed class InferenceIdleAdmissionTests
 
         internal Resource Borrow()
         {
-            InferenceIdleAdmission.Enter(_loadGate, ref _inFlight);
+            Assert.True(InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed));
             // Fast path reads the current resource outside the lock, as production does. A cold load takes the gate.
             if (Current is { } current) return current;
             lock (_loadGate) return Current ??= new();
         }
 
-        internal void Release() => Interlocked.Decrement(ref _inFlight);
+        internal void Release() => InferenceIdleAdmission.ExitForShutdown(_loadGate, ref _inFlight, ref _closed);
 
         internal bool TryUnload(Action? afterIdleClaim = null)
         {
