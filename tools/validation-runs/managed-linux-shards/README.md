@@ -35,7 +35,9 @@ be adjusted with `--rows-per-shard`, `--max-shards`, `--timeout`,
 The summary, full display inventory, stdout, and raw TRX reports live under
 the fresh private `/tmp/parux-managed-shards-…` directory printed by the tool.
 Every phase uses its own `HOME`, `TMPDIR`, XDG directories, `DOTNET_CLI_HOME`,
-and **`PARUX_DATA_ROOT`**; it does not inherit API keys, proxy variables,
+and **`PARUX_DATA_ROOT`**. In v4, `HOME` is under `profiles/current-user`, so
+its parent protects only the private profiles tree. Temporary, application-data
+and XDG paths are outside that tree. The harness does not inherit API keys, proxy variables,
 runtime-provider or native-validation opt-ins. Source and test assembly are
 rechecked against the requested identities through the run. The generated
 MVC manifest must name exactly the tracked Server, Contracts and Intelligence
@@ -89,9 +91,8 @@ PowerShell installation, its libraries, or additional modules.
 
 The absolute executable path and SHA-256 become part of the discovery plan
 and batch identity. Reuse the same two options for every continuation and
-when merging those batches. Previously collected v3 batches without a
-PowerShell override remain valid in their own no-override profile; omit
-both options when merging them. No-override and pinned batches, or batches
+when merging those batches. Within v4, omit both options for the default
+no-override profile. No-override and pinned batches, or batches
 with different pinned paths/hashes, cannot be merged or promoted to each
 other. The default allowlisted system PATH is unchanged.
 
@@ -136,10 +137,12 @@ combined suite remains INCOMPLETE and native validation remains NOT RUN.
 If rerunning an overlapping batch, explicitly choose which complete batch
 evidence to include; this tool never silently replaces an earlier result.
 
-Only v3 batches emitted with the full-plan selection support merge. Older
-assembly-bound reports remain standalone diagnostics and cannot be promoted
-by adding the new hash afterward; they did not verify their source content
-roots. `--only-class` runs are also not promoted into global shards. Evidence is locally cross-checked, not cryptographically
+Only v4 batches emitted with the full-plan selection and
+`isolated-profile-tree-v1` environment support merge. The profile and schema
+are included in each plan digest. Keep existing v3 evidence as historical
+evidence; do not edit its metadata or merge it with v4. Rerun the affected
+plan under v4. Older assembly-only reports also did not verify source content
+roots. `--only-class` runs are not promoted into global shards. Evidence is locally cross-checked, not cryptographically
 signed. The tool cannot independently authenticate someone who constructs
 an entire fabricated report and matching local metadata.
 

@@ -35,7 +35,8 @@ MAX_LOG = 24 * 1024 * 1024
 MAX_BINARY = 128 * 1024 * 1024
 MAX_TRX = 24 * 1024 * 1024
 NS = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
-BATCH_SCHEMA = "parux-linux-shards-v3"
+BATCH_SCHEMA = "parux-linux-shards-v4"
+ENVIRONMENT_PROFILE = "isolated-profile-tree-v1"
 MVC_BINDING = "validated MVC manifest + explicit checkout content roots"
 FINISH_LOG = re.compile(r"^(Passed!|Failed!) +-[ ]+Failed: +([0-9]+), Passed: +([0-9]+), "
                         r"Skipped: +([0-9]+), Total: +([0-9]+), Duration: .+ - PaRuX.Server.Tests.dll \(net10.0\)$",
@@ -209,8 +210,11 @@ def process(command, cwd, env, log, timeout):
 
 
 def harness_env(dotnet, phase, repo, pwsh_profile=None):
+    # Some product protections interpret HOME's parent as the users tree.
+    # Keep phase-local temporary/data paths outside that protected tree.
+    (phase / "profiles").mkdir(mode=0o700)
     paths = {key: phase / value for key, value in {
-        "HOME": "home", "TMPDIR": "tmp", "XDG_DATA_HOME": "xdg-data", "XDG_CACHE_HOME": "xdg-cache",
+        "HOME": "profiles/current-user", "TMPDIR": "tmp", "XDG_DATA_HOME": "xdg-data", "XDG_CACHE_HOME": "xdg-cache",
         "XDG_CONFIG_HOME": "xdg-config", "XDG_STATE_HOME": "xdg-state", "DOTNET_CLI_HOME": "dotnet",
         "PARUX_DATA_ROOT": "parux-data",
     }.items()}
@@ -309,9 +313,8 @@ def repo_snapshot(repo, revision, digest, mvc_manifest_sha256, pwsh_profile=None
 def build_plan(found, rows_per_shard, commit, assembly_sha256, mvc_manifest_sha256, pwsh_profile=None):
     groups, classes = make_plan(found, rows_per_shard)
     require(len(groups) <= 300, "discovered scope exceeds maximum planning shard count")
-    identity = [BATCH_SCHEMA, commit, assembly_sha256, mvc_manifest_sha256, rows_per_shard,
+    identity = [BATCH_SCHEMA, ENVIRONMENT_PROFILE, commit, assembly_sha256, mvc_manifest_sha256, rows_per_shard,
                 groups, sorted(found.items())]
-    # No override remains the original v3 profile, including its plan digest.
     if pwsh_profile is not None:
         identity.append(["pwsh", pwsh_profile["path"], pwsh_profile["sha256"]])
     encoded = json.dumps(identity, ensure_ascii=True, separators=(",", ":"))
@@ -384,7 +387,8 @@ def merge_batches(paths, repo, commit, assembly_sha256, mvc_manifest_sha256, row
                                object_pairs_hook=no_duplicate_json_fields)
         except RecursionError as error:
             raise ValueError("over-nested batch summary") from error
-        require(isinstance(batch, dict) and batch.get("schema") == BATCH_SCHEMA and batch.get("mode") == "run"
+        require(isinstance(batch, dict) and batch.get("schema") == BATCH_SCHEMA
+                and batch.get("environment_profile") == ENVIRONMENT_PROFILE and batch.get("mode") == "run"
                 and batch.get("checkout") == str(repo) and batch.get("commit") == commit
                 and batch.get("assembly_sha256") == assembly_sha256 and batch.get("rows_per_shard") == rows_per_shard
                 and batch.get("mvc_manifest_sha256") == mvc_manifest_sha256 and batch.get("mvc_binding") == MVC_BINDING
@@ -451,7 +455,8 @@ def merge_batches(paths, repo, commit, assembly_sha256, mvc_manifest_sha256, row
         items.append(item)
         if item["status"] != "ABORT":
             remaining.subtract(expected)
-    overall = {"mode": "merge", "schema": BATCH_SCHEMA, "commit": commit, "assembly_sha256": assembly_sha256,
+    overall = {"mode": "merge", "schema": BATCH_SCHEMA, "environment_profile": ENVIRONMENT_PROFILE,
+               "commit": commit, "assembly_sha256": assembly_sha256,
                "mvc_manifest_sha256": mvc_manifest_sha256, "mvc_binding": MVC_BINDING, "pwsh": pwsh_profile,
                "checkout": str(repo), "native_certification": "NOT RUN", "plan_id": common_plan,
                "plan_shards": len(groups), "discovered_rows": common_found.total(),
@@ -482,7 +487,8 @@ def run(args):
                                               args.mvc_manifest_sha256, args.rows_per_shard, pwsh_profile)
             repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256, pwsh_profile)
         except (ValueError, OSError, ET.ParseError, subprocess.SubprocessError) as error:
-            summary, complete = {"mode": "merge", "schema": BATCH_SCHEMA, "commit": args.commit,
+            summary, complete = {"mode": "merge", "schema": BATCH_SCHEMA,
+                                 "environment_profile": ENVIRONMENT_PROFILE, "commit": args.commit,
                                  "assembly_sha256": args.assembly_sha256, "mvc_manifest_sha256": args.mvc_manifest_sha256,
                                  "pwsh": pwsh_profile, "suite_result": "ABORT", "native_certification": "NOT RUN",
                                  "successful_suite_complete": False, "error": str(error)}, False
@@ -501,7 +507,8 @@ def run(args):
                "assembly_sha256": args.assembly_sha256, "mvc_manifest_sha256": args.mvc_manifest_sha256,
                "mvc_binding": MVC_BINDING, "pwsh": pwsh_profile, "native_certification": "NOT RUN",
                "suite_result": "ABORT", "discovery_complete": False, "all_discovered_rows_accounted": False,
-               "successful_suite_complete": False, "schema": BATCH_SCHEMA, "batch_id": uuid.uuid4().hex,
+               "successful_suite_complete": False, "schema": BATCH_SCHEMA,
+               "environment_profile": ENVIRONMENT_PROFILE, "batch_id": uuid.uuid4().hex,
                "checkout": str(repo), "start_shard": args.start_shard, "rows_per_shard": args.rows_per_shard,
                "selection": "class" if args.only_class else "plan", "shards": []}
     def save():

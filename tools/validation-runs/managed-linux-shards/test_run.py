@@ -129,8 +129,17 @@ class ShardEvidence(unittest.TestCase):
         for name, project in shards.MVC_PROJECTS.items():
             setting = "ASPNETCORE_TEST_CONTENTROOT_" + name.upper().replace(".", "_")
             self.assertEqual(env[setting], str(Path("/expected-checkout") / project.parent))
-        for key in ("HOME", "XDG_DATA_HOME", "TMPDIR", "PARUX_DATA_ROOT"):
-            self.assertEqual(Path(env[key]).parent, root)
+        home = Path(env["HOME"])
+        self.assertEqual(home, root / "profiles" / "current-user")
+        self.assertEqual(home.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+        for key in ("XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
+                    "DOTNET_CLI_HOME", "TMPDIR", "PARUX_DATA_ROOT"):
+            with self.subTest(key=key):
+                location = Path(env[key]).resolve(strict=True)
+                self.assertEqual(location.parent, root.resolve())
+                self.assertFalse(location.is_relative_to(home.parent.resolve()))
+                self.assertEqual(location.stat().st_mode & 0o777, 0o700)
 
     def make_mvc_checkout(self):
         repo = Path(self.temp.name) / "mvc"
@@ -252,13 +261,13 @@ class ShardEvidence(unittest.TestCase):
         self.assertNotIn(str(tool.parent), env["PATH"].split(":"))
         self.assertNotIn(str(outside), env["PATH"].split(":"))
 
-    def test_pwsh_profile_changes_plan_and_no_override_keeps_the_original_v3_hash(self):
+    def test_separated_home_profile_and_powershell_pin_change_plan_identity(self):
         scope = shards.discovery(listing(M, S, B + ".Second"))
         standard, groups, _ = shards.build_plan(scope, 1, "a" * 40, "b" * 64, "c" * 64)
-        legacy_descriptor = [shards.BATCH_SCHEMA, "a" * 40, "b" * 64, "c" * 64, 1, groups, sorted(scope.items())]
+        legacy_descriptor = ["parux-linux-shards-v3", "a" * 40, "b" * 64, "c" * 64, 1, groups, sorted(scope.items())]
         legacy_digest = hashlib.sha256(json.dumps(legacy_descriptor, ensure_ascii=True,
                                                   separators=(",", ":")).encode()).hexdigest()
-        self.assertEqual(standard, legacy_digest)
+        self.assertNotEqual(standard, legacy_digest)
         tool, digest = self.make_pwsh()
         first, _, _ = shards.build_plan(scope, 1, "a" * 40, "b" * 64, "c" * 64, shards.requested_pwsh(tool, digest))
         other, _ = self.make_pwsh("second")
@@ -295,7 +304,7 @@ class ShardEvidence(unittest.TestCase):
         trx(phase / "result.trx", rows, summary="Failed" if failed else "Completed", assembly=assembly)
         expected_rows = sum(n for display, n in counts.items()
                             if shards.display_method(display).rsplit(".", 1)[0] in groups[number - 1])
-        summary = {"schema": shards.BATCH_SCHEMA, "checkout": str(repo), "commit": commit,
+        summary = {"schema": shards.BATCH_SCHEMA, "environment_profile": shards.ENVIRONMENT_PROFILE, "checkout": str(repo), "commit": commit,
                    "assembly_sha256": digest, "rows_per_shard": 1,
                    "mvc_manifest_sha256": mvc_digest, "mvc_binding": shards.MVC_BINDING,
                    "selection": "plan", "mode": "run", "discovery_complete": True,
@@ -377,14 +386,19 @@ class ShardEvidence(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.merge([one, bad], repo)
 
-    def test_old_assembly_only_schema_cannot_be_merged_into_mvc_bound_batches(self):
+    def test_previous_schema_and_missing_or_mismatched_profile_cannot_be_merged(self):
         batch, repo = self.make_batch(1, [(M, "Passed"), (S, "Passed")])
         index = batch / "summary.json"
         summary = json.loads(index.read_text())
-        summary["schema"] = "parux-linux-shards-v2"
-        index.write_text(json.dumps(summary))
-        with self.assertRaisesRegex(ValueError, "mixed or nonmergeable batch identity"):
-            self.merge([batch], repo)
+        for changes in (
+            {"schema": "parux-linux-shards-v2"},
+            {"schema": "parux-linux-shards-v3"},
+            {"environment_profile": "sibling-home-and-temp"},
+            {"environment_profile": None},
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "mixed or nonmergeable batch identity"):
+                index.write_text(json.dumps({**summary, **changes}))
+                self.merge([batch], repo)
 
     def test_summary_pass_cannot_replace_real_raw_results_or_contradict_them(self):
         one, repo = self.make_batch(1, [(M, "Passed"), (S, "Passed")])
