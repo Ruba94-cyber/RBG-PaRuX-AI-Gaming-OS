@@ -160,6 +160,52 @@ public sealed class GameDownloadWorkerLifetimeTests : IDisposable
         Assert.Equal(1, handler.Requests);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_adaptor_failure_releases_the_slot_and_preserves_a_safe_failure(bool invalidFormat)
+    {
+        using var handler = new DrainableHandler();
+        var transport = new FailingFirstTransport(invalidFormat);
+        using var manager = new GameDownloadManager(new HttpClient(handler, disposeHandler: false),
+            () => false, _ => long.MaxValue, historyPath: null, retryDelays: [],
+            httpTransportOverride: transport) { MaxConcurrent = 1 };
+
+        var first = manager.Enqueue(Request("one", "first.bin"));
+        await transport.Entered.Task.WaitAsync(Wait);
+        var second = manager.Enqueue(Request("two", "next.bin"));
+        Assert.Equal(GameDownloadStates.Queued, manager.List().Single(x => x.Id == second.Id).State);
+        transport.Continue.TrySetResult();
+
+        Assert.True(await manager.WhenIdleAsync(TimeSpan.FromSeconds(2)));
+        var failed = manager.List().Single(x => x.Id == first.Id);
+        Assert.Equal(GameDownloadStates.Failed, failed.State);
+        Assert.Equal("The download component could not finish the transfer.", failed.Reason);
+        Assert.False(File.Exists(Path.Combine(_root, "first.bin")));
+        Assert.Equal(GameDownloadStates.Completed, manager.List().Single(x => x.Id == second.Id).State);
+        Assert.Equal(DrainableHandler.Payload, await File.ReadAllBytesAsync(Path.Combine(_root, "next.bin")));
+    }
+
+    private sealed class FailingFirstTransport(bool invalidFormat) : IGameDownloadTransport
+    {
+        internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Continue = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task FetchAsync(GameDownloadTransferContext context, CancellationToken ct)
+        {
+            if (context.Job.FileName == "first.bin")
+            {
+                Entered.TrySetResult();
+                await Continue.Task.WaitAsync(ct);
+                throw invalidFormat ? new FormatException("private diagnostic")
+                    : new InvalidOperationException("private diagnostic");
+            }
+            await File.WriteAllBytesAsync(context.Job.PartPath, DrainableHandler.Payload, ct);
+        }
+
+        public Task AbandonAsync(GameDownloadJob job, CancellationToken ct) => Task.CompletedTask;
+    }
+
     private sealed class StagingTransport(string stage) : IGameDownloadTransport
     {
         internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);

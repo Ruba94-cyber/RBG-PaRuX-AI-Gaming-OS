@@ -430,6 +430,12 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         }
         catch (IOException) { failure = "The file could not be written."; }
         catch (UnauthorizedAccessException) { failure = "The destination folder is not writable."; }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
+        {
+            // An adapter can refuse a state or response without throwing an I/O
+            // exception. Do not leak its diagnostic or strand the queue slot.
+            failure = "The download component could not finish the transfer.";
+        }
 
         lock (_gate)
         {
@@ -442,6 +448,19 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 e.UserPause = true;
                 e.Reason = "Paused for PaRuX shutdown.";
             }
+            else if (e.State == GameDownloadStates.Completed)
+            {
+                // Once the verified package has been published, a deployment
+                // failure must not erase or relabel that completed transfer.
+                if (e.AutoInstallPortable && e.InstallerRun is null &&
+                    e.PostInstallState is (GamePostInstallStates.Pending or GamePostInstallStates.Installing))
+                {
+                    e.PostInstallState = failure is null ? GamePostInstallStates.Interrupted : GamePostInstallStates.Failed;
+                    e.PostInstallMessage = failure is null
+                        ? "Portable install stopped before starting; the verified ZIP is still available."
+                        : "Portable installation could not finish; the verified ZIP is still available.";
+                }
+            }
             else if (failure is not null)
             {
                 e.State = GameDownloadStates.Failed;
@@ -453,14 +472,6 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                     e.PostInstallMessage = "Download failed before portable installation.";
                 }
                 if (failure.Contains("SHA-256", StringComparison.Ordinal)) CleanPartial(e); // a corrupt file is not kept for resume
-            }
-            else if (e.State == GameDownloadStates.Completed)
-            {
-                if (e.AutoInstallPortable && e.PostInstallState == GamePostInstallStates.Pending)
-                {
-                    e.PostInstallState = GamePostInstallStates.Interrupted;
-                    e.PostInstallMessage = "Portable install stopped before starting; the verified ZIP is still available.";
-                }
             }
             else if (externalPause is not null)
             {
