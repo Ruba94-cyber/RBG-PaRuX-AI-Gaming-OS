@@ -79,6 +79,12 @@ Work already integrated and validated in selected scopes:
   retry. `40d41273` has 147 passing JVM tests; the physical device and actual
   PC cancellation remain NOT RUN.
 
+- Gallery chooses image/video and save/share metadata from the output format,
+  not the workflow category. Ordinary exact-owner queue polls no longer reset
+  its viewer. JVM checks (152) and Release lint pass at `5d709026`; no physical
+  display, storage or sharing proof. The prior `40d41273` technical APK is
+  obsolete for Gallery because it contains the reset behavior.
+
 - Model Hub Start refresh no longer writes roles. Setup can explicitly choose an
   installed Chat model and only confirms the exact assignment reported by Core.
   The picker does not download or run verification automatically.
