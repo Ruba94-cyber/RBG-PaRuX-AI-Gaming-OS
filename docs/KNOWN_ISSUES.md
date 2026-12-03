@@ -9,6 +9,9 @@ and the [release dashboard](RELEASE_READINESS.md).
 - [#10 Playnite focus and verified launch](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/issues/10)
   and [#11 HDR, VRR and restoration](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/issues/11):
   still open; real native lifecycle and physical evidence are missing.
+  Managed Gaming exit now refuses an unconfirmed AI stop. The separate
+  [native Return to AI gate](../tools/validation-runs/GAMING-RETURN-TO-AI-ACCEPTANCE.md)
+  remains NOT RUN; mock stop/retry and device-wide counters do not certify it.
 - Scoped emulator restore can verify the same-game review and stage its exact before/after bytes, but
   has no writer. A standalone native create-only fixture is prepared, not run on Windows.
   Managed ZIP prerequisites are verified on install/restore; general disable/re-enable and real loader
