@@ -22,7 +22,22 @@ cooperative pause and Stop gate verification reads (64 KiB per application
 read), and the prior complete index stays available if publication is stopped.
 A reopened fully staged PDF runs the full digest check again but makes no
 application page requests. An in-progress synchronous filesystem read or
-SQLite commit is not preempted. No current scaling, OCR, or hardware benchmark.
+SQLite commit is not preempted.
+
+A separate opt-in 30,000-page run on that same compiled managed revision
+passed. The synthetic 13,964,686-byte input SHA-256 was
+`cc97a4b9f7de9fc033f386126b50581647776cd66a48c22ede8ee1d2af75fede`.
+Stop at 14,992 left the same count staged and no visible partial results.
+Resume started at 14,993 (first checkpoint through 15,008) and published
+30,000 distinct cited pages plus the filename chunk. Pages 1, 15,000 and
+30,000 were independently queried; an unchanged scan made no duplicates.
+Observed: 2.680 s before controlled cancellation, 4.180 s for resume/index
+publication, 18.021 s shell wall time and 645,414,912 bytes peak working set
+of the test process. This is not a paired comparison: input hashes, process
+conditions and source differ from the historical run below. The peak is not
+a package memory floor or a Corporate hardware measurement. OCR and
+embeddings were disabled; Windows/package, inference and physical RAM remain
+NOT RUN.
 
 ## Managed PDF restart and capacity: historical synthetic 30,000-page Linux trial
 

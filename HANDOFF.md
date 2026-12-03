@@ -27,8 +27,10 @@ Work already integrated and validated in selected scopes:
   before requesting any next page. The final full-file digest also honors
   pause and Stop before publication; the previous complete index remains
   searchable if the new revision is interrupted. The exact latest managed
-  selection passed 48 tests; clean Windows, native OCR and a new 30,000-page
-  run remain unverified.
+  selection passed 48 tests. A separate current real PdfPig/SQLite run verified
+  all 30,000 synthetic cited pages; [memory and timing](docs/PERFORMANCE_REPORT.md)
+  are one observation, not a matched benchmark. Clean Windows and native OCR
+  remain unverified.
 - Single-file emulator recovery review does not touch live saves. Equal
   content is not proof of ownership, and no automatic publication or
   rollback has been enabled.
