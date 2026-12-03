@@ -5,6 +5,7 @@ import uuid
 import os
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -117,15 +118,96 @@ class ShardEvidence(unittest.TestCase):
     def test_isolation_uses_allowlisted_environment_only(self):
         os.environ["PARUX_LIVE_OPT_IN_SENTINEL"] = "reject"
         os.environ["OPENAI_API_KEY"] = "inert-synthetic-value"
+        os.environ["ASPNETCORE_TEST_CONTENTROOT_PARUX_SERVER"] = "/untrusted-ambient-root"
         self.addCleanup(os.environ.pop, "PARUX_LIVE_OPT_IN_SENTINEL", None)
         self.addCleanup(os.environ.pop, "OPENAI_API_KEY", None)
+        self.addCleanup(os.environ.pop, "ASPNETCORE_TEST_CONTENTROOT_PARUX_SERVER", None)
         root = Path(self.temp.name)
-        env = shards.harness_env(Path("/software/dotnet"), root)
+        env = shards.harness_env(Path("/software/dotnet"), root, Path("/expected-checkout"))
         self.assertFalse(any(key in env for key in ("PARUX_LIVE_OPT_IN_SENTINEL", "OPENAI_API_KEY")))
+        for name, project in shards.MVC_PROJECTS.items():
+            setting = "ASPNETCORE_TEST_CONTENTROOT_" + name.upper().replace(".", "_")
+            self.assertEqual(env[setting], str(Path("/expected-checkout") / project.parent))
         for key in ("HOME", "XDG_DATA_HOME", "TMPDIR", "PARUX_DATA_ROOT"):
             self.assertEqual(Path(env[key]).parent, root)
 
+    def make_mvc_checkout(self):
+        repo = Path(self.temp.name) / "mvc"
+        repo.mkdir()
+        subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+        mapping = {}
+        for name, project in shards.MVC_PROJECTS.items():
+            location = repo / project
+            location.parent.mkdir(parents=True)
+            location.write_text("<Project />")
+            mapping[f"{name}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"] = str(location.parent)
+        subprocess.run(["git", "-C", str(repo), "add", "--", "src"], check=True)
+        (repo / shards.MVC_MANIFEST).parent.mkdir(parents=True)
+        return repo, mapping
+
+    def write_manifest(self, repo, value):
+        data = value if isinstance(value, bytes) else json.dumps(value).encode()
+        (repo / shards.MVC_MANIFEST).write_bytes(data)
+        return hashlib.sha256(data).hexdigest()
+
+    def test_mvc_manifest_validates_exact_tracked_canonical_roots_and_supplied_bytes(self):
+        repo, mapping = self.make_mvc_checkout()
+        digest = self.write_manifest(repo, mapping)
+        self.assertEqual(shards.validate_mvc_manifest(repo, digest), digest)
+        with self.assertRaisesRegex(ValueError, "SHA-256 differs"):
+            shards.validate_mvc_manifest(repo, "0" * 64)
+        subprocess.run(["git", "-C", str(repo), "rm", "--cached", "src/PaRuX.Server/PaRuX.Server.csproj"],
+                       check=True, capture_output=True)
+        with self.assertRaises(subprocess.CalledProcessError):
+            shards.validate_mvc_manifest(repo, digest)
+
+    def test_mvc_manifest_rejects_external_relative_or_nonliteral_paths_even_with_matching_hash(self):
+        repo, mapping = self.make_mvc_checkout()
+        key = next(iter(mapping))
+        for foreign in ("/different/source/src/PaRuX.Server", "src/PaRuX.Server",
+                        mapping[key] + "/", mapping[key].replace("/src/", "/src/../src/")):
+            with self.subTest(foreign=foreign), self.assertRaisesRegex(ValueError, "does not equal"):
+                shards.validate_mvc_manifest(repo, self.write_manifest(repo, {**mapping, key: foreign}))
+
+    def test_mvc_manifest_rejects_duplicate_keys_names_missing_mappings_and_alias_versions(self):
+        repo, mapping = self.make_mvc_checkout()
+        keys = tuple(mapping)
+        duplicate_key = json.dumps(mapping)[:-1] + ", " + json.dumps(keys[0]) + ": " + json.dumps(mapping[keys[0]]) + "}"
+        duplicate_name = dict(mapping)
+        del duplicate_name[keys[-1]]
+        duplicate_name[keys[0].replace("Version=1", "Version=2")] = mapping[keys[0]]
+        noncanonical_version = {k.replace("Version=1", "Version=00001"): v for k, v in mapping.items()}
+        for wrong in (duplicate_key.encode(), duplicate_name, noncanonical_version, {keys[0]: mapping[keys[0]]}, []):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                shards.validate_mvc_manifest(repo, self.write_manifest(repo, wrong))
+
+    def test_mvc_manifest_rejects_linked_manifest_or_source_even_for_literal_mapping(self):
+        repo, mapping = self.make_mvc_checkout()
+        manifest = repo / shards.MVC_MANIFEST
+        digest = self.write_manifest(repo, mapping)
+        linked_target = manifest.with_name("moved.json")
+        manifest.rename(linked_target)
+        manifest.symlink_to(linked_target.name)
+        with self.assertRaisesRegex(ValueError, "manifest must be canonical"):
+            shards.validate_mvc_manifest(repo, digest)
+        manifest.unlink()
+        linked_target.rename(manifest)
+
+        expected_root = (repo / shards.MVC_PROJECTS["PaRuX.Server"]).parent
+        copied_root = expected_root.with_name("Alias")
+        expected_root.rename(copied_root)
+        expected_root.symlink_to(copied_root.name, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "project is not canonical"):
+            shards.validate_mvc_manifest(repo, digest)
+
+    def test_mvc_manifest_hash_changes_the_id_of_the_same_discovery_plan(self):
+        scope = shards.discovery(listing(M, S))
+        a, _, _ = shards.build_plan(scope, 120, "a" * 40, "b" * 64, "c" * 64)
+        b, _, _ = shards.build_plan(scope, 120, "a" * 40, "b" * 64, "d" * 64)
+        self.assertNotEqual(a, b)
+
     def make_batch(self, number, rows, reported=None, terminal=True, commit="a" * 40, digest="b" * 64,
+                   mvc_digest="e" * 64,
                    displays=(M, S, B + ".Second")):
         root = Path(self.temp.name)
         repo = root / "synthetic-repo"
@@ -137,7 +219,7 @@ class ShardEvidence(unittest.TestCase):
         disc.mkdir()
         (disc / "run.log").write_text(listing_text)
         counts = shards.discovery(listing_text)
-        plan_id, groups, _ = shards.build_plan(counts, 1, commit, digest)
+        plan_id, groups, _ = shards.build_plan(counts, 1, commit, digest, mvc_digest)
         phase = batch / f"shard-{number:03d}"
         phase.mkdir()
         states = shards.Counter(state for _, state in rows)
@@ -155,6 +237,7 @@ class ShardEvidence(unittest.TestCase):
                             if shards.display_method(display).rsplit(".", 1)[0] in groups[number - 1])
         summary = {"schema": shards.BATCH_SCHEMA, "checkout": str(repo), "commit": commit,
                    "assembly_sha256": digest, "rows_per_shard": 1,
+                   "mvc_manifest_sha256": mvc_digest, "mvc_binding": shards.MVC_BINDING,
                    "selection": "plan", "mode": "run", "discovery_complete": True,
                    "discovery_process": {"exit": 0, "abort": None}, "batch_id": batch.name,
                    "discovery_sha256": hashlib.sha256(listing_text.encode()).hexdigest(),
@@ -168,7 +251,7 @@ class ShardEvidence(unittest.TestCase):
         return batch, repo
 
     def merge(self, roots, repo):
-        return shards.merge_batches(roots, repo, "a" * 40, "b" * 64, 1)
+        return shards.merge_batches(roots, repo, "a" * 40, "b" * 64, "e" * 64, 1)
 
     def test_nonoverlapping_offsets_merge_in_any_order_but_missing_shards_do_not_pass(self):
         one, repo = self.make_batch(1, [(M, "Passed"), (S, "Passed")])
@@ -211,9 +294,19 @@ class ShardEvidence(unittest.TestCase):
         for bad in (one, self.make_batch(1, [(M, "Passed"), (S, "Passed")])[0],
                     self.make_batch(2, second, commit="c" * 40)[0],
                     self.make_batch(2, second, digest="d" * 64)[0],
+                    self.make_batch(2, second, mvc_digest="f" * 64)[0],
                     self.make_batch(2, second, displays=(M + "(x: 2)", S, B + ".Second"))[0]):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.merge([one, bad], repo)
+
+    def test_old_assembly_only_schema_cannot_be_merged_into_mvc_bound_batches(self):
+        batch, repo = self.make_batch(1, [(M, "Passed"), (S, "Passed")])
+        index = batch / "summary.json"
+        summary = json.loads(index.read_text())
+        summary["schema"] = "parux-linux-shards-v2"
+        index.write_text(json.dumps(summary))
+        with self.assertRaisesRegex(ValueError, "mixed or nonmergeable batch identity"):
+            self.merge([batch], repo)
 
     def test_summary_pass_cannot_replace_real_raw_results_or_contradict_them(self):
         one, repo = self.make_batch(1, [(M, "Passed"), (S, "Passed")])
