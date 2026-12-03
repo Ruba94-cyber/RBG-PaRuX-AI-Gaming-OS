@@ -28,6 +28,7 @@
     {"id": "complete-security-review", "gate": "security", "status": "NOT RUN"},
     {"id": "matched-gaming-fps", "gate": "performance", "status": "BLOCKED"},
     {"id": "clean-package-lifecycle", "gate": "packaging", "status": "BLOCKED"},
+    {"id": "candidate-android-16k-native-libraries", "gate": "packaging", "status": "NOT RUN"},
     {"id": "release-documents", "gate": "documentation", "status": "NOT RUN"},
     {"id": "candidate-main-and-branches", "gate": "repository", "status": "NOT RUN"}
   ]
