@@ -49,7 +49,7 @@ public sealed class KnowledgeAnnTests : IDisposable
         return c;
     }
 
-    private void Seed(string source, int count, int offset)
+    private void Seed(string source, int count, int offset, string? fileName = null)
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
@@ -58,7 +58,7 @@ public sealed class KnowledgeAnnTests : IDisposable
         file.CommandText = @"INSERT INTO kn_files(source_id,path,name,size,mtime_ticks,hash,tier,indexed_utc)
 VALUES($s,$p,$p,1,1,'hash','text','2026-01-01'); SELECT last_insert_rowid();";
         file.Parameters.AddWithValue("$s", source);
-        file.Parameters.AddWithValue("$p", source + ".txt");
+        file.Parameters.AddWithValue("$p", fileName ?? source + ".txt");
         long fileId = Convert.ToInt64(file.ExecuteScalar());
         for (int i = 0; i < count; i++)
         {
@@ -158,6 +158,104 @@ VALUES($s,$p,$p,1,1,'hash','text','2026-01-01'); SELECT last_insert_rowid();";
         cmd.ExecuteNonQuery();
         Assert.False(index.AnnStatus(allowed).Active);
         Assert.Equal(10, index.Search("q120", KnowledgeSearchMode.Semantic, 10, allowed).Count);
+    }
+
+    [Fact]
+    public void Committed_source_move_drops_the_scoped_graph_on_search_and_does_not_leak_rows()
+    {
+        using var index = Create();
+        Seed("old", 512, 0);
+        var oldScope = new[] { "old" };
+        var newScope = new[] { "new" };
+        Assert.True(index.CompareAnn(Queries, 5, oldScope, default, Passing).Active);
+
+        using (var c = Open())
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "UPDATE kn_files SET source_id=$target WHERE source_id=$original;";
+            cmd.Parameters.AddWithValue("$target", "new");
+            cmd.Parameters.AddWithValue("$original", "old");
+            Assert.Equal(1, cmd.ExecuteNonQuery());
+        }
+
+        // Search is the first observer of the committed change, not AnnStatus.
+        Assert.Empty(index.Search("q120", KnowledgeSearchMode.Semantic, 5, oldScope));
+        KnowledgeAnnStatus status = index.AnnStatus(oldScope);
+        Assert.False(status.Active);
+        Assert.Contains("Corpus", status.Reason, StringComparison.Ordinal);
+        var visible = index.Search("q120", KnowledgeSearchMode.Semantic, 5, newScope);
+        Assert.Equal(5, visible.Count);
+        Assert.Equal("old:120", visible[0].Text); // Same fixture contents, new source ownership.
+        Assert.All(visible, hit => Assert.Equal("old.txt", hit.FileName));
+    }
+
+    [Fact]
+    public void Committed_increment_during_graph_comparison_refuses_stale_publication()
+    {
+        using var index = Create();
+        Seed("allowed", 512, 0);
+        var scope = new[] { "allowed" };
+        bool compared = false;
+        KnowledgeAnnStatus result = index.CompareAnn(Queries, 5, scope, default,
+            (exact, graph, probes, k, token) =>
+            {
+                compared = true;
+                Seed("allowed", 1, 512, fileName: "increment.txt");
+                return Passing(exact, graph, probes, k, token);
+            });
+
+        Assert.True(compared);
+        Assert.False(result.Active);
+        Assert.Equal(512, result.Vectors); // The measured snapshot did not include the committed increment.
+        Assert.Contains("Corpus changed during comparison", result.Reason, StringComparison.Ordinal);
+        Assert.False(index.AnnStatus(scope).Active);
+        var latest = Assert.Single(index.Search("q512", KnowledgeSearchMode.Semantic, 1, scope));
+        Assert.Equal("increment.txt", latest.FileName);
+    }
+
+    [Fact]
+    public void Increment_across_exact_graph_cap_falls_back_to_current_exact_results()
+    {
+        using var index = Create(new KnowledgeIndexOptions
+        {
+            // Two float components in exact+ANN plus per-node overhead, for exactly 512 graph rows.
+            Plan = KnowledgeResourcePlan.For(KnowledgeProfile.Eco, 4) with
+            {
+                ManagedMemoryBudgetBytes = 8L * 512 * (4096 + 8 * 2)
+            }
+        });
+        Seed("allowed", 512, 0);
+        var scope = new[] { "allowed" };
+        var atCap = index.CompareAnn(Queries, 5, scope, default, Passing);
+        Assert.True(atCap.Active);
+        Assert.Equal("hnsw", atCap.Strategy);
+        Assert.Equal(512, atCap.Vectors);
+
+        Seed("allowed", 1, 512, fileName: "increment.txt");
+        var beyondCap = index.CompareAnn(Queries, 5, scope, default,
+            (_, _, _, _, _) => throw new InvalidOperationException("Graph comparison must not run above its cap."));
+        Assert.False(beyondCap.Active);
+        Assert.Equal(513, beyondCap.Vectors);
+        Assert.Contains("Not enough partitions", beyondCap.Reason, StringComparison.Ordinal);
+        Assert.False(index.AnnStatus(scope).Active);
+        Assert.Equal("increment.txt", Assert.Single(index.Search("q512", KnowledgeSearchMode.Semantic, 1, scope)).FileName);
+    }
+
+    [Fact]
+    public void An_uncalibrated_k_or_empty_scope_uses_exact_results_without_replacing_the_approved_graph()
+    {
+        using var index = Create();
+        Seed("allowed", 512, 0);
+        var scope = new[] { "allowed" };
+        var exact = index.Search("q120", KnowledgeSearchMode.Semantic, 7, scope)
+            .Select(hit => (hit.ChunkId, hit.Score)).ToArray();
+        Assert.Equal(7, exact.Length);
+
+        Assert.True(index.CompareAnn(Queries, 5, scope, default, Passing).Active);
+        Assert.Empty(index.Search("q120", KnowledgeSearchMode.Semantic, 5, Array.Empty<string>()));
+        Assert.Equal(exact, index.Search("q120", KnowledgeSearchMode.Semantic, 7, scope)
+            .Select(hit => (hit.ChunkId, hit.Score)).ToArray());
+        Assert.True(index.AnnStatus(scope).Active);
     }
 
     [Fact]
