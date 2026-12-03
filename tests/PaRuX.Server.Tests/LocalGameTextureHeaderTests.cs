@@ -86,6 +86,88 @@ public sealed class LocalGameTextureHeaderTests
         Assert.Equal(0, source.Position);
     }
 
+    [Theory]
+    [InlineData(24, 0x00, 0)]
+    [InlineData(24, 0x30, 7)]
+    [InlineData(32, 0x20, 0)]
+    [InlineData(32, 0x28, 255)]
+    public async Task Tga_reports_plausible_structure_and_reads_only_eighteen_bytes(
+        int bitsPerPixel, int descriptor, int imageIdLength)
+    {
+        using var source = new MemoryStream(TgaBytes(bitsPerPixel, descriptor, imageIdLength));
+        var header = await LocalGameTextureHeader.InspectTgaAsync(source);
+        Assert.Equal(new TgaTextureHeader(3, 2, bitsPerPixel), header);
+        Assert.Equal(18, source.Position);
+        Assert.True(source.CanRead);
+    }
+
+    [Theory]
+    [InlineData(1, 1)] // declares a palette
+    [InlineData(2, 10)] // compressed (not supported by this inspector)
+    [InlineData(2, 3)] // grayscale (not supported by this inspector)
+    [InlineData(2, 0)] // no image
+    [InlineData(6, 1)] // claims palette metadata despite no color map
+    [InlineData(12, 0)] // width zero
+    [InlineData(15, 65)] // height exceeds inspection limit
+    [InlineData(16, 16)] // unsupported pixel depth
+    [InlineData(17, 0x40)] // reserved descriptor bit
+    [InlineData(17, 8)] // incompatible attribute bit count in 24-bit layout
+    public async Task Tga_refuses_layouts_outside_the_narrow_subset_without_reading_pixels(int offset, byte value)
+    {
+        byte[] bytes = TgaBytes(24, 0, 0);
+        bytes[offset] = value;
+        using var source = new MemoryStream(bytes);
+        await Assert.ThrowsAsync<InvalidDataException>(() => LocalGameTextureHeader.InspectTgaAsync(source).AsTask());
+        Assert.Equal(18, source.Position);
+    }
+
+    [Theory]
+    [InlineData(17)]
+    [InlineData(18)]
+    [InlineData(40)]
+    public async Task Tga_refuses_short_header_or_insufficient_declared_image_length(int length)
+    {
+        byte[] fixture = TgaBytes(32, 8, 8);
+        using var source = new MemoryStream(fixture.AsSpan(0, length).ToArray());
+        await Assert.ThrowsAsync<InvalidDataException>(() => LocalGameTextureHeader.InspectTgaAsync(source).AsTask());
+        Assert.True(source.Position <= 18);
+    }
+
+    [Fact]
+    public async Task Tga_compares_length_from_the_actual_header_offset()
+    {
+        byte[] fixture = TgaBytes(24, 0, 0);
+        using var source = new MemoryStream(new byte[24 + fixture.Length - 1]);
+        source.Position = 24;
+        source.Write(fixture, 0, fixture.Length - 1);
+        source.Position = 24;
+        await Assert.ThrowsAsync<InvalidDataException>(() => LocalGameTextureHeader.InspectTgaAsync(source).AsTask());
+        Assert.Equal(42, source.Position);
+    }
+
+    [Fact]
+    public async Task Tga_cancellation_reads_no_bytes()
+    {
+        using var source = new MemoryStream(TgaBytes(32, 8, 0));
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            LocalGameTextureHeader.InspectTgaAsync(source, cancellation.Token).AsTask());
+        Assert.Equal(0, source.Position);
+    }
+
+    private static byte[] TgaBytes(int bitsPerPixel, int descriptor, int imageIdLength)
+    {
+        byte[] fixture = new byte[18 + imageIdLength + 3 * 2 * (bitsPerPixel / 8)];
+        fixture[0] = (byte)imageIdLength;
+        fixture[2] = 2;
+        fixture[12] = 3;
+        fixture[14] = 2;
+        fixture[16] = (byte)bitsPerPixel;
+        fixture[17] = (byte)descriptor;
+        return fixture;
+    }
+
     private static byte[] Header(string encoding, int length, bool fourCcFlag = true)
     {
         byte[] fixture = new byte[length];

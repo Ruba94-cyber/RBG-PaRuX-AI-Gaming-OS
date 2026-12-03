@@ -54,53 +54,68 @@ internal static class GameAssetModStudioDialog
             }
             catch (Exception) { original.Text = string.Empty; }
         };
-        using var ddsLifetime = new CancellationTokenSource();
-        CancellationToken ddsCancellation = ddsLifetime.Token;
-        var inspectDds = new Button
+        using var textureInspectorLifetime = new CancellationTokenSource();
+        CancellationToken textureInspectorCancellation = textureInspectorLifetime.Token;
+        var inspectTexture = new Button
         {
-            Content = T("Inspect DDS header (read-only)", "Ispeziona intestazione DDS (sola lettura)"),
+            Content = T("Inspect DDS / TGA header (read-only)", "Ispeziona intestazione DDS / TGA (sola lettura)"),
             MinHeight = 44
         };
-        AutomationProperties.SetAutomationId(inspectDds, "GameAssetStudio_InspectDds");
-        var ddsStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
-        AutomationProperties.SetAutomationId(ddsStatus, "GameAssetStudio_DdsStatus");
-        AutomationProperties.SetLiveSetting(ddsStatus, AutomationLiveSetting.Polite);
-        inspectDds.Click += async (_, _) =>
+        // Retain the existing inspector automation IDs for desktop QA.
+        AutomationProperties.SetAutomationId(inspectTexture, "GameAssetStudio_InspectDds");
+        var textureStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(textureStatus, "GameAssetStudio_DdsStatus");
+        AutomationProperties.SetLiveSetting(textureStatus, AutomationLiveSetting.Polite);
+        inspectTexture.Click += async (_, _) =>
         {
-            if (ddsCancellation.IsCancellationRequested) return;
-            inspectDds.IsEnabled = false;
+            if (textureInspectorCancellation.IsCancellationRequested) return;
+            inspectTexture.IsEnabled = false;
             try
             {
                 var picker = new FileOpenPicker();
                 picker.FileTypeFilter.Add(".dds");
+                picker.FileTypeFilter.Add(".tga");
                 WinRT.Interop.InitializeWithWindow.Initialize(picker,
                     WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
                 var file = await picker.PickSingleFileAsync();
-                ddsCancellation.ThrowIfCancellationRequested();
+                textureInspectorCancellation.ThrowIfCancellationRequested();
                 if (file is null) return;
-                await using FileStream source = OpenLocalDds(file.Path);
-                DdsTextureHeader header = await LocalGameTextureHeader.InspectDdsAsync(source, ddsCancellation);
-                ddsCancellation.ThrowIfCancellationRequested();
-                string format = header.RecognizedFormat ?? T("pixel format not recognized", "formato pixel non riconosciuto");
-                ddsStatus.Text = T(
-                    $"DDS header: {header.Width} × {header.Height}, {format}. Pixels were not read. DDS editing and preview are unavailable; mod-loader compatibility was not verified.",
-                    $"Intestazione DDS: {header.Width} × {header.Height}, {format}. I pixel non sono stati letti. Modifica e anteprima DDS non sono disponibili; la compatibilità con il mod loader non è stata verificata.");
-                ddsStatus.Visibility = Visibility.Visible;
+                await using FileStream source = OpenLocalTexture(file.Path);
+                string metadata;
+                if (Path.GetExtension(file.Path).Equals(".tga", StringComparison.OrdinalIgnoreCase))
+                {
+                    TgaTextureHeader header = await LocalGameTextureHeader.InspectTgaAsync(source, textureInspectorCancellation);
+                    metadata = T(
+                        $"Plausible TGA structure: {header.Width} × {header.Height}, uncompressed {header.BitsPerPixel}-bit true color. The file format is not verified.",
+                        $"Struttura TGA plausibile: {header.Width} × {header.Height}, colore a {header.BitsPerPixel} bit non compresso. Il formato del file non è stato verificato.");
+                }
+                else
+                {
+                    DdsTextureHeader header = await LocalGameTextureHeader.InspectDdsAsync(source, textureInspectorCancellation);
+                    string format = header.RecognizedFormat ?? T("pixel format not recognized", "formato pixel non riconosciuto");
+                    metadata = T($"DDS header: {header.Width} × {header.Height}, {format}.",
+                        $"Intestazione DDS: {header.Width} × {header.Height}, {format}.");
+                }
+                textureInspectorCancellation.ThrowIfCancellationRequested();
+                textureStatus.Text = metadata + " " + T(
+                    "Pixels were not read. Editing and preview are unavailable; mod-loader compatibility was not verified.",
+                    "I pixel non sono stati letti. Modifica e anteprima non sono disponibili; la compatibilità con il mod loader non è stata verificata.");
+                textureStatus.Visibility = Visibility.Visible;
             }
-            catch (OperationCanceledException) when (ddsCancellation.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (textureInspectorCancellation.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
                 ArgumentException or NotSupportedException or System.Runtime.InteropServices.COMException or
                 System.Security.SecurityException)
             {
-                if (ddsCancellation.IsCancellationRequested) return;
-                ddsStatus.Text = T(
-                    "Could not inspect the DDS header. Choose a readable local DDS file within the supported dimension limits.",
-                    "Impossibile ispezionare l’intestazione DDS. Scegli un file DDS locale leggibile con dimensioni entro i limiti supportati.");
-                ddsStatus.Visibility = Visibility.Visible;
+                if (textureInspectorCancellation.IsCancellationRequested) return;
+                textureStatus.Text = T(
+                    "Could not inspect the texture header. Choose a readable local DDS or an uncompressed 24/32-bit true-color TGA within the supported limits.",
+                    "Impossibile ispezionare l’intestazione. Scegli un file locale DDS o TGA a colori a 24/32 bit non compresso, leggibile ed entro i limiti supportati.");
+                textureStatus.Visibility = Visibility.Visible;
             }
             finally
             {
-                if (!ddsCancellation.IsCancellationRequested) inspectDds.IsEnabled = true;
+                if (!textureInspectorCancellation.IsCancellationRequested) inspectTexture.IsEnabled = true;
             }
         };
         var relative = new TextBox
@@ -139,8 +154,8 @@ internal static class GameAssetModStudioDialog
         panel.Children.Add(game);
         panel.Children.Add(original);
         panel.Children.Add(browse);
-        panel.Children.Add(inspectDds);
-        panel.Children.Add(ddsStatus);
+        panel.Children.Add(inspectTexture);
+        panel.Children.Add(textureStatus);
         panel.Children.Add(relative);
         panel.Children.Add(prompt);
         panel.Children.Add(offline);
@@ -153,7 +168,7 @@ internal static class GameAssetModStudioDialog
             CloseButtonText = T("Cancel", "Annulla"),
             DefaultButton = ContentDialogButton.Close
         };
-        ask.Closing += (_, _) => ddsLifetime.Cancel();
+        ask.Closing += (_, _) => textureInspectorLifetime.Cancel();
         if (await ask.ShowAsync() != ContentDialogResult.Primary) return;
         if (offline.IsChecked != true || string.IsNullOrWhiteSpace(game.Text) ||
             string.IsNullOrWhiteSpace(relative.Text) || string.IsNullOrWhiteSpace(prompt.Text) ||
@@ -268,17 +283,18 @@ internal static class GameAssetModStudioDialog
             await GameModDropInDialog.OfferInstallAsync(root, saved.Value);
     }
 
-    private static FileStream OpenLocalDds(string? selectedPath)
+    private static FileStream OpenLocalTexture(string? selectedPath)
     {
         if (string.IsNullOrWhiteSpace(selectedPath) || !Path.IsPathFullyQualified(selectedPath) ||
             selectedPath.StartsWith(@"\\", StringComparison.Ordinal) ||
-            !Path.GetExtension(selectedPath).Equals(".dds", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The selected DDS is not an available local file.");
+            (!Path.GetExtension(selectedPath).Equals(".dds", StringComparison.OrdinalIgnoreCase) &&
+             !Path.GetExtension(selectedPath).Equals(".tga", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("The selected texture is not an available local file.");
 
         string path = Path.GetFullPath(selectedPath);
         string root = Path.GetPathRoot(path)!;
         if (new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
-            throw new InvalidDataException("The selected DDS is not on a local drive.");
+            throw new InvalidDataException("The selected texture is not on a local drive.");
 
         // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: data may still be remote.
         // RECALL_ON_OPEN is enumeration-only and shares its bit with EA.
@@ -293,9 +309,9 @@ internal static class GameAssetModStudioDialog
             directories.Push(directory);
         foreach (string directory in directories)
             if ((File.GetAttributes(directory) & unsupported) != 0)
-                throw new InvalidDataException("The selected DDS path uses an unavailable or redirected directory.");
+                throw new InvalidDataException("The selected texture path uses an unavailable or redirected directory.");
         if ((File.GetAttributes(path) & (unsupported | FileAttributes.Directory)) != 0)
-            throw new InvalidDataException("The selected DDS is not an available regular local file.");
+            throw new InvalidDataException("The selected texture is not an available regular local file.");
 
         // Disable FileStream's read-ahead buffer, so this action requests only
         // the header bytes directly from the selected file.
