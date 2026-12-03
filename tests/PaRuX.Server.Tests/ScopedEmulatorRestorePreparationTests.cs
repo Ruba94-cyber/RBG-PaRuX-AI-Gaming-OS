@@ -88,6 +88,85 @@ public sealed class ScopedEmulatorRestorePreparationTests : IDisposable
         CheckGameUnchanged(f);
     }
 
+    [Fact]
+    public async Task Reopens_the_same_durable_checkpoint_without_writing_any_game_save()
+    {
+        var f = await Setup();
+        var prepared = await Prepare(f);
+        var first = await Checkpoint(f, prepared);
+        string published = Path.Combine(f.Stage, prepared.OperationId.ToString("N"));
+        var persisted = ScopedEmulatorRestoreJournal.Read(published, prepared.OperationId, default);
+        Assert.NotNull(persisted);
+        Assert.Equal(ScopedEmulatorRestoreJournal.Phase.Prepared, persisted.Stage);
+        Assert.Equal(first.CheckpointSha256, persisted.FileSha256);
+
+        var reopened = new GameSaveBackupService(Path.GetDirectoryName(f.Stage)!, () => false, () => default);
+        Assert.Equal(first, await Checkpoint(f with { Backup = reopened }, prepared));
+        Assert.Single(Directory.GetFiles(published, "checkpoint-*.json"));
+        CheckGameUnchanged(f);
+    }
+
+    [Theory]
+    [InlineData("001.before")]
+    [InlineData("000.after")]
+    [InlineData("manifest.json")]
+    public async Task Same_length_staged_mutation_refuses_checkpoint(string leaf)
+    {
+        var f = await Setup();
+        var prepared = await Prepare(f);
+        string ready = Path.Combine(f.Stage, prepared.OperationId.ToString("N"));
+        string path = Path.Combine(ready, leaf);
+        byte[] bytes = File.ReadAllBytes(path);
+        bytes[^1] ^= 1;
+        File.WriteAllBytes(path, bytes);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Checkpoint(f, prepared));
+        Assert.Null(ScopedEmulatorRestoreJournal.Read(ready, prepared.OperationId, default));
+        CheckGameUnchanged(f);
+    }
+
+    [Fact]
+    public async Task Retry_refuses_changed_live_save_and_preserves_existing_checkpoint()
+    {
+        var f = await Setup();
+        var prepared = await Prepare(f);
+        var first = await Checkpoint(f, prepared);
+        string dest = Path.Combine(f.Folder, "progress.dat");
+        File.WriteAllText(dest, "foreign bytes");
+        string ready = Path.Combine(f.Stage, prepared.OperationId.ToString("N"));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => Checkpoint(f, prepared));
+        Assert.Equal(first.CheckpointSha256, ScopedEmulatorRestoreJournal.Read(ready, prepared.OperationId, default)?.FileSha256);
+        Assert.Equal("foreign bytes", File.ReadAllText(dest));
+        Assert.False(File.Exists(Path.Combine(f.Folder, "missing.dat")));
+    }
+
+    [Fact]
+    public async Task Checkpoint_requires_exact_confirmation_and_refuses_cancellation_or_changed_archive()
+    {
+        var f = await Setup();
+        var prepared = await Prepare(f);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Checkpoint(f, prepared, confirmed: false));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Checkpoint(f, prepared, reviewed: new string('0', 64)));
+        using var cancellation = new CancellationTokenSource();
+        int idleChecks = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Checkpoint(f, prepared,
+            gameRunning: () => { if (++idleChecks == 4) cancellation.Cancel(); return false; }, ct: cancellation.Token));
+        Assert.Equal(4, idleChecks);
+
+        string archive = Path.Combine(Path.GetDirectoryName(f.Stage)!, "save-" + f.Archive.Id + ".zip");
+        using (var stream = File.OpenWrite(archive)) stream.WriteByte(0);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Checkpoint(f, prepared));
+        string ready = Path.Combine(f.Stage, prepared.OperationId.ToString("N"));
+        Assert.Null(ScopedEmulatorRestoreJournal.Read(ready, prepared.OperationId, default));
+        CheckGameUnchanged(f);
+    }
+
+    private static Task<GameSaveBackupService.ScopedRestoreCheckpoint> Checkpoint(Fixture f,
+        GameSaveBackupService.ScopedRestorePreparation prepared, bool confirmed = true,
+        string? reviewed = null, Func<bool>? gameRunning = null, CancellationToken ct = default) =>
+        f.Backup.CheckpointScopedEmulatorRestoreAsync(f.Library, prepared, reviewed ?? f.Fingerprint, confirmed,
+            gameRunning ?? (() => false), ct);
+
     private sealed record Fixture(GameSaveBackupService Backup, ManualGameLibrary Library, string Game,
         string Folder, string Stage, GameSaveBackupDto Archive, string Fingerprint);
 
