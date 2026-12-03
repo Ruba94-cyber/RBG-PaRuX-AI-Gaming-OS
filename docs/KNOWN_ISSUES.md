@@ -9,8 +9,10 @@ and the [release dashboard](RELEASE_READINESS.md).
 - [#10 Playnite focus and verified launch](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/issues/10)
   and [#11 HDR, VRR and restoration](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/issues/11):
   still open; real native lifecycle and physical evidence are missing.
-- Scoped emulator restore can review a same-game verified archive, but has no writer;
-  general mod disable/re-enable with real loaders and transactional behavior still needs work.
+- Scoped emulator restore can verify the same-game review and stage its exact before/after bytes, but
+  has no writer. A standalone native create-only fixture is prepared, not run on Windows.
+  Managed ZIP prerequisites are verified on install/restore; general disable/re-enable and real loader
+  acceptance remain open.
 - Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
   and legacy slide visibility remains incomplete. Portable citation tests do not validate those capabilities.
 - Windows speaker playback remains buffered in Settings. Native Stop and audible first-audio targets

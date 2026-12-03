@@ -157,3 +157,16 @@ polling leases. It was not omitted: a separate regression now verifies
 lease cleanup across both Jobs and Gallery. The failed run measured
 2,684/3,550 branches (75.61%); that number is diagnostic only, still below
 90%, and does not replace the prior passing-subset measurement.
+
+### Exact follow-up after retaining the Android lease assertion
+
+Exact `251f634cb30e95df89c300537e375d3be9dfda23` produced **1,717 pass,
+zero fail, two explicit skips** among 1,719 discovered cases. The Android
+contract now requires both surfaces to release their own lease and was kept
+in the instrumented filter. The present Windows device probe and explicit
+large corpus opt-in were skipped in this run (the separate 30,000-page PDF
+case was executed). The same five Core type patterns measured **2,684 /
+3,550 branches (75.61%)**. This is below the 90% target; the separate Playnite
+folder-lock diagnostic is kept outside the numeric subset but still recorded.
+The full managed suite attempt at this revision was interrupted and does
+not inherit the scoped run's result.

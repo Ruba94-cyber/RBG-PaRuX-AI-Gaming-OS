@@ -7,12 +7,13 @@ response with zero matches. The older `7f95be5f` technical build must not
 be carried forward. No physical paired-device acceptance.
 
 Latest [instrumented managed regression](docs/validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md):
-exact `5cfef36f`, 1,642 selected Linux tests passed, one native device probe
-skipped and 2,640/3,548 branches (74.41%). The measured critical scope is below 90%. Keep the separate
-Playnite lock assertion in the standard diagnostic and rerun it on Windows
-without changing its behavior. The expanded standard test recorded
-1,642 PASS, one Playnite FAIL and the one Windows device-ID skip. Check evidence at the revision
-that ran; do not add overlapping selections or infer native coverage.
+exact `251f634c`, 1,717 passed, two explicitly skipped and 2,684/3,550
+branches (75.61%). The measured scope is below 90%. A separately attempted
+full managed Linux test aborted after 3,338 PASS / 57 FAIL / 6 SKIP.
+An isolated rerun of the last class recorded around the abort passed 7/7;
+the root cause is not established. Earlier unchanged Playnite exclusive
+folder diagnostic remains separate and requires Windows. Evidence remains
+specific to each revision and does not certify native tests.
 
 Newest managed source protects in-flight vector regeneration and ordinary
 folder index work when Gaming starts (`f33b98d3`, `8e616566`); manual

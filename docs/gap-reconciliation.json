@@ -551,5 +551,12 @@
     "review_commit": "5cfef36f3323c98e26118bbf387cbcfc7b443d6f",
     "evidence": "Fifty-one GenericExtractorTests passed in the exact selected Linux suite. Current RAG supports bounded common text/data formats and nested subset extraction. A format vocabulary is not universal coverage: RAR, legacy PowerPoint and native decoder containment remain separate known gaps.",
     "next_action": "Maintain exact supported-format acceptance and provenance, add remaining scoped implementations and validate representative native documents with the clean Corporate package."
+  },
+  {
+    "id": "AUD-20261201-2d4f5de3772e9c53",
+    "status": "OPEN",
+    "review_commit": "8931c6187bac37b2694d678c06c0877ff1f1f4a4",
+    "evidence": "Automatic fallback remains hard-disabled; its existing rejection and one-shot grant lifecycle tests were exercised in the selected 334-pass Core regression. Desktop Settings presents only a separate explicit credential catalogue check; that is not a user-reviewed inference request.",
+    "next_action": "Finish the trusted local explicit message-review and delivery flow, validate exact request scope and cancellation with no implicit fallback, then collect the separately authorized native and live-provider evidence."
   }
 ]
