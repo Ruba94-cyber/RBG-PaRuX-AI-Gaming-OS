@@ -46,16 +46,56 @@ public sealed class GamingHardOffTests : IDisposable
         Assert.False(work.Triggered);
     }
 
-    [Fact]
+    private const string ProbeFixturePrerequisite = "Windows System32 PING.EXE or a trusted Unix true executable";
+
+    [AttributeUsage(AttributeTargets.Method)]
+    private sealed class RequiresProbeFixtureAttribute : FactAttribute
+    {
+        public RequiresProbeFixtureAttribute() =>
+            Skip = OptionalPrerequisite.SkipReasonWhenAbsent(
+                FindProbeFixture() is not null, ProbeFixturePrerequisite, OptionalPrerequisite.IsRequired());
+    }
+
+    private static string? FindProbeFixture()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            if (!Path.IsPathFullyQualified(system)) return null;
+            string ping = Path.Combine(system, "PING.EXE");
+            return File.Exists(ping) ? ping : null;
+        }
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsFreeBSD())
+            return null;
+
+        // Only a fixed system no-op; never search PATH or invoke a shell.
+        foreach (string candidate in new[] { "/usr/bin/true", "/bin/true" })
+        {
+            try
+            {
+                const UnixFileMode execute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+                if (File.Exists(candidate) && (File.GetUnixFileMode(candidate) & execute) != 0)
+                    return candidate;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
+        }
+        return null;
+    }
+
+    [RequiresProbeFixture]
     public async Task The_performance_probe_refuses_to_launch_a_llama_server_while_gaming_mode_is_active()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
         using IDisposable state = LocalAiPaths.UseStateDirForTests(Path.Combine(_work, "state"));
-        // A runtime and a model are both present, so without the gate the probe would start a process.
-        Directory.CreateDirectory(LocalAiPaths.RuntimeVulkanPath);
-        string probeExe = Path.Combine(_work, "probe-runtime.exe");
-        File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "PING.EXE"), probeExe);
-        File.Copy(probeExe, Path.Combine(LocalAiPaths.RuntimeVulkanPath, LocalAiPaths.LlamaServerExecutable));
+        // A runtime and a model are both present in the owned root. No process should be launched.
+        string? fixture = FindProbeFixture();
+        OptionalPrerequisite.AssertAvailable(fixture is not null, ProbeFixturePrerequisite);
+        string runtime = LocalAiPaths.RuntimeVulkanPath;
+        Directory.CreateDirectory(runtime);
+        string probeExe = Path.Combine(runtime, LocalAiPaths.LlamaServerExecutable);
+        File.Copy(fixture!, probeExe);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(probeExe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         string model = Path.Combine(_work, "probe-model.gguf");
         File.WriteAllBytes(model, new byte[16]);
         File.WriteAllText(LocalAiPaths.GameMarkerFile, "{}");
