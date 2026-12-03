@@ -7,7 +7,7 @@ namespace PaRuX.Server.Tests;
 
 /// <summary>
 /// Gaming hard-off for the shared child boundary used by the avatar engine, the CLIP judge and every managed installer,
-/// converter and one-shot AI child. The children are tiny PowerShell sleepers, the Gaming signal is an injected flag driven
+/// converter and one-shot AI child. The children are inert system sleepers; the Gaming signal is an injected flag driven
 /// exactly like the guard drives it (stop through the registry, then reopen).
 /// </summary>
 public sealed class GamingChildScopeHardOffTests : IDisposable
@@ -17,9 +17,40 @@ public sealed class GamingChildScopeHardOffTests : IDisposable
     private bool _gaming;
     private int _spawnCount;
 
-    public GamingChildScopeHardOffTests()
+    private const string SleeperPrerequisite = "Windows PowerShell or a trusted Unix sleep executable";
+
+    [AttributeUsage(AttributeTargets.Method)]
+    private sealed class RequiresGamingSleeperAttribute : FactAttribute
     {
-        Assert.True(OperatingSystem.IsWindows(), "The fake children use Windows PowerShell.");
+        public RequiresGamingSleeperAttribute() =>
+            Skip = OptionalPrerequisite.SkipReasonWhenAbsent(
+                FindSleeper() is not null, SleeperPrerequisite, OptionalPrerequisite.IsRequired());
+    }
+
+    private static string? FindSleeper()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            if (!Path.IsPathFullyQualified(system)) return null;
+            string powerShell = Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe");
+            return File.Exists(powerShell) ? powerShell : null;
+        }
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsFreeBSD())
+            return null;
+
+        // Never consult PATH or spawn a shell for the Unix fixture.
+        foreach (string candidate in new[] { "/usr/bin/sleep", "/bin/sleep" })
+        {
+            try
+            {
+                const UnixFileMode execute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+                if (File.Exists(candidate) && (File.GetUnixFileMode(candidate) & execute) != 0)
+                    return candidate;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
+        }
+        return null;
     }
 
     public void Dispose()
@@ -28,7 +59,16 @@ public sealed class GamingChildScopeHardOffTests : IDisposable
         _registry.StopAll();
         foreach (Process process in _started)
         {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    process.WaitForExit(5_000);
+                }
+            }
+            catch { /* An intentionally refused process never acquired a child handle. */ }
+            finally { process.Dispose(); }
         }
     }
 
@@ -36,20 +76,25 @@ public sealed class GamingChildScopeHardOffTests : IDisposable
 
     private Process NewSleeper()
     {
+        string? executable = FindSleeper();
+        OptionalPrerequisite.AssertAvailable(executable is not null, SleeperPrerequisite);
         Interlocked.Increment(ref _spawnCount);
         var info = new ProcessStartInfo
         {
-            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
-                "WindowsPowerShell", "v1.0", "powershell.exe"),
+            FileName = executable!,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        info.ArgumentList.Add("-NoProfile");
-        info.ArgumentList.Add("-NonInteractive");
-        info.ArgumentList.Add("-Command");
-        info.ArgumentList.Add("Start-Sleep -Seconds 120");
+        if (OperatingSystem.IsWindows())
+        {
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-NonInteractive");
+            info.ArgumentList.Add("-Command");
+            info.ArgumentList.Add("Start-Sleep -Seconds 120");
+        }
+        else info.ArgumentList.Add("120");
         var process = new Process { StartInfo = info };
         _started.Add(process);
         return process;
@@ -67,7 +112,7 @@ public sealed class GamingChildScopeHardOffTests : IDisposable
         _registry.ReopenAll();
     }
 
-    [Fact]
+    [RequiresGamingSleeper]
     public void NoSpawnWhileGamingIsActive_AndTheRefusalIsTyped()
     {
         GamingChildScope scope = NewScope();
@@ -80,7 +125,7 @@ public sealed class GamingChildScopeHardOffTests : IDisposable
         Assert.Equal(0, scope.TrackedCount);
     }
 
-    [Fact]
+    [RequiresGamingSleeper]
     public async Task GamingStart_KillsTheRegisteredChild_AndTheLeaseReportsTheTypedError()
     {
         GamingChildScope scope = NewScope();
@@ -95,7 +140,7 @@ public sealed class GamingChildScopeHardOffTests : IDisposable
         Assert.Throws<UnavailableDuringGamingException>(() => lease.ThrowIfGamingInterrupted());
     }
 
-    [Fact]
+    [RequiresGamingSleeper]
     public async Task CallerCancel_IsNotRewrittenAsGaming()
     {
         GamingChildScope scope = NewScope();
@@ -108,7 +153,7 @@ public sealed class GamingChildScopeHardOffTests : IDisposable
         lease.ThrowIfGamingInterrupted(); // no exception: the caller cancelled, Gaming did not
     }
 
-    [Fact]
+    [RequiresGamingSleeper]
     public async Task AfterGaming_NewChildrenAreAdmittedAgain_AndNothingStartsByItself()
     {
         GamingChildScope scope = NewScope();
