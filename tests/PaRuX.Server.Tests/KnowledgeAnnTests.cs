@@ -17,7 +17,12 @@ public sealed class KnowledgeAnnTests : IDisposable
         public RetrievalEmbeddingIdentity Identity { get; set; } = new("test", "vectors", "1", 2);
         public bool IsAvailable => true;
         public float RelevanceThreshold => -1f;
-        public float[] TryEmbed(string text) => Vector(int.TryParse(text.TrimStart('q'), out int i) ? i : 0);
+        public Action? OnEmbed { get; set; }
+        public float[] TryEmbed(string text)
+        {
+            OnEmbed?.Invoke();
+            return Vector(int.TryParse(text.TrimStart('q'), out int i) ? i : 0);
+        }
         public IReadOnlyList<float[]?> TryEmbedBatch(IReadOnlyList<string> texts) => texts.Select(t => (float[]?)TryEmbed(t)).ToList();
     }
 
@@ -129,6 +134,67 @@ VALUES($s,$p,$p,1,1,'hash','text','2026-01-01'); SELECT last_insert_rowid();";
         Assert.Null(measured.RecallAtK);
         Assert.Contains("Not enough partitions", measured.Reason);
         Assert.Equal(10, index.Search("q120", KnowledgeSearchMode.Semantic, 10, scope).Count);
+    }
+
+    [Fact]
+    public void Committed_revision_during_partition_comparison_refuses_publication_and_retry_compares_current_scope()
+    {
+        using var index = Create(PartitionBudget());
+        Seed("allowed", 2050, 0);
+        string[] scope = ["allowed"];
+
+        int writes = 0;
+        _embedder.OnEmbed = () =>
+        {
+            _embedder.OnEmbed = null;
+            // Partition metadata has been built and the vector reader is closed before the first
+            // probe is embedded. Commit on a separate connection at that exact lifecycle boundary.
+            Seed("allowed", 1, 2600, "increment.txt");
+            writes++;
+        };
+
+        var stale = index.CompareAnn(Queries, 10, scope);
+        Assert.Equal(1, writes);
+        Assert.False(stale.Active);
+        Assert.Equal(2050, stale.Vectors);
+        Assert.Null(stale.RecallAtK);
+        Assert.Contains("Corpus changed during comparison", stale.Reason, StringComparison.Ordinal);
+        Assert.False(index.AnnStatus(scope).Active);
+        // The circular fixture can have near-identical scores. Assert current membership,
+        // not an arbitrary top-one tie winner across different SIMD implementations.
+        var latest = index.Search("q2600", KnowledgeSearchMode.Semantic, 10, scope);
+        Assert.Equal(10, latest.Count);
+        Assert.Contains(latest, hit => hit.FileName == "increment.txt");
+
+        var fresh = index.CompareAnn(Queries, 10, scope);
+        Assert.Equal("partitioned-exact", fresh.Strategy);
+        Assert.Equal(2051, fresh.Vectors);
+        Assert.Equal(3, fresh.Partitions);
+        Assert.Equal(1.0, fresh.RecallAtK); // No assertion that this machine crosses the speed gate.
+    }
+
+    [Fact]
+    public void Insufficient_graph_metadata_budget_refuses_comparison_but_keeps_scoped_exact_results()
+    {
+        using var index = Create(new KnowledgeIndexOptions
+        {
+            Plan = KnowledgeResourcePlan.For(KnowledgeProfile.Eco, 4) with
+            {
+                ManagedMemoryBudgetBytes = 8L * 4095
+            }
+        });
+        Seed("allowed", 512, 0);
+        Seed("unrelated", 16, 120);
+        string[] scope = ["allowed"];
+
+        var result = index.CompareAnn(Queries, 10, scope, default,
+            (_, _, _, _, _) => throw new InvalidOperationException("Comparison cannot run below the metadata budget."));
+        Assert.False(result.Active);
+        Assert.Equal(0, result.Vectors);
+        Assert.Contains("Insufficient configured memory budget", result.Reason, StringComparison.Ordinal);
+        Assert.False(index.AnnStatus(scope).Active);
+        Assert.Equal("allowed:120", Assert.Single(
+            index.Search("q120", KnowledgeSearchMode.Semantic, 1, scope)).Text);
     }
 
     [Fact]
