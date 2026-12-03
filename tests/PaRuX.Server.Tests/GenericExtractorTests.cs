@@ -769,6 +769,40 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
     }
 
+    [Fact]
+    public void Archive_row_budget_applies_in_visible_workbook_order_and_accepts_local_relative_relationships()
+    {
+        const string archiveName = "ordered-workbook.zip";
+        using var package = new MemoryStream();
+        package.Write(WorkbookBytes(shared: true, reverseOrder: true));
+        package.Position = 0;
+        using (var zip = new ZipArchive(package, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            const string name = "xl/_rels/workbook.xml.rels";
+            var entry = zip.GetEntry(name)!;
+            System.Xml.Linq.XDocument relationships;
+            using (var input = entry.Open()) relationships = System.Xml.Linq.XDocument.Load(input);
+            foreach (var relation in relationships.Root!.Elements())
+            {
+                var target = relation.Attribute("Target");
+                if (target?.Value.StartsWith("/xl/", StringComparison.Ordinal) == true)
+                    target.Value = target.Value[4..];
+            }
+            entry.Delete();
+            using var output = zip.CreateEntry(name).Open();
+            relationships.Save(output);
+        }
+        File.WriteAllBytes(P(archiveName), ZipBytes(("ordered.xlsx", package.ToArray())));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName), new ExtractionLimits(MaxSpreadsheetRows: 1));
+
+        Assert.True(doc.Truncated);
+        var row = Assert.Single(doc.Segments, segment => segment.Position.CellRange is not null);
+        Assert.Equal("xl/worksheets/sheet2.xml", row.Position.Sheet);
+        Assert.Contains("B1=Second shelf", row.Text);
+        Assert.DoesNotContain("Blue ledger", doc.FullText);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -814,7 +848,7 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Empty(index.Search("Second shelf", KnowledgeSearchMode.Exact));
     }
 
-    private static byte[] WorkbookBytes(bool shared, string? hiddenState = null, bool includeUnreferenced = false)
+    private static byte[] WorkbookBytes(bool shared, string? hiddenState = null, bool includeUnreferenced = false, bool reverseOrder = false)
     {
         static SheetXml.Cell Inline(string reference, string value) =>
             new(new SheetXml.InlineString(new SheetXml.Text(value))) { CellReference = reference, DataType = SheetXml.CellValues.InlineString };
@@ -849,8 +883,8 @@ public sealed class GenericExtractorTests : IDisposable
             var extra = new SheetXml.Sheet { Id = book.GetIdOfPart(second), SheetId = 2U, Name = "Extra notes" };
             if (hiddenState == "hidden") extra.State = SheetXml.SheetStateValues.Hidden;
             if (hiddenState == "veryHidden") extra.State = SheetXml.SheetStateValues.VeryHidden;
-            book.Workbook = new SheetXml.Workbook(new SheetXml.Sheets(
-                new SheetXml.Sheet { Id = book.GetIdOfPart(first), SheetId = 1U, Name = "Reference labels" }, extra));
+            var primary = new SheetXml.Sheet { Id = book.GetIdOfPart(first), SheetId = 1U, Name = "Reference labels" };
+            book.Workbook = new SheetXml.Workbook(reverseOrder ? new SheetXml.Sheets(extra, primary) : new SheetXml.Sheets(primary, extra));
         }
         return buffer.ToArray();
     }
