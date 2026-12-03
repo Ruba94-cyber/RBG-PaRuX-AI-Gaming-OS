@@ -135,7 +135,7 @@ public sealed class TextLaunchDescriptorTests
         Assert.Equal(reason, Reason(Base, environment: new Dictionary<string, string> { [name] = "x" }));
     }
 
-    [Fact]
+    [WindowsFact("The positive launch identity requires the native Windows peer process inspector.")]
     public void Verified_descriptor_is_withheld_on_pid_reuse_or_image_change()
     {
         TextLaunchDescriptor descriptor = Describe(Base);
@@ -155,6 +155,27 @@ public sealed class TextLaunchDescriptorTests
         }
         finally { LocalAiProcessManager.ClearTextLaunchIdentity(); }
         Assert.Null(LocalAiProcessManager.GetVerifiedTextLaunchDescriptor());
+    }
+
+    [NoNativePeerIdentityFact]
+    public void No_verified_descriptor_is_published_without_native_process_identity()
+    {
+        TextLaunchDescriptor descriptor = Describe(Base);
+        try
+        {
+            LocalAiProcessManager.RecordTextLaunchIdentity(Environment.ProcessId, descriptor);
+            Assert.False(LocalAiProcessManager.TryGetTextLaunchIdentity(out _));
+            Assert.Null(LocalAiProcessManager.GetVerifiedTextLaunchDescriptor());
+        }
+        finally { LocalAiProcessManager.ClearTextLaunchIdentity(); }
+    }
+
+    private sealed class NoNativePeerIdentityFactAttribute : FactAttribute
+    {
+        public NoNativePeerIdentityFactAttribute()
+        {
+            if (OperatingSystem.IsWindows()) Skip = "This checks fail-closed behavior where the native inspector is unavailable.";
+        }
     }
 
     private sealed class Inspector(int pid, long start, string image) : IPeerProcessInspector

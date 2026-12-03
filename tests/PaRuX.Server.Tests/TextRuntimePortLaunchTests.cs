@@ -43,7 +43,7 @@ public sealed class TextRuntimePortLaunchTests : IDisposable
         try { Directory.Delete(_work, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    [Fact]
+    [WindowsFact("Requires the native Windows foreign-listener ownership and PowerShell fixture.")]
     public async Task A_preferred_port_held_by_another_program_moves_the_launch_and_every_consumer_follows()
     {
         WriteRuntimeFiles();
@@ -62,6 +62,38 @@ public sealed class TextRuntimePortLaunchTests : IDisposable
         Assert.Equal("http://127.0.0.1:" + chosen, LocalRuntimeService.CurrentManagedProviderEndpoint);
         Assert.False(foreign.HasExited, "PaRuX must not stop the program that holds the preferred port");
         Assert.True(ManagedListenerOwnership.IsPortListening(preferred));
+    }
+
+    [LinuxPortFact]
+    public async Task An_occupied_linux_port_without_proven_ownership_is_skipped_without_closing_the_listener()
+    {
+        WriteRuntimeFiles();
+        using var holder = new TcpListener(IPAddress.Loopback, 0);
+        holder.Start();
+        int preferred = ((IPEndPoint)holder.LocalEndpoint).Port;
+        Assert.True(ManagedListenerOwnership.IsPortListening(preferred));
+        Assert.False(ManagedListenerOwnership.IsOwnedByThisProcess(preferred));
+        using IDisposable scope = LocalAiPaths.UseTextPortForTests(preferred);
+        var launches = new List<IReadOnlyList<string>>();
+
+        LocalAiProcessManager.RuntimeResult result = await NewManager(launches).StartTextAsync(CancellationToken.None);
+
+        Assert.False(result.Success); // launches intercepted so no runtime actually starts
+        Assert.NotEmpty(launches);
+        int chosen = LocalAiPaths.TextPort;
+        Assert.True(chosen > preferred);
+        Assert.All(launches, args => Assert.Equal(chosen.ToString(), ValueOf(args, "--port")));
+        Assert.Equal("http://127.0.0.1:" + chosen, LocalRuntimeService.CurrentManagedProviderEndpoint);
+        Assert.True(holder.Server.IsBound);
+        Assert.True(ManagedListenerOwnership.IsPortListening(preferred));
+    }
+
+    private sealed class LinuxPortFactAttribute : FactAttribute
+    {
+        public LinuxPortFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux()) Skip = "This checks the Linux loopback fallback without the native ownership API.";
+        }
     }
 
     [Fact]
