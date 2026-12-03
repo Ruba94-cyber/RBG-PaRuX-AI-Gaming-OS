@@ -113,6 +113,50 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task Synchronous_acquirer_failure_consumes_only_that_prompt_and_allows_a_new_explicit_approval()
+    {
+        int invocations = 0;
+        using var coordinator = Coordinator((selected, _) =>
+        {
+            if (++invocations == 1) throw new InvalidOperationException("Fixture adapter is not configured.");
+            return Task.FromResult<MicrosoftInboxAttestation?>(Attest(selected));
+        });
+
+        Guid first = Assert.IsType<MicrosoftInboxAcquisitionPrompt>(coordinator.TryCreateAcquisitionPrompt(_owner)).IntentId;
+        Assert.Null(await coordinator.PrepareAsync(_owner, first, approved: true));
+        Assert.Null(await coordinator.ReadAsync(_owner, GrantRead));
+        Assert.Null(await coordinator.PrepareAsync(_owner, first, approved: true));
+        Assert.Equal(1, invocations);
+
+        Guid retry = Assert.IsType<MicrosoftInboxAcquisitionPrompt>(coordinator.TryCreateAcquisitionPrompt(_owner)).IntentId;
+        Assert.NotEqual(first, retry);
+        Assert.Equal(1, invocations);
+        Guid? decision = await coordinator.PrepareAsync(_owner, retry, approved: true);
+        Assert.NotNull(decision);
+        Assert.Equal(2, invocations);
+        Assert.Null(await coordinator.ReadAsync(_owner, GrantRead));
+        Assert.True(coordinator.TryDecide(_owner, decision.Value, approved: true));
+        Assert.NotNull(await coordinator.ReadAsync(_owner, GrantRead));
+    }
+
+    [Fact]
+    public async Task Synchronous_reader_failure_closes_its_scoped_source_and_allows_a_fresh_owner_read()
+    {
+        using var coordinator = Coordinator((selected, _) => Task.FromResult<MicrosoftInboxAttestation?>(Attest(selected)));
+        await ConfirmAsync(coordinator);
+        IMicrosoftGraphInboxGrantSource? abandoned = null;
+        Assert.Null(await coordinator.ReadAsync(_owner, (source, _) =>
+        {
+            abandoned = source;
+            throw new InvalidOperationException("Fixture reader is not configured.");
+        }));
+
+        Assert.NotNull(abandoned);
+        Assert.Null(await abandoned.AcquireAsync(_owner.ReaderBinding, CancellationToken.None));
+        Assert.NotNull(await coordinator.ReadAsync(_owner, GrantRead));
+    }
+
+    [Fact]
     public async Task Trusted_attestation_remains_unpublished_until_exact_owner_and_identity_confirm()
     {
         using var coordinator = Coordinator((selected, _) => Task.FromResult<MicrosoftInboxAttestation?>(Attest(selected)));
