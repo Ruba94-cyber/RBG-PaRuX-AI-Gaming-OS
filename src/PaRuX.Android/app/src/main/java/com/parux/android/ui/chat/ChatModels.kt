@@ -88,11 +88,13 @@ fun deriveTitle(conversation: UiConversation): String {
 }
 
 /** Mark both sides of the unfinished turn so the next complete save cannot publish its tail. */
-internal fun UiConversation.retainInterruptedTurn(userId: String, assistantId: String, visibleText: String): UiConversation =
+internal fun UiConversation.retainInterruptedTurn(
+    userId: String, assistantId: String, visibleText: String, isError: Boolean = true,
+): UiConversation =
     copy(messages = messages.map { message ->
         when (message.id) {
             userId -> message.copy(sessionOnly = true)
-            assistantId -> message.copy(content = visibleText, isStreaming = false, isError = true, sessionOnly = true)
+            assistantId -> message.copy(content = visibleText, isStreaming = false, isError = isError, sessionOnly = true)
             else -> message
         }
     })

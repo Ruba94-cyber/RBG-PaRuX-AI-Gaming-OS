@@ -71,6 +71,21 @@ data class ChatUiState(
     val mediaHistoryIndex: Int = 0,
 )
 
+/** Complete an unfinished turn for display only, without changing a successor or privacy mode. */
+internal fun ChatUiState.retainDisplayOnlyTurn(
+    conversationId: String, incognitoAtStart: Boolean, userId: String, assistantId: String,
+    visibleText: String, failureNotice: String? = null,
+): ChatUiState {
+    if (current.id != conversationId || incognito != incognitoAtStart || !isStreaming ||
+        current.messages.lastOrNull()?.let { it.id == assistantId && it.isStreaming } != true ||
+        current.messages.getOrNull(current.messages.lastIndex - 1)?.id != userId) return this
+    return copy(
+        current = current.retainInterruptedTurn(userId, assistantId, visibleText, isError = failureNotice != null),
+        isStreaming = false,
+        errorMessage = failureNotice,
+    )
+}
+
 class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
@@ -665,8 +680,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         voiceEngine.stopAll()
         voiceSpeechStreamClient?.cancel()
         voiceSpeechStreamClient = null
-        streamClient?.cancel()
         voiceJob?.cancel()
+        streamClient?.cancel()
         voiceJob = null
     }
 
@@ -719,6 +734,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val builder = StringBuilder()
         var finalized = false
         var interrupted = false
+
+        // A disconnected or same-owner route may retain a local draft. A replacement owner may not.
+        fun stillOwnsVisibleTurn(): Boolean = conversationDeviceToken == client.deviceToken &&
+            (container.client.value?.deviceToken?.let { it == client.deviceToken } ?: true)
 
         try {
             if (!selectedProjectId.isNullOrBlank()) {
@@ -791,14 +810,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             if (event == ChatStreamEvent.StreamFailed) R.string.chatvm_stream_failed
                             else R.string.chatvm_stream_interrupted
                         )
-                        val state = _state.value
-                        val partial = finalAssistantText(builder.toString())
-                        _state.value = state.copy(
-                            current = state.current.retainInterruptedTurn(userMessage.id, assistantMessage.id,
-                                if (partial.isEmpty()) message else partial),
-                            isStreaming = false,
-                            errorMessage = message,
-                        )
+                        if (stillOwnsVisibleTurn()) {
+                            val partial = finalAssistantText(builder.toString())
+                            _state.value = _state.value.retainDisplayOnlyTurn(conversation.id, incognito,
+                                userMessage.id, assistantMessage.id, partial.ifEmpty { message }, message)
+                        }
                         interrupted = true
                         finalized = true
                     }
@@ -816,9 +832,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             return finalAssistantText(builder.toString()).takeIf { finalized && !interrupted && it.isNotBlank() }
         } catch (e: CancellationException) {
-            if (!finalized && _state.value.current.id == conversation.id) {
-                updateAssistantMessage(assistantMessage.id, finalAssistantText(builder.toString()), false)
-                finishTurn(client, conversation.id, incognito, persist = builder.isNotEmpty())
+            if (!finalized) {
+                if (stillOwnsVisibleTurn()) {
+                    val partial = finalAssistantText(builder.toString())
+                    val visible = partial.ifEmpty { container.appContext.getString(R.string.chat_media_status_cancelled) }
+                    _state.value = _state.value.retainDisplayOnlyTurn(conversation.id, incognito,
+                        userMessage.id, assistantMessage.id, visible)
+                }
+                // Do not save this turn or let generic cleanup affect a successor.
                 finalized = true
             }
             throw e
@@ -840,10 +861,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun stopGeneration() {
-        streamClient?.cancel()
+        // Cancel the owner coroutine before the socket can report an error for the stopped turn.
         chatJob?.cancel()
         chatJob = null
         if (_state.value.voiceModeEnabled) stopVoiceMode()
+        else streamClient?.cancel()
     }
 
     private fun updateAssistantMessage(
@@ -919,9 +941,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         voiceEngine.stopAll()
         voiceSpeechStreamClient?.cancel()
         voiceSpeechStreamClient = null
-        streamClient?.cancel()
         voiceJob?.cancel()
         chatJob?.cancel()
+        streamClient?.cancel()
         super.onCleared()
     }
 

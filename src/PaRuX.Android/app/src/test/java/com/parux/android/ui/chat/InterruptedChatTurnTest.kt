@@ -2,10 +2,52 @@ package com.parux.android.ui.chat
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InterruptedChatTurnTest {
+    private fun running(incognito: Boolean = false): ChatUiState = ChatUiState(
+        current = UiConversation(id = "chat", messages = listOf(
+            UiMessage(id = "u0", role = "user", content = "confirmed"),
+            UiMessage(id = "a0", role = "assistant", content = "confirmed answer"),
+            UiMessage(id = "u1", role = "user", content = "stopped question"),
+            UiMessage(id = "a1", role = "assistant", content = "", isStreaming = true),
+        )), isStreaming = true, incognito = incognito,
+    )
+
+    @Test fun stopped_turn_remains_visible_but_only_confirmed_turns_reach_history_or_model() {
+        for (partial in listOf("partial reply", "Cancelled")) {
+            val state = running().retainDisplayOnlyTurn("chat", false, "u1", "a1", partial)
+            assertFalse(state.isStreaming)
+            assertNull(state.errorMessage)
+            assertEquals(partial, state.current.messages.last().content)
+            assertFalse(state.current.messages.last().isStreaming)
+            assertFalse(state.current.messages.last().isError)
+            assertTrue(state.current.messages.takeLast(2).all { it.sessionOnly })
+            val next = state.current.copy(messages = state.current.messages + listOf(
+                UiMessage(role = "user", content = "next"), UiMessage(role = "assistant", content = "next done"),
+            ))
+            val expected = listOf("confirmed", "confirmed answer", "next", "next done")
+            assertEquals(expected, next.toDoc().messages.map { it.content })
+            assertEquals(expected, next.messagesForModel().map { it.content })
+        }
+    }
+
+    @Test fun stopped_turn_does_not_replace_a_successor_or_cross_privacy_mode() {
+        val personal = running(incognito = true)
+        assertSame(personal, personal.retainDisplayOnlyTurn("chat", false, "u1", "a1", "old"))
+        assertSame(personal, personal.retainDisplayOnlyTurn("different", true, "u1", "a1", "old"))
+        assertSame(personal, personal.retainDisplayOnlyTurn("chat", true, "u1", "stale", "old"))
+        assertSame(personal, personal.retainDisplayOnlyTurn("chat", true, "stale", "a1", "old"))
+        val stopped = personal.retainDisplayOnlyTurn("chat", true, "u1", "a1", "private draft")
+        assertTrue(stopped.incognito)
+        assertFalse(stopped.isStreaming)
+        assertTrue(stopped.current.messages.takeLast(2).all { it.sessionOnly })
+        assertSame(stopped, stopped.retainDisplayOnlyTurn("chat", true, "u1", "a1", "late"))
+    }
+
     @Test fun interrupted_pair_stays_visible_but_later_save_and_model_input_exclude_it() {
         val turn = UiConversation(messages = listOf(
             UiMessage(id = "u1", role = "user", content = "prior"),
