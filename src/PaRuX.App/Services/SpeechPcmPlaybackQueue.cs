@@ -7,6 +7,8 @@ namespace PaRuX.Services;
 
 internal enum SpeechPcmReadState { Data, AwaitingData, Drained, Aborted }
 
+internal enum SpeechPcmProviderFailure { None, Failed, TimedOut }
+
 internal readonly record struct SpeechPcmReadResult(SpeechPcmReadState State, int BytesRead);
 
 /// <summary>
@@ -32,6 +34,12 @@ internal sealed class SpeechPcmPlaybackQueue
     private TaskCompletionSource? _spaceAvailable;
     private int _head, _headOffset, _count;
     private bool _writing, _completed, _aborted;
+    private SpeechPcmProviderFailure _providerFailure;
+
+    internal SpeechPcmProviderFailure ProviderFailure
+    {
+        get { lock (_gate) return _providerFailure; }
+    }
 
     /// <summary>
     /// Accept already decoded bytes, matching the payload and metadata of one validated audio frame.
@@ -133,10 +141,13 @@ internal sealed class SpeechPcmPlaybackQueue
     }
 
     /// <summary>Discard unread samples and wake any producer waiting for space.</summary>
-    internal void Abort()
+    internal void Abort(SpeechPcmProviderFailure providerFailure = SpeechPcmProviderFailure.None)
     {
         lock (_gate)
         {
+            if (_aborted) return;
+            // Publish the first terminal reason before readers can see Aborted.
+            if (!_completed) _providerFailure = providerFailure;
             _aborted = true;
             _count = 0;
             _headOffset = 0;

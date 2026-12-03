@@ -101,6 +101,87 @@ public sealed class SpeechStreamingPlaybackSessionTests
         Assert.True(sinkStopped.Task.IsCompletedSuccessfully);
     }
 
+    [Theory]
+    [InlineData("speech_timeout", false, "TimedOut")]
+    [InlineData("speech_timeout", true, "Stopped")]
+    [InlineData("unknown_future_code", false, "ProviderFailed")]
+    [InlineData(null, false, "ProviderFailed")]
+    public async Task Server_terminal_cause_survives_sink_exit_before_transport_disposal(
+        string? errorCode, bool stop, string expected)
+    {
+        var session = new SpeechStreamingPlaybackSession();
+        using var owner = new CancellationTokenSource();
+        var allowDisposal = Gate();
+        var disposalEntered = Gate();
+        var sinkSawAbort = Gate();
+        var coordinatorCancelledTurn = Gate();
+        async IAsyncEnumerable<SpeechStreamFrame> Frames()
+        {
+            try
+            {
+                yield return new() { Type = "start", RequestId = "turn" };
+                yield return new() { Type = "audio", RequestId = "turn", Sequence = 1, Samples = 1, Base64Data = "AQI=" };
+                yield return new() { Type = "error", RequestId = "turn", Sequence = 2,
+                    ErrorCode = errorCode, Error = "fixture-internal-provider-detail" };
+            }
+            finally
+            {
+                disposalEntered.TrySetResult();
+                await allowDisposal.Task;
+            }
+        }
+
+        Task<SpeechPlaybackOutcome> run = session.RunAsync(async (queue, ct) =>
+        {
+            using var registration = ct.Register(() => coordinatorCancelledTurn.TrySetResult());
+            await SpeechPcmPlaybackPump.RunAsync(Frames(), queue, ct);
+        }, async (source, ct) =>
+        {
+            var bytes = new byte[2];
+            while (true)
+            {
+                await Task.Delay(1, ct);
+                if (source.ReadAvailable(bytes).State != SpeechPcmReadState.Aborted) continue;
+                sinkSawAbort.TrySetResult();
+                return SpeechSinkExit.EndedEarly;
+            }
+        }, owner.Token);
+
+        try
+        {
+            await disposalEntered.Task.WaitAsync(TestLimit);
+            await sinkSawAbort.Task.WaitAsync(TestLimit);
+            // The producer cannot fault until disposal is released. The sink already
+            // ended, so the coordinator must classify by the queue's terminal reason.
+            await coordinatorCancelledTurn.Task.WaitAsync(TestLimit);
+            Assert.False(run.IsCompleted);
+            if (stop) owner.Cancel();
+        }
+        finally { allowDisposal.TrySetResult(); }
+
+        Assert.Equal(expected, (await run.WaitAsync(TestLimit)).ToString());
+        Assert.Equal(SpeechPlaybackOutcome.Completed, await SuccessfulRun(session));
+    }
+
+    [Fact]
+    public void First_queue_terminal_cause_cannot_be_overwritten()
+    {
+        var timedOut = new SpeechPcmPlaybackQueue();
+        timedOut.Abort(SpeechPcmProviderFailure.TimedOut);
+        timedOut.Abort(SpeechPcmProviderFailure.Failed);
+        Assert.Equal(SpeechPcmProviderFailure.TimedOut, timedOut.ProviderFailure);
+
+        var stopped = new SpeechPcmPlaybackQueue();
+        stopped.Abort();
+        stopped.Abort(SpeechPcmProviderFailure.TimedOut);
+        Assert.Equal(SpeechPcmProviderFailure.None, stopped.ProviderFailure);
+
+        var completed = new SpeechPcmPlaybackQueue();
+        completed.Complete();
+        completed.Abort(SpeechPcmProviderFailure.TimedOut);
+        Assert.Equal(SpeechPcmProviderFailure.None, completed.ProviderFailure);
+    }
+
     [Fact]
     public async Task DeviceFailureStopsAnActiveProducer()
     {

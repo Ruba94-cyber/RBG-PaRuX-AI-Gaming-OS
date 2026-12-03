@@ -78,7 +78,7 @@ internal sealed class SpeechStreamingPlaybackSession
             else
             {
                 producer = InvokeAsync(() => produce(queue, turn.Token));
-                outcome = await CoordinateAsync(producer, sink, source, boundary.Token).ConfigureAwait(false);
+                outcome = await CoordinateAsync(producer, sink, source, queue, boundary.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (boundary.IsCancellationRequested)
@@ -105,10 +105,11 @@ internal sealed class SpeechStreamingPlaybackSession
     }
 
     private static async Task<SpeechPlaybackOutcome> CoordinateAsync(Task producer, Task<SpeechSinkExit> sink,
-        SpeechPlaybackSource source, CancellationToken cancellationToken)
+        SpeechPlaybackSource source, SpeechPcmPlaybackQueue queue, CancellationToken cancellationToken)
     {
         Task first = await Task.WhenAny(producer, sink).WaitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+        if (ProviderTerminalOutcome(queue) is { } terminal) return terminal;
         if (ReferenceEquals(first, producer) && !producer.IsCompletedSuccessfully)
             return SpeechPlaybackOutcome.ProviderFailed;
         if (ReferenceEquals(first, sink) && !SinkPerformedDrain(sink, source))
@@ -116,10 +117,19 @@ internal sealed class SpeechStreamingPlaybackSession
 
         // Queue EOF alone is not a playback success. A sink may have native buffers left.
         await AwaitBothAsync(producer, sink, cancellationToken).ConfigureAwait(false);
+        if (ProviderTerminalOutcome(queue) is { } completedTerminal) return completedTerminal;
         return !producer.IsCompletedSuccessfully ? SpeechPlaybackOutcome.ProviderFailed
             : SinkPerformedDrain(sink, source) ? SpeechPlaybackOutcome.Completed
             : SpeechPlaybackOutcome.SinkFailed;
     }
+
+    private static SpeechPlaybackOutcome? ProviderTerminalOutcome(SpeechPcmPlaybackQueue queue) =>
+        queue.ProviderFailure switch
+        {
+            SpeechPcmProviderFailure.TimedOut => SpeechPlaybackOutcome.TimedOut,
+            SpeechPcmProviderFailure.Failed => SpeechPlaybackOutcome.ProviderFailed,
+            _ => null
+        };
 
     private static bool SinkPerformedDrain(Task<SpeechSinkExit> sink, SpeechPlaybackSource source) =>
         sink.IsCompletedSuccessfully && sink.Result == SpeechSinkExit.DeviceDrained && source.SawQueueDrain;

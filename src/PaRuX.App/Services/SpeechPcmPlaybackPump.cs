@@ -67,11 +67,15 @@ internal static class SpeechPcmPlaybackPump
                         throw InvalidStream();
                     sawDone = true;
                 }
-                else
+                else if (frame.Type == "error" && frame.Samples == 0 && string.IsNullOrEmpty(frame.Base64Data))
                 {
-                    // Includes server error frames; never turn their diagnostic payload into user-facing text.
+                    // Record the terminal cause before the sink sees the abort or transport disposal
+                    // delays completion of the producer task. Never copy provider diagnostic text.
+                    queue.Abort(string.Equals(frame.ErrorCode, "speech_timeout", StringComparison.Ordinal)
+                        ? SpeechPcmProviderFailure.TimedOut : SpeechPcmProviderFailure.Failed);
                     throw InvalidStream();
                 }
+                else throw InvalidStream();
             }
 
             cancellationToken.ThrowIfCancellationRequested();
