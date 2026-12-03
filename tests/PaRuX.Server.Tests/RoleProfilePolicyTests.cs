@@ -192,4 +192,18 @@ public sealed class RoleProfilePolicyTests
         Assert.Contains("Install a model", board.Summary);
         Assert.False(board.CanApplyAll);
     }
+
+    [Theory]
+    [InlineData("standard", "text", true, @"C:\Models\CHAT.GGUF", true)]
+    [InlineData("coding", "text", true, @"C:\Models\CHAT.GGUF", false)]
+    [InlineData("standard", "media", true, @"C:\Models\CHAT.GGUF", false)]
+    [InlineData("standard", "text", false, @"C:\Models\CHAT.GGUF", false)]
+    [InlineData("standard", "text", true, @"C:\Models\different.gguf", false)]
+    public void Chat_assignment_acknowledges_only_the_requested_role_path_and_existing_file(
+        string role, string kind, bool exists, string reportedPath, bool expected)
+    {
+        var ack = new ModelRoleStatus { Role = role, Kind = kind, FileExists = exists, ModelPath = reportedPath };
+        Assert.Equal(expected, RoleProfilePresenter.ConfirmsChatAssignment(ack, @"C:\models\chat.gguf"));
+        Assert.False(RoleProfilePresenter.ConfirmsChatAssignment(null, @"C:\models\chat.gguf"));
+    }
 }

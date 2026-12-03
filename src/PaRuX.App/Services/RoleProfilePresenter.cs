@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
@@ -54,6 +55,12 @@ public sealed record RoleApplyOperation(string RoleKey, string ModelPath);
 /// </summary>
 public static class RoleProfilePresenter
 {
+    /// <summary>Confirms the requested configured model, not a loaded runtime or Chat response.</summary>
+    public static bool ConfirmsChatAssignment(ModelRoleStatus? response, string requestedPath) =>
+        !string.IsNullOrWhiteSpace(requestedPath)
+        && response is { Role: "standard", Kind: "text", FileExists: true }
+        && string.Equals(response.ModelPath, requestedPath, StringComparison.OrdinalIgnoreCase);
+
     public static RoleProfileBoard Build(
         IReadOnlyList<RoleRecommendation> recommendations,
         IReadOnlyList<RoleCurrentAssignment> current,

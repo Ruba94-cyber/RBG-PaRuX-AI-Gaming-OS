@@ -151,7 +151,9 @@ namespace PaRuX.Views
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                await ModelRolesClient.Current.SetRoleAsync("standard", choice.Path, timeout.Token);
+                ModelRoleStatus response = await ModelRolesClient.Current.SetRoleAsync("standard", choice.Path, timeout.Token);
+                if (!RoleProfilePresenter.ConfirmsChatAssignment(response, choice.Path))
+                    throw new InvalidDataException("Core did not confirm the selected Chat model.");
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
