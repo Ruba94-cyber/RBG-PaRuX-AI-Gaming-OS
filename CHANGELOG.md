@@ -2,6 +2,12 @@
 
 Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
 
+- Download workers release their queue slot after a transfer component returns an unexpected state or format error. A published package stays intact even if its separate installation does not finish.
+- Incremental code indexing leaves a file's prior index intact when stopped before that file commits or when its content changes after scanning. Retry is explicit; this is not whole-repository rollback.
+- Structured Knowledge uses bounded current visibility proof for supported legacy PowerPoint. Affected older extraction results are withheld until normal reindexing; originals are not modified.
+- A chat turn using MCP no longer carries its in-flight context to a different provider route if settings change mid-turn. Start a new turn to use the new route.
+- Development validation shows measured Linux results separately from candidate, hardware and native package requirements.
+
 - Downloads can review portable install records after a restart without changing files, re-installing anything, or treating a missing library entry as permission to delete.
 - Android Settings separates an invalid pairing from connection failure and can retry without removing the device.
 - Classic RAG shows searchable source counts separately from physically retained content.
