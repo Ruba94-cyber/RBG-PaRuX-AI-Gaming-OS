@@ -254,16 +254,8 @@ public sealed class CodingModelSelectionService
             .Where(group => group.Select(r => r.Path).Distinct(RecordedPathComparer).Skip(1).Any())
             .Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    private static string? EvidenceFileName(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        // A stored outcome can come from Windows even when it is read on a Unix host.
-        // This is only an evidence/log key; never interpret the input as a path here.
-        int lastSeparator = path.LastIndexOfAny(['/', '\\']);
-        string name = path[(lastSeparator + 1)..];
-        if (lastSeparator < 0 && PaRuXPathSafety.LooksLikeWindowsDrive(name)) name = name[2..];
-        return PaRuXPathSafety.IsSimpleFileName(name) ? name : null;
-    }
+    private static string? EvidenceFileName(string? path) =>
+        ModelFileDisplayName.GetLeaf(path, allowBareUncShareName: true);
 
     private static ResultEvidence ReadResultEvidence(string? resultJson)
     {

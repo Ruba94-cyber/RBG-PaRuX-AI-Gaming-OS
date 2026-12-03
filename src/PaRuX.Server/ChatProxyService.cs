@@ -951,7 +951,7 @@ public sealed class ChatProxyService
             mode = modelRoute.Mode,
             autoProfile = modelRoute.AutoProfile,
             requiredIntelligence = modelRoute.RequiredIntelligenceScore,
-            selectedModel = modelRoute.ModelPath == null ? null : Path.GetFileName(modelRoute.ModelPath),
+            selectedModel = ModelFileDisplayName.GetLeaf(modelRoute.ModelPath),
             selectedIntelligence = modelRoute.SelectedIntelligenceScore,
             tokensPerSecond = modelRoute.SelectedBenchmarkTokensPerSecond,
             fellBackToStandard = modelRoute.FellBackToStandard,

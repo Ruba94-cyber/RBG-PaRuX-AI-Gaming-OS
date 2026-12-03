@@ -47,6 +47,41 @@ public sealed class ChatProvenanceEventTests
         Assert.False(routed.ContainsKey("fallbackReason"));
     }
 
+    [Theory]
+    [InlineData(@"Q:\fixture-private\qwen.gguf")]
+    [InlineData("/fixture-private/qwen.gguf")]
+    [InlineData(@"\\fixture-private\share\qwen.gguf")]
+    [InlineData(@"\\?\UNC\fixture-private\share\qwen.gguf")]
+    public void Routed_model_is_only_the_safe_leaf_regardless_of_path_format(string path)
+    {
+        RouteDecisionDto route = Route();
+        route.ModelPath = path;
+        JsonObject routed = ChatProxyService.BuildModelRoutedEvent(route, Preparation(), false, false,
+            "qwen-local", false, "http://127.0.0.1:1234");
+
+        Assert.Equal("qwen.gguf", routed["selectedModel"]!.GetValue<string>());
+        Assert.DoesNotContain("fixture-private", routed.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(@"Q:\fixture-private\")]
+    [InlineData(@"\\fixture-private\share")]
+    [InlineData(@"\\?\UNC\fixture-private\share")]
+    [InlineData("/fixture-private/..")]
+    [InlineData("/fixture-private/bad\nleaf.gguf")]
+    [InlineData("/fixture-private/qwen.gguf:stream")]
+    public void Routed_model_with_missing_or_unsafe_leaf_is_not_disclosed(string path)
+    {
+        RouteDecisionDto route = Route();
+        route.ModelPath = path;
+        JsonObject routed = ChatProxyService.BuildModelRoutedEvent(route, Preparation(), false, false,
+            "qwen-local", false, "http://127.0.0.1:1234");
+
+        Assert.True(routed.ContainsKey("selectedModel"));
+        Assert.Null(routed["selectedModel"]);
+        Assert.DoesNotContain("fixture-private", routed.ToJsonString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_route_that_fell_back_to_standard_says_why()
     {
