@@ -132,6 +132,7 @@ public sealed partial class KnowledgeIndex : IDisposable
     // Integration fixtures can enforce SQLite's own page quota on isolated test connections,
     // without exhausting a host filesystem or adding a production database setting.
     internal Action<SqliteConnection>? ConfigureConnectionForTests { get; set; }
+    internal Action? BeforeExactSemanticHydrationForTests { get; init; }
 
     private SqliteConnection Open()
     {
@@ -1287,13 +1288,35 @@ WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')
             using SqliteConnection c = Open();
             var accelerated = TryAnnSearch(c, q, topK, sources, identity.StableKey, threshold, ct);
             if (accelerated != null) return accelerated;
+            string? revision = TryReadExactSemanticRevision(c);
+            if (revision == null) return Array.Empty<KnowledgeHit>();
             var best = VectorScores(c, q, topK, sources, identity.StableKey, threshold, ct);
             if (!_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
                 return Array.Empty<KnowledgeHit>();
+            BeforeExactSemanticHydrationForTests?.Invoke();
             var hits = new Dictionary<long, KnowledgeHit>();
             foreach (var hit in best)
+            {
+                ct.ThrowIfCancellationRequested();
                 Hydrate(c, hit.Id, hit.Score, "semantic", sources, hits);
+            }
+            // Ranking and hydration use separate SQLite statements. A different index connection
+            // can commit vector/membership changes between them even while this _gate is held.
+            ct.ThrowIfCancellationRequested();
+            if (revision != TryReadExactSemanticRevision(c) ||
+                !_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
+                return Array.Empty<KnowledgeHit>();
             return hits.Values.OrderByDescending(h => h.Score).ThenBy(h => h.ChunkId).ToList();
+        }
+    }
+
+    private static string? TryReadExactSemanticRevision(SqliteConnection connection)
+    {
+        try { return AnnRevision(connection); }
+        catch (Exception ex) when (ex is SqliteException or InvalidDataException)
+        {
+            // An unverifiable vector view cannot supply semantic hits; hybrid retains lexical results.
+            return null;
         }
     }
 
