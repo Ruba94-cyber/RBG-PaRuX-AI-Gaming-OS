@@ -40,10 +40,11 @@ class AndroidNativeLibraryInventoryTests(unittest.TestCase):
         receipt.update(changes)
         self.receipt.write_text(json.dumps(receipt), encoding="utf-8")
 
-    def invoke(self, source=SOURCE):
+    def invoke(self, source=SOURCE, check_16k=False):
         completed = subprocess.run(
             [sys.executable, "-B", str(SCRIPT), str(self.apk), "--source-commit", source,
-             "--apk-evidence", str(self.receipt)], capture_output=True, text=True, timeout=10,
+             "--apk-evidence", str(self.receipt)] + (["--check-16k"] if check_16k else []),
+            capture_output=True, text=True, timeout=10,
         )
         self.assertEqual("", completed.stderr)
         return completed.returncode, json.loads(completed.stdout), completed.stdout
@@ -54,6 +55,92 @@ class AndroidNativeLibraryInventoryTests(unittest.TestCase):
         self.assertEqual("BLOCKED", report["status"])
         self.assertIn(reason, report["reason"])
         self.assertNotIn("nativeLibraries", report)
+
+    @staticmethod
+    def elf_fixture(elf_class, machine, alignments):
+        ident = b"\x7fELF" + bytes((elf_class, 1, 1)) + b"\0" * 9
+        if elf_class == 1:
+            header, program = struct.Struct("<16sHHIIIIIHHHHHH"), struct.Struct("<8I")
+            rows = [program.pack(1, 0, 0, 0, 1, 1, 4, alignment) for alignment in alignments]
+        else:
+            header, program = struct.Struct("<16sHHIQQQIHHHHHH"), struct.Struct("<II6Q")
+            rows = [program.pack(1, 4, 0, 0, 0, 1, 1, alignment) for alignment in alignments]
+        return header.pack(ident, 3, machine, 1, 0, header.size, 0, 0,
+                           header.size, program.size, len(rows), 0, 0, 0) + b"".join(rows)
+
+    def build_stored(self, name, data, alignment):
+        with zipfile.ZipFile(self.apk, "w") as archive:
+            archive.writestr("AndroidManifest.xml", b"Inert manifest fixture")
+            info = zipfile.ZipInfo(name)
+            raw_offset = archive.fp.tell() + 30 + len(name)
+            padding = (-raw_offset) % alignment
+            if padding < 4:
+                padding += alignment
+            info.extra = struct.pack("<HH", 0x1234, padding - 4) + b"\0" * (padding - 4)
+            archive.writestr(info, data)
+        self.write_receipt()
+
+    def test_each_supported_abi_checks_actual_elf_and_stored_payload(self):
+        for abi, elf_class, machine in (("x86", 1, 3), ("armeabi-v7a", 1, 40),
+                                        ("x86_64", 2, 62), ("arm64-v8a", 2, 183)):
+            with self.subTest(abi=abi):
+                self.build_stored(f"lib/{abi}/libfixture.so", self.elf_fixture(elf_class, machine, [16384, 65536]), 16384)
+                code, report, rendered = self.invoke(check_16k=True)
+                self.assertEqual(0, code)
+                self.assertEqual("PASS", report["alignment16KiB"]["status"])
+                self.assertEqual({"elfLoadSegments": 2, "minimumElfLoadAlignmentBytes": 16384, "elfStatus": "PASS",
+                                  "storedZipPayloadOffset": 16384, "storedZipStatus": "PASS"},
+                                 report["nativeLibraries"][0]["alignment16KiB"])
+                self.assertEqual("NOT RUN", report["nativeAcceptance"])
+                self.assertEqual(rendered, self.invoke(check_16k=True)[2])
+                default = self.invoke()[1]
+                self.assertNotIn("alignment16KiB", default)
+                self.assertNotIn("alignment16KiB", default["nativeLibraries"][0])
+
+    def test_independent_elf_and_zip_alignment_failures_are_distinguished(self):
+        name = "lib/arm64-v8a/libfixture.so"
+        for elf_align, zip_align, expected in ((4096, 16384, ("FAIL", "PASS")),
+                                                 (16384, 4096, ("PASS", "FAIL"))):
+            with self.subTest(elf_align=elf_align, zip_align=zip_align):
+                self.build_stored(name, self.elf_fixture(2, 183, [16384, elf_align]), zip_align)
+                code, report, _ = self.invoke(check_16k=True)
+                self.assertEqual(1, code)
+                self.assertEqual("FAIL", report["alignment16KiB"]["status"])
+                measured = report["nativeLibraries"][0]["alignment16KiB"]
+                self.assertEqual(expected, (measured["elfStatus"], measured["storedZipStatus"]))
+
+    def test_compressed_lib_only_checks_elf_and_empty_is_not_applicable(self):
+        self.build([("lib/x86_64/libfixture.so", self.elf_fixture(2, 62, [16384]))])
+        code, report, _ = self.invoke(check_16k=True)
+        self.assertEqual(0, code)
+        measured = report["nativeLibraries"][0]["alignment16KiB"]
+        self.assertEqual("PASS", measured["elfStatus"])
+        self.assertEqual("NOT APPLICABLE", measured["storedZipStatus"])
+        self.assertIsNone(measured["storedZipPayloadOffset"])
+        self.build([])
+        code, report, _ = self.invoke(check_16k=True)
+        self.assertEqual(0, code)
+        self.assertEqual("NOT APPLICABLE", report["alignment16KiB"]["status"])
+
+    def test_truncated_elf_wrong_machine_and_unknown_abi_are_blocked(self):
+        fixture = self.elf_fixture(2, 62, [16384])
+        for path, body, msg in (("lib/x86_64/libfixture.so", fixture[:-1], "program header table"),
+                                ("lib/arm64-v8a/libfixture.so", fixture, "machine does not match"),
+                                ("lib/unsupported/libfixture.so", fixture, "unknown ABI")):
+            with self.subTest(path=path, msg=msg):
+                self.build([(path, body)])
+                code, report, _ = self.invoke(check_16k=True)
+                self.assertEqual(2, code)
+                self.assertEqual("BLOCKED", report["status"])
+                self.assertIn(msg, report["reason"])
+                self.assertNotIn("nativeLibraries", report)
+
+    def test_alignment_mode_still_requires_exact_apk_receipt(self):
+        self.build([("lib/x86_64/libfixture.so", self.elf_fixture(2, 62, [16384]))])
+        self.write_receipt(sha256="0" * 64)
+        code, report, _ = self.invoke(check_16k=True)
+        self.assertEqual(2, code)
+        self.assertIn("SHA-256", report["reason"])
 
     def test_exact_uncompressed_hashes_and_abi_counts_are_deterministic(self):
         second = b"second inert content"

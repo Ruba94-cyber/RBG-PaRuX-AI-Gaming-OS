@@ -31,3 +31,22 @@ An inventory with no packaged native entries can legitimately contain zero
 libraries. This is not an SBOM, provenance check, license determination,
 signature verification or native acceptance. Do not infer a Maven coordinate
 by matching a similar filename or treat this report as a release gate.
+
+## Static 16 KiB check
+
+Add `--check-16k` to the same receipt-bound command for an opt-in static
+check. It preserves the default inventory output when not requested. For the
+four packaged PaRuX ABIs, this mode checks little-endian ELF program headers,
+all load-segment alignments, and exact stored ZIP payload offsets. Deflated ZIP
+members still require compatible ELF, but a stored offset does not apply.
+A well-formed but nonaligned file returns exit 1 with per-library FAIL; malformed,
+unsupported or unbound evidence returns 2 with BLOCKED. An APK without native
+members is NOT APPLICABLE rather than a failure. The check neither extracts nor
+executes native code.
+
+Also run the build tools' full `zipalign -c -P 16 -v 4 <apk>` check and exercise
+camera/pairing on an authorized device using 16 KiB pages. This local tool
+does not replace either, nor prove device acceptance, runtime correctness,
+signature identity, or dependency provenance. See
+[Android page-size guidance](https://developer.android.com/guide/practices/page-sizes)
+and [zipalign](https://developer.android.com/tools/zipalign).
