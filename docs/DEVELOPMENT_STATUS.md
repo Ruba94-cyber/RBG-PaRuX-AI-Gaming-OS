@@ -1,6 +1,6 @@
 # PaRuX development status
 
-Current checkpoint: 2026-12-03, source revision `7dd7bbb496c851948bf6d5c6bacb76e19700ed44`.
+Current checkpoint: 2026-12-03, source revision `7f95be5f4c82f298a5e474bca45f49f28315b0a4`.
 **NOT READY.** A technical APK exists; there is no current complete, unsigned release candidate.
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
@@ -18,7 +18,7 @@ review. Inputs overlap and include non-requirements; they are not a completion d
 | Pairing and deployment | `9b1f9a07`, `79ed66b2`, `65afbb76`: 56 combined Linux tests for durable pairing, archive promotion, portable install cleanup, journal and chat; independent 15-run journal contention check | Native LAN/tunnel, packaging, storage, real game lifecycle and phone NOT RUN |
 | Android | [`da6c7d33`: exact unsigned technical APK and 115 Gradle unit tests](validation/ANDROID_TOOLS_UNSIGNED_2026-12-03.md), package and SHA verified | Install and pair a physical phone with the candidate Core |
 | Windows packaging | `0095fd63`: exact source- and hash-bound unsigned build scripts verified at the source/tool level | Native MSI and Corporate package build and lifecycle, before any signing |
-| Regression and coverage | [Current diagnostic: 1,325 PASS / 1 FAIL](TEST_RESULTS.md), same Linux Playnite folder-lock failure as older baseline; prior journal race now passes; [earlier 1,042 selected PASS](validation/CONTINUATION_REGRESSION_2026-12-03.md) at `0095fd63`; [73.69% scoped branch coverage, 1,362 PASS](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md) at `7dd7bbb4` | Full mandatory suite, higher critical branch coverage, and freshly bound evidence |
+| Regression and coverage | [Current diagnostic: 1,424 PASS / 2 FAIL](TEST_RESULTS.md): same Linux Playnite folder lock and a RAG cancellation-state regression; prior journal race passes; [earlier 1,042 selected PASS](validation/CONTINUATION_REGRESSION_2026-12-03.md) at `0095fd63`; [73.69% scoped branch coverage, 1,362 PASS](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md) at `7dd7bbb4` | Full mandatory suite, higher critical branch coverage, and freshly bound evidence |
 | Security / performance | [Historical security review](SECURITY_REVIEW.md); [performance evidence and acceptance](PERFORMANCE_REPORT.md); matched FPS evaluator tested with synthetic data only | Current artifact-wide audit and actual repeatable Windows performance results |
 
 Test counts above represent overlapping selections at different revisions; do not add them.

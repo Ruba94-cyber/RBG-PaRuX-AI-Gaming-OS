@@ -1,11 +1,14 @@
 # Current test results
 
-Latest broad instrumented Linux diagnostic: exact compiled source `7dd7bbb496c851948bf6d5c6bacb76e19700ed44`.
+Latest broad standard Linux diagnostic: exact compiled source `da7c4605e2e268fc966103666eff4bde970b268f`. Separate instrumented scope below.
 **Not a release acceptance pass.** This is standard Release Core compilation and xUnit,
 not a desktop, native package, real game/controller or connected-provider run.
 
 | Check | Source | Outcome |
 |---|---|---|
+| Latest expanded standard Linux diagnostic | `da7c4605` | 1,426 executed: **1,424 PASS, 2 FAIL**, zero skipped. Same Playnite busy-folder diagnostic plus RAG re-embedding cancellation status returned to “running” after Stop. The latter is a separate real regression under investigation. |
+| WinML resource and cleanup boundary | `da7c4605` | 53/53 managed Linux with actual disposable inert subprocesses, over-budget frame rejection (the old source accepted it), pending-event and diagnostic bounds, and exact-owned sibling Stop behavior. No native Windows, live provider or cross-engine replacement claim. |
+| Android PC Studio read ownership | `7f95be5f` | 117/117 offline Gradle unit tests on the matching change. Delayed receipts cannot replace another connection/project or supervise a stale task in the tested ownership logic; physical reconnection and background supervision NOT RUN. |
 | Latest expanded managed coverage selection | `7dd7bbb4` | **1,362/1,362 PASS**, 0 skipped. [2,563/3,478 branches (73.69%)](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md), below 90%. Omits only the separately reported Playnite busy-folder diagnostic. Corporate optional I/O fallback 32/32 within this selection. |
 | Corporate workspace, keyboard route | `63a3581c` | Source-linked policy and actual XAML/lookup 33/33, including three failing tests on pre-fix source, green afterward. Native WinUI focus and accessibility NOT RUN. |
 | Latest expanded standard Linux diagnostic | `3c4b1c9d` | 1,326 executed: **1,325 PASS, 1 FAIL**, 0 skipped. The concurrent scoped emulator journal fixture passed after the correction. The only failure is the unchanged Playnite busy-folder diagnostic. |
