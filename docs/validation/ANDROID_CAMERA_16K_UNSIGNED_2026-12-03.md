@@ -61,3 +61,15 @@ It is not a license, native-binary, reachability or platform audit.
 | Submitted public coordinate batch (identical to the earlier public request) | 18fb2aeafd795669e90c8d72dc0e8f5a8d01d4c2d88ef672a4a3660272684417 |
 | Fresh response bytes | 1d5a677dadf1933cfc2a35c28fbc203f25b7a638ac614dc9cd3c4432a9865f25 |
 | Receipt binding the BOM, request and response | aeeab7ab151dafef926c1e857efe3f1daae779cf6243755a2f5a99239e69f934 |
+
+The same artifact's cached Maven evidence has **116 direct POM license
+declarations** and **5 without a direct declaration**. This does not infer
+parent/POM licensing or clear any component for redistribution. All **12**
+APK native libraries each matched one cached standard AAR JNI entry by
+uncompressed bytes across the exact resolved graph. That is byte attribution,
+not proof of the Android build merger's provenance or a native run.
+
+| Additional scoped evidence | SHA-256 |
+|---|---|
+| Direct POM declaration inventory | 2ff37f624915c19b9e9d805b4dcee827467b0a6f113198354333708fad30c1df |
+| Cached AAR byte comparison | 059ef51adcd6e70e829c9d4dabda20b948ec0a839ea0fd1f65f6ec1a2e63a1bb |
