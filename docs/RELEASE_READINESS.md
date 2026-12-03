@@ -9,7 +9,7 @@ plan records the later signed 4.10.0 release, which does not certify subsequent 
 |---|---|
 | Requirements and gap closure | Reconciliation in progress; no full mandatory totals yet |
 | Selected automated tests | [Current diagnostic](TEST_RESULTS.md): 1,185 PASS / 1 FAIL, same Linux folder-lock failure as older baseline. [Earlier curated Linux regression](validation/CONTINUATION_REGRESSION_2026-12-03.md): 1,042/1,042 at `0095fd63`; exact Android technical APK snapshot tests 103/103 separately. See the traceability matrix for individual evidence boundaries; the mandatory suite is not complete |
-| Critical branch coverage | [Current scoped Linux measurement](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md): 2,334/3,360 branches (69.46%) with all 532 selected tests passed, below 90%; no full-candidate coverage claim |
+| Critical branch coverage | [Current scoped Linux measurement](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md): 2,515/3,470 branches (72.48%) with all 1,185 selected tests passed, excluding the separately reported platform-specific diagnostic from this measurement, below 90%; no full-candidate coverage claim |
 | Native Windows, Corporate clean PC and Gaming hardware | Not verified on current source; Corporate archive-bound results and a host prerequisite inventory are available |
 | Android companion | Gradle unit tests 103/103; unsigned technical APK rebuilt and source embedded in the APK at `878ce334`. Paired-device acceptance, including persistence after restart, has not run |
 | UX, security audit and performance | No current release-wide sign-off. The .NET Core dependency audit reported no vulnerable NuGet dependencies for the tested package graph; it does not cover WinUI, Android, native assets or product behavior |

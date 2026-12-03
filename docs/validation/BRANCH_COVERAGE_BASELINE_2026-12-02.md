@@ -69,3 +69,22 @@ skipped. Managed branch coverage was **2,334/3,360 (69.46%)**. The 90% gate
 remains unmet. The new admission helper expanded the instrumentation
 denominator, while the added tests covered more branches. Custom platform
 checks that need Windows still require native evidence.
+
+## 3 December expanded regression and current measurement
+
+The source tree matched every tracked path and introduced no extra source files at
+`51d71f4a99bd3833f7d07729f053e583dd7e7cfb`. On the freshly built Release graph,
+Coverlet console 10.1.0 used the same five Core type patterns
+(`*KnowledgeIndex*`, `*Archive*`, `*GameDownloadManager*`,
+`*PortableGameInstallService*`, `*StreamingMcpToolLoop*`).
+With the wider runnable scope in [current test results](../TEST_RESULTS.md),
+the actual instrumented TRX has **1,185 executed, 1,185 PASS, 0 FAIL,
+0 skipped**, in 64 reported classes. The separate 1,186-case run includes and
+retains the failing Windows folder-lock test on Linux; only the managed
+coverage selection omits that exact test. No test was removed or changed to
+pass under Linux. No physical device or native behavior is inferred.
+
+Cobertura counters: **2,515 / 3,470 branches (72.48%)**. Coverlet displays
+72.47% with its own rounding; the gate uses exact counters. The required
+90% remains **FAIL**. The denominator changed as source changed and does
+not represent full release-critical logic or a same-source A/B comparison.

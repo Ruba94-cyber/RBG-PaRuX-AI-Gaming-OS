@@ -13,7 +13,8 @@ not a desktop, native package, real game/controller or connected-provider run.
 | Scoped voice and rendered prompt integration | `bb471af1` | 182/182; the earlier attempt recorded one source-wiring assertion failure retained in private logs, then strengthened guard and wiring checks verified without dropping the test |
 | Source/receipt/package tools | `a2450795` | 73/73 Python tests. Actual APK-only intake is BLOCKED and all three Windows evidence lanes are NOT RUN |
 | Current Android artifact | `878ce334` | Actual unsigned APK built and inspected, 103/103 Gradle unit tests. Phone and paired Core NOT RUN |
-| Measured branch coverage | `22b87d7b` | [2,334 / 3,360 (69.46%)](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md), below 90% and not measured at the expanded diagnostic revision |
+| Managed feature branch coverage | `51d71f4a` | [2,515 / 3,470 (72.48%)](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md), below 90%; instrumented TRX 1,185/1,185. This selection omits only the named Playnite folder-lock diagnostic above. |
+| Scoped managed Python wheel admission and Aniki policy | `51d71f4a` | Portable lane 75/75. Wider run 109 PASS / 2 FAIL; both Linux Windows-path formatting assertions also fail unchanged on older `a97cbcd1`. No native uv install, engine execution, or actual Aniki installation was tested. |
 
 Executed counts overlap; never add them. Windows-specific emulator-path diagnostics
 also retain their own earlier failures and comparison evidence. .NET build warnings
