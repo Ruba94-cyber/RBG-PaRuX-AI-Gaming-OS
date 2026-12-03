@@ -208,6 +208,57 @@ public sealed class PowerProfileServiceTests : IDisposable
         Assert.Equal(Balanced, api.Active);
     }
 
+    [Theory]
+    [InlineData(false)] // Native read error before encountering the end of the inventory.
+    [InlineData(true)] // Enumeration limit reached without a confirmed end.
+    public void A_failed_or_incomplete_inventory_never_authorizes_balanced_fallback(bool capped)
+    {
+        var (svc, api) = Make();
+        api.Plans.Add(new(Custom, "Custom"));
+        api.Active = Custom;
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Apply(High, true).Outcome);
+        api.Plans.RemoveAll(plan => plan.Id == Custom);
+        api.WhileListing = () =>
+        {
+            if (capped) throw new InvalidOperationException("fixture cap before end of inventory");
+            throw new System.ComponentModel.Win32Exception(5);
+        };
+        api.Sets.Clear();
+        string saved = File.ReadAllText(JournalPath);
+
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Restore().Outcome);
+        Assert.Empty(api.Sets);
+        Assert.Equal(High, api.Active);
+        Assert.Equal(saved, File.ReadAllText(JournalPath));
+
+        api.WhileListing = null;
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Restore().Outcome);
+        Assert.Equal(Balanced, Assert.Single(api.Sets));
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Fact]
+    public void Even_complete_inventory_does_not_authorize_missing_balanced_plan()
+    {
+        var (svc, api) = Make();
+        api.Plans.Add(new(Custom, "Custom"));
+        api.Active = Custom;
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Apply(High, true).Outcome);
+        api.Plans.RemoveAll(plan => plan.Id == Custom || plan.Id == Balanced);
+        api.Sets.Clear();
+        string saved = File.ReadAllText(JournalPath);
+
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Restore().Outcome);
+        Assert.Empty(api.Sets);
+        Assert.Equal(High, api.Active);
+        Assert.Equal(saved, File.ReadAllText(JournalPath));
+
+        api.Plans.Add(new(Custom, "Custom back again"));
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Restore().Outcome);
+        Assert.Equal(Custom, Assert.Single(api.Sets));
+        Assert.False(File.Exists(JournalPath));
+    }
+
     [Fact]
     public void A_rejected_change_rolls_back_and_leaves_no_journal()
     {
@@ -300,6 +351,29 @@ public sealed class PowerProfileServiceTests : IDisposable
         Assert.Equal(Balanced, s.ActivePlanId);
         Assert.Equal(2, s.Available.Count);
         Assert.False(s.Applied);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("possibly unreadable active plan", null)]
+    [InlineData(Custom, Custom)]
+    public void Status_keeps_pending_restore_distinct_from_a_positively_active_console_plan(string? input, string? expected)
+    {
+        var (svc, api) = Make();
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Apply(High, true).Outcome);
+        Assert.True(svc.Status().Applied);
+        string saved = File.ReadAllText(JournalPath);
+        api.ReadActive = () => input;
+        api.Sets.Clear();
+
+        var status = svc.Status();
+        Assert.False(status.Applied);
+        Assert.True(status.RestorePending);
+        Assert.Equal(expected, status.ActivePlanId);
+        Assert.Equal(High, status.AppliedPlanId);
+        Assert.Contains(expected is null ? "unknown" : "different", status.Message);
+        Assert.Empty(api.Sets);
+        Assert.Equal(saved, File.ReadAllText(JournalPath));
     }
 
     [Fact]

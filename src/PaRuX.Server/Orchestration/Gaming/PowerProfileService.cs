@@ -55,10 +55,15 @@ internal sealed class PowerProfileService
         lock (_gate)
         {
             PowerProfileJournalEntry? entry = Load(out _);
-            string? active = Safe(_api.GetActive);
+            string? active = TryNormalizeId(Safe(_api.GetActive), out string observed) ? observed : null;
             IReadOnlyList<PowerPlanInfo> plans = SafeList();
-            return new PowerProfileStatus(entry is not null, entry?.PreviousPlanId, entry?.AppliedPlanId, active, entry is not null,
-                entry is null ? "No power plan change is active." : "A Console power plan is active; it is restored when Console ends.", plans);
+            bool applied = entry is not null && active == entry.AppliedPlanId;
+            string message = entry is null ? "No PaRuX power plan restore point is recorded."
+                : applied ? "The Console power plan is active; its restore point is recorded."
+                : active is null ? "The active power plan is unknown. The restore point is kept."
+                : "A different power plan is active. The restore point is kept until reviewed.";
+            return new PowerProfileStatus(applied, entry?.PreviousPlanId, entry?.AppliedPlanId,
+                active, entry is not null, message, plans);
         }
     }
 
@@ -105,7 +110,14 @@ internal sealed class PowerProfileService
                 return new(PowerProfileOutcome.Failed, "The active power plan could not be verified; nothing was changed and the restore point is kept.");
             if (active != entry.AppliedPlanId) return LeaveObservedPlanAlone();
 
-            string target = SafeList().Any(p => p.Id == entry.PreviousPlanId) ? entry.PreviousPlanId : BalancedPlanId;
+            var plans = TryReadCompleteList();
+            if (plans is null)
+                return new(PowerProfileOutcome.Failed, "Existing power plans could not be verified; nothing was changed and the restore point is kept.");
+            string? target = plans.Any(p => p.Id == entry.PreviousPlanId) ? entry.PreviousPlanId
+                : plans.Any(p => p.Id == BalancedPlanId) ? BalancedPlanId
+                : null;
+            if (target is null)
+                return new(PowerProfileOutcome.Failed, "Neither the previous nor the Balanced power plan is available; nothing was changed and the restore point is kept.");
             // Scheme listing can take time. Reconfirm ownership immediately before
             // the write; Windows does not provide an atomic compare-and-set here.
             if (!TryNormalizeId(Safe(_api.GetActive), out active))
@@ -139,11 +151,13 @@ internal sealed class PowerProfileService
         try { return f(); } catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return false; }
     }
 
-    private IReadOnlyList<PowerPlanInfo> SafeList()
+    private IReadOnlyList<PowerPlanInfo>? TryReadCompleteList()
     {
         try { return _api.List(); }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return Array.Empty<PowerPlanInfo>(); }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
+
+    private IReadOnlyList<PowerPlanInfo> SafeList() => TryReadCompleteList() ?? Array.Empty<PowerPlanInfo>();
 
     private PowerProfileJournalEntry? Load(out bool corrupt)
     {
@@ -189,6 +203,8 @@ internal sealed class PowerProfileService
 internal sealed class WindowsPowerPlanApi : IPowerPlanApi
 {
     private const uint AccessScheme = 16;
+    private const uint NoMoreItems = 259;
+    private const uint MaximumPlans = 64;
 
     [DllImport("powrprof.dll")] private static extern uint PowerGetActiveScheme(IntPtr userRoot, out IntPtr activePolicyGuid);
     [DllImport("powrprof.dll")] private static extern uint PowerSetActiveScheme(IntPtr userRoot, ref Guid schemeGuid);
@@ -208,20 +224,24 @@ internal sealed class WindowsPowerPlanApi : IPowerPlanApi
     {
         var plans = new List<PowerPlanInfo>();
         if (!OperatingSystem.IsWindows()) return plans;
-        for (uint index = 0; index < 64; index++)
+        // Permit an explicit end-of-list probe at the cap. Having read 64
+        // plans, without seeing the end, cannot prove a scheme was deleted.
+        for (uint index = 0; ; index++)
         {
             uint size = (uint)Marshal.SizeOf<Guid>();
             IntPtr buffer = Marshal.AllocHGlobal((int)size);
             try
             {
                 uint rc = PowerEnumerate(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, AccessScheme, index, buffer, ref size);
-                if (rc != 0) break;   // ERROR_NO_MORE_ITEMS or any failure ends the listing
+                if (rc == NoMoreItems) return plans;
+                if (rc != 0) throw new Win32Exception(unchecked((int)rc));
+                if (index == MaximumPlans || size != (uint)Marshal.SizeOf<Guid>())
+                    throw new InvalidOperationException("Existing power plans could not be read completely.");
                 Guid id = Marshal.PtrToStructure<Guid>(buffer);
                 plans.Add(new PowerPlanInfo(id.ToString("D"), FriendlyName(id)));
             }
             finally { Marshal.FreeHGlobal(buffer); }
         }
-        return plans;
     }
 
     private static string FriendlyName(Guid id)
