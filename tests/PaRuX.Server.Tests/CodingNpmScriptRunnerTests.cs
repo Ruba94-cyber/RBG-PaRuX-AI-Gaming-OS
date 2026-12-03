@@ -85,9 +85,18 @@ public sealed class CodingNpmScriptRunnerTests : IDisposable
     public void Package_managers_keep_default_node_options_so_they_fail_fast()
     {
         Assert.True(CodingNpmScriptRunner.StartsPackageManager("npm install"));
-        Assert.True(CodingNpmScriptRunner.StartsPackageManager("\"C:\\tools\\npx.cmd\" eslint"));
+        string quoted = "\"" + Path.Combine(Path.GetPathRoot(AppContext.BaseDirectory)!, "fixture", "npx.cmd") + "\" eslint";
+        Assert.True(CodingNpmScriptRunner.StartsPackageManager(quoted));
         Assert.False(CodingNpmScriptRunner.StartsPackageManager("node --test"));
         Assert.Equal("--x", WindowsCodingSandbox.NodeOptionsForSandbox("--x", null, "npm install"));
         Assert.Contains("--preserve-symlinks", WindowsCodingSandbox.NodeOptionsForSandbox(null, null, "node --test"));
+    }
+
+    [WindowsFact("Windows drive-letter and backslash parsing")]
+    public void Quoted_Windows_package_manager_path_preserves_node_options()
+    {
+        const string command = "\"C:\\tools\\npx.cmd\" eslint";
+        Assert.True(CodingNpmScriptRunner.StartsPackageManager(command));
+        Assert.Equal("--x", WindowsCodingSandbox.NodeOptionsForSandbox("--x", null, command));
     }
 }

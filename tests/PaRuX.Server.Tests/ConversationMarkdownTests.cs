@@ -28,6 +28,9 @@ public sealed class ConversationMarkdownTests
     [InlineData("  ", "PaRuX chat")]
     [InlineData("CON", "_CON")]
     [InlineData("nul.txt", "_nul.txt")]
+    [InlineData("lpt².txt", "_lpt².txt")]
+    [InlineData("a\\b|c<d>e\"f", "a_b_c_d_e_f")]
+    [InlineData("leading\u0001control", "leading_control")]
     [InlineData("name. ", "name")]
     public void File_names_are_safe_on_windows(string input, string expected) =>
         Assert.Equal(expected, ConversationMarkdown.SafeFileName(input));
@@ -37,6 +40,13 @@ public sealed class ConversationMarkdownTests
     {
         string name = ConversationMarkdown.SafeFileName(new string('x', 300));
         Assert.Equal(80, name.Length);
+    }
+
+    [Fact]
+    public void Title_limit_does_not_split_an_emoji()
+    {
+        string prefix = new string('x', 79);
+        Assert.Equal(prefix, ConversationMarkdown.SafeFileName(prefix + "🙂 tail"));
     }
 
     [Fact]

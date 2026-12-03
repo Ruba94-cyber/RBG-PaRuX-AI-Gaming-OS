@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
 using PaRuX.Models;
@@ -31,14 +30,20 @@ namespace PaRuX.Services
         public static string SafeFileName(string? value)
         {
             string name = string.IsNullOrWhiteSpace(value) ? "PaRuX chat" : value.Trim();
-            foreach (char invalid in Path.GetInvalidFileNameChars()) name = name.Replace(invalid, '_');
+            // Chat exports remain readable when copied to Windows, regardless of where the name was generated.
+            var safe = new StringBuilder(name.Length);
+            foreach (char c in name)
+                safe.Append(c < ' ' || c is '<' or '>' or ':' or '"' or '/' or '\\' or '|' or '?' or '*' ? '_' : c);
+            name = safe.ToString();
             name = name.TrimEnd('.', ' ');
             if (name.Length == 0) name = "PaRuX chat";
             // Windows reserves a few device names even with an extension.
             string stem = name.Split('.')[0].ToUpperInvariant();
-            if (stem is "CON" or "PRN" or "AUX" or "NUL" || (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal)) && char.IsDigit(stem[3])))
+            if (stem is "CON" or "PRN" or "AUX" or "NUL" || (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal)) && (char.IsDigit(stem[3]) || stem[3] is '¹' or '²' or '³')))
                 name = "_" + name;
-            return name.Length > 80 ? name.Substring(0, 80).TrimEnd('.', ' ') : name;
+            if (name.Length <= 80) return name;
+            int length = char.IsHighSurrogate(name[79]) && char.IsLowSurrogate(name[80]) ? 79 : 80;
+            return name[..length].TrimEnd('.', ' ');
         }
 
         /// <summary>One file name per conversation: "&lt;date&gt; &lt;title&gt;.md", with " (2)", " (3)"... for clashes. Case-insensitive like NTFS.</summary>

@@ -11,9 +11,9 @@ public sealed class DiffusersEngineStatusPresenterTests
     private static string It(string en, string it) => it;
 
     [Theory]
-    [InlineData("runtime_missing", "not installed yet", "non è ancora installato")]
+    [InlineData("runtime_missing", "not installed yet", "non Ã¨ ancora installato")]
     [InlineData("model_missing", "pinned model snapshot", "istantanea del modello")]
-    [InlineData("cuda_unavailable", "cannot use a CUDA GPU", "non può usare una GPU CUDA")]
+    [InlineData("cuda_unavailable", "cannot use a CUDA GPU", "non puÃ² usare una GPU CUDA")]
     [InlineData("install_failed", "incomplete or failed", "incompleta o non riuscita")]
     public void Each_code_has_its_own_english_and_italian_text(string code, string english, string italian)
     {

@@ -18,15 +18,17 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
-        public void IsDefaultSandboxWorkspace_DetectsDefaultSandboxWithTrailingSeparatorsAndCase()
+        public void IsDefaultSandboxWorkspace_UsesNativeSeparatorsAndCaseSemantics()
         {
             string tempBase = Path.Combine(Path.GetTempPath(), "parux-sandbox-test-" + Guid.NewGuid().ToString("N"));
             string defaultRoot = CodingTaskSandboxWorkspacePolicy.GetDefaultSandboxWorkspaceRoot(tempBase);
 
             Assert.True(CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(defaultRoot, tempBase));
             Assert.True(CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(defaultRoot + Path.DirectorySeparatorChar, tempBase));
-            Assert.True(CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(defaultRoot.ToLowerInvariant(), tempBase));
-            Assert.True(CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(defaultRoot.ToUpperInvariant(), tempBase));
+            string caseVariant = Path.Combine(tempBase, "SANDBOX-WORKSPACE");
+            Assert.NotEqual(defaultRoot, caseVariant);
+            Assert.Equal(OperatingSystem.IsWindows(),
+                CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(caseVariant, tempBase));
 
             Assert.False(CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(null, tempBase));
             Assert.False(CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(string.Empty, tempBase));
@@ -42,6 +44,15 @@ namespace PaRuX.Server.Tests
             Assert.Equal("Autonomous Coding Agent", CodingTaskSandboxWorkspacePolicy.GetWorkspaceDisplayName(null, tempBase));
             Assert.Equal("Autonomous Coding Agent", CodingTaskSandboxWorkspacePolicy.GetWorkspaceDisplayName("", tempBase));
             Assert.Equal("Sandbox Workspace", CodingTaskSandboxWorkspacePolicy.GetWorkspaceDisplayName(defaultRoot, tempBase));
+            string repository = Path.Combine(tempBase, "Projects", "MyCoolRepo");
+            Assert.Equal("MyCoolRepo", CodingTaskSandboxWorkspacePolicy.GetWorkspaceDisplayName(repository, tempBase));
+            Assert.Equal("MyCoolRepo", CodingTaskSandboxWorkspacePolicy.GetWorkspaceDisplayName(repository + Path.DirectorySeparatorChar, tempBase));
+        }
+
+        [WindowsFact("Windows drive-letter and backslash parsing")]
+        public void GetWorkspaceDisplayName_ReturnsExpectedWindowsPathLabels()
+        {
+            string tempBase = Path.Combine(Path.GetTempPath(), "parux-sandbox-test-" + Guid.NewGuid().ToString("N"));
             Assert.Equal("MyCoolRepo", CodingTaskSandboxWorkspacePolicy.GetWorkspaceDisplayName(@"C:\Projects\MyCoolRepo", tempBase));
             Assert.Equal("MyCoolRepo", CodingTaskSandboxWorkspacePolicy.GetWorkspaceDisplayName(@"C:\Projects\MyCoolRepo\", tempBase));
         }
