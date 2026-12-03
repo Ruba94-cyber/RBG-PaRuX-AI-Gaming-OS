@@ -194,6 +194,53 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         Assert.Equal("idle", _service.GetSession().State);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_game_during_restore_retries_inherits_only_the_exact_owned_restore_obligation(bool ownerReplacedVersion)
+    {
+        _world.Add(200, 100, "first-game.exe", 10);
+        await Run(10, 30);
+        Assert.Equal(1, _target.EnterCalls);
+        long ownedVersion = Assert.IsType<long>(_target.ActiveSessionVersion);
+        _target.ExitFailures = 2;
+
+        _world.Remove(200);
+        await Run(31, 39); // end grace expires and first restore fails
+        Assert.Equal(1, _target.ExitCalls);
+        Assert.Equal("restoring", _service.GetSession().State);
+        _world.Add(201, 100, "second-game.exe", 40);
+        await Run(40, 43); // second restore fails before the new game qualifies
+        Assert.Equal(2, _target.ExitCalls);
+        Assert.Equal("restoring", _service.GetSession().State);
+        if (ownerReplacedVersion) _target.ActiveSessionVersion = ownedVersion + 1;
+
+        await Run(44, 50); // game qualifies before the old third restore attempt
+        Assert.Equal(2, _target.ExitCalls);
+        Assert.Equal(1, _target.EnterCalls);
+        Assert.Equal("yielded", _service.GetSession().State);
+        Assert.Equal("second-game", _service.GetSession().GameProcessName);
+        bool oldProcessClaimCleared = _target.Cleared.Contains(ownedVersion);
+        Assert.Empty(_target.Registered); // don't acquire control of the other game
+
+        _world.Remove(201);
+        await Run(51, 65);
+        Assert.Equal("idle", _service.GetSession().State);
+        if (ownerReplacedVersion)
+        {
+            Assert.Equal(2, _target.ExitCalls);
+            Assert.Equal(ownedVersion + 1, _target.ActiveSessionVersion);
+            Assert.Equal("GamingLocal", _target.CurrentState);
+        }
+        else
+        {
+            Assert.Equal(3, _target.ExitCalls);
+            Assert.True(oldProcessClaimCleared);
+            Assert.Null(_target.ActiveSessionVersion);
+            Assert.Equal("AiReady", _target.CurrentState);
+        }
+    }
+
     [Fact]
     public async Task Exit_failure_is_reported_never_hidden()
     {

@@ -221,7 +221,19 @@ internal sealed class PlayniteSessionService : BackgroundService
             _lastError = null;
             _attempts = 0;
             _exitAttempts = 0;
+            bool wasRestoring = _pendingExit;
             _pendingExit = false;
+            if (wasRestoring && _drivenVersion is { } held && _target.ActiveSessionVersion == held)
+            {
+                // A new game began during a restore retry. AI is still off
+                // under our exact version, so keep its restore obligation but
+                // forget the old game process. This grants no control of the
+                // new game's process.
+                _target.ClearOwnedGame(held);
+                _pendingYield = false;
+                _state = "yielded";
+                return;
+            }
             if (_target.CurrentState != "AiReady")
             {
                 // Gaming is already on (another session, or a hard-off still held): AI is already off, there is nothing to drive.
