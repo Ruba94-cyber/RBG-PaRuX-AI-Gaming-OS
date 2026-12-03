@@ -37,11 +37,13 @@ public sealed class XInputShimTests
         return null;
     }
 
-    private static bool SectionOwnedElsewhere()
+    private static bool SectionOwnedElsewhere(string section = XInputSectionLayout.SectionName)
     {
-        try { using var existing = System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(XInputSectionLayout.SectionName); return true; }
+        try { using var existing = System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(section); return true; }
         catch (FileNotFoundException) { return false; }
-        catch (Exception) { return false; }
+        // Failure to inspect is not evidence that an existing section is unused.
+        catch (UnauthorizedAccessException) { return true; }
+        catch (IOException) { return true; }
     }
 
     [Fact]
@@ -66,29 +68,78 @@ public sealed class XInputShimTests
         Assert.Equal((short)-32768, BitConverter.ToInt16(section, o + 18));
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows named shared-memory registration for the XInput backend.")]
     public void Slots_are_handed_out_once_and_come_back_when_a_pad_is_disposed()
     {
-        if (SectionOwnedElsewhere()) return;
-        var backend = new SharedMemoryXInputBackend();
+        string section = "Local\\PaRuX-XInput-Test-" + Guid.NewGuid().ToString("N");
+        var backend = new SharedMemoryXInputBackend(section);
         var pads = new List<IVirtualXboxPad>();
-        for (int i = 0; i < 4; i++) pads.Add(backend.TryCreatePad(out _)!);
-        Assert.All(pads, Assert.NotNull);
-        Assert.Null(backend.TryCreatePad(out string? full));
-        Assert.Contains("in use", full);
+        try
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                IVirtualXboxPad? pad = backend.TryCreatePad(out string? error);
+                Assert.True(pad is not null, error);
+                pads.Add(pad);
+            }
+            Assert.Null(backend.TryCreatePad(out string? full));
+            Assert.Contains("in use", full);
 
-        pads[1].Dispose();
-        IVirtualXboxPad? again = backend.TryCreatePad(out _);
-        Assert.NotNull(again);
-        foreach (IVirtualXboxPad p in pads.Append(again!)) p.Dispose();
-        Assert.False(SectionOwnedElsewhere(), "the section is released when the last pad goes");
+            pads[1].Dispose();
+            IVirtualXboxPad? again = backend.TryCreatePad(out _);
+            Assert.NotNull(again);
+            pads.Add(again);
+        }
+        finally { foreach (IVirtualXboxPad pad in pads) pad.Dispose(); }
+        Assert.False(SectionOwnedElsewhere(section), "the section is released when the last pad goes");
     }
 
-    [Fact]
-    public void The_real_shim_serves_the_published_pad_and_forwards_to_windows_otherwise()
+    [NoXInputBackendFact]
+    public void The_backend_reports_no_pad_creation_on_unsupported_hosts()
+    {
+        var backend = new SharedMemoryXInputBackend();
+        Assert.Null(backend.TryCreatePad(out string? error));
+        Assert.Contains("Windows only", error);
+    }
+
+    private sealed class NoXInputBackendFactAttribute : FactAttribute
+    {
+        public NoXInputBackendFactAttribute()
+        {
+            if (OperatingSystem.IsWindows()) Skip = "This checks rejection where the Windows backend is unsupported.";
+        }
+    }
+
+    private const string ShimPrerequisite = "x64 Windows PaRuX XInput shim artifact and, for shared-state cases, an unused section";
+
+    private sealed class ShimDllFactAttribute : FactAttribute
+    {
+        public ShimDllFactAttribute(bool sharedState = true)
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                Skip = "Requires the native Windows XInput shim.";
+                return;
+            }
+            Skip = OptionalPrerequisite.SkipReasonWhenAbsent(
+                RuntimeInformation.ProcessArchitecture == Architecture.X64 && ShimPath() is not null && (!sharedState || !SectionOwnedElsewhere()),
+                ShimPrerequisite, OptionalPrerequisite.IsRequired());
+        }
+    }
+
+    private static string RequireShim(bool sharedState = true)
     {
         string? dll = ShimPath();
-        if (dll is null || !Environment.Is64BitProcess || SectionOwnedElsewhere()) return;   // the shim was not built on this PC
+        OptionalPrerequisite.AssertAvailable(
+            RuntimeInformation.ProcessArchitecture == Architecture.X64 && dll is not null && (!sharedState || !SectionOwnedElsewhere()),
+            ShimPrerequisite);
+        return dll ?? throw new InvalidOperationException("XInput shim is not available.");
+    }
+
+    [ShimDllFact]
+    public void The_real_shim_serves_the_published_pad_and_forwards_to_windows_otherwise()
+    {
+        string dll = RequireShim();
         IntPtr module = LoadLibraryW(dll);
         Assert.NotEqual(IntPtr.Zero, module);
         var getState = Marshal.GetDelegateForFunctionPointer<GetStateFn>(GetProcAddress(module, "XInputGetState"));
@@ -154,11 +205,10 @@ public sealed class XInputShimTests
         Assert.NotEqual(0xFFFFFFFFu, after.Packet);
     }
 
-    [Fact]
+    [ShimDllFact]
     public void A_per_game_controller_profile_changes_what_the_game_reads_through_the_real_shim()
     {
-        string? dll = ShimPath();
-        if (dll is null || !Environment.Is64BitProcess || SectionOwnedElsewhere()) return;
+        string dll = RequireShim();
         IntPtr module = LoadLibraryW(dll);
         Assert.NotEqual(IntPtr.Zero, module);
         var getState = Marshal.GetDelegateForFunctionPointer<GetStateFn>(GetProcAddress(module, "XInputGetState"));
@@ -197,11 +247,10 @@ public sealed class XInputShimTests
         finally { pad.Dispose(); }
     }
 
-    [Fact]
+    [ShimDllFact(sharedState: false)]
     public void A_game_that_passes_a_null_pointer_gets_an_error_not_a_crash()
     {
-        string? dll = ShimPath();
-        if (dll is null || !Environment.Is64BitProcess) return;
+        string dll = RequireShim(sharedState: false);
         IntPtr module = LoadLibraryW(dll);
         var getKey = Marshal.GetDelegateForFunctionPointer<GetKeystrokeFn>(GetProcAddress(module, "XInputGetKeystroke"));
         var getStateRaw = Marshal.GetDelegateForFunctionPointer<NullStateFn>(GetProcAddress(module, "XInputGetState"));

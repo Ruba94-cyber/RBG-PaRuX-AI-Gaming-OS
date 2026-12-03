@@ -114,23 +114,62 @@ public sealed class WorkloadOrchestratorTests
         }
     }
 
-    [Fact]
+    [WindowsFact("The native fixture requires a Windows .exe testhost image.")]
     public async Task GamingProviders_DoNotStopPreexistingXOutputOrPlayniteProcesses()
     {
         string currentExecutable = Environment.ProcessPath
             ?? throw new InvalidOperationException("Test process executable path is unavailable.");
         using Process currentProcess = Process.GetCurrentProcess();
+        await AssertProvidersLeaveExistingProcessRunningAsync(currentExecutable, currentProcess);
+    }
 
+    [LinuxSleeperFact]
+    public async Task GamingProviders_LeaveAnExistingExactLocalHelperUnownedOnLinux()
+    {
+        var fixture = Directory.CreateTempSubdirectory("parux-provider-existing-");
+        try
+        {
+            // The product's executable allowlist remains unchanged; the
+            // actual existing child image is our disposable inert fixture.
+            string executable = Path.Combine(fixture.FullName, "fixture.exe");
+            File.Copy("/bin/sleep", executable);
+            File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            using Process child = Process.Start(new ProcessStartInfo(executable)
+            {
+                UseShellExecute = false,
+                ArgumentList = { "30" }
+            }) ?? throw new InvalidOperationException("The owned test fixture did not start.");
+            try { await AssertProvidersLeaveExistingProcessRunningAsync(executable, child); }
+            finally
+            {
+                if (!child.HasExited) child.Kill();
+                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        }
+        finally { fixture.Delete(recursive: true); }
+    }
+
+    private sealed class LinuxSleeperFactAttribute : FactAttribute
+    {
+        public LinuxSleeperFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux() || !File.Exists("/bin/sleep"))
+                Skip = "Requires the local Linux /bin/sleep helper fixture.";
+        }
+    }
+
+    private static async Task AssertProvidersLeaveExistingProcessRunningAsync(string currentExecutable, Process currentProcess)
+    {
         var inputProfile = new GamingProfileDto { SessionType = "local", InputProvider = "xoutput" };
         inputProfile.InputSettings["path"] = currentExecutable;
-        var xoutput = new XOutputInputProvider(() => new[] { Process.GetCurrentProcess() });
+        var xoutput = new XOutputInputProvider(() => new[] { Process.GetProcessById(currentProcess.Id) });
         Assert.True(await xoutput.StartAsync(inputProfile, CancellationToken.None));
         Assert.True(await xoutput.StopAsync(inputProfile, CancellationToken.None));
         Assert.False(currentProcess.HasExited);
 
         var launcherProfile = new GamingProfileDto();
         launcherProfile.LauncherSettings["path"] = currentExecutable;
-        var playnite = new PlayniteLauncherProvider(() => new[] { Process.GetCurrentProcess() });
+        var playnite = new PlayniteLauncherProvider(() => new[] { Process.GetProcessById(currentProcess.Id) });
         Assert.True(await playnite.LaunchAsync(launcherProfile, CancellationToken.None));
         Assert.True(await playnite.StopAsync(launcherProfile, CancellationToken.None));
         Assert.False(currentProcess.HasExited);
