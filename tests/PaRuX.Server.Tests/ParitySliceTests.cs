@@ -367,11 +367,16 @@ public sealed class McpServerLifecycleTests : IDisposable
     [Fact]
     public async Task A_server_that_never_answers_is_cut_off_at_its_own_deadline()
     {
-        // powershell stays alive and never speaks MCP: only the per-server deadline can end the attempt.
+        // An owned fixture stays alive and never speaks MCP: only the per-server deadline can end the attempt.
+        bool windows = OperatingSystem.IsWindows();
+        string sleep = File.Exists("/usr/bin/sleep") ? "/usr/bin/sleep" : "/bin/sleep";
         McpClientRegistry registry = NewRegistry();
         McpServerConfig server = registry.AddServer(new AddMcpServerRequest
         {
-            Name = "silent", Command = "powershell", Args = "-NoProfile -Command Start-Sleep -Seconds 40", TimeoutSeconds = 5
+            Name = "silent",
+            Command = windows ? "powershell" : sleep,
+            Args = windows ? "-NoProfile -Command Start-Sleep -Seconds 40" : "40",
+            TimeoutSeconds = 5
         });
         var clock = System.Diagnostics.Stopwatch.StartNew();
         McpServerStatus status = await registry.StartServerAsync(server.Id, default);

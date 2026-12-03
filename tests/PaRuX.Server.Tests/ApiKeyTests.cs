@@ -120,19 +120,42 @@ public sealed class ApiKeyServiceTests
             ApiKeyCreated doomed = keys.Create("laptop");
             ApiKeyCreated kept = keys.Create("script");
 
-            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            // Fail the store's temporary-file write on every host, regardless of
+            // whether that OS lets a rename replace an open file name.
+            string obstruction = path + ".tmp";
+            Directory.CreateDirectory(obstruction);
+            try
             {
-                // Windows reports a refused replace as either exception, depending on the sharing mode.
                 Exception failure = Assert.ThrowsAny<Exception>(() => keys.Revoke(doomed.Id));
                 Assert.True(failure is IOException or UnauthorizedAccessException, failure.ToString());
-                // The failed write changed nothing: the key still works while the store cannot be updated.
                 Assert.True(keys.TryValidate(doomed.Key, out _));
+                Assert.True(new ApiKeyService(path).TryValidate(doomed.Key, out _));
             }
+            finally { Directory.Delete(obstruction); }
 
             Assert.True(keys.Revoke(doomed.Id));
             Assert.False(keys.TryValidate(doomed.Key, out _));
             Assert.False(new ApiKeyService(path).TryValidate(doomed.Key, out _));
             Assert.True(new ApiKeyService(path).TryValidate(kept.Key, out _));
+        }
+        finally { Delete(path); }
+    }
+
+    [WindowsFact("Verifies replacement refusal for an exclusive Windows file handle.")]
+    public void Windows_exclusive_handle_blocks_revocation_until_it_is_closed()
+    {
+        ApiKeyService keys = NewService(out string path);
+        try
+        {
+            ApiKeyCreated key = keys.Create("test fixture");
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Exception failure = Assert.ThrowsAny<Exception>(() => keys.Revoke(key.Id));
+                Assert.True(failure is IOException or UnauthorizedAccessException, failure.ToString());
+                Assert.True(keys.TryValidate(key.Key, out _));
+            }
+            Assert.True(keys.Revoke(key.Id));
+            Assert.False(new ApiKeyService(path).TryValidate(key.Key, out _));
         }
         finally { Delete(path); }
     }

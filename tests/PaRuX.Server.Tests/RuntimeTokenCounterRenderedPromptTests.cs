@@ -52,8 +52,16 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
             ["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = true }
         };
 
-        int? counted = await counter.TryCountRenderedChatPromptAsync(
+        // Test a non-default managed port without opening a real socket. The old
+        // constant must not authorize a probe once another local port is selected.
+        using var port = LocalAiPaths.UseTextPortForTests(23456);
+        int? rejected = await counter.TryCountRenderedChatPromptAsync(
             LocalRuntimeService.ManagedProviderEndpoint, payload, CancellationToken.None);
+        Assert.Null(rejected);
+        Assert.Equal(0, handler.Requests);
+
+        int? counted = await counter.TryCountRenderedChatPromptAsync(
+            LocalRuntimeService.CurrentManagedProviderEndpoint, payload, CancellationToken.None);
 
         Assert.Equal(777, counted);
         Assert.Equal(1, handler.Requests);
