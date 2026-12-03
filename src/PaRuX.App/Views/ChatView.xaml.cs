@@ -3039,7 +3039,8 @@ namespace PaRuX.Views
 
         private void ChatHelpButton_Click(object sender, RoutedEventArgs e)
         {
-            _ = App.MainWin?.ShowInAppHelpDialogAsync();
+            if (sender is Button helpButton && App.MainWin is { } window)
+                _ = window.ShowInAppHelpDialogAsync(helpButton);
         }
 
         private void Stop_Click(object sender, RoutedEventArgs e)

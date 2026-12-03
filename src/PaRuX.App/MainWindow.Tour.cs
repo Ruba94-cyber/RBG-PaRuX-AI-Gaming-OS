@@ -192,15 +192,15 @@ namespace PaRuX
         /// Displays the in-app help and documentation dialog with topics from InAppHelpCatalog.
         /// Offers immediate replay of the guided tour and keyboard shortcuts sheet.
         /// </summary>
-        public async Task ShowInAppHelpDialogAsync()
+        internal async Task ShowInAppHelpDialogAsync(Control invoker)
         {
-            if (Content == null || Content.XamlRoot == null) return;
+            if (Content?.XamlRoot is not { } root || invoker.XamlRoot != root) return;
             string overlayId = "InAppHelpDialog_" + Guid.NewGuid().ToString("N");
             OverlayEscapeManager.Instance.Push(new OverlayDescriptor(
                 overlayId,
                 OverlayKind.Dialog,
                 isDismissibleOnEscape: true,
-                triggeringControlAutomationId: "Navigation_Help_Item",
+                triggeringControlAutomationId: AutomationProperties.GetAutomationId(invoker),
                 accessibleLabel: "PaRuX In-App Help & Guided Tour"));
 
             try
@@ -218,7 +218,7 @@ namespace PaRuX
                     SecondaryButtonText = T("Keyboard Shortcuts", "Scorciatoie da tastiera"),
                     CloseButtonText = T("Close", "Chiudi"),
                     DefaultButton = ContentDialogButton.Primary,
-                    XamlRoot = Content.XamlRoot
+                    XamlRoot = root
                 };
                 AutomationProperties.SetAutomationId(dialog, "MainWindow_InAppHelp_Dialog");
 
@@ -231,6 +231,13 @@ namespace PaRuX
                 else if (result == ContentDialogResult.Secondary)
                 {
                     _ = ShowKeyboardShortcutsDialogAsync();
+                }
+                else if (Content?.XamlRoot == root && invoker.XamlRoot == root
+                    && invoker.Visibility == Visibility.Visible && invoker.IsEnabled)
+                {
+                    // A plain dismissal should return to the exact control that opened Help.
+                    // Do not steal focus from the shortcuts dialog or guided tour.
+                    invoker.Focus(FocusState.Keyboard);
                 }
             }
             finally

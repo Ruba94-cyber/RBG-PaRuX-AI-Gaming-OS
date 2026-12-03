@@ -365,7 +365,7 @@ namespace PaRuX
                     NotifyLazyPageShown(StudioWorkspace.Runtime);
                     return true;
                 case "__help__":
-                    _ = ShowInAppHelpDialogAsync();
+                    _ = ShowInAppHelpDialogAsync(HelpNavItem);
                     return true;
                 case "__settings__":
                     ShowSettings();

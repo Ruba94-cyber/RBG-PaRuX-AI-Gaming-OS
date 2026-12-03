@@ -313,6 +313,23 @@ public sealed class KeyboardTraversalCoverageTests
         });
 
     [Fact, Trait("Category", "Regression"), Trait("Category", "Accessibility"), Trait("Category", "Chat")]
+    public void Escape_returns_focus_to_the_chat_help_button_that_opened_the_dialog() => Run(
+        nameof(Escape_returns_focus_to_the_chat_help_button_that_opened_the_dialog), app =>
+        {
+            var page = new KeyboardTraversalPage(app.MainWindow, app);
+            const string dialogId = "MainWindow_InAppHelp_Dialog";
+            AutomationElement helpButton = UiWait.ById(app.MainWindow, "Chat_Header_Help_Button", ControlType.Button);
+            app.MainWindow.SetForeground();
+            helpButton.Focus();
+            UiWait.For(() => helpButton.Properties.HasKeyboardFocus.ValueOrDefault, "Chat Help button focused");
+            page.Tap(VirtualKeyShort.SPACE);
+            UiWait.For(() => page.FindDialog(dialogId) is not null, "Help opened from Chat");
+            page.Tap(VirtualKeyShort.ESCAPE);
+            UiWait.For(() => page.FindDialog(dialogId) is null, "Help dismissed from Chat");
+            UiWait.For(() => helpButton.Properties.HasKeyboardFocus.ValueOrDefault, "Focus returned to Chat Help");
+        });
+
+    [Fact, Trait("Category", "Regression"), Trait("Category", "Accessibility"), Trait("Category", "Chat")]
     public void Cycling_through_sixty_tabs_never_traps_visits_distinct_controls_and_keeps_focus_on_screen() => Run(
         nameof(Cycling_through_sixty_tabs_never_traps_visits_distinct_controls_and_keeps_focus_on_screen), app =>
         {
