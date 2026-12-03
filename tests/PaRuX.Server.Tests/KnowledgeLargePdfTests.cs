@@ -118,6 +118,65 @@ public sealed class KnowledgeLargePdfTests : IDisposable
     }
 
     [Fact]
+    public async Task Reopened_pdf_requests_only_unstaged_pages_and_waits_before_loading_the_next_page()
+    {
+        MakePdf("exact-resume.pdf", 40, "PAGECHECK");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using (var interrupt = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token))
+        using (KnowledgeIndex first = Index())
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                first.IndexFolderAsync("corporate", Docs, new ImmediateProgress(p =>
+                {
+                    if (p.CurrentPage == 16) interrupt.Cancel();
+                }), ct: interrupt.Token));
+            Assert.Equal(16, StagedRows(Database, "kn_pdf_staging"));
+            Assert.Empty(first.Search("PAGECHECK_PAGE_0001", KnowledgeSearchMode.Exact));
+        }
+
+        using KnowledgeIndex reopened = Index();
+        var requested = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        reopened.PdfPageRequestedForTests = requested.Enqueue;
+        int gaming = 0;
+        var reachedPause = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var control = new IndexControl(() =>
+        {
+            bool paused = Volatile.Read(ref gaming) != 0;
+            if (paused) reachedPause.TrySetResult();
+            return paused;
+        });
+        Task<IndexProgress> searchIndex = Task.Run(() => reopened.IndexFolderAsync("corporate", Docs,
+            new ImmediateProgress(p =>
+            {
+                if (p.CurrentPage == 32) Volatile.Write(ref gaming, 1);
+            }), control, deadline.Token));
+        try
+        {
+            await reachedPause.Task.WaitAsync(deadline.Token);
+            Assert.Equal(Enumerable.Range(17, 16), requested.ToArray());
+            Assert.False(searchIndex.IsCompleted);
+        }
+        finally
+        {
+            Volatile.Write(ref gaming, 0);
+            // Join the actual index worker before disposing SQLite even on assertion failure.
+            await searchIndex;
+        }
+        Assert.Equal(1, (await searchIndex).Indexed);
+        Assert.Equal(Enumerable.Range(17, 24), requested.ToArray());
+        Assert.Equal((1, 41), reopened.Stats("corporate"));
+        foreach (int page in Enumerable.Range(1, 40))
+        {
+            KnowledgeHit hit = Assert.Single(reopened.Search("PAGECHECK_PAGE_" + page.ToString("D4"),
+                KnowledgeSearchMode.Exact, sourceIds: ["corporate"]));
+            Assert.Equal(page, hit.Position.Page);
+            Assert.Contains("p. " + page, hit.Citation);
+        }
+        Assert.Equal(0, StagedRows(Database, "kn_pdf_staging"));
+        Assert.Equal(0, StagedRows(Database, "kn_pdf_progress"));
+    }
+
+    [Fact]
     public async Task Enabling_opt_in_OCR_reindexes_only_missing_pages_with_exact_source_positions()
     {
         string path = MakePdf("mixed.pdf", 35, "MIXED_ECU", blankPage: 7);

@@ -16,6 +16,9 @@ namespace PaRuX.Server.Knowledge;
 /// </summary>
 public sealed partial class KnowledgeIndex
 {
+    // Observes only explicit page requests from this loop, not PdfPig's internal page-tree work.
+    internal Action<int>? PdfPageRequestedForTests { get; set; }
+
     private const int PdfPagesPerCheckpoint = 16;
     private const int PdfChunksPerPromotion = 256;
     private const int PdfMaximumCharactersPerPage = 250_000;
@@ -250,12 +253,16 @@ WHERE source_id=$s AND path=$p;";
             batchStarted = Stopwatch.GetTimestamp();
         }
 
-        foreach (var page in pdf.GetPages())
+        // Avoid decoding the already staged prefix and ask PdfPig for the next
+        // page only after cancellation and the composed manual/Gaming pause gate.
+        for (int pageNumber = state.NextPage; pageNumber <= totalPages; pageNumber++)
         {
             ct.ThrowIfCancellationRequested();
-            if (page.Number < state.NextPage) continue;
             control?.WaitIfPausedAsync(ct).GetAwaiter().GetResult();
-            currentPage = page.Number;
+            ct.ThrowIfCancellationRequested();
+            PdfPageRequestedForTests?.Invoke(pageNumber);
+            var page = pdf.GetPage(pageNumber);
+            currentPage = pageNumber;
             string extracted;
             try { extracted = ContentOrderTextExtractor.GetText(page).Trim(); }
             catch (Exception ex) when (ex is not OperationCanceledException)
