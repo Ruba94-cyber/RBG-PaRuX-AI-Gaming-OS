@@ -768,5 +768,82 @@
     "review_commit": "aea9cf9c944e7e69623d5ed38d74bc64f7480ce7",
     "evidence": "GOS-13: RealDownloadsUiTests exists in source. This acceptance is real-app pause/Range/SHA-256/restart, not another source implementation row.",
     "next_action": "Run against the matched unsigned Windows artifact on a disposable host; keep native result NOT RUN before that."
+  },
+  {
+    "id": "AUD-20261201-e2c2b583092319e6",
+    "status": "OPEN",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "PRX-AND-006: Jobs queue ownership and the separate Gallery lease are tested, and ChatScreen enforces the 8 MiB input limit. Jobs exposes cancel/ETA. Source review found a separate stale create-submission callback across Core replacement.",
+    "next_action": "Verify actual Jobs/Gallery on a phone, and fix the exact create-attempt ownership separately."
+  },
+  {
+    "id": "AUD-20261201-30a41feac1b01754",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "JobCompletionNotificationPolicy and managed Jobs tests cover silent first baseline and bounded later completion dedup; MainActivity asks permission. Remote push/FCM is not part of this local-notification row.",
+    "next_action": "Verify allow/deny permission, quiet initial history, and one completion from the current Core on a phone."
+  },
+  {
+    "id": "AUD-20261201-3924899c286f678d",
+    "status": "OPEN",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "MobileModelBrowsePolicy and ChatModelPickerPolicyTests cover source policy. PRX-AND-006 separately covers managed Jobs/Gallery read ownership, not combined Quick Compare or physical concurrency.",
+    "next_action": "Verify mobile sorting and real overlapping Gallery work, and native desktop Quick Compare independently."
+  },
+  {
+    "id": "AUD-20261201-346c18eca2eba638",
+    "status": "OPEN",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "PRX-AND-001 overlap: Android Stop preserves a display-only draft without replay or persistence. Desktop TextGenerationRecoveryTests cover a separate policy. This does not implement durable Android continuation from a stopped turn.",
+    "next_action": "Track explicit reopen/continue and actual persisted paired history separately from preventing false success."
+  },
+  {
+    "id": "AUD-20261201-c66477c731b6a805",
+    "status": "BLOCKED",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "DocumentChatPlanner, ChatDocumentScopeState and DocumentSourcePicker supply managed scope and picker portions. This grouped row still needs real Corporate offline and platform-specific scope checks.",
+    "next_action": "Run matched clean Windows and paired-phone validation where applicable, including 8/16 GiB offline cases."
+  },
+  {
+    "id": "AUD-20261201-b9a27f41c226dc4f",
+    "status": "BLOCKED",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "Styles/Theme.xaml and Android Theme.kt define present styles and colors. Neither demonstrates rendered contrast, scaling, High Contrast, or supported display behavior.",
+    "next_action": "Verify actual desktop/phone rendering and text scaling across native modes."
+  },
+  {
+    "id": "AUD-20261201-1b00694fffa0eabf",
+    "status": "OPEN",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "UAI-20 and BIC-14 overlap. PairingScreen, reconnect handling and RemoteComputerUseApprovalService exist; the prior technical pairing APK exercises stale-address/same-owner guards, not shared live state.",
+    "next_action": "Verify actual shared task state, reconnect/revocation across Core restart, and browser versus phone ownership."
+  },
+  {
+    "id": "AUD-20261201-6ff01fb9e695d08e",
+    "status": "BLOCKED",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "BIC-14 has WebClient/RemoteAccess managed checks and Android PairingPayload/DeviceCredentialStore fixtures. The prior technical pairing APK is not native TLS/Keystore or phone acceptance.",
+    "next_action": "Retain the historical optional label as history and execute the current physical phone acceptance lane."
+  },
+  {
+    "id": "AUD-20261201-cd93caddcf2ef83a",
+    "status": "BLOCKED",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "The historical emulator smoke track is distinct and optional; current technical APK results contain no running device.",
+    "next_action": "When an authorized isolated emulator is available, run install/start/pair checks. This does not replace physical evidence."
+  },
+  {
+    "id": "AUD-20261201-61b8ca78a3e02a17",
+    "status": "BLOCKED",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "This role/revocation subsection of BIC-14/UAI-20 is distinct from general pairing. Managed roles and synthetic Android ownership do not execute the real role-specific UI paths.",
+    "next_action": "Use two authorized test roles to verify Jobs permissions and revocation during real paired reconnect."
+  },
+  {
+    "id": "AUD-20261201-fff7c710bfe691a3",
+    "status": "BLOCKED",
+    "review_commit": "936efbc00644d05f9fc5cd3f8d4ac61b754a8dc5",
+    "evidence": "The historical 3.0.0 row combines real phone pairing, MSI upgrade and Lifecycle Lab training. Technical APK and managed checks cannot retroactively pass these separate native cases.",
+    "next_action": "Cross-link current physical phone, exact upgrade, and GPU training evidence lanes without dropping the historical clauses."
   }
 ]
