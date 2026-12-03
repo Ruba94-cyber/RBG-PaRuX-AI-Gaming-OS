@@ -901,5 +901,47 @@
     "review_commit": "8d0453f1c4e3c3f7bd9bd2cd6baec6cf07ab8e11",
     "evidence": "Equivalent mappings now update the exact reported source without reconnecting the virtual pad in managed activation tests; neither native sign-in nor physical controller was run.",
     "next_action": "Run physical controller and TV sign-in/launch with native HidHide/ViGEm as applicable; retain explicit unknown when a Playnite or store title is unverified."
+  },
+  {
+    "id": "AUD-20261201-2239746df21d39f5",
+    "status": "OPEN",
+    "review_commit": "b4d073b510cd127f07e7a462f448d200d90d75d3",
+    "evidence": "The WiX package specifies RemovePaRuXRedistDir with On=uninstall. The offline lifecycle reports and verifier exist; there is no exact clean candidate uninstall result that observes Redist removed.",
+    "next_action": "On an approved disposable clean profile, run the native MSI install/uninstall, then verify only PaRuX-owned Redist is removed and a separately owned directory remains."
+  },
+  {
+    "id": "AUD-20261201-a7fca417da8b6d4c",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "cb379c88d7f1ff5978cce4c5d3c344c574f77c32",
+    "evidence": "PlayniteLibraryReader opens the original LiteDB bytes read-only, creates a private copy and upgrades only the copy. Four scoped Linux cases check real synthetic LiteDB game, emulator and cover paths and unchanged original database hash.",
+    "next_action": "Test with a current real Playnite-owned library on Windows and review the exact bundled LiteDB dependency for the candidate."
+  },
+  {
+    "id": "AUD-20261201-6d10389d0ab1189c",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "b4d073b510cd127f07e7a462f448d200d90d75d3",
+    "evidence": "Controlled helper checks demonstrate that an already running exact-path unowned child can be recognized without PaRuX terminating it on Stop. The original Windows adoption/non-termination assertion remains a separate native test.",
+    "next_action": "Run with actual Windows Playnite Desktop and Fullscreen and verify non-owned and PaRuX-owned identities through start, switch and stop."
+  },
+  {
+    "id": "AUD-20261201-310e45d54472e719",
+    "status": "BLOCKED",
+    "review_commit": "2daee1a2601134dfa8701b5a8fd722170fd373fe",
+    "evidence": "The release plan retains MSI and Corporate Lite as Windows distributions and an Android companion. An exact unsigned technical Android APK passed matched byte/static checks on 5d6915bb; this is not a complete candidate. The separately discontinued Standard Portable is an open scope discrepancy, not a passed package.",
+    "next_action": "Build unsigned exact candidate packages, run disposable clean Windows MSI/Corporate and real Android lifecycle, resolve Standard Portable scope with the owner and reserve signing for final approval."
+  },
+  {
+    "id": "AUD-20261201-061ef5cccb197a3b",
+    "status": "OPEN",
+    "review_commit": "9917f83c2236fbf276245bc3e6fb196a312c3eb2",
+    "evidence": "The two restore fixes and 40 focused Linux backup, sync and restore checks verify only the local archive part. The grouped collections and overlay lease acceptance is not inferred from backup results.",
+    "next_action": "Split exact acceptance across collection support, native overlay lease and verified local save protection; run Windows and sync lifecycle evidence independently."
+  },
+  {
+    "id": "AUD-20261201-ee62206405bbeb6d",
+    "status": "OPEN",
+    "review_commit": "b4d073b510cd127f07e7a462f448d200d90d75d3",
+    "evidence": "GameSaveBackupSync mirrors to an owner-selected folder; its own cloud client may replicate the folder. GameSaveLocationHints can identify an already local Steam-copy directory, not authenticate to Steam Cloud. No direct foreign-provider save transaction is verified.",
+    "next_action": "Keep real provider integration separate; authorize only an official permissible contract and verify read/write scope, exact conflict consent and backups."
   }
 ]
