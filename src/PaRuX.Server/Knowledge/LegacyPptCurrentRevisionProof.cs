@@ -10,7 +10,7 @@ internal readonly record struct LegacyPptRevisionEvidence(
 
 /// <summary>MS-PPT 2.1.2 and 2.3.1–2.3.5: inspect only headers and edit/directory metadata of two
 /// already isolated streams. No fallback, text, structure below a persist object, or CFB admission.</summary>
-internal static class LegacyPptCurrentRevisionProof
+internal static partial class LegacyPptCurrentRevisionProof
 {
     internal const int MaxDocumentBytes = 8 * 1024 * 1024;
     private const int MaxCurrentUserBytes = 8 + 20 + 255 + 4 + 2 * 255;
@@ -22,10 +22,15 @@ internal static class LegacyPptCurrentRevisionProof
     private readonly record struct Header(ushort VersionAndInstance, ushort Type, int BodyLength, int End);
 
     internal static LegacyPptRevisionStatus Read(ReadOnlySpan<byte> currentUser, ReadOnlySpan<byte> document,
-        out LegacyPptRevisionEvidence proof, CancellationToken ct = default)
+        out LegacyPptRevisionEvidence proof, CancellationToken ct = default) =>
+        ReadCore(currentUser, document, out proof, out _, ct);
+
+    private static LegacyPptRevisionStatus ReadCore(ReadOnlySpan<byte> currentUser, ReadOnlySpan<byte> document,
+        out LegacyPptRevisionEvidence proof, out Dictionary<uint, int>? liveObjects, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         proof = default;
+        liveObjects = null;
         if (currentUser.Length > MaxCurrentUserBytes || document.Length > MaxDocumentBytes)
             return LegacyPptRevisionStatus.LimitReached;
         if (!TryHeader(currentUser, 0, out var current) || current.End != currentUser.Length ||
@@ -121,6 +126,7 @@ internal static class LegacyPptCurrentRevisionProof
             return LegacyPptRevisionStatus.Invalid;
         ct.ThrowIfCancellationRequested();
         proof = new((int)currentEdit, documentOffset, liveDocument.End - documentOffset, revisions, effective.Count);
+        liveObjects = effective;
         return LegacyPptRevisionStatus.Proven;
     }
 
