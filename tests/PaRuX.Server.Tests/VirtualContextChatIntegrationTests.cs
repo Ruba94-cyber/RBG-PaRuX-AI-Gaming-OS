@@ -110,4 +110,82 @@ public sealed class VirtualContextChatIntegrationTests : IDisposable
 
         Assert.DoesNotContain(result.Pack.Items, x => x.Kind == "virtual_context_v2");
     }
+
+    [Fact]
+    public async Task Bounded_chat_projection_keeps_late_correction_and_tombstone_after_reopen()
+    {
+        const string conversationId = "large-projection";
+        const string oldFact = "retired constraint marker";
+        const string correctedFact = "corrected constraint marker";
+        const string foreignFact = "separate scope marker";
+        const int activeFillers = 10_050;
+        const int packBudget = 1_000;
+        string ledgerPath = Path.Combine(_root, "ledger");
+        var store = new VirtualContextLedgerStore(ledgerPath);
+
+        VirtualContextLedgerEntryDto old = Append(store, VirtualContextLedgerKind.Constraint, oldFact);
+        Append(store, VirtualContextLedgerKind.Constraint, foreignFact, scopeId: "another-conversation");
+        for (int i = 0; i < activeFillers; i++)
+            Append(store, VirtualContextLedgerKind.Constraint, "synthetic durable constraint " + i);
+        VirtualContextLedgerEntryDto correction = Append(store, VirtualContextLedgerKind.Constraint, correctedFact, old.Id);
+
+        var reopened = new VirtualContextLedgerStore(ledgerPath);
+        ContextEngineService engine = CreateEngine(reopened);
+        ContextPackDto corrected = await BuildLedgerOnlyPack(engine);
+        AssertProjection(corrected, reopened);
+        Assert.Contains(correctedFact, corrected.PromptText, StringComparison.Ordinal);
+        Assert.DoesNotContain(oldFact, corrected.PromptText, StringComparison.Ordinal);
+        Assert.DoesNotContain(foreignFact, corrected.PromptText, StringComparison.Ordinal);
+
+        Append(reopened, VirtualContextLedgerKind.Tombstone, "retire corrected constraint", correction.Id);
+        reopened = new VirtualContextLedgerStore(ledgerPath);
+        ContextPackDto deleted = await BuildLedgerOnlyPack(CreateEngine(reopened));
+        AssertProjection(deleted, reopened);
+        Assert.DoesNotContain(correctedFact, deleted.PromptText, StringComparison.Ordinal);
+        Assert.DoesNotContain(oldFact, deleted.PromptText, StringComparison.Ordinal);
+        Assert.DoesNotContain(foreignFact, deleted.PromptText, StringComparison.Ordinal);
+        Assert.Equal(old.Id, reopened.Get(old.Id)?.Id);
+        Assert.Equal(correction.Id, reopened.Get(correction.Id)?.Id);
+        Assert.Equal(activeFillers, reopened.GetState("conversation", conversationId, maxEntries: 1).ActiveConstraints.Count);
+
+        static VirtualContextLedgerEntryDto Append(VirtualContextLedgerStore ledger, string kind, string text,
+            string? superseded = null, string scopeId = conversationId) => ledger.Append(new AppendVirtualContextLedgerRequest
+            {
+                Scope = "conversation",
+                ScopeId = scopeId,
+                Kind = kind,
+                Text = text,
+                Source = "inert integration fixture",
+                SupersedesIds = superseded is null ? [] : [superseded]
+            });
+
+        static Task<ContextPackDto> BuildLedgerOnlyPack(ContextEngineService engine) => engine.BuildAsync(
+            new ContextBuildRequest
+            {
+                Query = "continue",
+                ConversationId = conversationId,
+                MaxCharacters = packBudget,
+                IncludeMemory = false,
+                IncludeRag = false,
+                IncludeGraph = false,
+                IncludeArtifacts = false,
+                IncludeWeb = false,
+                IncludeRepository = false,
+                IncludeConversationHistory = false
+            }, CancellationToken.None);
+
+        static void AssertProjection(ContextPackDto actual, VirtualContextLedgerStore ledger)
+        {
+            Assert.Equal(packBudget, actual.MaxCharacters);
+            Assert.InRange(actual.PromptText.Length, 1, packBudget);
+            ContextItemDto item = Assert.Single(actual.Items);
+            Assert.Equal("virtual_context_v2", item.Kind);
+            Assert.Equal("virtual-context-v2:conversation:" + conversationId, item.Source);
+            string directPrompt = ledger.BuildPromptText("conversation", conversationId);
+            ContextPackDto expected = ContextEngineService.Assemble(
+                [[new("virtual_context_v2", item.Source, "Durable conversation ledger", directPrompt, "Virtual Context V2")]], packBudget);
+            Assert.Equal(expected.PromptText, actual.PromptText);
+            Assert.Equal(expected.SourceLabels, actual.SourceLabels);
+        }
+    }
 }

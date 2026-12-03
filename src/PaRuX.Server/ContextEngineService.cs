@@ -300,15 +300,16 @@ public sealed class ContextEngineService
 
     private List<ContextCandidate> BuildVirtualContextCandidates(string scope, string scopeId)
     {
-        VirtualContextLedgerStateResponse state = _virtualContextLedger.GetState(scope, scopeId, maxEntries: 1_000);
-        if (string.IsNullOrWhiteSpace(state.PromptText)) return new List<ContextCandidate>();
+        // The prompt needs only the bounded projection, not the audit history or full active-state DTOs.
+        string promptText = _virtualContextLedger.BuildPromptText(scope, scopeId);
+        if (string.IsNullOrWhiteSpace(promptText)) return new List<ContextCandidate>();
         return new List<ContextCandidate>
         {
             new(
                 "virtual_context_v2",
                 "virtual-context-v2:" + scope + ":" + scopeId,
                 "Durable " + scope + " ledger",
-                state.PromptText,
+                promptText,
                 "Virtual Context V2")
         };
     }
