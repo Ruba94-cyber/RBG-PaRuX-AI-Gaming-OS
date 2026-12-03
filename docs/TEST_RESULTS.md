@@ -1,11 +1,13 @@
 # Current test results
 
-Current broad instrumented Linux diagnostic: exact source `661bd43b65408fdc0aee29bb6e373b17d753acee`.
+Latest broad standard Linux diagnostic: exact compiled source `3c4b1c9d89e44c7da6b493b93ac0af79dbec4a71`.
 **Not a release acceptance pass.** This is standard Release Core compilation and xUnit,
 not a desktop, native package, real game/controller or connected-provider run.
 
 | Check | Source | Outcome |
 |---|---|---|
+| Latest expanded standard Linux diagnostic | `3c4b1c9d` | 1,326 executed: **1,325 PASS, 1 FAIL**, 0 skipped. The concurrent scoped emulator journal fixture passed after the correction. The only failure is the unchanged Playnite busy-folder diagnostic. |
+| Managed chat terminal frame | `3c4b1c9d` | 45/45 focused Linux on the matching change. An unterminated marker never invents completion; normal CR/LF/CRLF and useful partial text survive. No provider/device contact. |
 | Latest expanded Linux coverage and regression diagnostic | `661bd43b` | 1,314 executed: **1,313 PASS, 1 FAIL**, 0 skipped. The separate Playnite folder-lock diagnostic is omitted; a real concurrent emulator journal race failed. Coverage **2,520/3,470 (72.62%)**, below 90%. |
 | Prior expanded Linux diagnostic with Local API, raw Chat, voice, and save journal regressions | `5ec267c5` | 1,305 executed: **1,304 passed, 1 failed, 0 skipped** in 45 seconds of fixture execution. The unchanged Playnite busy-folder case is the only failure. |
 | Expanded Linux diagnostic, prior exact fragment scope plus new tests and Playnite/save sync | `17e3150a` | 1,186 executed, **1,185 passed, 1 failed, 0 skipped** in 43 seconds of fixture execution |
@@ -20,6 +22,7 @@ not a desktop, native package, real game/controller or connected-provider run.
 | Scoped emulator journal and bounded raw desktop Chat | `53702274`, `dbaa15ed` | 150/150 selected Linux. Journal fixtures operate only on their own temporary checkpoints, no live game writer. Raw streaming preserves already-buffered frames across handoff. |
 | Selected Windows controller adapters, compile-only | `5ec267c5` | Exact source compiles against Microsoft.Windows.SDK.NET.Ref 10.0.19041.57 with no errors or warnings. Does not compile WinUI or exercise an actual controller, button labels, or reconnect. |
 | APK native inventory tool | `75c42896` | 6/6 offline tests. Inventoried all eight packaged native members across four ABI labels for the same `299b993c` APK (169,600 uncompressed bytes). Package receipt matched; attribution, licensing and native compatibility NOT VERIFIED. |
+| Native APK byte comparison | `a1d6947a` tool | 7/7 offline tests. All eight native payloads in the exact APK matched one cached AAR candidate each: AndroidX Graphics Path 1.0.1 and Camera Core 1.3.4, four each; 92 AARs examined. Matching direct POM declarations is not license clearance or full build provenance. |
 | Current Android artifact | `299b993c` | [Exact unsigned APK](validation/ANDROID_UNSIGNED_CHECKPOINT_2026-12-03.md) built and inspected; 113/113 offline Gradle unit tests. Phone and paired Core NOT RUN. |
 | Managed feature branch coverage | `51d71f4a` | [2,515 / 3,470 (72.48%)](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md), below 90%; instrumented TRX 1,185/1,185. This selection omits only the named Playnite folder-lock diagnostic above. |
 | Scoped managed Python wheel admission and Aniki policy | `51d71f4a` | Portable lane 75/75. Wider run 109 PASS / 2 FAIL; both Linux Windows-path formatting assertions also fail unchanged on older `a97cbcd1`. No native uv install, engine execution, or actual Aniki installation was tested. |
