@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -103,28 +102,6 @@ public sealed class ManualSelectionGateTests : IDisposable
         Assert.Null(LocalAiPaths.UserRoleOverridePinReason("planner", overrides, origins));
         File.WriteAllText(origins, "{ torn");
         Assert.Equal("manual_pin_unreadable", LocalAiPaths.UserRoleOverridePinReason("reasoning", overrides, origins));
-    }
-
-    [Fact]
-    public void Role_override_written_by_another_process_is_seen_despite_the_in_process_cache()
-    {
-        string file = Path.Combine(_root, "model-role-overrides.json");
-        string origins = Path.Combine(_root, "none.json");
-        Assert.Null(LocalAiPaths.UserRoleOverridePinReason("reasoning", file, origins));
-        var start = new ProcessStartInfo("powershell.exe")
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
-        };
-        start.ArgumentList.Add("-NoProfile");
-        start.ArgumentList.Add("-Command");
-        start.ArgumentList.Add("Set-Content -LiteralPath '" + file.Replace("'", "''") + "' -Value '{\"reasoning\":\"C:\\\\m.gguf\"}'");
-        using Process child = Process.Start(start)!;
-        Assert.True(child.WaitForExit(30000));
-        Assert.Equal(0, child.ExitCode);
-        Assert.Equal("manual_pin_role_override", LocalAiPaths.UserRoleOverridePinReason("reasoning", file, origins));
-        Assert.Null(LocalAiPaths.UserRoleOverridePinReason("coding", file, origins));
-        File.WriteAllText(file, "{ torn");
-        Assert.Equal("manual_pin_unreadable", LocalAiPaths.UserRoleOverridePinReason("coding", file, origins));
     }
 
     [Fact]

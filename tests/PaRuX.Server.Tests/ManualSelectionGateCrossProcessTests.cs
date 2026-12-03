@@ -41,6 +41,23 @@ public sealed class ManualSelectionGateCrossProcessTests : IDisposable
     }
 
     [Fact]
+    public void Role_override_written_by_another_process_is_seen_despite_the_in_process_cache()
+    {
+        string file = Path.Combine(_root, "model-role-overrides.json");
+        Assert.Null(LocalAiPaths.GetRoleOverride("reasoning"));
+        Assert.Null(LocalAiPaths.UserRoleOverridePinReason("reasoning"));
+
+        Assert.Equal("write_succeeded", RunChild("manual-selection-role-write", _root, _modelPath).Trim());
+
+        Assert.Equal("manual_pin_role_override", LocalAiPaths.UserRoleOverridePinReason("reasoning"));
+        using (JsonDocument persisted = JsonDocument.Parse(File.ReadAllText(file)))
+            Assert.Equal(_modelPath, persisted.RootElement.GetProperty("reasoning").GetString());
+        Assert.Null(LocalAiPaths.UserRoleOverridePinReason("coding"));
+        File.WriteAllText(file, "{ torn");
+        Assert.Equal("manual_pin_unreadable", LocalAiPaths.UserRoleOverridePinReason("coding"));
+    }
+
+    [Fact]
     public async Task Same_process_writer_refuses_within_bound_then_commits_after_the_holder_releases()
     {
         using var acquired = new ManualResetEventSlim();
@@ -109,6 +126,19 @@ public sealed class ManualSelectionGateCrossProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task Contended_role_reset_returns_typed_conflict_without_starting_a_runtime()
+    {
+        using var factory = new ApiSecurityTests.PaRuXFactory();
+        using HttpClient client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-PaRuX-Token", factory.Services.GetRequiredService<ServerState>().Token);
+        await VerifyWithHeldSelectionLeaseAsync(async () =>
+        {
+            using HttpResponseMessage reset = await client.PostAsync("/api/v1/models/roles/reasoning/reset", null);
+            await AssertManualSelectionBusyAsync(reset);
+        });
+    }
+
+    [WindowsFact("The chat selector fixture requires native Windows loopback peer ownership attestation.")]
     public async Task Contended_role_reset_and_chat_selector_routes_return_typed_conflict()
     {
         using IDisposable localAiRoot = LocalAiPaths.UseRootForTests(Path.Combine(_root, "localai"));
@@ -134,6 +164,23 @@ public sealed class ManualSelectionGateCrossProcessTests : IDisposable
         using HttpClient client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-PaRuX-Token", factory.Services.GetRequiredService<ServerState>().Token);
 
+        await VerifyWithHeldSelectionLeaseAsync(async () =>
+        {
+            using HttpResponseMessage reset = await client.PostAsync("/api/v1/models/roles/reasoning/reset", null);
+            await AssertManualSelectionBusyAsync(reset);
+
+            using HttpResponseMessage chat = await client.PostAsJsonAsync("/api/v1/chat/completions", new
+            {
+                model = "parux-auto:balanced",
+                messages = new[] { new { role = "user", content = "Explain how a tree grows." } },
+                stream = false
+            });
+            await AssertManualSelectionBusyAsync(chat);
+        });
+    }
+
+    private async Task VerifyWithHeldSelectionLeaseAsync(Func<Task> verify)
+    {
         using var acquired = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         Task holder = Task.Run(() =>
@@ -147,16 +194,7 @@ public sealed class ManualSelectionGateCrossProcessTests : IDisposable
         {
             Assert.True(acquired.Wait(TimeSpan.FromSeconds(10)), "same-process lock holder did not start");
 
-            using HttpResponseMessage reset = await client.PostAsync("/api/v1/models/roles/reasoning/reset", null);
-            await AssertManualSelectionBusyAsync(reset);
-
-            using HttpResponseMessage chat = await client.PostAsJsonAsync("/api/v1/chat/completions", new
-            {
-                model = "parux-auto:balanced",
-                messages = new[] { new { role = "user", content = "Explain how a tree grows." } },
-                stream = false
-            });
-            await AssertManualSelectionBusyAsync(chat);
+            await verify();
         }
         finally
         {
