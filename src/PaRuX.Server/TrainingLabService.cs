@@ -278,17 +278,19 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         catch { return 0; }
     }
 
-    internal static IReadOnlyList<TrainingRunPlanner.GpuDeviceSpec> DetectAvailableGpus()
+    internal static IReadOnlyList<TrainingRunPlanner.GpuDeviceSpec> DetectAvailableGpus(bool requireNvidia = false)
     {
-        try { return ResolveCudaGpuSpecs(new GpuInventoryService().GetStatus()); }
+        try { return ResolveCudaGpuSpecs(new GpuInventoryService().GetStatus(), requireNvidia); }
         catch { return Array.Empty<TrainingRunPlanner.GpuDeviceSpec>(); }
     }
 
     /// <summary>
-    /// Extracts CUDA-eligible discrete GPUs in contiguous 0-based order. Prefers NVIDIA adapters when
-    /// any are present (matching CUDA device numbering on hybrid iGPU + dGPU Windows machines).
+    /// Extracts detected accelerator candidates in contiguous 0-based order.
+    /// The coarse planner may use non-NVIDIA memory estimates. The launch
+    /// recheck must not reinterpret a Radeon ordinal as an observed CUDA GPU.
     /// </summary>
-    internal static IReadOnlyList<TrainingRunPlanner.GpuDeviceSpec> ResolveCudaGpuSpecs(GpuInventoryStatus? inventory)
+    internal static IReadOnlyList<TrainingRunPlanner.GpuDeviceSpec> ResolveCudaGpuSpecs(
+        GpuInventoryStatus? inventory, bool requireNvidia = false)
     {
         if (inventory == null || !inventory.Available || inventory.Adapters.Count == 0)
             return Array.Empty<TrainingRunPlanner.GpuDeviceSpec>();
@@ -299,7 +301,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         List<GpuAdapterStatus> nvidia = discrete
             .Where(adapter => adapter.VendorId == GpuInventoryService.NvidiaVendorId)
             .ToList();
-        List<GpuAdapterStatus> chosen = nvidia.Count > 0 ? nvidia : discrete;
+        List<GpuAdapterStatus> chosen = requireNvidia || nvidia.Count > 0 ? nvidia : discrete;
         var specs = new List<TrainingRunPlanner.GpuDeviceSpec>(chosen.Count);
         for (int i = 0; i < chosen.Count; i++)
         {
@@ -346,6 +348,71 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         return selected
             .Select(g => Math.Max(1.0, Math.Floor(g.VramGib * 0.90)))
             .ToArray();
+    }
+
+    internal static bool RequiresCudaWorkerInventory(string? strategy, int[]? requestedDeviceIds) =>
+        TrainingMultiGpuStrategy.Normalize(strategy) != TrainingMultiGpuStrategy.Single ||
+        requestedDeviceIds is { Length: > 0 };
+
+    internal sealed record LaunchGpuPlan(
+        string Strategy, int[] ExplicitDeviceIds, int DeviceCount, int WorldSize,
+        long PerGpuVramBytes, double[] MaxMemoryGib);
+
+    /// <summary>
+    /// Revalidates current detected ordinals at worker admission. An explicit
+    /// choice is never shrunk or replaced by auto selection. This inventory is
+    /// an ordinal observation, not a durable physical GPU or CUDA proof.
+    /// </summary>
+    internal static LaunchGpuPlan PlanLaunchGpus(string? strategy, int[]? requestedDeviceIds,
+        IReadOnlyList<TrainingRunPlanner.GpuDeviceSpec> detected, Func<long> singleAutoVramFallback)
+    {
+        string normalized = TrainingMultiGpuStrategy.Normalize(strategy);
+        int[] ids = NormalizeAndValidateGpuDeviceIds(requestedDeviceIds);
+        bool multi = normalized != TrainingMultiGpuStrategy.Single;
+        if ((!multi && ids.Length > 1) || (multi && ids.Length == 1))
+            throw new InvalidDataException("The GPU selection does not match the requested training strategy. Review the plan again.");
+
+        List<TrainingRunPlanner.GpuDeviceSpec> selected;
+        if (ids.Length > 0)
+        {
+            selected = new(ids.Length);
+            foreach (int id in ids)
+            {
+                var observations = detected.Where(g => g.Index == id).Take(2).ToArray();
+                if (observations.Length != 1 || !IsUsableGpuObservation(observations[0]))
+                    throw new InvalidDataException($"Selected GPU {id} cannot be confirmed. Reconnect it or review the training plan again.");
+                selected.Add(observations[0]);
+            }
+        }
+        else
+        {
+            selected = detected.ToList();
+            if (multi && (selected.Count > 64 ||
+                selected.Any(g => !IsUsableGpuObservation(g)) ||
+                !selected.Select(g => g.Index).SequenceEqual(Enumerable.Range(0, selected.Count))))
+                throw new InvalidDataException("The current GPU inventory cannot confirm an ordered multi-GPU selection. Review the training plan again.");
+        }
+
+        if (multi && selected.Count < 2)
+            throw new InvalidDataException("The requested multi-GPU strategy needs at least two currently detected GPUs. Review the training plan again.");
+
+        long bytes = selected.Count == 0
+            ? singleAutoVramFallback()
+            : ToGpuVramBytes(selected.Min(g => g.VramGib));
+        int worldSize = normalized == TrainingMultiGpuStrategy.DataParallel ? selected.Count : 1;
+        double[] memory = normalized == TrainingMultiGpuStrategy.DeviceMapAuto
+            ? ComputePerGpuMaxMemoryGib(selected, selectedGpuIds: null)
+            : Array.Empty<double>();
+        return new(normalized, ids, selected.Count, worldSize, bytes, memory);
+    }
+
+    private static bool IsUsableGpuObservation(TrainingRunPlanner.GpuDeviceSpec gpu) =>
+        double.IsFinite(gpu.VramGib) && gpu.VramGib > 0;
+
+    private static long ToGpuVramBytes(double gib)
+    {
+        double bytes = gib * (1024d * 1024 * 1024);
+        return bytes >= long.MaxValue ? long.MaxValue : (long)bytes;
     }
 
     internal static ProcessStartInfo BuildTrainingProcessStartInfo(
@@ -972,24 +1039,31 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             return;
         }
 
-        IReadOnlyList<TrainingRunPlanner.GpuDeviceSpec> availableGpus = DetectAvailableGpus();
-        string multiGpuStrategy = TrainingMultiGpuStrategy.Normalize(request.MultiGpuStrategy);
-        int[] validatedGpuIds = NormalizeAndValidateGpuDeviceIds(request.GpuDeviceIds);
-        int worldSize = multiGpuStrategy == TrainingMultiGpuStrategy.DataParallel
-            ? (validatedGpuIds.Length >= 2 ? validatedGpuIds.Length : Math.Max(1, availableGpus.Count))
-            : 1;
-        long perGpuVramBytes = availableGpus.Count > 0
-            ? (long)(availableGpus
-                .Where(g => validatedGpuIds.Length == 0 || validatedGpuIds.Contains(g.Index))
-                .Select(g => g.VramGib)
-                .DefaultIfEmpty(0)
-                .Min() * 1024d * 1024 * 1024)
-            : LargestGpuVideoMemoryBytes();
+        LaunchGpuPlan gpuPlan;
+        try
+        {
+            bool requiresCudaInventory = RequiresCudaWorkerInventory(request.MultiGpuStrategy, request.GpuDeviceIds);
+            gpuPlan = PlanLaunchGpus(request.MultiGpuStrategy, request.GpuDeviceIds,
+                DetectAvailableGpus(requireNvidia: requiresCudaInventory), LargestGpuVideoMemoryBytes);
+        }
+        catch (InvalidDataException ex)
+        {
+            lock (entry.Gate)
+            {
+                if (entry.Status.Status != "cancelled")
+                {
+                    entry.Status.Status = "failed";
+                    entry.Status.Stage = "Training GPU admission failed";
+                    entry.Status.Error = ex.Message;
+                    entry.Status.UpdatedUtc = DateTime.UtcNow;
+                }
+            }
+            TryPersistEntry(entry);
+            return;
+        }
+
         (int microBatch, int gradientAccumulation, _) =
-            TrainingBatchShapePolicy.PlanMultiGpu(request.MaxSequenceLength, perGpuVramBytes, worldSize);
-        double[] gpuMaxMemoryGib = multiGpuStrategy == TrainingMultiGpuStrategy.DeviceMapAuto
-            ? ComputePerGpuMaxMemoryGib(availableGpus, validatedGpuIds)
-            : Array.Empty<double>();
+            TrainingBatchShapePolicy.PlanMultiGpu(request.MaxSequenceLength, gpuPlan.PerGpuVramBytes, gpuPlan.WorldSize);
         // KTO's loss estimates a KL term over contemporaneous physical samples;
         // its effective batch is deliberately raised from 4 to 16 without
         // changing the native per-device batch or other training objectives.
@@ -1040,9 +1114,9 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             text_field = request.TextField,
             image_field = request.ImageField,
             audio_field = request.AudioField,
-            multi_gpu_strategy = multiGpuStrategy,
-            gpu_device_ids = validatedGpuIds,
-            gpu_max_memory_gib = gpuMaxMemoryGib,
+            multi_gpu_strategy = gpuPlan.Strategy,
+            gpu_device_ids = gpuPlan.ExplicitDeviceIds,
+            gpu_max_memory_gib = gpuPlan.MaxMemoryGib,
             checkpoint_steps = Math.Clamp(Math.Min(request.MaxSteps, 50), 1, 50),
             resume_checkpoint = resumeCheckpoint
         };
@@ -1059,7 +1133,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
 
         ProcessStartInfo psi = BuildTrainingProcessStartInfo(
             VenvPython, RuntimeRoot, TrainScriptPath, configPath,
-            multiGpuStrategy, validatedGpuIds, availableGpus.Count);
+            gpuPlan.Strategy, gpuPlan.ExplicitDeviceIds, gpuPlan.DeviceCount);
         using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
         lock (entry.Gate) entry.Process = process;
         using var budgetCts = new CancellationTokenSource(TimeSpan.FromMinutes(entry.MaxWallClockMinutes));
