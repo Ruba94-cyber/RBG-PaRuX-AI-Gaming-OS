@@ -190,6 +190,66 @@ VALUES($s,$p,$p,1,1,'hash','text','2026-01-01'); SELECT last_insert_rowid();";
     }
 
     [Fact]
+    public void Committed_membership_change_after_graph_hydration_falls_back_to_current_scoped_hits()
+    {
+        Action? mutateAfterHydration = null;
+        int graphHydrations = 0, exactHydrations = 0;
+        using var index = new KnowledgeIndex(Db, embedder: _embedder)
+        {
+            AfterGraphSemanticHydrationForTests = () =>
+            {
+                graphHydrations++;
+                mutateAfterHydration?.Invoke();
+            },
+            BeforeExactSemanticHydrationForTests = () => exactHydrations++
+        };
+        _ = index.HasFts5; // establish the actual schema, revision triggers and WAL
+        string[] allowed = ["allowed"];
+        Seed("allowed", 256, 0, "move.txt");
+        Seed("allowed", 256, 256, "remove.txt");
+        Seed("allowed", 10, 530, "retained.txt");
+        Seed("unrelated", 10, 251, "unrelated.txt");
+
+        // Synthetic calibration verdict only; graph construction, query, hydration and SQL writes are real.
+        Assert.True(index.CompareAnn(Queries, 7, allowed, default, Passing).Active);
+        IReadOnlyList<KnowledgeHit> Search() => index.Search("q255", KnowledgeSearchMode.Semantic, 7, allowed);
+        var stable = Search();
+        Assert.Equal(7, stable.Count);
+        Assert.Contains(stable, hit => hit.FileName == "move.txt");
+        Assert.Contains(stable, hit => hit.FileName == "remove.txt");
+        Assert.Equal(1, graphHydrations);
+        Assert.Equal(0, exactHydrations);
+
+        bool committed = false;
+        mutateAfterHydration = () =>
+        {
+            mutateAfterHydration = null;
+            using var connection = Open();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "UPDATE kn_files SET source_id='moved' WHERE path='move.txt';";
+            Assert.Equal(1, command.ExecuteNonQuery());
+            command.CommandText = "DELETE FROM kn_files WHERE path='remove.txt';";
+            Assert.Equal(1, command.ExecuteNonQuery());
+            transaction.Commit();
+            committed = true;
+        };
+
+        var refreshed = Search();
+        Assert.True(committed);
+        Assert.Equal(2, graphHydrations); // The stale graph was hydrated inside this request.
+        Assert.Equal(1, exactHydrations); // The returned result came from a new authoritative exact read.
+        Assert.Equal(7, refreshed.Count);
+        Assert.All(refreshed, hit => Assert.Equal("retained.txt", hit.FileName));
+        Assert.False(index.AnnStatus(allowed).Active);
+        Assert.Equal(Search().Select(hit => (hit.ChunkId, hit.Score)), refreshed.Select(hit => (hit.ChunkId, hit.Score)));
+        var moved = index.Search("q255", KnowledgeSearchMode.Semantic, 7, ["moved"]);
+        Assert.Equal(7, moved.Count);
+        Assert.All(moved, hit => Assert.Equal("move.txt", hit.FileName));
+    }
+
+    [Fact]
     public void Committed_increment_during_graph_comparison_refuses_stale_publication()
     {
         using var index = Create();

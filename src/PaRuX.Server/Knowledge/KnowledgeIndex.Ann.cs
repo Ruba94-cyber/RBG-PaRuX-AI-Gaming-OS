@@ -217,6 +217,9 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
         }
     }
 
+    // A real SQLite writer can commit after graph hits were hydrated but before publication.
+    internal Action? AfterGraphSemanticHydrationForTests { get; init; }
+
     // Only the exact calibrated K, scope, provider and revision can use ANN.
     // Hydration still comes from authoritative SQLite, with its source check.
     private IReadOnlyList<KnowledgeHit>? TryAnnSearch(SqliteConnection c, float[] query, int topK,
@@ -256,6 +259,7 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                 if (!long.TryParse(hit.Id, NumberStyles.None, CultureInfo.InvariantCulture, out long id)) return null;
                 Hydrate(c, id, hit.Similarity, "semantic", sources, hits);
             }
+            AfterGraphSemanticHydrationForTests?.Invoke();
             if (hits.Count != topK || a.Revision != AnnRevision(c) || GamingActive() ||
                 !_embedder.IsAvailable || _embedder.Identity.StableKey != provider) return null;
             return hits.Values.OrderByDescending(h => h.Score).Take(topK).ToList();
