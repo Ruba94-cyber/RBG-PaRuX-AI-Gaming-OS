@@ -14,6 +14,16 @@ STATES = {"PASS", "FAIL", "NOT RUN", "BLOCKED", "NOT APPLICABLE"}
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
+def percentage(passed, total):
+    if not total:
+        return None
+    if passed == total:
+        return 100.0
+    # A near-complete run may round to 100.00 at two decimal places.
+    # Reserve that display value for actual complete execution or success.
+    return min(round(100 * passed / total, 2), 99.99)
+
+
 def evaluate(ledger):
     if not isinstance(ledger, dict):
         raise ValueError("evidence ledger must be an object")
@@ -57,7 +67,7 @@ def evaluate(ledger):
             "blocked": count["BLOCKED"],
             "notRun": count["NOT RUN"],
             "notApplicable": count["NOT APPLICABLE"],
-            "completionPercent": round(100 * count["PASS"] / eligible, 2) if frozen and eligible else None,
+            "completionPercent": percentage(count["PASS"], eligible) if frozen else None,
             "executed": executed,
         }
 
@@ -66,8 +76,8 @@ def evaluate(ledger):
         row["verified"] = frozen and row["eligible"] > 0 and row["eligible"] == row["passed"]
     mandatory = gates["mandatory_tests"]
     # A pass rate among executed tests is not the fraction of all required tests executed.
-    mandatory["executionPercent"] = round(100 * mandatory["executed"] / mandatory["eligible"], 2) if frozen and mandatory["eligible"] else None
-    mandatory["passRateAmongExecutedPercent"] = round(100 * mandatory["passed"] / mandatory["executed"], 2) if mandatory["executed"] else None
+    mandatory["executionPercent"] = percentage(mandatory["executed"], mandatory["eligible"]) if frozen else None
+    mandatory["passRateAmongExecutedPercent"] = percentage(mandatory["passed"], mandatory["executed"])
     ready = candidate is not None and all(row["verified"] for row in gates.values())
     return {
         "candidateCommit": candidate,

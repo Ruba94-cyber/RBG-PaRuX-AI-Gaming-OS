@@ -55,6 +55,25 @@ class ReadinessDashboardTests(unittest.TestCase):
         ledger["checks"][0]["reason"] = "Unrelated target platform"
         self.assertEqual(evaluate(ledger)["releaseReadiness"], "NOT READY")
 
+    def test_nearly_complete_totals_cannot_round_up_to_a_completed_gate(self):
+        ledger = complete()
+        ledger["checks"].extend(
+            {"id": f"case-{case}", "gate": "mandatory_tests",
+             "status": "PASS", "commit": SHA, "evidence": "test report"}
+            for case in range(20_000)
+        )
+        ledger["checks"].extend([
+            {"id": "not-run", "gate": "mandatory_tests", "status": "NOT RUN"},
+            {"id": "failed", "gate": "mandatory_tests", "status": "FAIL"},
+        ])
+        result = evaluate(ledger)
+        mandatory = result["gates"]["mandatory_tests"]
+        self.assertEqual(mandatory["executionPercent"], 99.99)
+        self.assertEqual(mandatory["passRateAmongExecutedPercent"], 99.99)
+        self.assertLess(mandatory["completionPercent"], 100)
+        self.assertFalse(mandatory["verified"])
+        self.assertEqual(result["releaseReadiness"], "NOT READY")
+
 
 if __name__ == "__main__":
     unittest.main()
