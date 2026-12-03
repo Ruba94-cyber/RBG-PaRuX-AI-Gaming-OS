@@ -70,7 +70,7 @@ public sealed partial class ManualGameLibraryView
             var decision = await choose.ShowAsync();
             if (listRequested)
             {
-                await ShowVerifiedEmulatorBackupsAsync(root, game);
+                await ShowVerifiedEmulatorBackupsAsync(root, game, current);
                 return;
             }
             if (backupRequested && current is not null)
@@ -122,7 +122,7 @@ public sealed partial class ManualGameLibraryView
         finally { SetBusy(false); }
     }
 
-    private async Task ShowVerifiedEmulatorBackupsAsync(XamlRoot root, ManualGameDto game)
+    private async Task ShowVerifiedEmulatorBackupsAsync(XamlRoot root, ManualGameDto game, string? savedFolder)
     {
         string? after = null;
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -136,6 +136,8 @@ public sealed partial class ManualGameLibraryView
                 return;
             }
             var panel = new StackPanel { Spacing = 10, MaxWidth = 560 };
+            ContentDialog? active = null;
+            GameSaveBackupDto? forPreview = null;
             panel.Children.Add(new TextBlock
             {
                 Text = T("This list includes only verified backups bound to this imported game. Older or generic copies remain in Save backups.",
@@ -152,6 +154,17 @@ public sealed partial class ManualGameLibraryView
                         T("Files: ", "File: ") + item.Files + "\nSHA-256: " + item.ArchiveSha256,
                     TextWrapping = TextWrapping.Wrap
                 });
+                if (savedFolder is not null && item.ArchiveSha256 is { Length: 64 } && item.ArchiveSha256.All(Uri.IsHexDigit))
+                {
+                    var preview = new Button { Content = T("Preview restore", "Anteprima ripristino") };
+                    AutomationProperties.SetAutomationId(preview, "GameLibrary_EmulatorSave_Preview_" + item.Id);
+                    preview.Click += (_, _) =>
+                    {
+                        forPreview = item;
+                        active?.Hide();
+                    };
+                    panel.Children.Add(preview);
+                }
             }
             if (page.ExcludedCount > 0)
                 panel.Children.Add(new TextBlock
@@ -161,7 +174,7 @@ public sealed partial class ManualGameLibraryView
                 });
             string? next = page.NextAfter;
             bool hasNext = !string.IsNullOrWhiteSpace(next) && visited.Count < 100 && !visited.Contains(next);
-            var dialog = new ContentDialog
+            active = new ContentDialog
             {
                 XamlRoot = root,
                 Title = T("Verified save backups", "Backup salvataggi verificati"),
@@ -170,10 +183,68 @@ public sealed partial class ManualGameLibraryView
                 CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Close
             };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !hasNext || next is null) return;
+            var decision = await active.ShowAsync();
+            if (forPreview is { } selected && savedFolder is { } folder)
+            {
+                await ShowEmulatorRestorePreviewAsync(root, game, folder, selected);
+                return;
+            }
+            if (decision != ContentDialogResult.Primary || !hasNext || next is null) return;
             visited.Add(next);
             after = next;
         }
+    }
+
+    private async Task ShowEmulatorRestorePreviewAsync(XamlRoot root, ManualGameDto game,
+        string folder, GameSaveBackupDto backup)
+    {
+        var result = await GamingOrchestratorClient.Current.PreviewEmulatorSaveFolderRestoreAsync(
+            game.Id, backup.Id, folder, backup.ArchiveSha256);
+        if (!result.Succeeded || result.Value is not { Ok: true } plan ||
+            !string.Equals(plan.Id, backup.Id, StringComparison.Ordinal))
+        {
+            _status.Text = T("Restore preview not confirmed. Reopen the game folder and check Gaming state.",
+                "Anteprima non confermata. Riapri la cartella del gioco e controlla lo stato Gaming.");
+            return;
+        }
+        var panel = new StackPanel { Spacing = 8, MaxWidth = 560 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = game.Name + "\n" + folder + "\n\n" +
+                T("Read-only preview. No files were restored or changed.",
+                    "Anteprima in sola lettura. Nessun file è stato ripristinato o modificato."),
+            TextWrapping = TextWrapping.Wrap
+        });
+        int create = plan.Items.Count(i => i.Action == "create");
+        int overwrite = plan.Items.Count(i => i.Action == "overwrite");
+        int unchanged = plan.Items.Count(i => i.Action == "unchanged");
+        panel.Children.Add(new TextBlock
+        {
+            Text = T($"Add: {create} · Replace: {overwrite} · Keep: {unchanged}",
+                $"Aggiungi: {create} · Sostituisci: {overwrite} · Mantieni: {unchanged}"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        foreach (var item in plan.Items.Take(50))
+        {
+            string action = item.Action switch
+            {
+                "create" => T("Add", "Aggiungi"),
+                "overwrite" => T("Replace", "Sostituisci"),
+                "unchanged" => T("Keep", "Mantieni"),
+                _ => T("Unknown", "Sconosciuto")
+            };
+            panel.Children.Add(new TextBlock { Text = action + ": " + item.Name, TextWrapping = TextWrapping.Wrap });
+        }
+        if (plan.Items.Count > 50)
+            panel.Children.Add(new TextBlock { Text = T("Showing the first 50 files.", "Mostrati i primi 50 file.") });
+        await new ContentDialog
+        {
+            XamlRoot = root,
+            Title = T("Restore preview", "Anteprima ripristino"),
+            Content = new ScrollViewer { Content = panel, MaxHeight = 400 },
+            CloseButtonText = T("Close", "Chiudi"),
+            DefaultButton = ContentDialogButton.Close
+        }.ShowAsync();
     }
 
     private async Task BackupRememberedEmulatorFolderAsync(XamlRoot root, ManualGameDto game, string reviewedFolder)

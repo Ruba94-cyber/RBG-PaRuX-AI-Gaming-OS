@@ -203,6 +203,9 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
             using var refusedList = await client.GetAsync(route + "s");
             Assert.Equal(HttpStatusCode.Forbidden, refusedList.StatusCode);
+            using var refusedPreview = await client.PostAsJsonAsync(route + "s/" + new string('a', 32) + "/restore-plan",
+                new PreviewEmulatorSaveRestoreDto(folder, new string('a', 64)));
+            Assert.Equal(HttpStatusCode.Forbidden, refusedPreview.StatusCode);
             Assert.False(Directory.Exists(BackupRoot));
             return;
         }
@@ -238,6 +241,32 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
         Assert.Equal(0, page.RootElement.GetProperty("excludedCount").GetInt32());
         using var invalidCursor = await client.GetAsync(route + "s?after=invalid");
         Assert.Equal(HttpStatusCode.BadRequest, invalidCursor.StatusCode);
+
+        File.WriteAllText(path, "changed inert destination bytes");
+        string PlanFor(string gameId, string archiveId) => For(gameId) + "s/" + archiveId + "/restore-plan";
+        var exact = new PreviewEmulatorSaveRestoreDto(folder, archive.ArchiveSha256);
+        using var proposal = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact);
+        Assert.Equal(HttpStatusCode.OK, proposal.StatusCode);
+        var plan = Assert.IsType<GameSaveRestorePlanDto>(await proposal.Content.ReadFromJsonAsync<GameSaveRestorePlanDto>());
+        Assert.True(plan.Ok);
+        Assert.Equal("overwrite", Assert.Single(plan.Items).Action);
+        using var staleDestination = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact with { Folder = previous });
+        Assert.Equal(HttpStatusCode.Conflict, staleDestination.StatusCode);
+        string staleSha = (archive.ArchiveSha256[0] == 'a' ? "b" : "a") + archive.ArchiveSha256[1..];
+        using var staleChecksum = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact with { ArchiveSha256 = staleSha });
+        Assert.Equal(HttpStatusCode.Conflict, staleChecksum.StatusCode);
+        using var invalidSha = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact with { ArchiveSha256 = "bad" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidSha.StatusCode);
+        Assert.True(library.SetEmulatorSaveFolder(other.Id, folder, backup));
+        using var foreignPlan = await client.PostAsJsonAsync(PlanFor(other.Id, archive.Id), exact);
+        Assert.Equal(HttpStatusCode.NotFound, foreignPlan.StatusCode);
+        _gaming = true;
+        using var active = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact);
+        Assert.Equal(HttpStatusCode.Conflict, active.StatusCode);
+        _gaming = false;
+        Assert.Equal("changed inert destination bytes", File.ReadAllText(path));
+        Assert.Equal(archive.Id, Assert.Single(backup.List()).Id);
+        Assert.Equal(path, Assert.Single(Directory.GetFileSystemEntries(folder)));
 
         Assert.True(library.SetEmulatorSaveFolder(game.Id, null, backup));
         using var cleared = await client.PostAsJsonAsync(route, new BackupEmulatorSaveFolderRequest(folder, true));

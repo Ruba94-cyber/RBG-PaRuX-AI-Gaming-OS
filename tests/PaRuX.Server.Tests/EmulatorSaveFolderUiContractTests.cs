@@ -63,4 +63,15 @@ public sealed class EmulatorSaveFolderUiContractTests
         Assert.Equal("abc", page.NextAfter);
         Assert.Equal(2, page.ExcludedCount);
     }
+
+    [Fact]
+    public void Scoped_restore_preview_carries_the_exact_reviewed_folder_and_checksum_without_write_consent()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        string sha = new('a', 64);
+        using var body = JsonDocument.Parse(JsonSerializer.Serialize(new PreviewEmulatorSaveRestoreDto("C:/Games/Saves", sha), options));
+        Assert.Equal(new[] { "folder", "archiveSha256" }, body.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("C:/Games/Saves", body.RootElement.GetProperty("folder").GetString());
+        Assert.Equal(sha, body.RootElement.GetProperty("archiveSha256").GetString());
+    }
 }

@@ -202,6 +202,34 @@ public static class GameSaveBackupEndpoints
                 };
             }
         }).RequireDesktopOwner();
+        app.MapPost(route + "/backups/{backupId}/restore-plan", async (string id, string backupId,
+            PreviewEmulatorSaveRestoreDto request, ManualGameLibrary library, GameSaveBackupService backup,
+            Playnite.PlayniteSessionService playnite, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Folder) || request.Folder.Length > 1024 || request.Folder.Any(char.IsControl))
+                return Results.BadRequest(new { error = "Use the currently selected emulator save folder." }) as IResult;
+            try
+            {
+                var admitted = library.AdmitEmulatorSaveBackup(id, request.Folder);
+                if (admitted is null) return Results.NotFound();
+                var plan = await backup.PlanScopedEmulatorRestoreAsync(id, backupId, request.ArchiveSha256,
+                    admitted.Value.Folder, () => playnite.GameRunning, ct);
+                if (plan is null) return Results.NotFound();
+                // Refuse a result for a folder that changed during verification.
+                if (library.AdmitEmulatorSaveBackup(id, admitted.Value.Folder) is null) return Results.NotFound();
+                return plan.Ok ? Results.Ok(plan) : Results.Conflict(plan);
+            }
+            catch (OperationCanceledException) { return Results.StatusCode(499); }
+            catch (Exception ex) when (IsSaveFolderError(ex))
+            {
+                return ex switch
+                {
+                    InvalidDataException or ArgumentException => Results.BadRequest(new { error = "Invalid archive, checksum, or selected destination." }),
+                    InvalidOperationException => Results.Conflict(new { error = ex.Message }),
+                    _ => Results.Problem("PaRuX could not preview this local emulator save restore.")
+                };
+            }
+        }).RequireDesktopOwner().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8_192));
     }
 
     private static bool IsSaveFolderError(Exception ex) =>

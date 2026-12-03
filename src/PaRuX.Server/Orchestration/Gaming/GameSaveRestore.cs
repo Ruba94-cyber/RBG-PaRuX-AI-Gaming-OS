@@ -89,15 +89,54 @@ public sealed partial class GameSaveBackupService
         Manifest? manifest = ReadManifest(id);
         if (manifest is null) return new(id, false, "Backup or manifest is missing or unreadable.", Array.Empty<GameSaveRestoreItemDto>());
 
+        return await BuildRestorePlanAsync(id, target, manifest, ct);
+    }
+
+    internal async Task<GameSaveRestorePlanDto?> PlanScopedEmulatorRestoreAsync(string gameId, string id,
+        string reviewedSha, string admittedFolder, Func<bool> gameRunning, CancellationToken ct)
+    {
+        if (!ValidId(gameId) || !ValidId(id) || reviewedSha is not { Length: 64 } || !reviewedSha.All(Uri.IsHexDigit))
+            throw new ArgumentException("Invalid game, archive, or archive checksum.");
+        void RequireIdle()
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_gaming() || gameRunning())
+                throw new InvalidOperationException("Exit Gaming and close the game before previewing a restore.");
+        }
+        RequireIdle();
+        if (!Directory.Exists(_root)) return null;
+        CheckLocalDirectory(_root);
+        Manifest? selected = ReadManifest(id);
+        if (selected is null || !string.Equals(selected.ImportedGameId, gameId, StringComparison.Ordinal))
+            return null;
+        if (!string.Equals(selected.Backup.ArchiveSha256, reviewedSha, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The archive checksum has changed. Review the backup list again.");
+        // Keep one receipt snapshot for identity, verification, and planning.
+        var verdict = await VerifyManifestAsync(id, selected, ct, gameRunning);
+        RequireIdle();
+        if (!verdict.Valid)
+            return new(id, false, "The same-game archive could not be verified; nothing was changed.", []);
+        string target = ValidateEmulatorSaveFolder(admittedFolder);
+        var plan = await BuildRestorePlanAsync(id, target, selected, ct, RequireIdle);
+        RequireIdle();
+        return plan;
+    }
+
+    private static async Task<GameSaveRestorePlanDto> BuildRestorePlanAsync(string id, string target, Manifest manifest,
+        CancellationToken ct, Action? scopedGuard = null)
+    {
         var items = new List<GameSaveRestoreItemDto>();
         foreach (Item item in manifest.Items.OrderBy(i => i.Name, StringComparer.Ordinal))
         {
             ct.ThrowIfCancellationRequested();
+            scopedGuard?.Invoke();
             if (!TryResolveInside(target, item.Name, out string dest))
                 return new(id, false, "The backup contains a file name that cannot be restored safely; nothing was changed.", Array.Empty<GameSaveRestoreItemDto>());
             string? blocked = FirstLinkBelow(target, dest);
             if (blocked is not null)
                 return new(id, false, "A linked folder or file lies inside the target; nothing was changed.", Array.Empty<GameSaveRestoreItemDto>());
+            if (scopedGuard is not null && HasDestinationTypeConflict(target, dest))
+                return new(id, false, "A destination file or folder has the wrong type; nothing was changed.", []);
             string action;
             if (!File.Exists(dest)) action = "create";
             else if (new FileInfo(dest).Length == item.Bytes &&
@@ -108,7 +147,17 @@ public sealed partial class GameSaveBackupService
         }
         int changes = items.Count(i => i.Action != "unchanged");
         return new(id, true, changes == 0 ? "The target already matches this backup." :
-            changes + " file(s) would be written; a backup of the target is made first.", items);
+            changes + (scopedGuard is null ? " file(s) would be written; a backup of the target is made first."
+                : " file(s) would be written in a restore. Preview only; nothing was changed."), items);
+    }
+
+    private static bool HasDestinationTypeConflict(string target, string dest)
+    {
+        if (Directory.Exists(dest)) return true;
+        for (string? parent = Path.GetDirectoryName(dest);
+             parent is not null && parent.Length > target.Length; parent = Path.GetDirectoryName(parent))
+            if (File.Exists(parent)) return true;
+        return false;
     }
 
     /// <summary>The first existing link (reparse point) at or below <paramref name="target"/> on the way to <paramref name="dest"/>, or null.</summary>

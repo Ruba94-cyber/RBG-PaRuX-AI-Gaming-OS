@@ -48,6 +48,8 @@ public sealed record CreateEmulatorSaveFolderBackupDto(string Folder, bool Confi
 
 public sealed record EmulatorSaveBackupPageDto(List<GameSaveBackupDto> Backups, string? NextAfter, int ExcludedCount);
 
+public sealed record PreviewEmulatorSaveRestoreDto(string Folder, string ArchiveSha256);
+
 /// <summary>Filters the displayed options; Core independently validates the file, emulator and owner.</summary>
 public static class EmulatorAlternateUiPolicy
 {
