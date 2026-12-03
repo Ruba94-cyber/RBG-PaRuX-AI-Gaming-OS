@@ -353,6 +353,34 @@ public sealed class GenericExtractorTests : IDisposable
     }
 
     [Fact]
+    public void Archive_member_identity_distinguishes_literal_and_nested_delimiters()
+    {
+        const string archiveName = "members.zip";
+        byte[] inner = ZipBytes(("section.txt", "a nested benign note"));
+        File.WriteAllBytes(P(archiveName), ZipBytes(
+            ("inner.zip", inner),
+            ("inner.zip!section.txt", "a literal benign note"),
+            ("docs/./lesson.txt", "another benign note")));
+
+        var doc = StructuredDocumentExtractor.Extract(P(archiveName));
+        var nested = Assert.Single(doc.Segments, s => s.Text.Contains("a nested benign note"));
+        var literal = Assert.Single(doc.Segments, s => s.Text.Contains("a literal benign note"));
+        var sibling = Assert.Single(doc.Segments, s => s.Text.Contains("another benign note"));
+
+        Assert.Equal(nested.Position.Describe(), literal.Position.Describe());
+        Assert.StartsWith("§ members.zip!inner.zip!section.txt", nested.Position.Describe());
+        Assert.Equal(new[] { "inner.zip", "section.txt" }, nested.Position.ArchiveMemberPath.ToArray());
+        Assert.Equal(new[] { "inner.zip!section.txt" }, literal.Position.ArchiveMemberPath.ToArray());
+        Assert.Equal(new[] { "docs/lesson.txt" }, sibling.Position.ArchiveMemberPath.ToArray());
+        var listings = doc.Segments.Where(s => s.Position.Heading?.EndsWith(" > contents", StringComparison.Ordinal) == true).ToArray();
+        Assert.Equal(2, listings.Length);
+        Assert.All(listings, s => Assert.Empty(s.Position.ArchiveMemberPath));
+        Assert.DoesNotContain("archiveMemberPath", System.Text.Json.JsonSerializer.Serialize(nested.Position,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    [Fact]
     public void Tar_and_gzip_are_listed_and_indexed_without_writing_files()
     {
         using (var fs = File.Create(P("a.tar")))
@@ -499,6 +527,7 @@ public sealed class GenericExtractorTests : IDisposable
             && s.Text.Contains("Calibrate the classroom thermometer"));
         var second = Assert.Single(doc.Segments, s => s.Position.Page == 2);
         Assert.Equal("p. 2, § " + virtualPath, second.Position.Describe());
+        Assert.Equal(new[] { "nested.zip", "docs/manual.pdf" }, second.Position.ArchiveMemberPath.ToArray());
         Assert.Contains("Use the blue calibration label", second.Text);
         Assert.Contains(doc.Segments, s => s.Position.Heading == "bundle.zip!nested.zip > contents"
             && s.Text.Contains("docs/manual.pdf"));

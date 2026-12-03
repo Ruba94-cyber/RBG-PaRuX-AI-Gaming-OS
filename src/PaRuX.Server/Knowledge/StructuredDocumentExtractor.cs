@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
@@ -26,6 +27,11 @@ public enum DocumentTier
 public sealed record DocumentPosition(int? Page = null, string? Sheet = null, string? CellRange = null, int? Slide = null,
     string? Heading = null, long CharOffset = 0)
 {
+    // Extraction-time only: each element is one normalized member name within its own archive,
+    // from outer to inner. The filesystem source and rendered citation are separate. Do not infer
+    // this identity from Heading; member names can contain literal archive delimiters.
+    internal ImmutableArray<string> ArchiveMemberPath { get; init; } = [];
+
     /// <summary>Human-readable citation such as "p. 4", "Sheet1!A1:F50", "slide 3", "§ Intro > Scope".</summary>
     public string Describe()
     {

@@ -53,6 +53,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
         if (sink.ArchiveDepth >= MaxDepth) return;
         string outerPrefix = sink.Prefix ?? fileName;
         string? savedPrefix = sink.Prefix;
+        var savedMemberPath = sink.ArchiveMemberPath;
         sink.ArchiveDepth++;
         long totalBudget = Math.Clamp(sink.Limits.MaxCharacters * 2, 1L << 20, 512L << 20);
         long entryCap = Math.Clamp(sink.Limits.MaxCharacters, 64L << 10, 32L << 20);
@@ -155,6 +156,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
             string? before = sink.Prefix;
             sink.Section(null);
             sink.Prefix = virtualPath;
+            sink.ArchiveMemberPath = savedMemberPath.Add(safe);
             try
             {
                 if (pdf)
@@ -191,7 +193,14 @@ internal sealed class ArchiveExtractor : StreamExtractor
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { failed++; }
-            finally { sink.Section(null); sink.Prefix = before; sink.LineRanges = false; sink.Slide = null; }
+            finally
+            {
+                sink.Section(null);
+                sink.Prefix = before;
+                sink.ArchiveMemberPath = savedMemberPath;
+                sink.LineRanges = false;
+                sink.Slide = null;
+            }
             return continueAfterMember && !sink.Exhausted;
         }
 
@@ -204,10 +213,19 @@ internal sealed class ArchiveExtractor : StreamExtractor
         finally { sink.ArchiveDepth--; }
 
         sink.Prefix = outerPrefix;
-        sink.Section("contents");
-        foreach (string l in listing) sink.Line(l);
-        sink.Section(null);
-        sink.Prefix = savedPrefix;
+        // A synthesized listing has no individual accepted member identity.
+        sink.ArchiveMemberPath = [];
+        try
+        {
+            sink.Section("contents");
+            foreach (string l in listing) sink.Line(l);
+            sink.Section(null);
+        }
+        finally
+        {
+            sink.Prefix = savedPrefix;
+            sink.ArchiveMemberPath = savedMemberPath;
+        }
 
         var notes = new List<string>();
         if (unsafeNames > 0) notes.Add(unsafeNames + " entries with unsafe paths were skipped");

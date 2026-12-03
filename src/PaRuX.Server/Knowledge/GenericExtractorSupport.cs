@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 
 namespace PaRuX.Server.Knowledge;
@@ -36,6 +37,13 @@ internal sealed class ExtractionSink
     public int LineNo { get; set; }
 
     // Archive state shared across nested containers.
+    private ImmutableArray<string> _archiveMemberPath = [];
+    public ImmutableArray<string> ArchiveMemberPath
+    {
+        get => _archiveMemberPath;
+        set { Flush(); _archiveMemberPath = value; }
+    }
+
     public int ArchiveDepth { get; set; }
     public long ExpandedBytes { get; set; }
 
@@ -77,7 +85,7 @@ internal sealed class ExtractionSink
         if (room <= 0) { Exhausted = Truncated = true; return; }
         if (text.Length > room) { text = text[..(int)room]; Exhausted = Truncated = true; }
         _segments.Add(new DocumentSegment(text, new DocumentPosition(Page: page, Sheet: sheet, CellRange: cellRange, Slide: slide ?? Slide,
-            Heading: Compose(heading), CharOffset: _offset)));
+            Heading: Compose(heading), CharOffset: _offset) { ArchiveMemberPath = ArchiveMemberPath }));
         _total += text.Length + 1; _offset += text.Length + 1;
     }
 
@@ -93,7 +101,7 @@ internal sealed class ExtractionSink
             string range = _firstLine == _lastLine ? "line " + _firstLine : "lines " + _firstLine + "-" + _lastLine;
             head = head == null ? range : head + " (" + range + ")";
         }
-        _segments.Add(new DocumentSegment(text, new DocumentPosition(Slide: Slide, Heading: head, CharOffset: _bufferStart)));
+        _segments.Add(new DocumentSegment(text, new DocumentPosition(Slide: Slide, Heading: head, CharOffset: _bufferStart) { ArchiveMemberPath = ArchiveMemberPath }));
     }
 
     private string? Compose(string? heading)
