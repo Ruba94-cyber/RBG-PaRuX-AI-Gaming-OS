@@ -508,7 +508,7 @@
     <string name="jobs_img_other">Unable to read image. Choose another file.</string>
     <string name="jobs_err_not_connected">PaRuX PC is not connected. Pair your PC in Settings.</string>
     <string name="jobs_err_refresh">Can\'t refresh local jobs. Previously loaded results may be stale.</string>
-    <string name="jobs_err_submit">PaRuX PC is not connected. The generation was not submitted.</string>
+    <string name="jobs_err_submit">PaRuX PC is not connected. Your draft is still available.</string>
     <string name="jobs_draft_kept"> Your draft was kept.</string>
     <string name="jobs_err_cancel_nc">PaRuX PC is not connected. Cancellation was not sent.</string>
     <string name="jobs_err_cancel">Cancellation could not be confirmed. Check the job on your PC.</string>

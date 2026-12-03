@@ -128,7 +128,8 @@ fun JobsScreen(viewModel: JobsViewModel) {
         CreateJobDialog(
             onDismiss = { if (!submitting) showCreateDialog = false },
             isSubmitting = submitting,
-            submissionError = state.submissionError.takeIf { ownsSubmission },
+            submissionError = if (localCore == null) stringResource(R.string.jobs_err_submit)
+                else state.submissionError.takeIf { ownsSubmission },
             connectionKey = localCore,
             loadModels = viewModel::listMediaModels,
             onCreate = { type, prompt, sourceImageBase64, options ->

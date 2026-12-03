@@ -504,7 +504,7 @@
     <string name="jobs_img_other">Impossibile leggere l\'immagine. Scegli un altro file.</string>
     <string name="jobs_err_not_connected">Il PC PaRuX non è connesso. Associa il PC nelle Impostazioni.</string>
     <string name="jobs_err_refresh">Impossibile aggiornare i lavori locali. I risultati già caricati potrebbero non essere aggiornati.</string>
-    <string name="jobs_err_submit">Il PC PaRuX non è connesso. La generazione non è stata inviata.</string>
+    <string name="jobs_err_submit">Il PC PaRuX non è connesso. La bozza è ancora disponibile.</string>
     <string name="jobs_draft_kept"> La bozza è stata conservata.</string>
     <string name="jobs_err_cancel_nc">Il PC PaRuX non è connesso. L\'annullamento non è stato inviato.</string>
     <string name="jobs_err_cancel">Impossibile confermare l\'annullamento. Controlla il lavoro sul PC.</string>
