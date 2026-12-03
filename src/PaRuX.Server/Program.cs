@@ -369,7 +369,11 @@ builder.Services.AddSingleton(services => new CandidateEvaluationJobService(
     services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping,
     isOnBattery: SystemPower.IsOnBattery,
     summaryStore: services.GetRequiredService<CandidateEvaluationJobStore>(),
-    isGamingActive: () => services.GetRequiredService<LocalRuntimeService>().GamingMode,
+    isGamingActive: () =>
+    {
+        var runtime = services.GetRequiredService<LocalRuntimeService>();
+        return runtime.GamingMode || runtime.GamingCancellationToken.IsCancellationRequested;
+    },
     onCompleted: (key, file, stopping) => services.GetRequiredService<CandidateRecommendationService>()
         .TryAutoPromoteAsync(key, file, stopping)));
 builder.Services.AddHostedService(services => services.GetRequiredService<CandidateEvaluationJobService>());
@@ -528,7 +532,7 @@ builder.Services.AddSingleton(sp => new WorkloadOrchestrator(
     sp.GetRequiredService<GamingProfileStore>(),
     sp.GetService<ILogger<WorkloadOrchestrator>>(),
     resumables: sp.GetServices<PaRuX.Server.Orchestration.Gaming.IGamingResumable>(),
-    cancelEvaluations: () => sp.GetRequiredService<CandidateEvaluationJobService>().CancelForGaming(),
+    stopEvaluationsForGaming: ct => sp.GetRequiredService<CandidateEvaluationJobService>().StopForGamingAsync(ct),
     stopQuantizationForGaming: ct => sp.GetRequiredService<GgufQuantizeJobs>().StopForGamingAsync(ct)));
 builder.Services.AddSingleton<PaRuX.Server.Control.StopAllService>();
 builder.Services.AddMcpServer().WithHttpTransport().WithToolsFromAssembly();

@@ -562,23 +562,100 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task CancelForGaming_cancels_running_job()
+    public async Task Gaming_stop_waits_for_owned_runner_and_does_not_report_timeout_or_caller_abort_as_drained()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var quality = new FakeQuality(async (_, _, ct) =>
+        var stopRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var quality = new FakeQuality(async (_, _, token) =>
         {
+            using var registered = token.Register(() => stopRequested.TrySetResult());
             started.TrySetResult();
-            await Task.Delay(TimeSpan.FromSeconds(30), ct);
+            // A runner can still be closing its local scope after observing cancellation.
+            await finishCleanup.Task;
+            token.ThrowIfCancellationRequested();
             return new("Completed", true, null!);
         });
         var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException());
         using var jobs = Jobs(quality, performance);
-
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(watchdog.Token);
         string id = jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None).JobId!;
-        await started.Task;
-        jobs.CancelForGaming();
-        CandidateEvaluationJobStatus result = await Terminal(jobs, id);
-        Assert.Equal("Cancelled", result.Status);
+        await started.Task.WaitAsync(watchdog.Token);
+        Task<bool> pending = jobs.StopForGamingAsync(watchdog.Token);
+        try
+        {
+            await stopRequested.Task.WaitAsync(watchdog.Token);
+            Assert.False(pending.IsCompleted);
+            Assert.False(await jobs.StopForGamingAsync(watchdog.Token, TimeSpan.Zero));
+            Task<bool> interrupted = jobs.StopForGamingAsync(caller.Token);
+            caller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => interrupted);
+            Assert.False(pending.IsCompleted);
+        }
+        finally { finishCleanup.TrySetResult(); }
+        Assert.True(await pending);
+        Assert.Equal("Cancelled", jobs.Get(id)!.Status);
+        Assert.True(await jobs.StopForGamingAsync(watchdog.Token));
+    }
+
+    [Theory]
+    [InlineData("gaming")]
+    [InlineData("manual")]
+    [InlineData("host")]
+    public async Task Gaming_stop_keeps_the_job_admitted_while_its_cancellation_callback_is_still_running(string origin)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var workerWaiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseCallback = new ManualResetEventSlim();
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var host = new CancellationTokenSource();
+        var runner = new TaskCompletionSource<CandidateTextQualityRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var quality = new FakeQuality((_, _, token) =>
+        {
+            // Deliberately leave this registration to the token source, so the
+            // runner can finish while the separately dispatched callback is held.
+            token.Register(() =>
+            {
+                callbackStarted.TrySetResult();
+                releaseCallback.Wait(watchdog.Token);
+            });
+            started.TrySetResult();
+            return runner.Task;
+        });
+        var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException());
+        using var jobs = Jobs(quality, performance, stopping: host.Token);
+        jobs.WaitingForCancellationCallbacksForTests = () => workerWaiting.TrySetResult();
+        string id = jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None).JobId!;
+        await started.Task.WaitAsync(watchdog.Token);
+        Task<bool> pending;
+        try
+        {
+            if (origin == "manual")
+                Assert.Equal("Cancelling", jobs.Cancel(id)!.Status);
+            else if (origin == "host")
+                host.Cancel();
+            if (origin != "gaming")
+                await callbackStarted.Task.WaitAsync(watchdog.Token);
+            pending = jobs.StopForGamingAsync(watchdog.Token);
+            await callbackStarted.Task.WaitAsync(watchdog.Token);
+            runner.SetResult(new("Completed", true, null!));
+            await workerWaiting.Task.WaitAsync(watchdog.Token);
+            Assert.False(await jobs.StopForGamingAsync(watchdog.Token, TimeSpan.Zero));
+            Assert.False(pending.IsCompleted);
+            Assert.Equal(origin == "host" ? "Stopping" : "Busy",
+                jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None).Outcome);
+        }
+        finally
+        {
+            runner.TrySetResult(new("Completed", true, null!));
+            releaseCallback.Set();
+        }
+
+        Assert.True(await pending);
+        Assert.Equal("Cancelled", jobs.Get(id)!.Status);
+        Assert.True(await jobs.StopForGamingAsync(watchdog.Token));
     }
 
     private CandidateEvaluationJobService Jobs(ICandidateTextQualityRunner quality,

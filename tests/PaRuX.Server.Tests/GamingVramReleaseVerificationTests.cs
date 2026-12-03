@@ -96,7 +96,9 @@ public sealed class GamingVramReleaseVerificationTests
     }
 
     private static async Task<(WorkloadOrchestrator Orchestrator, bool Entered)> EnterAsync(
-        Func<CancellationToken, Task<int?>> sampler, Func<IReadOnlyList<int>> owned)
+        Func<CancellationToken, Task<int?>> sampler, Func<IReadOnlyList<int>> owned,
+        Func<CancellationToken, Task<bool>>? evaluations = null,
+        Func<CancellationToken, Task<bool>>? quantization = null)
     {
         string profiles = Path.Combine(Path.GetTempPath(), "parux-vram-profiles-" + Guid.NewGuid().ToString("N") + ".json");
         string state = Path.Combine(Path.GetTempPath(), "parux-vram-state-" + Guid.NewGuid().ToString("N"));
@@ -114,7 +116,8 @@ public sealed class GamingVramReleaseVerificationTests
             var orchestrator = new WorkloadOrchestrator(runtime, pm, new MediaJobService(null!), new SpeechService(runtime),
                 new GamingProfileStore(profiles),
                 inputProviders: new[] { new OkInput() },
-                gpuUsedMibSampler: sampler, ownedInferenceProbe: owned);
+                gpuUsedMibSampler: sampler, ownedInferenceProbe: owned,
+                stopEvaluationsForGaming: evaluations, stopQuantizationForGaming: quantization);
             orchestrator.VramVerifyMaxWait = TimeSpan.FromMilliseconds(400);
             orchestrator.VramVerifyInterval = Fast;
             bool entered = await orchestrator.EnterGamingSessionAsync("Vram Verify", CancellationToken.None);
@@ -148,6 +151,33 @@ public sealed class GamingVramReleaseVerificationTests
         var status = o.GetStatus();
         Assert.Equal("unverified", status.AiReleaseVerification);
         Assert.Null(status.AiVramReleasedMib);
+    }
+
+    [Fact]
+    public async Task Enter_waits_for_candidate_drain_and_refuses_before_vram_verification_even_with_static_samples()
+    {
+        var quantizerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var candidateDrained = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int telemetrySamples = 0, ownedProbes = 0;
+        var entry = EnterAsync(
+            _ => { Interlocked.Increment(ref telemetrySamples); return Task.FromResult<int?>(700); },
+            () => { Interlocked.Increment(ref ownedProbes); return Array.Empty<int>(); },
+            _ => candidateDrained.Task,
+            _ => { quantizerEntered.TrySetResult(); return Task.FromResult(true); });
+        try
+        {
+            await quantizerEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(entry.IsCompleted);
+        }
+        finally { candidateDrained.TrySetResult(false); }
+
+        var (orchestrator, entered) = await entry.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(entered);
+        Assert.NotEqual("GamingLocal", orchestrator.CurrentState);
+        Assert.Contains("Candidate evaluation did not confirm shutdown", orchestrator.GetStatus().Message ?? "");
+        Assert.NotEqual("verified", orchestrator.GetStatus().AiReleaseVerification);
+        Assert.Equal(1, telemetrySamples); // baseline only
+        Assert.Equal(0, ownedProbes);
     }
 
     [Fact]

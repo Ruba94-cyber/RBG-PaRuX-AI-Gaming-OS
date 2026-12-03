@@ -105,7 +105,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
 
     private readonly Func<CancellationToken, Task<int?>> _gpuUsedMibSampler;
     private readonly Func<IReadOnlyList<int>> _ownedInferenceProbe;
-    private readonly Action? _cancelEvaluations;
+    private readonly Func<CancellationToken, Task<bool>>? _stopEvaluationsForGaming;
     private readonly Func<CancellationToken, Task<bool>>? _stopQuantizationForGaming;
 
     internal static readonly TimeSpan ProviderStartTimeout = TimeSpan.FromSeconds(30);
@@ -122,7 +122,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
         Func<CancellationToken, Task<bool>>? runtimeHealthCheck = null,
         Func<CancellationToken, Task>? restoreRuntimeToReady = null,
         IEnumerable<IGamingResumable>? resumables = null,
-        Action? cancelEvaluations = null,
+        Func<CancellationToken, Task<bool>>? stopEvaluationsForGaming = null,
         IReadOnlyCollection<IGamingTriggerProvider>? triggerProviders = null,
         IReadOnlyCollection<IGameSuspendProvider>? suspendProviders = null,
         Func<CancellationToken, Task<bool>>? stopQuantizationForGaming = null,
@@ -140,7 +140,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
         _logger = logger;
         _runtimeHealthCheck = runtimeHealthCheck ?? runtime.IsHealthyAsync;
         _restoreRuntimeToReady = restoreRuntimeToReady ?? runtime.EnsureReadyAsync;
-        _cancelEvaluations = cancelEvaluations;
+        _stopEvaluationsForGaming = stopEvaluationsForGaming;
         _stopQuantizationForGaming = stopQuantizationForGaming;
         _triggerProviders = triggerProviders?.ToList() ?? new()
         {
@@ -778,6 +778,12 @@ public sealed class WorkloadOrchestrator : BackgroundService
 
     public async Task ReleaseResourcesForGamingAsync(CancellationToken ct)
     {
+        lock (_stateGate)
+        {
+            _aiReleaseVerification = null;
+            _aiVramReleasedMib = null;
+        }
+
         // Baseline BEFORE anything stops, so the verification below can report how much was really released.
         int? usedBeforeMib = null;
         try { usedBeforeMib = await _gpuUsedMibSampler(ct).ConfigureAwait(false); }
@@ -785,34 +791,45 @@ public sealed class WorkloadOrchestrator : BackgroundService
         catch { /* telemetry is optional: an unreadable baseline only makes the report less precise */ }
 
         _runtime.SetGamingState(true);
-        _jobs.CancelAllForGaming();
-        bool speechStopped = _speech.StopWorkersForGaming();
-        // Avatar / retrieval / vision children are stopped here, synchronously, not left to the Guard tick (<=250 ms later).
-        bool hardOffChildrenStopped = _runtime.HardOff.StopAll();
-        _cancelEvaluations?.Invoke();
-        // A GGUF export is CPU/disk-heavy despite not owning GPU VRAM. A running
-        // quantizer cannot spill into the Gaming session: cancellation must be
-        // confirmed, not merely requested, before starting an actual game.
-        bool quantizerStopped = _stopQuantizationForGaming is null ||
-            await _stopQuantizationForGaming(ct).ConfigureAwait(false);
+        // Signal immediately after the new epoch closes AI admission. The bounded
+        // wait overlaps all other stops rather than adding another sequential budget.
+        Task<bool> evaluationsStopped = _stopEvaluationsForGaming?.Invoke(ct) ?? Task.FromResult(true);
+        bool speechStopped, hardOffChildrenStopped, quantizerStopped, runtimeStopped, candidateStopped;
+        try
+        {
+            _jobs.CancelAllForGaming();
+            speechStopped = _speech.StopWorkersForGaming();
+            // Stop avatar / retrieval / vision now rather than deferring to the Guard.
+            hardOffChildrenStopped = _runtime.HardOff.StopAll();
+
+            // A GGUF export is CPU/disk-heavy despite not owning GPU VRAM.
+            // A running quantizer must confirm shutdown before launching a game.
+            quantizerStopped = _stopQuantizationForGaming is null ||
+                await _stopQuantizationForGaming(ct).ConfigureAwait(false);
+
+            // The Gaming guard also retries owned runtime stops while Gaming is on.
+            runtimeStopped = await _runtime.ForceGamingShutdownAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Observe the bounded wait even on a failure/cancellation of another stop.
+            candidateStopped = await evaluationsStopped.ConfigureAwait(false);
+        }
+
+        if (!candidateStopped)
+        {
+            lock (_stateGate)
+            {
+                _aiReleaseVerification = "not_released";
+                _aiVramReleasedMib = null;
+            }
+            throw new InvalidOperationException(
+                "An active Candidate evaluation did not confirm shutdown; Gaming entry remains blocked.");
+        }
         if (!quantizerStopped)
             throw new InvalidOperationException(
                 "An active GGUF quantizer did not confirm shutdown; Gaming entry remains blocked.");
-
-        string unloadedLabel = TextModelUnloadedLabel(new GpuInventoryService().GetStatus());
-        lock (_stateGate)
-        {
-            _suspendedAiWorkloads.Clear();
-            _suspendedAiWorkloads.Add(unloadedLabel);
-            _suspendedAiWorkloads.Add("ComfyUI media engine stopped");
-            _suspendedAiWorkloads.Add(speechStopped
-                ? "Managed speech child processes confirmed exited (GPU telemetry not yet verified)"
-                : "Managed speech process release not confirmed");
-        }
-
-        // A runtime that did not stop still holds VRAM the game needs: report it instead of calling the hard-off done.
-        // The Gaming guard keeps retrying the release while Gaming Mode stays on.
-        if (!await _runtime.ForceGamingShutdownAsync(ct).ConfigureAwait(false))
+        if (!runtimeStopped)
             throw new InvalidOperationException(
                 "Gaming Mode is on, but a local AI runtime did not stop and still holds resources; PaRuX keeps retrying the release.");
         if (!speechStopped)
@@ -821,6 +838,15 @@ public sealed class WorkloadOrchestrator : BackgroundService
         if (!hardOffChildrenStopped)
             throw new InvalidOperationException(
                 "Gaming Mode could not confirm that all PaRuX-owned avatar/retrieval/vision processes exited; Gaming Guard will retry.");
+
+        string unloadedLabel = TextModelUnloadedLabel(new GpuInventoryService().GetStatus());
+        lock (_stateGate)
+        {
+            _suspendedAiWorkloads.Clear();
+            _suspendedAiWorkloads.Add(unloadedLabel);
+            _suspendedAiWorkloads.Add("ComfyUI media engine stopped");
+            _suspendedAiWorkloads.Add("Managed speech child processes confirmed exited (GPU telemetry not yet verified)");
+        }
 
         // A stop that was merely sent is not a release: confirm PaRuX-owned inference is gone and measure the card.
         GamingVramReleaseReport report = await GamingVramReleaseVerifier.VerifyAsync(

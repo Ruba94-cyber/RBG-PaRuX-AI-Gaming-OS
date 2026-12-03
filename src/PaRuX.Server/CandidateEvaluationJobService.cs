@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
@@ -25,6 +26,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
     private Job? _active;
     private bool _disposed;
     private bool _summaryStoreAvailable = true;
+    internal Action? WaitingForCancellationCallbacksForTests { get; set; }
 
     private sealed class Job
     {
@@ -34,6 +36,10 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         internal required CancellationTokenSource Cancellation;
         internal required DateTime StartedUtc;
         internal Task? Task;
+        internal Task<bool>? CancellationRequest;
+        internal Timer? Deadline;
+        internal CancellationTokenRegistration HostStopRegistration;
+        internal readonly TaskCompletionSource Drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal string Status = "Running";
         internal string Phase = "Quality";
         internal DateTime? CompletedUtc;
@@ -91,16 +97,49 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         LoadAndRecoverSummaries();
     }
 
-    internal void CancelForGaming()
+    internal async Task<bool> StopForGamingAsync(CancellationToken ct, TimeSpan? maxWait = null)
     {
+        Task<bool> callbacks;
+        Task drained;
         lock (_gate)
         {
-            if (_active is { } active)
+            if (_active is not { } active)
             {
-                try { active.Cancellation.Cancel(); }
-                catch (ObjectDisposedException) { }
+                ct.ThrowIfCancellationRequested();
+                return true;
             }
+            // CancelAsync signals the token now but does not invoke runner callbacks on
+            // this thread. Snapshot the exact active generation before dropping the gate.
+            callbacks = RequestCancellationLocked(active);
+            drained = active.Drained.Task;
         }
+
+        try
+        {
+            await Task.WhenAll(callbacks, drained).WaitAsync(maxWait ?? TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return await callbacks.ConfigureAwait(false);
+        }
+        catch (TimeoutException) { return false; }
+
+    }
+
+    // Every cancellation origin uses the same recorded dispatch. CancelAsync called
+    // again on an already-signaled CTS would not await a previous callback dispatch.
+    private static Task<bool> RequestCancellationLocked(Job job) =>
+        job.CancellationRequest ??= ConfirmCancellationAsync(job.Cancellation.CancelAsync());
+
+    private static async Task<bool> ConfirmCancellationAsync(Task requested)
+    {
+        try { await requested.ConfigureAwait(false); return true; }
+        catch (Exception) { return false; }
+    }
+
+    private void RequestCancellationIfActive(Job job)
+    {
+        lock (_gate)
+            if (ReferenceEquals(_active, job))
+                _ = RequestCancellationLocked(job);
     }
 
     internal CandidateEvaluationStartResult TryStart(string candidateKey, string managedFileName,
@@ -135,9 +174,10 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 out string? provenanceRejection) is null)
                 return new(provenanceRejection ?? "ProvenanceUnavailable", null);
             requestCancellation.ThrowIfCancellationRequested();
-            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
-            cancellation.CancelAfter(profile.Capability == CandidateGeneralChatQualitySuite.Capability
-                ? TimeSpan.FromMinutes(45) : TimeSpan.FromMinutes(11));
+            var cancellation = new CancellationTokenSource();
+            long deadlineStarted = Stopwatch.GetTimestamp();
+            TimeSpan deadline = profile.Capability == CandidateGeneralChatQualitySuite.Capability
+                ? TimeSpan.FromMinutes(45) : TimeSpan.FromMinutes(11);
             var job = new Job
             {
                 Id = Guid.NewGuid().ToString("N"), CandidateKey = candidateKey,
@@ -157,10 +197,17 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             {
                 _jobs.Remove(job.Id);
                 _active = null;
-                cancellation.Cancel();
                 cancellation.Dispose();
                 return new("StorageUnavailable", null);
             }
+            // Arm the owned sources only after durable admission. An already
+            // cancelled host token dispatches immediately, through the same gate.
+            job.HostStopRegistration = _stopping.Register(() => RequestCancellationIfActive(job));
+            TimeSpan remaining = deadline - Stopwatch.GetElapsedTime(deadlineStarted);
+            if (remaining <= TimeSpan.Zero)
+                _ = RequestCancellationLocked(job);
+            else
+                job.Deadline = new Timer(_ => RequestCancellationIfActive(job), null, remaining, Timeout.InfiniteTimeSpan);
             job.Task = Task.Run(() => ExecuteAsync(job), CancellationToken.None);
             return new("Accepted", job.Id);
         }
@@ -197,7 +244,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 && !active.Cancellation.IsCancellationRequested)
             {
                 active.Status = "Cancelling";
-                active.Cancellation.Cancel();
+                _ = RequestCancellationLocked(active);
                 EnsureSummaryStoreAvailable();
                 Prune();
                 PersistLocked();
@@ -218,7 +265,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         lock (_gate)
         {
             _disposed = true;
-            _active?.Cancellation.Cancel();
+            if (_active is { } active) _ = RequestCancellationLocked(active);
             running = _active?.Task;
         }
         if (running is not null)
@@ -233,7 +280,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         lock (_gate)
         {
             _disposed = true;
-            _active?.Cancellation.Cancel();
+            if (_active is { } active) _ = RequestCancellationLocked(active);
         }
     }
 
@@ -359,25 +406,48 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         }
         finally
         {
+            Task<bool>? pendingCallbacks;
             lock (_gate)
             {
-                job.Status = status;
-                job.Phase = "Done";
-                job.ErrorCode = errorCode;
-                job.CompletedUtc = _utcNow();
-                _active = null; // only after both runner scopes and their child cleanup have returned.
-                _terminal.Enqueue(job.Id);
-                Prune();
-                try { PersistLocked(); }
-                catch (Exception)
-                {
-                    job.Status = "Unavailable";
-                    job.ErrorCode = "summary_persistence_failed";
-                    job.Eligibility = null;
-                }
+                pendingCallbacks = job.CancellationRequest;
+                if (pendingCallbacks is null)
+                    FinishJobLocked();
             }
+
+            if (pendingCallbacks is not null)
+            {
+                // Keep the same active slot and CTS until the owned cancellation
+                // dispatch (from any origin) finishes, even if the runner already left.
+                WaitingForCancellationCallbacksForTests?.Invoke();
+                await pendingCallbacks.ConfigureAwait(false);
+                lock (_gate) FinishJobLocked();
+            }
+            if (pendingCallbacks is null) NotifyCompleted(job, status);
+        }
+
+        void FinishJobLocked()
+        {
+            job.Status = status;
+            job.Phase = "Done";
+            job.ErrorCode = errorCode;
+            job.CompletedUtc = _utcNow();
+            _terminal.Enqueue(job.Id);
+            Prune();
+            try { PersistLocked(); }
+            catch (Exception)
+            {
+                job.Status = "Unavailable";
+                job.ErrorCode = "summary_persistence_failed";
+                job.Eligibility = null;
+            }
+
+            // Checking for a pending request and retiring this exact instance both
+            // happen under the same gate. No follower can reach the retired CTS.
+            job.Deadline?.Dispose();
+            job.HostStopRegistration.Unregister();
             job.Cancellation.Dispose();
-            NotifyCompleted(job, status);
+            job.Drained.TrySetResult();
+            _active = null;
         }
 
         bool StopForPower()
@@ -396,13 +466,18 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
 
     private void NotifyCompleted(Job job, string status)
     {
-        if (_onCompleted is null || !ShouldNotifyCompleted(status, job.Capability) || _stopping.IsCancellationRequested) return;
+        if (_onCompleted is null || !ShouldNotifyCompleted(status, job.Capability) ||
+            _stopping.IsCancellationRequested || _isGamingActive?.Invoke() == true) return;
         string key = job.CandidateKey, file = job.ManagedFileName;
         // Off the job task: stopping the service must not wait for a policy-driven model switch, which has its own
         // cancellation (the stopping token) and typed refusals.
         _ = Task.Run(async () =>
         {
-            try { await _onCompleted(key, file, _stopping).ConfigureAwait(false); }
+            try
+            {
+                if (!_stopping.IsCancellationRequested && _isGamingActive?.Invoke() != true)
+                    await _onCompleted(key, file, _stopping).ConfigureAwait(false);
+            }
             catch (Exception) { /* the callback records its own typed outcome; nothing may escape here */ }
         }, CancellationToken.None);
     }
