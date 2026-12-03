@@ -2,6 +2,22 @@
   "candidateCommit": null,
   "scopeFrozen": false,
   "criticalBranchCoverage": null,
+  "linuxDiagnostics": {
+    "broadRun": {
+      "commit": "0ae5427723f72b8cb57c53bca43d213dc006019a",
+      "discovered": 19100,
+      "passed": 18946,
+      "failed": 11,
+      "skipped": 143,
+      "evidence": "validation/MANAGED_LINUX_BROAD_2026-12-03.md"
+    },
+    "criticalBranchCoverage": {
+      "commit": "f31163aff5dbe0c4dfe54fb5dbcdb675394f516c",
+      "covered": 3362,
+      "total": 4111,
+      "evidence": "validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md"
+    }
+  },
   "checks": [
     {"id": "requirements-reconciliation", "gate": "requirements", "status": "NOT RUN"},
     {"id": "gap-reconciliation", "gate": "gap_closure", "status": "NOT RUN"},

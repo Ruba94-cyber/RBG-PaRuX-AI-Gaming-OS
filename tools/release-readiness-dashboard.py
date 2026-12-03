@@ -50,6 +50,46 @@ def critical_coverage(record, candidate):
         "evidence": evidence,
     }
 
+def linux_diagnostics(record):
+    """Display development evidence without granting candidate status."""
+    if record is None:
+        return None
+    if not isinstance(record, dict) or set(record) - {"broadRun", "criticalBranchCoverage"}:
+        raise ValueError("linuxDiagnostics has unsupported fields")
+
+    def receipt(item, label):
+        if not isinstance(item, dict):
+            raise ValueError(f"{label} must be an object")
+        commit, evidence = item.get("commit"), item.get("evidence")
+        if not isinstance(commit, str) or not SHA.fullmatch(commit):
+            raise ValueError(f"{label} requires a full lower-case Git SHA")
+        if not isinstance(evidence, str) or not evidence.strip():
+            raise ValueError(f"{label} requires an evidence reference")
+        return {"commit": commit, "evidence": evidence}
+
+    result = {"scope": "Managed Linux diagnostics only; not candidate acceptance."}
+    broad = record.get("broadRun")
+    if broad is not None:
+        row = receipt(broad, "broadRun")
+        counts = {key: broad.get(key) for key in ("discovered", "passed", "failed", "skipped")}
+        if any(type(value) is not int or not 0 <= value <= 10 ** 9 for value in counts.values()):
+            raise ValueError("broadRun requires bounded integer row counts")
+        accounted = counts["passed"] + counts["failed"] + counts["skipped"]
+        if not 0 < counts["discovered"] or accounted > counts["discovered"]:
+            raise ValueError("broadRun has inconsistent discovery and result counts")
+        missing = counts["discovered"] - accounted
+        result["broadRun"] = {**row, **counts, "unaccounted": missing, "status": (
+            "INCOMPLETE" if missing else "FAIL" if counts["failed"] else
+            "PASS WITH EXPLICIT SKIPS" if counts["skipped"] else "PASS"
+        )}
+
+    coverage = record.get("criticalBranchCoverage")
+    if coverage is not None:
+        row = receipt(coverage, "Linux diagnostic criticalBranchCoverage")
+        result["criticalBranchCoverage"] = {**row, **critical_coverage(coverage, row["commit"])}
+    return result
+
+
 def evaluate(ledger):
     if not isinstance(ledger, dict):
         raise ValueError("evidence ledger must be an object")
@@ -118,6 +158,7 @@ def evaluate(ledger):
         "releaseReadinessPercent": readiness,
         "unverifiedGates": unverified,
         "criticalBranchCoverage": coverage,
+        "linuxDiagnostics": linux_diagnostics(ledger.get("linuxDiagnostics")),
         "gates": gates,
     }
 

@@ -31,6 +31,43 @@ class ReadinessDashboardTests(unittest.TestCase):
         self.assertEqual(result["releaseReadiness"], "NOT READY")
         self.assertEqual(result["gates"]["mandatory_tests"]["executionPercent"], 100)
 
+    def test_diagnostics_do_not_fill_candidate_evidence_even_at_the_same_revision(self):
+        ledger = complete()
+        ledger["criticalBranchCoverage"] = None
+        ledger["linuxDiagnostics"] = {
+            "criticalBranchCoverage": {"commit": SHA, "covered": 10, "total": 10, "evidence": "Linux coverage"},
+            "broadRun": {"commit": SHA, "discovered": 10, "passed": 10, "failed": 0, "skipped": 0, "evidence": "Linux tests"},
+        }
+        result = evaluate(ledger)
+        self.assertEqual("NOT READY", result["releaseReadiness"])
+        self.assertEqual("NOT RUN", result["criticalBranchCoverage"]["status"])
+        self.assertEqual("PASS", result["linuxDiagnostics"]["criticalBranchCoverage"]["status"])
+        self.assertEqual("PASS", result["linuxDiagnostics"]["broadRun"]["status"])
+        self.assertFalse(result["gates"]["mandatory_tests"]["verified"])
+
+    def test_diagnostic_counts_keep_skips_failures_and_missing_rows_separate(self):
+        ledger = complete()
+        row = {"commit": "2" * 40, "discovered": 10, "passed": 8, "failed": 1, "skipped": 0, "evidence": "older Linux tests"}
+        ledger["linuxDiagnostics"] = {"broadRun": row}
+        report = evaluate(ledger)["linuxDiagnostics"]["broadRun"]
+        self.assertEqual(("INCOMPLETE", 1), (report["status"], report["unaccounted"]))
+        row["skipped"] = 1
+        self.assertEqual("FAIL", evaluate(ledger)["linuxDiagnostics"]["broadRun"]["status"])
+        row.update(failed=0, skipped=2)
+        report = evaluate(ledger)["linuxDiagnostics"]["broadRun"]
+        self.assertEqual(("PASS WITH EXPLICIT SKIPS", 8, 2), (report["status"], report["passed"], report["skipped"]))
+        self.assertIn("READY FOR SIGNING", evaluate(ledger)["releaseReadiness"])
+
+    def test_invalid_diagnostic_is_refused_not_relabelled(self):
+        ledger = complete()
+        receipt = {"commit": SHA, "discovered": 10, "passed": 8, "failed": 1, "skipped": 1, "evidence": "Linux tests"}
+        for invalid in ({"failed": True}, {"passed": 9}, {"discovered": 0},
+                        {"commit": SHA[:8]}, {"evidence": " "}):
+            with self.subTest(invalid=invalid):
+                ledger["linuxDiagnostics"] = {"broadRun": {**receipt, **invalid}}
+                with self.assertRaises(ValueError):
+                    evaluate(ledger)
+
     def test_rounded_up_percentage_does_not_pass_below_ninety(self):
         ledger = complete()
         ledger["criticalBranchCoverage"].update(covered=89996, total=100000)

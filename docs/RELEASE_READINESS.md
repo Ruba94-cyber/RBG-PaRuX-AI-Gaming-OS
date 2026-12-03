@@ -35,6 +35,12 @@ from mandatory test execution. Even if every listed test passed, the mandatory-t
 gate still requires `criticalBranchCoverage`: exact branch counts (`covered`, `total`),
 the candidate's full `commit`, and an inspectable `evidence` reference for the reviewed
 critical scope. Missing evidence or an exact ratio below 90% blocks readiness; rounding cannot pass it.
+The optional `linuxDiagnostics` section shows actual development runs with
+their own commits and counts. It does not fill candidate coverage, count
+toward candidate gates or certify a native result, even on the same SHA.
+An incomplete diagnostic stays incomplete; explicit skips never count as
+passes.
+
 The dashboard checks the ledger's fields and arithmetic, not the authenticity of the report
 or the completeness of its declared scope. Review both before recording coverage.
 Exit code 1 means `NOT READY`; the tool does not run tests, sign
