@@ -357,8 +357,10 @@ public sealed class LocalApiServerService
                 return LocalApiCompletionResult.UpstreamFailure("The local model returned an unparseable response.");
             }
 
-            if (result is JsonObject resultObj) resultObj["model"] = prepared!.RequestedModel;
-            return LocalApiCompletionResult.Ok(result!.ToJsonString());
+            if (result is not JsonObject resultObj)
+                return LocalApiCompletionResult.UpstreamFailure("The local model returned no completion object.");
+            resultObj["model"] = prepared!.RequestedModel;
+            return LocalApiCompletionResult.Ok(resultObj.ToJsonString());
         }
     }
 
@@ -483,10 +485,11 @@ public sealed class LocalApiServerService
             await onStarted();
             await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken);
             using var reader = new StreamReader(source, Encoding.UTF8);
+            var bounded = new BoundedSseLineReader(reader);
             try
             {
                 bool completed = false;
-                while (await reader.ReadLineAsync(cancellationToken) is { } line)
+                while (await bounded.ReadLineAsync(cancellationToken) is { } line)
                 {
                     if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                     string data = line[5..].Trim();
@@ -700,9 +703,10 @@ public sealed class LocalApiServerService
     {
         await using Stream source = await content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(source, Encoding.UTF8);
+        var bounded = new BoundedSseLineReader(reader);
         bool completed = false;
 
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        while (await bounded.ReadLineAsync(cancellationToken) is { } line)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!completed && IsTerminalSseLine(line)) completed = true;

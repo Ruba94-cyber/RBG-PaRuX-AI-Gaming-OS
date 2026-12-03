@@ -438,7 +438,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
     {
         var turn = new ChatStreamAccumulator();
         SseChannel? channel = null;
-        (Func<Task> Start, Func<string, Task> Text, Func<CompletedToolCall, Task> Tool, Func<ChatStreamAccumulator, Task<JsonObject?>> Finish, Func<string, Task> Fail) steps = default;
+        (Func<Task> Start, Func<string, Task> Text, Func<CompletedToolCall, Task> Tool, Func<ChatStreamAccumulator, Task<JsonObject?>> Finish, Func<string, Task> Fail)? steps = null;
         normalized["stream"] = true;
         try
         {
@@ -450,26 +450,30 @@ public static partial class LocalProtocolCompatibilityEndpoints
                     response.Headers.CacheControl = "no-cache";
                     response.Headers["X-Accel-Buffering"] = "no";
                     channel = SseChannel.ForResponse(response, keepAlive, ct);
-                    steps = encoder(channel);
-                    await steps.Start().ConfigureAwait(false);
+                    var started = encoder(channel);
+                    steps = started;
+                    await started.Start().ConfigureAwait(false);
                 },
                 async chunk =>
                 {
+                    var active = steps ?? throw new InvalidOperationException("The model emitted output before stream admission.");
                     List<CompletedToolCall> completed = turn.Add(chunk, out string? text);
-                    foreach (CompletedToolCall call in completed) await steps.Tool(call).ConfigureAwait(false);
-                    if (text != null) await steps.Text(text).ConfigureAwait(false);
+                    foreach (CompletedToolCall call in completed) await active.Tool(call).ConfigureAwait(false);
+                    if (text != null) await active.Text(text).ConfigureAwait(false);
                 },
                 ct).ConfigureAwait(false);
             if (result.Outcome != LocalApiOutcome.Ok)
             {
-                if (channel == null) return (false, result, turn, null);
+                if (steps is not { } failed) return (false, result, turn, null);
                 // Bytes are already on the wire: end the stream with the protocol's terminal error event,
                 // never a clean-looking completion and never a JSON body appended to an SSE stream.
-                await steps.Fail(ExtractErrorMessage(result.Body) ?? "PaRuX local completion failed.").ConfigureAwait(false);
+                await failed.Fail(ExtractErrorMessage(result.Body) ?? "PaRuX local completion failed.").ConfigureAwait(false);
                 return (true, result, turn, null);
             }
-            foreach (CompletedToolCall call in turn.Complete()) await steps.Tool(call).ConfigureAwait(false);
-            JsonObject? final = await steps.Finish(turn).ConfigureAwait(false);
+            if (steps is not { } complete)
+                return (false, LocalApiCompletionResult.UpstreamFailure("The model did not open a stream."), turn, null);
+            foreach (CompletedToolCall call in turn.Complete()) await complete.Tool(call).ConfigureAwait(false);
+            JsonObject? final = await complete.Finish(turn).ConfigureAwait(false);
             return (true, null, turn, final);
         }
         finally

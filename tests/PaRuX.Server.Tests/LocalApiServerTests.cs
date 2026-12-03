@@ -233,16 +233,20 @@ public sealed class LocalApiServerTests : IClassFixture<ApiSecurityTests.PaRuXFa
         Directory.CreateDirectory(root);
         try
         {
+            // The role selector derives file identity with the host path API. Give it real host-form
+            // fixture paths on both Windows and Linux while retaining the exact routing assertions.
+            string small = Path.Combine(root, "small.gguf");
+            string large = Path.Combine(root, "large.gguf");
             var store = new TaskStore(root);
             var selection = new CodingModelSelectionService(store,
                 _ => Task.FromResult(new List<CandidateEvidenceDto>
                 {
-                    new() { FileName = "small.gguf", FilePath = @"C:\m\small.gguf", IsCurrentAssignment = true, HardwareCompatible = true },
-                    new() { FileName = "large.gguf", FilePath = @"C:\m\large.gguf", IsCurrentAssignment = false, HardwareCompatible = true }
+                    new() { FileName = "small.gguf", FilePath = small, IsCurrentAssignment = true, HardwareCompatible = true },
+                    new() { FileName = "large.gguf", FilePath = large, IsCurrentAssignment = false, HardwareCompatible = true }
                 }),
                 () => "hw", root);
-            foreach ((string path, bool verified) in Enumerable.Repeat((@"C:\m\small.gguf", false), 3)
-                         .Concat(Enumerable.Repeat((@"C:\m\large.gguf", true), 3)))
+            foreach ((string path, bool verified) in Enumerable.Repeat((small, false), 3)
+                         .Concat(Enumerable.Repeat((large, true), 3)))
             {
                 AgentTaskDto task = store.Create(new CreateAgentTaskRequest { Goal = "fix", Role = "coding" });
                 store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest { Status = AgentTaskStatus.Running });
@@ -507,6 +511,62 @@ public sealed class LocalApiServerTests : IClassFixture<ApiSecurityTests.PaRuXFa
         Assert.Null(upstream.LastRequestBody);
         Assert.Equal(0, destination.Length);
         Assert.False(started);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Successful_provider_stream_uses_one_line_limit_for_both_protocol_paths(bool parsedChunks)
+    {
+        var router = new FakeRoleRouter { Succeed = true };
+        string ordinaryPrefix = "data: {\"choices\":[{\"delta\":{\"content\":\"";
+        const string suffix = "\"}}]}";
+        var message = ordinaryPrefix + new string('x', BoundedSseLineReader.MaximumLineCharacters - ordinaryPrefix.Length - suffix.Length + 1) + suffix;
+        using var upstream = new StubHttpMessageHandler(message + "\r\n\r\ndata: [DONE]\r\n\r\n", "text/event-stream");
+        using var http = new HttpClient(upstream);
+        var service = new LocalApiServerService(_factory.Services.GetRequiredService<LocalRuntimeService>(), router, http,
+            ownsRuntime: () => true);
+        const string request = "{\"model\":\"parux-main\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"fixture\"}]}";
+        await using var output = new MemoryStream();
+        int chunks = 0;
+        bool started = false;
+        LocalApiCompletionResult result = parsedChunks
+            ? await service.StreamChunksAsync(request, () => { started = true; return Task.CompletedTask; },
+                _ => { chunks++; return Task.CompletedTask; }, default)
+            : await service.StreamAsync(request, output, default);
+        Assert.Equal(502, result.StatusCode);
+        Assert.Contains("oversized SSE message", result.Body);
+        Assert.Equal(parsedChunks, started);
+        Assert.Equal(0, chunks);
+        Assert.Equal(0, output.Length);
+        Assert.DoesNotContain("[DONE]", result.Body);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("42")]
+    public async Task Buffered_provider_nonobject_is_not_returned_as_a_completion(string response)
+    {
+        using var http = new HttpClient(new StubHttpMessageHandler(response, "application/json"));
+        var service = new LocalApiServerService(_factory.Services.GetRequiredService<LocalRuntimeService>(),
+            new FakeRoleRouter { Succeed = true }, http, ownsRuntime: () => true);
+        const string request = "{\"model\":\"parux-main\",\"messages\":[{\"role\":\"user\",\"content\":\"fixture\"}]}";
+        var outcome = await service.CompleteAsync(request, default);
+        Assert.Equal(502, outcome.StatusCode);
+        Assert.Contains("no completion object", outcome.Body);
+    }
+
+    [Fact]
+    public async Task Bounded_line_reader_preserves_exact_limit_and_cancels_before_returning_buffered_data()
+    {
+        var bounded = new BoundedSseLineReader(new StringReader(new string('a', BoundedSseLineReader.MaximumLineCharacters) + "\r\nnext\r"));
+        Assert.Equal(BoundedSseLineReader.MaximumLineCharacters, (await bounded.ReadLineAsync(default))?.Length);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => bounded.ReadLineAsync(stop.Token).AsTask());
+        Assert.Equal("next", await bounded.ReadLineAsync(default));
+        Assert.Null(await bounded.ReadLineAsync(default));
     }
 
     private sealed class StubHttpMessageHandler : HttpMessageHandler
