@@ -13,6 +13,15 @@ historical, tied to the exact hardware, build and workload recorded there.
 | Inference and voice | Measure first token, steady-state rate and audible time to first audio as separate quantities using matching models, backend, prompt and speaker. Do not infer audible output from MediaEnded or from FIFO/token delivery. | No candidate hardware measurement. [Native PCM fixture](../tools/PaRuX.WinRtSpeechAcceptance/README.md) is prepared, not run on Windows. |
 | Corporate memory and long-running use | Verify actual CPU-only 8/16 GB recovery, capped model selection, simultaneous local RAG pressure, sustained process memory and log behavior in a clean non-admin host. | Linux measurements are control-path tests only. Actual constrained PC and soak NOT RUN. |
 
+## Current managed Gaming entry guard
+
+At `364ab671`, 142 compiled Linux tests passed in seven named classes.
+Gaming admission waits for the exact active Candidate evaluation runner and
+its one tracked cancellation dispatch. Timeout refuses handoff before
+accepting GPU telemetry or launching a game; unrelated shutdown attempts
+still run. Held synthetic fixtures do not measure physical RAM/VRAM, FPS,
+eGPU, hardware resume or native process behavior.
+
 ## Current managed PDF pause and restart behavior
 
 The compiled Linux selection at `a4cd32a0` passed 48 focused tests. Its

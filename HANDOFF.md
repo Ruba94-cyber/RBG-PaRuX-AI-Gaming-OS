@@ -17,6 +17,10 @@ Work already integrated and validated in selected scopes:
   are not canceled; native load and FPS were not measured. The private stage
   now binds derived links between files to their exact typed endpoints and
   revision (74 managed tests); it still cannot promote into the live graph.
+- Gaming entry now refuses if an active Candidate evaluation has not finished
+  runner and callback cleanup. The managed 142-case regression tested manual,
+  host and Gaming stop origins; device telemetry and real launch remain
+  unverified. Media-job drain is separate from Candidate evaluation.
 - The Playnite launcher distinguishes Desktop and Fullscreen installations,
   keeps Locate available when one is missing and verifies the selected mode
   before launch or switching. The separate per-game PaRuX ZIP inventory is
@@ -89,7 +93,8 @@ Work already integrated and validated in selected scopes:
 
 - The new [exact unsigned Android media APK](docs/validation/ANDROID_MEDIA_AVAILABILITY_UNSIGNED_2026-12-03.md)
   has 154 JVM passes and distinguishes PC-only/missing media from inline and
-  legacy-unknown outputs. Core opt-in mobile metadata is path-free (72 scoped
+  legacy-unknown outputs. A second independent source export generated the
+  identical unsigned APK. Core opt-in mobile metadata is path-free (72 scoped
   Linux tests). No local PC file is served by the new path; native phone,
   paired Windows and actual sharing are unverified.
 

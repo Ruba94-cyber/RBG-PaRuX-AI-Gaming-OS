@@ -9,7 +9,8 @@ This is one Android development artifact, not a release candidate.
 | APK | 4,593,646 bytes; SHA-256 `6f12246d373a6741de1dc819ab1fb1ba26fceb2a1345ae6a72e12db8961bb709` |
 | Managed checks | 154 Android JVM passes in 35 suites, with zero failed, errored or skipped cases; Release lint: 0 errors, 21 warnings, 2 informational notices. Matched Android source was tested in a separate clean export with checked overlay. |
 | Artifact | Fresh exact source export, offline Release compile/Gradle/R8, ZIP/DEX source marker and package inspected. No signature is present. |
-| External gates | Physical device, installation, actual paired Windows, real LAN/tunnel, provider, playback codecs, sharing grants and MediaStore acceptance NOT RUN. Independent byte-identical rebuild NOT RUN for this exact hash. |
+| Reproducibility | A second empty export of the same commit was compiled and assembled with the same cached toolchain, build cache disabled, and without sharing generated files between exports. Both independently inspected APKs are byte-identical (`cmp`, same SHA-256). Not a different-host result. |
+| External gates | Physical device, installation, actual paired Windows, real LAN/tunnel, provider, playback codecs, sharing grants and MediaStore acceptance NOT RUN. |
 
 A completed job can retain a PC file without making its bytes available to
 a phone. This build uses the opt-in path-free Core view and distinguishes
