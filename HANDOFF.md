@@ -1,6 +1,6 @@
 ## 2026-12-03 — Latest scoped development checkpoint
 
-Current technical Android package: [source-bound unsigned inspection and 115 tests](docs/validation/ANDROID_TOOLS_UNSIGNED_2026-12-03.md). It does not replace the missing Windows/Corporate set or the physical paired-device acceptance.
+Current technical Android package: [source-bound unsigned inspection and 117 tests](docs/validation/ANDROID_PC_STUDIO_UNSIGNED_2026-12-03.md). It does not replace the missing Windows/Corporate set or the physical paired-device acceptance.
 
 Latest [instrumented managed regression](docs/validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md):
 exact `7dd7bbb4`, 1,362/1,362 selected Linux tests and 2,563/3,478 branches
