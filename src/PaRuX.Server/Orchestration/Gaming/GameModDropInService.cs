@@ -651,8 +651,20 @@ public sealed class GameModDropInService
         { return "unverified"; }
     }
 
-    private static string ObserveInstalledState(Receipt item, string archiveState, ref long remaining)
+    private static bool HasAvailableGameExecutable(Receipt item)
     {
+        // Reuse the mutation admission's exact-path validation, without
+        // opening the game or asserting any live process state from inventory.
+        try { _ = GameModProcessGuard.ValidateExecutable(item.GameExecutablePath); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        { return false; }
+    }
+
+    private static string ObserveInstalledState(Receipt item, string archiveState, ref long remaining,
+        out bool gameBindingUnavailable)
+    {
+        gameBindingUnavailable = false;
         if (string.IsNullOrWhiteSpace(item.GameExecutablePath))
             return "unbound"; // Old receipt: never remove unknown ZIP without process identity.
         if (!ManualGameLibrary.IsSafeDirectory(item.ModFolder))
@@ -661,7 +673,10 @@ public sealed class GameModDropInService
         switch (ObserveEntry(item.InstalledFile))
         {
             case EntryObservation.Missing:
-                return archiveState == "staged" ? "backup-only" : "missing";
+                // A receipt-only orphan can still be cleared without its EXE.
+                if (archiveState != "staged") return "missing";
+                gameBindingUnavailable = !HasAvailableGameExecutable(item);
+                return gameBindingUnavailable ? "unverified" : "backup-only";
             case EntryObservation.Unsafe:
                 return "unsafe";
         }
@@ -675,8 +690,10 @@ public sealed class GameModDropInService
             // Bound the actual stream to the observed allowance; growth while
             // scanning must not bypass either the per-file or total budget.
             byte[] content = ReadBoundedFile(item.InstalledFile, (int)length);
-            return string.Equals(Sha(content), item.InstalledSha256, StringComparison.OrdinalIgnoreCase)
-                ? "installed" : "changed";
+            if (!string.Equals(Sha(content), item.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+                return "changed";
+            gameBindingUnavailable = !HasAvailableGameExecutable(item);
+            return gameBindingUnavailable ? "unverified" : "installed";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
             or ArgumentException or NotSupportedException or System.Security.SecurityException)
@@ -711,7 +728,7 @@ public sealed class GameModDropInService
 
     private static GameModDropInReceiptDto ToDto(Receipt item, string archiveState, ref long remaining)
     {
-        string state = ObserveInstalledState(item, archiveState, ref remaining);
+        string state = ObserveInstalledState(item, archiveState, ref remaining, out bool gameBindingUnavailable);
         var restoreStage = state is "installed" or "backup-only" or "missing"
             ? ObserveRestoreStage(item, canResume: state == "backup-only", ref remaining)
             : RestoreStageObservation.Missing;
@@ -730,6 +747,8 @@ public sealed class GameModDropInService
                 "PaRuX will not overwrite an unknown entry.",
             "unbound" => "This earlier receipt does not identify a game executable. " +
                 "Review it manually; the receipt cannot authorize deletion of an installed ZIP.",
+            "unverified" when gameBindingUnavailable => "The recorded game executable is unavailable or unsafe. " +
+                "PaRuX will not remove, stage, or restore the ZIP while that path cannot be verified.",
             "changed" => "The installed bytes do not match the recorded ZIP. " +
                 "Review the existing file; PaRuX will not overwrite or delete changed contents.",
             "unverified" => "The installed ZIP could not be verified within the inventory read budget. " +
