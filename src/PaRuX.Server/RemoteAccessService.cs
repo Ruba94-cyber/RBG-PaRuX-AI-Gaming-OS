@@ -205,6 +205,8 @@ public sealed class RemoteAccessService
             if (!lanUsable && string.IsNullOrEmpty(tunnelEndpoint))
                 throw new InvalidOperationException("Enable LAN access on a private network interface first, or turn the Internet tunnel on.");
 
+            // Do not create an undisclosed pairing code or reset backoff if the return address cannot be prepared.
+            string fingerprint = lanUsable ? _certificateFingerprint() : string.Empty;
             // Only the desktop owner reaches this method. Starting a new pairing is the owner's recovery from a lockout that a
             // LAN host provoked, so it clears the global backoff (per-source lockouts stay). The new code is still guarded by the
             // per-source and global failure budgets.
@@ -221,7 +223,7 @@ public sealed class RemoteAccessService
                 Code = code,
                 ExpiresUtc = expires,
                 Endpoint = lanUsable ? $"https://{_document.Address}:{_document.Port}" : string.Empty,
-                CertificateFingerprint = lanUsable ? _certificateFingerprint() : string.Empty,
+                CertificateFingerprint = fingerprint,
                 TunnelEndpoint = tunnelEndpoint ?? string.Empty
             };
         }
@@ -292,20 +294,26 @@ public sealed class RemoteAccessService
             // Expired devices are kept, not pruned: a clock that jumped forward would otherwise erase every device irreversibly.
             // They cannot authenticate while expired, are flagged in the status, and the person can revoke them.
             List<PairedDevice> devices = new(_document.Devices) { device };
-            try { PersistDevices(devices); }
+            try
+            {
+                // Reading the certificate can fail independently of the registry. Prepare the complete response
+                // first, or a durable device would exist whose one-time token was never returned.
+                var response = new PairingCompleteResponse
+                {
+                    DeviceId = device.Id,
+                    DeviceToken = token,
+                    Endpoint = $"https://{_document.Address}:{_document.Port}",
+                    CertificateFingerprint = _certificateFingerprint()
+                };
+                PersistDevices(devices);
+                return response;
+            }
             catch
             {
                 // The device was not recorded, so the code that would have recorded it is not spent: the person retries with it.
                 _pairings[code] = pairing;
                 throw;
             }
-            return new PairingCompleteResponse
-            {
-                DeviceId = device.Id,
-                DeviceToken = token,
-                Endpoint = $"https://{_document.Address}:{_document.Port}",
-                CertificateFingerprint = _certificateFingerprint()
-            };
         }
     }
 
@@ -343,9 +351,8 @@ public sealed class RemoteAccessService
                 CreatedUtc = now,
                 LastSeenUtc = now
             };
-            PersistDevices(new List<PairedDevice>(_document.Devices) { device });
             bool lanUsable = _document.Enabled && _isAssignedPrivateAddress(_document.Address);
-            return new PairingCompleteResponse
+            var response = new PairingCompleteResponse
             {
                 DeviceId = device.Id,
                 DeviceToken = token,
@@ -353,6 +360,8 @@ public sealed class RemoteAccessService
                 CertificateFingerprint = lanUsable ? _certificateFingerprint() : string.Empty,
                 TunnelEndpoint = tunnelEndpoint ?? string.Empty
             };
+            PersistDevices(new List<PairedDevice>(_document.Devices) { device });
+            return response;
         }
     }
 

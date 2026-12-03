@@ -55,6 +55,51 @@ public sealed class RemoteAccessPairingHardeningTests : IDisposable
     private PairingCompleteResponse Pair(RemoteAccessService service, string name = "Pixel 9", int source = 20) =>
         service.CompletePairing(Request(service.StartPairing().Code, name), Source(source));
 
+    [Fact]
+    public void Certificate_read_failure_does_not_record_a_LAN_device_or_spend_its_live_code()
+    {
+        WriteRegistry();
+        byte[] before = File.ReadAllBytes(_file);
+        bool certificateAvailable = true;
+        var service = new RemoteAccessService(_file, () => _now, a => a == LanAddress,
+            () => certificateAvailable ? "FINGERPRINT" : throw new IOException("Certificate reader unavailable."));
+        PairingCompleteRequest request = Request(service.StartPairing().Code);
+
+        certificateAvailable = false;
+        Assert.Throws<IOException>(() => service.CompletePairing(request, Source(17)));
+        Assert.Equal(before, File.ReadAllBytes(_file));
+        Assert.Empty(service.ExportDevicesForBackup() ?? []);
+
+        certificateAvailable = true;
+        PairingCompleteResponse paired = service.CompletePairing(request, Source(17));
+        Assert.Equal("FINGERPRINT", paired.CertificateFingerprint);
+        Assert.Single(service.ExportDevicesForBackup() ?? []);
+        Assert.True(Open().TryValidateDeviceToken(paired.DeviceToken, out string deviceId));
+        Assert.Equal(paired.DeviceId, deviceId);
+        Assert.Throws<UnauthorizedAccessException>(() => service.CompletePairing(request, Source(17)));
+    }
+
+    [Fact]
+    public void Failed_certificate_read_does_not_record_a_tunnel_device_before_the_owner_can_retry()
+    {
+        WriteRegistry();
+        byte[] before = File.ReadAllBytes(_file);
+        bool certificateAvailable = false;
+        var service = new RemoteAccessService(_file, () => _now, a => a == LanAddress,
+            () => certificateAvailable ? "FINGERPRINT" : throw new IOException("Certificate reader unavailable."));
+
+        Assert.Throws<IOException>(() => service.IssueDevice("Test phone", "https://fixture.invalid"));
+        Assert.Equal(before, File.ReadAllBytes(_file));
+        Assert.Empty(service.ExportDevicesForBackup() ?? []);
+
+        certificateAvailable = true;
+        PairingCompleteResponse paired = service.IssueDevice("Test phone", "https://fixture.invalid");
+        Assert.Equal("https://fixture.invalid", paired.TunnelEndpoint);
+        Assert.Single(service.ExportDevicesForBackup() ?? []);
+        Assert.True(Open().TryValidateDeviceToken(paired.DeviceToken, out string deviceId));
+        Assert.Equal(paired.DeviceId, deviceId);
+    }
+
     private void Fail(RemoteAccessService service, int count, IPAddress source)
     {
         for (int i = 0; i < count; i++)
