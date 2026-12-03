@@ -61,6 +61,55 @@ public sealed class KnowledgeSpreadsheetHeaderTests : IDisposable
     }
 
     [Fact]
+    public void Direct_workbook_text_budget_stops_before_a_row_that_does_not_fit()
+    {
+        string path = Workbook("Numbers", new[]
+        {
+            new[] { "1", "2" }, new[] { "3", new string('a', 120) }, new[] { "4", "Later note" }
+        });
+
+        ExtractedDocument doc = StructuredDocumentExtractor.Extract(path,
+            new ExtractionLimits(MaxCharacters: 32));
+
+        Assert.True(doc.Truncated);
+        Assert.Equal("1\t2", Assert.Single(doc.Segments).Text);
+        Assert.Equal("A1:B1", doc.Segments[0].Position.CellRange);
+    }
+
+    [Fact]
+    public void Direct_workbook_row_budget_counts_empty_rows_and_is_not_reset_for_each_tab()
+    {
+        string path = Workbook("First", new[] { new[] { "1" }, new[] { "" } });
+        using (var doc = SpreadsheetDocument.Open(path, true))
+        {
+            WorkbookPart book = doc.WorkbookPart!;
+            WorksheetPart part = book.AddNewPart<WorksheetPart>();
+            part.Worksheet = new Worksheet(new SheetData(new Row(Text("A1", "Second sheet content")) { RowIndex = 1 }));
+            book.Workbook.Sheets!.Append(new Sheet { Id = book.GetIdOfPart(part), SheetId = 2, Name = "Second" });
+        }
+
+        ExtractedDocument result = StructuredDocumentExtractor.Extract(path,
+            new ExtractionLimits(MaxSpreadsheetRows: 2));
+
+        Assert.True(result.Truncated);
+        Assert.Equal("First", Assert.Single(result.Segments).Position.Sheet);
+        Assert.Equal("1", result.FullText);
+    }
+
+    [Fact]
+    public void Direct_workbook_truncation_is_retained_when_only_metadata_is_available()
+    {
+        string path = Workbook("First", new[] { new[] { "This worksheet text is longer than the budget." } });
+
+        ExtractedDocument result = StructuredDocumentExtractor.Extract(path,
+            new ExtractionLimits(MaxCharacters: 8));
+
+        Assert.True(result.Truncated);
+        Assert.Equal(DocumentTier.MetadataOnly, result.Tier);
+        Assert.DoesNotContain("worksheet text", result.FullText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Sheet_without_a_header_row_keeps_tab_joined_values()
     {
         var rows = new List<string[]>();

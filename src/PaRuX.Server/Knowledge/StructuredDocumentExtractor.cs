@@ -112,7 +112,7 @@ public static class StructuredDocumentExtractor
                 if (result.Tier == DocumentTier.MetadataOnly && result.Segments.Count == 0)
                 {
                     ExtractedDocument meta = MetadataOnly(path, info);
-                    return MacroAugmenter.Augment(path, meta with { Note = result.Note ?? meta.Note, Extractor = result.Extractor }, limits, ct);
+                    return MacroAugmenter.Augment(path, meta with { Note = result.Note ?? meta.Note, Extractor = result.Extractor, Truncated = result.Truncated }, limits, ct);
                 }
                 return MacroAugmenter.Augment(path, result, limits, ct);   // an Office file with VBA macros is also a program: index its source
             }
@@ -352,6 +352,7 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
     {
         var segments = new List<DocumentSegment>();
         long total = 0, offset = 0;
+        int rowsSeen = 0;
         bool truncated = false;
         using SpreadsheetDocument document = SpreadsheetDocument.Open(path, false);
         WorkbookPart workbook = document.WorkbookPart ?? throw new InvalidDataException("No workbook.");
@@ -361,7 +362,7 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
             if (workbook.GetPartById(sheet.Id!) is not WorksheetPart part) continue;
             string sheetName = sheet.Name?.Value ?? "Sheet";
             var block = new List<string>();
-            int firstRow = 0, lastRow = 0, maxCol = 1, rows = 0;
+            int firstRow = 0, lastRow = 0, maxCol = 1;
             Dictionary<int, string>? header = null;
             bool headerChecked = false;
 
@@ -371,7 +372,7 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
                 string text = string.Join("\n", block);
                 segments.Add(new DocumentSegment(text, new DocumentPosition(Sheet: sheetName,
                     CellRange: "A" + firstRow + ":" + StructuredDocumentExtractor.ColumnName(maxCol) + lastRow, CharOffset: offset)));
-                total += text.Length; offset += text.Length + 1;
+                offset += text.Length + 1;
                 block.Clear(); maxCol = 1;
             }
 
@@ -380,39 +381,80 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
             {
                 if (reader.ElementType != typeof(Row) || !reader.IsStartElement) continue;
                 ct.ThrowIfCancellationRequested();
-                if (rows >= limits.MaxSpreadsheetRows || total >= limits.MaxCharacters) { truncated = true; break; }
+                // Budgets belong to the workbook, not a visible-text block or an individual sheet.
+                // Include the eventual newline between every pair of emitted rows.
+                long remaining = limits.MaxCharacters - total - (total == 0 ? 0 : 1);
+                if (rowsSeen >= limits.MaxSpreadsheetRows || remaining <= 0) { truncated = true; break; }
+                rowsSeen++;
                 var row = (Row)reader.LoadCurrentElement()!;
                 var cells = new List<(int Col, string Value)>();
+                long literalCharacters = 0;
                 foreach (Cell cell in row.Elements<Cell>())
                 {
+                    ct.ThrowIfCancellationRequested();
                     string value = CellText(cell, shared);
                     if (value.Length == 0) continue;
+                    literalCharacters += value.Length;
+                    if (literalCharacters > remaining) { truncated = true; break; }
                     cells.Add((ColumnIndex(cell.CellReference?.Value), value));
                 }
+                if (truncated) break;
                 if (cells.Count == 0) continue;
+
+                bool headerRow = !headerChecked && StructuredDocumentExtractor.IsHeaderRow(cells.Select(c => c.Value));
+                if (!TryRenderRow(cells, header, headerRow, remaining, out string line))
+                {
+                    // Keep complete earlier rows and their source ranges, rather than publishing
+                    // a truncated field under a citation for a row we did not fully read.
+                    truncated = true;
+                    break;
+                }
+                if (headerRow)
+                {
+                    header = new Dictionary<int, string>();
+                    foreach (var cell in cells) header[cell.Col] = cell.Value;
+                }
+                headerChecked = true;
                 int rowNumber = (int)(row.RowIndex?.Value ?? (uint)(lastRow + 1));
                 if (block.Count == 0) firstRow = rowNumber;
-                lastRow = rowNumber; rows++;
+                lastRow = rowNumber;
                 maxCol = Math.Max(maxCol, cells.Max(c => c.Col));
-                if (!headerChecked)
-                {
-                    headerChecked = true;
-                    if (StructuredDocumentExtractor.IsHeaderRow(cells.Select(c => c.Value)))
-                    {
-                        header = new Dictionary<int, string>();
-                        foreach (var c in cells) header[c.Col] = c.Value;
-                        block.Add("columns: " + string.Join(" | ", cells.Select(c => c.Value)));
-                        if (block.Count >= limits.SpreadsheetRowsPerSegment) Flush();
-                        continue;
-                    }
-                }
-                block.Add(header == null ? string.Join("\t", cells.Select(c => c.Value)) : StructuredDocumentExtractor.RenderHeaderedRow(cells, header));
+                block.Add(line);
+                total += line.Length + (total == 0 ? 0 : 1);
                 if (block.Count >= limits.SpreadsheetRowsPerSegment) Flush();
             }
             Flush();
             if (truncated) break;
         }
-        return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured, segments, truncated, null, Name);
+        return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured, segments,
+            truncated, truncated ? "Workbook extraction reached a configured row or text limit." : null, Name);
+    }
+
+    private static bool TryRenderRow(List<(int Col, string Value)> cells, IReadOnlyDictionary<int, string>? header,
+        bool headerRow, long remaining, out string line)
+    {
+        var buffer = new StringBuilder();
+        line = string.Empty;
+        bool Append(string value)
+        {
+            if (value.Length > remaining - buffer.Length) return false;
+            buffer.Append(value);
+            return true;
+        }
+
+        if (headerRow && !Append("columns: ")) return false;
+        bool first = true;
+        foreach ((int column, string value) in cells)
+        {
+            if (!first && !Append(headerRow || header != null ? " | " : "\t")) return false;
+            first = false;
+            if (header != null &&
+                (!Append(header.TryGetValue(column, out string? name) ? name : StructuredDocumentExtractor.ColumnName(column))
+                    || !Append("="))) return false;
+            if (!Append(value)) return false;
+        }
+        line = buffer.ToString();
+        return true;
     }
 
     private static string CellText(Cell cell, string[] shared)
