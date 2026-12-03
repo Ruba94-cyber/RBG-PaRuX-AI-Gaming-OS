@@ -28,6 +28,7 @@ public sealed class GameModDropInService
     private sealed record Overlay(string Title, string AssetPath, string AssetSha256);
     private enum OverlayScan { Clear, Duplicate, Conflict, Unknown }
     private enum EntryObservation { Missing, File, Unsafe }
+    private enum RestoreStageObservation { Missing, Verified, Blocked }
 
     private sealed record Receipt(
         string Id, string GameName, string ModFolder, string InstalledFile,
@@ -108,6 +109,9 @@ public sealed class GameModDropInService
     // Not a .zip and never stored in the user's selected loader/game tree.
     private string ArchivePath(string id) =>
         Path.Combine(_receiptRoot, "parux-mod-" + id + ".inactive-backup");
+
+    private static string RestoreStagePath(string folder, string id) =>
+        Path.Combine(folder, ".parux-mod-" + id + ".restore.partial");
 
     private static bool RootsOverlap(string first, string second)
     {
@@ -542,7 +546,7 @@ public sealed class GameModDropInService
             string target = RequireArchiveScope(receipt, executable);
             string folder = Path.GetDirectoryName(target)!;
             string archive = ArchivePath(receipt.Id);
-            string partial = Path.Combine(folder, ".parux-mod-" + receipt.Id + ".restore.partial");
+            string partial = RestoreStagePath(folder, receipt.Id);
 
             RequireAbsentRestoreTarget(target);
             RequireFinalArchive(archive);
@@ -679,6 +683,26 @@ public sealed class GameModDropInService
         { return "unsafe"; }
     }
 
+    private static RestoreStageObservation ObserveRestoreStage(Receipt item, bool canResume, ref long remaining)
+    {
+        try
+        {
+            string path = RestoreStagePath(item.ModFolder, item.Id);
+            EntryObservation observed = ObserveEntry(path);
+            if (observed == EntryObservation.Missing) return RestoreStageObservation.Missing;
+            if (observed != EntryObservation.File || !canResume) return RestoreStageObservation.Blocked;
+
+            long length = new FileInfo(path).Length;
+            if (length is < 1 or > MaxBundleBytes || length > remaining) return RestoreStageObservation.Blocked;
+            remaining -= length;
+            _ = ReadArchiveBoundBytes(path, item.InstalledSha256, (int)length);
+            return RestoreStageObservation.Verified;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or InvalidOperationException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        { return RestoreStageObservation.Blocked; }
+    }
+
     private static GameModDropInReceiptDto ToDto(Receipt item, string archiveState = "none")
     {
         long remaining = OverlayScanBudget;
@@ -688,8 +712,18 @@ public sealed class GameModDropInService
     private static GameModDropInReceiptDto ToDto(Receipt item, string archiveState, ref long remaining)
     {
         string state = ObserveInstalledState(item, archiveState, ref remaining);
+        var restoreStage = state is "installed" or "backup-only" or "missing"
+            ? ObserveRestoreStage(item, canResume: state == "backup-only", ref remaining)
+            : RestoreStageObservation.Missing;
+        if (restoreStage == RestoreStageObservation.Blocked) state = "unverified";
         string advisory = state switch
         {
+            "unverified" when restoreStage == RestoreStageObservation.Blocked =>
+                "The pending restore slot is occupied, unsafe, or could not be verified against the recovery copy. " +
+                "Preserve the receipt, pending file and any recovery copy for manual review.",
+            "backup-only" when restoreStage == RestoreStageObservation.Verified =>
+                "The installed ZIP is absent and a matching interrupted restore copy was verified. " +
+                "PaRuX will only retry it after fresh confirmation that the game is fully closed.",
             "backup-only" => "The installed ZIP is absent; the verified recovery copy is preserved. " +
                 "This is not a recorded disable operation. PaRuX will not restore it automatically.",
             "unsafe" => "The mod path or folder is unsafe, occupied, or unreadable. Review it manually; " +
@@ -798,8 +832,9 @@ public sealed class GameModDropInService
             Receipt? receipt = ReadReceipts().SingleOrDefault(x => x.Id == request.ReceiptId);
             if (receipt is null) return false;
             string archive = ArchivePath(receipt.Id);
-            if (TargetMayExist(archive) || TargetMayExist(archive + ".partial"))
-                throw new InvalidOperationException("This receipt has staged archival state. Removing the receipt or any mod data would lose recovery evidence.");
+            if (TargetMayExist(archive) || TargetMayExist(archive + ".partial") ||
+                TargetMayExist(RestoreStagePath(receipt.ModFolder, receipt.Id)))
+                throw new InvalidOperationException("This receipt has staged archival or restore state. Removing the receipt or any mod data would lose recovery evidence.");
             // An interrupted install, user-removed ZIP or uninstalled game
             // may leave only a PaRuX-owned receipt. Clearing that receipt
             // must remain possible even when the original game EXE is gone.
