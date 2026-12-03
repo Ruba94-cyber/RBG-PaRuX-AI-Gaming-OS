@@ -132,6 +132,7 @@ public sealed class GameAssetModService
             throw new ArgumentException("Source texture dimensions must be between 16 and 1024 pixels.");
         if (_gaming())
             throw new InvalidOperationException("Gaming Mode must be off to release GPU resources for local image generation.");
+        EnsureTextureGenerationSupported(ct);
         if (!await _lease.WaitAsync(0, ct).ConfigureAwait(false))
             throw new InvalidOperationException("Another local game texture generation is in progress.");
         try
@@ -179,6 +180,7 @@ public sealed class GameAssetModService
             throw new ArgumentException("AI texture generation supports source textures of 16 to 1024 pixels per side.");
         if (_gaming())
             throw new InvalidOperationException("Gaming Mode must be off to release GPU resources for local image generation.");
+        EnsureTextureGenerationSupported(ct);
         if (!await _lease.WaitAsync(0, ct).ConfigureAwait(false))
             throw new InvalidOperationException("Another local game texture generation is in progress.");
         try
@@ -199,11 +201,21 @@ public sealed class GameAssetModService
         finally { _lease.Release(); }
     }
 
+    private const string UnsupportedTextureHost = "PNG texture editing currently requires Windows 10 or later.";
+
+    private static void EnsureTextureGenerationSupported(CancellationToken ct)
+    {
+        // Preserve the existing canceled-wait outcome without taking the generator lease.
+        ct.ThrowIfCancellationRequested();
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+            throw new PlatformNotSupportedException(UnsupportedTextureHost);
+    }
+
     private static (byte[] Png, long ChangedPixels) Recolour(
         byte[] original, byte[] referenceBytes, int width, int height, CancellationToken ct)
     {
-        if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("PNG texture editing currently requires Windows.");
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+            throw new PlatformNotSupportedException(UnsupportedTextureHost);
         if (referenceBytes is not { Length: > 0 and <= MaxReferenceBytes })
             throw new InvalidDataException("Local image material reference is empty or too large.");
         (int rw, int rh) = PngAssetGuard.ReadDimensions(referenceBytes);

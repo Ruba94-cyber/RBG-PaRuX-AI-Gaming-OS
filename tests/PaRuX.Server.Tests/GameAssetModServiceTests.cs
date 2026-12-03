@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -70,10 +71,9 @@ public sealed class GameAssetModServiceTests
         Assert.Contains("ONLY after", dropIn.Limitation);
     }
 
-    [Fact]
+    [WindowsTextureFact]
     public async Task AI_texture_preview_exports_single_safe_zip_after_consent_only()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string root = Path.Combine(Path.GetTempPath(), "parux-multi-mod-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -135,22 +135,92 @@ public sealed class GameAssetModServiceTests
         finally { try { Directory.Delete(root, recursive: true); } catch { } }
     }
 
-    [Fact]
-    public async Task Gaming_mode_or_bad_source_does_not_start_local_ai_or_write_package()
+    [UnsupportedTextureFact]
+    public async Task Unsupported_host_never_starts_generation_for_drafts_or_restyles()
     {
-        if (!OperatingSystem.IsWindows()) return;
         int calls = 0;
-        var service = new GameAssetModService(
-            (_, _) => { ++calls; return Task.FromResult(Png(64, 64, false)); },
-            () => true, Path.Combine(Path.GetTempPath(), "parux-no-mod-" + Guid.NewGuid().ToString("N")));
-        var input = new GameAssetModDraftRequest("Sample Game", "textures/armor.png",
-            Convert.ToBase64String(Png(64, 64, true)), "blue armor");
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.GenerateDraftAsync(input, CancellationToken.None));
+        string root = NewExportRoot();
+        var service = new GameAssetModService((_, _) => { ++calls; return Task.FromResult(PngHeader()); },
+            () => false, root);
+        byte[] original = PngHeader();
+
+        await Assert.ThrowsAsync<PlatformNotSupportedException>(() => service.GenerateDraftAsync(Request(original), default));
+        await Assert.ThrowsAsync<PlatformNotSupportedException>(() => service.RestyleAsync(original, "blue armor", default));
         Assert.Equal(0, calls);
         Assert.Empty(service.ListDrafts());
+        Assert.False(Directory.Exists(root));
+    }
+
+    [Fact]
+    public async Task Validation_and_gaming_rejection_take_precedence_over_cancellation_or_platform()
+    {
+        var service = new GameAssetModService(UnexpectedGeneration, () => true, NewExportRoot());
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        byte[] original = PngHeader();
+
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            service.GenerateDraftAsync(input with { OriginalPngBase64 = "bad!" }, CancellationToken.None));
-        Assert.Equal(0, calls);
+            service.GenerateDraftAsync(Request(original) with { OriginalPngBase64 = "bad!" }, canceled.Token));
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.RestyleAsync([], "blue armor", canceled.Token));
+        Assert.Contains("Gaming Mode", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GenerateDraftAsync(Request(original), canceled.Token))).Message);
+        Assert.Contains("Gaming Mode", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RestyleAsync(original, "blue armor", canceled.Token))).Message);
+        Assert.Empty(service.ListDrafts());
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_precedes_platform_rejection_for_valid_input_when_not_gaming()
+    {
+        string root = NewExportRoot();
+        var service = new GameAssetModService(UnexpectedGeneration, () => false, root);
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        byte[] original = PngHeader();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.GenerateDraftAsync(Request(original), canceled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RestyleAsync(original, "blue armor", canceled.Token));
+        Assert.Empty(service.ListDrafts());
+        Assert.False(Directory.Exists(root));
+    }
+
+    private static string NewExportRoot()
+        => Path.Combine(Path.GetTempPath(), "parux-no-mod-" + Guid.NewGuid().ToString("N"));
+
+    private static GameAssetModDraftRequest Request(byte[] original)
+        => new("Sample Game", "textures/armor.png", Convert.ToBase64String(original), "blue armor");
+
+    private static Task<byte[]> UnexpectedGeneration(string prompt, CancellationToken token)
+        => throw new InvalidOperationException("Unexpected local generation.");
+
+    private static byte[] PngHeader()
+    {
+        byte[] png = new byte[33];
+        new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }.CopyTo(png, 0);
+        BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(8), 13);
+        "IHDR"u8.CopyTo(png.AsSpan(12));
+        BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(16), 64);
+        BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(20), 64);
+        png[24] = 8;
+        png[25] = 6;
+        return png; // Structural IHDR fixture only; not given to a native image decoder.
+    }
+
+    private sealed class WindowsTextureFactAttribute : FactAttribute
+    {
+        public WindowsTextureFactAttribute()
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+                Skip = "Requires native Windows 10 or later GDI+ texture processing.";
+        }
+    }
+
+    private sealed class UnsupportedTextureFactAttribute : FactAttribute
+    {
+        public UnsupportedTextureFactAttribute()
+        {
+            if (OperatingSystem.IsWindowsVersionAtLeast(10))
+                Skip = "Requires a host without Windows 10 or later texture support.";
+        }
     }
 }
