@@ -5,7 +5,7 @@ Current checkpoint: 2026-12-03. Evidence is tied to the revision or matched chan
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
 [gap register](MASTER_GAP_REGISTER.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The historical reconciliation currently contains 669 input rows, of which 574 await current
+The historical reconciliation currently contains 669 input rows, of which 573 await current
 review. Inputs overlap and include non-requirements; they are not a completion denominator.
 
 | Area | Verified this cycle | Remaining gate |

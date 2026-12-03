@@ -380,9 +380,9 @@
   {
     "id": "AUD-20261201-8050057c96667654",
     "status": "OPEN",
-    "review_commit": "299b993c697d1c94e3433701d0ba0d83ec41435f",
-    "evidence": "A clean offline build produced and verified the unsigned technical APK and ran all 113 Android Gradle unit tests. That is not live pairing, voice or remote PC acceptance.",
-    "next_action": "On a paired physical phone and Windows Core, exercise Media, Jobs, PC, Goals, Tools, Live Voice, revoke and reconnect; carry forward unresolved UI gaps."
+    "review_commit": "1a2bec718e81979e1fbe295960896a72ee2e0118",
+    "evidence": "Offline Android source validation passed 133 JVM tests, including the paired-client ownership and QR fingerprint invariants. The separately clean unsigned APK proof matches this source stamp. None of this exercises live pairing, installed voice or remote PC operation.",
+    "next_action": "Exercise actual pairing, voice and reconnect on a physical Android phone and two controlled Windows PCs, including a pending tunnel response across re-pair, plus all Media, Jobs, PC, Goals and Tools acceptance paths."
   },
   {
     "id": "AUD-20261201-98c088b81796b412",
@@ -663,5 +663,12 @@
     "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
     "evidence": "Byte-identical unsigned Android reconstructions and prior emulator installs do not verify current pairing, installed media behavior or phone lifecycle.",
     "next_action": "Collect exact app/Core physical pairing and Jobs/Gallery/media/restart receipts; report emulator smoke independently."
+  },
+  {
+    "id": "AUD-20261201-78407721d9eee26c",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "21e450f6707804397714659c29379c8e17fc7f1b",
+    "evidence": "Managed ownership tests keep the worker slot and partial destination across cancellation (5bef135e). Two new compiled Linux fixtures cover orderly shutdown preserving written partial bytes and identity, and removal of completed transfer history while its installer owns the verified archive.",
+    "next_action": "Run Windows transfer under Gaming start/stop, network interruption and shutdown/restart; verify actual queue restoration and no orphan installation."
   }
 ]

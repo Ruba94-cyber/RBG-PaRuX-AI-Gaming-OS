@@ -34,8 +34,8 @@ Work already integrated and validated in selected scopes:
   has 127 JVM passes and explicit backup/device-transfer rules in its compiled
   manifest. Actual migration on Android is NOT RUN. A later pairing fix preserves
   the QR-approved LAN certificate identity and rejects tunnel updates from a
-  replaced pairing (`1a2bec71`, 133 JVM passes); actual paired PCs and phone still
-  require validation.
+  replaced pairing (133 JVM passes and an [unsigned technical APK](docs/validation/ANDROID_PAIRING_UNSIGNED_2026-12-03.md)
+  from exact `1a2bec71`); actual paired PCs and phone still require validation.
 
 Use [test results](docs/TEST_RESULTS.md) for exact counts and failures. The
 five-pattern managed coverage is **2,884/3,562 (80.96%)**, below 90%.
