@@ -67,6 +67,11 @@ count as native rendering, launch or Aniky acceptance.
 
 ## Exact Corporate package acceptance
 
+For the strict, bounded one-command run on an authorized disposable Windows
+x64 host, use [the Corporate package lane](CORPORATE-PACKAGE-LOCAL.md). It
+binds ZIP and source, isolates outputs, and refuses incomplete evidence. The
+underlying command below remains available for explicit diagnostics.
+
 On the isolated offline Windows test host, use the expected ZIP hash and source
 commit from the reviewed candidate evidence, not from an unverified ZIP:
 

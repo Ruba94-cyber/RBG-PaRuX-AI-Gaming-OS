@@ -1,0 +1,78 @@
+# Hermetic planner/evidence checks. Never invokes the Corporate harness.
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'verify-corporate-package-local.ps1')
+
+$windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+$base = Join-Path ([IO.Path]::GetTempPath()) ('parux-corporate-evidence-fixture-' + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $base
+$count = 0
+function Check([bool]$Condition, [string]$Label) {
+    if (-not $Condition) { throw "FAIL: $Label" }
+    $script:count++
+}
+function Check-Rejected([scriptblock]$Operation, [string]$Label) {
+    $rejected = $false
+    try { $null = & $Operation } catch { $rejected = $true }
+    Check $rejected $Label
+}
+
+try {
+    $sha = 'a' * 64
+    $commit = 'b' * 40
+    Assert-PaRuXCorporateInvocation $true $true $true 'C:\fixture\candidate.zip' $sha $commit 'C:\fixture\parent'
+    Check-Rejected { Assert-PaRuXCorporateInvocation $false $true $true '/tmp/package.zip' $sha $commit '/tmp' } 'non-Windows blocked'
+    Check-Rejected { Assert-PaRuXCorporateInvocation $true $false $true 'C:\fixture\candidate.zip' $sha $commit 'C:\fixture' } 'non-x64 blocked'
+    Check-Rejected { Assert-PaRuXCorporateInvocation $true $true $false 'C:\fixture\candidate.zip' $sha $commit 'C:\fixture' } 'missing consent'
+    Check-Rejected { Assert-PaRuXCorporateInvocation $true $true $true 'C:\fixture\candidate.zip' '1234' $commit 'C:\fixture' } 'missing expected hash'
+    Check-Rejected { Assert-PaRuXCorporateInvocation $true $true $true 'C:\fixture\candidate.zip' $sha '' 'C:\fixture' } 'missing full commit'
+    Check-Rejected { Get-PaRuXPlainCorporatePath '\\host\share\file.zip' $false $true } 'UNC refused before lookup'
+    Check-Rejected { Get-PaRuXPlainCorporatePath 'C:\fixture\file.zip:other' $false $true } 'alternate stream refused before lookup'
+    if (-not $windows) {
+        $linked = Join-Path $base 'linked'
+        $null = New-Item -Path $linked -ItemType SymbolicLink -Target $base
+        Check-Rejected { Get-PaRuXPlainCorporatePath $linked $true $false } 'link refused'
+        Remove-Item -LiteralPath $linked
+    }
+
+    $child = ConvertTo-PaRuXCorporateChildCommand "C:\Repo's x\measure.ps1" 'C:\fixture\candidate.zip' $sha $commit 'C:\unique\work' 'C:\unique\reports'
+    Check ($child.Contains("'C:\Repo''s x\measure.ps1'")) 'quoted literal child path'
+    Check ($child.Contains('-EnforceAcceptance -UnicodeSpacesPath -ReadOnlyDataRoot')) 'strict argument set'
+    Check (-not $child.Contains('ExecutionPolicy') -and -not $child.Contains('RunAs')) 'no policy bypass or elevation'
+
+    $now = [DateTime]::UtcNow
+    $id = $now.ToString('yyyyMMddTHHmmssZ') + '-' + ('c' * 32)
+    $baseModel = [ordered]@{
+        schemaVersion = 1; runId = $id; status = 'PASS'; scope = 'synthetic-corpus offline package; clean-machine certification is separate'
+        package = [ordered]@{ sha256 = $sha; manifestSourceCommit = $commit; bindingStatus = 'PASS'; exactArtifactVerified = $true }
+        stages = [ordered]@{ portable_stage_killrecovery = 'PASS'; portable_stage_unicode = 'PASS'; portable_stage_readonly = 'PASS'; portable_stage_lowmemory = 'PASS' }
+        acceptanceFailureCount = 0
+    }
+    $file = Join-Path $base "corporate-lite-measurements-$id.json"
+    $canonical = $baseModel | ConvertTo-Json -Depth 5
+    function Read-Fixture { Read-PaRuXCorporateLaneReceipt $base $sha $commit $now.AddMinutes(-1) $now.AddMinutes(1) $windows }
+    Check-Rejected { Read-Fixture } 'zero summaries rejected'
+    $canonical | Set-Content -LiteralPath $file -Encoding UTF8
+    $verified = Read-Fixture
+    Check ($verified.runId -ceq $id -and $verified.stages.Count -eq 4) 'exact verified receipt'
+    Check ($verified.summarySha256 -ceq (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()) 'summary digest of actual parsed bytes'
+
+    $extra = Join-Path $base 'corporate-lite-measurements-extra.json'
+    $canonical | Set-Content -LiteralPath $extra -Encoding UTF8
+    Check-Rejected { Read-Fixture } 'ambiguous summaries rejected'
+    Remove-Item -LiteralPath $extra
+    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base $sha $commit $now.AddMinutes(1) $now.AddMinutes(2) $windows } 'stale timestamp'
+    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base ('d' * 64) $commit $now.AddMinutes(-1) $now.AddMinutes(1) $windows } 'wrong ZIP'
+    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base $sha ('d' * 40) $now.AddMinutes(-1) $now.AddMinutes(1) $windows } 'wrong source'
+    (($canonical | ConvertFrom-Json) | ForEach-Object { $_.status = 'FAIL'; $_ }) | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
+    Check-Rejected { Read-Fixture } 'failed result'
+    (($canonical | ConvertFrom-Json) | ForEach-Object { $_.stages.portable_stage_lowmemory = 'NOT RUN'; $_ }) |
+        ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
+    Check-Rejected { Read-Fixture } 'missing low-memory proof'
+    (($canonical | ConvertFrom-Json) | ForEach-Object { $_.package.exactArtifactVerified = 'true'; $_ }) |
+        ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
+    Check-Rejected { Read-Fixture } 'non-boolean exact binding'
+    ('x' * 65537) | Set-Content -LiteralPath $file -Encoding UTF8
+    Check-Rejected { Read-Fixture } 'oversized summary'
+    Write-Host "PASS: $count Corporate package planner/receipt assertions."
+} finally { Remove-Item -LiteralPath $base -Recurse -Force }

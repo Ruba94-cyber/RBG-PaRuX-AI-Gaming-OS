@@ -30,6 +30,7 @@ checks have been mapped. A Linux or emulator pass does not replace a native or h
   this flag is diagnostic. The script is not a hardware or packaging acceptance proxy.
 - [Pre-signing artifact inventory](../tools/validation-runs/PRE-SIGNING-INVENTORY.md) checks the supplied
   exact bytes and receipts; the [Windows package report collector](../tools/validation-runs/WINDOWS-PACKAGE-EVIDENCE.md) joins separate reported lifecycle lanes without running them. Neither certifies provenance or native behavior by itself.
+- The [strict Corporate package command](../tools/validation-runs/CORPORATE-PACKAGE-LOCAL.md) binds the ZIP and source hash on an explicitly authorized clean disposable Windows x64 profile. It checks the required evidence receipt; MSI, physical gaming, signing and other native lanes stay separate.
 - The [opt-in Windows PCM fixture](../tools/PaRuX.WinRtSpeechAcceptance/README.md) checks native drain,
   cancellation and a fresh turn without claiming synthesis, actual audibility, or first-audio latency.
 - [Physical acceptance procedures](validation/PHYSICAL_PC_ACCEPTANCE.md) contain the user-approved
