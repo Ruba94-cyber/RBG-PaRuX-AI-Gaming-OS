@@ -1125,7 +1125,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             bool changed = false;
             foreach (HistoryItem h in items.Take(MaxHistory))
             {
-                if (h is null || !GameDownloadStates.IsTerminal(h.State)) continue;
+                if (h is null || string.IsNullOrWhiteSpace(h.Id) || !GameDownloadStates.IsTerminal(h.State)) continue;
                 string source = HistoryDisplaySource(h.Source);
                 string kind = h.Kind is null ? LegacyTerminalHistoryKind(source) : NormalizeTerminalHistoryKind(h.Kind);
                 changed |= !string.Equals(source, h.Source, StringComparison.Ordinal) ||
