@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.parux.android.core.ActiveProjectSelection
 import com.parux.android.core.AppContainer
 import com.parux.android.core.network.AgentTaskDto
 import com.parux.android.core.network.AgentTaskLogEntryDto
@@ -14,6 +15,7 @@ import com.parux.android.core.network.AttachProjectTaskRequest
 import com.parux.android.core.network.CreateAgentTaskRequest
 import com.parux.android.core.network.CreateProjectRequest
 import com.parux.android.core.network.MobileArtifactDto
+import com.parux.android.core.network.PaRuXHttpClient
 import com.parux.android.core.network.PcComputerUseApproval
 import com.parux.android.core.network.ProjectDto
 import com.parux.android.core.network.ProjectKnowledgePackDto
@@ -21,12 +23,14 @@ import com.parux.android.core.network.RunWorkflowRequest
 import com.parux.android.core.network.TimelineEntry
 import com.parux.android.core.network.WorkflowDto
 import com.parux.android.core.supervision.PcTaskSupervisor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,6 +83,28 @@ data class PcStudioUiState(
     val error: String? = null
 )
 
+/** Main-thread ownership fence. Cancellation is an optimization; only the current lease may publish. */
+internal class PcStudioReadFence<Client : Any, Scope> {
+    class Read<Client : Any, Scope>(val client: Client, val scope: Scope)
+
+    private var active: Read<Client, Scope>? = null
+
+    fun begin(client: Client, scope: Scope): Read<Client, Scope> =
+        Read(client, scope).also { active = it }
+
+    fun invalidate() { active = null }
+
+    fun owns(read: Read<Client, Scope>, client: Client?): Boolean =
+        active === read && read.client === client
+
+    fun allows(read: Read<Client, Scope>, client: Client?, scope: Scope): Boolean =
+        owns(read, client) && read.scope == scope
+
+    fun publish(read: Read<Client, Scope>, client: Client?, scope: Scope, action: () -> Unit) {
+        if (allows(read, client, scope)) action()
+    }
+}
+
 class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
     companion object {
         const val UserInputWaitingStage = "Waiting for user input"
@@ -91,91 +117,142 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private var pollingJob: Job? = null
+    private var refreshJob: Job? = null
+    private var knowledgeJob: Job? = null
+    private val studioReads = PcStudioReadFence<PaRuXHttpClient.AuthenticatedClient, ActiveProjectSelection>()
+    private val knowledgeReads = PcStudioReadFence<PaRuXHttpClient.AuthenticatedClient, Pair<String?, ActiveProjectSelection>>()
+    private var observedClient = container.client.value
 
     fun startPolling() {
         if (pollingJob?.isActive == true) return
         pollingJob = viewModelScope.launch {
-            while (isActive) {
-                refresh(silent = _state.value.tasks.isNotEmpty() || _state.value.projects.isNotEmpty())
-                delay(3_000)
+            container.client.collectLatest { client ->
+                if (container.client.value !== client) return@collectLatest
+                reconcileReadConnection(client)
+                if (client != null) {
+                    while (isActive && container.client.value === client) {
+                        if (refreshJob?.isActive != true) {
+                            refresh(silent = _state.value.tasks.isNotEmpty() || _state.value.projects.isNotEmpty())
+                        }
+                        delay(3_000)
+                    }
+                }
             }
         }
     }
 
+    private fun reconcileReadConnection(client: PaRuXHttpClient.AuthenticatedClient?) {
+        if (observedClient === client) return
+        val oldClient = observedClient
+        observedClient = client
+        studioReads.invalidate()
+        knowledgeReads.invalidate()
+        refreshJob?.cancel()
+        knowledgeJob?.cancel()
+        // Route rotation for the same pairing can retain the last known snapshot while it refreshes.
+        // A disconnect or another pairing must not display old remote status/approval prompts.
+        // ActiveProjectStore is a separate owner preference and is not reset here.
+        _state.value = if (client != null && oldClient?.deviceToken == client.deviceToken) {
+            _state.value.copy(loading = false, knowledgeLoading = false)
+        } else {
+            PcStudioUiState()
+        }
+    }
+
     fun refresh(silent: Boolean = false) {
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            if (!silent) _state.value = _state.value.copy(loading = true, error = null)
+        val client = container.client.value
+        reconcileReadConnection(client)
+        if (client == null) return
+        val selection = container.activeProjectStore.selection.value
+        val read = studioReads.begin(client, selection)
+        refreshJob?.cancel()
+        if (!silent) _state.value = _state.value.copy(loading = true, error = null)
+        fun currentSelection() = container.activeProjectStore.selection.value
+        fun canPublish() = studioReads.allows(read, container.client.value, currentSelection())
+        refreshJob = viewModelScope.launch {
             try {
                 val api = client.api
                 val projects = api.listProjects().projects.sortedByDescending { it.updatedUtc }
+                if (!canPublish()) return@launch
                 val previous = _state.value
-                val active = container.activeProjectStore.selection.value
                 val selectedProject = when {
-                    active.initialized && active.projectId == null -> null
-                    active.initialized && projects.any { it.id == active.projectId } -> active.projectId
-                    active.initialized -> null
+                    selection.initialized && selection.projectId == null -> null
+                    selection.initialized && projects.any { it.id == selection.projectId } -> selection.projectId
+                    selection.initialized -> null
                     !previous.projectSelectionInitialized -> projects.firstOrNull()?.id
                     previous.selectedProjectId == null -> null
                     projects.any { it.id == previous.selectedProjectId } -> previous.selectedProjectId
                     else -> projects.firstOrNull()?.id
                 }
-                if (!active.initialized && selectedProject != null) {
-                    container.activeProjectStore.select(selectedProject)
-                }
 
                 val tasks = api.listAgentTasks().tasks.sortedByDescending { it.updatedUtc }
-                tasks.asSequence()
-                    .filter { it.status !in setOf("completed", "failed", "cancelled", "blocked") }
-                    .forEach { PcTaskSupervisor.monitor(container.appContext, it.id) }
-
                 val pendingApprovals = tasks.filter(PcComputerUseApproval::isPending)
                 val workflows = api.listWorkflows().sortedWith(
                     compareBy<WorkflowDto> { it.name.lowercase() }.thenByDescending { it.versionNumber })
                 val artifacts = api.listMobileArtifacts(selectedProject).artifacts.sortedByDescending { it.updatedUtc }
                 val timeline = api.getObservabilityTimeline(100).entries
+                if (!canPublish()) return@launch
 
-                val selectedTaskId = previous.selectedTaskId
+                val selectedTaskId = _state.value.selectedTaskId
                 val logs = if (selectedTaskId != null && tasks.any { it.id == selectedTaskId }) {
-                    runCatching { api.getAgentTaskLogs(selectedTaskId).logs }.getOrDefault(previous.selectedTaskLogs)
+                    try { api.getAgentTaskLogs(selectedTaskId).logs } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
                 } else emptyList()
 
-                val openResultId = previous.taskResult?.taskId
-                val refreshedResult = openResultId?.let { id -> tasks.firstOrNull { it.id == id }?.let(::toResultView) }
-                val openApprovalId = previous.approvalTask?.id
-                val refreshedApproval = openApprovalId?.let { id -> pendingApprovals.firstOrNull { it.id == id } }
-                val openQuestionTaskId = previous.userQuestionTask?.id
-                val refreshedQuestionTask = openQuestionTaskId?.let { id ->
-                    tasks.firstOrNull { it.id == id && isUserInputPending(it) }
+                studioReads.publish(read, container.client.value, currentSelection()) {
+                    // Copy the latest UI state rather than undoing changes made during these reads.
+                    val current = _state.value
+                    val openResultId = current.taskResult?.taskId
+                    val refreshedResult = openResultId?.let { id -> tasks.firstOrNull { it.id == id }?.let(::toResultView) }
+                    val openApprovalId = current.approvalTask?.id
+                    val refreshedApproval = openApprovalId?.let { id -> pendingApprovals.firstOrNull { it.id == id } }
+                    val openQuestionTaskId = current.userQuestionTask?.id
+                    val refreshedQuestionTask = openQuestionTaskId?.let { id ->
+                        tasks.firstOrNull { it.id == id && isUserInputPending(it) }
+                    }
+                    _state.value = current.copy(
+                        projects = projects,
+                        selectedProjectId = selectedProject,
+                        projectSelectionInitialized = true,
+                        tasks = tasks,
+                        pendingApprovals = pendingApprovals,
+                        approvalTask = refreshedApproval,
+                        userQuestionTask = refreshedQuestionTask,
+                        userQuestion = current.userQuestion.takeIf { refreshedQuestionTask != null },
+                        workflows = workflows,
+                        artifacts = artifacts,
+                        knowledge = current.knowledge?.takeIf { it.projectId == selectedProject },
+                        timeline = timeline,
+                        selectedTaskLogs = logs?.takeIf { current.selectedTaskId == selectedTaskId } ?: current.selectedTaskLogs,
+                        taskResult = refreshedResult,
+                        loading = false
+                    )
+                    tasks.asSequence()
+                        .filter { it.status !in setOf("completed", "failed", "cancelled", "blocked") }
+                        .takeWhile { canPublish() }
+                        .forEach { PcTaskSupervisor.monitor(container.appContext, it.id) }
+                    if (canPublish() && !selection.initialized && selectedProject != null) {
+                        container.activeProjectStore.select(selectedProject)
+                    }
                 }
-
-                _state.value = previous.copy(
-                    projects = projects,
-                    selectedProjectId = selectedProject,
-                    projectSelectionInitialized = true,
-                    tasks = tasks,
-                    pendingApprovals = pendingApprovals,
-                    approvalTask = refreshedApproval,
-                    userQuestionTask = refreshedQuestionTask,
-                    userQuestion = previous.userQuestion.takeIf { refreshedQuestionTask != null },
-                    workflows = workflows,
-                    artifacts = artifacts,
-                    knowledge = previous.knowledge?.takeIf { it.projectId == selectedProject },
-                    timeline = timeline,
-                    selectedTaskLogs = logs,
-                    taskResult = refreshedResult ?: previous.taskResult?.takeIf { openResultId == null },
-                    loading = false,
-                    actionInFlight = false,
-                    error = null
-                )
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(loading = false, actionInFlight = false, error = e.message ?: container.appContext.getString(R.string.studio_err_refresh))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                studioReads.publish(read, container.client.value, currentSelection()) {
+                    _state.value = _state.value.copy(error = container.appContext.getString(R.string.studio_err_refresh))
+                }
+            } finally {
+                if (studioReads.owns(read, container.client.value)) _state.value = _state.value.copy(loading = false)
             }
         }
     }
 
     fun selectProject(id: String?) {
+        reconcileReadConnection(container.client.value)
+        if (id != null && _state.value.projects.none { it.id == id }) return
         container.activeProjectStore.select(id)
+        knowledgeReads.invalidate()
+        knowledgeJob?.cancel()
         _state.value = _state.value.copy(
             selectedProjectId = id,
             projectSelectionInitialized = true,
@@ -186,25 +263,37 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refreshKnowledge() {
+        val client = container.client.value
+        reconcileReadConnection(client)
         val projectId = _state.value.selectedProjectId
-        if (projectId.isNullOrBlank()) {
+        if (client == null || projectId.isNullOrBlank()) {
+            knowledgeReads.invalidate()
+            knowledgeJob?.cancel()
             _state.value = _state.value.copy(knowledge = null, knowledgeLoading = false)
             return
         }
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            _state.value = _state.value.copy(knowledgeLoading = true, error = null)
+        fun scope() = _state.value.selectedProjectId to container.activeProjectStore.selection.value
+        val read = knowledgeReads.begin(client, scope())
+        knowledgeJob?.cancel()
+        _state.value = _state.value.copy(knowledgeLoading = true, error = null)
+        knowledgeJob = viewModelScope.launch {
             try {
                 val pack = client.api.getProjectKnowledge(projectId)
-                if (_state.value.selectedProjectId == projectId) {
+                if (pack.projectId != projectId) throw IllegalStateException("Mismatched Project knowledge")
+                knowledgeReads.publish(read, container.client.value, scope()) {
                     _state.value = _state.value.copy(knowledge = pack, knowledgeLoading = false)
                 }
-            } catch (e: Exception) {
-                if (_state.value.selectedProjectId == projectId) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                knowledgeReads.publish(read, container.client.value, scope()) {
                     _state.value = _state.value.copy(
-                        knowledgeLoading = false,
-                        error = e.message ?: container.appContext.getString(R.string.studio_err_knowledge)
+                        knowledgeLoading = false, error = container.appContext.getString(R.string.studio_err_knowledge)
                     )
+                }
+            } finally {
+                if (knowledgeReads.owns(read, container.client.value)) {
+                    _state.value = _state.value.copy(knowledgeLoading = false)
                 }
             }
         }
