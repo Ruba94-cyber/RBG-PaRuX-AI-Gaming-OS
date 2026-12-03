@@ -33,3 +33,6 @@ checks have been mapped. A Linux or emulator pass does not replace a native or h
 Record PASS, FAIL, NOT RUN, BLOCKED or reasoned NOT APPLICABLE separately, with exact source and
 artifact identity. Capture actionable warnings, use sanitized evidence, and do not loosen assertions
 to turn a failure into a pass. Anything not executed stays NOT RUN or BLOCKED.
+
+See [competitive acceptance references](validation/COMPETITIVE_ACCEPTANCE_2026-12-03.md)
+for vendor-documented comparison scenarios. These are not measured results or new release gates.

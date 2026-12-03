@@ -1,11 +1,13 @@
 # Current test results
 
-Latest broad standard Linux diagnostic: exact compiled source `3c4b1c9d89e44c7da6b493b93ac0af79dbec4a71`.
+Latest broad instrumented Linux diagnostic: exact compiled source `7dd7bbb496c851948bf6d5c6bacb76e19700ed44`.
 **Not a release acceptance pass.** This is standard Release Core compilation and xUnit,
 not a desktop, native package, real game/controller or connected-provider run.
 
 | Check | Source | Outcome |
 |---|---|---|
+| Latest expanded managed coverage selection | `7dd7bbb4` | **1,362/1,362 PASS**, 0 skipped. [2,563/3,478 branches (73.69%)](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md), below 90%. Omits only the separately reported Playnite busy-folder diagnostic. Corporate optional I/O fallback 32/32 within this selection. |
+| Corporate workspace, keyboard route | `63a3581c` | Source-linked policy and actual XAML/lookup 33/33, including three failing tests on pre-fix source, green afterward. Native WinUI focus and accessibility NOT RUN. |
 | Latest expanded standard Linux diagnostic | `3c4b1c9d` | 1,326 executed: **1,325 PASS, 1 FAIL**, 0 skipped. The concurrent scoped emulator journal fixture passed after the correction. The only failure is the unchanged Playnite busy-folder diagnostic. |
 | Pairing, managed source ZIP, portable deployment, restore journal and Chat | `9b1f9a07`, `79ed66b2`, `65afbb76` | 56/56 selected Release Linux tests against the matched combined changes. Both new pairing fixtures failed on the older source then passed; no physical pairing, engine execution, or real play session. |
 | Scoped journal contention repetitions | `14beff76` production change in the same combined build | 15 isolated runner invocations, 30/30. Each ran concurrent publication and contention against an exclusive handle on actual temporary files. No Windows or live game claim. |
@@ -13,7 +15,7 @@ not a desktop, native package, real game/controller or connected-provider run.
 | Android Tools localization | `da6c7d33` | [Exact unsigned APK compiled and inspected](validation/ANDROID_TOOLS_UNSIGNED_2026-12-03.md), 115/115 offline Gradle in 23 suites. No paired phone, TalkBack or live Tools evidence. |
 | RAG and Local API stops plus Model Hub | `346461e3`, `ad90b3e5`, `da07c7f1` | 25/25 focused standard Linux, including 20 inert failures reproduced before the source fix across five gateway surfaces, two SQLite batch tests, deterministic automatic-recovery cancellation, and two Model Hub storage cases. No actual provider/model. |
 | Managed chat terminal frame | `3c4b1c9d` | 45/45 focused Linux on the matching change. An unterminated marker never invents completion; normal CR/LF/CRLF and useful partial text survive. No provider/device contact. |
-| Latest expanded Linux coverage and regression diagnostic | `661bd43b` | 1,314 executed: **1,313 PASS, 1 FAIL**, 0 skipped. The separate Playnite folder-lock diagnostic is omitted; a real concurrent emulator journal race failed. Coverage **2,520/3,470 (72.62%)**, below 90%. |
+| Prior wider Linux coverage and regression diagnostic | `661bd43b` | 1,314 executed: **1,313 PASS, 1 FAIL**, 0 skipped. The separate Playnite folder-lock diagnostic is omitted; a real concurrent emulator journal race failed. Coverage **2,520/3,470 (72.62%)**, below 90%. |
 | Prior expanded Linux diagnostic with Local API, raw Chat, voice, and save journal regressions | `5ec267c5` | 1,305 executed: **1,304 passed, 1 failed, 0 skipped** in 45 seconds of fixture execution. The unchanged Playnite busy-folder case is the only failure. |
 | Expanded Linux diagnostic, prior exact fragment scope plus new tests and Playnite/save sync | `17e3150a` | 1,186 executed, **1,185 passed, 1 failed, 0 skipped** in 43 seconds of fixture execution |
 | Windows-specific busy folder behavior under Linux | `17e3150a`, compared with independent older assembly based on `a97cbcd1` | Exactly the same Playnite busy-folder test failed on both (Linux allowed the rename). The assertion was retained. **Windows behavior NOT RUN.** |
@@ -38,6 +40,12 @@ include platform-specific analysis on Linux and other code/fixture warnings; not
 warnings are resolved or adjudicated. No source-only WinUI C# check establishes a native run.
 
 ## Build-warning triage
+
+The later exact `7dd7bbb4` Release graph had 0 errors and 584 compiler
+warning emissions. Deduplicating source path, line, column and code gives
+566 locations: 328 CA1416, four CA2014, 167 xUnit, 58 nullability, and
+nine other C# warnings. These are a diagnostic inventory, not waivers.
+
 
 The Linux Release compilation for `51d71f4a` reported 571 unique warning
 locations when deduplicated by repository path, source line/column and warning

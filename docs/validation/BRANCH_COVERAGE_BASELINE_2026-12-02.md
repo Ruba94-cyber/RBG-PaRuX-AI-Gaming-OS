@@ -102,3 +102,23 @@ distinct from the Playnite diagnostic and cannot be waived as a Windows-only tes
 Cobertura counters are **2,520 / 3,470 (72.62%)**. The numeric 90% threshold
 is **FAIL**, and the suite itself failed. These are observations from the
 named source, not evidence that a newer fixes-only build or native lane passed.
+
+## 3 December instrumented rerun after journal and cancellation fixes
+
+The exact fetched source `7dd7bbb496c851948bf6d5c6bacb76e19700ed44`,
+tree `6ba67f49a77b7a3644ad25e3807239b2b22fdac2`, matched all tracked
+and untracked-source checks before compiling. A managed Linux Release build
+completed with zero errors. Coverlet console 10.1.0 retained the same five
+type patterns. The expanded 1,326-test diagnostic fragments plus managed
+source archive, portable cleanup, RAG cancellation, Candidate Stop, and
+provider terminal/error cases yielded **1,362 executed, 1,362 PASS, 0
+failed or skipped**. The prior concurrency test passed. This numeric lane
+omits only the same exact separately retained Playnite busy-folder diagnostic;
+that fixture is available and has not been removed. Its native execution is
+still **NOT RUN**.
+
+Cobertura: **2,563 / 3,478 branches (73.69%)**, below the required
+**90%**. Comparison with 2,520/3,470 includes changed code and selection,
+so this is not same-source A/B coverage. Neither the full release-critical
+scope nor native Windows, device, model and physical performance acceptance
+is certified.

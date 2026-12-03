@@ -1,3 +1,13 @@
+## Current scoped dependency evidence (3 December 2026)
+
+On exact `7dd7bbb496c851948bf6d5c6bacb76e19700ed44`, the local .NET SDK
+reported no vulnerable NuGet packages for the resolved `PaRuX.Server` graph
+(37 packages including transitive dependencies, configured nuget.org source).
+This check was read-only and does not cover WinUI, Android/Maven advisories,
+OS/runtime components, optional staged engines, or source vulnerabilities.
+The Android 118-component scoped BOM and exact APK's eight JNI hashes
+describe packaged evidence, not an advisory scan or license adjudication.
+
 ## Current candidate gate (2026-12-03)
 
 **Not signed off.** Selected source and fixture results do not cover the complete
