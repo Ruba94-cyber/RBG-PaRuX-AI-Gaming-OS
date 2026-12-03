@@ -11,7 +11,6 @@ using Microsoft.Extensions.Hosting;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
-using Xunit.Sdk;
 
 namespace PaRuX.Server.Tests;
 
@@ -20,15 +19,14 @@ namespace PaRuX.Server.Tests;
 [Collection("OverheadBenchmarkSerial")]
 public sealed class RemotePairingEndpointTests
 {
-    [Fact]
+    [AssignedPrivateIpv4Fact]
     public async Task Paired_https_private_client_cannot_refresh_explicit_discovery()
     {
+        string address = AssignedPrivateIpv4FactAttribute.RequireAssignedAddress();
         var provider = new CountingExplicitDiscoveryProvider();
         await WithFactory(async factory =>
         {
             using HttpClient desktop = DesktopClient(factory);
-            string address = RemoteAccessService.GetPrivateIpv4Addresses().FirstOrDefault()?.ToString()
-                ?? throw SkipException.ForSkip("An assigned private IPv4 interface is required to exercise LAN pairing.");
             Assert.Equal(HttpStatusCode.OK, (await desktop.PostAsJsonAsync("/api/v1/remote/config",
                 new RemoteAccessConfigRequest { Enabled = true, Address = address, Port = 55123 })).StatusCode);
             PairingCompleteResponse identity = await PairAsync(desktop);
@@ -52,17 +50,16 @@ public sealed class RemotePairingEndpointTests
         });
     }
 
-    [Fact]
+    [AssignedPrivateIpv4Fact]
     public async Task Pairing_remote_access_and_revoke_all_are_enforced_over_http()
     {
+        string address = AssignedPrivateIpv4FactAttribute.RequireAssignedAddress();
         await WithFactory(async factory =>
         {
             using HttpClient desktop = DesktopClient(factory);
             using HttpClient paired = factory.CreateClient();
             paired.DefaultRequestHeaders.Add("X-PaRuX-Test-Remote", "1");
 
-            string address = RemoteAccessService.GetPrivateIpv4Addresses().FirstOrDefault()?.ToString()
-                ?? throw SkipException.ForSkip("An assigned private IPv4 interface is required to exercise LAN pairing.");
             HttpResponseMessage configured = await desktop.PostAsJsonAsync("/api/v1/remote/config",
                 new RemoteAccessConfigRequest { Enabled = true, Address = address, Port = 55123 });
             Assert.Equal(HttpStatusCode.OK, configured.StatusCode);
@@ -212,5 +209,28 @@ public sealed class RemotePairingEndpointTests
             Calls++;
             return Task.FromResult<IReadOnlyList<ModelDiscoveryCandidate>>(Array.Empty<ModelDiscoveryCandidate>());
         }
+    }
+}
+
+/// <summary>Controls only the HTTP cases that must configure a LAN address. The production
+/// assignment probe runs at discovery; no socket is bound and no peer is contacted here.</summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+internal sealed class AssignedPrivateIpv4FactAttribute : FactAttribute
+{
+    private const string Prerequisite = "an assigned private IPv4 interface for the in-process LAN pairing fixture";
+
+    public AssignedPrivateIpv4FactAttribute()
+    {
+        Skip = OptionalPrerequisite.SkipReasonWhenAbsent(
+            RemoteAccessService.GetPrivateIpv4Addresses().Count > 0, Prerequisite, OptionalPrerequisite.IsRequired());
+    }
+
+    internal static string RequireAssignedAddress()
+    {
+        // Recheck because interfaces can change after discovery. A required lane, or a run
+        // whose fixture disappeared, fails here rather than reporting an unexecuted assertion as passed.
+        IPAddress? address = RemoteAccessService.GetPrivateIpv4Addresses().FirstOrDefault();
+        OptionalPrerequisite.AssertAvailable(address != null, Prerequisite);
+        return address!.ToString();
     }
 }
