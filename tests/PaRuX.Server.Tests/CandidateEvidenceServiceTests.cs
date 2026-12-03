@@ -269,6 +269,22 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Reliability_cohort_without_an_environment_stays_unavailable()
+    {
+        CandidateEvidenceIdentity identity = (await Snapshot())!;
+        _store.AddQuality(Quality(identity));
+
+        CandidateQualityReliabilityCohort cohort = _service.BuildQualityReliabilityCohort(
+            identity, null, minimumQualityPassRateBasisPoints: 7500, minimumQualityRunCount: 1);
+
+        Assert.Equal(CandidateQualityReliabilityEstimator.FreshProcessSuitePassRateV1, cohort.EstimatorId);
+        Assert.Equal(0, cohort.AttemptCount);
+        Assert.Null(cohort.ReliabilityBasisPoints);
+        Assert.False(cohort.AccountingComplete);
+        Assert.False(cohort.MeetsMinimumRunCount);
+    }
+
+    [Fact]
     public async Task ReliabilityCohortCountsUniqueFailedAttemptsAndRequiresExactThreshold()
     {
         CandidateEvidenceIdentity identity = (await Snapshot())!;
@@ -571,6 +587,30 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
 
         Assert.NotNull((await Prove(Fence())).Proof);
     }
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task General_chat_proof_refuses_missing_environment_without_consulting_the_live_runtime(
+        bool missingQuality, bool missingPerformance)
+    {
+        CandidateEvidenceIdentity challenger = (await Snapshot())!;
+        int liveReads = 0;
+        var source = new FakeActiveTextModelIdentitySource(Path.Combine(_models, "active.gguf"))
+        {
+            OnRead = _ => Interlocked.Increment(ref liveReads)
+        };
+
+        CandidateUtilityProofResult result = await _service.CreateActiveReferenceProofAsync(
+            GeneralChatUtilityPolicy(), challenger.CandidateKey, challenger.ManagedFileName,
+            missingQuality ? null : GeneralChatEnvironment(),
+            missingPerformance ? null : PerformanceEnvironment(), source, Fence(), CancellationToken.None);
+
+        Assert.Null(result.Proof);
+        Assert.Equal("evaluation_launch_profile_not_actual", result.Comparison.ReasonCode);
+        Assert.Equal(0, liveReads);
+    }
+
     [Fact]
     public async Task General_chat_proof_refuses_evidence_not_measured_under_an_actual_launch_descriptor()
     {

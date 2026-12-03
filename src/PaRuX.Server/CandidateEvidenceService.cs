@@ -345,12 +345,12 @@ internal sealed class CandidateEvidenceService
     /// </summary>
     internal CandidateQualityReliabilityCohort BuildQualityReliabilityCohort(
         CandidateEvidenceIdentity identity,
-        CandidateEvaluationEnvironment environment,
+        CandidateEvaluationEnvironment? environment,
         int minimumQualityPassRateBasisPoints,
         int minimumQualityRunCount,
         CandidateEvidenceLedger? knownLedger = null)
     {
-        if (!CandidateEvaluationProfileCatalog.TryResolveQualityWorkload(environment?.WorkloadFingerprint,
+        if (environment is null || !CandidateEvaluationProfileCatalog.TryResolveQualityWorkload(environment.WorkloadFingerprint,
                 out CandidateEvaluationProfileDefinition profile))
             return new(CandidateQualityReliabilityEstimator.FreshProcessSuitePassRateV1, 0, 0, null, false, false);
         if (!CandidateEvidenceStore.ValidIdentity(identity)
@@ -493,8 +493,8 @@ internal sealed class CandidateEvidenceService
     internal async Task<CandidateUtilityProofResult> CreateActiveReferenceProofAsync(
         CandidateUtilityPolicyDefinition? policy,
         string candidateKey, string candidateManagedFileName,
-        CandidateEvaluationEnvironment qualityEnvironment,
-        CandidateEvaluationEnvironment performanceEnvironment,
+        CandidateEvaluationEnvironment? qualityEnvironment,
+        CandidateEvaluationEnvironment? performanceEnvironment,
         IActiveTextModelIdentitySource activeSource,
         ICandidateLaunchFenceSource launchFence,
         CancellationToken cancellationToken)
@@ -508,8 +508,9 @@ internal sealed class CandidateEvidenceService
             return NoProof("unsupported_recommendation_scope");
         // Evidence from the historical fixed evaluator profile (or any non-ld1 launch) can never
         // become a recommendation proof: it was not measured under an actual AUTO launch.
-        if (!CandidateLaunchScope.IsActualLaunchEvidence(qualityEnvironment?.ConfigurationFingerprint,
-                performanceEnvironment?.ConfigurationFingerprint))
+        if (qualityEnvironment is null || performanceEnvironment is null
+            || !CandidateLaunchScope.IsActualLaunchEvidence(qualityEnvironment.ConfigurationFingerprint,
+                performanceEnvironment.ConfigurationFingerprint))
             return NoProof("evaluation_launch_profile_not_actual");
 
         string policySha = CandidateUtilityProofDigest.Policy(policy);
