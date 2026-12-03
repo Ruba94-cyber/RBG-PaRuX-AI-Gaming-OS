@@ -64,6 +64,12 @@ distributed Windows, Corporate and Android artifact set. The current dependency
 scope, resources and native runtime policy must each be verified on the matching
 candidate artifact.
 
+- The admitted MCP turn stays attached to its original endpoint and provider
+  mode. An ordinary route change is terminal instead of sending the existing
+  prompt or tool result to another route, and there is no automatic replay.
+  Managed tests covered the exact local preference switch without contacting
+  the configured server. Same-endpoint native model-generation replacement
+  and live provider behavior remain unverified.
 - Managed PyTorch lock admission limits new builds in reviewed binary-only
   scopes (`51d71f4a`); source-capable engine lock closures and native onboarding
   are not certified.
