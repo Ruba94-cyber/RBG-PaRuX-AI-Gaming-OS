@@ -1,0 +1,141 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[2] / "tools/validation-runs/inventory-pre-signing-candidate.py"
+REVISION = "a" * 40
+
+
+class PreSigningInventoryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        (self.root / "artifacts").mkdir()
+        (self.root / "receipts").mkdir()
+        self.plan_path = self.root / "plan.json"
+        self.artifacts = {}
+        self.plan = {"schemaVersion": 1, "sourceCommit": REVISION, "artifacts": self.artifacts}
+        for kind, filename in (("windows-msi", "test.msi"), ("corporate-portable", "test.zip"),
+                               ("android-apk", "test.apk")):
+            artifact_path = f"artifacts/{filename}"
+            artifact_bytes = (kind.encode() + b"\0") * 160_000
+            (self.root / artifact_path).write_bytes(artifact_bytes)
+            receipt_path = f"receipts/{kind}.json"
+            self.artifacts[kind] = {"path": artifact_path, "receipt": receipt_path}
+            receipt = {"schemaVersion": 1, "kind": kind, "fileName": filename, "sourceCommit": REVISION,
+                       "sizeBytes": len(artifact_bytes), "sha256": hashlib.sha256(artifact_bytes).hexdigest()}
+            if kind == "android-apk":
+                for key in ("schemaVersion", "kind", "fileName"):
+                    del receipt[key]
+                receipt.update(apk=filename, scope="unsigned technical APK only",
+                               signature="unsigned", pairedDeviceAcceptance="NOT RUN")
+            (self.root / receipt_path).write_text(json.dumps(receipt), encoding="utf-8")
+
+    def invoke(self, plan_text=None):
+        self.plan_path.write_text(json.dumps(self.plan) if plan_text is None else plan_text, encoding="utf-8")
+        run = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.plan_path)], capture_output=True,
+                             text=True, timeout=10)
+        self.assertEqual("", run.stderr)
+        return run.returncode, json.loads(run.stdout), run.stdout
+
+    def test_inventory_is_deterministic_but_does_not_verify_formats_or_signatures(self):
+        code, result, output = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual("RECEIPTS MATCHED", result["inventoryStatus"])
+        for artifact in result["artifacts"]:
+            self.assertEqual("MATCHED SUPPLIED RECEIPT", artifact["receiptBinding"])
+            self.assertGreater(artifact["sizeBytes"], 1024 * 1024)
+            self.assertEqual(64, len(artifact["sha256"]))
+            self.assertEqual(64, len(artifact["receiptSha256"]))
+        self.assertEqual("NOT VERIFIED", result["signatures"])
+        self.assertEqual("NOT VERIFIED", result["releaseReadiness"])
+        self.assertEqual("NOT VERIFIED", result["artifactFormats"])
+        self.assertEqual("NOT VERIFIED", result["nativeAcceptance"])
+        self.plan["artifacts"] = dict(reversed(list(self.artifacts.items())))
+        self.assertEqual(output, self.invoke()[2])
+
+    def test_absent_distributions_receipts_and_files_are_blockers(self):
+        del self.artifacts["windows-msi"]
+        del self.artifacts["corporate-portable"]["receipt"]
+        (self.root / self.artifacts["android-apk"]["path"]).unlink()
+        code, result, _ = self.invoke()
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", result["inventoryStatus"])
+        self.assertEqual([["artifact input missing"], ["receipt missing"], ["artifact missing or unreadable"]],
+                         [artifact["blockers"] for artifact in result["artifacts"]])
+        self.assertIn("sha256", result["artifacts"][1])
+
+    def test_stale_source_and_changed_bytes_and_false_unsigned_label_fail(self):
+        self.plan["sourceCommit"] = "b" * 40
+        code, result, _ = self.invoke()
+        self.assertEqual(1, code)
+        self.assertTrue(all("does not match" in item["blockers"][0] for item in result["artifacts"]))
+        self.plan["sourceCommit"] = REVISION
+        dest = self.root / self.artifacts["windows-msi"]["path"]
+        with dest.open("r+b") as msifile:
+            msifile.write(b"A")  # Same length, different hash.
+        apk_receipt = self.root / self.artifacts["android-apk"]["receipt"]
+        data = json.loads(apk_receipt.read_text(encoding="utf-8"))
+        data["signature"] = "signed"
+        apk_receipt.write_text(json.dumps(data), encoding="utf-8")
+        code, result, _ = self.invoke()
+        self.assertEqual(1, code)
+        self.assertIn("does not match", result["artifacts"][0]["blockers"][0])
+        self.assertIn("not from the unsigned", result["artifacts"][2]["blockers"][0])
+
+    def test_invalid_relative_paths_and_wrong_extensions_fail(self):
+        for path in ("../escape.msi", "artifacts//test.msi", "artifacts/test.zip", "artifacts\\test.msi",
+                     "artifacts/CON.msi", "C:/artifacts/test.msi", "./artifacts/test.msi"):
+            with self.subTest(path=path):
+                self.artifacts["windows-msi"]["path"] = path
+                code, result, _ = self.invoke()
+                self.assertEqual(1, code)
+                self.assertIn("invalid relative", result["artifacts"][0]["blockers"][0])
+
+    def test_reused_receipt_and_distinct_files_with_duplicate_bytes_fail(self):
+        msi = self.root / self.artifacts["windows-msi"]["path"]
+        archive = self.root / self.artifacts["corporate-portable"]["path"]
+        archive.write_bytes(msi.read_bytes())
+        self.artifacts["android-apk"]["receipt"] = self.artifacts["windows-msi"]["receipt"]
+        code, result, _ = self.invoke()
+        self.assertEqual(1, code)
+        self.assertEqual(["reused artifact bytes"], result["artifacts"][1]["blockers"])
+        self.assertEqual(["reused input path"], result["artifacts"][2]["blockers"])
+
+    def test_linked_path_and_hard_link_are_rejected(self):
+        msi = self.root / self.artifacts["windows-msi"]["path"]
+        alias = self.root / "artifacts/link.msi"
+        try:
+            alias.symlink_to(msi)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are unavailable")
+        self.artifacts["windows-msi"]["path"] = "artifacts/link.msi"
+        code, result, _ = self.invoke()
+        self.assertEqual(1, code)
+        self.assertEqual(["linked input is not allowed"], result["artifacts"][0]["blockers"])
+        self.artifacts["windows-msi"]["path"] = "artifacts/test.msi"
+        archive = self.root / self.artifacts["corporate-portable"]["path"]
+        archive.unlink()
+        os.link(msi, archive)
+        code, result, _ = self.invoke()
+        self.assertEqual(1, code)
+        self.assertEqual(["reused physical input file"], result["artifacts"][1]["blockers"])
+
+    def test_duplicate_keys_and_unsupported_distribution_are_invalid(self):
+        code, result, _ = self.invoke('{"schemaVersion":1,"schemaVersion":1}')
+        self.assertEqual((2, {"inventoryStatus": "INVALID", "error": "duplicate JSON property"}), (code, result))
+        self.artifacts["windows-portable"] = {}
+        code, result, _ = self.invoke()
+        self.assertEqual(2, code)
+        self.assertIn("unsupported distribution", result["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

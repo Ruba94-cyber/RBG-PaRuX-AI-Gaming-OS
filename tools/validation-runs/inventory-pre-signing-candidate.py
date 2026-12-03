@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Inventory exactly the Windows MSI, Corporate Portable ZIP and Android APK before signing.
+
+Run with an input plan JSON path. Files are relative to the plan's directory. Writes JSON to
+stdout only. Exit 0 means matching supplied receipt tuples, 1 means inventory blocked, and 2
+means the plan was invalid. This checks neither artifact format nor the truth of producer claims.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+
+
+KINDS = {"windows-msi": ".msi", "corporate-portable": ".zip", "android-apk": ".apk"}
+HEX40 = re.compile(r"[0-9a-f]{40}\Z")
+HEX64 = re.compile(r"[0-9a-f]{64}\Z")
+PART = re.compile(r"[A-Za-z0-9_. -]+\Z")
+DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?\Z", re.I)
+MAX_JSON = 128 * 1024
+MAX_ARTIFACT = 64 * 1024**3
+UNVERIFIED = "NOT VERIFIED"
+
+
+class InvalidInput(ValueError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise InvalidInput(message)
+
+
+def strict_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate JSON property")
+        result[key] = value
+    return result
+
+
+def linked(metadata):
+    return stat.S_ISLNK(metadata.st_mode) or bool(getattr(metadata, "st_file_attributes", 0) & 0x400)
+
+
+def relative_file(root, name, suffix):
+    require(isinstance(name, str) and 0 < len(name) <= 512, "invalid relative path")
+    path = PurePosixPath(name)
+    require(not path.is_absolute() and path.as_posix() == name and path.suffix.casefold() == suffix,
+            "invalid relative path or distribution extension")
+    require(all(PART.fullmatch(part) and part not in {".", ".."} and part == part.strip()
+                and not part.endswith(".") and not DEVICE.fullmatch(part) for part in path.parts),
+            "invalid relative path segment")
+    current = root
+    for index, part in enumerate(path.parts, 1):
+        current /= part
+        metadata = current.lstat()
+        require(not linked(metadata), "linked input is not allowed")
+        expected_type = stat.S_ISREG if index == len(path.parts) else stat.S_ISDIR
+        require(expected_type(metadata.st_mode), "unexpected input file type")
+    require(str(current.resolve(strict=True)) == str(current), "input is not at its exact relative path")
+    return current
+
+
+def fingerprint(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def measure(path, limit, collect=False):
+    before = path.lstat()
+    require(stat.S_ISREG(before.st_mode) and not linked(before) and 0 < before.st_size <= limit,
+            "empty, linked or oversized input file")
+    digest = hashlib.sha256()
+    data = bytearray() if collect else None
+    size = 0
+    with path.open("rb") as stream:
+        require(fingerprint(os.fstat(stream.fileno())) == fingerprint(before), "input changed while opening")
+        while block := stream.read(1024 * 1024):
+            size += len(block)
+            require(size <= before.st_size, "input changed while reading")
+            digest.update(block)
+            if data is not None:
+                data.extend(block)
+        require(size == before.st_size and fingerprint(os.fstat(stream.fileno())) == fingerprint(before),
+                "input changed while reading")
+    after = path.lstat()
+    require(not linked(after) and fingerprint(after) == fingerprint(before), "input changed while reading")
+    return size, digest.hexdigest(), (before.st_dev, before.st_ino), data
+
+
+def decode_json(data):
+    return json.loads(data.decode("utf-8-sig"), object_pairs_hook=strict_object)
+
+
+def file_binding(document, kind):
+    require(isinstance(document, dict), "receipt is not an object")
+    if kind == "android-apk" and document.get("scope") == "unsigned technical APK only":
+        # Directly consume the local unsigned-APK inspector's current receipt shape. The
+        # signature field selects the receipt type; this code never inspects a signature.
+        require(document.get("signature") == "unsigned", "receipt is not from the unsigned Android inspection lane")
+        name = document.get("apk")
+    else:
+        require(document.keys() == {"schemaVersion", "kind", "fileName", "sourceCommit", "sizeBytes", "sha256"}
+                and type(document.get("schemaVersion")) is int and document["schemaVersion"] == 1
+                and document.get("kind") == kind, "unsupported receipt schema or distribution")
+        name = document.get("fileName")
+    size, digest, commit = (document.get(key) for key in ("sizeBytes", "sha256", "sourceCommit"))
+    require(isinstance(name, str) and type(size) is int and size > 0
+            and isinstance(digest, str) and HEX64.fullmatch(digest)
+            and isinstance(commit, str) and HEX40.fullmatch(commit), "invalid receipt binding fields")
+    return name, size, digest, commit
+
+
+def inventory(plan_path):
+    require(not linked(plan_path.lstat()), "linked input plan is not allowed")
+    path = plan_path.resolve(strict=True)
+    _, _, plan_identity, data = measure(path, MAX_JSON, collect=True)
+    plan = decode_json(data)
+    require(isinstance(plan, dict) and plan.keys() == {"schemaVersion", "sourceCommit", "artifacts"}
+            and type(plan.get("schemaVersion")) is int and plan["schemaVersion"] == 1, "unsupported plan schema")
+    revision = plan["sourceCommit"]
+    require(isinstance(revision, str) and HEX40.fullmatch(revision), "expected a lowercase 40-hex source commit")
+    inputs = plan["artifacts"]
+    require(isinstance(inputs, dict) and inputs.keys() <= KINDS.keys(), "unsupported distribution in plan")
+    used_paths = set()
+    used_ids = {plan_identity}
+    used_artifact_digests = set()
+
+    def read(name, suffix, is_receipt):
+        candidate = relative_file(path.parent, name, suffix)
+        key = name.casefold()
+        require(key not in used_paths, "reused input path")
+        size, digest, identity, raw = measure(candidate, MAX_JSON if is_receipt else MAX_ARTIFACT, is_receipt)
+        require(identity not in used_ids, "reused physical input file")
+        if not is_receipt:
+            require(digest not in used_artifact_digests, "reused artifact bytes")
+            used_artifact_digests.add(digest)
+        used_paths.add(key)
+        used_ids.add(identity)
+        return candidate, size, digest, raw
+
+    entries = []
+    for kind, suffix in KINDS.items():
+        record = {"distribution": kind, "receiptBinding": UNVERIFIED, "blockers": []}
+        entries.append(record)
+        blockers = record["blockers"]
+        item = inputs.get(kind)
+        if item is None:
+            blockers.append("artifact input missing")
+            continue
+        if not isinstance(item, dict) or item.keys() - {"path", "receipt"}:
+            blockers.append("invalid artifact input fields")
+            continue
+        name, receipt = item.get("path"), item.get("receipt")
+        if name is None:
+            blockers.append("artifact input missing")
+            continue
+        try:
+            candidate, size, digest, _ = read(name, suffix, False)
+            record.update(path=name, sizeBytes=size, sha256=digest)
+        except (OSError, InvalidInput, RuntimeError) as error:
+            blockers.append(str(error) if isinstance(error, InvalidInput) else "artifact missing or unreadable")
+            continue
+        if receipt is None:
+            blockers.append("receipt missing")
+            continue
+        try:
+            _, _, receipt_digest, raw = read(receipt, ".json", True)
+            record.update(receiptPath=receipt, receiptSha256=receipt_digest)
+            binding = file_binding(decode_json(raw), kind)
+            if binding != (candidate.name, size, digest, revision):
+                blockers.append("receipt filename, length, digest or source revision does not match")
+            else:
+                record["receiptBinding"] = "MATCHED SUPPLIED RECEIPT"
+        except (OSError, ValueError, RuntimeError) as error:
+            blockers.append(str(error) if isinstance(error, InvalidInput) else "receipt missing, unreadable or malformed")
+
+    status = "BLOCKED" if any(item["blockers"] for item in entries) else "RECEIPTS MATCHED"
+    return {"schemaVersion": 1, "sourceCommit": revision, "inventoryStatus": status,
+            "scope": "raw checksums and supplied receipt tuple binding only; receipts and source claims are not authenticated",
+            "signatures": UNVERIFIED, "artifactFormats": UNVERIFIED, "nativeAcceptance": UNVERIFIED,
+            "releaseReadiness": UNVERIFIED, "artifacts": entries}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plan", type=Path)
+    args = parser.parse_args()
+    try:
+        report = inventory(args.plan)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(json.dumps({"inventoryStatus": "INVALID", "error": str(error) if isinstance(error, InvalidInput)
+                          else "plan missing, unreadable or malformed"}, sort_keys=True))
+        return 2
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["inventoryStatus"] == "RECEIPTS MATCHED" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

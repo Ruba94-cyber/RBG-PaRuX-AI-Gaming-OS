@@ -1,0 +1,46 @@
+# Pre-signing artifact inventory
+
+This offline inventory reports length and SHA-256 for the exact MSI, Corporate
+Portable ZIP, and Android APK files supplied for one target Git revision. It
+does not build or sign anything. Use a stable local directory with no concurrent
+writes; keep its paths, raw receipts, and output private.
+
+Run `python3 tools/validation-runs/inventory-pre-signing-candidate.py <plan.json>`.
+For example, the input plan contains:
+
+```json
+{
+  "schemaVersion": 1,
+  "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "artifacts": {
+    "windows-msi": {"path": "artifacts/PaRuX.msi", "receipt": "receipts/desktop.json"},
+    "corporate-portable": {"path": "artifacts/PaRuX-Corporate.zip", "receipt": "receipts/corporate.json"},
+    "android-apk": {"path": "artifacts/PaRuX.apk", "receipt": "receipts/unsigned-apk.json"}
+  }
+}
+```
+
+All paths are case-exact, forward-slash relative paths under the plan directory
+using basic Latin file characters, with no symlinks, reparse points, or reused
+inputs. Do not list installer copies, split parts, or optional variants in this
+three-distribution inventory. Reports go to stdout; the script never edits inputs.
+
+The Android receipt can be the existing local
+[`inspect-unsigned-android-apk.py`](inspect-unsigned-android-apk.py) output. For
+all three distributions the helper also accepts a supplied producer receipt
+with exactly `schemaVersion: 1`, `kind` (the distribution key), `fileName`
+(exact artifact basename), `sourceCommit`, `sizeBytes` (integer), and
+`sha256` (64 lowercase hex characters). Use a receipt recorded by the trusted
+producer at build time, not one created from a hash after losing build
+provenance. A loose MSI checksum file or an internal Corporate payload manifest
+alone is not a receipt binding the complete unsigned artifact to source.
+Absent or stale receipts remain blockers.
+
+Exit 0 means only that supplied receipt tuples are internally consistent with
+current bytes and the owner-declared source revision. Exit 1 means missing or
+mismatched evidence; exit 2 means invalid plan. No exit code verifies receipt
+authenticity, source provenance, format, signatures, or native acceptance.
+Do not use the report as a release-readiness input or as a substitute for
+[`verify-release-assets.ps1`](../../scripts/verify-release-assets.ps1). When
+signing changes file bytes, measure the signed artifacts again and use the
+separate post-signing verification.
