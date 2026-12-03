@@ -41,7 +41,11 @@ public sealed record GameModDropInArchiveRequest(
 public sealed record GameModDropInDetachPreviewRequest(string ReceiptId, string InstalledSha256);
 
 /// <summary>The installed ZIP and separate final backup were both verified. Not a detach capability or approval.</summary>
-public sealed record GameModDropInDetachPreviewDto(string ReceiptId, string InstalledSha256, string State);
+public sealed record GameModDropInDetachPreviewDto(string ReceiptId, string InstalledSha256, string State)
+{
+    /// <summary>Direct reverse dependency evidence: clear, blocked, or unknown. Missing from older Core means unknown.</summary>
+    public string? ReverseDependencyState { get; init; }
+}
 
 /// <summary>Owner-confirmed create-only restoration of a verified archive to its absent recorded ZIP path.</summary>
 public sealed record GameModDropInRestoreRequest(

@@ -445,17 +445,84 @@ public sealed partial class GameModDropInService
         }
     }
 
+    private enum ReverseDependency { Clear, Blocked, Unknown }
+
+    // Call under _gate. Observe only generated leaves in the selected receipt's exact
+    // game/folder, and do not hash dependents: unknown bytes do not make an occupied ZIP safe.
+    private ReverseDependency ObserveReverseDependency(Receipt prerequisite)
+    {
+        try
+        {
+            if (_gaming() || !IsCardLocalPath(_receiptRoot)) return ReverseDependency.Unknown;
+            bool incomplete = false, blocked = false, selectedChanged = false;
+            int selectedRecords = 0;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Receipt other in ReadReceipts(_ => incomplete = true, () => incomplete = true))
+            {
+                if (_gaming()) return ReverseDependency.Unknown;
+                if (!seen.Add(other.Id)) incomplete = true;
+                if (string.Equals(other.Id, prerequisite.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    selectedRecords++;
+                    selectedChanged |= !string.Equals(other.Id, prerequisite.Id, StringComparison.Ordinal) ||
+                        !string.Equals(other.ModFolder, prerequisite.ModFolder, StringComparison.Ordinal) ||
+                        !string.Equals(other.GameExecutablePath, prerequisite.GameExecutablePath, StringComparison.Ordinal) ||
+                        !string.Equals(other.InstalledFile, prerequisite.InstalledFile, StringComparison.Ordinal) ||
+                        !string.Equals(other.InstalledSha256, prerequisite.InstalledSha256, StringComparison.Ordinal);
+                    continue;
+                }
+                var edge = other.RequiredMods?.FirstOrDefault(dependency => string.Equals(
+                    dependency.ReceiptId, prerequisite.Id, StringComparison.OrdinalIgnoreCase));
+                if (edge is null) continue;
+
+                // Lexical identity checks only before admission to any filesystem probe.
+                // A positively different exact game or mod folder cannot load this prerequisite.
+                bool folderBound = TryCardCanonicalPath(other.ModFolder, out var folder) &&
+                    TryCardCanonicalPath(prerequisite.ModFolder, out _);
+                bool gameBound = TryCardCanonicalPath(other.GameExecutablePath, out var executable) &&
+                    TryCardCanonicalPath(prerequisite.GameExecutablePath, out _);
+                if ((folderBound && !SameDependencyPath(folder, prerequisite.ModFolder)) ||
+                    (gameBound && !SameDependencyPath(executable, prerequisite.GameExecutablePath!)))
+                    continue;
+                if (!folderBound || !gameBound || !IsCardLocalPath(prerequisite.ModFolder) ||
+                    !ManualGameLibrary.IsSafeDirectory(prerequisite.ModFolder) ||
+                    !string.Equals(edge.InstalledSha256, prerequisite.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    incomplete = true;
+                    continue;
+                }
+
+                string target = Path.Combine(prerequisite.ModFolder, "parux-mod-" + other.Id + ".zip");
+                if (!string.Equals(target, other.InstalledFile, PaRuXPathSafety.PathComparison))
+                {
+                    incomplete = true;
+                    continue;
+                }
+                switch (ObserveEntry(target))
+                {
+                    case EntryObservation.File: blocked = true; break;
+                    case EntryObservation.Unsafe: incomplete = true; break;
+                }
+            }
+            if (_gaming() || selectedChanged || selectedRecords != 1) return ReverseDependency.Unknown;
+            // A definite blocker remains a blocker despite a different unreadable receipt.
+            if (blocked) return ReverseDependency.Blocked;
+            return incomplete ? ReverseDependency.Unknown : ReverseDependency.Clear;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        { return ReverseDependency.Unknown; }
+    }
+
     private void RequireNoInstalledDependents(Receipt prerequisite)
     {
-        if (ReadReceipts().Any(other =>
-            other.RequiredMods is { Length: > 0 } &&
-            !string.Equals(other.Id, prerequisite.Id, StringComparison.OrdinalIgnoreCase) &&
-            other.RequiredMods.Any(dependency => string.Equals(dependency.ReceiptId,
-                prerequisite.Id, StringComparison.OrdinalIgnoreCase)) &&
-            // Archive-only/inactive restoration state is not an installed
-            // dependent. Any occupied/unsafe installed path is conservative.
-            TargetMayExist(other.InstalledFile)))
-            throw new InvalidOperationException("An installed PaRuX ZIP requires this mod. Remove the dependent ZIP first.");
+        switch (ObserveReverseDependency(prerequisite))
+        {
+            case ReverseDependency.Blocked:
+                throw new InvalidOperationException("An installed PaRuX ZIP requires this mod. Remove the dependent ZIP first.");
+            case ReverseDependency.Unknown:
+                throw new InvalidOperationException("PaRuX could not verify whether another ZIP requires this mod. No files were changed.");
+        }
     }
 
     public GameModDropInReceiptDto Install(GameModDropInInstallRequest request)
@@ -626,13 +693,22 @@ public sealed partial class GameModDropInService
             byte[] installed = ReadArchiveBoundBytes(target, receipt.InstalledSha256, MaxBundleBytes);
             long budget = OverlayScanBudget;
             _ = ValidateBundle(installed, ref budget);
+            var reverseDependency = ObserveReverseDependency(receipt);
             if (_gaming()) throw new InvalidOperationException("Detach review is unavailable during Gaming Mode.");
             RequireStoppedGame(executable);
             RequireArchiveScope(receipt, executable);
             RequireFinalArchive(archive);
             if (TargetMayExist(RestoreStagePath(receipt.ModFolder, receipt.Id)))
                 throw new InvalidOperationException("A restore copy occupies the recorded recovery slot; manual review is required.");
-            return new(receipt.Id, receipt.InstalledSha256, "verified-pair");
+            return new(receipt.Id, receipt.InstalledSha256, "verified-pair")
+            {
+                ReverseDependencyState = reverseDependency switch
+                {
+                    ReverseDependency.Clear => "clear",
+                    ReverseDependency.Blocked => "blocked",
+                    _ => "unknown"
+                }
+            };
         }
     }
 
@@ -995,7 +1071,6 @@ public sealed partial class GameModDropInService
         {
             Receipt? receipt = ReadReceipts().SingleOrDefault(x => x.Id == request.ReceiptId);
             if (receipt is null) return false;
-            RequireNoInstalledDependents(receipt);
             string archive = ArchivePath(receipt.Id);
             if (TargetMayExist(archive) || TargetMayExist(archive + ".partial") ||
                 TargetMayExist(RestoreStagePath(receipt.ModFolder, receipt.Id)))
@@ -1009,6 +1084,8 @@ public sealed partial class GameModDropInService
             {
                 if (TargetMayExist(receipt.ModFolder) && !ManualGameLibrary.IsSafeDirectory(receipt.ModFolder))
                     throw new InvalidDataException("The mod directory is unsafe; the recovery receipt was retained.");
+                RequireNoInstalledDependents(receipt);
+                RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
                 File.Delete(ReceiptPath(receipt.Id));
                 return true;
             }
@@ -1028,11 +1105,13 @@ public sealed partial class GameModDropInService
             RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
             RequireStoppedGame(executable);
             ValidateModFolder(folder);
-            // Re-check immediately before deletion; external concurrent
-            // writers can still race on Windows and need hardware QA.
+            RequireNoInstalledDependents(receipt);
+            // Keep the existing final byte check downstream from the bounded
+            // receipt scan; external actors can still race a path-based deletion.
             if (!string.Equals(Sha(ReadBoundedFile(path, MaxBundleBytes)), receipt.InstalledSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Mod ZIP changed; refusing to delete it.");
-            RequireStoppedGame(executable); // final gate after potentially slow hashing
+            RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+            RequireStoppedGame(executable); // final gate after hashing and bounded dependency review
             File.Delete(path);
             File.Delete(ReceiptPath(receipt.Id));
             return true;

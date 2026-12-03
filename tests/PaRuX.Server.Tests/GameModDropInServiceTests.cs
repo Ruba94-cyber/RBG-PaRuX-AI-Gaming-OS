@@ -86,7 +86,7 @@ public sealed class GameModDropInServiceTests : IDisposable
             .Select(path => path + ":" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))).ToArray();
         var before = Snapshot();
         if (state == "ready")
-            Assert.Equal(new(installed.Id, installed.InstalledSha256, "verified-pair"), service.PreviewDetach(request));
+            Assert.Equal(new(installed.Id, installed.InstalledSha256, "verified-pair") { ReverseDependencyState = "clear" }, service.PreviewDetach(request));
         else
             Assert.Throws<InvalidOperationException>(() => service.PreviewDetach(request));
         Assert.Equal(before, Snapshot());
@@ -106,7 +106,7 @@ public sealed class GameModDropInServiceTests : IDisposable
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton(service);
+        RegisterDropInFixture(builder, service);
         builder.Services.AddSingleton<GameAssetModService>(_ => throw new InvalidOperationException("Unused fixture"));
         builder.Services.AddSingleton<LocalRuntimeService>(_ => throw new InvalidOperationException("Unused fixture"));
         await using var app = builder.Build();
@@ -125,9 +125,117 @@ public sealed class GameModDropInServiceTests : IDisposable
         if (expected != HttpStatusCode.OK) return;
         Assert.True(response.Headers.CacheControl?.NoStore);
         var parsed = await response.Content.ReadFromJsonAsync<GameModDropInDetachPreviewDto>();
-        Assert.Equal(new(installed.Id, installed.InstalledSha256, "verified-pair"), parsed);
+        Assert.Equal(new(installed.Id, installed.InstalledSha256, "verified-pair") { ReverseDependencyState = "clear" }, parsed);
         Assert.DoesNotContain("inactive-backup", await response.Content.ReadAsStringAsync());
         Assert.True(File.Exists(installed.InstalledFile));
+    }
+
+    [Theory]
+    [InlineData("installed", "blocked")]
+    [InlineData("changed-bytes", "blocked")]
+    [InlineData("other-game", "clear")]
+    [InlineData("absent", "clear")]
+    [InlineData("backup-only", "clear")]
+    [InlineData("incorrect-digest", "unknown")]
+    [InlineData("incorrect-file", "unknown")]
+    [InlineData("unbound", "unknown")]
+    [InlineData("corrupt", "unknown")]
+    [InlineData("capped", "unknown")]
+    [InlineData("blocked-plus-corrupt", "blocked")]
+    public void Reverse_dependency_preview_and_legacy_removal_use_the_same_scoped_admission(string scenario, string expected)
+    {
+        var service = Service();
+        var source = WriteBundle();
+        var prerequisite = service.Install(Request(source.Path, source.Sha));
+        var extra = WriteBundle("textures/helmet.png");
+        var dependent = service.Install(Request(extra.Path, extra.Sha) with
+        {
+            RequiredMods = [new(prerequisite.Id, prerequisite.InstalledSha256)]
+        });
+        service.StageDisable(ArchiveRequest(prerequisite));
+        string backup = Path.Combine(Receipts, "parux-mod-" + prerequisite.Id + ".inactive-backup");
+        string dependentReceipt = Path.Combine(Receipts, "parux-mod-" + dependent.Id + ".json");
+        var record = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(dependentReceipt))!.AsObject();
+        void Update() => File.WriteAllText(dependentReceipt, record.ToJsonString());
+        switch (scenario)
+        {
+            case "changed-bytes":
+                File.WriteAllText(dependent.InstalledFile, "edited inert fixture contents");
+                break;
+            case "other-game":
+                string otherGame = Path.Combine(_root, "OtherGame.exe");
+                File.WriteAllText(otherGame, "other inert fixture");
+                record["GameExecutablePath"] = otherGame;
+                Update();
+                break;
+            case "absent":
+                File.Delete(dependent.InstalledFile);
+                break;
+            case "backup-only":
+                service.StageDisable(ArchiveRequest(dependent));
+                File.Delete(dependent.InstalledFile); // fixture state; not a PaRuX disable operation
+                break;
+            case "incorrect-digest":
+                record["RequiredMods"]![0]!["InstalledSha256"] = new string('a', 64);
+                Update();
+                break;
+            case "incorrect-file":
+                record["InstalledFile"] = Path.Combine(Mods, "not-the-recorded-leaf.zip");
+                Update();
+                break;
+            case "unbound":
+                record["GameExecutablePath"] = null;
+                Update();
+                break;
+            case "corrupt":
+                File.WriteAllText(dependentReceipt, "interrupted fixture JSON");
+                break;
+            case "blocked-plus-corrupt":
+                File.WriteAllText(Path.Combine(Receipts, "parux-mod-" + Guid.NewGuid().ToString("N") + ".json"),
+                    "interrupted unrelated fixture JSON");
+                break;
+            case "capped":
+                for (int i = 0; i < 801; i++)
+                    File.WriteAllText(Path.Combine(Receipts, $"owned-fixture-{i}.note"), "fixture");
+                break;
+        }
+
+        string[] Snapshot() => Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            .Select(path => path + ":" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))).ToArray();
+        string[] before = Snapshot();
+        var observation = service.PreviewDetach(new(prerequisite.Id, prerequisite.InstalledSha256));
+        Assert.Equal("verified-pair", observation.State);
+        Assert.Equal(expected, observation.ReverseDependencyState);
+        string response = JsonSerializer.Serialize(observation);
+        Assert.DoesNotContain(dependent.Id, response, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(Mods, response);
+        Assert.Equal(before, Snapshot());
+
+        // The legacy Remove path intentionally refuses if this fixture backup is present.
+        // Clear our own test backup outside the operation to exercise its dependency admission.
+        File.Delete(backup);
+        before = Snapshot();
+        var request = new GameModDropInRemoveRequest(prerequisite.Id, Consent: true, OfflineGameClosedConfirmed: true);
+        if (expected == "clear")
+        {
+            Assert.True(service.Remove(request));
+            Assert.False(File.Exists(prerequisite.InstalledFile));
+            Assert.True(File.Exists(dependentReceipt));
+        }
+        else
+        {
+            var failure = Assert.Throws<InvalidOperationException>(() => service.Remove(request));
+            Assert.Contains(expected == "blocked" ? "requires this mod" : "could not verify", failure.Message);
+            Assert.Equal(before, Snapshot());
+        }
+    }
+
+    private void RegisterDropInFixture(WebApplicationBuilder builder, GameModDropInService service)
+    {
+        builder.Services.AddSingleton(service);
+        // The mapped route set includes owner-only exact game card inventory. Register
+        // the actual library over disposable fixture state, as production does.
+        builder.Services.AddSingleton(new ManualGameLibrary(Path.Combine(_root, "manual-games.json")));
     }
 
     private GameModDropInService Service() =>
@@ -744,7 +852,7 @@ public sealed class GameModDropInServiceTests : IDisposable
         var candidate = WriteBundle();
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton(Service());
+        RegisterDropInFixture(builder, Service());
         // Other mapped routes need their types registered for binding inference;
         // the preview route cannot touch these dependency factories.
         builder.Services.AddSingleton<GameAssetModService>(_ => throw new InvalidOperationException("Unused fixture"));
@@ -900,7 +1008,7 @@ public sealed class GameModDropInServiceTests : IDisposable
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton(service);
+        RegisterDropInFixture(builder, service);
         builder.Services.AddSingleton<GameAssetModService>(_ => throw new InvalidOperationException("Unused fixture"));
         builder.Services.AddSingleton<LocalRuntimeService>(_ => throw new InvalidOperationException("Unused fixture"));
         await using var app = builder.Build();
@@ -1147,7 +1255,7 @@ public sealed class GameModDropInServiceTests : IDisposable
         var fixture = NewBackupOnlyFixture();
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton(Service());
+        RegisterDropInFixture(builder, Service());
         builder.Services.AddSingleton<GameAssetModService>(_ => throw new InvalidOperationException("Unused fixture"));
         builder.Services.AddSingleton<LocalRuntimeService>(_ => throw new InvalidOperationException("Unused fixture"));
         await using var app = builder.Build();
