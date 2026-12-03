@@ -161,7 +161,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     public float[]? TryEmbed(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        Interlocked.Increment(ref _inFlight);
+        InferenceIdleAdmission.Enter(_loadGate, ref _inFlight);
         try
         {
             if (!TryEnsureLoaded()) return null;

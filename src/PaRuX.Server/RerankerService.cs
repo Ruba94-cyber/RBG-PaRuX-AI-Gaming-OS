@@ -152,7 +152,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     public float? TryScore(string? query, string? document)
     {
         if (string.IsNullOrWhiteSpace(query) || string.IsNullOrWhiteSpace(document)) return null;
-        Interlocked.Increment(ref _inFlight);
+        InferenceIdleAdmission.Enter(_loadGate, ref _inFlight);
         try
         {
             if (!TryEnsureLoaded()) return null;

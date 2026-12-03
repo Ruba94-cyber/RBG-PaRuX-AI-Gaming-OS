@@ -68,7 +68,8 @@ public sealed class CorporateIdleRetrievalReclamationTests
         Assert.Contains("_embeddings?.UnloadIfIdle(TimeSpan.Zero)", knowledge);
         Assert.Contains("_reranker?.UnloadIfIdle(TimeSpan.Zero)", knowledge);
         Assert.Contains("Volatile.Read(ref _inFlight) != 0", reranker);
-        Assert.Contains("Interlocked.Increment(ref _inFlight)", reranker);
+        Assert.Contains("InferenceIdleAdmission.Enter(_loadGate, ref _inFlight)", reranker);
+        Assert.Contains("InferenceIdleAdmission.Enter(_loadGate, ref _inFlight)", embedding);
         Assert.Contains("Interlocked.Decrement(ref _inFlight)", reranker);
         Assert.Contains("CorporateMode.IsActive ? IsLoaded : TryEnsureLoaded()", reranker);
         Assert.Contains("CorporateMode.IsActive ? IsLoaded : TryEnsureLoaded()", embedding);
