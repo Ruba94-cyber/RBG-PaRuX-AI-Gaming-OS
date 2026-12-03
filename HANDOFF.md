@@ -21,6 +21,12 @@ Work already integrated and validated in selected scopes:
   runner and callback cleanup. The managed 142-case regression tested manual,
   host and Gaming stop origins; device telemetry and real launch remain
   unverified. Media-job drain is separate from Candidate evaluation.
+- Media joins the same Gaming handoff contract for local accepted, queued and
+  recovery work. A timed-out scope keeps admission closed; startup intents
+  remain recoverable and a late result cannot publish. This does not establish
+  that a remote ComfyUI prompt terminated. The separate mod guard refuses
+  uncertain or positively required ZIP removal without granting detach rights.
+  The 203-case managed regression is separate from the wider failing run.
 - The Playnite launcher distinguishes Desktop and Fullscreen installations,
   keeps Locate available when one is missing and verifies the selected mode
   before launch or switching. The separate per-game PaRuX ZIP inventory is

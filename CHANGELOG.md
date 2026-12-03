@@ -2,6 +2,10 @@
 
 Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
 
+- Android keeps job drafts across PC changes, treats a cancellation request separately from its final result, and opens Gallery outputs according to their actual image/video format. Chat and Gallery label PC-only results instead of offering broken downloads.
+- Corporate document indexing pauses between initial hash reads and resumes large PDFs at the first unstaged page. The prior searchable revision stays available if replacement is stopped.
+- Gaming handoff refuses while an owned evaluation or media scope has not confirmed local cleanup. Native VRAM, FPS and game launch results are separate.
+- ZIP removal refuses when an exact installed dependent requires the mod or the bounded receipt scan cannot establish that removal is safe. Existing owner detach preview adds separate reverse-dependency evidence without making file changes.
 - Model Hub Start no longer assigns roles as a side effect of browsing. Setup lets owners explicitly choose a local Chat model without downloading or verifying it.
 - First setup suggests only suitable standard Chat starters and keeps explicit selections separate from automatic choices that follow current hardware advice.
 - Refuse incomplete workbook previews before any output; preserve the original workbook and allow a new valid proposal.
