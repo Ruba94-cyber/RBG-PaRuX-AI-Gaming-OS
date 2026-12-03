@@ -137,7 +137,7 @@ public sealed partial class GameSaveBackupService
 
     internal const long ScopedReviewBytes = 64L * 1024 * 1024;
     private const long ScopedReviewZipBytes = ScopedReviewBytes + 1024 * 1024;
-    private const int ScopedReviewFiles = 128;
+    internal const int ScopedReviewFiles = 128;
 
     private static async Task<GameSaveRestorePlanDto> BuildScopedReviewAsync(string gameId, string id, string target,
         Manifest manifest, Action requireIdle, CancellationToken ct)
