@@ -118,6 +118,35 @@ public sealed class DocumentChatHttpTests : IClassFixture<DocumentChatHttpTests.
     }
 
     [Fact]
+    public async Task Chat_readiness_uses_actual_owner_route_and_never_expands_explicit_scope()
+    {
+        const string path = "/api/v1/knowledge/chat-readiness";
+        using var unpaired = _factory.CreateClient();
+        using var denied = await unpaired.GetAsync(path + "?scope=all");
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", path));
+
+        using HttpClient owner = Client();
+        await Verify("?scope=all", HttpStatusCode.OK, "ready");
+        await Verify("?scope=selected&id=" + _factory.SourceEmpty, HttpStatusCode.OK, "not_indexed");
+        await Verify("?scope=selected&id=" + _factory.SourceA, HttpStatusCode.OK, "ready");
+        await Verify("?scope=selected&id=" + _factory.SourceA + "&id=" + Guid.NewGuid().ToString("N"),
+            HttpStatusCode.OK, "scope_unavailable");
+        await Verify("?scope=selected", HttpStatusCode.BadRequest, "invalid_scope");
+        await Verify("?scope=all&id=" + _factory.SourceEmpty, HttpStatusCode.BadRequest, "invalid_scope");
+
+        async Task Verify(string query, HttpStatusCode expected, string state)
+        {
+            using var response = await owner.GetAsync(path + query);
+            Assert.Equal(expected, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal(state, body.RootElement.GetProperty("state").GetString());
+            Assert.Single(body.RootElement.EnumerateObject());
+        }
+    }
+
+    [Fact]
     public async Task Non_stream_requests_get_the_same_answer_as_json()
     {
         using HttpClient client = Client();

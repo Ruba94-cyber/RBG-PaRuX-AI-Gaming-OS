@@ -210,6 +210,25 @@ public sealed partial class KnowledgeJobService : IDisposable
         return enabled.Where(selected.Contains).ToList();
     }
 
+    // Metadata only: the exact same enabled source gate and searchable-file view as Document Chat.
+    // Scope must be intentional so an empty/invalid explicit selection cannot become all folders.
+    internal string GetDocumentChatReadiness(string scope, IReadOnlyCollection<string> ids)
+    {
+        if (scope == "all")
+        {
+            if (ids.Count != 0) return "invalid_scope";
+        }
+        else if (scope != "selected" || ids.Count is < 1 or > 64 ||
+            ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 200 || id.Any(char.IsControl)) ||
+            ids.Distinct(StringComparer.Ordinal).Count() != ids.Count)
+            return "invalid_scope";
+
+        IReadOnlyCollection<string> allowed = ScopedSourceIds(scope == "all" ? null : ids);
+        if (scope == "selected" && allowed.Count != ids.Count) return "scope_unavailable";
+        if (allowed.Count == 0) return "no_sources";
+        return Index.HasAnyIndexedChunks(allowed) ? "ready" : "not_indexed";
+    }
+
     // Progress<T> posts callbacks asynchronously; a late callback can overwrite
     // a terminal job state. Indexing reports sequentially, so publish inline.
     private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
@@ -627,6 +646,26 @@ public static class KnowledgeEndpoints
 
     public static void MapKnowledgeEndpoints(this WebApplication app)
     {
+        app.MapGet("/api/v1/knowledge/chat-readiness", (HttpContext http, KnowledgeJobService svc) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var scope = http.Request.Query["scope"];
+            var ids = http.Request.Query["id"];
+            if (scope.Count != 1 || ids.Count > 64)
+                return Results.BadRequest(new { state = "invalid_scope" });
+            try
+            {
+                string state = svc.GetDocumentChatReadiness(scope[0] ?? "", ids.Select(id => id ?? "").ToArray());
+                return state == "invalid_scope"
+                    ? Results.BadRequest(new { state })
+                    : Results.Ok(new { state });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or System.Text.Json.JsonException)
+            {
+                return Results.Json(new { state = "unknown" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        }).RequireDesktopOwner();
         app.MapGet("/api/v1/knowledge/search", (string q, string? mode, int? k, string? workspace, KnowledgeJobService svc, WebKnowledgeSources web) =>
         {
             var m = Enum.TryParse(mode, true, out KnowledgeSearchMode parsed) ? parsed : KnowledgeSearchMode.Auto;

@@ -30,6 +30,11 @@ namespace PaRuX.Views
         private int _documentsPageIndex;
         private int _documentsSourceLoadGeneration;
         private bool _documentsScopeRevoked;
+        private bool _documentsSourceSnapshotCurrent;
+        private int _documentsReadinessGeneration;
+        private CancellationTokenSource? _documentsReadinessCancellation;
+        private string _documentsReadiness = "unknown";
+        private TextBlock? _documentsReadinessNote;
 
         private static string DT(string en, string it) =>
             System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it" ? it : en;
@@ -42,6 +47,12 @@ namespace PaRuX.Views
             {
                 EnsureDocumentsFlyoutContent(flyout);
                 await LoadDocumentSourcesAsync();
+            };
+            flyout.Closed += (_, _) =>
+            {
+                ++_documentsSourceLoadGeneration;
+                _documentsSourceSnapshotCurrent = false;
+                InvalidateDocumentsReadiness("unknown");
             };
             DocumentsButton.Flyout = flyout;
             UpdateDocumentsButtonVisual();
@@ -56,12 +67,15 @@ namespace PaRuX.Views
             }
             _documentsSwitch = new ToggleSwitch { Header = DT("Answer from my documents", "Rispondi dai miei documenti"), IsOn = ChatDocumentScopeState.Enabled, MinWidth = 280 };
             AutomationProperties.SetAutomationId(_documentsSwitch, "Chat_Documents_Switch");
-            _documentsSwitch.Toggled += (s, e) =>
+            _documentsSwitch.Toggled += async (s, e) =>
             {
                 ChatDocumentScopeState.SetEnabled(_documentsSwitch.IsOn);
+                bool wasRevoked = _documentsScopeRevoked;
                 if (_documentsSwitch.IsOn) _documentsScopeRevoked = false;
                 UpdateDocumentsButtonVisual();
                 UpdateDocumentScopeSummary();
+                if (wasRevoked && !_documentsScopeRevoked)
+                    await UpdateDocumentsReadinessAsync();
             };
             _documentsNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75, FontSize = 12, MaxWidth = 320 };
             AutomationProperties.SetAutomationId(_documentsNote, "Chat_Documents_Note");
@@ -86,6 +100,13 @@ namespace PaRuX.Views
             headerRow.Children.Add(_documentsSwitch);
             headerRow.Children.Add(closeFlyoutButton);
             panel.Children.Add(headerRow);
+            if (CorporateMode.IsActive)
+            {
+                _documentsReadinessNote = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+                AutomationProperties.SetAutomationId(_documentsReadinessNote, "Chat_Documents_Readiness");
+                AutomationProperties.SetLiveSetting(_documentsReadinessNote, AutomationLiveSetting.Polite);
+                panel.Children.Add(_documentsReadinessNote);
+            }
             panel.Children.Add(new TextBlock
             {
                 Text = DT("Select folders to restrict the answer. Turning Documents on with no selection uses all enabled folders.",
@@ -180,12 +201,16 @@ namespace PaRuX.Views
             if (_documentsSwitch != null)
                 _documentsSwitch.IsOn = ChatDocumentScopeState.Enabled;
             UpdateDocumentsButtonVisual();
+            if (_documentsSourceSnapshotCurrent && !_documentsScopeRevoked)
+                _ = UpdateDocumentsReadinessAsync();
         }
 
         private async Task LoadDocumentSourcesAsync()
         {
             if (_documentsSources == null || _documentsNote == null) return;
             int generation = ++_documentsSourceLoadGeneration;
+            _documentsSourceSnapshotCurrent = false;
+            InvalidateDocumentsReadiness("checking");
             _documentsNote.Text = DT("Loading local folders…", "Caricamento delle cartelle locali…");
             try
             {
@@ -193,6 +218,7 @@ namespace PaRuX.Views
                     .Where(x => x.Enabled).ToList();
                 if (generation != _documentsSourceLoadGeneration) return;
                 _documentsAvailableSources = sources;
+                _documentsSourceSnapshotCurrent = true;
                 ChatDocumentScopeState.SetKnownSources(sources.Select(x => (x.Id, x.FolderPath)));
                 // A removed last selected source cannot silently become the
                 // wire protocol's empty=all scope.
@@ -202,11 +228,17 @@ namespace PaRuX.Views
                     RefreshGuideDocumentScopeVisual();
                 }
                 RenderDocumentSourcePage();
+                await UpdateDocumentsReadinessAsync();
             }
             catch (Exception ex)
             {
-                if (generation == _documentsSourceLoadGeneration)
-                    _documentsNote.Text = DT("Could not read the folder list: ", "Impossibile leggere l'elenco cartelle: ") + ex.Message;
+                if (generation != _documentsSourceLoadGeneration) return;
+                _documentsSourceSnapshotCurrent = false;
+                InvalidateDocumentsReadiness("unknown");
+                _documentsNote.Text = CorporateMode.IsActive
+                    ? DT("Could not read the local folder list. Reopen this panel to retry.",
+                        "Impossibile leggere l’elenco delle cartelle locali. Riapri questo pannello per riprovare.")
+                    : DT("Could not read the folder list: ", "Impossibile leggere l'elenco cartelle: ") + ex.Message;
             }
         }
 
@@ -226,13 +258,14 @@ namespace PaRuX.Views
                 AutomationProperties.SetName(box, path);
                 AutomationProperties.SetAutomationId(box, "Chat_Documents_Source_" + source.Id);
                 string id = source.Id;
-                box.Checked += (_, _) =>
+                box.Checked += async (_, _) =>
                 {
                     ChatDocumentScopeState.SetSource(id, true);
                     _documentsScopeRevoked = false;
                     UpdateDocumentScopeSummary();
+                    await UpdateDocumentsReadinessAsync();
                 };
-                box.Unchecked += (_, _) =>
+                box.Unchecked += async (_, _) =>
                 {
                     bool wasEnabled = ChatDocumentScopeState.Enabled;
                     ChatDocumentScopeState.SetSource(id, false);
@@ -242,6 +275,7 @@ namespace PaRuX.Views
                         RefreshGuideDocumentScopeVisual();
                     }
                     UpdateDocumentScopeSummary();
+                    await UpdateDocumentsReadinessAsync();
                 };
                 _documentsSources.Children.Add(box);
             }
@@ -256,6 +290,71 @@ namespace PaRuX.Views
             _documentsSourcePageLabel.Text = page.TotalMatches + " · "
                 + (page.PageIndex + 1) + "/" + page.PageCount;
             UpdateDocumentScopeSummary();
+        }
+
+        private void InvalidateDocumentsReadiness(string state)
+        {
+            ++_documentsReadinessGeneration;
+            _documentsReadinessCancellation?.Cancel();
+            _documentsReadiness = state;
+            RenderDocumentsReadiness();
+        }
+
+        private async Task UpdateDocumentsReadinessAsync()
+        {
+            if (_documentsReadinessNote == null) return;
+            InvalidateDocumentsReadiness("unknown");
+            if (!_documentsSourceSnapshotCurrent || _documentsScopeRevoked) return;
+            int selected = ChatDocumentScopeState.SelectedCount;
+            string[]? ids = selected == 0 ? null : _documentsAvailableSources
+                .Where(source => source.Enabled && ChatDocumentScopeState.IsSelected(source.Id))
+                .Select(source => source.Id).ToArray();
+            if (ids != null && ids.Length != selected)
+            {
+                InvalidateDocumentsReadiness("scope_unavailable");
+                return;
+            }
+
+            int generation = _documentsReadinessGeneration;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            _documentsReadinessCancellation = timeout;
+            _documentsReadiness = "checking";
+            RenderDocumentsReadiness();
+            try
+            {
+                string state = await KnowledgeClient.Current.ChatReadinessAsync(ids, timeout.Token);
+                if (generation == _documentsReadinessGeneration && _documentsSourceSnapshotCurrent && !_documentsScopeRevoked)
+                    _documentsReadiness = state;
+            }
+            catch (Exception)
+            {
+                if (generation == _documentsReadinessGeneration) _documentsReadiness = "unknown";
+            }
+            finally
+            {
+                if (ReferenceEquals(_documentsReadinessCancellation, timeout))
+                    _documentsReadinessCancellation = null;
+                if (generation == _documentsReadinessGeneration) RenderDocumentsReadiness();
+            }
+        }
+
+        private void RenderDocumentsReadiness()
+        {
+            if (_documentsReadinessNote == null) return;
+            _documentsReadinessNote.Text = _documentsScopeRevoked ? "" : _documentsReadiness switch
+            {
+                "ready" => DT("At least one folder in this scope has searchable passages. Use the switch to ask from your documents; an answer is not guaranteed.",
+                    "Almeno una cartella in questo ambito contiene passaggi ricercabili. Usa l’interruttore per consultare i documenti; non è garantita una risposta."),
+                "not_indexed" => DT("No searchable passages in this scope yet. In Document search, index or update a folder, or choose another folder here.",
+                    "In questo ambito non ci sono ancora passaggi ricercabili. In Ricerca documenti, indicizza o aggiorna una cartella, oppure scegline un’altra qui."),
+                "no_sources" => DT("No enabled folders. Add or enable a folder in Document search.",
+                    "Nessuna cartella attiva. Aggiungine o attivane una in Ricerca documenti."),
+                "scope_unavailable" => DT("Could not verify this selection. Reopen this panel and check which folders are enabled.",
+                    "Impossibile verificare questa selezione. Riapri il pannello e controlla quali cartelle sono attive."),
+                "checking" => DT("Checking searchable passages…", "Verifica dei passaggi ricercabili…"),
+                _ => DT("Could not verify searchable passages. Reopen this panel to retry.",
+                    "Impossibile verificare i passaggi ricercabili. Riapri il pannello per riprovare.")
+            };
         }
 
         private void UpdateDocumentScopeSummary()

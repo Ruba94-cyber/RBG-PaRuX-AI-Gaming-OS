@@ -70,6 +70,41 @@ namespace PaRuX.Services
             return hits;
         }
 
+        // A null selection deliberately means all enabled folders; an empty explicit list is never allowed.
+        public async Task<string> ChatReadinessAsync(IReadOnlyCollection<string>? selected, CancellationToken ct)
+        {
+            if (selected is { Count: < 1 or > 64 }) return "scope_unavailable";
+            string path = "/api/v1/knowledge/chat-readiness?scope=" + (selected == null ? "all" : "selected");
+            if (selected != null)
+            {
+                foreach (string id in selected)
+                {
+                    if (string.IsNullOrWhiteSpace(id) || id.Length > 200) return "scope_unavailable";
+                    path += "&id=" + Uri.EscapeDataString(id);
+                    if (path.Length > 4096) return "scope_unavailable";
+                }
+            }
+            ServerBootstrap? bootstrap = await PaRuXServerController.Current
+                .TryGetAuthenticatedRunningAsync(ct).ConfigureAwait(false);
+            if (bootstrap == null) return "unknown";
+            using var request = new HttpRequestMessage(HttpMethod.Get, bootstrap.Endpoint.TrimEnd('/') + path);
+            request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+            using var response = await Http.SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return "unknown";
+            await response.Content.LoadIntoBufferAsync(8 * 1024, ct).ConfigureAwait(false);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            JsonElement value = body.RootElement;
+            return Str(value, "state") switch
+            {
+                "ready" => "ready",
+                "not_indexed" => "not_indexed",
+                "no_sources" => "no_sources",
+                "scope_unavailable" => "scope_unavailable",
+                _ => "unknown"
+            };
+        }
+
         public Task StartAsync(string id, CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/index", ct);
         public Task PauseAsync(string id, CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/pause", ct);
         public Task ResumeAsync(string id, CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/resume", ct);
