@@ -47,7 +47,9 @@ $results = [ordered]@{
     status = 'IN_PROGRESS'
     lastStage = 'prerequisites'
     suites = [ordered]@{ focused = 'NOT RUN'; sandbox = 'NOT RUN'; serverFull = 'NOT RUN'; ui = 'NOT RUN' }
-    notCovered = @('physical controller', 'real Playnite/game', 'HDR/eGPU', 'native installer lifecycle',
+    # A mandatory physical acceptance result, not one of this runner's requested build/test suites.
+    gamingReturnToAiNative = 'NOT RUN'
+    notCovered = @('physical controller', 'real Playnite/game', 'HDR/eGPU', 'Gaming Return to AI native acceptance', 'native installer lifecycle',
         'Corporate clean PC', 'Android physical device', 'signing')
 }
 
@@ -124,6 +126,8 @@ try {
     $focusedClasses = @(
         'CanTraceExtractorTests', 'MediaCapabilityRoutingTests', 'ModelDownloadServiceTests',
         'GameModDropInServiceTests', 'WebSessionRouteDecisionTests',
+        # Managed simulated stop failure / confirmed retry; not physical acceptance.
+        'GamingRestoreConfirmationTests',
         'PlayniteForegroundAdmissionTests', 'PlayniteLocatorTests', 'PlayniteLauncherTests',
         'PlayniteSettingsStoreTests', 'PlayniteInstallerTests', 'PlayniteConsoleReturnTests',
         'ConsoleModeReadinessTests', 'PlayniteThemeFileTests', 'PlayniteThemeServiceTests',
@@ -196,6 +200,7 @@ try {
     $results.status = 'PASS'
     Write-Host "[PaRuX local validation] Requested builds/tests completed successfully. Results: $ResultsDirectory" -ForegroundColor Green
     Write-Host '[PaRuX local validation] NOT COVERED: physical gamepad, actual Playnite/game processes, HDR/eGPU and package signing.'
+    Write-Host '[PaRuX local validation] Gaming Return to AI native acceptance: NOT RUN. See GAMING-RETURN-TO-AI-ACCEPTANCE.md.'
 } catch {
     $results.status = 'FAIL'
     throw
