@@ -107,7 +107,7 @@ public sealed class CandidateAcquisitionEvaluationIntegrationTests : IDisposable
         var quality = new PersistingQualityRunner(evidence);
         var performance = new PersistingPerformanceRunner(evidence);
         using var jobs = new CandidateEvaluationJobService(catalog, evidence, quality, performance,
-            CancellationToken.None, () => EvaluationUtc, new CandidateEvaluationJobStore(_state));
+            CancellationToken.None, () => false, () => EvaluationUtc, new CandidateEvaluationJobStore(_state));
         CandidateEvaluationStartResult accepted = jobs.TryStart(candidateKey, "model.gguf", CancellationToken.None);
         Assert.Equal("Accepted", accepted.Outcome);
         CandidateEvaluationJobStatus result = await WaitForEvaluationAsync(jobs, accepted.JobId!);

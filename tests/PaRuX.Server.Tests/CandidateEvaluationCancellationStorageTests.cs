@@ -24,7 +24,7 @@ public sealed class CandidateEvaluationCancellationStorageTests : IDisposable
         var evidence = new CandidateEvidenceService(catalog, new CandidateEvidenceStore(state), models, () => _now);
         var quality = new QualityRunner();
         using var jobs = new CandidateEvaluationJobService(catalog, evidence, quality, new NoPerformanceRunner(),
-            default, () => _now, store);
+            default, () => false, () => _now, store);
 
         var seed = jobs.TryStart(candidate.Key, "fixture.gguf", default);
         Assert.Equal("Accepted", seed.Outcome);

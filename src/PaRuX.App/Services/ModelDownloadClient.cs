@@ -167,6 +167,7 @@ namespace PaRuX.Services
                 string? value = error.GetString();
                 return value is "candidate_license_evidence_missing" or "candidate_license_metadata_changed"
                     or "candidate_license_review_required" or "candidate_provenance_unavailable"
+                    or "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown"
                     ? value : null;
             }
             catch (JsonException) { return null; }

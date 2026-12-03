@@ -3455,6 +3455,12 @@ namespace PaRuX.Views
 
         private static string CandidateEvaluationStartRejectionMessage(string errorCode) => errorCode switch
         {
+            "candidate_evaluation_on_battery" => StartItalian
+                ? "La valutazione non è partita: il PC è a batteria. Collega l'alimentazione e riprova."
+                : "Evaluation did not start: the PC is on battery. Connect external power and try again.",
+            "candidate_evaluation_power_unknown" => StartItalian
+                ? "La valutazione non è partita: Core non può verificare l'alimentazione esterna."
+                : "Evaluation did not start: Core could not confirm external power.",
             "candidate_license_evidence_missing" => StartItalian
                 ? "Valutazione bloccata: questa revisione installata non ha evidenza di revisione della licenza salvata. Nessuna valutazione avviata e il file installato è rimasto invariato. Usa il flusso esplicito di revisione dei termini del candidato prima di riprovare."
                 : "Evaluation blocked: this installed revision has no saved licence-review evidence. No evaluation started and the installed file was left unchanged. Use the explicit Candidate terms-review flow before retrying.",
@@ -3770,6 +3776,17 @@ namespace PaRuX.Views
                     : (StartItalian ? "Valutazione non disponibile in questo runtime o configurazione" : "Evaluation unavailable on this runtime or configuration"),
                 _ => StartItalian ? "Lo stato della valutazione è sconosciuto" : "Evaluation status is unknown"
             };
+            if (state == "cancelled")
+                result += status.ErrorCode switch
+                {
+                    "candidate_evaluation_on_battery" => StartItalian
+                        ? " · il PC è passato a batteria. Collega l'alimentazione prima di riprovare."
+                        : " · the PC switched to battery. Connect external power before retrying.",
+                    "candidate_evaluation_power_unknown" => StartItalian
+                        ? " · non è più possibile verificare l'alimentazione esterna."
+                        : " · external power could no longer be confirmed.",
+                    _ => string.Empty
+                };
             if (state == "interrupted") result += (StartItalian ? " · ultima fase registrata: " : " · last recorded phase: ") + phase;
             if (state == "running")
                 result += phase switch

@@ -477,12 +477,84 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         Assert.Equal("Failed", (await Terminal(jobs, afterCancelledRequest.JobId!)).Status);
     }
 
+    [Theory]
+    [InlineData(true, "candidate_evaluation_on_battery")]
+    [InlineData(null, "candidate_evaluation_power_unknown")]
+    public void TryStart_refuses_power_without_recording_a_job_or_launching_a_runner(bool? battery, string reason)
+    {
+        var quality = new FakeQuality((_, _, _) => throw new InvalidOperationException("Unexpected quality call."));
+        var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException("Unexpected performance call."));
+        using var jobs = Jobs(quality, performance, isOnBattery: () => battery);
+
+        CandidateEvaluationStartResult result = jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None);
+
+        Assert.Equal(reason, result.Outcome);
+        Assert.Null(result.JobId);
+        Assert.Empty(jobs.List());
+    }
+
+    [Fact]
+    public async Task Power_is_rechecked_before_starting_the_first_runner()
+    {
+        int samples = 0, qualityCalls = 0;
+        var quality = new FakeQuality((_, _, _) =>
+        {
+            Interlocked.Increment(ref qualityCalls);
+            throw new InvalidOperationException("Unexpected quality call.");
+        });
+        var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException());
+        using var jobs = Jobs(quality, performance, isOnBattery: () => Interlocked.Increment(ref samples) > 1);
+
+        string id = Assert.IsType<string>(jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None).JobId);
+        CandidateEvaluationJobStatus result = await Terminal(jobs, id);
+
+        Assert.Equal("Cancelled", result.Status);
+        Assert.Equal("candidate_evaluation_on_battery", result.ErrorCode);
+        Assert.Equal(0, qualityCalls);
+    }
+
+    [Theory]
+    [InlineData(true, "candidate_evaluation_on_battery")]
+    [InlineData(null, "candidate_evaluation_power_unknown")]
+    public async Task Power_loss_between_phases_keeps_completed_quality_but_never_starts_performance(bool? battery, string reason)
+    {
+        bool? power = false;
+        int performanceCalls = 0;
+        var quality = new FakeQuality(async (_, _, ct) =>
+        {
+            CandidateEvidenceIdentity identity = (await _evidence.TryCaptureSnapshotAsync(_candidate.Key,
+                "model.gguf", ct))!;
+            CandidateQualityEvidence record = CandidateEvidenceServiceTests.Quality(identity);
+            Assert.True(await _evidence.TryCommitQualityAsync(record, ct));
+            power = battery;
+            return new("Completed", true, record, record.InvocationId);
+        });
+        var performance = new FakePerformance((_, _, _) =>
+        {
+            Interlocked.Increment(ref performanceCalls);
+            throw new InvalidOperationException("Unexpected performance call.");
+        });
+        using var jobs = Jobs(quality, performance, isOnBattery: () => power);
+
+        string id = Assert.IsType<string>(jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None).JobId);
+        CandidateEvaluationJobStatus result = await Terminal(jobs, id);
+
+        Assert.Equal("Cancelled", result.Status);
+        Assert.Equal(reason, result.ErrorCode);
+        Assert.Equal("Completed", result.QualityStatus);
+        Assert.Null(result.PerformanceStatus);
+        Assert.Null(result.Eligibility);
+        Assert.Equal(0, performanceCalls);
+        Assert.Equal(reason, jobs.Get(id)!.ErrorCode);
+    }
+
     [Fact]
     public void TryStart_refuses_when_gaming_is_active()
     {
         var quality = new FakeQuality((_, _, _) => throw new InvalidOperationException());
         var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException());
-        using var jobs = Jobs(quality, performance, isGamingActive: () => true);
+        using var jobs = Jobs(quality, performance, isGamingActive: () => true,
+            isOnBattery: () => throw new InvalidOperationException("Power must not be queried while Gaming blocks."));
 
         CandidateEvaluationStartResult result = jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None);
         Assert.Equal("GamingActive", result.Outcome);
@@ -511,8 +583,9 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
 
     private CandidateEvaluationJobService Jobs(ICandidateTextQualityRunner quality,
         ICandidateTextPerformanceRunner performance, CancellationToken stopping = default,
-        Func<bool>? isGamingActive = null) =>
-        new(_catalog, _evidence, quality, performance, stopping, () => _now, _jobStore, isGamingActive);
+        Func<bool>? isGamingActive = null, Func<bool?>? isOnBattery = null) =>
+        new(_catalog, _evidence, quality, performance, stopping, isOnBattery ?? (() => false),
+            () => _now, _jobStore, isGamingActive);
 
     private static async Task<CandidateEvaluationJobStatus> Terminal(CandidateEvaluationJobService jobs, string id)
     {
@@ -589,7 +662,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         });
         int hookCalls = 0;
         using var jobs = new CandidateEvaluationJobService(_catalog, _evidence, quality,
-            new FakePerformance((_, _, _) => throw new InvalidOperationException()), default, () => _now, _jobStore,
+            new FakePerformance((_, _, _) => throw new InvalidOperationException()), default, () => false, () => _now, _jobStore,
             onCompleted: (_, _, _) => { Interlocked.Increment(ref hookCalls); return Task.CompletedTask; });
         string id = jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None,
             CandidateEvaluationScope.GeneralChatQualityProfileId).JobId!;

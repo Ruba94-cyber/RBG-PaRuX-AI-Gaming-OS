@@ -67,11 +67,14 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
     }
 
     private readonly Func<bool>? _isGamingActive;
+    private readonly Func<bool?> _isOnBattery;
+    internal const string OnBattery = "candidate_evaluation_on_battery";
+    internal const string PowerUnknown = "candidate_evaluation_power_unknown";
     private readonly Func<string, string, CancellationToken, Task>? _onCompleted;
 
     internal CandidateEvaluationJobService(ModelDiscoveryCatalogStore catalog, CandidateEvidenceService evidence,
         ICandidateTextQualityRunner quality, ICandidateTextPerformanceRunner performance,
-        CancellationToken stopping, Func<DateTime>? utcNow = null, CandidateEvaluationJobStore? summaryStore = null,
+        CancellationToken stopping, Func<bool?> isOnBattery, Func<DateTime>? utcNow = null, CandidateEvaluationJobStore? summaryStore = null,
         Func<bool>? isGamingActive = null,
         Func<string, string, CancellationToken, Task>? onCompleted = null)
     {
@@ -83,6 +86,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _summaryStore = summaryStore ?? new CandidateEvaluationJobStore();
         _isGamingActive = isGamingActive;
+        _isOnBattery = isOnBattery ?? throw new ArgumentNullException(nameof(isOnBattery));
         _onCompleted = onCompleted;
         LoadAndRecoverSummaries();
     }
@@ -114,6 +118,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         lock (_gate)
         {
             if (_isGamingActive?.Invoke() == true) return new("GamingActive", null);
+            if (PowerBlockReason() is string powerBlock) return new(powerBlock, null);
             if (!_summaryStoreAvailable) return new("StorageUnavailable", null);
             try
             {
@@ -232,6 +237,14 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         }
     }
 
+    // Optional evaluation needs confirmed AC; absent or unreadable telemetry is not AC.
+    private string? PowerBlockReason() => _isOnBattery() switch
+    {
+        false => null,
+        true => OnBattery,
+        null => PowerUnknown
+    };
+
     private async Task ExecuteAsync(Job job)
     {
         string status = "Failed";
@@ -240,6 +253,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         try
         {
             token.ThrowIfCancellationRequested();
+            if (StopForPower()) return;
             CandidateTextQualityRunResult quality = job.QualityProfileId == CandidateTextQualitySuite.ProfileId
                 ? await _quality.RunAsync(job.CandidateKey, job.ManagedFileName, token).ConfigureAwait(false)
                 : _quality is IProfiledCandidateTextQualityRunner profiled
@@ -271,6 +285,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 PersistLocked();
             }
             token.ThrowIfCancellationRequested();
+            if (StopForPower()) return;
             CandidateTextPerformanceRunResult performance = job.QualityProfileId != CandidateTextQualitySuite.ProfileId
                 && _performance is IProfiledCandidateTextPerformanceRunner profiledPerformance
                     ? await profiledPerformance.RunProfileAsync(job.CandidateKey, job.ManagedFileName,
@@ -313,6 +328,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 PersistLocked();
             }
             token.ThrowIfCancellationRequested();
+            if (StopForPower()) return;
             string eligibility = await _evidence.CheckEligibilityAsync(job.CandidateKey,
                 job.ManagedFileName, job.Capability!, job.QualitySuiteId!,
                 job.QualitySuiteVersion!.Value,
@@ -321,6 +337,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                     ? selectedProfile.QualitySuiteSha256 : string.Empty,
                 quality.Evidence!.Environment!, performance.Evidence!.Environment, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
+            if (StopForPower()) return;
             lock (_gate)
             {
                 job.Eligibility = eligibility;
@@ -361,6 +378,14 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             }
             job.Cancellation.Dispose();
             NotifyCompleted(job, status);
+        }
+
+        bool StopForPower()
+        {
+            if (PowerBlockReason() is not string reason) return false;
+            status = "Cancelled";
+            errorCode = reason;
+            return true;
         }
     }
 

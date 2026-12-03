@@ -349,6 +349,7 @@ builder.Services.AddSingleton(services => new CandidateEvaluationJobService(
     services.GetRequiredService<ICandidateTextQualityRunner>(),
     services.GetRequiredService<ICandidateTextPerformanceRunner>(),
     services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping,
+    isOnBattery: SystemPower.IsOnBattery,
     summaryStore: services.GetRequiredService<CandidateEvaluationJobStore>(),
     isGamingActive: () => services.GetRequiredService<LocalRuntimeService>().GamingMode,
     onCompleted: (key, file, stopping) => services.GetRequiredService<CandidateRecommendationService>()
@@ -3196,6 +3197,8 @@ app.MapPost("/api/v1/models/discovery/{key}/evaluation-jobs", (
                 new CandidateEvaluationJobAccepted { JobId = result.JobId! }),
             "GamingActive" => Results.Conflict(new { error = "AI paused by Gaming — Return to AI." }),
             "Busy" => Busy(),
+            CandidateEvaluationJobService.OnBattery => Results.Conflict(new { error = CandidateEvaluationJobService.OnBattery }),
+            CandidateEvaluationJobService.PowerUnknown => Results.Conflict(new { error = CandidateEvaluationJobService.PowerUnknown }),
             "NotFound" => Results.NotFound(new { error = "candidate_not_found" }),
             "LicenseEvidenceMissing" => Results.Conflict(new { error = "candidate_license_evidence_missing" }),
             "LicenseMetadataChanged" => Results.Conflict(new { error = "candidate_license_metadata_changed" }),
