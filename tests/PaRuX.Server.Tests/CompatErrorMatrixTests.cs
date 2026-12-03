@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,12 +18,12 @@ namespace PaRuX.Server.Tests;
 /// and a streaming failure after bytes were written must end in a terminal error event, never a hang
 /// or a clean-looking truncation. The upstream is a deterministic fake HttpMessageHandler.
 /// </summary>
-public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRuXFactory>
+public sealed class CompatErrorMatrixTests : IClassFixture<CompatErrorMatrixTests.CompatFixture>
 {
     public enum Surface { OllamaChat, OllamaGenerate, Responses, Anthropic, ChatCompletions }
 
-    private readonly ApiSecurityTests.PaRuXFactory _factory;
-    public CompatErrorMatrixTests(ApiSecurityTests.PaRuXFactory factory) => _factory = factory;
+    private readonly CompatFixture _fixture;
+    public CompatErrorMatrixTests(CompatFixture fixture) => _fixture = fixture;
 
     public static TheoryData<Surface> Surfaces => new()
     {
@@ -78,7 +79,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [MemberData(nameof(Surfaces))]
     public async Task Invalid_json_is_a_surface_shaped_400_and_never_reaches_the_backend(Surface s)
     {
-        using var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.OK, "{}"));
+        var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.OK, "{}"));
         using HttpResponseMessage r = await Post(s, "{\"model\": \"parux-main\", \"messages\": [", up);
         Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
         AssertErrorShape(s, await r.Content.ReadAsStringAsync());
@@ -97,7 +98,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
         };
         foreach (string body in bodies)
         {
-            using var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.OK, "{}"));
+            var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.OK, "{}"));
             using HttpResponseMessage r = await Post(s, body, up);
             Assert.True(r.StatusCode == HttpStatusCode.BadRequest, $"{s} {body} -> {(int)r.StatusCode}");
             AssertErrorShape(s, await r.Content.ReadAsStringAsync());
@@ -109,7 +110,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [MemberData(nameof(Surfaces))]
     public async Task Oversize_body_is_a_surface_shaped_413_and_never_reaches_the_backend(Surface s)
     {
-        using var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.OK, "{}"));
+        var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.OK, "{}"));
         string padding = new('a', 49 * 1024 * 1024);
         string body = ValidBody(s, false).Replace("hello", padding);
         using HttpResponseMessage r = await Post(s, body, up);
@@ -122,7 +123,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [MemberData(nameof(Surfaces))]
     public async Task Unknown_model_is_a_surface_shaped_client_error(Surface s)
     {
-        using var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.OK,
+        var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.OK,
             "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"x\"}}]}"));
         using HttpResponseMessage r = await Post(s, ValidBody(s, false, "no-such-model-xyz"), up);
         Assert.True(r.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound, $"{s} -> {(int)r.StatusCode}");
@@ -152,7 +153,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [InlineData(Surface.ChatCompletions, 503)]
     public async Task Buffered_backend_http_errors_keep_their_class_in_the_surface_shape(Surface s, int upstreamStatus)
     {
-        using var up = new FakeUpstream(_ => FakeUpstream.Json((HttpStatusCode)upstreamStatus,
+        var up = new FakeUpstream(_ => FakeUpstream.Json((HttpStatusCode)upstreamStatus,
             "{\"error\":{\"message\":\"backend said no\",\"type\":\"server_error\"}}"));
         using HttpResponseMessage r = await Post(s, ValidBody(s, false), up);
         int got = (int)r.StatusCode;
@@ -165,7 +166,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [MemberData(nameof(Surfaces))]
     public async Task Buffered_backend_timeout_is_a_gateway_error_in_the_surface_shape(Surface s)
     {
-        using var up = new FakeUpstream(_ => throw new TaskCanceledException("simulated upstream timeout", new TimeoutException()));
+        var up = new FakeUpstream(_ => throw new TaskCanceledException("simulated upstream timeout", new TimeoutException()));
         using HttpResponseMessage r = await Post(s, ValidBody(s, false), up);
         Assert.True(r.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout or HttpStatusCode.ServiceUnavailable,
             $"{s} -> {(int)r.StatusCode}");
@@ -176,7 +177,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [MemberData(nameof(Surfaces))]
     public async Task Buffered_connection_reset_is_a_gateway_error_in_the_surface_shape(Surface s)
     {
-        using var up = new FakeUpstream(_ => throw new HttpRequestException("connection reset by peer", new IOException("reset")));
+        var up = new FakeUpstream(_ => throw new HttpRequestException("connection reset by peer", new IOException("reset")));
         using HttpResponseMessage r = await Post(s, ValidBody(s, false), up);
         Assert.True((int)r.StatusCode is >= 500 and < 600, $"{s} -> {(int)r.StatusCode}");
         AssertErrorShape(s, await r.Content.ReadAsStringAsync());
@@ -186,7 +187,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [MemberData(nameof(Surfaces))]
     public async Task Streaming_backend_error_before_first_byte_is_a_real_error_status_in_the_surface_shape(Surface s)
     {
-        using var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.InternalServerError,
+        var up = new FakeUpstream(_ => FakeUpstream.Json(HttpStatusCode.InternalServerError,
             "{\"error\":{\"message\":\"model crashed\",\"type\":\"server_error\"}}"));
         using HttpResponseMessage r = await Post(s, ValidBody(s, true), up);
         Assert.True((int)r.StatusCode is >= 500 and < 600, $"{s} -> {(int)r.StatusCode}");
@@ -199,7 +200,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [MemberData(nameof(Surfaces))]
     public async Task Mid_stream_connection_reset_ends_in_a_terminal_error_event(Surface s)
     {
-        using var up = new FakeUpstream(_ => FakeUpstream.Stream(new ScriptedStream(PartialChunk, ScriptedStream.End.Reset)));
+        var up = new FakeUpstream(_ => FakeUpstream.Stream(new ScriptedStream(PartialChunk, ScriptedStream.End.Reset)));
         string payload = await ReadStreamBounded(s, up);
         AssertTerminalError(s, payload);
     }
@@ -208,7 +209,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [MemberData(nameof(Surfaces))]
     public async Task Mid_stream_silent_eof_without_finish_is_not_presented_as_a_normal_completion(Surface s)
     {
-        using var up = new FakeUpstream(_ => FakeUpstream.Stream(new ScriptedStream(PartialChunk, ScriptedStream.End.CleanEof)));
+        var up = new FakeUpstream(_ => FakeUpstream.Stream(new ScriptedStream(PartialChunk, ScriptedStream.End.CleanEof)));
         string payload = await ReadStreamBounded(s, up);
         AssertTerminalError(s, payload);
     }
@@ -228,7 +229,7 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
     [MemberData(nameof(IncompleteOrFailedEvent))]
     public async Task Unframed_terminal_or_explicit_provider_error_has_no_normal_completion(Surface surface, string ending)
     {
-        using var up = new FakeUpstream(_ => FakeUpstream.Stream(new ScriptedStream(PartialChunk + ending, ScriptedStream.End.CleanEof)));
+        var up = new FakeUpstream(_ => FakeUpstream.Stream(new ScriptedStream(PartialChunk + ending, ScriptedStream.End.CleanEof)));
         string payload = await ReadStreamBounded(surface, up);
         AssertTerminalError(surface, payload);
         Assert.DoesNotContain("provider-internal-detail", payload, StringComparison.Ordinal);
@@ -275,29 +276,106 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
 
     // ---- harness ----------------------------------------------------------------------------
 
-    private async Task<HttpResponseMessage> Post(Surface s, string body, FakeUpstream up, TimeSpan? timeout = null)
+    private Task<HttpResponseMessage> Post(Surface s, string body, FakeUpstream up, TimeSpan? timeout = null) =>
+        _fixture.PostAsync(Route(s), body, up, timeout ?? TimeSpan.FromSeconds(60));
+
+    // A full host per request makes this serial matrix dominated by startup/shutdown.
+    // Own exactly one authenticated, isolated host for the class; each buffered request still
+    // selects its own exact fake upstream. No implicit default or concurrent fake replacement.
+    public sealed class CompatFixture : IDisposable
     {
-        using var providerHttp = new HttpClient(up) { Timeout = TimeSpan.FromSeconds(30) };
-        var router = new FakeRoleRouter { Succeed = true };
-        using WebApplicationFactory<global::Program> app = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        private readonly ApiSecurityTests.PaRuXFactory _root = new();
+        private readonly UpstreamSlot _slot;
+        private const string CaseHeader = "X-PaRuX-Test-Compat-Case";
+        private readonly HttpClient _provider;
+        private readonly WebApplicationFactory<global::Program> _app;
+        private readonly HttpClient _client;
+
+        public CompatFixture()
         {
-            services.RemoveAll<IRoleRouter>();
-            services.AddSingleton<IRoleRouter>(router);
-            services.AddSingleton(providerHttp);
-            services.RemoveAll<LocalApiServerService>();
-            services.AddSingleton(sp => new LocalApiServerService(
-                sp.GetRequiredService<LocalRuntimeService>(), router, providerHttp, ownsRuntime: () => true));
-        }));
-        HttpClient client = app.CreateClient();
-        client.Timeout = timeout ?? TimeSpan.FromSeconds(60);
-        client.DefaultRequestHeaders.Add("X-PaRuX-Token", app.Services.GetRequiredService<ServerState>().Token);
-        HttpResponseMessage response = await client.PostAsync(Route(s), new StringContent(body, Encoding.UTF8, "application/json"));
-        // Buffer so the response outlives the factory.
-        await response.Content.LoadIntoBufferAsync();
-        return response;
+            var context = new HttpContextAccessor();
+            _slot = new UpstreamSlot(context, CaseHeader);
+            _provider = new HttpClient(_slot) { Timeout = TimeSpan.FromSeconds(30) };
+            var router = new FakeRoleRouter { Succeed = true };
+            _app = _root.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IHttpContextAccessor>();
+                services.AddSingleton<IHttpContextAccessor>(context);
+                services.RemoveAll<IRoleRouter>();
+                services.AddSingleton<IRoleRouter>(router);
+                services.AddSingleton(_provider);
+                services.RemoveAll<LocalApiServerService>();
+                services.AddSingleton(sp => new LocalApiServerService(
+                    sp.GetRequiredService<LocalRuntimeService>(), router, _provider, ownsRuntime: () => true));
+            }));
+            try
+            {
+                _client = _app.CreateClient();
+                _client.Timeout = Timeout.InfiniteTimeSpan; // post below provides the exact case budget
+                _client.DefaultRequestHeaders.Add("X-PaRuX-Token", _app.Services.GetRequiredService<ServerState>().Token);
+            }
+            catch
+            {
+                _app.Dispose();
+                _root.Dispose();
+                _provider.Dispose();
+                throw;
+            }
+        }
+
+        internal async Task<HttpResponseMessage> PostAsync(string route, string body, FakeUpstream target, TimeSpan timeout)
+        {
+            var binding = _slot.Enter(target);
+            try
+            {
+                using var deadline = new CancellationTokenSource(timeout);
+                using var request = new HttpRequestMessage(HttpMethod.Post, route)
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+                request.Headers.Add(CaseHeader, binding.Id);
+                // Keep the fake bound until the server has finished the buffered response.
+                return await _client.SendAsync(request, HttpCompletionOption.ResponseContentRead, deadline.Token);
+            }
+            finally { _slot.Exit(binding); }
+        }
+
+        public void Dispose()
+        {
+            _client.Dispose();
+            _app.Dispose();
+            _root.Dispose();
+            _provider.Dispose();
+        }
     }
 
-    private sealed class FakeUpstream : HttpMessageHandler
+    private sealed class UpstreamSlot(IHttpContextAccessor context, string caseHeader) : HttpMessageHandler
+    {
+        internal sealed record Binding(string Id, FakeUpstream Target);
+        private Binding? _current;
+
+        internal Binding Enter(FakeUpstream target)
+        {
+            var binding = new Binding(Guid.NewGuid().ToString("N"), target);
+            if (Interlocked.CompareExchange(ref _current, binding, null) != null)
+                throw new InvalidOperationException("The compatibility fixture only runs one request at a time.");
+            return binding;
+        }
+
+        internal void Exit(Binding binding) => Interlocked.CompareExchange(ref _current, null, binding);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Binding? binding = Volatile.Read(ref _current);
+            // Do not let a delayed canceled request use the next test's fake.
+            if (binding == null || context.HttpContext?.Request.Headers[caseHeader].ToString() != binding.Id)
+                throw new InvalidOperationException("No matching upstream fake is bound to this request.");
+            return Task.FromResult(binding.Target.Respond(request));
+        }
+    }
+
+    internal sealed class FakeUpstream
     {
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _respond;
         public FakeUpstream(Func<HttpRequestMessage, HttpResponseMessage> respond) => _respond = respond;
@@ -313,10 +391,10 @@ public sealed class CompatErrorMatrixTests : IClassFixture<ApiSecurityTests.PaRu
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        internal HttpResponseMessage Respond(HttpRequestMessage request)
         {
             Interlocked.Increment(ref Calls);
-            return Task.FromResult(_respond(request));
+            return _respond(request);
         }
     }
 
