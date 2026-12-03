@@ -1,3 +1,6 @@
+using System.IO.Compression;
+using System.Text;
+using PaRuX.Documents;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using PaRuX.Server.Knowledge;
@@ -99,6 +102,97 @@ public sealed class StandalonePresentationVisibilityTests
         }
         finally { Directory.Delete(temporary, recursive: true); }
     }
+
+    [Fact]
+    public async Task Authored_runs_and_break_reach_direct_structured_archive_and_exact_index_without_hidden_text()
+    {
+        string root = Directory.CreateTempSubdirectory("parux-authored-slide-text-").FullName;
+        try
+        {
+            string source = Directory.CreateDirectory(Path.Combine(root, "docs")).FullName;
+            string directPath = Path.Combine(source, "agenda.pptx");
+            using (var document = PresentationDocument.Create(directPath, PresentationDocumentType.Presentation))
+            {
+                var presentation = document.AddPresentationPart();
+                SlidePart visible = AddSlide(presentation, "initial shape text", "Visible note kept by Structured.", show: true);
+                SlidePart hidden = AddSlide(presentation, "unpublished rehearsal", "unpublished note", show: false);
+                _ = AddSlide(presentation, "unlisted planning notes", "unlisted speaker note", show: true);
+                var tree = visible.Slide!.CommonSlideData!.ShapeTree!;
+                var body = tree.Elements<P.Shape>().Single().GetFirstChild<P.TextBody>()!;
+                body.RemoveAllChildren<A.Paragraph>();
+                body.Append(AuthoredParagraph(), new A.Paragraph(new A.Run(new A.Text("Second paragraph."))));
+                tree.Append(DrawingShape(10, "concealed text box", hidden: true));
+                presentation.Presentation = new P.Presentation(new P.SlideIdList(
+                    new P.SlideId { Id = 256, RelationshipId = presentation.GetIdOfPart(visible) },
+                    new P.SlideId { Id = 257, RelationshipId = presentation.GetIdOfPart(hidden) }));
+            }
+
+            const string expected = "release PLAN-7\nfollow-up line.\nSecond paragraph.";
+            static string Normalized(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
+            string direct = PaRuX.Server.DocumentTextExtractor.Extract(directPath, default);
+            Assert.Equal("[Slide 1]\n" + expected, Normalized(direct).TrimEnd());
+            Assert.Empty(PresentationSdkText.ExtractWithoutNotes(directPath, 1, default));
+            var structured = StructuredDocumentExtractor.Extract(directPath);
+            var slide = Assert.Single(structured.Segments);
+            Assert.Equal(1, slide.Position.Slide);
+            Assert.Equal(expected + "\n[Notes]\nVisible note kept by Structured.", Normalized(slide.Text));
+            Assert.False(structured.Truncated);
+
+            string archivePath = Path.Combine(source, "presentation.zip");
+            using (var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+                zip.CreateEntryFromFile(directPath, "agenda.pptx", CompressionLevel.NoCompression);
+            var archived = StructuredDocumentExtractor.Extract(archivePath);
+            Assert.Contains(archived.Segments, segment =>
+                segment.Position.ArchiveMemberPath.Contains("agenda.pptx") &&
+                segment.Position.Heading?.Contains("ppt/slides/slide1.xml", StringComparison.Ordinal) == true &&
+                Normalized(segment.Text).Contains(expected, StringComparison.Ordinal));
+            Assert.DoesNotContain("Visible note kept by Structured", archived.FullText);
+            foreach (string sentinel in new[] { "unpublished", "unlisted", "concealed" })
+            {
+                Assert.DoesNotContain(sentinel, direct);
+                Assert.DoesNotContain(sentinel, structured.FullText);
+                Assert.DoesNotContain(sentinel, archived.FullText);
+            }
+
+            using var index = new KnowledgeIndex(Path.Combine(root, "knowledge.db"));
+            await index.IndexFolderAsync("fixture", source);
+            var hits = index.Search("release PLAN-7", KnowledgeSearchMode.Exact, 10, ["fixture"]);
+            Assert.Contains(hits, hit => hit.FileName == "agenda.pptx" && hit.Position.Slide == 1);
+            Assert.Contains(hits, hit => hit.FileName == "presentation.zip" &&
+                hit.Position.ArchiveMemberPath.Contains("agenda.pptx"));
+            Assert.Empty(index.Search("concealed text box", KnowledgeSearchMode.Exact, 10, ["fixture"]));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void Run_and_paragraph_terminators_never_exceed_the_remaining_output_budget()
+    {
+        var slide = new P.Slide(Common("First."));
+        var body = slide.CommonSlideData!.ShapeTree!.Elements<P.Shape>().Single().GetFirstChild<P.TextBody>()!;
+        body.Append(AuthoredParagraph());
+        string first = "First." + Environment.NewLine;
+        string last = "release PLAN-7" + Environment.NewLine + "follow-up line." + Environment.NewLine;
+        foreach (int budget in new[] { 0, 1, first.Length + 1, first.Length + last.Length - 1, first.Length + last.Length })
+        {
+            bool truncated = false, unverified = false;
+            var builder = new StringBuilder();
+            PresentationSdkText.WriteOwnedDrawingText(slide, builder, budget, ref truncated, ref unverified, default);
+            Assert.False(unverified);
+            Assert.True(builder.Length <= budget);
+            Assert.Equal(budget < first.Length + last.Length, truncated);
+            Assert.Equal(budget < first.Length ? "" : budget < first.Length + last.Length ? first : first + last,
+                builder.ToString());
+        }
+    }
+
+    private static A.Paragraph AuthoredParagraph() => new(
+        new A.Run(new A.RunProperties { Bold = true }, new A.Text("re")),
+        new A.Run(new A.Text("lease")),
+        new A.Run(new A.RunProperties { Italic = true }, new A.Text(" ")),
+        new A.Field(new A.Text("PLAN-7")) { Id = "{D1C8A6B8-08EF-43B2-8140-324225D40271}", Type = "slideNum" },
+        new A.Break(),
+        new A.Run(new A.Text("follow-up line.")));
 
     private static P.Shape DrawingShape(uint id, string text, bool hidden = false) => new(
         new P.NonVisualShapeProperties(new P.NonVisualDrawingProperties { Id = id, Name = "Fixture shape", Hidden = hidden },

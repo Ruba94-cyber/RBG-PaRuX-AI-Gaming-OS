@@ -58,7 +58,9 @@ internal static class PresentationSdkText
             ct.ThrowIfCancellationRequested();
             var slide = live[position].Slide ?? throw new InvalidDataException("This presentation has an unreadable slide.");
             if (!IsSlideVisible(slide)) continue;
-            builder.AppendLine("[Slide " + (position + 1) + "]");
+            string heading = "[Slide " + (position + 1) + "]";
+            if (heading.Length + Environment.NewLine.Length > maxLength - builder.Length) break;
+            builder.AppendLine(heading);
             bool truncated = false, unverifiedDrawing = false;
             WriteOwnedDrawingText(slide, builder, maxLength,
                 ref truncated, ref unverifiedDrawing, ct);
@@ -145,18 +147,31 @@ internal static class PresentationSdkText
     {
         if (body == null) return;
         foreach (Draw.Paragraph paragraph in body.Elements<Draw.Paragraph>())
-        foreach (OpenXmlElement item in paragraph.ChildElements)
         {
             ct.ThrowIfCancellationRequested();
-            if (item is not (Draw.Run or Draw.Field)) continue;
-            Draw.Text? text = OnlyChild<Draw.Text>(item);
-            if (string.IsNullOrWhiteSpace(text?.Text)) continue;
-            if (text.Text.Length + Environment.NewLine.Length > maxLength - output.Length)
+            int paragraphStart = output.Length;
+            foreach (OpenXmlElement item in paragraph.ChildElements)
             {
-                truncated = true;
-                return;
+                ct.ThrowIfCancellationRequested();
+                string? text = item switch
+                {
+                    Draw.Break => Environment.NewLine,
+                    Draw.Run or Draw.Field => OnlyChild<Draw.Text>(item)?.Text,
+                    _ => null
+                };
+                if (string.IsNullOrEmpty(text)) continue;
+                // No separator is implicit between formatting runs. Reserve one
+                // paragraph terminator before each append and never copy a run
+                // that would exceed the caller's cap.
+                if ((long)text.Length + Environment.NewLine.Length > maxLength - output.Length)
+                {
+                    output.Length = paragraphStart;
+                    truncated = true;
+                    return;
+                }
+                output.Append(text);
             }
-            output.AppendLine(text.Text);
+            if (output.Length != paragraphStart) output.AppendLine();
         }
     }
 }
