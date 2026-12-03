@@ -413,15 +413,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (info.Length > admittedFileBytes) { skipped++; AddProblem(sourceId, Rel(root, file), "skipped", "Larger than the configured size limit."); continue; }
 
             long ticks = info.LastWriteTimeUtc.Ticks;
-            (long id, long size, long mtime, string hash, bool ocrMode, string extractor)? existing = Lookup(sourceId, file);
+            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed)? existing = Lookup(sourceId, file);
             bool ocrMode = limits.Ocr != null
                 && (Path.GetExtension(file).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".png", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".jpg", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".tiff", StringComparison.OrdinalIgnoreCase));
             string? withheldTarget = VisibilityRefreshTarget(existing?.extractor);
+            // A failed decode is an observation, not a successfully reusable projection.
+            // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
-                && (ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null);
+                && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null);
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !refreshParser)
             { unchanged++; continue; }
 
@@ -435,11 +437,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             { Touch(same.id, info.Length, ticks); unchanged++; continue; }
 
             // Same bytes under another path: a rename if the old path is gone, a duplicate otherwise.
-            (long id, string path, string extractor)? twin = FindByHash(sourceId, hash, file);
+            (long id, string path, string extractor, bool failed)? twin = FindByHash(sourceId, hash, file);
             long? duplicateOf = null;
             string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor);
             if (existing == null) withheldTarget = twinRefreshTarget;
-            if (twin is { } t && twinRefreshTarget == null)
+            if (twin is { failed: false } t && twinRefreshTarget == null)
             {
                 if (!File.Exists(t.path) && existing == null)
                 {
@@ -606,30 +608,30 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         lock (_gate) { using SqliteConnection c = Open(); Exec(c, "INSERT INTO kn_problems VALUES($s,$p,$k,$r);", ("$s", sourceId), ("$p", rel), ("$k", kind), ("$r", reason)); }
     }
 
-    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor)? Lookup(string sourceId, string path)
+    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed)? Lookup(string sourceId, string path)
     {
         lock (_gate)
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT id,size,mtime_ticks,hash,ocr_mode,extractor FROM kn_files WHERE source_id=$s AND path=$p;";
+            cmd.CommandText = "SELECT id,size,mtime_ticks,hash,ocr_mode,extractor,tier FROM kn_files WHERE source_id=$s AND path=$p;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$p", path);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt32(4) != 0,
-                r.IsDBNull(5) ? string.Empty : r.GetString(5)) : null;
+                r.IsDBNull(5) ? string.Empty : r.GetString(5), r.GetString(6) == nameof(DocumentTier.Failed)) : null;
         }
     }
 
-    private (long id, string path, string extractor)? FindByHash(string sourceId, string hash, string excludePath)
+    private (long id, string path, string extractor, bool failed)? FindByHash(string sourceId, string hash, string excludePath)
     {
         lock (_gate)
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT id,path,extractor FROM kn_files WHERE source_id=$s AND hash=$h AND path<>$p ORDER BY id LIMIT 1;";
+            cmd.CommandText = "SELECT id,path,extractor,tier FROM kn_files WHERE source_id=$s AND hash=$h AND path<>$p ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
             using SqliteDataReader r = cmd.ExecuteReader();
-            return r.Read() ? (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2)) : null;
+            return r.Read() ? (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2), r.GetString(3) == nameof(DocumentTier.Failed)) : null;
         }
     }
 
