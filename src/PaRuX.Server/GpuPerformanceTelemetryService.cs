@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using PaRuX.Contracts;
@@ -94,9 +93,11 @@ public sealed class GpuPerformanceTelemetryService
     internal static readonly TimeSpan TopologyTimeout = TimeSpan.FromSeconds(5);
 
     internal static async Task<string?> GetTopologyTextAsync(
-        IEnumerable<string> candidates, NvidiaSmiProbe.Runner runner, TimeSpan timeout, CancellationToken ct)
+        IEnumerable<string> candidates, NvidiaSmiProbe.Runner runner, TimeSpan timeout, CancellationToken ct,
+        TimeProvider? timeProvider = null)
     {
-        NvidiaSmiProbe.NvidiaSmiQuery query = await NvidiaSmiProbe.QueryAsync(runner, candidates, "topo -m", timeout, ct)
+        NvidiaSmiProbe.NvidiaSmiQuery query = await NvidiaSmiProbe.QueryAsync(
+            runner, candidates, "topo -m", timeout, ct, timeProvider)
             .ConfigureAwait(false);
         return string.IsNullOrWhiteSpace(query.Stdout) ? null : query.Stdout.Trim();
     }
@@ -104,59 +105,29 @@ public sealed class GpuPerformanceTelemetryService
     public static bool IsBlackwellCapable(IEnumerable<GpuPerformanceTelemetryDto> gpus) =>
         gpus.Any(gpu => gpu.ComputeCapability >= 12.0);
 
-    private static async Task<string?> TryQueryAsync(string candidate, string[] fields, CancellationToken ct)
+    private static Task<string?> TryQueryAsync(string candidate, string[] fields, CancellationToken ct) =>
+        QueryFieldsAsync(candidate, fields, NvidiaSmiProbe.RunProcessAsync, ct);
+
+    // Candidate discovery and both telemetry field sets use the already bounded
+    // nvidia-smi subprocess runner, including its pipe caps and owned-child cleanup.
+    internal static async Task<string?> QueryFieldsAsync(
+        string candidate, string[] fields, NvidiaSmiProbe.Runner runner, CancellationToken ct,
+        TimeProvider? timeProvider = null)
     {
         string arguments = "--query-gpu=" + string.Join(',', fields) + " --format=csv,noheader,nounits";
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
-        Process? process = null;
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = candidate,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            foreach (string token in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                psi.ArgumentList.Add(token);
-
-            process = Process.Start(psi);
-            if (process == null) return null;
-            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
-            Task<string> stderrTask = process.StandardError.ReadToEndAsync(timeout.Token);
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            string stdout = await stdoutTask.ConfigureAwait(false);
-            await stderrTask.ConfigureAwait(false);
-            return process.ExitCode == 0 && !string.IsNullOrWhiteSpace(stdout) ? stdout : null;
+            NvidiaSmiProbe.NvidiaSmiRun run = await NvidiaSmiProbe.InvokeAsync(
+                runner, candidate, arguments, NvidiaSmiProbe.Timeout, ct, timeProvider).ConfigureAwait(false);
+            return run is { ExitCode: 0, TimedOut: false, StartFailure: null } &&
+                !string.IsNullOrWhiteSpace(run.Stdout) ? run.Stdout : null;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // Cancellation of ReadToEndAsync does not stop the child process. Ensure a stuck
-            // driver query cannot leave a background nvidia-smi process behind.
-            StopChildProcess(process);
-            if (ct.IsCancellationRequested) throw;
+            // A bounded pipe can cancel its sibling and the process wait on an
+            // incomplete read. That is no sample, not caller cancellation.
             return null;
         }
-        catch
-        {
-            StopChildProcess(process);
-            return null;
-        }
-        finally { process?.Dispose(); }
-    }
-
-    private static void StopChildProcess(Process? process)
-    {
-        try
-        {
-            if (process is not { HasExited: false }) return;
-            process.Kill(entireProcessTree: true);
-            process.WaitForExit(500);
-        }
-        catch { }
     }
 
     private static int? ParseInt(string value) =>

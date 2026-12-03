@@ -6,15 +6,87 @@ namespace PaRuX.Server.Tests;
 
 /// <summary>
 /// The topology query is bounded like the VRAM probe. A driver that never answers must not hold the diagnostic
-/// endpoint, and the child process is stopped at the deadline. The real process runner is used; only the
-/// arguments are replaced, with a PowerShell command that sleeps or answers, because nvidia-smi is not required.
+/// endpoint. Managed consumer tests use inert results and a manual deadline; separate Windows
+/// assertions exercise the real process runner with an owned stand-in, not actual nvidia-smi.
 /// </summary>
 public sealed class GpuTopologyBoundedTests
 {
+    private static readonly string[] Candidates = ["inert first candidate", "inert second candidate"];
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
+
+    [Fact]
+    public async Task Managed_topology_trims_boundary_whitespace_and_stops_after_the_first_answer()
+    {
+        var ran = new List<string>();
+        var text = await GpuPerformanceTelemetryService.GetTopologyTextAsync(Candidates,
+            (candidate, args, _) =>
+            {
+                ran.Add(candidate);
+                Assert.Equal("topo -m", args);
+                return Task.FromResult(ScriptedNvidiaSmi.Exit(0, " \nGPU0  X\nGPU1  PIX \r\n"));
+            }, Deadline, default, new ManualTimeProvider());
+
+        Assert.Equal("GPU0  X\nGPU1  PIX", text);
+        Assert.Equal(Candidates[0], Assert.Single(ran));
+    }
+
+    [Fact]
+    public async Task Managed_topology_retries_the_expected_candidate_after_an_access_start_failure()
+    {
+        var ran = new List<string>();
+        var text = await GpuPerformanceTelemetryService.GetTopologyTextAsync(Candidates,
+            (candidate, args, _) =>
+            {
+                Assert.Equal("topo -m", args);
+                ran.Add(candidate);
+                return Task.FromResult(candidate == Candidates[0]
+                    ? ScriptedNvidiaSmi.StartFailed("fixture access refused")
+                    : ScriptedNvidiaSmi.Exit(0, "\nGPU0\n"));
+            }, Deadline, default, new ManualTimeProvider());
+
+        Assert.Equal("GPU0", text);
+        Assert.Equal(Candidates, ran);
+    }
+
+    [Fact]
+    public async Task Managed_topology_timeout_does_not_wait_for_an_uncooperative_runner_or_try_again()
+    {
+        var clock = new ManualTimeProvider();
+        var abandoned = new TaskCompletionSource<NvidiaSmiProbe.NvidiaSmiRun>();
+        var runner = new ScriptedNvidiaSmi((_, _, _) => abandoned.Task);
+        Task<string?> result = GpuPerformanceTelemetryService.GetTopologyTextAsync(
+            Candidates, runner.Run, Deadline, default, clock);
+        try
+        {
+            clock.AdvanceBy(Deadline - TimeSpan.FromMilliseconds(1));
+            Assert.False(result.IsCompleted);
+            clock.AdvanceBy(TimeSpan.FromMilliseconds(1));
+            Assert.Null(await result.WaitAsync(Watchdog));
+            Assert.Equal(1, runner.Calls);
+            Assert.False(abandoned.Task.IsCompleted);
+        }
+        finally { abandoned.TrySetResult(ScriptedNvidiaSmi.Exit(0, "late fixture reply")); }
+        Assert.Null(await result);
+    }
+
+    [Fact]
+    public async Task Managed_topology_caller_cancellation_remains_cancellation_without_trying_another_candidate()
+    {
+        using var caller = new CancellationTokenSource();
+        var runner = new ScriptedNvidiaSmi(ScriptedNvidiaSmi.HangUntilCancelled);
+        Task<string?> result = GpuPerformanceTelemetryService.GetTopologyTextAsync(
+            Candidates, runner.Run, Deadline, caller.Token, new ManualTimeProvider());
+        Assert.Equal(1, runner.Calls);
+        caller.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => result.WaitAsync(Watchdog));
+        Assert.Equal(1, runner.Calls);
+    }
+
     private static string PowerShellExecutable() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
 
-    [Fact]
+    [WindowsFact("The owned subprocess fixture requires Windows PowerShell; no driver or hardware test runs here.")]
     public async Task A_topology_query_that_never_answers_returns_null_and_stops_its_child_at_the_deadline()
     {
         string childPidFile = Path.Combine(Path.GetTempPath(), "parux-topology-" + Guid.NewGuid().ToString("N") + ".pid");
@@ -67,7 +139,7 @@ public sealed class GpuTopologyBoundedTests
         try { Process.GetProcessById(processId.Value).Kill(entireProcessTree: true); } catch { }
     }
 
-    [Fact]
+    [WindowsFact("The owned subprocess fixture requires Windows PowerShell; no driver or hardware test runs here.")]
     public async Task A_topology_query_returns_the_output_of_a_driver_that_answers()
     {
         NvidiaSmiProbe.Runner answeringDriver = (candidate, _, token) =>
