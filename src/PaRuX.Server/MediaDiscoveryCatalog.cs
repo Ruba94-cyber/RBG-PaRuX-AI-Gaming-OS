@@ -150,10 +150,11 @@ internal sealed class MediaDiscoveryStore
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (MediaDiscoveredCandidate c in catalog.Candidates)
         {
-            if (c is null || !ModelDiscoveryIdentity.IsSafeRepoId(c.RepoId) || !RevisionPattern.IsMatch(c.Revision ?? string.Empty)
+            if (c is null || !ModelDiscoveryIdentity.IsSafeRepoId(c.RepoId)
+                || c.Revision is not { } revision || !RevisionPattern.IsMatch(revision)
                 || !ModelDiscoveryIdentity.IsSafeRepoFilePath(c.Path) || !c.Path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
                 || c.FileName != c.Path[(c.Path.LastIndexOf('/') + 1)..] || c.SizeBytes <= 0
-                || c.Key != MediaDiscoveredCandidate.MakeKey(c.RepoId, c.Revision, c.Path) || !keys.Add(c.Key)
+                || c.Key != MediaDiscoveredCandidate.MakeKey(c.RepoId, revision, c.Path) || !keys.Add(c.Key)
                 || c.Lane is not ("standard" or "uncensored") || (c.Lane == "uncensored" && string.IsNullOrWhiteSpace(c.LaneEvidence))
                 || !MediaCatalogue.CapabilityIds.Contains(c.Capability) || string.IsNullOrWhiteSpace(c.RegistryFamilyId)
                 || (c.Sha256 is not null && !Sha256Pattern.IsMatch(c.Sha256))

@@ -152,9 +152,10 @@ public sealed class VerifierService
             UiVerificationEvidenceGate.Decision retained;
             try
             {
-                string snapshotId = UiVerificationEvidenceGate.ReadSnapshotId(task.ResultJson!);
-                retained = UiVerificationEvidenceGate.ValidatePersistedSnapshot(
-                    task.Id, snapshotId, _visualSnapshots.GetSnapshot(snapshotId));
+                string? snapshotId = UiVerificationEvidenceGate.ReadSnapshotId(task.ResultJson!);
+                VisualSnapshotDto? snapshot = string.IsNullOrWhiteSpace(snapshotId)
+                    ? null : _visualSnapshots.GetSnapshot(snapshotId);
+                retained = UiVerificationEvidenceGate.ValidatePersistedSnapshot(task.Id, snapshotId, snapshot);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
