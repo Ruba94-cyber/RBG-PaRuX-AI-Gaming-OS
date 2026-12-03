@@ -263,6 +263,7 @@ namespace PaRuX
             WorkspaceNavigationOrder.CreateAutomationId => CreateNavItem,
             WorkspaceNavigationOrder.ProjectsAutomationId => ProjectsNavItem,
             WorkspaceNavigationOrder.GameLibraryAutomationId => GameLibraryNavItem,
+            WorkspaceNavigationOrder.DocumentSearchAutomationId => DocumentSearchNavItem,
             WorkspaceNavigationOrder.ModelHubAutomationId => ModelHubNavItem,
             WorkspaceNavigationOrder.ModelRoutingAutomationId => ModelRoutingNavItem,
             WorkspaceNavigationOrder.LifecycleAutomationId => LifecycleNavItem,
