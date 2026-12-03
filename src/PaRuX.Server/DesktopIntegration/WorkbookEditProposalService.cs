@@ -12,14 +12,20 @@ namespace PaRuX.Server.DesktopIntegration;
 public sealed class WorkbookEditProposalService
 {
     private const int MaxWorkbookBytes = 8 * 1024 * 1024;
+    private static readonly TimeSpan PendingLifetime = TimeSpan.FromMinutes(30);
     private readonly DocumentWriteService _documents;
+    private readonly TimeProvider _clock;
     private readonly object _gate = new();
     private readonly SemaphoreSlim _proposalAdmission = new(1, 1);
     private readonly Dictionary<string, Pending> _pending = new(StringComparer.Ordinal);
     private sealed record Pending(string Folder, string SourcePath, byte[] SourceHash,
-        byte[] Candidate, WorkbookEditProposal Preview, DateTime Expires, string TurnId, bool Ready);
+        byte[] Candidate, WorkbookEditProposal Preview, long CreatedTimestamp, string TurnId, bool Ready);
 
-    public WorkbookEditProposalService(DocumentWriteService documents) => _documents = documents;
+    public WorkbookEditProposalService(DocumentWriteService documents, TimeProvider? clock = null)
+    {
+        _documents = documents;
+        _clock = clock ?? TimeProvider.System;
+    }
     public static bool ValidConversation([NotNullWhen(true)] string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 128 && !value.Any(char.IsControl);
 
     public WorkbookEditProposal Propose(string conversation, string sourceName, string outputName, WorkbookContent patch, CancellationToken ct, string? turnId = null)
@@ -73,7 +79,7 @@ public sealed class WorkbookEditProposalService
             Prune();
             if (_pending.ContainsKey(conversation)) throw new InvalidOperationException("Review or discard the existing workbook proposal first.");
             if (_pending.Count >= 4) throw new InvalidOperationException("Too many pending workbook proposals.");
-            _pending[conversation] = new(folder, sourcePath, SHA256.HashData(source), result.Bytes, preview, DateTime.UtcNow.AddMinutes(30), turnId ?? "", turnId == null);
+            _pending[conversation] = new(folder, sourcePath, SHA256.HashData(source), result.Bytes, preview, _clock.GetTimestamp(), turnId ?? "", turnId == null);
         }
         return preview;
     }
@@ -111,6 +117,7 @@ public sealed class WorkbookEditProposalService
     {
         lock (_gate)
         {
+            Prune();
             foreach (var pair in _pending.Where(x => x.Value.TurnId == turnId).ToArray())
                 if (success) _pending[pair.Key] = pair.Value with { Ready = true };
                 else _pending.Remove(pair.Key);
@@ -149,7 +156,15 @@ public sealed class WorkbookEditProposalService
                 throw new InvalidDataException("Workbook expands beyond the review limit.");
         }
     }
-    private void Prune() { foreach (string key in _pending.Where(x => x.Value.Expires <= DateTime.UtcNow).Select(x => x.Key).ToArray()) _pending.Remove(key); }
+    private void Prune()
+    {
+        if (_pending.Count == 0) return;
+        long now = _clock.GetTimestamp();
+        foreach (string key in _pending
+            .Where(x => _clock.GetElapsedTime(x.Value.CreatedTimestamp, now) >= PendingLifetime)
+            .Select(x => x.Key).ToArray())
+            _pending.Remove(key);
+    }
     private static void RejectReparse(string path)
     {
         for (string? current = Path.GetFullPath(path); current != null; current = Path.GetDirectoryName(current))
