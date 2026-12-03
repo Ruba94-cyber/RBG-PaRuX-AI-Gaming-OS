@@ -66,6 +66,8 @@ public sealed class MeetingSettingsStore
     }
 }
 
+public enum MeetingCancellationOutcome { NotFound, Pending, Completed, CleanupFailed }
+
 public sealed record MeetingInfo(string Id, string Title, string State, DateTime StartedUtc, int Chunks, int Characters,
     string NotesState, string? NotesReason, string? KnowledgeSourceId, string Folder);
 
@@ -95,7 +97,11 @@ public sealed class MeetingAssistantService
 
     private sealed class Session
     {
-        public string Id = string.Empty, Title = string.Empty, Language = string.Empty, State = "recording", NotesState = "none";
+        public string Id = string.Empty, Title = string.Empty, Language = string.Empty, NotesState = "none";
+        public volatile string State = "recording";
+        public volatile bool CancelRequested;
+        public bool Publishing;
+        public TaskCompletionSource<MeetingCancellationOutcome>? Cancellation;
         public string? NotesReason, KnowledgeSourceId;
         public DateTime StartedUtc;
         public int Chunks, Characters;
@@ -128,7 +134,7 @@ public sealed class MeetingAssistantService
         if (lang.Length > 8 || lang.Any(c => !(char.IsAsciiLetter(c) || c == '-'))) throw new MeetingException("invalid_language", "The language must be a short code such as en or it.");
         lock (_gate)
         {
-            if (_sessions.Values.Any(s => s.State == "recording")) throw new MeetingException("already_recording", "A meeting is already being recorded. Finish or cancel it first.", 409);
+            if (_sessions.Values.Any(s => s.State is "recording" or "summarising" or "cancelling" or "cancel_cleanup_failed")) throw new MeetingException("already_recording", "A meeting is already being recorded. Finish or cancel it first.", 409);
             string id = Guid.NewGuid().ToString("N");
             var s = new Session { Id = id, Title = cleanTitle, Language = lang, StartedUtc = DateTime.UtcNow };
             Directory.CreateDirectory(NotesFolder(id));
@@ -148,6 +154,7 @@ public sealed class MeetingAssistantService
         await s.Busy.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            EnsureNotCancelled(s);
             if (s.State != "recording") throw new MeetingException("not_recording", "This meeting is not recording.", 409);
             if (s.Chunks >= MaxChunks) throw new MeetingException("too_long", "This meeting reached the maximum length. Finish it to save the notes.", 409);
             if (s.Characters >= MaxTranscriptCharacters) throw new MeetingException("too_long", "The transcript reached its size limit. Finish the meeting to save the notes.", 409);
@@ -163,6 +170,7 @@ public sealed class MeetingAssistantService
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new MeetingException("cancelled", "The meeting was cancelled.", 409); }
             catch (InvalidDataException ex) { throw new MeetingException("bad_audio", ex.Message); }
             catch (InvalidOperationException ex) { throw new MeetingException("speech_unavailable", ex.Message, 503); }
+            EnsureNotCancelled(s);
             string text = (response.Text ?? string.Empty).Trim();
             if (text.Length > 0)
             {
@@ -185,11 +193,18 @@ public sealed class MeetingAssistantService
         await s.Busy.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            EnsureNotCancelled(s);
             if (s.State != "recording") throw new MeetingException("not_recording", "This meeting is not recording.", 409);
-            s.State = "summarising";
+            lock (_gate)
+            {
+                EnsureNotCancelled(s);
+                s.State = "summarising";
+            }
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, s.Cts.Token);
             string transcript = File.Exists(TranscriptPath(id)) ? File.ReadAllText(TranscriptPath(id)) : string.Empty;
             if (transcript.Trim().Length == 0)
             {
+                BeginPublishing(s);
                 s.State = "finished"; s.NotesState = "none"; s.NotesReason = "empty_transcript";
                 Write(s);
                 return Info(s);
@@ -200,14 +215,17 @@ public sealed class MeetingAssistantService
             {
                 try
                 {
-                    string notes = await WriteNotesAsync(s.Title, transcript, ct).ConfigureAwait(false);
+                    string notes = await WriteNotesAsync(s.Title, transcript, linked.Token).ConfigureAwait(false);
+                    EnsureNotCancelled(s);
                     File.WriteAllText(NotesPath(id), "# " + s.Title + "\n\nMeeting of " + s.StartedUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                         + " (notes written by the local model from the transcript; check them against the transcript)\n\n" + notes + "\n", new UTF8Encoding(false));
                     s.NotesState = "written"; s.NotesReason = null;
                 }
+                catch (OperationCanceledException) when (s.CancelRequested) { EnsureNotCancelled(s); throw; }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { s.NotesState = "unavailable"; s.NotesReason = "model_timeout"; }
-                catch (MeetingException ex) { s.NotesState = "unavailable"; s.NotesReason = ex.Code; }
+                catch (MeetingException ex) when (ex.Code != "cancelled") { s.NotesState = "unavailable"; s.NotesReason = ex.Code; }
             }
+            BeginPublishing(s);
             s.State = "finished";
             if (addToKnowledge && _registerKnowledge != null)
             {
@@ -217,22 +235,88 @@ public sealed class MeetingAssistantService
             Write(s);
             return Info(s);
         }
+        finally
+        {
+            lock (_gate) s.Publishing = false;
+            s.Busy.Release();
+        }
+    }
+
+    private void BeginPublishing(Session s)
+    {
+        lock (_gate)
+        {
+            EnsureNotCancelled(s);
+            // From here Finish may create a Knowledge source. Do not accept a discard
+            // concurrently with that handoff; callers can delete the completed meeting.
+            s.Publishing = true;
+        }
+    }
+
+    private static void EnsureNotCancelled(Session s)
+    {
+        if (s.CancelRequested) throw new MeetingException("cancelled", "The meeting was cancelled.", 409);
+    }
+
+    public MeetingCancellationOutcome Cancel(string id)
+    {
+        Session s;
+        TaskCompletionSource<MeetingCancellationOutcome> completion;
+        Task notifications;
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out Session? owned)) return MeetingCancellationOutcome.NotFound;
+            s = owned;
+            if (s.Publishing) throw new MeetingException("meeting_busy", "The meeting is being saved. Wait for it to finish before deleting it.", 409);
+            if (s.State is "finished" or "cancelled") return MeetingCancellationOutcome.NotFound;
+            if (s.Cancellation is { } current) return CompletedOrPending(current.Task);
+            completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            s.Cancellation = completion;
+            s.CancelRequested = true;
+            s.State = "cancelling";
+            // CancelAsync signals immediately without running provider callbacks under the service gate.
+            notifications = s.Cts.CancelAsync();
+        }
+
+        _ = FinishCancellationAsync(s, completion, notifications);
+        return CompletedOrPending(completion.Task);
+    }
+
+    private static MeetingCancellationOutcome CompletedOrPending(Task<MeetingCancellationOutcome> task) =>
+        task.IsCompletedSuccessfully ? task.Result : MeetingCancellationOutcome.Pending;
+
+    private async Task FinishCancellationAsync(Session s, TaskCompletionSource<MeetingCancellationOutcome> completion, Task notifications)
+    {
+        try { await notifications.ConfigureAwait(false); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Meeting cancellation callback failed: " + ex.GetType().Name); }
+
+        await s.Busy.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            string folder = Path.Combine(_root, s.Id);
+            try { Directory.Delete(folder, recursive: true); }
+            catch (DirectoryNotFoundException) when (!File.Exists(folder)) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                lock (_gate)
+                {
+                    s.State = "cancel_cleanup_failed";
+                    s.Cancellation = null; // explicit retry can finish removing the same session
+                    completion.SetResult(MeetingCancellationOutcome.CleanupFailed);
+                }
+                return;
+            }
+            lock (_gate)
+            {
+                s.State = "cancelled";
+                _sessions.Remove(s.Id);
+                completion.SetResult(MeetingCancellationOutcome.Completed);
+            }
+        }
         finally { s.Busy.Release(); }
     }
 
-    public bool Cancel(string id)
-    {
-        Session? s;
-        lock (_gate) _sessions.TryGetValue(id, out s);
-        if (s == null || s.State is "finished" or "cancelled") return false;
-        s.Cts.Cancel();
-        s.State = "cancelled";
-        TryDeleteFolder(id);
-        lock (_gate) _sessions.Remove(id);
-        return true;
-    }
-
-    /// <summary>Deletes the transcript, notes and the knowledge source of a meeting. Nothing is kept.</summary>
+    /// <summary>Deletes the transcript, notes and the knowledge source of an idle meeting.</summary>
     public bool Delete(string id)
     {
         Session? s;
@@ -242,17 +326,25 @@ public sealed class MeetingAssistantService
         try
         {
             lock (_gate)
-                if (!ReferenceEquals(_sessions.GetValueOrDefault(id), s)) return false;
-            if (s.KnowledgeSourceId != null) _unregisterKnowledge?.Invoke(s.KnowledgeSourceId);
-            if (s.State == "recording") Cancel(id);
-            else
             {
-                TryDeleteFolder(id);
-                lock (_gate) _sessions.Remove(id);
+                if (!ReferenceEquals(_sessions.GetValueOrDefault(id), s)) return false;
+                if (s.CancelRequested) throw new KnowledgeIndexBusyException();
+                s.Publishing = true;
+            }
+            if (s.KnowledgeSourceId != null) _unregisterKnowledge?.Invoke(s.KnowledgeSourceId);
+            TryDeleteFolder(id);
+            lock (_gate)
+            {
+                s.State = "cancelled";
+                _sessions.Remove(id);
             }
             return true;
         }
-        finally { s.Busy.Release(); }
+        finally
+        {
+            lock (_gate) s.Publishing = false;
+            s.Busy.Release();
+        }
     }
 
     public IReadOnlyList<MeetingInfo> List()

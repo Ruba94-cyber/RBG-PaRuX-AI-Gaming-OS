@@ -80,7 +80,23 @@ public static class MeetingEndpoints
         }).RequireDesktopOwner();
 
         app.MapPost("/api/v1/meetings/{id}/cancel", (string id, MeetingAssistantService svc) =>
-            svc.Cancel(id) ? Results.NoContent() : Results.NotFound(new { error = "No recording meeting with that id." })).RequireDesktopOwner();
+        {
+            try
+            {
+                return svc.Cancel(id) switch
+                {
+                    MeetingCancellationOutcome.Completed => Results.NoContent(),
+                    MeetingCancellationOutcome.Pending => Results.Accepted(value: new { state = "cancelling" }),
+                    MeetingCancellationOutcome.CleanupFailed => Results.Json(new
+                    {
+                        error = "The meeting stopped, but its files could not be removed. Retry discarding it.",
+                        code = "meeting_discard_incomplete"
+                    }, statusCode: StatusCodes.Status500InternalServerError),
+                    _ => Results.NotFound(new { error = "No recording meeting with that id." })
+                };
+            }
+            catch (MeetingException ex) { return Refuse(ex); }
+        }).RequireDesktopOwner();
 
         app.MapGet("/api/v1/meetings/{id}/notes", (string id, MeetingAssistantService svc) =>
             svc.Read(id) is { } r ? Results.Ok(new { notes = r.Notes, transcript = r.Transcript }) : Results.NotFound(new { error = "Meeting not found." })).RequireDesktopOwner();

@@ -288,8 +288,10 @@ namespace PaRuX.Views
                 }
                 else
                 {
-                    await CoreJson.SendAsync(HttpMethod.Post, "/api/v1/meetings/" + id + "/cancel", null, CancellationToken.None);
-                    _meetStatus.Text = T("Discarded. Nothing was kept.", "Scartata. Non è stato conservato nulla.");
+                    JsonElement result = await CoreJson.SendAsync(HttpMethod.Post, "/api/v1/meetings/" + id + "/cancel", null, CancellationToken.None);
+                    _meetStatus.Text = CoreJson.Str(result, "state") == "cancelling"
+                        ? T("Stopping. Meeting files will be removed after the active work stops.", "Interruzione in corso. I file verranno rimossi quando termina l’operazione in corso.")
+                        : T("Discarded. Nothing was kept.", "Scartata. Non è stato conservato nulla.");
                 }
             }
             catch (Exception ex) { _meetStatus.Text = T("Could not finish: ", "Impossibile concludere: ") + ex.Message; }
@@ -358,9 +360,17 @@ namespace PaRuX.Views
             foreach (JsonElement m in list.EnumerateArray().Where(x => CoreJson.Str(x, "state") != "recording"))
             {
                 string id = CoreJson.Str(m, "id");
-                var text = new TextBlock { Text = CoreJson.Str(m, "title") + " · " + CoreJson.Str(m, "notesState") + " · " + CoreJson.Int(m, "characters") + T(" chars", " car."), VerticalAlignment = VerticalAlignment.Center };
+                string state = CoreJson.Str(m, "state");
+                string label = state == "cancelling" ? T("Stopping", "Interruzione in corso")
+                    : state == "cancel_cleanup_failed" ? T("Discard incomplete", "Eliminazione incompleta")
+                    : CoreJson.Str(m, "notesState");
+                var text = new TextBlock { Text = CoreJson.Str(m, "title") + " · " + label + " · " + CoreJson.Int(m, "characters") + T(" chars", " car."), VerticalAlignment = VerticalAlignment.Center };
                 var open = new Button { Content = T("Show", "Mostra") };
-                var del = new Button { Content = T("Delete", "Elimina") };
+                var del = new Button
+                {
+                    Content = state == "cancel_cleanup_failed" ? T("Retry discard", "Riprova a scartare") : T("Delete", "Elimina"),
+                    IsEnabled = state != "cancelling"
+                };
                 var body = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed, FontSize = 12 };
                 open.Click += async (_, _) =>
                 {
@@ -375,7 +385,14 @@ namespace PaRuX.Views
                 };
                 del.Click += async (_, _) =>
                 {
-                    try { await CoreJson.SendAsync(HttpMethod.Delete, "/api/v1/meetings/" + id, null, CancellationToken.None); await ListAsync(); }
+                    try
+                    {
+                        if (state == "cancel_cleanup_failed")
+                            await CoreJson.SendAsync(HttpMethod.Post, "/api/v1/meetings/" + id + "/cancel", null, CancellationToken.None);
+                        else
+                            await CoreJson.SendAsync(HttpMethod.Delete, "/api/v1/meetings/" + id, null, CancellationToken.None);
+                        await ListAsync();
+                    }
                     catch (Exception ex) { _meetStatus.Text = ex.Message; }
                 };
                 var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

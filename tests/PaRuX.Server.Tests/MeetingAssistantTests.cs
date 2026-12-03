@@ -159,7 +159,7 @@ public sealed class MeetingAssistantTests : IDisposable
         MeetingInfo m = b.Svc.Start("one", null);
         Assert.Equal("already_recording", Assert.Throws<MeetingException>(() => b.Svc.Start("two", null)).Code);
         await b.Svc.AddChunkAsync(m.Id, Audio(), "a.wav", 0, CancellationToken.None);
-        Assert.True(b.Svc.Cancel(m.Id));
+        Assert.Equal(MeetingCancellationOutcome.Completed, b.Svc.Cancel(m.Id));
         Assert.False(Directory.Exists(Path.Combine(_root, "notes", m.Id)));
         Assert.Empty(b.Svc.List());
         Assert.NotNull(b.Svc.Start("two", null));
@@ -173,7 +173,7 @@ public sealed class MeetingAssistantTests : IDisposable
         Assert.Equal("empty_audio", (await Assert.ThrowsAsync<MeetingException>(() => b.Svc.AddChunkAsync(m.Id, Array.Empty<byte>(), "a.wav", 0, CancellationToken.None))).Code);
         Assert.Equal("chunk_too_large", (await Assert.ThrowsAsync<MeetingException>(() =>
             b.Svc.AddChunkAsync(m.Id, new byte[MeetingAssistantService.MaxChunkBytes + 1], "a.wav", 0, CancellationToken.None))).Code);
-        Assert.True(b.Svc.Cancel(m.Id));
+        Assert.Equal(MeetingCancellationOutcome.Completed, b.Svc.Cancel(m.Id));
         Assert.Equal("invalid_language", Assert.Throws<MeetingException>(() => b.Svc.Start("x", "../etc")).Code);
         Assert.Equal("not_found", (await Assert.ThrowsAsync<MeetingException>(() => b.Svc.AddChunkAsync("nope", Audio(), "a.wav", 0, CancellationToken.None))).Code);
         Assert.Empty(b.Seen);
