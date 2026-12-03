@@ -144,7 +144,12 @@ internal sealed class StreamingModeService
     public StreamingStatus Status()
     {
         lock (_gate)
-            return new(_state, _message, _owned is not null, _journal.Pending(JournalOwner).Count > 0, _steps.ToArray());
+        {
+            // A timed-out startup call may still hold the journal lock inside a native driver.
+            // Status must remain readable and conservatively report pending until recovery exits.
+            bool pending = _recovering || _journal.Pending(JournalOwner).Count > 0;
+            return new(_state, _message, _owned is not null, pending, _steps.ToArray());
+        }
     }
 
     /// <summary>Call at app start: restores display changes a crashed streaming session left behind.</summary>
@@ -178,7 +183,9 @@ internal sealed class StreamingModeService
         {
             if (_state is StreamingState.Starting or StreamingState.Active or StreamingState.Stopping)
                 throw new InvalidOperationException("Streaming mode is already " + _state.ToString().ToLowerInvariant() + ".");
-            if (_recovering || _pendingApply != null || _pendingRestore != null || _owned != null ||
+            if (_recovering)
+                throw new InvalidOperationException("Display recovery is still running. Try again when it finishes.");
+            if (_pendingApply != null || _pendingRestore != null || _owned != null ||
                 _journal.Pending(JournalOwner).Count > 0)
                 throw new InvalidOperationException("A previous session still has pending recovery. Use Stop before starting again.");
             _state = StreamingState.Starting; _steps.Clear(); _owned = null; _message = "Starting streaming mode.";

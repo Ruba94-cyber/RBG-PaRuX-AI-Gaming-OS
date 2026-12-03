@@ -256,9 +256,9 @@ public sealed class StreamingModeIntegrationTests : IDisposable
 
     // ---- startup recovery wiring ----
 
-    private DisplayChangeJournal SeedJournal(int entries)
+    private DisplayChangeJournal SeedJournal(int entries, string? path = null)
     {
-        var journal = new DisplayChangeJournal(JournalPath);
+        var journal = new DisplayChangeJournal(path ?? JournalPath);
         for (int i = 0; i < entries; i++)
             journal.Begin(new DisplayJournalEntry("id" + i, DisplayChangeKind.Resolution, "D1", "1920,1080,60,32,0,0", "x", DateTime.UtcNow, StreamingModeService.JournalOwner));
         return journal;
@@ -291,14 +291,69 @@ public sealed class StreamingModeIntegrationTests : IDisposable
     {
         DisplayChangeJournal journal = SeedJournal(1);
         using var release = new ManualResetEventSlim();
-        var hang = new StreamingModeService(new FakeHost(), new ScriptedController { OnRestore = _ => { release.Wait(5000); return RestoreOutcome.Restored; } }, journal, TimeSpan.FromSeconds(1));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hang = new StreamingModeService(new FakeHost(), new ScriptedController
+        {
+            OnRestore = _ =>
+            {
+                entered.SetResult();
+                return release.Wait(TimeSpan.FromSeconds(5)) ? RestoreOutcome.Restored : RestoreOutcome.Failed;
+            }
+        }, journal, TimeSpan.FromSeconds(1));
         var log = new MemoryLogger();
-        Assert.Equal(StreamingRecoveryOutcome.TimedOut, await StreamingStartupRecovery.RunAsync(hang, log, TimeSpan.FromMilliseconds(150)));
-        Assert.Contains(log.Lines, l => l.Level == LogLevel.Warning && l.Text.Contains("did not finish"));
-        release.Set();
+        Task<StreamingRecoveryOutcome> attempt = StreamingStartupRecovery.RunAsync(hang, log, TimeSpan.FromMilliseconds(150));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(StreamingRecoveryOutcome.TimedOut, await attempt);
+            Assert.Contains(log.Lines, l => l.Level == LogLevel.Warning && l.Text.Contains("did not finish"));
+        }
+        finally { release.Set(); }
 
-        var boom = new StreamingModeService(new FakeHost(), new ScriptedController { OnRestore = _ => throw new NotSupportedException("x") }, SeedJournal(1), TimeSpan.FromSeconds(1));
+        // WaitAsync bounded the caller, not the old driver work. Drain that journal before cleanup,
+        // and use a separate file for the throwing adapter rather than reusing its pending ID.
+        Assert.Empty(await Task.Run(() => journal.Pending()).WaitAsync(TimeSpan.FromSeconds(5)));
+        var boom = new StreamingModeService(new FakeHost(), new ScriptedController { OnRestore = _ => throw new NotSupportedException("x") },
+            SeedJournal(1, Path.Combine(_dir, "throwing-journal.json")), TimeSpan.FromSeconds(1));
         Assert.Equal(StreamingRecoveryOutcome.Failed, await StreamingStartupRecovery.RunAsync(boom, new MemoryLogger(), TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task Status_remains_responsive_and_reports_pending_while_native_recovery_is_busy()
+    {
+        DisplayChangeJournal journal = SeedJournal(1);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var svc = new StreamingModeService(new FakeHost(), new ScriptedController
+        {
+            OnRestore = _ =>
+            {
+                entered.SetResult();
+                return release.Wait(TimeSpan.FromSeconds(10)) ? RestoreOutcome.Restored : RestoreOutcome.Failed;
+            }
+        }, journal, TimeSpan.FromSeconds(1));
+        Task<DisplayRecoveryReport> recovery = Task.Run(svc.RecoverAfterCrash);
+        Task<StreamingStatus>? read = null;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            read = Task.Run(svc.Status);
+            StreamingStatus whileRestoring = await read.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(whileRestoring.DisplayRestorePending);
+            var denied = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                svc.StartAsync(new StreamingStartRequest(false, null, false), CancellationToken.None));
+            Assert.Contains("still running", denied.Message);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StopAsync());
+        }
+        finally
+        {
+            release.Set();
+            await recovery.WaitAsync(TimeSpan.FromSeconds(5));
+            if (read is not null) await read.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        Assert.True((await recovery).Clean);
+        Assert.False(svc.Status().DisplayRestorePending);
+        Assert.Empty(journal.Pending());
     }
 
     [Fact]
