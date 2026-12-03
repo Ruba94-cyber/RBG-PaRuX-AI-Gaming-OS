@@ -48,23 +48,8 @@ public sealed partial class GameSaveBackupService
             string ready = Path.Combine(parent, preparation.OperationId.ToString("N"));
             RequireProtectedDirectory(ready);
 
-            StagedManifest manifest;
-            await using (var file = OpenProtectedStageFile(ready, "manifest.json"))
-            {
-                if (file.Length is < 1 or > MaxManifestBytes) throw InvalidPreparation();
-                byte[] bytes = new byte[(int)file.Length];
-                await file.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
-                if (file.ReadByte() != -1 || !DigestMatches(Convert.ToHexString(SHA256.HashData(bytes)), preparation.ManifestSha256))
-                    throw InvalidPreparation();
-                try { manifest = JsonSerializer.Deserialize<StagedManifest>(bytes, ScopedStagingJson) ?? throw InvalidPreparation(); }
-                catch (JsonException) { throw InvalidPreparation(); }
-            }
-
-            if (manifest.Version != 1 || manifest.OperationId != preparation.OperationId ||
-                !DigestMatches(manifest.ReviewedFingerprint, ownerReviewedFingerprint) ||
-                manifest.Files is not { Length: > 0 and <= ScopedReviewFiles } ||
-                manifest.Files.Any(item => item?.Change is null))
-                throw InvalidPreparation();
+            StagedManifest manifest = await ReadApprovedScopedManifestAsync(ready, preparation,
+                ownerReviewedFingerprint, token).ConfigureAwait(false);
             var reviewed = Review.Build(manifest.GameId, manifest.ArchiveId, manifest.ArchiveSha256, manifest.Destination,
                 manifest.Files.Select(item => item.Change));
             if (!reviewed.MatchesReview(ownerReviewedFingerprint) ||
@@ -131,6 +116,26 @@ public sealed partial class GameSaveBackupService
             }
         }
         finally { _restoreGate.Release(); }
+    }
+
+    private static async Task<StagedManifest> ReadApprovedScopedManifestAsync(string ready,
+        ScopedRestorePreparation preparation, string ownerReviewedFingerprint, CancellationToken token)
+    {
+        await using var file = OpenProtectedStageFile(ready, "manifest.json");
+        if (file.Length is < 1 or > MaxManifestBytes) throw InvalidPreparation();
+        byte[] bytes = new byte[(int)file.Length];
+        await file.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        if (file.ReadByte() != -1 || !DigestMatches(Convert.ToHexString(SHA256.HashData(bytes)), preparation.ManifestSha256))
+            throw InvalidPreparation();
+        StagedManifest manifest;
+        try { manifest = JsonSerializer.Deserialize<StagedManifest>(bytes, ScopedStagingJson) ?? throw InvalidPreparation(); }
+        catch (JsonException) { throw InvalidPreparation(); }
+        if (manifest.Version != 1 || manifest.OperationId != preparation.OperationId ||
+            !DigestMatches(manifest.ReviewedFingerprint, ownerReviewedFingerprint) ||
+            manifest.Files is not { Length: > 0 and <= ScopedReviewFiles } ||
+            manifest.Files.Any(item => item?.Change is null))
+            throw InvalidPreparation();
+        return manifest;
     }
 
     private static void RequireProtectedDirectory(string directory)
