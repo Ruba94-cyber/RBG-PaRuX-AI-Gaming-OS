@@ -523,7 +523,9 @@ public sealed class ChatProxyService
             await using Stream stream = await upstream.Content.ReadAsStreamAsync(cancellationToken);
             using var reader = new StreamReader(stream, Encoding.UTF8);
 
-            if (considerFallback) await StreamWithFallbackAsync(reader, request, downstream, cancellationToken);
+            if (considerFallback)
+                await StreamWithFallbackAsync(reader, downstream,
+                    ct => TryEscalateAndRestartAsync(request, downstream, ct), cancellationToken);
             else await PumpRawAsync(reader, downstream, cancellationToken);
         }
     }
@@ -1179,8 +1181,9 @@ public sealed class ChatProxyService
             MaxMcpToolResultCharactersPerTurn);
     }
 
-    private async Task StreamWithFallbackAsync(
-        StreamReader reader, ChatCompletionRequest request, HttpResponse downstream, CancellationToken cancellationToken)
+    internal static async Task StreamWithFallbackAsync(
+        TextReader reader, HttpResponse downstream, Func<CancellationToken, Task<bool>> tryEscalateAndRestart,
+        CancellationToken cancellationToken)
     {
         var pending = new List<string>();
         var plainText = new StringBuilder();
@@ -1188,9 +1191,13 @@ public sealed class ChatProxyService
         int pendingCharacters = 0;
         var bounded = new BoundedSseLineReader(reader);
 
-        while (await bounded.ReadLineAsync(cancellationToken) is { } line)
+        while (await bounded.ReadFramedLineAsync(cancellationToken) is { } frame)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // Do not enqueue an unframed [DONE]: FlushPendingAsync and the
+            // raw handoff normalize newlines for ordinary chunks.
+            if (IsUnterminatedDone(frame)) break;
+            string line = frame.Text;
             if (pending.Count == MaxPendingRefusalLines || line.Length + 1 > MaxPendingRefusalCharacters - pendingCharacters)
             {
                 // Uninformative prelude traffic must not pin unbounded memory before the first token.
@@ -1245,7 +1252,7 @@ public sealed class ChatProxyService
             if (verdict != RefusalHold.Verdict.Hold)
             {
                 if (verdict == RefusalHold.Verdict.Escalate
-                    && await TryEscalateAndRestartAsync(request, downstream, cancellationToken)) return;
+                    && await tryEscalateAndRestart(cancellationToken)) return;
                 await FlushPendingAsync(pending, downstream, cancellationToken);
                 await PumpRawAsync(bounded, downstream, cancellationToken);
                 return;
@@ -1254,7 +1261,7 @@ public sealed class ChatProxyService
 
         if (plainText.Length > 0
             && RefusalHeuristic.IsLikelyRefusal(plainText.ToString())
-            && await TryEscalateAndRestartAsync(request, downstream, cancellationToken)) return;
+            && await tryEscalateAndRestart(cancellationToken)) return;
         await FlushPendingAsync(pending, downstream, cancellationToken);
     }
 
@@ -1297,12 +1304,17 @@ public sealed class ChatProxyService
     {
         var text = new StringBuilder();
         var bounded = new BoundedSseLineReader(reader);
-        while (await bounded.ReadLineAsync(cancellationToken) is { } line)
+        while (await bounded.ReadFramedLineAsync(cancellationToken) is { } frame)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            string line = frame.Text;
             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
             string data = line[5..].Trim();
-            if (data == "[DONE]") return text.ToString();
+            if (data == "[DONE]")
+            {
+                if (frame.IsTerminated) return text.ToString();
+                break;
+            }
             if (data.Length == 0) continue;
             (string? fragment, bool isError, bool isReasoning) = TryExtractDelta(data);
             if (isError) throw new InvalidOperationException("The model provider returned an error while generating.");
@@ -1612,8 +1624,25 @@ public sealed class ChatProxyService
 
     internal static async Task PumpRawAsync(BoundedSseLineReader reader, HttpResponse downstream, CancellationToken cancellationToken)
     {
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
-            await ForwardRawLineAsync(line, downstream, cancellationToken);
+        while (await reader.ReadFramedLineAsync(cancellationToken) is { } frame)
+        {
+            // A downstream reader must not see a newline invented by this
+            // proxy as proof that the provider finished an otherwise partial turn.
+            if (IsUnterminatedDone(frame)) break;
+            await ForwardRawLineAsync(frame.Text, downstream, cancellationToken);
+        }
+    }
+
+    private static bool IsUnterminatedDone(BoundedSseLineReader.SseLine line)
+    {
+        if (line.IsTerminated || !line.Text.StartsWith("data:", StringComparison.Ordinal)) return false;
+        ReadOnlySpan<char> data = line.Text.AsSpan(5);
+        // Android/Kotlin also trims the four C0 separator characters. Use
+        // the superset here so normalization cannot create proof for it.
+        static bool Trimmable(char c) => char.IsWhiteSpace(c) || c is >= '\u001c' and <= '\u001f';
+        while (!data.IsEmpty && Trimmable(data[0])) data = data[1..];
+        while (!data.IsEmpty && Trimmable(data[^1])) data = data[..^1];
+        return data.SequenceEqual("[DONE]");
     }
 
     private static async Task ForwardRawLineAsync(string line, HttpResponse downstream, CancellationToken cancellationToken)

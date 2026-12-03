@@ -19,7 +19,14 @@ internal sealed class BoundedSseLineReader
 
     public BoundedSseLineReader(TextReader reader) => _reader = reader;
 
-    public async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken)
+    internal readonly record struct SseLine(string Text, bool IsTerminated);
+
+    // Keep legacy consumers unchanged. Callers that interpret a terminal
+    // signal can ask whether an actual line delimiter was observed.
+    public async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) =>
+        (await ReadFramedLineAsync(cancellationToken).ConfigureAwait(false))?.Text;
+
+    internal async ValueTask<SseLine?> ReadFramedLineAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var line = new StringBuilder();
@@ -30,7 +37,7 @@ internal sealed class BoundedSseLineReader
                 _available = await _reader.ReadAsync(_buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 _position = 0;
-                if (_available == 0) return line.Length == 0 ? null : line.ToString();
+                if (_available == 0) return line.Length == 0 ? null : new SseLine(line.ToString(), IsTerminated: false);
             }
 
             if (_skipFollowingLf)
@@ -48,7 +55,7 @@ internal sealed class BoundedSseLineReader
             if (_position < _available)
             {
                 _skipFollowingLf = _buffer[_position++] == '\r';
-                return line.ToString();
+                return new SseLine(line.ToString(), IsTerminated: true);
             }
         }
     }
