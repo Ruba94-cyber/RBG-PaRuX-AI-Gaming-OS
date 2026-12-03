@@ -85,26 +85,33 @@ public static class PaRuXDataRoot
     /// <summary>The location computed without touching the disk, so the naming rule can be
     /// asserted directly.</summary>
     internal static string DefaultLocation() => ResolveDefaultLocation(
-        AppContext.BaseDirectory, Environment.GetEnvironmentVariable("PARUX_DATA_ROOT"), PackageIdentity.FamilyName);
+        AppContext.BaseDirectory, Environment.GetEnvironmentVariable("PARUX_DATA_ROOT"), PackageIdentity.FamilyName,
+        IsExplicitWindowsCorporate());
 
     /// <summary>Portable marker wins over inherited/machine-wide environment
     /// overrides, which must not silently redirect a USB edition into some
     /// unrelated host user's profile. Pure with respect to process environment.</summary>
-    internal static string ResolveDefaultLocation(string baseDirectory, string? overrideRoot, string? packageFamilyName = null)
+    internal static string ResolveDefaultLocation(string baseDirectory, string? overrideRoot, string? packageFamilyName = null,
+        bool explicitWindowsCorporate = false)
     {
-        string? portableRoot = FindPortableDataRoot(baseDirectory);
+        string? portableRoot = FindPortableDataRoot(baseDirectory, explicitWindowsCorporate);
         if (portableRoot != null) return portableRoot;
 
-        if (!string.IsNullOrWhiteSpace(overrideRoot) && System.IO.Path.IsPathFullyQualified(overrideRoot))
-            return System.IO.Path.GetFullPath(overrideRoot);
+        if (!string.IsNullOrWhiteSpace(overrideRoot))
+        {
+            if (explicitWindowsCorporate) RequireLocalWindowsPath(overrideRoot);
+            if (System.IO.Path.IsPathFullyQualified(overrideRoot))
+                return System.IO.Path.GetFullPath(overrideRoot);
+        }
 
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         // Microsoft Store (MSIX) edition: use the real per-package folder so Desktop, Core and child
         // processes share one location and nothing lands in an unpackaged install's %LOCALAPPDATA%\PaRuX.
-        if (PackageIdentity.IsValidFamilyName(packageFamilyName))
-            return PackageIdentity.PackagedDataRoot(localAppData, packageFamilyName!);
-
-        return System.IO.Path.Combine(localAppData, FolderName);
+        string profileRoot = PackageIdentity.IsValidFamilyName(packageFamilyName)
+            ? PackageIdentity.PackagedDataRoot(localAppData, packageFamilyName!)
+            : System.IO.Path.Combine(localAppData, FolderName);
+        if (explicitWindowsCorporate) RequireLocalWindowsPath(profileRoot);
+        return profileRoot;
     }
 
     /// <summary>Folder name of the application payload inside the layered portable packages
@@ -172,36 +179,76 @@ public static class PaRuXDataRoot
     /// the Desktop exe folder or the nested PaRuX.Server Core directory, searching up to three
     /// levels (Core in app\PaRuX.Server\ reaches the package root). A marker
     /// alone is insufficient: PaRuXData must also exist (Corporate creates it, see below).</summary>
-    public static string? FindPortableDataRoot(string baseDirectory)
+    public static string? FindPortableDataRoot(string baseDirectory) =>
+        FindPortableDataRoot(baseDirectory, IsExplicitWindowsCorporate());
+
+    private static string? FindPortableDataRoot(string baseDirectory, bool explicitWindowsCorporate)
     {
+        // With launcher identity we can reject a nonlocal package location without any marker lookup.
+        if (explicitWindowsCorporate) RequireLocalWindowsPath(baseDirectory);
         try
         {
             foreach (string root in PackageSearchDirectories(baseDirectory))
             {
-                if (System.IO.File.Exists(System.IO.Path.Combine(root, CorporateMode.MarkerFileName)) &&
-                    !DataFolderCandidates(root).Any(System.IO.Directory.Exists))
+                bool corporateMarker = System.IO.File.Exists(System.IO.Path.Combine(root, CorporateMode.MarkerFileName));
+                if (!corporateMarker && !System.IO.File.Exists(System.IO.Path.Combine(root, LegacyStandardPortableMarkerFileName)))
+                    continue;
+
+                string[] candidates = DataFolderCandidates(root).ToArray();
+                if (OperatingSystem.IsWindows() && (explicitWindowsCorporate || corporateMarker ||
+                    CorporateMode.Evaluate(null, baseDirectory))) // A nearer retired marker does not override Corporate mode.
                 {
-                    // Corporate invariant: data never leaves the package folder. A fresh ZIP has no
-                    // PaRuXData yet; create it where the marker says it belongs, and refuse to start
-                    // (no %LOCALAPPDATA% fallback) if that is impossible.
-                    string corporateData = DataFolderCandidates(root).Last();
-                    try { System.IO.Directory.CreateDirectory(corporateData); }
-                    catch (Exception ex)
-                    {
-                        throw new CorporateDataRootUnavailableException(corporateData, ex);
-                    }
+                    // Marker-only launch needs the marker read above to distinguish it from Standard.
+                    // From here, do not touch candidate data paths until their location is admitted.
+                    if (!explicitWindowsCorporate) RequireLocalWindowsPath(baseDirectory);
+                    foreach (string data in candidates) RequireLocalWindowsPath(data);
                 }
-                if (System.IO.File.Exists(System.IO.Path.Combine(root, LegacyStandardPortableMarkerFileName)) ||
-                    System.IO.File.Exists(System.IO.Path.Combine(root, CorporateMode.MarkerFileName)))
+
+                foreach (string data in candidates)
+                    if (System.IO.Directory.Exists(data)) return data;
+
+                if (corporateMarker)
                 {
-                    foreach (string data in DataFolderCandidates(root))
-                        if (System.IO.Directory.Exists(data)) return data;
+                    // No profile fallback when the Corporate package cannot create its own data folder.
+                    string corporateData = candidates[^1];
+                    try { System.IO.Directory.CreateDirectory(corporateData); }
+                    catch (Exception ex) { throw new CorporateDataRootUnavailableException(corporateData, ex); }
+                    return corporateData;
                 }
             }
         }
+        catch (CorporateStorageLocationRefusedException) { throw; }
         catch (CorporateDataRootUnavailableException) { throw; }
         catch (Exception) { /* standard MSI/profile fallback */ }
         return null;
+    }
+
+    private static bool IsExplicitWindowsCorporate() =>
+        OperatingSystem.IsWindows() &&
+        Environment.GetEnvironmentVariable(CorporateMode.EnvironmentVariable)?.Trim() is { } mode &&
+        (mode == "1" || mode.Equals("true", StringComparison.OrdinalIgnoreCase));
+
+    private static void RequireLocalWindowsPath(string path)
+    {
+        if (!IsLocalWindowsPath(path, driveRoot => new DriveInfo(driveRoot).DriveType))
+            throw new CorporateStorageLocationRefusedException();
+    }
+
+    // Lexical gate plus drive classification, not a proof about descendants, reparse points or races.
+    // Never send the whole path (or non-drive namespace syntax) to the volume probe.
+    internal static bool IsLocalWindowsPath(string path, Func<string, DriveType> getDriveType)
+    {
+        if (string.IsNullOrEmpty(path) || path.Length < 3 || !char.IsAsciiLetter(path[0]) ||
+            path[1] != ':' || path[2] is not ('\\' or '/'))
+            return false;
+
+        foreach (char ch in path.AsSpan(3))
+            if (char.IsControl(ch) || ch is ':' or '"' or '<' or '>' or '|' or '?' or '*')
+                return false;
+
+        try { return getDriveType(char.ToUpperInvariant(path[0]) + ":\\") is DriveType.Fixed or DriveType.Removable; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
+        { return false; }
     }
 
     internal static string? FindCorporatePortableDataRoot(string baseDirectory)
@@ -212,9 +259,13 @@ public static class PaRuXDataRoot
             {
                 if (!System.IO.File.Exists(System.IO.Path.Combine(root, CorporateMode.MarkerFileName))) continue;
                 foreach (string data in DataFolderCandidates(root))
+                {
+                    if (OperatingSystem.IsWindows()) RequireLocalWindowsPath(data);
                     if (System.IO.Directory.Exists(data)) return data;
+                }
             }
         }
+        catch (CorporateStorageLocationRefusedException) { throw; }
         catch (Exception) { /* ordinary local profile fallback */ }
         return null;
     }
@@ -228,3 +279,8 @@ public sealed class CorporateDataRootUnavailableException(string folder, Excepti
 {
     public string Folder { get; } = folder;
 }
+
+/// <summary>Windows Corporate storage could not be admitted as an ordinary local drive path.</summary>
+public sealed class CorporateStorageLocationRefusedException()
+    : IOException("Corporate data must be on a local Windows volume. Move the extracted PaRuX folder " +
+                  "to a local NTFS directory owned by your Windows account and try again.");

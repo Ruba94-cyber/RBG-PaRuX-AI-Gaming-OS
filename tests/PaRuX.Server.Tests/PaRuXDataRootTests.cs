@@ -14,10 +14,11 @@ public sealed class PaRuXDataRootTests
     [Fact]
     public void The_production_location_is_PaRuX_under_LocalApplicationData()
     {
-        // Asserted without reading PaRuXDataRoot.Path, which the suite has already redirected.
+        // Check the production fallback without inheriting a runner's explicit isolated override.
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
-        Assert.Equal(Path.Combine(localAppData, "PaRuX"), PaRuXDataRoot.DefaultLocation());
+        Assert.Equal(Path.Combine(localAppData, "PaRuX"),
+            PaRuXDataRoot.ResolveDefaultLocation(AppContext.BaseDirectory, overrideRoot: null));
     }
 
     [Fact]

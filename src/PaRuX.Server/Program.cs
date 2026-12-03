@@ -22,14 +22,22 @@ using PaRuX.Server.CapabilityProfiler;
 using PaRuX.Intelligence;
 
 StartupTrace.Mark("main-entered");
-PaRuX.Server.BundledBaselineRuntimeBootstrap.Initialize();
 PaRuX.Contracts.CorporateNetworkGuard.ApplyIfCorporate();   // Corporate Lite: fail closed on any stray outbound HTTP
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 // One Core per data root: a second Core would open the same SQLite files and pid/bootstrap state.
 // Held for the process lifetime (the OS frees it on exit). Nothing else is stopped or killed.
 if (!builder.Environment.IsEnvironment("Testing"))
 {
-    IDisposable? coreInstance = SingleInstanceGuard.TryAcquire(SingleInstanceGuard.CoreMutexNameFor(PaRuXDataRoot.Path));
+    string dataRoot;
+    try { dataRoot = PaRuXDataRoot.Path; }
+    catch (CorporateStorageLocationRefusedException ex)
+    {
+        // A refused root must not receive even the per-attempt failure receipt.
+        Console.Error.WriteLine(ex.Message);
+        Environment.Exit(1);
+        return;
+    }
+    IDisposable? coreInstance = SingleInstanceGuard.TryAcquire(SingleInstanceGuard.CoreMutexNameFor(dataRoot));
     if (coreInstance == null)
     {
         const string message = "Another PaRuX Core is already running for this data folder; this one will not start.";
@@ -38,7 +46,17 @@ if (!builder.Environment.IsEnvironment("Testing"))
         Environment.Exit(1);
     }
     AppDomain.CurrentDomain.ProcessExit += (_, _) => coreInstance?.Dispose();
+    try { ServerState.ProtectCorporateStorageBeforeUse(); }
+    catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+    {
+        Console.Error.WriteLine(ServerState.CorporateStorageFailureMessage);
+        ServerState.TryWriteStartFailure(ServerState.CorporateStorageFailureMessage);
+        Environment.Exit(1);
+    }
 }
+// The staged baseline may read localai-paths.json or stage runtime files. Only do that after
+// one-Core admission and Corporate data protection, still before any runtime consumer.
+PaRuX.Server.BundledBaselineRuntimeBootstrap.Initialize();
 PaRuX.Server.Gateway.GatewaySettings gatewaySettings = PaRuX.Server.Gateway.GatewaySettings.Load(ServerState.StateDirectory);
 LocalApiServerService.VendorModelDefault = gatewaySettings.VendorModelDefault;
 // The gateway port is bound only when free: another program owning it must not stop PaRuX Core.

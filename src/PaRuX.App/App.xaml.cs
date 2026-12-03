@@ -51,6 +51,13 @@ namespace PaRuX
             // "PaRuX.exe --exit" closes the running instance that uses this data folder and returns.
             // Handled before anything else so it never starts a second UI, Core or model.
             try { _ = AppPaths.PaRuXRoot; }
+            catch (PaRuX.Contracts.CorporateStorageLocationRefusedException ex)
+            {
+                // The location was refused, so neither resolve it again nor write a fallback log.
+                ShowStartupFailure(ex.Message);
+                Environment.Exit(1);
+                return;
+            }
             catch (PaRuX.Contracts.CorporateDataRootUnavailableException ex)
             {
                 // Corporate must never fall back to %LOCALAPPDATA%: explain and stop.
@@ -214,6 +221,11 @@ namespace PaRuX
             try { root = AppPaths.PaRuXRoot; } catch { }
             string message = PaRuX.Contracts.StartupFailureReport.BuildMessage(root, ex);
             PaRuX.Contracts.StartupFailureReport.TryWriteFallbackLog(Path.GetTempPath(), message, ex);
+            ShowStartupFailure(message);
+        }
+
+        private static void ShowStartupFailure(string message)
+        {
             try { MessageBox(IntPtr.Zero, message, "PaRuX", 0x00000010 /* MB_ICONERROR */ | 0x00010000 /* MB_SETFOREGROUND */); }
             catch { }
         }

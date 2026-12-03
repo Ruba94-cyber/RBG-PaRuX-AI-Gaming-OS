@@ -79,15 +79,33 @@ public sealed partial class RagStore
 
     private string DatabasePath => Path.Combine(_databaseDirectory, "rag.db");
 
+    // Disposable fixture override for the platform metadata check; not wired to configuration or routes.
+    internal Action<string>? CorporateStorageAdmissionForTests { get; init; }
+
     private SqliteConnection Open()
     {
-        Directory.CreateDirectory(_databaseDirectory);
+        Action<string>? admit = CorporateStorageAdmissionForTests;
+        if (admit == null && OperatingSystem.IsWindows() && CorporateMode.IsActive)
+            admit = CorporateRagStorageAdmission.RequireProtected;
+        if (admit != null)
+            admit(DatabasePath);    // Before SQLite can create/open the DB or touch a journal/schema.
+        else
+            Directory.CreateDirectory(_databaseDirectory);
+
         var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
             DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
-        connection.Open();
-        EnsureSchema(connection);
-        ProtectDatabaseOnce();
-        return connection;
+        try
+        {
+            connection.Open();
+            EnsureSchema(connection);
+            if (admit == null) ProtectDatabaseOnce();     // Legacy best effort outside Windows Corporate.
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     private static readonly HashSet<string> ProtectedDatabases = new(StringComparer.OrdinalIgnoreCase);

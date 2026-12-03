@@ -133,10 +133,13 @@ public sealed class CorporateLiteSourceContractTests
     {
         string source = Read("src", "PaRuX.Server", "ServerState.cs");
         Assert.Contains("CorporateMode.IsActive && OperatingSystem.IsWindows()", source, StringComparison.Ordinal);
-        Assert.Contains("LocalFileProtection.RestrictToCurrentUser(PaRuXDataRoot.Path)", source, StringComparison.Ordinal);
+        Assert.Contains("string dataRoot = PaRuXDataRoot.Path;", source, StringComparison.Ordinal);
+        Assert.Contains("ProtectCorporateDirectories(dataRoot, server,", source, StringComparison.Ordinal);
+        Assert.Contains("LocalFileProtection.RestrictToCurrentUser);", source, StringComparison.Ordinal);
+        Assert.Contains("!restrict(dataRoot) || !restrict(server)", source, StringComparison.Ordinal);
         // Links are detected by LinkTarget: the bare ReparsePoint attribute also matches
         // OneDrive placeholders, which would make Corporate refuse an ordinary folder.
-        Assert.Contains("new DirectoryInfo(PaRuXDataRoot.Path).LinkTarget != null", source, StringComparison.Ordinal);
+        Assert.Contains("new DirectoryInfo(dataRoot).LinkTarget != null", source, StringComparison.Ordinal);
         Assert.DoesNotContain("FileAttributes.ReparsePoint", source, StringComparison.Ordinal);
         // A refusal must stop the Core and tell the Desktop why, not leave it listening.
         string program = Read("src", "PaRuX.Server", "Program.cs");

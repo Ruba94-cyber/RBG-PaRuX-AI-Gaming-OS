@@ -96,37 +96,53 @@ public sealed class ServerState
     /// token to the current Windows user (for example exFAT). Null when not applicable.</summary>
     public bool? TokenProtectedForCurrentUser { get; private set; }
 
-    public void Publish()
+    internal const string CorporateStorageFailureMessage =
+        "Corporate cannot protect its local server data. Move the extracted PaRuX folder " +
+        "to an NTFS directory owned by your Windows account and try again.";
+
+    /// <summary>Protects the same Corporate directories used by bootstrap before Core opens its stores.</summary>
+    internal static void ProtectCorporateStorageBeforeUse()
     {
-        Directory.CreateDirectory(StateDirectory);
-        // A Corporate portable folder can be placed on a shared disk. Reject
-        // junctions/symlinks before changing ACLs: otherwise protecting PaRuXData
-        // could unexpectedly mutate permissions on some unrelated directory.
-        if (CorporateMode.IsActive && OperatingSystem.IsWindows())
+        if (!CorporateMode.IsActive || !OperatingSystem.IsWindows()) return;
+
+        string dataRoot = PaRuXDataRoot.Path;
+        string server = StateDirectory;
+        string bootstrap = BootstrapPath;
+        ProtectCorporateDirectories(dataRoot, server,
+            // LinkTarget distinguishes symlinks and junctions from other reparse types such as
+            // OneDrive placeholders. Preserve the existing Corporate directory and token policy.
+            () => new DirectoryInfo(dataRoot).LinkTarget != null ||
+                  new DirectoryInfo(server).LinkTarget != null ||
+                  (File.Exists(bootstrap) && new FileInfo(bootstrap).LinkTarget != null),
+            path => Directory.CreateDirectory(path),
+            LocalFileProtection.RestrictToCurrentUser);
+    }
+
+    internal static void ProtectCorporateDirectories(string dataRoot, string server,
+        Func<bool> hasLinkedPath, Action<string> ensureDirectory, Func<string, bool> restrict)
+    {
+        void RequireUnlinkedPath()
         {
-            // LinkTarget is set only for symbolic links and junctions. The bare ReparsePoint
-            // attribute also marks OneDrive placeholders and deduplicated files, which are
-            // ordinary user folders and must not make Corporate refuse to start.
-            if (new DirectoryInfo(PaRuXDataRoot.Path).LinkTarget != null ||
-                new DirectoryInfo(StateDirectory).LinkTarget != null ||
-                (File.Exists(BootstrapPath) && new FileInfo(BootstrapPath).LinkTarget != null))
-            {
+            if (hasLinkedPath())
                 throw new UnauthorizedAccessException(
                     "Corporate local data and bootstrap token cannot be stored through a junction or symbolic link.");
-            }
         }
-        // Corporate portable data may be on a shared path rather than the protected
-        // per-user profile. Never publish a bearer token into a world-readable folder.
-        // On volumes without per-user ACLs (e.g. FAT/exFAT), Corporate refuses
-        // startup with an actionable message instead of leaking the Core credential.
-        if (CorporateMode.IsActive && OperatingSystem.IsWindows() &&
-            (!LocalFileProtection.RestrictToCurrentUser(PaRuXDataRoot.Path)
-                || !LocalFileProtection.RestrictToCurrentUser(StateDirectory)))
-        {
-            throw new UnauthorizedAccessException(
-                "Corporate cannot protect its local server data. Move the extracted PaRuX folder " +
-                "to an NTFS directory owned by your Windows account and try again.");
-        }
+
+        // Do not create a server folder through an already linked data path. Reinspect
+        // after initialization and before applying the existing directory protection.
+        RequireUnlinkedPath();
+        ensureDirectory(server);
+        RequireUnlinkedPath();
+        if (!restrict(dataRoot) || !restrict(server))
+            throw new UnauthorizedAccessException(CorporateStorageFailureMessage);
+    }
+
+    public void Publish()
+    {
+        // Recheck the same directory protection at publication; the early check alone
+        // cannot make a later token publication safe if local storage changed.
+        ProtectCorporateStorageBeforeUse();
+        Directory.CreateDirectory(StateDirectory);
         var bootstrap = new ServerBootstrap
         {
             Endpoint = Endpoint,
