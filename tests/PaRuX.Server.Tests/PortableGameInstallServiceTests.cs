@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -72,6 +73,86 @@ public sealed class PortableGameInstallServiceTests : IDisposable
         Assert.Equal(before, Sha(zip)); // original download must be preserved exactly
         Assert.True(result.ExecutablePath.StartsWith(InstallRoot, StringComparison.OrdinalIgnoreCase));
         Assert.Empty(Directory.GetDirectories(InstallRoot, "*.partial"));
+    }
+
+    [Fact]
+    public async Task At_real_library_capacity_published_candidate_rolls_back_without_touching_prior_install_and_retry_recovers()
+    {
+        const int libraryLimit = 10_000; // ManualGameLibrary.Add and persisted schema v1 limit.
+        string oldZip = CreateZip(("Previous.exe", "previous inert fixture"),
+            ("data/keep.txt", "previous install data"));
+        string previousZipSha = Sha(oldZip);
+        var previous = await NewService().InstallAsync(oldZip, previousZipSha, "Previous.exe",
+            "Previous fixture game", CancellationToken.None);
+        string previousRoot = Path.GetDirectoryName(previous.ExecutablePath)!;
+        string previousArchive = Path.Combine(_root, "previous.zip");
+        File.Move(oldZip, previousArchive);
+        string[] priorFiles = Directory.GetFiles(previousRoot, "*", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal).Select(path => path + ":" + Sha(path)).ToArray();
+
+        // Legitimate, independently addressable saved launch configurations for an
+        // actual fixture executable: normal IDs, same executable, distinct arguments.
+        // Seed the real typed v1 JSON in one write, not 9,999 repeated library rewrites.
+        ManualGameDto[] rows = new[] { previous }.Concat(Enumerable.Range(1, libraryLimit - 1).Select(i =>
+            previous with
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = "Fixture slot " + i,
+                Arguments = "--fixture-slot=" + i
+            })).ToArray();
+        File.WriteAllText(LibraryPath, JsonSerializer.Serialize(new { Version = 1, Games = rows }));
+        Assert.Equal(rows, Library.List().ToArray());
+        string fullLibrarySha = Sha(LibraryPath);
+        ManualGameDto fixtureOnly = rows[^1];
+
+        string zip = CreateZip(("bin/Candidate.exe", "candidate inert fixture"),
+            ("data/payload.txt", "candidate archive data"));
+        string candidateZipSha = Sha(zip);
+        string? observedPublishedRoot = null;
+        var service = new PortableGameInstallService(Library, () =>
+        {
+            // The existing Gaming admission predicate is called again after the atomic
+            // rename and before Add. Observe only our fixture, and never enter Gaming.
+            string? candidate = Directory.GetDirectories(InstallRoot, "game-*")
+                .Where(path => !string.Equals(path, previousRoot, StringComparison.Ordinal))
+                .SingleOrDefault();
+            if (candidate != null && observedPublishedRoot == null)
+            {
+                Assert.Equal("candidate inert fixture",
+                    File.ReadAllText(Path.Combine(candidate, "bin", "Candidate.exe")).TrimStart('﻿'));
+                observedPublishedRoot = candidate;
+            }
+            return false;
+        }, () => CancellationToken.None, InstallRoot);
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.InstallAsync(
+            zip, candidateZipSha, "bin/Candidate.exe", "Candidate fixture game", CancellationToken.None));
+        Assert.Equal("Library limit reached.", refusal.Message);
+        Assert.NotNull(observedPublishedRoot);
+        Assert.False(Directory.Exists(observedPublishedRoot));
+        Assert.Equal(previousRoot, Assert.Single(Directory.GetDirectories(InstallRoot)));
+        Assert.Equal(fullLibrarySha, Sha(LibraryPath));
+        Assert.Equal(previous, Assert.Single(Library.List(), row => row.Id == previous.Id));
+
+        Assert.True(Library.Remove(fixtureOnly.Id));
+        Assert.Equal(libraryLimit - 1, Library.List().Count);
+        var retried = await service.InstallAsync(
+            zip, candidateZipSha, "bin/Candidate.exe", "Candidate fixture game", CancellationToken.None);
+        Assert.Equal("candidate inert fixture", File.ReadAllText(retried.ExecutablePath).TrimStart('﻿'));
+        Assert.StartsWith(InstallRoot + Path.DirectorySeparatorChar, retried.ExecutablePath,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(observedPublishedRoot));
+        Assert.Equal(new[] { previous.Id, retried.Id }.Order(StringComparer.Ordinal),
+            Library.List().Where(row => row.Id == previous.Id || row.Id == retried.Id)
+                .Select(row => row.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(libraryLimit, Library.List().Count);
+        Assert.DoesNotContain(Library.List(), row => row.Id == fixtureOnly.Id);
+        Assert.Equal(2, Directory.GetDirectories(InstallRoot, "game-*").Length);
+        Assert.Empty(Directory.GetDirectories(InstallRoot, "*.partial"));
+        Assert.Equal(priorFiles, Directory.GetFiles(previousRoot, "*", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal).Select(path => path + ":" + Sha(path)).ToArray());
+        Assert.Equal(candidateZipSha, Sha(zip));
+        Assert.Equal(previousZipSha, Sha(previousArchive));
     }
 
     [Fact]
