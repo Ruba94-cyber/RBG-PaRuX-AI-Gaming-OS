@@ -171,10 +171,17 @@ internal sealed class PlayniteThemeService
         try
         {
             string file = Path.Combine(folder, "theme.yaml");
-            var info = new FileInfo(file);
-            if (!info.Exists || info.Length > 64 * 1024) return null;
-            var meta = PlayniteThemeArchive.ParseThemeYaml(File.ReadAllText(file));
-            if (meta is null || !string.Equals(meta.Value.Mode, "Fullscreen", StringComparison.OrdinalIgnoreCase)) return null;
+            using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+            long length = input.Length;
+            if (length is <= 0 or > PlayniteThemeArchive.MaxManifestBytes) return null;
+            byte[] bytes = new byte[(int)length];
+            input.ReadExactly(bytes);
+            if (input.Length != length || input.ReadByte() != -1 || PlayniteThemeArchive.DecodeManifest(bytes, bytes.Length) is not { } text)
+                return null;
+            var meta = PlayniteThemeArchive.ParseThemeYaml(text);
+            if (meta is null || !string.Equals(meta.Value.Mode, "Fullscreen", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(meta.Value.Id, Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)), StringComparison.OrdinalIgnoreCase) ||
+                !PlayniteThemeArchive.IsAnikiMetadata(meta.Value.Id, meta.Value.Name)) return null;
             return (meta.Value.Name, meta.Value.Version);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }

@@ -402,6 +402,26 @@ public sealed class PlayniteThemeServiceTests : IDisposable
         File.WriteAllText(Path.Combine(dir, "mine.txt"), marker);
     }
 
+    [Theory]
+    [InlineData("other-id")]
+    [InlineData("other-name")]
+    [InlineData("oversize")]
+    public void A_folder_name_alone_does_not_identify_an_installed_aniki_theme(string condition)
+    {
+        MakeUserTheme();
+        string path = Path.Combine(Themes, Folder, "theme.yaml");
+        var (service, _) = Make([]);
+        Assert.True(service.Detect().Detected);
+        string identity = condition == "other-id" ? "Aniki_ReMake_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" : Folder;
+        string name = condition == "other-name" ? "Different full-screen theme" : "Aniki ReMake";
+        string body = $"Mode: Fullscreen\nId: {identity}\nName: {name}\nVersion: 3.1.1\n";
+        if (condition == "oversize") body += new string(' ', PlayniteThemeArchive.MaxManifestBytes);
+        File.WriteAllText(path, body);
+        Assert.False(service.Detect().Detected);
+        Assert.False(service.Select(true).Ok);
+        Assert.Equal(body, File.ReadAllText(path));
+    }
+
     [Fact]
     public async Task An_existing_theme_folder_is_user_managed_and_is_never_overwritten_without_explicit_consent()
     {

@@ -167,7 +167,7 @@ internal static class PlayniteThemeArchive
         if (meta is null) return (null, "theme.yaml could not be read.");
         if (!string.Equals(meta.Value.Mode, "Fullscreen", StringComparison.OrdinalIgnoreCase))
             return (null, "The package is not a Playnite Fullscreen theme.");
-        if (!ThemeId.IsMatch(meta.Value.Id) || meta.Value.Name.IndexOf("Aniki ReMake", StringComparison.OrdinalIgnoreCase) < 0)
+        if (!IsAnikiMetadata(meta.Value.Id, meta.Value.Name))
             return (null, "The package is not the Aniki ReMake theme.");
         ct.ThrowIfCancellationRequested();
         return (new ThemeArchiveInfo(meta.Value.Id, meta.Value.Name, meta.Value.Version, license), null);
@@ -187,14 +187,22 @@ internal static class PlayniteThemeArchive
             if (read == 0) break;
             length += read;
         }
-        if (length > MaxManifestBytes) return null;
+        string? text = DecodeManifest(buffer, length);
+        return text is null ? null : (text, length);
+    }
 
+    internal static bool IsAnikiMetadata(string id, string name) =>
+        ThemeId.IsMatch(id) && name.Contains("Aniki ReMake", StringComparison.OrdinalIgnoreCase);
+
+    internal static string? DecodeManifest(byte[] buffer, int length)
+    {
+        if (length <= 0 || length > buffer.Length || length > MaxManifestBytes) return null;
         // Preserve the prior BOM-aware text decoding, but only over the independently bounded bytes.
         try
         {
             using var reader = new StreamReader(new MemoryStream(buffer, 0, length, writable: false),
                 new UTF8Encoding(false, throwOnInvalidBytes: true), detectEncodingFromByteOrderMarks: true);
-            return (reader.ReadToEnd(), length);
+            return reader.ReadToEnd();
         }
         catch (DecoderFallbackException) { return null; }
     }
