@@ -25,8 +25,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** Safe to carry in UI state: object identity only, no credential-bearing toString(). */
-class JobsQueueSource internal constructor(private val client: PaRuXHttpClient.AuthenticatedClient) {
+class JobsQueueSource internal constructor(
+    private val client: PaRuXHttpClient.AuthenticatedClient,
+    private val route: EndpointRouter.Route? = client.router?.route?.value
+) {
     internal fun isFor(candidate: PaRuXHttpClient.AuthenticatedClient?): Boolean = client === candidate
+    internal fun isFor(candidate: PaRuXHttpClient.AuthenticatedClient?, candidateRoute: EndpointRouter.Route?): Boolean =
+        isFor(candidate) && route == candidateRoute
 }
 
 class JobsSubmissionSource internal constructor(
@@ -43,7 +48,9 @@ data class JobsUiState(
     val errorMessage: String? = null,
     val submissionSource: JobsSubmissionSource? = null,
     val isSubmitting: Boolean = false,
-    val submissionError: String? = null
+    val submissionError: String? = null,
+    val cancellation: Map<String, JobsCancelPhase> = emptyMap(),
+    val cancellationAtLimit: Boolean = false
 )
 
 /**
@@ -64,6 +71,12 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
     private var completionNotifications = JobCompletionNotificationPolicy()
 
     private val createOwner = JobsCreateOwner<PaRuXHttpClient.AuthenticatedClient, EndpointRouter.Route?>()
+    private val cancelOwner = JobsCancellation<PaRuXHttpClient.AuthenticatedClient, EndpointRouter.Route?>()
+
+    private fun publishCancellation() {
+        _state.value = _state.value.copy(cancellation = cancelOwner.snapshot(),
+            cancellationAtLimit = !cancelOwner.hasCapacity())
+    }
 
     private fun createRoute(): Pair<PaRuXHttpClient.AuthenticatedClient?, EndpointRouter.Route?> {
         val client = container.client.value
@@ -81,6 +94,8 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
                     val state = _state.value
                     if (state.submissionSource?.isFor(currentClient, currentRoute) == false)
                         _state.value = state.copy(submissionSource = null, isSubmitting = false, submissionError = null)
+                    cancelOwner.retireUnless(currentClient, currentRoute)
+                    publishCancellation()
                 }
                 retire()
                 client?.router?.route?.collect { retire() }
@@ -102,7 +117,7 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
 
                 val previous = _state.value
                 if (client == null || previous.queueSource?.isFor(client) != true) {
-                    _state.value = previous.copy(jobs = emptyList(), queueSource = client?.let(::JobsQueueSource),
+                    _state.value = previous.copy(jobs = emptyList(), queueSource = client?.let { JobsQueueSource(it) },
                         isLoading = client != null, errorMessage = null)
                 }
                 if (client == null) return@collectLatest
@@ -128,19 +143,30 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
         appContext: Context,
         read: JobsReadOwner.Session<PaRuXHttpClient.AuthenticatedClient>
     ) {
+        val route = read.client.router?.route?.value
+        fun ownsResponse(): Boolean {
+            val (currentClient, currentRoute) = createRoute()
+            return readOwner.owns(read, currentClient) && route == currentRoute
+        }
         try {
             val jobs = read.client.api.listJobs()
             currentCoroutineContext().ensureActive()
-            if (!readOwner.owns(read, container.client.value)) return
-            val completed = completionNotifications.newlyCompleted(jobs)
-            _state.value = _state.value.copy(jobs = jobs, isLoading = false, errorMessage = null)
+            if (!ownsResponse()) return
+            // Only an unambiguous row may own completion or cancellation; duplicate IDs
+            // also cannot be used as Compose keys or mutation targets.
+            val unique = jobs.groupBy { it.id }.values.mapNotNull { it.singleOrNull() }
+            cancelOwner.observeFreshRows(read.client, route, read.client, route, unique.map { it.id to it.status })
+            val completed = completionNotifications.newlyCompleted(unique)
+            _state.value = _state.value.copy(jobs = unique, queueSource = JobsQueueSource(read.client, route),
+                isLoading = false, errorMessage = null, cancellation = cancelOwner.snapshot(),
+                cancellationAtLimit = !cancelOwner.hasCapacity())
             completed.forEach { notifyCompleted(appContext, it) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (!readOwner.owns(read, container.client.value)) return
-            // Keep only this session's last snapshot, but do not show it as live.
+            if (!ownsResponse()) return
+            // Queue freshness cannot erase a cancellation receipt or uncertainty.
             _state.value = _state.value.copy(isLoading = false,
                 errorMessage = container.appContext.getString(R.string.jobs_err_refresh))
         }
@@ -187,18 +213,19 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun cancelJob(id: String, displayedClient: PaRuXHttpClient.AuthenticatedClient) {
-        val client = container.client.value
-        if (displayedClient !== client) return
+    fun cancelJob(id: String, displayedClient: PaRuXHttpClient.AuthenticatedClient, displayedRoute: EndpointRouter.Route?) {
+        val (client, route) = createRoute()
+        val state = _state.value
+        if (state.queueSource?.isFor(displayedClient, displayedRoute) != true) return
+        val row = state.jobs.singleOrNull { it.id == id } ?: return
+        val attempt = cancelOwner.begin(id, displayedClient, displayedRoute, client, route, row.status) ?: return
+        publishCancellation()
         viewModelScope.launch {
-            if (container.client.value !== client) return@launch
-            try { client.api.cancelJob(id) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
-                if (container.client.value !== client) return@launch
-                _state.value = _state.value.copy(errorMessage =
-                    container.appContext.getString(R.string.jobs_err_cancel))
-            }
+            cancelOwner.execute(attempt, ::createRoute, send = { owner, jobId ->
+                currentCoroutineContext().ensureActive()
+                owner.api.cancelJob(jobId)
+                currentCoroutineContext().ensureActive()
+            }, changed = ::publishCancellation)
         }
     }
 

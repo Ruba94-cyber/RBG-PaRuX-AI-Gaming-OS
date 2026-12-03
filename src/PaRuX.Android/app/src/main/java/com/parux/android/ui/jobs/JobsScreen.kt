@@ -62,9 +62,9 @@ fun JobsScreen(viewModel: JobsViewModel) {
     val route = localCore?.router?.route?.collectAsState()?.value
     val ownsSubmission = state.submissionSource?.isFor(localCore, route) == true
     val submitting = ownsSubmission && state.isSubmitting
-    val rowOwner = localCore?.takeIf { state.queueSource?.isFor(it) == true }
+    val rowOwner = localCore?.takeIf { state.queueSource?.isFor(it, route) == true }
     val visibleRows = if (rowOwner == null) emptyList() else state.jobs
-    val readError = if (rowOwner == null) null else state.errorMessage
+    val readError = state.errorMessage.takeIf { state.queueSource?.isFor(localCore) == true }
     val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
     // Stop HTTP polling when leaving this tab, including Gaming/TV mode.
@@ -117,7 +117,8 @@ fun JobsScreen(viewModel: JobsViewModel) {
             } else {
                 LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
                     items(visibleRows, key = { it.id }) { job ->
-                        JobRow(job, onCancel = { rowOwner?.let { viewModel.cancelJob(job.id, it) } })
+                        JobRow(job, state.cancellation[job.id], state.cancellationAtLimit,
+                            onCancel = { rowOwner?.let { viewModel.cancelJob(job.id, it, route) } })
                     }
                 }
             }
@@ -416,7 +417,7 @@ private fun AdvancedOptionsSection(type: String, options: MediaAdvancedOptions, 
 }
 
 @Composable
-private fun JobRow(job: MediaJobStatus, onCancel: () -> Unit) {
+private fun JobRow(job: MediaJobStatus, cancelPhase: JobsCancelPhase?, cancelAtLimit: Boolean, onCancel: () -> Unit) {
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -436,9 +437,20 @@ private fun JobRow(job: MediaJobStatus, onCancel: () -> Unit) {
             // The Core's job error can quote absolute PC paths (e.g. a missing model file); show the cause on the phone
             // without the local directory layout.
             job.error?.let { Text(com.parux.android.ui.chat.ChatErrors.sanitize(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            if (job.status == "queued" || job.status == "running") {
+            val canRequest = job.status == "queued" || job.status == "running"
+            val cancelFeedback = when (cancelPhase) {
+                JobsCancelPhase.Requesting -> R.string.jobs_cancel_requesting
+                JobsCancelPhase.AcceptedAwaitingTerminal -> R.string.jobs_cancel_accepted
+                JobsCancelPhase.Unconfirmed -> R.string.jobs_err_cancel
+                null -> R.string.jobs_cancel_limit.takeIf { canRequest && cancelAtLimit }
+            }
+            if (cancelFeedback != null)
+                Text(stringResource(cancelFeedback), style = MaterialTheme.typography.bodySmall)
+            if (canRequest) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onCancel) { Text(stringResource(R.string.common_cancel)) }
+                    TextButton(onClick = onCancel, enabled = cancelPhase == null && !cancelAtLimit) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
                 }
             }
         }

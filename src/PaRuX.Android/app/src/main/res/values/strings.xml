@@ -510,8 +510,10 @@
     <string name="jobs_err_refresh">Can\'t refresh local jobs. Previously loaded results may be stale.</string>
     <string name="jobs_err_submit">PaRuX PC is not connected. Your draft is still available.</string>
     <string name="jobs_draft_kept"> Your draft was kept.</string>
-    <string name="jobs_err_cancel_nc">PaRuX PC is not connected. Cancellation was not sent.</string>
     <string name="jobs_err_cancel">Cancellation could not be confirmed. Check the job on your PC.</string>
+    <string name="jobs_cancel_requesting">Sending cancellation request…</string>
+    <string name="jobs_cancel_accepted">Cancellation requested. Waiting for the PC to report the final status.</string>
+    <string name="jobs_cancel_limit">Too many unconfirmed cancellations. Check their status on the PC.</string>
     <string name="jobs_completed">%1$s completed</string>
     <string name="pair_unknown">Unknown error</string>
     <string name="pair_intro">On PaRuX Windows: Settings → Local Network → Pair a device. Scan the QR code it shows.</string>

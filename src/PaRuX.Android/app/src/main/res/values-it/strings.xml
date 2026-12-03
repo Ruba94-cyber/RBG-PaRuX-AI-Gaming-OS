@@ -506,8 +506,10 @@
     <string name="jobs_err_refresh">Impossibile aggiornare i lavori locali. I risultati già caricati potrebbero non essere aggiornati.</string>
     <string name="jobs_err_submit">Il PC PaRuX non è connesso. La bozza è ancora disponibile.</string>
     <string name="jobs_draft_kept"> La bozza è stata conservata.</string>
-    <string name="jobs_err_cancel_nc">Il PC PaRuX non è connesso. L\'annullamento non è stato inviato.</string>
     <string name="jobs_err_cancel">Impossibile confermare l\'annullamento. Controlla il lavoro sul PC.</string>
+    <string name="jobs_cancel_requesting">Invio della richiesta di annullamento…</string>
+    <string name="jobs_cancel_accepted">Annullamento richiesto. In attesa dello stato finale dal PC.</string>
+    <string name="jobs_cancel_limit">Troppe richieste di annullamento non confermate. Controlla lo stato sul PC.</string>
     <string name="jobs_completed">%1$s completato</string>
     <string name="pair_unknown">Errore sconosciuto</string>
     <string name="pair_intro">Su PaRuX Windows: Impostazioni → Rete locale → Associa un dispositivo. Inquadra il codice QR mostrato.</string>
