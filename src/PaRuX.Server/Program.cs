@@ -2378,8 +2378,18 @@ app.MapPost("/api/v1/context/relations", (CreateContextRelationRequest request, 
 app.MapDelete("/api/v1/context/relations/{id}", (string id, ContextGraphStore graph) =>
     graph.DeleteRelation(id) ? Results.NoContent() : Results.NotFound(new { error = "Relation not found" })).RequireDesktopOwner();
 
-app.MapPost("/api/v1/context/build", async (ContextBuildRequest request, ContextEngineService context, CancellationToken ct) =>
+app.MapPost("/api/v1/context/build", async (ContextBuildRequest request, ContextEngineService context,
+    LocalRuntimeService runtime, CancellationToken ct) =>
 {
+    if (request.IncludeRepository)
+    {
+        ct.ThrowIfCancellationRequested();
+        CancellationToken gamingToken = runtime.GamingCancellationToken;
+        if (runtime.GamingMode || gamingToken.IsCancellationRequested)
+            return GamingHardOff.Conflict(new UnavailableDuringGamingException(
+                "Repository context is unavailable during Gaming Mode. Retry after leaving Gaming."));
+    }
+
     try { return Results.Ok(await context.BuildAsync(request, ct)); }
     catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
     catch (ConversationNotFoundException exception) { return Results.BadRequest(new { error = exception.Message }); }
