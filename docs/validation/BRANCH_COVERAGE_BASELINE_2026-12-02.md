@@ -370,3 +370,26 @@ acceptance, unselected mandatory tests, or full candidate claim.
 | Expanded test filter | `98a78832dc2a81f92fb238ee15d71bf1a6c2928f117820f3cf333ebffb6ac781` |
 | Cobertura | `a7f6fb212800d45e929ab9e9e30593da0e776b96180fac854c6fe0217aebef74` |
 | TRX | `ec13c1fe1eed29c8c225457ccbdce129a9f1cbd5f994e1d3c17da15c425dd109` |
+
+## 3 December clean follow-up, measured retention
+
+Exact detached source `deff10487db38a6121af74b58701d6ff0912e40e`: same
+.NET 10.0.302, Coverlet 10.1.0 and six production type patterns. The checked-in
+selection incorporates additional boundary regressions. **2,025 PASS / 0 FAIL /
+5 explicit SKIP** of 2,030, on Linux. **3,284 / 4,034 branches (81.41%)**:
+15 additional covered branches at the same denominator. The unrounded 90%
+gate still **FAILS** (exit 1); 347 more branches at this denominator are
+needed. The test/coverage process exited 0; this is not a gate pass.
+
+| Clean runtime/filter or evidence | SHA-256 |
+|---|---|
+| Tests DLL (checked unchanged after instrumentation) | `bf07c0f3b80484deefc194953ca24f251508dd93d58f6362e3c4541ad0726cad` |
+| Core DLL (checked unchanged after instrumentation) | `eb3b35c0454ed2f2efe62ffdae0bfc6c1ec0d508c78f5fb2b2113ba7a1b31bbc` |
+| Checked-in filter (checked unchanged after instrumentation) | `4bdc4e830841564661eea5dedefde50e63a17097d54efe80de0ca7309847eec8` |
+| TRX | `6c36707bc6dda47ae0199a31fc084805d34f50f17d65b767ab6ffa99a6e659f2` |
+| Cobertura | `0d7cf5787c1db0343a43e4e384f01353186541bd63a6ec8c606d4e95c6f3aa39` |
+| Numeric threshold result | `fbe31eb01990b4f15a710e00ad458d2b151e8d2cdab641caea1153e89e52a5ee` |
+
+This is a diagnostic of selected managed regressions at that source. It
+does not represent unselected mandatory tests, any native Windows or mobile
+behavior, or completeness of the still-unfrozen acceptance scope.
