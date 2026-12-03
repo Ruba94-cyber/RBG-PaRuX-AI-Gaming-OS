@@ -26,7 +26,9 @@ namespace PaRuX.Services
 
         public static string? ExtractExplicitWindowsPath(string? objective)
         {
-            if (string.IsNullOrWhiteSpace(objective)) return null;
+            // A drive-qualified Windows path is relative to System.IO.Path on other hosts.
+            // Do not let GetFullPath silently turn it into a workspace under the current directory.
+            if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(objective)) return null;
             Match match = QuotedWindowsPath.Match(objective);
             if (!match.Success) return null;
             try { return Path.GetFullPath(match.Groups["path"].Value.Trim()); }

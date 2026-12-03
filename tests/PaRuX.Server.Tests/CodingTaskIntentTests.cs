@@ -8,11 +8,25 @@ public sealed class CodingTaskIntentTests
     private const string RealPrompt = "controlla questa applicazione \"C:\\Users\\PaRuX-Test\\Desktop\\Test App - Copia\", "
         + "correggi eventuali bug e usa compute use per testarla realmente. non toccare git.";
 
-    [Fact]
+    [WindowsFact("Requires Windows absolute path semantics for the existing quoted workspace.")]
     public void Explicit_quoted_workspace_overrides_stale_configured_repository()
     {
         string? path = CodingTaskIntent.ExtractExplicitWindowsPath(RealPrompt);
         Assert.Equal(@"C:\Users\PaRuX-Test\Desktop\Test App - Copia", path);
+    }
+
+    [NonWindowsExplicitPathFact]
+    public void A_quoted_windows_workspace_is_not_turned_into_a_current_directory_path_on_other_hosts()
+    {
+        Assert.Null(CodingTaskIntent.ExtractExplicitWindowsPath(RealPrompt));
+    }
+
+    private sealed class NonWindowsExplicitPathFactAttribute : FactAttribute
+    {
+        public NonWindowsExplicitPathFactAttribute()
+        {
+            if (OperatingSystem.IsWindows()) Skip = "Checks rejection of a foreign Windows path on non-Windows hosts.";
+        }
     }
 
     [Theory]
