@@ -425,7 +425,7 @@ internal sealed class PlayniteThemeService
             Set(s => s.Stage = "staging");
             Directory.CreateDirectory(themes);
             SweepStaleStaging(themes);
-            var (info, error) = await Task.Run(() => PlayniteThemeArchive.Extract(file, staging, ct), ct).ConfigureAwait(false);
+            var (info, error) = await Task.Run(() => PlayniteThemeArchive.ExtractAsync(file, staging, ct), ct).ConfigureAwait(false);
             if (info is null) { Fail(error ?? "The theme package could not be unpacked."); return; }
             if (!string.Equals(info.Id, plan.ThemeFolderName, StringComparison.OrdinalIgnoreCase))
             { Fail("The package theme id does not match the release asset; nothing was installed."); return; }

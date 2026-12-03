@@ -76,15 +76,16 @@ internal static class PlayniteThemeReleaseParser
 internal sealed record ThemeArchiveInfo(string Id, string Name, string Version, string? LicenseFile);
 
 /// <summary>
-/// Validates a Playnite theme package (.pthm = zip) completely BEFORE writing anything, then extracts it into an empty staging folder.
-/// It refuses path traversal, absolute or drive-qualified names, duplicate entries, oversize or lying archives, and a package whose
-/// theme.yaml is not a Fullscreen "Aniki ReMake" theme. Extraction never leaves the staging folder.
+/// Validates Playnite theme metadata (.pthm = zip) before writing anything, then checks actual decoded asset sizes as it
+/// extracts into an empty staging folder. It refuses unsafe paths, duplicates, oversized or inconsistent entries, and a
+/// package whose root manifest is not a Fullscreen "Aniki ReMake" theme.
 /// </summary>
 internal static class PlayniteThemeArchive
 {
     internal const int MaxEntries = 20_000;
     internal const long MaxTotalBytes = 1_500_000_000L;
     internal const long MaxEntryBytes = 700_000_000L;
+    internal const int MaxManifestBytes = 64 * 1024;
     private static readonly Regex ThemeId = new(
         @"^Aniki_ReMake_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", RegexOptions.Compiled);
     private static readonly Regex LicenseName = new(@"^(LICENSE|LICENCE|COPYING)(\.[A-Za-z]{2,4})?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -105,12 +106,24 @@ internal static class PlayniteThemeArchive
     internal static (string Id, string Name, string Version, string Mode)? ParseThemeYaml(string text)
     {
         string? id = null, name = null, version = null, mode = null;
-        foreach (string raw in text.Split('\n'))
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string raw in text.TrimStart('\uFEFF').Split('\n'))
         {
-            string line = raw.Trim().TrimEnd('\r');
+            // A nested property is not the document identity. Only inspect top-level simple scalars.
+            if (raw.Length == 0 || char.IsWhiteSpace(raw[0])) continue;
+            string line = raw.TrimEnd();
             int i = line.IndexOf(':');
             if (i <= 0) continue;
-            string key = line[..i].Trim(), value = line[(i + 1)..].Trim().Trim('"', '\'');
+            string key = line[..i].Trim();
+            if (key is not ("Id" or "Name" or "Version" or "Mode")) continue;
+            if (!keys.Add(key)) return null;
+            string value = line[(i + 1)..].Trim();
+            if (value.Length > 0 && value[0] is '"' or '\'')
+            {
+                if (value.Length < 2 || value[^1] != value[0]) return null;
+                value = value[1..^1];
+            }
+            if (value.Length == 0 || value.Any(char.IsControl)) return null;
             switch (key)
             {
                 case "Id": id = value; break;
@@ -122,8 +135,9 @@ internal static class PlayniteThemeArchive
         return id is null || name is null || mode is null ? null : (id, name, version ?? string.Empty, mode);
     }
 
-    public static (ThemeArchiveInfo? Info, string? Error) Validate(ZipArchive zip)
+    internal static async Task<(ThemeArchiveInfo? Info, string? Error)> ValidateAsync(ZipArchive zip, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (zip.Entries.Count == 0) return (null, "The theme package is empty.");
         if (zip.Entries.Count > MaxEntries) return (null, "The theme package has too many files.");
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -132,6 +146,7 @@ internal static class PlayniteThemeArchive
         string? license = null;
         foreach (ZipArchiveEntry e in zip.Entries)
         {
+            ct.ThrowIfCancellationRequested();
             if (!IsSafeEntryName(e.FullName)) return (null, "The theme package contains an unsafe path and was refused.");
             if (!seen.Add(e.FullName.Replace('\\', '/').TrimEnd('/'))) return (null, "The theme package contains duplicate entries and was refused.");
             if (e.Length < 0 || e.Length > MaxEntryBytes) return (null, "The theme package contains an oversized file and was refused.");
@@ -141,26 +156,60 @@ internal static class PlayniteThemeArchive
             else if (!e.FullName.Contains('/') && !e.FullName.Contains('\\') && LicenseName.IsMatch(e.FullName)) license ??= e.FullName;
         }
         if (yaml is null) return (null, "The package has no theme.yaml at its root; it is not a Playnite theme.");
-        if (yaml.Length > 64 * 1024) return (null, "theme.yaml is unexpectedly large.");
-        string yamlText;
-        using (var reader = new StreamReader(yaml.Open(), Encoding.UTF8)) yamlText = reader.ReadToEnd();
-        var meta = ParseThemeYaml(yamlText);
+        ct.ThrowIfCancellationRequested();
+        if (yaml.Length > MaxManifestBytes) return (null, "theme.yaml is unexpectedly large.");
+        await using Stream manifest = await yaml.OpenAsync(ct).ConfigureAwait(false);
+        var content = await ReadManifestAsync(manifest, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (content is null) return (null, "theme.yaml is unexpectedly large or unreadable.");
+        if (content.Value.Bytes != yaml.Length) return (null, "theme.yaml does not match the declared size.");
+        var meta = ParseThemeYaml(content.Value.Text);
         if (meta is null) return (null, "theme.yaml could not be read.");
         if (!string.Equals(meta.Value.Mode, "Fullscreen", StringComparison.OrdinalIgnoreCase))
             return (null, "The package is not a Playnite Fullscreen theme.");
         if (!ThemeId.IsMatch(meta.Value.Id) || meta.Value.Name.IndexOf("Aniki ReMake", StringComparison.OrdinalIgnoreCase) < 0)
             return (null, "The package is not the Aniki ReMake theme.");
+        ct.ThrowIfCancellationRequested();
         return (new ThemeArchiveInfo(meta.Value.Id, meta.Value.Name, meta.Value.Version, license), null);
     }
 
+    /// <summary>Read at most the manifest cap plus one byte, without trusting ZIP metadata or stream length.</summary>
+    internal static async Task<(string Text, int Bytes)?> ReadManifestAsync(Stream input, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        byte[] buffer = new byte[MaxManifestBytes + 1];
+        int length = 0;
+        while (length < buffer.Length)
+        {
+            ct.ThrowIfCancellationRequested();
+            int read = await input.ReadAsync(buffer.AsMemory(length), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (read == 0) break;
+            length += read;
+        }
+        if (length > MaxManifestBytes) return null;
+
+        // Preserve the prior BOM-aware text decoding, but only over the independently bounded bytes.
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(buffer, 0, length, writable: false),
+                new UTF8Encoding(false, throwOnInvalidBytes: true), detectEncodingFromByteOrderMarks: true);
+            return (reader.ReadToEnd(), length);
+        }
+        catch (DecoderFallbackException) { return null; }
+    }
+
     /// <summary>Validates then extracts into <paramref name="stagingDir"/> (created here, must not exist yet).</summary>
-    public static (ThemeArchiveInfo? Info, string? Error) Extract(string zipPath, string stagingDir, CancellationToken ct)
+    internal static async Task<(ThemeArchiveInfo? Info, string? Error)> ExtractAsync(
+        string zipPath, string stagingDir, CancellationToken ct)
     {
         try
         {
-            using ZipArchive zip = ZipFile.OpenRead(zipPath);
-            var (info, error) = Validate(zip);
+            ct.ThrowIfCancellationRequested();
+            await using ZipArchive zip = await ZipFile.OpenReadAsync(zipPath, ct).ConfigureAwait(false);
+            var (info, error) = await ValidateAsync(zip, ct).ConfigureAwait(false);
             if (info is null) return (null, error);
+            ct.ThrowIfCancellationRequested();
             string root = Path.GetFullPath(stagingDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
             Directory.CreateDirectory(stagingDir);
             long written = 0;
@@ -168,31 +217,52 @@ internal static class PlayniteThemeArchive
             foreach (ZipArchiveEntry e in zip.Entries)
             {
                 ct.ThrowIfCancellationRequested();
-                string dest = Path.GetFullPath(Path.Combine(stagingDir, e.FullName.Replace('/', Path.DirectorySeparatorChar)));
+                string dest = Path.GetFullPath(Path.Combine(stagingDir, e.FullName
+                    .Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar)));
                 if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return (null, "The theme package contains an unsafe path and was refused.");
                 if (e.FullName.EndsWith('/') || e.FullName.EndsWith('\\')) { Directory.CreateDirectory(dest); continue; }
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                using Stream input = e.Open();
-                using var output = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920);
-                long entryBytes = 0;
-                int read;
-                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
-                {
-                    entryBytes += read;
-                    written += read;
-                    // Headers can lie: count what is really written.
-                    if (entryBytes > MaxEntryBytes || entryBytes > e.Length || written > MaxTotalBytes)
-                        return (null, "The theme package is larger than it declared and was refused.");
-                    output.Write(buffer, 0, read);
-                }
-                if (entryBytes != e.Length) return (null, "The theme package is damaged (a file is shorter than declared).");
+                await using Stream input = await e.OpenAsync(ct).ConfigureAwait(false);
+                await using var output = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+                var (entryBytes, copyError) = await CopyEntryAsync(input, output, buffer, e.Length, MaxTotalBytes - written, ct)
+                    .ConfigureAwait(false);
+                if (copyError is not null) return (null, copyError);
+                written += entryBytes;
+                await output.FlushAsync(ct).ConfigureAwait(false);
             }
+            ct.ThrowIfCancellationRequested();
             return (info, null);
         }
-        catch (InvalidDataException) { return (null, "The theme package is damaged or incomplete."); }
-        catch (IOException ex) when (ex is not DirectoryNotFoundException) { return (null, "The theme package could not be unpacked: " + ex.GetType().Name + "."); }
-        catch (UnauthorizedAccessException) { return (null, "The theme package could not be unpacked (access denied)."); }
+        catch (InvalidDataException) { ct.ThrowIfCancellationRequested(); return (null, "The theme package is damaged or incomplete."); }
+        catch (IOException ex) when (ex is not DirectoryNotFoundException)
+        { ct.ThrowIfCancellationRequested(); return (null, "The theme package could not be unpacked: " + ex.GetType().Name + "."); }
+        catch (UnauthorizedAccessException)
+        { ct.ThrowIfCancellationRequested(); return (null, "The theme package could not be unpacked (access denied)."); }
     }
+
+    internal static async Task<(long Bytes, string? Error)> CopyEntryAsync(Stream input, Stream output, byte[] buffer,
+        long declared, long archiveBytesLeft, CancellationToken ct)
+    {
+        long written = 0;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            int read = await input.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (read == 0) break;
+            // Check decompressed bytes before writing, independently from the central directory.
+            if (read > MaxEntryBytes - written || read > declared - written || read > archiveBytesLeft - written)
+                return (written, "The theme package is larger than it declared and was refused.");
+            await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            written += read;
+        }
+        return written == declared
+            ? (written, null)
+            : (written, "The theme package is damaged (a file is shorter than declared).");
+    }
+
 }
 
 /// <summary>
