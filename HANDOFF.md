@@ -13,8 +13,9 @@ Work already integrated and validated in selected scopes:
   wait for borrowed inference, probe one candidate session, and only then
   select it. A verified but unstartable candidate leaves the previous pack
   selected. Actual Linux ONNX synthetic graphs and 174 selected managed
-  tests passed; real vendor model download, native Windows and the separate
-  reranker path remain outside this result.
+  tests passed. The equivalent MiniLM/MS-MARCO reranker switch was
+  subsequently exercised with real tiny Linux ONNX and 137 selected managed
+  tests; Windows, actual vendor models and multilingual lifecycle stay separate.
 - Corporate memory reclamation shares an admission gate with active embedding
   and reranking. Shutdown closes admission and defers disposal until the
   last borrower exits. Both orderings are tested; native ONNX, live memory
