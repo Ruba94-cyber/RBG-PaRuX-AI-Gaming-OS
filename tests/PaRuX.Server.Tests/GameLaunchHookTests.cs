@@ -21,22 +21,29 @@ public sealed class GameLaunchHookTests : IDisposable
     private GameLaunchHookService Service(GameLaunchHookStore store) => new(store, () => _gaming);
     private GameHookSpec Writer(string marker, int timeout = 15) => new(Cmd, "/c echo ran> \"" + marker + "\"", timeout);
 
+    private string InertExe()
+    {
+        // The admission check needs an existing ordinary .exe path, not executable content.
+        // Only tests that must return before process start use this harmless text file.
+        string path = Path.Combine(_root, "inert.exe");
+        File.WriteAllText(path, "PaRuX fixture data, not a runnable program");
+        return path;
+    }
+
     [Fact]
     public async Task Off_by_default_even_when_a_hook_is_configured()
     {
         var store = Store();
-        string marker = Path.Combine(_root, "m.txt");
-        Assert.Null(store.Set("mygame", new GameHooksDto(Writer(marker), null)));
+        Assert.Null(store.Set("mygame", new GameHooksDto(new GameHookSpec(InertExe()), null)));
 
         var result = await Service(store).RunAsync(GameHookPhase.Pre, "mygame", default);
 
         Assert.False(store.Enabled);
         Assert.False(result.Ran);
         Assert.Equal("disabled", result.Reason);
-        Assert.False(File.Exists(marker));
     }
 
-    [Fact]
+    [WindowsFact("Requires the original Windows command process fixture.")]
     public async Task Enabled_hook_runs_and_reports_the_exit_code()
     {
         var store = Store();
@@ -59,19 +66,17 @@ public sealed class GameLaunchHookTests : IDisposable
     public async Task Never_runs_while_gaming_is_active()
     {
         var store = Store();
-        string marker = Path.Combine(_root, "m.txt");
-        store.Set("mygame", new GameHooksDto(Writer(marker), null));
-        store.SetEnabled(true);
+        Assert.Null(store.Set("mygame", new GameHooksDto(new GameHookSpec(InertExe()), null)));
+        Assert.True(store.SetEnabled(true));
         _gaming = true;
 
         var result = await Service(store).RunAsync(GameHookPhase.Pre, "mygame", default);
 
         Assert.False(result.Ran);
         Assert.Equal("gaming-active", result.Reason);
-        Assert.False(File.Exists(marker));
     }
 
-    [Fact]
+    [WindowsFact("Requires the original Windows command process fixture.")]
     public async Task Timeout_kills_the_hook_process()
     {
         var store = Store();
@@ -85,7 +90,7 @@ public sealed class GameLaunchHookTests : IDisposable
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10));
     }
 
-    [Fact]
+    [WindowsFact("Requires the original Windows command process fixture.")]
     public async Task Gaming_starting_during_a_hook_cancels_and_kills_it()
     {
         var store = Store();
@@ -118,23 +123,23 @@ public sealed class GameLaunchHookTests : IDisposable
         string script = Path.Combine(_root, "a.cmd");
         File.WriteAllText(script, "@echo off");
         Assert.NotNull(GameLaunchHookStore.Validate(new GameHookSpec(script)));
-        Assert.NotNull(GameLaunchHookStore.Validate(new GameHookSpec(Cmd, "bad\nargs")));
-        Assert.NotNull(GameLaunchHookStore.Validate(new GameHookSpec(Cmd, new string('a', 1025))));
-        Assert.NotNull(GameLaunchHookStore.Validate(new GameHookSpec(Cmd, "", 0)));
-        Assert.NotNull(GameLaunchHookStore.Validate(new GameHookSpec(Cmd, "", 61)));
-        Assert.Null(GameLaunchHookStore.Validate(new GameHookSpec(Cmd, "/c exit", 60)));
+        string exe = InertExe();
+        Assert.Null(GameLaunchHookStore.Validate(new GameHookSpec(exe, "normal-argument", 60)));
+        Assert.NotNull(GameLaunchHookStore.Validate(new GameHookSpec(exe, "bad\nargs")));
+        Assert.NotNull(GameLaunchHookStore.Validate(new GameHookSpec(exe, new string('a', 1025))));
+        Assert.NotNull(GameLaunchHookStore.Validate(new GameHookSpec(exe, "", 0)));
+        Assert.NotNull(GameLaunchHookStore.Validate(new GameHookSpec(exe, "", 61)));
         Assert.NotNull(Store().Set("bad key!", null));
     }
 
     [Fact]
     public async Task A_hook_replaced_by_a_missing_file_after_configuration_is_not_run()
     {
-        string copy = Path.Combine(_root, "helper.exe");
-        File.Copy(Cmd, copy);
+        string path = InertExe();
         var store = Store();
-        Assert.Null(store.Set("mygame", new GameHooksDto(new GameHookSpec(copy, "/c exit"), null)));
-        store.SetEnabled(true);
-        File.Delete(copy);
+        Assert.Null(store.Set("mygame", new GameHooksDto(new GameHookSpec(path), null)));
+        Assert.True(store.SetEnabled(true));
+        File.Delete(path);
 
         var result = await Service(store).RunAsync(GameHookPhase.Pre, "mygame", default);
 
@@ -146,14 +151,17 @@ public sealed class GameLaunchHookTests : IDisposable
     public void Settings_persist_additively_and_a_corrupt_file_never_enables_hooks()
     {
         var store = Store();
-        store.Set("mygame", new GameHooksDto(new GameHookSpec(Cmd, "/c exit", 5), null));
-        store.SetEnabled(true);
+        string path = InertExe();
+        Assert.Null(store.Set("mygame", new GameHooksDto(new GameHookSpec(path, "", 5), null)));
+        Assert.True(store.SetEnabled(true));
 
         var reloaded = Store();
         Assert.True(reloaded.Enabled);
-        Assert.Equal(5, reloaded.Get("mygame")!.Pre!.TimeoutSeconds);
+        GameHookSpec pre = Assert.IsType<GameHookSpec>(reloaded.Get("mygame")?.Pre);
+        Assert.Equal(path, pre.Path);
+        Assert.Equal(5, pre.TimeoutSeconds);
 
-        reloaded.Set("mygame", null);
+        Assert.Null(reloaded.Set("mygame", null));
         Assert.Null(Store().Get("mygame"));
 
         File.WriteAllText(Path.Combine(_root, "hooks.json"), "{ not json");
