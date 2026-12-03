@@ -19,6 +19,7 @@ internal static class ScopedEmulatorRestoreJournal
 
     private const int MaxRevisions = 4;
     private const int MaxJournalBytes = 2 * 1024 * 1024;
+    private const string PublicationLeaseName = ".checkpoint-publication.lock";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -213,8 +214,17 @@ internal static class ScopedEmulatorRestoreJournal
                 writer.Flush(flushToDisk: true);
             }
             ct.ThrowIfCancellationRequested();
-            // Immutable revision files provide a compare-and-publish slot: concurrent callers can never overwrite the winner.
-            // This is not a deduced OS power-loss/directory durability guarantee or a game-save filesystem lock.
+            // File.Move(overwrite: false) alone is not a reliable compare-and-publish across platforms.
+            // Serialize cooperating publishers via a stable sidecar. Never delete it: two simultaneous
+            // handles must not end up locking different files. This is not a game-save transaction lock.
+            using var publicationLease = AcquirePublicationLease(root);
+            ct.ThrowIfCancellationRequested();
+            // The earlier read was outside the lease. Reject stale evidence even after acquiring it.
+            Checkpoint? latest = ReadCore(root, record.OperationId, ct);
+            if (latest is null ? record.Revision != 0
+                : record.Revision != latest.Revision + 1 ||
+                    !string.Equals(record.PreviousSha256, latest.FileSha256, StringComparison.Ordinal))
+                throw Changed();
             try { File.Move(temporary, final, overwrite: false); }
             catch (IOException) when (File.Exists(final)) { throw Changed(); }
             return Digest(bytes);
@@ -223,6 +233,25 @@ internal static class ScopedEmulatorRestoreJournal
         {
             try { File.Delete(temporary); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static FileStream AcquirePublicationLease(string root)
+    {
+        string path = Path.Combine(root, PublicationLeaseName);
+        try
+        {
+            try
+            {
+                if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    throw Changed();
+            }
+            catch (FileNotFoundException) { }
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException ex)
+        {
+            throw new InvalidDataException("Exclusive publication of the scoped restore checkpoint is unavailable.", ex);
         }
     }
 

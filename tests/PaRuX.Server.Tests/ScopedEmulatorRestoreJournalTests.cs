@@ -121,6 +121,26 @@ public sealed class ScopedEmulatorRestoreJournalTests : IDisposable
     }
 
     [Fact]
+    public void Held_publication_lease_rejects_the_write_and_releases_without_removing_the_sidecar()
+    {
+        Plan plan = Review();
+        Journal.Checkpoint prepared = Prepare(plan);
+        File.WriteAllBytes(Existing, Updated);
+        File.WriteAllBytes(Created, Empty);
+        string lease = Path.Combine(JournalDirectory, ".checkpoint-publication.lock");
+
+        using (var holder = new FileStream(lease, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Throws<InvalidDataException>(() => Advance(prepared, Journal.Phase.Applied));
+            Assert.Single(Directory.GetFiles(JournalDirectory, "checkpoint-*.json"));
+            Assert.Empty(Directory.GetFiles(JournalDirectory, "*.tmp"));
+        }
+
+        Assert.Equal(Journal.Phase.Applied, Advance(prepared, Journal.Phase.Applied).Stage);
+        Assert.True(File.Exists(lease));
+    }
+
+    [Fact]
     public void Wrong_review_scope_operation_or_cancelled_work_creates_no_new_checkpoint()
     {
         Plan plan = Review();
