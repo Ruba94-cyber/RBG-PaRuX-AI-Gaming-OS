@@ -189,6 +189,128 @@ public sealed class CodingModelSelectionServiceTests : IDisposable
     }
 
     [Fact]
+    public void Stored_Windows_path_evidence_is_read_as_a_leaf_without_rewriting_history()
+    {
+        AgentTaskDto task = RunningCodingTask();
+        Finish(task, verified: true);
+        string record = Path.Combine(_root, "coding-model-attribution.json");
+        const string historicalPath = @"Q:\fixture-private\large.gguf";
+        string serialized = System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new CodingModelSelectionService.Attribution
+            {
+                TaskId = task.Id, FileName = historicalPath, ModelPath = historicalPath,
+                HardwareFingerprint = "hw-a", FirstUtc = DateTime.UtcNow
+            }
+        });
+        File.WriteAllText(record, serialized);
+
+        CodingModelSelector.Outcome outcome = Assert.Single(CreateService().CollectOutcomes("hw-a"));
+        Assert.Equal("large.gguf", outcome.FileName);
+        Assert.True(outcome.Verified);
+        Assert.Equal(serialized, File.ReadAllText(record));
+    }
+
+    [Fact]
+    public void Same_leaf_on_distinct_paths_is_not_pooled_within_or_across_tasks()
+    {
+        CodingModelSelectionService service = CreateService();
+        const string assigned = @"Q:\fixture-private\small.gguf";
+        const string distinct = "/fixture-distinct/small.gguf";
+        AgentTaskDto ambiguous = RunningCodingTask();
+        service.RecordCodingResolution(assigned, null);
+        service.RecordCodingResolution(distinct, null);
+        Finish(ambiguous, verified: true);
+        Assert.Empty(service.CollectOutcomes("hw-a"));
+
+        AgentTaskDto first = RunningCodingTask();
+        service.RecordCodingResolution(assigned, null);
+        Finish(first, verified: true);
+        Assert.Equal("small.gguf", Assert.Single(service.CollectOutcomes("hw-a")).FileName);
+
+        AgentTaskDto second = RunningCodingTask();
+        service.RecordCodingResolution(distinct, null);
+        Finish(second, verified: true);
+        Assert.Empty(service.CollectOutcomes("hw-a"));
+        Assert.All(_store.GetLogs(first.Id), l => Assert.DoesNotContain("fixture-private", l.Message));
+    }
+
+    [Fact]
+    public void Invalid_leaf_is_not_an_outcome_or_a_log_path()
+    {
+        CodingModelSelectionService service = CreateService();
+        AgentTaskDto task = RunningCodingTask();
+        service.RecordCodingResolution(@"Q:\fixture-private\", null);
+        Finish(task, verified: true);
+
+        Assert.Empty(service.CollectOutcomes("hw-a"));
+        Assert.DoesNotContain(_store.GetLogs(task.Id), l => l.Message.Contains("fixture-private", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Missing_leaf_cannot_be_relabelled_after_restart()
+    {
+        AgentTaskDto task = RunningCodingTask();
+        CreateService().RecordCodingResolution(@"Q:\fixture-private\", null);
+        CodingModelSelectionService restarted = CreateService();
+        restarted.RecordCodingResolution(@"Q:\fixture-private\large.gguf", null);
+        Finish(task, verified: true);
+
+        Assert.Empty(restarted.CollectOutcomes("hw-a"));
+    }
+
+    [Fact]
+    public async Task A_shared_leaf_in_the_inventory_does_not_vote_for_both_physical_candidates()
+    {
+        var service = new CodingModelSelectionService(
+            _store,
+            _ => Task.FromResult(new List<CandidateEvidenceDto>
+            {
+                new() { FileName = "small.gguf", FilePath = "/fixture/small.gguf", IsCurrentAssignment = true, HardwareCompatible = true },
+                new() { FileName = "large.gguf", FilePath = "/fixture/large.gguf", IsCurrentAssignment = false, HardwareCompatible = true },
+                new() { FileName = "large.gguf", FilePath = "/fixture-distinct/large.gguf", IsCurrentAssignment = false, HardwareCompatible = true }
+            }),
+            () => _hardware,
+            _root);
+        for (int i = 0; i < 3; i++)
+        {
+            AgentTaskDto small = RunningCodingTask();
+            service.RecordCodingResolution("/fixture/small.gguf", null);
+            Finish(small, verified: i == 0);
+            AgentTaskDto large = RunningCodingTask();
+            service.RecordCodingResolution("/fixture/large.gguf", null);
+            Finish(large, verified: true);
+        }
+
+        Assert.Equal(6, service.CollectOutcomes("hw-a").Count);
+        CodingModelSelectionDto decision = await service.GetDecisionAsync(CancellationToken.None, refresh: true);
+        Assert.Equal(CodingModelSelectionMode.Assigned, decision.EffectiveSource);
+        Assert.Equal("/fixture/small.gguf", decision.SelectedFilePath);
+        Assert.All(decision.Candidates.Where(c => c.FileName == "large.gguf"), c => Assert.Equal(0, c.Attempts));
+    }
+
+    [Fact]
+    public async Task Historical_same_leaf_at_a_different_path_does_not_promote_the_current_file()
+    {
+        CodingModelSelectionService service = CreateService();
+        for (int i = 0; i < 3; i++)
+        {
+            AgentTaskDto small = RunningCodingTask();
+            service.RecordCodingResolution(@"C:\m\small.gguf", null);
+            Finish(small, verified: i == 0);
+            AgentTaskDto otherLarge = RunningCodingTask();
+            service.RecordCodingResolution(@"Q:\fixture-archive\large.gguf", null);
+            Finish(otherLarge, verified: true);
+        }
+
+        Assert.Equal(3, service.CollectOutcomes("hw-a").Count(o => o.FileName == "large.gguf" && o.Verified));
+        CodingModelSelectionDto decision = await service.GetDecisionAsync(CancellationToken.None, refresh: true);
+        Assert.Equal(CodingModelSelectionMode.Assigned, decision.EffectiveSource);
+        Assert.Equal(@"C:\m\small.gguf", decision.SelectedFilePath);
+        Assert.Equal(0, Assert.Single(decision.Candidates, c => c.FileName == "large.gguf").Attempts);
+    }
+
+    [Fact]
     public async Task Decision_uses_measured_outcomes_and_mode_is_persisted()
     {
         CodingModelSelectionService service = CreateService();
@@ -205,6 +327,7 @@ public sealed class CodingModelSelectionServiceTests : IDisposable
         CodingModelSelectionDto auto = await service.GetDecisionAsync(CancellationToken.None, refresh: true);
         Assert.Equal(CodingModelSelectionMode.Auto, auto.EffectiveSource);
         Assert.Equal("large.gguf", auto.SelectedFileName);
+        Assert.Equal(@"C:\m\large.gguf", auto.SelectedFilePath);
 
         service.SetMode("assigned");
         CodingModelSelectionDto assigned = await CreateService().GetDecisionAsync(CancellationToken.None, refresh: true);

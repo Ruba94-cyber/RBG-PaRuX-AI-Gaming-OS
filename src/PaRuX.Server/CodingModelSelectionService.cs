@@ -30,6 +30,8 @@ public sealed class CodingModelSelectionService
     private static readonly TimeSpan FingerprintCacheLifetime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan FailedExactLoadBackoff = TimeSpan.FromMinutes(5);
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly StringComparer RecordedPathComparer =
+        StringComparer.FromComparison(PaRuXPathSafety.PathComparison);
 
     /// <summary>Log text written by the coding agent/worker when the model broke protocol or looped.</summary>
     internal static readonly string[] ProtocolTroubleMarkers =
@@ -115,7 +117,17 @@ public sealed class CodingModelSelectionService
         List<CandidateEvidenceDto> evidence = await _candidates(ct).ConfigureAwait(false);
         var candidates = evidence.Select(c => new CodingModelSelector.Candidate(
             c.FileName, c.FilePath, c.HardwareCompatible != false, c.IsCurrentAssignment)).ToList();
-        List<CodingModelSelector.Outcome> outcomes = CollectOutcomes(hardware);
+        // The selector groups by filename, but evidence may vote only for the
+        // unambiguous current address that actually produced it.
+        HashSet<string> ambiguousNames = AmbiguousEvidenceNames(candidates.Select(c => (c.FileName, c.FilePath)));
+        Dictionary<string, string> currentPaths = candidates
+            .Where(c => !ambiguousNames.Contains(c.FileName) && !string.IsNullOrWhiteSpace(c.FilePath))
+            .GroupBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().FilePath, StringComparer.OrdinalIgnoreCase);
+        List<CodingModelSelector.Outcome> outcomes = CollectObservedOutcomes(hardware)
+            .Where(o => currentPaths.TryGetValue(o.Outcome.FileName, out string? currentPath)
+                && RecordedPathComparer.Equals(o.ModelPath, currentPath))
+            .Select(o => o.Outcome).ToList();
         CodingModelSelectionDto decision = CodingModelSelector.Select(GetMode(), candidates, outcomes, hardware, DateTime.UtcNow);
         lock (_gate)
         {
@@ -150,9 +162,9 @@ public sealed class CodingModelSelectionService
             .ToList();
         if (running.Count == 0) return;
 
-        string fileName = Path.GetFileName(modelPath);
+        string? fileName = EvidenceFileName(modelPath);
         string hardware = CurrentFingerprint();
-        bool ambiguous = running.Count > 1;
+        bool ambiguous = running.Count > 1 || fileName == null;
         var firstSeen = new List<string>();
         lock (_gate)
         {
@@ -163,16 +175,18 @@ public sealed class CodingModelSelectionService
                 if (map.TryGetValue(task.Id, out Attribution? existing))
                 {
                     bool mixed = existing.Mixed || ambiguous
-                        || !string.Equals(existing.FileName, fileName, StringComparison.OrdinalIgnoreCase);
+                        || !string.Equals(existing.FileName, fileName, StringComparison.OrdinalIgnoreCase)
+                        || !RecordedPathComparer.Equals(existing.ModelPath, modelPath);
                     if (mixed != existing.Mixed) { existing.Mixed = mixed; changed = true; }
                     continue;
                 }
                 map[task.Id] = new Attribution
                 {
-                    TaskId = task.Id, FileName = fileName, ModelPath = modelPath,
+                    TaskId = task.Id, FileName = fileName ?? string.Empty,
+                    ModelPath = fileName == null ? string.Empty : modelPath,
                     HardwareFingerprint = hardware, FirstUtc = DateTime.UtcNow, Mixed = ambiguous
                 };
-                firstSeen.Add(task.Id);
+                if (fileName != null) firstSeen.Add(task.Id);
                 changed = true;
             }
             if (!changed) return;
@@ -194,11 +208,14 @@ public sealed class CodingModelSelectionService
         }
     }
 
-    internal List<CodingModelSelector.Outcome> CollectOutcomes(string hardware)
+    internal List<CodingModelSelector.Outcome> CollectOutcomes(string hardware) =>
+        CollectObservedOutcomes(hardware).Select(o => o.Outcome).ToList();
+
+    private List<(CodingModelSelector.Outcome Outcome, string ModelPath)> CollectObservedOutcomes(string hardware)
     {
         Dictionary<string, Attribution> map;
         lock (_gate) map = new Dictionary<string, Attribution>(Attributions(), StringComparer.Ordinal);
-        var outcomes = new List<CodingModelSelector.Outcome>();
+        var outcomes = new List<(CodingModelSelector.Outcome Outcome, string ModelPath)>();
         // Cancelled tasks stay neutral: Universal STOP, a user's change of mind or an external
         // time limit say nothing reliable about the model. Loops and stalls are bounded by the
         // agent itself and end as "paused without verification", which does count.
@@ -225,10 +242,27 @@ public sealed class CodingModelSelectionService
             else continue; // verifier-only pass, verifier error, runtime/sandbox failure: not model evidence
 
             bool trouble = ContainsAny(logs, ProtocolTroubleMarkers);
-            outcomes.Add(new CodingModelSelector.Outcome(attribution.FileName, verified, trouble,
-                verified ? result.ElapsedSeconds : 0));
+            outcomes.Add((new CodingModelSelector.Outcome(attribution.FileName, verified, trouble,
+                verified ? result.ElapsedSeconds : 0), attribution.ModelPath));
         }
-        return outcomes;
+        HashSet<string> ambiguousNames = AmbiguousEvidenceNames(outcomes.Select(o => (o.Outcome.FileName, o.ModelPath)));
+        return outcomes.Where(o => !ambiguousNames.Contains(o.Outcome.FileName)).ToList();
+    }
+
+    private static HashSet<string> AmbiguousEvidenceNames(IEnumerable<(string Name, string Path)> records) =>
+        records.GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Select(r => r.Path).Distinct(RecordedPathComparer).Skip(1).Any())
+            .Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static string? EvidenceFileName(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        // A stored outcome can come from Windows even when it is read on a Unix host.
+        // This is only an evidence/log key; never interpret the input as a path here.
+        int lastSeparator = path.LastIndexOfAny(['/', '\\']);
+        string name = path[(lastSeparator + 1)..];
+        if (lastSeparator < 0 && PaRuXPathSafety.LooksLikeWindowsDrive(name)) name = name[2..];
+        return PaRuXPathSafety.IsSimpleFileName(name) ? name : null;
     }
 
     private static ResultEvidence ReadResultEvidence(string? resultJson)
@@ -287,8 +321,16 @@ public sealed class CodingModelSelectionService
             List<Attribution>? list = JsonSerializer.Deserialize<List<Attribution>>(File.ReadAllText(AttributionPath));
             foreach (Attribution a in list ?? new List<Attribution>())
             {
-                if (!string.IsNullOrWhiteSpace(a.TaskId) && !string.IsNullOrWhiteSpace(a.FileName))
-                    _attributions[a.TaskId] = a;
+                if (string.IsNullOrWhiteSpace(a.TaskId)) continue;
+                string? name = EvidenceFileName(a.FileName);
+                // A path-shaped legacy key without its recorded origin cannot be compared
+                // for collisions. Keep it as non-evidence so a later report cannot relabel it.
+                bool missingOrigin = string.IsNullOrWhiteSpace(a.ModelPath);
+                if (name == null || (missingOrigin && !PaRuXPathSafety.IsSimpleFileName(a.FileName))
+                    || (!missingOrigin && !string.Equals(EvidenceFileName(a.ModelPath), name, StringComparison.OrdinalIgnoreCase)))
+                    a.Mixed = true;
+                a.FileName = name ?? string.Empty;
+                _attributions[a.TaskId] = a;
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
