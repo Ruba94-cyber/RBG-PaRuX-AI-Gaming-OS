@@ -195,6 +195,10 @@ public sealed class GameModDropInServiceTests : IDisposable
                     "interrupted unrelated fixture JSON");
                 break;
             case "capped":
+                // Exercise only the incomplete traversal here. A real blocker can
+                // legitimately win if observed before the cap, and directory order
+                // is not specified. The blocked-plus-corrupt case covers that priority.
+                File.Delete(dependent.InstalledFile);
                 for (int i = 0; i < 801; i++)
                     File.WriteAllText(Path.Combine(Receipts, $"owned-fixture-{i}.note"), "fixture");
                 break;
