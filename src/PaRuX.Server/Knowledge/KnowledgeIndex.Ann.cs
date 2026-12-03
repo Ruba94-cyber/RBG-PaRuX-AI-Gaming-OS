@@ -115,14 +115,19 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
         IReadOnlyCollection<string>? sources, CancellationToken ct,
         Func<IVectorSimilarityIndex, IVectorSimilarityIndex, IReadOnlyList<VectorIndexRaceQuery>, int, CancellationToken, VectorIndexRaceResult> compare)
     {
+        ct.ThrowIfCancellationRequested();
         if (queries == null || queries.Count is < 5 or > 24 ||
             queries.Any(q => string.IsNullOrWhiteSpace(q) || q.Length > 1000) ||
             queries.Select(q => q.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != queries.Count ||
             topK is < 1 or > 150)
             throw new ArgumentException("Supply 5–24 distinct representative queries (max 1000 characters) and topK 1–150.");
-        EnsureSchema();
         lock (_gate)
         {
+            // Stop that wins admission must not initialize the database or
+            // discard a still-valid previous calibration.
+            ct.ThrowIfCancellationRequested();
+            EnsureSchema();
+            ct.ThrowIfCancellationRequested();
             DropAnn("ANN comparison not completed.");
             if (GamingActive() || _embedder is not { IsAvailable: true } || sources is { Count: 0 })
                 return new(false, 0, topK, null, null, "Gaming active, no embedder, or empty source scope.");

@@ -404,6 +404,35 @@ VALUES($s,$p,$p,1,1,'hash','text','2026-01-01'); SELECT last_insert_rowid();";
     }
 
     [Fact]
+    public void Pre_cancelled_comparison_does_not_create_a_knowledge_database()
+    {
+        using var index = new KnowledgeIndex(Db, embedder: _embedder) { GamingActive = () => false };
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        Assert.False(File.Exists(Db));
+
+        Assert.ThrowsAny<OperationCanceledException>(() => index.CompareAnn(Queries, 10, null, stop.Token));
+
+        Assert.False(File.Exists(Db));
+    }
+
+    [Fact]
+    public void Pre_cancelled_comparison_cannot_evict_a_current_calibration()
+    {
+        using var index = Create();
+        Seed("a", 600, 0);
+        var scope = new[] { "a" };
+        var previous = index.CompareAnn(Queries, 10, scope, default, Passing);
+        Assert.True(previous.Active);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => index.CompareAnn(Queries, 10, scope, stop.Token));
+
+        Assert.Equal(previous, index.AnnStatus(scope));
+    }
+
+    [Fact]
     public void Bad_evidence_small_corpus_and_cancelled_comparison_do_not_promote()
     {
         using var index = Create();
