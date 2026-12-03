@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Evaluate one owner-declared matched PresentMon application-present FPS experiment offline.
+
+Invocation: python tools/validation-runs/evaluate-gaming-fps.py PATH/manifest.json
+Exit: 0 all pairs strictly <2% loss; 1 at least one valid pair fails; 2 invalid evidence.
+The tool emits JSON on stdout and never captures, uploads, edits, or attests the source files.
+
+Manifest version 1 (every capture repeats its exact declared context; 5–20 pair objects):
+{
+  "version": 1,
+  "source_commit": "<40 hex digits>",
+  "parux_artifact_sha256": "<64 hex digits>",
+  "pairs": [{
+    "id": "run-01",
+    "baseline": {
+      "path": "runs/base-01.csv", "sha256": "<64 hex digits>", "swap_chain": "0x1234",
+      "context": {"scenario": "Game build X, benchmark Y", "hardware": "Exact PC/GPU/OS",
+                  "driver": "GPU driver version", "preset": "Ultra", "resolution": "3840x2160",
+                  "application": "game.exe", "capture_profile": "presentmon-v1-all-presents"}
+    },
+    "parux": {"path": "runs/parux-01.csv", "sha256": "<64 hex digits>", "context": {...}}
+  }]
+}
+Paths are manifest-relative regular .csv files, not aliases; hashes and file identities cannot
+repeat. Optional swap_chain is per capture, because addresses are not stable across processes.
+Use the official PresentMon console's --v1_metrics output with a single target process and
+without --exclude_dropped. Capture matching timed benchmark windows after the same warm-up;
+baseline means PaRuX absent, parux means PaRuX in the intended Gaming Mode configuration.
+Those and other collection conditions are owner declarations, not facts provable by this CSV.
+
+Schema: https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md
+Only application-present intervals are counted, not displayed or generated-frame FPS.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+from decimal import Decimal
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+import sys
+
+
+SCHEMA_COLUMNS = ("application", "processid", "swapchainaddress", "msbetweenpresents")
+CONTEXT_KEYS = {"scenario", "hardware", "driver", "preset", "resolution", "application", "capture_profile"}
+MAX_MANIFEST = 128 * 1024
+MAX_CSV = 16 * 1024 * 1024
+MAX_ROWS = 300_000
+MAX_COLUMNS = 128
+MIN_INTERVALS = 120
+MIN_DURATION_MS = 30_000
+MAX_DURATION_RELATIVE_DELTA = Decimal("0.05")
+LOSS_LIMIT = Decimal("2")
+HEX64 = re.compile(r"[a-fA-F0-9]{64}\Z")
+HEX40 = re.compile(r"[a-fA-F0-9]{40}\Z")
+CHAIN = re.compile(r"(?:0x)?[a-fA-F0-9]{1,16}\Z", re.IGNORECASE)
+INTERVAL = re.compile(r"[0-9]{1,8}(?:\.[0-9]{1,9})?\Z")
+PAIR_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\Z")
+PID = re.compile(r"[0-9]{1,10}\Z")
+RESOLUTION = re.compile(r"[1-9][0-9]{1,4}x[1-9][0-9]{1,4}\Z")
+
+
+class InvalidEvidence(ValueError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise InvalidEvidence(message)
+
+
+def strict_object(items):
+    result = {}
+    for key, value in items:
+        require(key not in result, "duplicate manifest property")
+        result[key] = value
+    return result
+
+
+def file_bytes(path, limit):
+    require(stat.S_ISREG(path.stat().st_mode), "not a regular input file")
+    with path.open("rb") as source:
+        metadata = os.fstat(source.fileno())
+        require(stat.S_ISREG(metadata.st_mode) and metadata.st_size <= limit, "invalid or oversized input file")
+        data = source.read(limit + 1)
+    require(len(data) <= limit, "input exceeds byte limit")
+    return data, (metadata.st_dev, metadata.st_ino)
+
+
+def fields(obj, required, optional=()):
+    require(isinstance(obj, dict) and required <= obj.keys()
+            and obj.keys() <= required.union(optional), "missing or unknown manifest properties")
+
+
+def label(text):
+    return isinstance(text, str) and 0 < len(text) <= 512 and text == text.strip() and text.isprintable()
+
+
+def chain_value(value):
+    require(isinstance(value, str) and CHAIN.fullmatch(value), "invalid swap chain address")
+    number = int(value, 16)
+    require(number > 0, "missing swap chain address")
+    return number
+
+
+def capture_path(root, value):
+    require(label(value) and "\\" not in value and ":" not in value, "invalid manifest-relative CSV path")
+    path = PurePosixPath(value)
+    require(not path.is_absolute() and path.as_posix() == value and ".." not in path.parts
+            and path.suffix.casefold() == ".csv", "invalid manifest-relative CSV path")
+    require(all(part not in {".", ".."} and part == part.strip() and not part.endswith(".")
+                for part in path.parts), "invalid or ambiguous capture path")
+    local = root.joinpath(*path.parts)
+    resolved = local.resolve(strict=True)
+    require(str(local) == str(resolved) and resolved.is_relative_to(root) and stat.S_ISREG(resolved.stat().st_mode),
+            "capture must be a regular file at its exact relative path (no links or aliases)")
+    return resolved
+
+
+def decode_csv(data, application, chosen):
+    stream = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", errors="strict", newline="")
+    rows = csv.reader(stream, strict=True)
+    header = next(rows, [])
+    require(0 < len(header) <= MAX_COLUMNS, "missing or excessive CSV columns")
+    names = [name.casefold() for name in header]
+    require(len(names) == len(set(names)) and all(key in names for key in SCHEMA_COLUMNS),
+            "missing or ambiguous PresentMon v1 metric columns")
+    ai, pi, si, mi = (names.index(col) for col in SCHEMA_COLUMNS)
+    pid = None
+    chain = chosen
+    selected_rows = 0
+    elapsed = Decimal(0)
+    intervals = 0
+    for index, row in enumerate(rows, 1):
+        require(index <= MAX_ROWS, "too many CSV rows")
+        require(len(row) == len(header), "malformed CSV record")
+        require(row[ai].casefold() == application.casefold() and PID.fullmatch(row[pi]),
+                "unexpected application or invalid process ID")
+        this_pid = int(row[pi])
+        require(0 < this_pid <= 0xffffffff and (pid is None or pid == this_pid), "mixed or invalid process IDs")
+        pid = this_pid
+        observed_chain = chain_value(row[si])
+        if chain is None:
+            chain = observed_chain
+        if observed_chain != chain:
+            require(chosen is not None, "multiple swap chains; select the game chain explicitly")
+            continue
+        selected_rows += 1
+        value = row[mi]
+        # The previous present for the first retained row can be outside the captured window.
+        if selected_rows == 1 and value.casefold() in {"", "na"}:
+            continue
+        require(INTERVAL.fullmatch(value), "invalid present interval")
+        interval = Decimal(value)
+        if selected_rows == 1:
+            continue
+        require(interval > 0, "non-positive interval inside selected chain")
+        elapsed += interval
+        intervals += 1
+    require(intervals >= MIN_INTERVALS and elapsed >= MIN_DURATION_MS, "selected chain capture is too short")
+    return {"process_id": pid, "swap_chain": hex(chain), "intervals": intervals, "duration_ms": elapsed}
+
+
+def identify_capture(root, capture, used_paths, used_hashes, used_files):
+    fields(capture, {"path", "sha256", "context"}, {"swap_chain"})
+    context = capture["context"]
+    fields(context, CONTEXT_KEYS)
+    require(all(label(value) for value in context.values()), "invalid capture context")
+    require(RESOLUTION.fullmatch(context["resolution"])
+            and context["application"].casefold().endswith(".exe")
+            and not any(char in context["application"] for char in "\\/:")
+            and context["capture_profile"] == "presentmon-v1-all-presents", "unsupported capture context")
+    digest = capture["sha256"]
+    require(isinstance(digest, str) and HEX64.fullmatch(digest), "invalid declared SHA-256")
+    digest = digest.lower()
+    path = capture_path(root, capture["path"])
+    path_key = str(path).casefold()
+    require(path_key not in used_paths and digest not in used_hashes, "reused capture path or SHA-256")
+    data, identity = file_bytes(path, MAX_CSV)
+    require(identity not in used_files, "reused physical capture file")
+    require(hashlib.sha256(data).hexdigest() == digest, "capture SHA-256 mismatch")
+    used_paths.add(path_key)
+    used_hashes.add(digest)
+    used_files.add(identity)
+    chosen = chain_value(capture["swap_chain"]) if "swap_chain" in capture else None
+    return {"path": capture["path"], "sha256": digest, **decode_csv(data, context["application"], chosen)}
+
+
+def evaluate(manifest):
+    source = manifest.resolve(strict=True)
+    require(stat.S_ISREG(source.stat().st_mode), "manifest must be a regular file")
+    data, _ = file_bytes(source, MAX_MANIFEST)
+    obj = json.loads(data.decode("utf-8-sig"), object_pairs_hook=strict_object)
+    fields(obj, {"version", "source_commit", "parux_artifact_sha256", "pairs"})
+    require(type(obj["version"]) is int and obj["version"] == 1, "unsupported manifest version")
+    commit, digest = obj["source_commit"], obj["parux_artifact_sha256"]
+    require(isinstance(commit, str) and HEX40.fullmatch(commit), "invalid PaRuX source commit")
+    require(isinstance(digest, str) and HEX64.fullmatch(digest), "invalid PaRuX candidate artifact digest")
+    records = obj["pairs"]
+    require(isinstance(records, list) and 5 <= len(records) <= 20, "expected 5–20 matched pairs")
+    used_ids, used_paths, used_hashes, used_files = set(), set(), set(), set()
+    context = None
+    results = []
+    for pair in records:
+        fields(pair, {"id", "baseline", "parux"})
+        name = pair["id"]
+        require(isinstance(name, str) and PAIR_ID.fullmatch(name) and name.casefold() not in used_ids,
+                "invalid or duplicate pair ID")
+        used_ids.add(name.casefold())
+        captures = []
+        try:
+            for role in ("baseline", "parux"):
+                capture = pair[role]
+                metrics = identify_capture(source.parent, capture, used_paths, used_hashes, used_files)
+                if context is None:
+                    context = capture["context"]
+                require(capture["context"] == context, "declared capture context does not match the experiment")
+                captures.append(metrics)
+        except (InvalidEvidence, OSError, UnicodeError, csv.Error, RuntimeError) as error:
+            reason = str(error) if isinstance(error, InvalidEvidence) else "capture unreadable or malformed"
+            raise InvalidEvidence(f"{name}: {reason}") from error
+        base, parux = captures
+        elapsed_base, elapsed_parux = base["duration_ms"], parux["duration_ms"]
+        require(abs(elapsed_base - elapsed_parux) <= max(elapsed_base, elapsed_parux) * MAX_DURATION_RELATIVE_DELTA,
+                f"{name}: selected chain capture windows differ by more than 5%")
+        # Compare exact products before dividing or rounding, including exactly 2% as a failure.
+        base_factor = base["intervals"] * elapsed_parux
+        parux_factor = parux["intervals"] * elapsed_base
+        passed = 100 * parux_factor > (100 - LOSS_LIMIT) * base_factor
+        loss = 100 * (base_factor - parux_factor) / base_factor
+        for capture in captures:
+            capture["application_present_fps"] = float(1000 * capture["intervals"] / capture["duration_ms"])
+            capture["duration_ms"] = float(capture["duration_ms"])
+        results.append({"id": name, "baseline": base, "parux": parux, "loss_percent": float(loss),
+                        "status": "PASS" if passed else "FAIL"})
+    verdict = "PASS" if all(item["status"] == "PASS" for item in results) else "FAIL"
+    return {"status": verdict, "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
+            "scope": "provided digest-matched captures only; build identity, provenance and capture conditions are unverified owner declarations",
+            "declared_source_commit": commit.lower(), "declared_parux_artifact_sha256": digest.lower(),
+            "declared_matching_context": context, "pairs": results}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("manifest", type=Path)
+    args = parser.parse_args()
+    try:
+        result = evaluate(args.manifest)
+    except (OSError, ValueError, RuntimeError) as error:
+        message = str(error) if isinstance(error, InvalidEvidence) else "manifest unreadable or malformed"
+        print(json.dumps({"status": "INVALID", "error": message}))
+        return 2
+    print(json.dumps(result, indent=2))
+    return 0 if result["status"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,181 @@
+import copy
+import csv
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[2] / "tools/validation-runs/evaluate-gaming-fps.py"
+HEADER = ["APPLICATION", "processid", "SwapChainAddress", "MsBetweenPresents", "Dropped"]
+CONTEXT = {"scenario": "synthetic computation fixture", "hardware": "no hardware used",
+           "driver": "fixture driver", "preset": "fixture preset", "resolution": "3840x2160",
+           "application": "game.exe", "capture_profile": "presentmon-v1-all-presents"}
+
+
+class EvaluateGamingFpsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / "captures").mkdir()
+        self.manifest = self.root / "evidence.json"
+        self.data = {"version": 1, "source_commit": "a" * 40, "parux_artifact_sha256": "b" * 64, "pairs": []}
+        for index in range(5):
+            pair = {"id": f"pair-{index}"}
+            for offset, role in enumerate(("baseline", "parux")):
+                pair[role] = {"path": f"captures/{index}-{role}.csv", "context": copy.deepcopy(CONTEXT)}
+                self.capture(pair[role], pid=101 + 2 * index + offset)
+            self.data["pairs"].append(pair)
+
+    def capture(self, record, pid=777, duration=32, first="NA", intervals=1000, rows=(), header=HEADER):
+        dest = self.root / record["path"]
+        with dest.open("w", newline="", encoding="utf-8-sig") as file:
+            csv_writer = csv.writer(file)
+            csv_writer.writerow(header)
+            csv_writer.writerow(("GAME.exe", pid, "0xABC", first, "0"))
+            for index in range(intervals):
+                csv_writer.writerow(("game.exe", pid, "ABC", duration, str(index % 2)))
+            csv_writer.writerows(rows)
+        record["sha256"] = hashlib.sha256(dest.read_bytes()).hexdigest()
+
+    def invoke(self, manifest=None):
+        self.manifest.write_text(json.dumps(self.data) if manifest is None else manifest, encoding="utf-8")
+        proc = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.manifest)], capture_output=True,
+                              text=True, timeout=10)
+        self.assertEqual("", proc.stderr)
+        return proc.returncode, json.loads(proc.stdout)
+
+    def assert_invalid(self, phrase):
+        code, result = self.invoke()
+        self.assertEqual(2, code)
+        self.assertEqual("INVALID", result["status"])
+        self.assertIn(phrase, result["error"])
+        self.assertNotIn("pairs", result)
+
+    def test_exact_fps_counts_all_presents_and_ignores_first_interval(self):
+        role = self.data["pairs"][0]["baseline"]
+        self.capture(role, duration=32, first="4000")
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual("PASS", result["status"])
+        self.assertIn("not displayed", result["metric"])
+        self.assertIn("unverified", result["scope"])
+        self.assertEqual(5, len(result["pairs"]))
+        base = result["pairs"][0]["baseline"]
+        self.assertEqual(1000, base["intervals"])
+        self.assertEqual(32_000, base["duration_ms"])
+        self.assertEqual(31.25, base["application_present_fps"])
+        self.assertEqual(role["sha256"], base["sha256"])
+
+    def test_exact_two_percent_is_a_failure_even_if_other_pairs_pass(self):
+        role = self.data["pairs"][4]["parux"]
+        self.capture(role, duration="32.653061224", intervals=980)  # Total is just below 32 seconds.
+        self.assertEqual(0, self.invoke()[0])  # Strictly below the threshold before rounding.
+        self.capture(role, duration="32.000000000", intervals=980)
+        base = self.data["pairs"][4]["baseline"]
+        self.capture(base, pid=778, duration="31.36")
+        code, result = self.invoke()
+        self.assertEqual(1, code)
+        self.assertEqual("FAIL", result["status"])
+        self.assertEqual(2.0, result["pairs"][4]["loss_percent"])
+        self.assertEqual(["PASS"] * 4 + ["FAIL"], [pair["status"] for pair in result["pairs"]])
+
+    def test_multiple_chains_require_explicit_selection(self):
+        role = self.data["pairs"][0]["parux"]
+        self.capture(role, rows=[("game.exe", 777, "0xDEF", "32", 0)])
+        self.assert_invalid("multiple swap chains")
+        role["swap_chain"] = "0XABC"
+        self.assertEqual(0, self.invoke()[0])
+        role["swap_chain"] = "0xDEF"
+        self.assert_invalid("too short")
+
+    def test_selected_swap_chain_does_not_hide_a_second_process(self):
+        role = self.data["pairs"][0]["parux"]
+        self.capture(role, rows=[("game.exe", 778, "0xDEF", "32", 0)])
+        role["swap_chain"] = "0xABC"
+        self.assert_invalid("mixed or invalid process IDs")
+        self.capture(role, rows=[("not-game.exe", 777, "0xDEF", "32", 0)])
+        self.assert_invalid("unexpected application")
+
+    def test_declared_context_and_duration_mismatch_are_invalid(self):
+        role = self.data["pairs"][1]["baseline"]
+        role["context"]["driver"] = "different"
+        self.assert_invalid("context does not match")
+        role["context"]["driver"] = CONTEXT["driver"]
+        self.capture(role, intervals=1200)
+        self.assert_invalid("windows differ")
+
+    def test_short_and_invalid_interval_and_wrong_metric_fail_closed(self):
+        role = self.data["pairs"][0]["parux"]
+        self.capture(role, intervals=900)
+        self.assert_invalid("too short")
+        self.capture(role, duration="NaN")
+        self.assert_invalid("invalid present interval")
+        self.capture(role, duration="0")
+        self.assert_invalid("non-positive interval")
+        self.capture(role, header=[*HEADER[:3], "DisplayedTime", "Dropped"])
+        self.assert_invalid("PresentMon v1 metric columns")
+
+    def test_hash_missing_file_and_relative_path_rules(self):
+        role = self.data["pairs"][0]["parux"]
+        role["sha256"] = "0" * 64
+        self.assert_invalid("SHA-256 mismatch")
+        role["path"] = "./captures/0-parux.csv"
+        self.assert_invalid("relative CSV path")
+        role["path"] = "captures/nope.csv"
+        self.assert_invalid("unreadable")
+
+    def test_repeated_paths_and_content_rejected_and_five_pairs_required(self):
+        pair = self.data["pairs"][0]
+        self.data["pairs"][4]["parux"] = copy.deepcopy(pair["baseline"])
+        self.assert_invalid("reused capture path or SHA-256")
+        record = self.data["pairs"][4]["parux"]
+        new_file = "captures/copied.csv"
+        (self.root / new_file).write_bytes((self.root / record["path"]).read_bytes())
+        record["path"] = new_file
+        self.assert_invalid("reused capture path or SHA-256")
+        self.data["pairs"].pop()
+        self.assert_invalid("expected 5")
+
+    def test_symlink_capture_is_invalid(self):
+        role = self.data["pairs"][0]["parux"]
+        target = self.root / role["path"]
+        link = self.root / "captures/link.csv"
+        try:
+            link.symlink_to(target)
+        except (NotImplementedError, OSError):
+            self.skipTest("symlinks are unavailable to this account")
+        role["path"] = "captures/link.csv"
+        self.assert_invalid("no links or aliases")
+
+    def test_oversized_manifest_is_rejected(self):
+        code, result = self.invoke(" " * 131_073)
+        self.assertEqual(2, code)
+        self.assertEqual("INVALID", result["status"])
+        self.assertIn("oversized", result["error"])
+
+    def test_duplicate_manifest_key_rejected(self):
+        code, result = self.invoke('{"version": 1, "version": 1, "pairs": []}')
+        self.assertEqual(2, code)
+        self.assertIn("duplicate manifest property", result["error"])
+
+    def test_build_identity_is_required_and_reported_as_declared(self):
+        self.data["source_commit"] = "bad"
+        self.assert_invalid("invalid PaRuX source commit")
+        self.data["source_commit"] = "F" * 40
+        self.data["parux_artifact_sha256"] = ""
+        self.assert_invalid("invalid PaRuX candidate artifact digest")
+        self.data["parux_artifact_sha256"] = "E" * 64
+        code, report = self.invoke()
+        self.assertEqual(code, 0)
+        self.assertEqual(report["declared_source_commit"], "f" * 40)
+        self.assertEqual(report["declared_parux_artifact_sha256"], "e" * 64)
+        self.assertIn("unverified owner declarations", report["scope"])
+
+
+if __name__ == "__main__":
+    unittest.main()
