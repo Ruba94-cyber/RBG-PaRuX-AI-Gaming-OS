@@ -20,7 +20,10 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
         {
             new(1920, 1080, 60, 32, 0, 0), new(3840, 2160, 60, 32, 0, 0), new(3840, 2160, 120, 32, 0, 0),
         };
-        public DisplayModeEntry? Current(string id) => Now;
+        public Func<DisplayModeEntry, DisplayModeEntry?>? RestoreReadback;
+        private bool _restoreAccepted;
+        public DisplayModeEntry? Current(string id) =>
+            _restoreAccepted && RestoreReadback is { } readback ? readback(Now) : Now;
         public IReadOnlyList<DisplayModeEntry> Supported(string id) =>
             FailEnumeration ? throw new InvalidOperationException("Display temporarily disconnected.") : Modes;
         public Action? OnTest;
@@ -29,6 +32,7 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
         {
             if (FailTemporary || (FailRevert && m.Width == 1920)) return false;
             Log.Add($"temp {m.Width}x{m.Height}@{m.RefreshRateHz}");
+            _restoreAccepted = m.Width == 1920;
             Now = m;
             return true;
         }
@@ -46,11 +50,11 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
     private bool _monitorPresent = true;
     private bool _gamingFlag;
 
-    private GamingDisplayModeService Make(FakeApi api, bool gaming = false, TimeSpan? timeout = null) =>
+    private GamingDisplayModeService Make(FakeApi api, bool gaming = false, TimeSpan? timeout = null, TimeProvider? clock = null) =>
         new(api, new GamingDisplayTopologyService(() => _monitorPresent
                 ? new[] { new GamingDisplayModeDto(Monitor, true, 0, 0, 1920, 1080, 60) }
                 : new[] { new GamingDisplayModeDto(@"\.\DISPLAY2", true, 0, 0, 1920, 1080, 60) }),
-            () => gaming || _gamingFlag, _record, timeout ?? TimeSpan.FromMinutes(5));
+            () => gaming || _gamingFlag, _record, timeout ?? TimeSpan.FromMinutes(5), clock);
 
     [Fact]
     public void Hot_unplugged_monitor_does_not_leave_the_change_pending_forever()
@@ -245,6 +249,62 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
         api.FailRevert = false;
         Assert.False(service.Revert().Pending);
         Assert.Equal(1920, api.Now.Width);
+    }
+
+    [Theory]
+    [InlineData("manual", false)]
+    [InlineData("manual", true)]
+    [InlineData("restart", false)]
+    [InlineData("restart", true)]
+    [InlineData("timer", false)]
+    [InlineData("timer", true)]
+    public void Restore_requires_positive_exact_readback_before_clearing_the_journal(string trigger, bool wrongPosition)
+    {
+        var clock = new ManualClock();
+        var api = new FakeApi();
+        using var service = Make(api, clock: clock);
+        service.Request(new(Monitor, 3840, 2160, 60));
+        byte[] originalRecord = File.ReadAllBytes(_record);
+        api.RestoreReadback = mode => wrongPosition ? mode with { X = 1 } : null;
+
+        using var restarted = trigger == "restart" ? Make(api) : null;
+        var recovering = restarted ?? service;
+        if (restarted is not null)
+            Assert.False(restarted.RecoverPendingAfterRestart());
+        else if (trigger == "timer")
+            clock.FireDue();
+        else
+            Assert.True(service.Revert().Pending);
+
+        Assert.Contains("could not verify", recovering.Status().Message);
+        Assert.True(recovering.Status().Pending);
+        Assert.Equal(originalRecord, File.ReadAllBytes(_record));
+        Assert.Contains("temp 1920x1080@60", api.Log);
+        api.RestoreReadback = null;
+        Assert.False(recovering.Revert().Pending);
+        Assert.False(File.Exists(_record));
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+        private Action? _fire;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Assert.Equal(Timeout.InfiniteTimeSpan, period);
+            _fire = () => { _now += dueTime; callback(state); };
+            return new FixtureTimer();
+        }
+
+        public void FireDue() => (Interlocked.Exchange(ref _fire, null) ?? throw new InvalidOperationException())();
+
+        private sealed class FixtureTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     [Fact]

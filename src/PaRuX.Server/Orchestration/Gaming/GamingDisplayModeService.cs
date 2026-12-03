@@ -24,7 +24,8 @@ public sealed class GamingDisplayModeService : IDisposable
     private readonly object _gate = new();
     private PendingRecord? _pending;
     private DisplayModeEntry? _applied;
-    private Timer? _timer;
+    private ITimer? _timer;
+    private readonly TimeProvider _clock;
     private long _generation; // identifies the pending change a timer callback belongs to
     private string _lastMessage = "No display change is pending.";
 
@@ -33,13 +34,14 @@ public sealed class GamingDisplayModeService : IDisposable
             Path.Combine(Path.GetDirectoryName(LocalAiPaths.GameMarkerFile)!, "display-revert.json"), DefaultConfirmTimeout) { }
 
     internal GamingDisplayModeService(IDisplayModeApi api, GamingDisplayTopologyService topology, Func<bool> gamingActive,
-        string recordPath, TimeSpan timeout)
+        string recordPath, TimeSpan timeout, TimeProvider? clock = null)
     {
         _api = api;
         _topology = topology;
         _gamingActive = gamingActive;
         _recordPath = recordPath;
         _timeout = timeout;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public GamingDisplayChangeStatusDto Status()
@@ -47,7 +49,7 @@ public sealed class GamingDisplayModeService : IDisposable
         lock (_gate)
         {
             if (_pending is null) return new(false, null, 0, _lastMessage);
-            int seconds = (int)Math.Max(0, Math.Ceiling((_pending.DeadlineUtc - DateTime.UtcNow).TotalSeconds));
+            int seconds = (int)Math.Max(0, Math.Ceiling((_pending.DeadlineUtc - _clock.GetUtcNow().UtcDateTime).TotalSeconds));
             return new(true, _pending.DisplayId, seconds, _lastMessage);
         }
     }
@@ -124,7 +126,7 @@ public sealed class GamingDisplayModeService : IDisposable
                 throw new InvalidOperationException(
                     "The display or its HDR/WCG state changed during validation; nothing was applied.");
 
-            var record = new PendingRecord(id, current, DateTime.UtcNow + _timeout);
+            var record = new PendingRecord(id, current, _clock.GetUtcNow().UtcDateTime + _timeout);
             SaveRecord(record);
             if (!_api.ApplyTemporary(id, target))
             {
@@ -135,7 +137,7 @@ public sealed class GamingDisplayModeService : IDisposable
             _applied = target;
             _timer?.Dispose();
             long generation = ++_generation;
-            _timer = new Timer(_ => { try { TimedRevert(generation); } catch { } },
+            _timer = _clock.CreateTimer(_ => { try { TimedRevert(generation); } catch { } },
                 null, _timeout, Timeout.InfiniteTimeSpan);
             _lastMessage = "Display changed temporarily. Confirm to keep it; otherwise it reverts automatically.";
             return Status();
@@ -200,10 +202,10 @@ public sealed class GamingDisplayModeService : IDisposable
                 _lastMessage = "The monitor is no longer connected; there was nothing to restore.";
                 return new(false, null, 0, _lastMessage);
             }
-            if (!CanRestore(_pending) || !_api.ApplyTemporary(_pending.DisplayId, _pending.Previous))
+            if (!CanRestore(_pending) || !ApplyAndVerifyPrevious(_pending))
             {
                 // Keep the record: the next Revert call or the next start retries.
-                _lastMessage = "Windows could not restore the previous mode yet. Try Revert again.";
+                _lastMessage = "PaRuX could not verify the previous display mode. Try Revert again.";
                 return new(true, _pending.DisplayId, 0, _lastMessage);
             }
             _pending = null;
@@ -241,8 +243,7 @@ public sealed class GamingDisplayModeService : IDisposable
                 return false;
             }
 
-            bool restored = _api.ApplyTemporary(record.DisplayId, record.Previous);
-            if (restored)
+            if (ApplyAndVerifyPrevious(record))
             {
                 DeleteRecord();
                 _lastMessage = "A display change left unconfirmed by a previous run was reverted.";
@@ -252,7 +253,7 @@ public sealed class GamingDisplayModeService : IDisposable
             // Preserve in-memory pending state so the manual Revert action
             // retries the saved mode rather than silently reporting a no-op.
             _pending = record;
-            _lastMessage = "Automatic display recovery failed; use Revert once the monitor is available.";
+            _lastMessage = "Automatic display recovery could not verify the previous mode; use Revert once the monitor is available.";
             return false;
         }
     }
@@ -265,6 +266,22 @@ public sealed class GamingDisplayModeService : IDisposable
             var snapshot = _topology.Snapshot();
             return snapshot.Supported && snapshot.Displays.Count > 0 &&
                 !snapshot.Displays.Any(d => string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private bool ApplyAndVerifyPrevious(PendingRecord record)
+    {
+        try
+        {
+            // A driver acknowledgement is not proof of the active mode. Keep
+            // the journal unless a new read confirms the entire saved mode.
+            return _api.ApplyTemporary(record.DisplayId, record.Previous) &&
+                _api.Current(record.DisplayId) == record.Previous;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
