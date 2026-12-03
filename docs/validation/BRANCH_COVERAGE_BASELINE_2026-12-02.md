@@ -393,3 +393,27 @@ needed. The test/coverage process exited 0; this is not a gate pass.
 This is a diagnostic of selected managed regressions at that source. It
 does not represent unselected mandatory tests, any native Windows or mobile
 behavior, or completeness of the still-unfrozen acceptance scope.
+
+## 3 December exact archive-aware managed follow-up
+
+Exact clean 0ae5427723f72b8cb57c53bca43d213dc006019a built with .NET 10.0.302
+and exercised with Coverlet 10.1.0. Same six instrumented patterns; added
+narrow archive/RAG regressions and the original native theme-sharing
+assertion now discovered as explicit Windows SKIP, not silently excluded.
+**2,059 PASS / 0 FAIL / 6 explicit SKIP** of 2,065 on Linux.
+**3,343 / 4,096 branches (81.62%)**, numeric 90% gate **FAIL** (exit 1).
+The test/coverage process exited 0. This revision requires 344 more branches
+at its own denominator; the previous 81.41% run had a different denominator.
+No full candidate, mandatory suite, native Windows or phone acceptance.
+
+| Evidence and verified restored inputs | SHA-256 |
+|---|---|
+| Tests DLL | 4561eb288bf1b019b44c157903e3a287fb17f1cc71ec3e76aee8b116b3242704 |
+| Core DLL | 4ccc850c63c9727585396b77a9e50d6c1c362fda618f83beaaf9e7d39001c6bc |
+| Filter | fe4bec73c7bd99d1589f0d1063271af8dec4a9c09fbf78f300144a9267ef2add |
+| TRX | aea96c04dd3ed5e7c73bbee09649b90e8b4fc82f7cac85dda2b78edd66b8e83d |
+| Cobertura | 0a0585075872c091f4a58e8956ecccaf3f7e208401a706edd4ce20ad4708337f |
+| Numeric gate | ff76c8522807a162742051bd38e4b16055ee150747d29da55a0dd3e48a31d742 |
+
+The broader run was started separately using the restored, hash-checked
+binary from that same clean build. Its result is not implied by this section.
