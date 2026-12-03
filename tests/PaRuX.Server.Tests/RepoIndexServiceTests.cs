@@ -347,6 +347,41 @@ public sealed class RepoIndexServiceTests : IDisposable
     }
 
     [Fact]
+    public void A_live_mixed_case_repository_keeps_its_exact_scope_during_prune()
+    {
+        string root = Directory.CreateDirectory(Path.Combine(_repoDir, "MixedCaseRepository")).FullName;
+        File.WriteAllText(Path.Combine(root, "Records.cs"), "public sealed class Records { }");
+        var index = Build();
+        Assert.Equal(1, index.IndexRepository(root).FilesIndexed);
+        Assert.Equal(0, index.PruneStaleAgentWorktreeScopes(_repoDir, DateTime.UtcNow.AddHours(3)));
+        Assert.Contains("Records.cs", index.SearchContext(root, "records").RelevantFiles);
+    }
+
+    public sealed class NonWindowsRepositoryFactAttribute : FactAttribute
+    {
+        public NonWindowsRepositoryFactAttribute()
+        {
+            if (OperatingSystem.IsWindows()) Skip = "Requires the non-Windows legacy scope policy.";
+        }
+    }
+
+    [NonWindowsRepositoryFact]
+    public void Non_windows_prune_preserves_an_unowned_legacy_scope_whose_path_spelling_is_unknown()
+    {
+        string oldSpelling = Path.Combine(_repoDir, "legacy-unverified").ToLowerInvariant();
+        string source = "repo-index:" + oldSpelling + "::Old.cs";
+        var graph = Graph();
+        graph.CreateEntity(new CreateContextEntityRequest { EntityType = "file", Name = "Old.cs", Source = source });
+        var newIndexProcess = new RepoIndexService(graph);
+        // Merely looking up that cached spelling must not authorize a prune.
+        Assert.Contains("Old.cs", newIndexProcess.SearchContext(oldSpelling, "old").RelevantFiles);
+
+        int removed = newIndexProcess.PruneStaleAgentWorktreeScopes(_repoDir, DateTime.UtcNow.AddHours(3));
+        Assert.Equal(0, removed);
+        Assert.Equal(source, Assert.Single(graph.ListEntities("file")).Source);
+    }
+
+    [Fact]
     public void Recently_used_agent_worktree_scopes_are_never_pruned()
     {
         // Review: a running task whose folder write time looks old must keep its index.

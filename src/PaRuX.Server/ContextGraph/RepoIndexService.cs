@@ -87,18 +87,54 @@ public sealed class RepoIndexService
         _embeddings = embeddings;
     }
 
-    private static string RepoKey(string repoRoot) =>
-        Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToLowerInvariant();
-    private static string RepoScope(string repoRoot) => "repo-index:" + RepoKey(repoRoot) + "::";
+    private static string RepoKey(string repoRoot)
+    {
+        string path = Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // Preserve established Windows cache keys without folding real, case-sensitive filesystem paths.
+        return OperatingSystem.IsWindows() ? path.ToLowerInvariant() : path;
+    }
+
+    internal static string RepoScope(string repoRoot) => "repo-index:" + RepoKey(repoRoot) + "::";
     private static string FileSource(string repoRoot, string relativePath) =>
         RepoScope(repoRoot) + relativePath.Replace('\\', '/');
     private static string SymbolSource(string repoRoot, string relativePath) => FileSource(repoRoot, relativePath);
+
+    // Build only the caller-supplied snapshot on a private store. No discovery, Git, embeddings or prune.
+    internal static RepoIndexResult ProjectSnapshotForStage(ContextGraphStore stage, string root,
+        IReadOnlyList<RepoIndexStageEvidence.CapturedFile> files, CancellationToken ct, Action<int>? afterFile = null)
+    {
+        if (!stage.IsIsolatedRepoStage) throw new InvalidOperationException("Repository projection requires an isolated stage.");
+        var projector = new RepoIndexService(stage);
+        var indexed = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
+        int symbols = 0;
+        foreach (var file in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            string path = Path.Combine(root, file.Path.Replace('/', Path.DirectorySeparatorChar));
+            var projection = projector.ProjectFileContent(root, file.Path, path, file.Bytes,
+                file.Lines, history: null, out int count, ct, RepoIndexStageEvidence.MaxSymbolsPerFile);
+            symbols += count;
+            indexed.Add(file.Path, projection);
+            afterFile?.Invoke(indexed.Count);
+        }
+        ct.ThrowIfCancellationRequested();
+        var (tests, dependencies, calls) = projector.LinkTopology(root, root, indexed, replaceExisting: false,
+            cancellationToken: ct, requireCompleteInputs: true);
+        return new()
+        {
+            FilesIndexed = indexed.Count,
+            SymbolsIndexed = symbols,
+            TestRelationsFound = tests,
+            DependencyRelationsFound = dependencies,
+            CallRelationsFound = calls
+        };
+    }
 
     public RepoIndexResult IndexRepository(string repoRoot)
     {
         string root = Path.GetFullPath(repoRoot);
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException(root);
-        MarkUsed(repoRoot);
+        MarkUsed(repoRoot, observedDirectory: true);
         SchedulePrune(root);
         RemoveRepositoryIndex(repoRoot);
 
@@ -143,9 +179,16 @@ public sealed class RepoIndexService
     /// </summary>
     private int _pruneRunning;
     private static readonly TimeSpan RecentlyUsedProtection = TimeSpan.FromHours(2);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _lastUsedUtc = new(StringComparer.Ordinal);
+    private readonly record struct RepoUsage(DateTime LastUsedUtc, bool ObservedDirectory);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, RepoUsage> _usage = new(StringComparer.Ordinal);
 
-    private void MarkUsed(string repoRoot) => _lastUsedUtc[RepoKey(repoRoot)] = DateTime.UtcNow;
+    private void MarkUsed(string repoRoot, bool observedDirectory = false)
+    {
+        var now = DateTime.UtcNow;
+        _usage.AddOrUpdate(RepoKey(repoRoot), new RepoUsage(now, observedDirectory),
+            (_, previous) => new RepoUsage(now > previous.LastUsedUtc ? now : previous.LastUsedUtc,
+                observedDirectory || previous.ObservedDirectory));
+    }
 
     /// <summary>Pruning runs off the request path: a first pass over a large legacy graph must not
     /// delay the coding task that triggered it. Each scope is deleted in its own short transaction.</summary>
@@ -182,6 +225,11 @@ public sealed class RepoIndexService
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { exists = true; }
             if (!exists)
             {
+                // Old non-Windows caches recorded folded keys without preserving the original path.
+                // A search of the old key is not proof it ever existed with that exact spelling.
+                if (!OperatingSystem.IsWindows() &&
+                    (!_usage.TryGetValue(key, out RepoUsage observed) || !observed.ObservedDirectory))
+                    continue;
                 _graph.DeleteSourcePrefix(scope);
                 removed++;
                 continue;
@@ -192,12 +240,12 @@ public sealed class RepoIndexService
                 // Review: a long task that only edits subfolders leaves the worktree folder's write time
                 // old. Index/search use in this process is the stronger signal, and a recently used scope
                 // (a task that may still be running) is never pruned.
-                bool recentlyUsed = _lastUsedUtc.TryGetValue(key, out DateTime usedUtc) && now - usedUtc < RecentlyUsedProtection;
+                bool recentlyUsed = _usage.TryGetValue(key, out RepoUsage usage) && now - usage.LastUsedUtc < RecentlyUsedProtection;
                 if (recentlyUsed) continue;
                 DateTime lastUsed;
                 try { lastUsed = Directory.GetLastWriteTimeUtc(key); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { lastUsed = DateTime.MinValue; }
-                if (_lastUsedUtc.TryGetValue(key, out DateTime known) && known > lastUsed) lastUsed = known;
+                if (_usage.TryGetValue(key, out RepoUsage known) && known.LastUsedUtc > lastUsed) lastUsed = known.LastUsedUtc;
                 agentScopes.Add((scope, key, lastUsed));
             }
         }
@@ -239,6 +287,7 @@ public sealed class RepoIndexService
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         removed.ExceptWith(requested);
         if (requested.Count == 0 && removed.Count == 0) return;
+        MarkUsed(repoRoot, observedDirectory: true);
 
         string scope = RepoScope(repoRoot);
         var seedPaths = new HashSet<string>(requested, StringComparer.OrdinalIgnoreCase);
@@ -417,6 +466,15 @@ public sealed class RepoIndexService
             throw new IOException("Could not read repository file for indexing: " + relativePath, ex);
         }
 
+        return ProjectFileContent(repoRoot, relativePath, fullPath, content, lines, history, out symbolCount);
+    }
+
+    private IndexedFile ProjectFileContent(string repoRoot, string relativePath, string fullPath, byte[] content,
+        string[] lines, FileHistoryEvidence? history, out int symbolCount, CancellationToken ct = default,
+        int maxSymbols = int.MaxValue)
+    {
+        ct.ThrowIfCancellationRequested();
+        symbolCount = 0;
         string contentHash = Convert.ToHexString(SHA256.HashData(content));
         string historyMetadata = HistoryMetadata(history);
         long parseStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -432,8 +490,11 @@ public sealed class RepoIndexService
             }
         };
 
-        foreach ((string name, string signature, int lineNumber) in ExtractSymbols(relativePath, lines))
+        var declarations = ExtractSymbols(relativePath, lines);
+        if (declarations.Count > maxSymbols) throw new InvalidDataException("Repository staging symbol limit exceeded.");
+        foreach ((string name, string signature, int lineNumber) in declarations)
         {
+            ct.ThrowIfCancellationRequested();
             string? embeddingBase64 = _embeddings != null
                 ? EncodeBase64OrNull(_embeddings.TryEmbed(signature))
                 : null;
@@ -455,9 +516,12 @@ public sealed class RepoIndexService
         }
 
         ContextGraphStore.TopologyInputs topologyInputs = BuildTopologyInputs(relativePath, lines);
-        PhaseObserver?.Invoke("parse", System.Diagnostics.Stopwatch.GetElapsedTime(parseStart));
-        IReadOnlyList<ContextEntityDto> entities = Timed("graph-write", () => _graph.ReplaceSourceEntitiesWithContainment(
-            FileSource(repoRoot, relativePath), requests, topologyInputs));
+        ct.ThrowIfCancellationRequested();
+        if (!_graph.IsIsolatedRepoStage)
+            PhaseObserver?.Invoke("parse", System.Diagnostics.Stopwatch.GetElapsedTime(parseStart));
+        IReadOnlyList<ContextEntityDto> Replace() => _graph.ReplaceSourceEntitiesWithContainment(
+            FileSource(repoRoot, relativePath), requests, topologyInputs);
+        IReadOnlyList<ContextEntityDto> entities = _graph.IsIsolatedRepoStage ? Replace() : Timed("graph-write", Replace);
         ContextEntityDto fileEntity = entities[0];
         return new IndexedFile(relativePath, fullPath, fileEntity.Id);
     }
@@ -554,7 +618,7 @@ public sealed class RepoIndexService
         string root,
         Dictionary<string, IndexedFile> files,
         bool replaceExisting,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool requireCompleteInputs = false)
     {
         int tests = 0, dependencies = 0, calls = 0;
         HashSet<string> allPaths = files.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -570,7 +634,7 @@ public sealed class RepoIndexService
             pair => ParsePathAndSignature(pair.Value.MetadataJson).RelativePath ?? string.Empty,
             StringComparer.OrdinalIgnoreCase);
 
-        PhaseObserver?.Invoke("topology-symbols", System.Diagnostics.Stopwatch.GetElapsedTime(topoStart));
+        if (!requireCompleteInputs) PhaseObserver?.Invoke("topology-symbols", System.Diagnostics.Stopwatch.GetElapsedTime(topoStart));
         topoStart = System.Diagnostics.Stopwatch.GetTimestamp();
         var desired = new Dictionary<(string From, string Type, string To), string>();
         foreach ((string sourcePath, IndexedFile source) in files)
@@ -612,7 +676,7 @@ public sealed class RepoIndexService
             }
         }
 
-        PhaseObserver?.Invoke("topology-tests", System.Diagnostics.Stopwatch.GetElapsedTime(topoStart));
+        if (!requireCompleteInputs) PhaseObserver?.Invoke("topology-tests", System.Diagnostics.Stopwatch.GetElapsedTime(topoStart));
         topoStart = System.Diagnostics.Stopwatch.GetTimestamp();
         // Pass 1: stored inputs, streamed. A row is only trusted when it belongs to the current file entity.
         var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -626,13 +690,14 @@ public sealed class RepoIndexService
             Process(path, file, ParseStringArray(row.ImportsJson), ParseStringArray(row.CallsJson));
         }
 
-        PhaseObserver?.Invoke("topology-pass1", System.Diagnostics.Stopwatch.GetElapsedTime(topoStart));
+        if (!requireCompleteInputs) PhaseObserver?.Invoke("topology-pass1", System.Diagnostics.Stopwatch.GetElapsedTime(topoStart));
         // Pass 2: files without valid stored inputs are read once and backfilled.
         var backfill = new List<(string Source, string EntityId, ContextGraphStore.TopologyInputs Inputs)>();
         foreach ((string sourcePath, IndexedFile source) in files)
         {
             if (covered.Contains(sourcePath)) continue;
             cancellationToken.ThrowIfCancellationRequested();
+            if (requireCompleteInputs) throw new InvalidDataException("The private repository topology inputs are incomplete.");
             string[] lines;
             try { lines = File.ReadAllLines(source.FullPath); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
@@ -643,7 +708,7 @@ public sealed class RepoIndexService
         if (backfill.Count > 0) _graph.UpsertTopologyInputs(backfill);
 
         cancellationToken.ThrowIfCancellationRequested();
-        return Timed("topology-apply", () =>
+        (int Tests, int Dependencies, int Calls) Apply()
         {
             var staleIds = new List<string>();
             if (replaceExisting)
@@ -665,7 +730,8 @@ public sealed class RepoIndexService
             }).ToList();
             _graph.ApplyRelationDelta(staleIds, creates);
             return (tests, dependencies, calls);
-        });
+        }
+        return requireCompleteInputs ? Apply() : Timed("topology-apply", Apply);
     }
 
     private (int Tests, int Dependencies, int Calls) LinkTopologyIncremental(

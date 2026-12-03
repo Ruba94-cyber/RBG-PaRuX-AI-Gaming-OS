@@ -19,7 +19,8 @@ namespace PaRuX.Server.ContextGraph;
 /// </summary>
 public sealed class ContextGraphStore
 {
-    private static readonly object Gate = new();
+    private static readonly object LiveGate = new();
+    private readonly object _gate;
     private const int MaximumTraversalDepth = 4;
     private const int MaximumTraversalEntities = 200;
     private bool _initialized;
@@ -27,31 +28,60 @@ public sealed class ContextGraphStore
     private readonly string _databaseDirectory;
 
     public ContextGraphStore() : this(ServerState.StateDirectory) { }
-    public ContextGraphStore(string databaseDirectory) => _databaseDirectory = databaseDirectory;
+    public ContextGraphStore(string databaseDirectory) : this(databaseDirectory, isolatedRepoStage: false) { }
+
+    private ContextGraphStore(string databaseDirectory, bool isolatedRepoStage)
+    {
+        _databaseDirectory = databaseDirectory;
+        IsIsolatedRepoStage = isolatedRepoStage;
+        _gate = isolatedRepoStage ? new object() : LiveGate;
+    }
+
+    internal bool IsIsolatedRepoStage { get; }
+
+    /// <summary>For a newly owned, protected empty directory only. Never opens a live graph.</summary>
+    internal static ContextGraphStore CreateIsolatedRepoStage(DirectoryInfo directory)
+    {
+        if (!directory.Exists || (directory.Attributes & FileAttributes.ReparsePoint) != 0 ||
+            Directory.EnumerateFileSystemEntries(directory.FullName).Any() ||
+            !PaRuX.Server.Knowledge.LocalFileProtection.IsRestricted(directory.FullName))
+            throw new InvalidDataException("A fresh private repository staging directory is required.");
+        return new(directory.FullName, isolatedRepoStage: true);
+    }
 
     private string DatabasePath => Path.Combine(_databaseDirectory, "context-graph.db");
 
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(_databaseDirectory);
-        var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
-            DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared));
-        connection.Open();
-        // WAL + synchronous=NORMAL: still consistent after any crash; only an OS/power failure can
-        // drop the last commits. Repository indexing writes thousands of entities, and a full
-        // fsync per commit made the per-task "Context Engine" step take ~39 s on the PaRuX repo.
-        using (SqliteCommand pragma = connection.CreateCommand())
+        string connectionString = SqlitePoolIsolation.BuildConnectionString(
+            DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared);
+        if (IsIsolatedRepoStage)
+            connectionString = new SqliteConnectionStringBuilder(connectionString) { Pooling = false, DefaultTimeout = 1 }.ToString();
+        var connection = new SqliteConnection(connectionString);
+        try
         {
-            pragma.CommandText = "PRAGMA synchronous=NORMAL;";
-            pragma.ExecuteNonQuery();
+            connection.Open();
+            // WAL + synchronous=NORMAL: consistent after any crash except when persistent data
+            // was not flushed on an OS or power failure; unchanged for live graphs.
+            using (SqliteCommand pragma = connection.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA synchronous=NORMAL;";
+                pragma.ExecuteNonQuery();
+            }
+            EnsureSchema(connection);
+            return connection;
         }
-        EnsureSchema(connection);
-        return connection;
+        catch when (IsIsolatedRepoStage)
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     private void EnsureSchema(SqliteConnection connection)
     {
-        lock (Gate)
+        lock (_gate)
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "context_entities", "context_relations",
                     "repo_topology_inputs", "repo_topology_import_refs", "repo_topology_call_refs", "repo_topology_ref_migrations")) return;
@@ -173,7 +203,7 @@ INSERT INTO repo_topology_ref_migrations(id) VALUES (1);";
             UpdatedUtc = now
         };
 
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -227,7 +257,7 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
             });
         }
 
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
@@ -276,7 +306,7 @@ VALUES ($id, $from, 'CONTAINS', $to, NULL, $source, $created);";
     internal void DeleteSourceEntities(string source)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
@@ -301,7 +331,7 @@ VALUES ($id, $from, 'CONTAINS', $to, NULL, $source, $created);";
     internal void DeleteSourcePrefix(string sourcePrefix)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
@@ -342,7 +372,7 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
     internal List<ContextEntityDto> ListEntitiesBySourcePrefix(string entityType, string sourcePrefix)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -374,7 +404,7 @@ FROM context_entities WHERE +entity_type = $type AND " + ScopeRangeSql + " ORDER
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entityType);
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -401,7 +431,7 @@ FROM context_entities WHERE +entity_type = $type AND source = $source ORDER BY c
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entityType);
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -422,7 +452,7 @@ FROM context_entities WHERE +entity_type = $type AND source = $source ORDER BY c
         IEnumerable<(string RelativePath, int CommitCount, long LastCommitUnix)> history)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using (SqliteCommand prepare = connection.CreateCommand())
@@ -482,7 +512,7 @@ OR (" + storedLastCommit + @") <> COALESCE(h.last_commit_unix, 0));";
             .ToArray();
         var result = new List<ContextEntityDto>();
         if (sources.Length == 0) return result;
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             for (int offset = 0; offset < sources.Length; offset += 800)
@@ -509,7 +539,7 @@ FROM context_entities WHERE +entity_type = 'file' AND source IN (" + string.Join
             .ToArray();
         var result = new List<string>();
         if (sources.Length == 0) return result;
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             for (int offset = 0; offset < sources.Length; offset += 800)
@@ -530,7 +560,7 @@ FROM context_entities WHERE +entity_type = 'file' AND source IN (" + string.Join
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -554,7 +584,7 @@ LIMIT $limit;";
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -579,7 +609,7 @@ AND name = $name COLLATE NOCASE LIMIT 2;";
     internal List<string> FilterNamesStillResolvable(string sourcePrefix, IEnumerable<string> names, IReadOnlySet<string> excludedSources)
     {
         var result = new List<string>();
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             foreach (string name in names.Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -600,7 +630,7 @@ AND name = $name COLLATE NOCASE LIMIT " + (excludedSources.Count + 2) + ";";
 
     internal int CountFilesMissingTopologyInputs(string sourcePrefix)
     {
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -621,7 +651,7 @@ AND NOT EXISTS (SELECT 1 FROM repo_topology_inputs t WHERE t.source = f.source A
             .ToArray();
         var result = new List<TopologyInputRow>();
         if (sources.Length == 0) return result;
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             for (int offset = 0; offset < sources.Length; offset += 800)
@@ -645,7 +675,7 @@ AND NOT EXISTS (SELECT 1 FROM repo_topology_inputs t WHERE t.source = f.source A
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var result = new HashSet<string>(StringComparer.Ordinal);
         if (names.Length == 0) return result.ToList();
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             for (int offset = 0; offset < names.Length; offset += 800)
@@ -670,7 +700,7 @@ AND NOT EXISTS (SELECT 1 FROM repo_topology_inputs t WHERE t.source = f.source A
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var result = new HashSet<TopologyImportReferrer>();
         if (values.Length == 0) return result.ToList();
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             for (int offset = 0; offset < values.Length; offset += 200)
@@ -696,7 +726,7 @@ AND NOT EXISTS (SELECT 1 FROM repo_topology_inputs t WHERE t.source = f.source A
         string[] ids = entityIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
         var result = new HashSet<string>(StringComparer.Ordinal);
         if (ids.Length == 0 || relationTypes.Count == 0) return result.ToList();
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             for (int offset = 0; offset < ids.Length; offset += 400)
@@ -729,7 +759,7 @@ AND ((r.from_entity_id IN (" + fromIn + ") AND " + ScopeRangeSql.Replace("source
         string[] ids = entityIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
         var result = new List<ScopedRelation>();
         if (ids.Length == 0 || relationTypes.Count == 0) return result;
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             for (int offset = 0; offset < ids.Length; offset += 800)
@@ -764,7 +794,7 @@ AND ((r.from_entity_id IN (" + fromIn + ") AND " + ScopeRangeSql.Replace("source
     /// <summary>Distinct "&lt;prefix&gt;&lt;key&gt;::" scopes of file entities under a source prefix such as "repo-index:".</summary>
     internal List<string> ListSourceScopes(string scopePrefix, string separator)
     {
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -814,7 +844,7 @@ VALUES ($source, $entity, $imports, $calls);";
     internal void UpsertTopologyInputs(IReadOnlyCollection<(string Source, string EntityId, TopologyInputs Inputs)> rows)
     {
         if (rows.Count == 0) return;
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
@@ -837,7 +867,7 @@ VALUES ($source, $entity, $imports, $calls);";
         ArgumentNullException.ThrowIfNull(relationTypes);
         var result = new List<ScopedRelation>();
         if (relationTypes.Count == 0) return result;
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -867,7 +897,7 @@ AND from_entity_id IN (SELECT id FROM context_entities WHERE +entity_type = 'fil
         ArgumentNullException.ThrowIfNull(deleteRelationIds);
         ArgumentNullException.ThrowIfNull(creates);
         if (deleteRelationIds.Count == 0 && creates.Count == 0) return;
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
@@ -948,7 +978,7 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
 
     public ContextEntityDto? GetEntity(string id)
     {
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             return GetEntityInternal(connection, id);
@@ -957,7 +987,7 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
 
     public List<ContextEntityDto> ListEntities(string? entityType = null)
     {
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -1011,7 +1041,7 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
     /// simpler and more obviously correct to just delete relations directly).</summary>
     public bool DeleteEntity(string id)
     {
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
@@ -1042,7 +1072,7 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
     {
         if (string.IsNullOrWhiteSpace(request.RelationType)) throw new InvalidDataException("A relation type is required.");
 
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             if (GetEntityInternal(connection, request.FromEntityId) == null)
@@ -1079,7 +1109,7 @@ VALUES ($id, $from, $type, $to, $metadata, $source, $created);";
 
     public bool DeleteRelation(string id)
     {
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
@@ -1095,7 +1125,7 @@ VALUES ($id, $from, $type, $to, $metadata, $source, $created);";
     /// remains bounded independently by depth and entity count.</summary>
     public ContextNeighborhoodResponse? GetNeighborhood(string entityId)
     {
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             ContextEntityDto? center = GetEntityInternal(connection, entityId);
@@ -1138,7 +1168,7 @@ VALUES ($id, $from, $type, $to, $metadata, $source, $created);";
         if (maxEntities is < 2 or > MaximumTraversalEntities)
             throw new InvalidDataException("Context Graph traversal maxEntities must be between 2 and " + MaximumTraversalEntities + ".");
 
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             ContextEntityDto? center = GetEntityInternal(connection, entityId.Trim());
@@ -1220,7 +1250,7 @@ VALUES ($id, $from, $type, $to, $metadata, $source, $created);";
     /// </summary>
     public ContextGraphExportDto ExportSnapshot()
     {
-        lock (Gate)
+        lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand entityIdsCommand = connection.CreateCommand();
@@ -1311,7 +1341,7 @@ FROM context_entities WHERE id = $id;";
     /// Backup &amp; Restore archive rather than being silently dropped.</summary>
     public void BackupDatabaseTo(string destinationPath)
     {
-        lock (Gate)
+        lock (_gate)
         {
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
@@ -1327,7 +1357,7 @@ FROM context_entities WHERE id = $id;";
 
     public void ReplaceDatabaseFile(string sourceFilePath)
     {
-        lock (Gate)
+        lock (_gate)
         {
             SqliteDatabaseFileReplacer.Replace(DatabasePath, _databaseDirectory, sourceFilePath);
             _initialized = false;
