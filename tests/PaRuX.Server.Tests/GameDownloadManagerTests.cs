@@ -849,8 +849,16 @@ public sealed class GameDownloadManagerTests : IDisposable
         await WaitFor(m, job.Id, GameDownloadStates.Running);
         m.Pause(job.Id);
         await WaitFor(m, job.Id, GameDownloadStates.Paused);
+        _gaming = true;
+        Assert.False(m.Resume(job.Id));
+        Assert.Contains("resume this download manually", m.List().Single(d => d.Id == job.Id).Reason);
+        Assert.Equal(0, await m.ResumeGamingPausedAsync(CancellationToken.None));
+        _gaming = false;
         Assert.Equal(0, await m.ResumeGamingPausedAsync(CancellationToken.None));
         Assert.Equal(GameDownloadStates.Paused, m.List().First(d => d.Id == job.Id).State);
+        m.SetBandwidthLimit(0);
+        Assert.True(m.Resume(job.Id));
+        await WaitFor(m, job.Id, GameDownloadStates.Completed);
     }
 
     [Fact]

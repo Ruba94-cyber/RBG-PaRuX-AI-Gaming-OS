@@ -276,7 +276,13 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         {
             GameDownloadJob? e = Find(id);
             if (e is null || e.State != GameDownloadStates.Paused) return false;
-            if (_gamingActive()) { e.Reason = "A game is running; the download will continue afterwards."; return false; }
+            if (_gamingActive())
+            {
+                e.Reason = e.UserPause
+                    ? "A game is running; resume this download manually when you finish playing."
+                    : "A game is running; the download will continue afterwards.";
+                return false;
+            }
             e.UserPause = false;
             e.Reason = null;
             e.State = GameDownloadStates.Queued;
