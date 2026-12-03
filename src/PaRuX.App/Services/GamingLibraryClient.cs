@@ -211,6 +211,32 @@ namespace PaRuX.Services
             SendAsync<GameModDropInPreviewDto>(HttpMethod.Post,
                 "/api/v1/gaming/mods/drop-in/preview", request, ct);
 
+        /// <summary>Owner-only read-only ZIP review. Never starts Core or returns raw transport/host details.</summary>
+        internal async Task<GameModDropInDetachPreviewDto?> ReviewInstalledGameModZipAsync(
+            GameModDropInDetachPreviewRequest review, CancellationToken ct)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(15));
+            CancellationToken readToken = deadline.Token;
+            try
+            {
+                var bootstrap = await PaRuXServerController.Current.TryGetAuthenticatedRunningAsync(readToken).ConfigureAwait(false);
+                if (bootstrap is null) return null;
+                using var request = new HttpRequestMessage(HttpMethod.Post,
+                    bootstrap.Endpoint.TrimEnd('/') + "/api/v1/gaming/mods/drop-in/preview-detach");
+                request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+                request.Content = JsonContent.Create(review, options: JsonOptions);
+                using var response = await HttpClient.SendAsync(request,
+                    HttpCompletionOption.ResponseHeadersRead, readToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode) return null;
+                await response.Content.LoadIntoBufferAsync(8 * 1024, readToken).ConfigureAwait(false);
+                return await response.Content.ReadFromJsonAsync<GameModDropInDetachPreviewDto>(
+                    JsonOptions, readToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) { return null; } // All unavailable results remain unknown to the owner.
+        }
+
         public Task<GamingCallResult<GameModDropInReceiptDto>> InstallGameModPackageAsync(
             GameModDropInInstallRequest request, CancellationToken ct = default) =>
             SendAsync<GameModDropInReceiptDto>(HttpMethod.Post,

@@ -1,8 +1,10 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
@@ -227,11 +229,26 @@ internal static class GameModDropInDialog
             IsChecked = false
         };
         AutomationProperties.SetAutomationId(closed, "GameAssetStudio_DropIn_RemoveClosed");
+        using var reviewAttempt = new GameModDetachReviewAttempt();
+        var reviewButton = new Button
+        {
+            Content = T("Review ZIP", "Verifica ZIP"),
+            MinHeight = 44,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        AutomationProperties.SetAutomationId(reviewButton, "GameAssetStudio_DropIn_ReviewZip");
+        AutomationProperties.SetName(reviewButton, T("Review the selected ZIP and its dependents",
+            "Verifica lo ZIP selezionato e le mod che ne dipendono"));
+        var reviewStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(reviewStatus, "GameAssetStudio_DropIn_ReviewZipStatus");
+        AutomationProperties.SetLiveSetting(reviewStatus, AutomationLiveSetting.Polite);
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var panel = new StackPanel { Spacing = 12, MaxWidth = 560 };
         panel.Children.Add(select);
         panel.Children.Add(details);
         panel.Children.Add(closed);
+        panel.Children.Add(reviewButton);
+        panel.Children.Add(reviewStatus);
         var ask = new ContentDialog
         {
             XamlRoot = root,
@@ -243,8 +260,21 @@ internal static class GameModDropInDialog
             DefaultButton = ContentDialogButton.Close
         };
 
+        GameModDropInReceiptDto? CurrentSelection() =>
+            (select.SelectedItem as ComboBoxItem)?.Tag as GameModDropInReceiptDto;
+
+        void RefreshReviewButton()
+        {
+            bool supported = GameModDropInReviewPolicy.DetachReviewRequest(CurrentSelection(), closed.IsChecked == true) != null;
+            reviewButton.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
+            reviewButton.IsEnabled = supported && !reviewAttempt.IsBusy;
+        }
+
         void RefreshActions()
         {
+            reviewAttempt.Invalidate();
+            reviewStatus.Text = string.Empty;
+            RefreshReviewButton();
             ask.IsPrimaryButtonEnabled = false;
             ask.IsSecondaryButtonEnabled = false;
             if (select.SelectedItem is not ComboBoxItem { Tag: GameModDropInReceiptDto item })
@@ -276,6 +306,45 @@ internal static class GameModDropInDialog
         select.SelectionChanged += (_, _) => RefreshActions();
         closed.Checked += (_, _) => RefreshActions();
         closed.Unchecked += (_, _) => RefreshActions();
+        ask.Closing += (_, _) => reviewAttempt.Dispose();
+        reviewButton.Click += async (_, _) =>
+        {
+            var selectedForReview = CurrentSelection();
+            var request = GameModDropInReviewPolicy.DetachReviewRequest(selectedForReview, closed.IsChecked == true);
+            if (request == null || reviewAttempt.TryBegin() is not CancellationTokenSource attempt) return;
+            RefreshReviewButton();
+            reviewStatus.Text = T("Checking this ZIP and its backup…", "Verifica dello ZIP e del suo backup…");
+            try
+            {
+                var response = await Client.ReviewInstalledGameModZipAsync(request, attempt.Token);
+                if (!reviewAttempt.Owns(attempt) || !ReferenceEquals(CurrentSelection(), selectedForReview) ||
+                    closed.IsChecked != true) return;
+
+                var reviewed = GameModDropInReviewPolicy.BindDetachReview(request, response);
+                string pair = reviewed.PairVerified
+                    ? T("The installed ZIP and its separate backup match.", "Lo ZIP installato e il backup separato corrispondono.")
+                    : T("PaRuX could not verify the installed ZIP and its separate backup.",
+                        "PaRuX non ha potuto verificare lo ZIP installato e il suo backup separato.");
+                string dependencies = reviewed.Dependencies switch
+                {
+                    GameModReverseReview.Clear => T("No installed PaRuX ZIP was found that directly requires this ZIP.",
+                        "Non risultano ZIP PaRuX installati che richiedano direttamente questo ZIP."),
+                    GameModReverseReview.Blocked => T("An installed PaRuX ZIP directly requires this ZIP.",
+                        "Uno ZIP PaRuX installato richiede direttamente questo ZIP."),
+                    _ => T("Direct dependents could not be verified.", "Non è stato possibile verificare le dipendenze dirette.")
+                };
+                reviewStatus.Text = pair + Environment.NewLine + dependencies + Environment.NewLine +
+                    T("This review changes nothing and does not authorize removal or confirm loader compatibility.",
+                        "Questa verifica non modifica nulla, non autorizza la rimozione e non conferma la compatibilità con il loader.");
+            }
+            catch (OperationCanceledException) when (attempt.IsCancellationRequested) { }
+            finally
+            {
+                bool repaint = reviewAttempt.Owns(attempt);
+                reviewAttempt.Finish(attempt);
+                if (repaint) RefreshReviewButton();
+            }
+        };
         RefreshActions();
         ContentDialogResult action = await ask.ShowAsync();
         if (action == ContentDialogResult.None || closed.IsChecked != true ||
