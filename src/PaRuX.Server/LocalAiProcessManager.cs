@@ -117,6 +117,10 @@ public sealed class LocalAiProcessManager
     /// <summary>The adapter inventory behind the CPU-only launch decision. Production reads DXGI; tests inject a fixed one.</summary>
     internal Func<GpuInventoryStatus> InventoryProbe { get; set; } = () => new GpuInventoryService().GetStatus();
 
+    /// <summary>Corporate RAM admission uses a live OS sample. Launch-order tests supply fixed
+    /// snapshots so their simulated device behavior is independent of test-host memory pressure.</summary>
+    internal Func<SystemRamSnapshot?> CorporateRamSnapshot { get; set; } = ExecutionResourceGuard.TryGetSystemRamSnapshot;
+
     /// <summary>Test seam: when set, a launch reports this result instead of starting a process, so the arguments the
     /// planner chose can be asserted. Production code never sets it.</summary>
     internal Func<string, IReadOnlyList<string>, RuntimeResult>? LaunchInterceptForTests { get; set; }
@@ -2038,7 +2042,7 @@ public sealed class LocalAiProcessManager
         {
             // The remembered fallback is serving: do not stop and reload it for every request. Look at the default model again
             // only when free RAM grew significantly since the decision (this resident's own memory counts as reclaimable).
-            SystemRamSnapshot? keepRam = ExecutionResourceGuard.TryGetSystemRamSnapshot();
+            SystemRamSnapshot? keepRam = CorporateRamSnapshot();
             double keepCeiling = ExecutionProfileStore.Current.Get(model).Effective.Budget.MaxSystemRamPercent;
             double effectiveMib = keepRam?.IsValid == true
                 ? RuntimeMemoryBudget.CalculateCorporateAvailableBytes(keepRam, keepCeiling, GetTextWorkingSetBytes()) / 1048576d
@@ -2070,7 +2074,7 @@ public sealed class LocalAiProcessManager
         // Only PaRuX-owned outgoing text was stopped above. Sample the OS AFTER
         // that release and choose the largest CPU KV context the user's existing
         // memory ceiling permits. The model itself is never silently changed.
-        SystemRamSnapshot? ram = ExecutionResourceGuard.TryGetSystemRamSnapshot();
+        SystemRamSnapshot? ram = CorporateRamSnapshot();
         double memoryCeiling = ExecutionProfileStore.Current.Get(model).Effective.Budget.MaxSystemRamPercent;
         CorporateCpuMemoryPlanner.Plan memory;
         try { memory = CorporateCpuMemoryPlanner.ForModel(model, ram, memoryCeiling); }
@@ -2101,7 +2105,7 @@ public sealed class LocalAiProcessManager
             if (released > 0)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(150), ct).ConfigureAwait(false);
-                ram = ExecutionResourceGuard.TryGetSystemRamSnapshot();
+                ram = CorporateRamSnapshot();
                 try { memory = CorporateCpuMemoryPlanner.ForModel(model, ram, memoryCeiling); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                     or InvalidDataException or ArgumentException or NotSupportedException)

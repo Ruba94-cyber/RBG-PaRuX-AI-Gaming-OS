@@ -56,14 +56,15 @@ public sealed class CorporateIdleRetrievalReclamationTests
         Assert.Contains("if (!memory.Fits && corporate && !ct.IsCancellationRequested)", launch);
         Assert.Contains("ReleaseIdleRetrievalModelsForMemoryPressure()", launch);
         Assert.Contains("if (released > 0)", launch);
-        Assert.Contains("ram = ExecutionResourceGuard.TryGetSystemRamSnapshot()", launch);
+        Assert.Contains("CorporateRamSnapshot { get; set; } = ExecutionResourceGuard.TryGetSystemRamSnapshot", launch);
+        Assert.Contains("ram = CorporateRamSnapshot()", launch);
         Assert.Contains("results.All(candidate => candidate.HardwareCompatible != true)", router);
         Assert.Contains("ReleaseIdleRetrievalModelsForMemoryPressure()", router);
         Assert.Contains("corporateRam = _runtimeManager.SampleCorporateAutoRam()", router);
         Assert.Contains("candidate.HardwareCompatible = refreshed?.Compatible", router);
         Assert.Contains("CorporateCpuMemoryPlanner.ForModel(model, ram, memoryCeiling)", launch);
         Assert.Contains("Task.Delay(TimeSpan.FromMilliseconds(150), ct)", launch);
-        Assert.Contains("_jobs.Any(job => !job.Value.Task.IsCompleted)", knowledge);
+        Assert.Contains("MayReclaimIdleRetrieval(CorporateMode.IsActive,\n                !_jobs.IsEmpty)", knowledge);
         Assert.Contains("_embeddings?.UnloadIfIdle(TimeSpan.Zero)", knowledge);
         Assert.Contains("_reranker?.UnloadIfIdle(TimeSpan.Zero)", knowledge);
         Assert.Contains("Volatile.Read(ref _inFlight) != 0", reranker);

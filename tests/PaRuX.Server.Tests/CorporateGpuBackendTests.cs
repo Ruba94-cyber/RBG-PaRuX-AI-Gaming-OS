@@ -31,10 +31,11 @@ public sealed class CorporateGpuBackendTests : IDisposable
         _scopes.Add(ModelDownloadService.UseModelsDirectoryForTests(Path.Combine(_work, "models")));
         SetEnvironment(CorporateMode.EnvironmentVariable, "1");
         SetEnvironment(CorporateGpuBackendPolicy.DisableEnvironmentVariable, null);
+        SetEnvironment(VulkanDeviceSelector.UserDeviceEnvironmentVariable, null);
         CorporateGpuBackendPolicy.ResetForTests();
         VulkanDeviceSelector.ResetForTests();
         VulkanDeviceSelector.ListDevicesOverrideForTests = (_, _) =>
-            Task.FromResult("Vulkan0: AMD Radeon 780M Graphics (16384 MiB, 15000 MiB free)");
+            Task.FromResult("Vulkan0: NVIDIA Test Adapter (8192 MiB, 7168 MiB free)");
     }
 
     public void Dispose()
@@ -245,6 +246,7 @@ public sealed class CorporateGpuBackendTests : IDisposable
         var manager = new LocalAiProcessManager(0)
         {
             InventoryProbe = () => inventory,
+            CorporateRamSnapshot = () => SystemRamSnapshot.TryCreate(32 * GiB, 24 * GiB),
             LaunchInterceptForTests = (exe, args) =>
             {
                 launches.Add(new Launch(exe, args));
@@ -305,6 +307,23 @@ public sealed class CorporateGpuBackendTests : IDisposable
         Assert.False(result.Success);
         Assert.Equal(2, launches.Count);
         Assert.Contains("cpu failed", result.Message);
+    }
+
+    [Fact]
+    public async Task Measured_memory_that_admits_CPU_but_not_Vulkan_uses_only_CPU()
+    {
+        var (manager, launches) = Prepare(true, GpuInventoryFixtures.Inventory(GpuInventoryFixtures.Nvidia()), _ => true);
+        // In the legacy available-memory path this leaves about 1 GiB usable:
+        // 768 MiB CPU reserve fits, but with the additional Vulkan overhead it does not.
+        manager.CorporateRamSnapshot = () => SystemRamSnapshot.TryCreate(8 * GiB, 2 * GiB);
+
+        var result = await manager.StartTextAsync(CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(IsVulkan(Assert.Single(launches)));
+        Assert.Contains(manager.LastTextLaunchTrace,
+            line => line.Contains("the GPU offload (shared memory included) does not fit", StringComparison.Ordinal));
+        Assert.Contains(manager.LastTextLaunchTrace, line => line.Contains("Corporate CPU: ready", StringComparison.Ordinal));
     }
 
     [Fact]
