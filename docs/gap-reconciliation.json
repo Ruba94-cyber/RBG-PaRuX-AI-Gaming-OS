@@ -562,8 +562,8 @@
   {
     "id": "AUD-20261201-c8c765b5a7ef551a",
     "status": "OPEN",
-    "review_commit": "5bef135e0205b591d7d3b6ff106a05fd14877142",
-    "evidence": "A canceled download retains its concurrency slot and partial-path reservation until its actual worker drains even after history removal. Three deterministic regressions failed before and passed after; matched Linux download/install/runtime batch 86 PASS and 15 native SKIP. It is not publisher authenticity or a store transaction.",
+    "review_commit": "de73460a3d4466bf4adc449abcc59b54530507ec",
+    "evidence": "A canceled download retains its concurrency slot and partial-path reservation until its actual worker drains even after history removal. Three deterministic regressions failed before and passed after; matched Linux download/install/runtime batch 86 PASS and 15 native SKIP. It is not publisher authenticity or a store transaction. Typed HTTP admission now has 10 portable tests for the same owned partial fingerprint, recorded byte bounds, duplicate entries and explicit paused state. The Windows encrypted restart path is not validated by these fixtures.",
     "next_action": "Verify restart and cross-mode lifetime on native Windows, then implement or validate publisher provenance, authorized store adapters and transactional install/uninstall independently."
   },
   {
@@ -586,5 +586,12 @@
     "review_commit": "5590bdaaa5173a5d74447a9fe2f2267267f1f4c9",
     "evidence": "Measured coding outcomes now normalize historical stored Windows leaf names for reporting, but automatic ranking requires matching model origin and rejects ambiguous same-leaf addresses. The actual 52 selected Linux tests passed; controlled SQLite cases reproduce the prior incorrect attribution.",
     "next_action": "Validate real model runs and current hardware cohort in both supported user profiles; continue exact provenance/selection tests. Filename reporting is not binary identity."
+  },
+  {
+    "id": "AUD-20261201-8a4d29b2230cf0a5",
+    "status": "OPEN",
+    "review_commit": "24532eda71ad64865a7c5e34447d92194f2b7a65",
+    "evidence": "Same read-only Texture Studio inspector supports the bounded header of DDS and plausible uncompressed true-color 24/32-bit TGA. It does not decode pixels, preview images, modify files, upload, install or verify a loader. The 39 dedicated managed tests passed; WinUI remains not run.",
+    "next_action": "Validate the Windows file-picker, cancellation and labels, then scope supported decoding/preview/loader adapters and keep remaining TGA formats, 3D, verified native reload and transactional mod acceptance open."
   }
 ]

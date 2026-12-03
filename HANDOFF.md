@@ -7,8 +7,8 @@ response with zero matches. The older `7f95be5f` technical build must not
 be carried forward. No physical paired-device acceptance.
 
 Latest [instrumented managed regression](docs/validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md):
-exact `5590bdaa`, 1,814 passed, two explicitly skipped and 2,824/3,552
-branches (79.50%). The measured scope is below 90%. A separately attempted
+exact `8e0f7d9c`, 1,828 passed, two explicitly skipped and 2,858/3,552
+branches (80.46%). The measured scope is below 90%. A separately attempted
 full managed Linux test aborted after 3,338 PASS / 57 FAIL / 6 SKIP.
 An isolated rerun of the last class recorded around the abort passed 7/7;
 the root cause is not established. Earlier unchanged Playnite exclusive
@@ -48,11 +48,19 @@ preparation are read-only with respect to live games; no native ZIP detach,
 save writer or actual rollback is enabled. Continue those plan gaps without
 turning this managed evidence into native, performance, or release PASS.
 
+Texture Studio now has one local, read-only inspector for DDS and the
+uncompressed true-color 24/32-bit TGA subset (`fc5e7833`, `24532eda`). The
+39 managed header tests passed, without decoding pixels or broadening PNG
+editing, export or install. The Windows dialog build and interaction remain
+to verify. HTTP restart admission retains manually paused, no-install
+recovery, with native DPAPI still open. The common chat/model display policy
+prevents full paths in the verified event/fallback labels.
+
 On a disposable Windows development checkout use the
 [local validation runner](docs/TEST_PLAN.md) with `-ExactSourceCommit <full-sha>`.
 Native Windows MSI lifecycle, clean Corporate offline model/RAG, installed
 UI/accessibility and physical Gaming hardware gates remain open. The scope
-contract and 585 unreconciled historical references are tracked in
+contract and 584 unreconciled historical references are tracked in
 [development status](docs/DEVELOPMENT_STATUS.md) and the
 [gap ledger](docs/gap-reconciliation.json), not a feature completion percentage.
 

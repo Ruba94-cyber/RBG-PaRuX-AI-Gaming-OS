@@ -205,3 +205,21 @@ reader moved from 78/96 to 96/96 in this measured graph. These are scoped
 managed branches, not release-wide acceptance or real Office/Windows
 interoperability. The separately reported Playnite folder-lock diagnostic
 remains outside the numeric lane.
+
+
+## 3 December: exact HTTP recovery and ANN invalidation additions
+
+The matched managed Release scope at public
+`8e0f7d9c94aa900c2d366846ebd1b59605d32328` reused the same five Coverlet type
+patterns and kept the previous suite, including four new SQLite ANN cases
+and adding 10 typed HTTP recovery admission fixtures. Actual outcomes:
+**1,828 PASS, 0 FAIL and 2 explicit SKIP** for the Windows probe and the
+separately opted-in PDF benchmark. The separately retained Playnite folder
+lock diagnostic remains outside this numeric scope.
+
+Cobertura measured **2,858 / 3,552 = 80.46%**, below **90%**, with the same
+branch denominator as the prior reading. The isolated download manager
+moved from 317/422 to 343/422 and the main ANN reader/index class moved from
+105/156 to 113/156. The tests validate portable admission, pause and
+fallback semantics and actual disposable SQLite; they are not evidence of
+DPAPI restart, native hardware, real model performance or WinUI execution.
