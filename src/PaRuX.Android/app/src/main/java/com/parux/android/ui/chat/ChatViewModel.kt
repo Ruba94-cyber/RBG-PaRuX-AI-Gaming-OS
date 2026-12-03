@@ -150,7 +150,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         _state.value.incognito) return@afterPendingWrites null
                     client.api.createJob(request.copy(
                         conversationId = expectedConversation,
-                        createMediaConversationAnchor = _state.value.current.messages.isEmpty(),
+                        createMediaConversationAnchor = _state.value.current.messages.none { !it.sessionOnly },
                     ))
                 } ?: return@launch
                 if (!ChatMediaResultPolicy.validJobId(receipt.id)) throw IllegalStateException("Missing job receipt")
@@ -675,7 +675,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             var system = RouterService.systemPrompt(route)
             if (!additionalSystemPrompt.isNullOrBlank()) system = if (system.isNullOrBlank()) additionalSystemPrompt else system + "\n\n" + additionalSystemPrompt
             system?.takeIf { it.isNotBlank() }?.let { add(ChatCompletionMessage(role = "system", content = it)) }
-            conversation.messages.filter { !it.isStreaming && !it.isError }.forEach { m ->
+            conversation.messagesForModel().forEach { m ->
                 add(ChatCompletionMessage(
                     role = m.role,
                     content = m.content,
@@ -690,6 +690,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         streamClient = sc
         val builder = StringBuilder()
         var finalized = false
+        var interrupted = false
 
         try {
             if (!selectedProjectId.isNullOrBlank()) {
@@ -757,6 +758,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         finishTurn(client, conversation.id, incognito)
                         finalized = true
                     }
+                    ChatStreamEvent.Interrupted -> {
+                        val message = container.appContext.getString(R.string.chatvm_stream_interrupted)
+                        val state = _state.value
+                        val partial = finalAssistantText(builder.toString())
+                        _state.value = state.copy(
+                            current = state.current.retainInterruptedTurn(userMessage.id, assistantMessage.id,
+                                if (partial.isEmpty()) message else partial),
+                            isStreaming = false,
+                            errorMessage = message,
+                        )
+                        interrupted = true
+                        finalized = true
+                    }
                     is ChatStreamEvent.Error -> {
                         val message = event.failure?.let { failure ->
                             ChatErrors.render(failure) { id, args -> container.appContext.getString(id, *args) }
@@ -769,7 +783,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     }
                 }
             }
-            return finalAssistantText(builder.toString()).takeIf { finalized && it.isNotBlank() }
+            return finalAssistantText(builder.toString()).takeIf { finalized && !interrupted && it.isNotBlank() }
         } catch (e: CancellationException) {
             if (!finalized && _state.value.current.id == conversation.id) {
                 updateAssistantMessage(assistantMessage.id, finalAssistantText(builder.toString()), false)

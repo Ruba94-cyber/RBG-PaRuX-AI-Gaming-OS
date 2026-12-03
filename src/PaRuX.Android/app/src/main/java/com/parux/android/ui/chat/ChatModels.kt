@@ -24,7 +24,9 @@ data class UiMessage(
     val modelRouteReason: String? = null,
     /** Set when local inference could not serve this turn and the configured cloud fallback did,
      *  meaning this one turn left the PC. Null for every ordinary local turn. */
-    val cloudFallbackNotice: String? = null
+    val cloudFallbackNotice: String? = null,
+    /** Unconfirmed transport tail: visible in this session, never included in history or future model context. */
+    val sessionOnly: Boolean = false
 )
 
 data class PendingImage(val fileName: String, val mediaType: String, val base64Data: String)
@@ -42,7 +44,7 @@ fun UiConversation.toDoc(): ConversationDoc = ConversationDoc(
     title = title,
     createdUtc = createdUtc,
     updatedUtc = updatedUtc,
-    messages = messages.filter { !it.isStreaming }.map { m ->
+    messages = messages.filter { !it.isStreaming && !it.sessionOnly }.map { m ->
         ChatMessageDoc(
             role = m.role,
             content = m.content,
@@ -79,8 +81,21 @@ fun ConversationDoc.toUi(): UiConversation = UiConversation(
 )
 
 fun deriveTitle(conversation: UiConversation): String {
-    val firstUser = conversation.messages.firstOrNull { it.role == "user" && it.content.isNotBlank() }
+    val firstUser = conversation.messages.firstOrNull { it.role == "user" && !it.sessionOnly && it.content.isNotBlank() }
         ?: return "New chat"
     val flattened = firstUser.content.trim().replace(Regex("\\s+"), " ")
     return if (flattened.length > 48) flattened.take(48).trimEnd() + "…" else flattened
 }
+
+/** Mark both sides of the unfinished turn so the next complete save cannot publish its tail. */
+internal fun UiConversation.retainInterruptedTurn(userId: String, assistantId: String, visibleText: String): UiConversation =
+    copy(messages = messages.map { message ->
+        when (message.id) {
+            userId -> message.copy(sessionOnly = true)
+            assistantId -> message.copy(content = visibleText, isStreaming = false, isError = true, sessionOnly = true)
+            else -> message
+        }
+    })
+
+internal fun UiConversation.messagesForModel(): List<UiMessage> =
+    messages.filter { !it.isStreaming && !it.isError && !it.sessionOnly }

@@ -559,6 +559,7 @@
     <string name="chat_media_open_result">Apri risultato</string>
     <string name="chat_media_refresh">Aggiorna stato</string>
     <string name="chat_media_preview_failed">Impossibile aprire il risultato. Controlla la schermata Media sul PC abbinato.</string>
+    <string name="chatvm_stream_interrupted">La connessione si è interrotta prima della conferma della risposta. Il testo parziale resta solo qui. Controlla la connessione prima di inviare di nuovo.</string>
     <string name="chatvm_history_save_unconfirmed">Impossibile confermare il salvataggio della conversazione sul PC. Per ora resta visibile qui.</string>
     <string name="chat_media_history_unconfirmed">Il lavoro è stato accettato. Il salvataggio in questa chat non è confermato. Lo trovi in Lavori.</string>
     <string name="chat_media_history_unavailable">Il risultato multimediale selezionato non è disponibile.</string>

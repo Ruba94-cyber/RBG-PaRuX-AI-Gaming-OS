@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStreamReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
@@ -27,6 +28,7 @@ import okhttp3.Response
 sealed interface ChatStreamEvent {
     data class Delta(val text: String) : ChatStreamEvent
     data object Done : ChatStreamEvent
+    data object Interrupted : ChatStreamEvent
     /** [failure] is set when the Core rejected the request with an HTTP error, so the UI can localize it. */
     data class Error(
         val message: String,
@@ -100,7 +102,7 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (call.isCanceled()) { close(); return }
-                trySend(ChatStreamEvent.Error(e.message ?: "Network error"))
+                trySendBlocking(ChatStreamEvent.Interrupted)
                 close()
             }
 
@@ -114,41 +116,44 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
                         val fallback = com.parux.android.ui.chat.ChatErrors.forHttpStatus(
                             resp.code,
                             "PaRuX Server rejected the request (HTTP ${resp.code})" + (failure.detail?.let { ": $it" } ?: "."))
-                        trySend(ChatStreamEvent.Error(fallback, failure))
+                        trySendBlocking(ChatStreamEvent.Error(fallback, failure))
                         close()
                         return
                     }
                     val source = resp.body?.byteStream()
                     if (source == null) {
-                        trySend(ChatStreamEvent.Error("Empty response body."))
+                        trySendBlocking(ChatStreamEvent.Interrupted)
                         close()
                         return
                     }
                     try {
                         BufferedReader(InputStreamReader(source, Charsets.UTF_8)).use { reader ->
-                            while (true) {
-                                val line = reader.readLine() ?: break
-                                if (line.isEmpty() || !line.startsWith("data:")) continue
-                                val data = line.substring(5).trim()
-                                if (data.isEmpty()) continue
-                                if (data == "[DONE]") { trySend(ChatStreamEvent.Done); break }
+                            val completion = readChatSse(reader, call::isCanceled) { data ->
                                 val modelRouted = extractModelRouted(data)
                                 val ragSources = extractRagSources(data)
                                 val skillSelected = extractSkillSelected(data)
                                 val cloudFallback = parseCloudFallbackEvent(data)
-                                when {
-                                    modelRouted != null -> trySend(modelRouted)
-                                    cloudFallback != null -> trySend(cloudFallback)
-                                    isSwitchedToUncensoredEvent(data) -> trySend(ChatStreamEvent.SwitchedToUncensored)
-                                    ragSources != null -> trySend(ChatStreamEvent.RagSources(ragSources))
-                                    skillSelected != null -> trySend(skillSelected)
-                                    else -> extractContent(data)?.let { fragment -> trySend(ChatStreamEvent.Delta(fragment)) }
+                                val event: ChatStreamEvent? = when {
+                                    modelRouted != null -> modelRouted
+                                    cloudFallback != null -> cloudFallback
+                                    isSwitchedToUncensoredEvent(data) -> ChatStreamEvent.SwitchedToUncensored
+                                    ragSources != null -> ChatStreamEvent.RagSources(ragSources)
+                                    skillSelected != null -> skillSelected
+                                    else -> extractContent(data)?.let { fragment -> ChatStreamEvent.Delta(fragment) }
                                 }
+                                // This callback runs on OkHttp's worker thread, not the UI. A full
+                                // channel applies backpressure rather than dropping text or terminal events.
+                                event == null || trySendBlocking(event).isSuccess
+                            }
+                            if (!call.isCanceled()) when (completion) {
+                                ChatSseCompletion.Done -> trySendBlocking(ChatStreamEvent.Done)
+                                ChatSseCompletion.Interrupted -> trySendBlocking(ChatStreamEvent.Interrupted)
+                                ChatSseCompletion.ConsumerClosed -> Unit
                             }
                         }
                         close()
                     } catch (e: Exception) {
-                        if (!call.isCanceled()) trySend(ChatStreamEvent.Error(e.message ?: "Stream interrupted"))
+                        if (!call.isCanceled()) trySendBlocking(ChatStreamEvent.Interrupted)
                         close()
                     }
                 }
