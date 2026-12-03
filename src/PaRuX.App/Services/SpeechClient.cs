@@ -4,7 +4,6 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -17,7 +16,6 @@ namespace PaRuX.Services
     {
         public static SpeechClient Current { get; } = new SpeechClient();
         private static readonly HttpClient Http = PaRuXServerController.CreateControlPlaneClient(TimeSpan.FromMinutes(3));
-        private static readonly JsonSerializerOptions StreamJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         private SpeechClient() { }
 
         public Task<SpeechEngineStatus> GetStatusAsync(CancellationToken ct) =>
@@ -80,10 +78,12 @@ namespace PaRuX.Services
         /// or cancellation. Request-id and sequence validation is duplicated client-side so a stale
         /// frame can never be played merely because a server/transport regression emitted it.
         /// </summary>
-        public async IAsyncEnumerable<SpeechStreamFrame> StreamSynthesizeAsync(
-            string text,
-            string? voice,
-            [EnumeratorCancellation] CancellationToken ct)
+        public IAsyncEnumerable<SpeechStreamFrame> StreamSynthesizeAsync(
+            string text, string? voice, CancellationToken ct) =>
+            StreamSynthesizeCoreAsync(text, voice, SpeechNdjsonTransport.ArtifactMaxFrameBytes, ct);
+
+        private async IAsyncEnumerable<SpeechStreamFrame> StreamSynthesizeCoreAsync(
+            string text, string? voice, int maxFrameBytes, [EnumeratorCancellation] CancellationToken ct)
         {
             ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(
@@ -113,49 +113,18 @@ namespace PaRuX.Services
                 throw new LocalAiException("PaRuX Core did not identify the continuous speech stream.");
 
             await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var reader = new StreamReader(stream);
-            int expectedSequence = 0;
-            bool sawStart = false;
-            while (true)
-            {
-                string? line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
-                if (line == null)
-                    throw new LocalAiException("Continuous speech stream ended without a terminal frame.");
-                if (string.IsNullOrWhiteSpace(line)) continue;
-
-                SpeechStreamFrame? frame;
-                try { frame = JsonSerializer.Deserialize<SpeechStreamFrame>(line, StreamJson); }
-                catch (JsonException ex) { throw new LocalAiException("PaRuX Core returned an invalid continuous speech frame: " + ex.Message); }
-                if (frame == null)
-                    throw new LocalAiException("PaRuX Core returned an empty continuous speech frame.");
-                if (!string.Equals(frame.RequestId, expectedRequestId, StringComparison.Ordinal))
-                    throw new LocalAiException("Continuous speech stream returned a frame for a different request.");
-                if (frame.Sequence != expectedSequence)
-                    throw new LocalAiException(
-                        "Continuous speech sequence mismatch: expected " + expectedSequence + ", received " + frame.Sequence + ".");
-
-                if (!sawStart)
-                {
-                    if (!string.Equals(frame.Type, "start", StringComparison.Ordinal))
-                        throw new LocalAiException("Continuous speech stream did not begin with a start frame.");
-                    sawStart = true;
-                }
-                else if (string.Equals(frame.Type, "start", StringComparison.Ordinal))
-                {
-                    throw new LocalAiException("Continuous speech stream emitted a duplicate start frame.");
-                }
-
-                expectedSequence++;
+            await foreach (SpeechStreamFrame frame in SpeechNdjsonTransport.ReadFramesAsync(
+                stream, expectedRequestId, maxFrameBytes, ct).ConfigureAwait(false))
                 yield return frame;
-
-                if (string.Equals(frame.Type, "done", StringComparison.Ordinal)
-                    || string.Equals(frame.Type, "error", StringComparison.Ordinal))
-                    yield break;
-                if (!string.Equals(frame.Type, "audio", StringComparison.Ordinal)
-                    && !string.Equals(frame.Type, "start", StringComparison.Ordinal))
-                    throw new LocalAiException("Continuous speech stream returned unsupported frame type '" + frame.Type + "'.");
-            }
         }
+
+        // Desktop playback consumers can use the same authenticated Core stream as Create,
+        // without synthesizing a second full WAV or registering an Artifact. Until a native
+        // streaming sink is verified, the Settings preview stays on its buffered local path.
+        internal Task StreamSynthesizeToPlaybackQueueAsync(string text, string? voice,
+            SpeechPcmPlaybackQueue queue, CancellationToken ct) =>
+            SpeechPcmPlaybackPump.RunAsync(
+                StreamSynthesizeCoreAsync(text, voice, SpeechNdjsonTransport.PlaybackMaxFrameBytes, ct), queue, ct);
 
         /// <summary>
         /// Stores continuous PCM frames directly as a local WAV instead of retaining a complete

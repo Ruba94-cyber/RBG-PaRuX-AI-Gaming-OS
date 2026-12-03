@@ -125,6 +125,8 @@
     <Compile Include="..\..\src\PaRuX.App\Services\Log.cs" Link="Diagnostics\Log.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechPcmWavStreamWriter.cs" Link="Speech\SpeechPcmWavStreamWriter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechPcmPlaybackQueue.cs" Link="Speech\SpeechPcmPlaybackQueue.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\SpeechPcmPlaybackPump.cs" Link="Speech\SpeechPcmPlaybackPump.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\SpeechNdjsonTransport.cs" Link="Speech\SpeechNdjsonTransport.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechTimingPresenter.cs" Link="Speech\SpeechTimingPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\VoicePreviewSession.cs" Link="Speech\VoicePreviewSession.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CodingAgentCheckpointStore.cs" Link="CodingAgent\CodingAgentCheckpointStore.cs" />
