@@ -240,7 +240,7 @@ public sealed class LocalInferenceChatBridge
             return new LocalInferenceChatStreamResult(false, false, premature);
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
+        catch (Exception)
         {
             // An unexpected exception's text can carry paths or addresses; the caller gets a fixed sentence instead.
             const string unexpected = "The external server stream failed unexpectedly.";

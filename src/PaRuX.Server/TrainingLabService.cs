@@ -343,7 +343,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         IEnumerable<TrainingRunPlanner.GpuDeviceSpec> selected = selectedGpuIds is { Length: > 0 }
             ? selectedGpuIds
                 .Select(id => availableGpus.FirstOrDefault(g => g.Index == id))
-                .Where(g => g != null)!
+                .OfType<TrainingRunPlanner.GpuDeviceSpec>()
             : availableGpus;
         return selected
             .Select(g => Math.Max(1.0, Math.Floor(g.VramGib * 0.90)))

@@ -91,7 +91,7 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         queryParams.Add("direction=-1");
         queryParams.Add("limit=" + PageSize);
         queryParams.Add("expand[]=downloads&expand[]=likes&expand[]=lastModified&expand[]=gated&expand[]=tags&expand[]=pipeline_tag&expand[]=sha&expand[]=cardData&expand[]=private&expand[]=disabled");
-        string url = _root + "/api/models?" + string.Join('&', queryParams);
+        string? url = _root + "/api/models?" + string.Join('&', queryParams);
         var repos = new List<MediaRepoSummary>();
         string? etag = null;
         for (int page = 0; page < Math.Max(1, query.MaxPages) && url is not null; page++)
