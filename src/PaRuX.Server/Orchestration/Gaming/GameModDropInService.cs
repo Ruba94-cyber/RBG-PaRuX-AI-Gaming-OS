@@ -14,7 +14,7 @@ namespace PaRuX.Server.Orchestration.Gaming;
 /// extracts an archive, executes code, patches a game, edits memory, enables
 /// anti-cheat bypass or asserts real-time reload. Removal is SHA-bound.
 /// </summary>
-public sealed class GameModDropInService
+public sealed partial class GameModDropInService
 {
     private const int MaxBundleBytes = 16 * 1024 * 1024;
     private const int MaxReceipts = 200;
@@ -886,18 +886,45 @@ public sealed class GameModDropInService
         { ArchiveState = archiveState, RequiredMods = item.RequiredMods };
     }
 
-    private IEnumerable<Receipt> ReadReceipts(Action<string>? onInvalid = null)
+    private IEnumerable<Receipt> ReadReceipts(Action<string>? onInvalid = null, Action? onCapped = null,
+        CancellationToken ct = default)
     {
-        if (!Directory.Exists(_receiptRoot)) yield break;
+        if (!Directory.Exists(_receiptRoot))
+        {
+            if (onCapped != null) throw new InvalidDataException("The receipt inventory became unavailable.");
+            yield break;
+        }
         if (!ManualGameLibrary.IsSafeDirectory(_receiptRoot))
             throw new InvalidDataException("PaRuX mod receipt folder is unsafe.");
-        foreach (string file in Directory.EnumerateFiles(_receiptRoot, "parux-mod-*.json",
-            SearchOption.TopDirectoryOnly).Take(MaxReceipts + 1))
+        int entries = 0, scanned = 0;
+        IEnumerable<string> paths = onCapped == null
+            ? Directory.EnumerateFiles(_receiptRoot, "parux-mod-*.json", SearchOption.TopDirectoryOnly).Take(MaxReceipts + 1)
+            : Directory.EnumerateFileSystemEntries(_receiptRoot);
+        foreach (string file in paths)
         {
+            ct.ThrowIfCancellationRequested();
+            if (onCapped != null && ++entries > MaxReceipts * 4)
+            {
+                onCapped();
+                yield break;
+            }
             string name = Path.GetFileName(file);
+            if (onCapped != null)
+            {
+                if (!name.StartsWith("parux-mod-", StringComparison.OrdinalIgnoreCase) ||
+                    !name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
+                if (++scanned > MaxReceipts)
+                {
+                    onCapped();
+                    yield break;
+                }
+            }
             if (name.Length != "parux-mod-".Length + 32 + 5 ||
                 !ValidId(name.Substring("parux-mod-".Length, 32)))
+            {
+                if (onCapped != null) onInvalid?.Invoke(string.Empty);
                 continue;
+            }
             string id = name.Substring("parux-mod-".Length, 32);
             Receipt? receipt = null;
             try
@@ -907,7 +934,8 @@ public sealed class GameModDropInService
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                 JsonException or InvalidDataException) { }
             if (receipt is null || !ValidId(receipt.Id) ||
-                !string.Equals(ReceiptPath(receipt.Id), file, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(ReceiptPath(receipt.Id), file, onCapped == null
+                    ? StringComparison.OrdinalIgnoreCase : PaRuXPathSafety.PathComparison) ||
                 !ValidSha(receipt.InstalledSha256) || !ValidSha(receipt.BundleSha256) ||
                 !ValidRequiredMods(receipt.RequiredMods) ||
                 receipt.ModFolder is not { Length: > 2 and <= 1024 } ||

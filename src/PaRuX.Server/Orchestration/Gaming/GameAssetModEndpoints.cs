@@ -11,6 +11,7 @@ public static class GameAssetModEndpoints
 {
     public static void MapGameAssetModEndpoints(this WebApplication app)
     {
+        app.MapGameModDropInCardInventory();
         app.MapGet("/api/v1/gaming/mods/drop-in", (GameModDropInService service) =>
         {
             try { return Results.Ok(service.List()) as IResult; }

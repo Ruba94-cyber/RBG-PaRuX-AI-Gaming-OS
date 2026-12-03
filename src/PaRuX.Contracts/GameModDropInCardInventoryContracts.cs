@@ -1,0 +1,13 @@
+namespace PaRuX.Contracts;
+
+/// <summary>
+/// Desktop-owner read-only inventory of exact game-bound PaRuX ZIP receipts.
+/// State is available, verified-empty, unknown, or gaming. Verified-empty is scoped to
+/// PaRuX receipts, not third-party mods. None of these states attests game or loader activity.
+/// </summary>
+public sealed record GameModDropInCardInventoryDto(
+    string State, IReadOnlyList<GameModDropInCardReceiptDto> Items);
+
+/// <summary>Path-free point-in-time observation, not approval or a modification credential.</summary>
+public sealed record GameModDropInCardReceiptDto(
+    string ReceiptId, DateTime CreatedUtc, string State, string ArchiveState);
