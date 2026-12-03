@@ -91,6 +91,27 @@ class SignedAndroidEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             self.inspect(badging=BADGING + "targetSdkVersion:'36'\n")
 
+    def test_optional_launcher_matches_one_exact_report_line_and_does_not_imply_launch(self):
+        activity = "com.parux.android.MainActivity"
+        line = f"launchable-activity: name='{activity}'  label='' icon=''\n"
+        self.assertNotIn("launchableActivity", self.inspect(badging=BADGING + line))
+        result = self.inspect(badging=BADGING + line, launchableActivity=activity)
+        self.assertEqual(activity, result["launchableActivity"])
+        self.assertEqual("NOT RUN", result["pairedDeviceAcceptance"])
+
+    def test_expected_launcher_refuses_missing_malformed_other_or_multiple_report_lines(self):
+        activity = "com.parux.android.MainActivity"
+        line = f"launchable-activity: name='{activity}'  label='' icon=''\n"
+        for entries in ("", line + line, line + line.replace("MainActivity", "OtherActivity"),
+                        line.replace("MainActivity", "mainActivity"), line.replace("name=", "label="),
+                        " " + line, line.replace("'  label=", "'extra label=")):
+            with self.subTest(entries=entries), self.assertRaisesRegex(ValueError, "launchable activity"):
+                self.inspect(badging=BADGING + entries, launchableActivity=activity)
+        previous_commands = list(self.commands)
+        with self.assertRaisesRegex(ValueError, "fully qualified"):
+            self.inspect(launchableActivity=".MainActivity")
+        self.assertEqual(previous_commands, self.commands)
+
     def test_changed_original_or_snapshot_and_tool_timeout_fail_closed(self):
         for modify_original in (False, True):
             with self.subTest(modify_original=modify_original):

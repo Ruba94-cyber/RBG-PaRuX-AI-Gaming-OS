@@ -22,6 +22,9 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 SIGNER_COUNT = re.compile(r"^Number of signers:.*$", re.MULTILINE)
 CERT_DIGEST_LINE = re.compile(r"^Signer #[0-9]+ certificate SHA-256 digest:.*$", re.MULTILINE)
 EXPECTED_CERT_LINE = re.compile(r"Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})")
+QUALIFIED_ACTIVITY = r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+"
+LAUNCHABLE_ACTIVITY_LINE = re.compile(
+    rf"launchable-activity: name='({QUALIFIED_ACTIVITY})'(?:[ \t]+label='[^\r\n]*'[ \t]+icon='[^\r\n]*')?")
 
 
 def verify_signer(result, expected_signer):
@@ -46,6 +49,15 @@ def parse_exact_badging(text, expected):
     for key in ("versionName", "versionCode", "minSdk", "targetSdk"):
         if actual[key] != expected[key]:
             raise ValueError(f"APK {key} does not match the independently expected value")
+    activity = expected.get("launchableActivity")
+    if activity is not None:
+        candidates = [line for line in text.splitlines() if line.lstrip().startswith("launchable-activity:")]
+        if len(candidates) != 1:
+            raise ValueError("aapt returned a missing or ambiguous launchable activity report")
+        match = LAUNCHABLE_ACTIVITY_LINE.fullmatch(candidates[0])
+        if match is None or match[1] != activity:
+            raise ValueError("APK launchable activity does not match the independently expected value")
+        actual["launchableActivity"] = match[1]
     return actual
 
 
@@ -91,6 +103,10 @@ def inspect(apk, expected, *, build_tools, java, run=_COMMON.run):
         raise ValueError("expected package, version name and positive version code are required")
     if not 1 <= expected["minSdk"] <= expected["targetSdk"]:
         raise ValueError("expected Android SDK levels are inconsistent")
+    activity = expected.get("launchableActivity")
+    if activity is not None and (not isinstance(activity, str) or len(activity) > 256
+                                 or re.fullmatch(QUALIFIED_ACTIVITY, activity) is None):
+        raise ValueError("expected launchable activity must be a fully qualified Android class name")
 
     aapt = (build_tools / ("aapt.exe" if os.name == "nt" else "aapt")).resolve()
     signer_jar = (build_tools / "lib" / "apksigner.jar").resolve()
@@ -138,6 +154,8 @@ def main():
     parser.add_argument("--version-code", type=int, required=True)
     parser.add_argument("--min-sdk", type=int, required=True)
     parser.add_argument("--target-sdk", type=int, required=True)
+    parser.add_argument("--expected-launchable-activity",
+                        help="Independently expected fully qualified launcher activity reported by aapt")
     parser.add_argument("--build-tools", type=Path, required=True, help="Trusted local Android SDK build-tools directory")
     parser.add_argument("--java", type=Path, required=True, help="Trusted local Java executable")
     args = parser.parse_args()
@@ -146,6 +164,8 @@ def main():
         "sourceCommit": args.source_commit, "package": args.package, "versionName": args.version_name,
         "versionCode": args.version_code, "minSdk": args.min_sdk, "targetSdk": args.target_sdk,
     }
+    if args.expected_launchable_activity is not None:
+        expected["launchableActivity"] = args.expected_launchable_activity
     try:
         report = inspect(args.apk, expected, build_tools=args.build_tools, java=args.java)
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:

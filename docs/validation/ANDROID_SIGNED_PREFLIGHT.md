@@ -16,12 +16,16 @@ python tools/validation-runs/inspect-signed-android-apk.py $apk `
   --source-commit $expectedCommit --package com.parux.android `
   --version-name $expectedVersion --version-code $expectedVersionCode `
   --min-sdk $expectedMinSdk --target-sdk $expectedTargetSdk `
+  --expected-launchable-activity com.parux.android.MainActivity `
   --build-tools $trustedBuildTools --java $trustedJava
 ```
 
 The check binds both SDK tools to the same local file snapshot and verifies the
 signature and exact single signer, application ID, package version, and SDK
-levels. It corroborates the expected source marker in DEX, which is not an
+levels. With the optional launcher expectation from the approved source, it also
+requires a single matching launcher activity in the SDK badging output. This
+does not prove that Android will resolve or run it. It corroborates the
+expected source marker in DEX, which is not an
 independent rebuild or source attestation. It does not sign, publish, install,
 run ADB, contact a device, or produce a device acceptance receipt.
 
