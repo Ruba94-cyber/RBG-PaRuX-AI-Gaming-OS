@@ -59,6 +59,11 @@ fallback to standard locations. The script does not start Playnite, validate
 themes or controller behavior, or certify a ready installation. A non-Windows
 host reports the native tests as blocked. Clean setup, a real interactive desktop and
 physical controller/HDR/eGPU still need explicit confirmation.
+For native partial-install launcher validation, use a disposable Windows
+instance with no reachable personal Playnite profile/process. Isolating the
+PaRuX data directory alone does not isolate Windows Playnite discovery. The
+managed mode-availability tests require no actual Playnite install and do not
+count as native rendering, launch or Aniky acceptance.
 
 ## Exact Corporate package acceptance
 
