@@ -21,7 +21,9 @@ and the [release dashboard](RELEASE_READINESS.md).
   compiles without errors but has not run natively. Actual reversible disable, Windows held-handle
   verification and real game loader acceptance remain open.
 - Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
-  and legacy .ppt slide visibility remains incomplete; such archive members are listed by name only. Fresh Core PPTX extraction, including supported mail and archive attachments, excludes unlisted slides and structurally hidden text owners. Older affected Core caches remain on disk but are withheld from search until a successful authorized source rescan; no rescan runs on status reads. Desktop Chat now uses the same managed visibility rules as classic Core and omits notes. Desktop WinUI/real chat delivery, legacy PPT, native Office and on-screen rendering equivalence remain unverified.
+  and general legacy .ppt slide visibility remains incomplete. Except for the
+  [proven small root STORED ZIP subset](validation/LEGACY_PPT_STORED_ZIP_2026-12-03.md),
+  unverified legacy archive members are listed by name only. Fresh Core PPTX extraction, including supported mail and archive attachments, excludes unlisted slides and structurally hidden text owners. Older affected Core caches remain on disk but are withheld from search until a successful authorized source rescan; no rescan runs on status reads. Desktop Chat now uses the same managed visibility rules as classic Core and omits notes. Desktop WinUI/real chat delivery, legacy PPT, native Office and on-screen rendering equivalence remain unverified.
 - Windows Settings voice preview remains buffered by default. The explicit, per-visit experimental streaming option (`dd3f00df`) has portable ownership and cleanup tests only. Native Stop and audible first-audio targets
   were not measured for an incremental sink.
 - Corporate Windows storage admission and the fresh scrubbed-profile diagnostic are implemented.
@@ -30,7 +32,9 @@ and the [release dashboard](RELEASE_READINESS.md).
 - The current unsigned candidate set is incomplete. The [old Android picker
   APK](validation/ANDROID_PICKER_UNSIGNED_2026-12-03.md) had 4 KiB CameraX ELF
   load alignment. The [clean exact repaired technical APK](validation/ANDROID_CAMERA_16K_UNSIGNED_2026-12-03.md)
-  passes both 16 KiB static checks on all 12 libraries and reproduced byte-for-byte.
+  passes both 16 KiB static checks on all 12 libraries. Two builds from the
+  earlier CameraX-fix revision matched byte-for-byte; the updated exact readout
+  revision has one completed checked build.
   Device/camera pairing, native MSI, Corporate lifecycle and artifact-wide
   supply-chain acceptance remain open.
 - The bounded archive request protocol and the Microsoft consent coordinator are internal only. They do not close native decoder isolation or real OAuth/provider acceptance.
