@@ -6,7 +6,17 @@ repair Gaming pauses, mod restore inventory, and the cross-compiled
 after-sign-in FlaUI fixture. Keep unresolved requirements in the
 [gap register](docs/MASTER_GAP_REGISTER.md) and
 [traceability matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md).
-Selected managed branch coverage is 74.41% (2,640/3,548) and is below 90%.
+The latest retained scoped branch diagnostic is 80.30% (3,236/4,030,
+`718071d3`); this was not the complete release scope and does not meet 90%.
+The release dashboard blocks the test gate unless exact branch counts for
+the same, reviewed candidate meet the 90% threshold. Historic scoped runs
+and current-source verification remain separate.
+Recent managed work is integrated in separate verified steps: Windows display
+readback and recovery, fixed-pack E5 and mMARCO replacement, and bounded
+legacy PowerPoint visible-text proofs from an admitted stored ZIP member. The
+latter is not enabled for production ingestion. The latest mixed Linux test
+selection passed 200 cases; these overlap earlier runs and do not replace
+the full regression or physical/clean-host lanes.
 No native Windows/device acceptance, complete candidate set or signing yet.
 
 ## 2026-12-02 — Release-readiness continuation (PARTIAL)
