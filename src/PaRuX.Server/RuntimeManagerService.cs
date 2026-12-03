@@ -1040,6 +1040,7 @@ public sealed class RuntimeManagerService
         RuntimeLoadResult? incompatible = await PrepareAndCheckTextModelStartAsync(
             transition, launchPath, normalizedRole, ct).ConfigureAwait(false);
         CorporateFallbackNotice? smallNotice = null;
+        double fallbackAvailableMib = 0;
         if (incompatible != null && allowSmallFallback && normalizedRole == "standard" && !persistRoleAssignment)
         {
             // The package default does not fit the memory available now and nobody asked for it by name: try the smaller bundled
@@ -1064,8 +1065,7 @@ public sealed class RuntimeManagerService
             HardwareFitEstimate? defaultFit = await EstimateHardwareFitForAdmissionAsync(defaultPath, ct).ConfigureAwait(false);
             smallNotice = CorporateSmallModelFallback.BuildNotice(defaultPath, chosen.ModelPath,
                 defaultFit?.NeededMib ?? 0, defaultFit?.AvailableMib ?? 0);
-            CorporateSmallModelFallback.Memory.Shared.Remember(defaultPath, chosen.ModelPath, defaultFit?.AvailableMib ?? 0);
-            CorporateSmallModelFallback.Publish(smallNotice);
+            fallbackAvailableMib = defaultFit?.AvailableMib ?? 0;
             launchPath = chosen.ModelPath;
             incompatible = null;
         }
@@ -1098,7 +1098,8 @@ public sealed class RuntimeManagerService
                 CorporateSmallModelFallback.Memory.Shared.Forget();
                 CorporateSmallModelFallback.ClearPublished();
             }
-            else if (!result.Message.Contains(smallNotice.English, StringComparison.Ordinal))
+            else if (CorporateSmallModelFallback.CommitReadyLaunch(smallNotice, fallbackAvailableMib, result.Success, ct)
+                && !result.Message.Contains(smallNotice.English, StringComparison.Ordinal))
                 result = new LocalAiProcessManager.RuntimeResult(true, result.Message + " " + smallNotice.Combined);
         }
         return new RuntimeLoadResult { Success = result.Success, Message = result.Message, Role = normalizedRole, ModelPath = launchPath };

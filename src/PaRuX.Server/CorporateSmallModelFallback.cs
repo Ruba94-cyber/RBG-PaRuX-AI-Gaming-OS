@@ -314,6 +314,20 @@ internal static class CorporateSmallModelFallback
     private static readonly object StateGate = new();
     private static CorporateFallbackNotice? _published;
 
+    /// <summary>Publish a selected fallback only after the launcher reports a healthy runtime.</summary>
+    internal static bool CommitReadyLaunch(CorporateFallbackNotice notice, double availableMib, bool runtimeReady,
+        CancellationToken ct)
+    {
+        if (!runtimeReady || ct.IsCancellationRequested) return false;
+        lock (StateGate)
+        {
+            if (ct.IsCancellationRequested) return false;
+            Memory.Shared.Remember(notice.DefaultModelPath, notice.UsedModelPath, availableMib);
+            _published = notice;
+            return true;
+        }
+    }
+    // Smart Router has already verified an exact AUTO runtime; it reports a notice without remembering a package fallback.
     internal static void Publish(CorporateFallbackNotice notice) { lock (StateGate) _published = notice; }
     internal static void ClearPublished() { lock (StateGate) _published = null; }
 

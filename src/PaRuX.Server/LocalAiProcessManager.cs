@@ -2046,6 +2046,11 @@ public sealed class LocalAiProcessManager
             return new RuntimeResult(true, "Already running: " + profile + fallbackNotice);
         if (ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server") && !StopText())
             return new RuntimeResult(false, "The previous text runtime did not stop, so the requested model was not started.");
+        if (corporate)
+        {
+            // Any prior fallback ceased to be the serving runtime. Never carry its announcement into a new cold start.
+            CorporateSmallModelFallback.ClearPublished();
+        }
         // Only PaRuX-owned outgoing text was stopped above. Sample the OS AFTER
         // that release and choose the largest CPU KV context the user's existing
         // memory ceiling permits. The model itself is never silently changed.
@@ -2091,6 +2096,7 @@ public sealed class LocalAiProcessManager
             }
         }
         CorporateFallbackNotice? smallModelNotice = null;
+        double fallbackAvailableMib = 0;
         if (!memory.Fits)
         {
             string refusal = CorporateCpuMemoryPlanner.Shortfall(memory, ram, memoryCeiling);
@@ -2115,17 +2121,11 @@ public sealed class LocalAiProcessManager
             }
             string defaultModel = model;
             smallModelNotice = CorporateSmallModelFallback.BuildNotice(defaultModel, chosen.ModelPath, memory.NeededMib, memory.AvailableMib);
-            smallMemory.Remember(defaultModel, chosen.ModelPath, memory.AvailableMib);
-            CorporateSmallModelFallback.Publish(smallModelNotice);
+            fallbackAvailableMib = memory.AvailableMib;
             model = chosen.ModelPath;
             memory = picked.Plan;
             memoryCeiling = picked.Ceiling;
             profile = Path.GetFileNameWithoutExtension(model) + " CPU (Corporate Lite)";
-        }
-        else if (smallFallbackEligible)
-        {
-            smallMemory.Forget();
-            CorporateSmallModelFallback.ClearPublished();
         }
         string? portRefusal = ChooseTextPortForLaunch();
         if (portRefusal != null) return new RuntimeResult(false, portRefusal);
@@ -2134,9 +2134,10 @@ public sealed class LocalAiProcessManager
         // it. Any failure (no driver, VM without GPU, allocation error, timeout, implausible output) stops that process and
         // continues below with the validated CPU launch, which was already admitted by the CPU memory plan above.
         string gpuNotice = string.Empty;
+        bool fallbackReported = false;
         var launchTrace = new List<string>();
         if (smallModelNotice is not null)
-            launchTrace.Add("Memory fallback: " + smallModelNotice.English);
+            launchTrace.Add("Memory fallback candidate: " + smallModelNotice.UsedName);
         if (corporate)
         {
             (RuntimeResult? gpuResult, string gpuNote) = await TryStartCorporateVulkanAsync(
@@ -2146,9 +2147,16 @@ public sealed class LocalAiProcessManager
             {
                 if (gpuResult.Success)
                 {
+                    if (smallModelNotice is not null)
+                        fallbackReported = CorporateSmallModelFallback.CommitReadyLaunch(smallModelNotice, fallbackAvailableMib, gpuResult.Success, ct);
+                    else
+                    {
+                        smallMemory.Forget();
+                        CorporateSmallModelFallback.ClearPublished();
+                    }
                     _lastTextLaunchTrace = launchTrace.ToArray();
                     return new RuntimeResult(true, gpuResult.Message + gpuNotice + fallbackNotice
-                        + (smallModelNotice is null ? string.Empty : " " + smallModelNotice.Combined));
+                        + (fallbackReported && smallModelNotice is not null ? " " + smallModelNotice.Combined : string.Empty));
                 }
                 // Cancellation (or a runtime that would not stop) is not a GPU fault: no CPU launch behind the caller's back.
                 if (ct.IsCancellationRequested) return gpuResult;
@@ -2167,14 +2175,24 @@ public sealed class LocalAiProcessManager
             launchTrace.Add("Corporate CPU: " + (result.Success ? "ready" : "failed (" + FirstLine(result.Message) + ")"));
             _lastTextLaunchTrace = launchTrace.ToArray();
         }
-        if (result.Success) { _lastTextLaunch = new TextLaunchSnapshot(model, exe, runtime, args, profile, null); GamingTextMemory.Clear(); }
+        if (result.Success)
+        {
+            _lastTextLaunch = new TextLaunchSnapshot(model, exe, runtime, args, profile, null);
+            GamingTextMemory.Clear();
+            if (smallModelNotice is not null)
+                fallbackReported = CorporateSmallModelFallback.CommitReadyLaunch(smallModelNotice, fallbackAvailableMib, result.Success, ct);
+        }
         else if (smallModelNotice is not null)
         {
             // A fallback that did not start is not remembered or announced as running.
             smallMemory.Forget();
             CorporateSmallModelFallback.ClearPublished();
         }
-        if (result.Success && smallModelNotice is null && corporate) CorporateSmallModelFallback.ClearPublished();
+        if (result.Success && smallModelNotice is null && corporate)
+        {
+            smallMemory.Forget();
+            CorporateSmallModelFallback.ClearPublished();
+        }
         if (result.Success && gpuNotice.Length > 0) result = new RuntimeResult(true, result.Message + gpuNotice);
         // Tell the user what changed, rather than claiming a 4096-token context
         // while a memory-constrained 2048/3072-token instance is running.
@@ -2186,7 +2204,7 @@ public sealed class LocalAiProcessManager
         if (result.Success && idleUnloadSeconds < CorporateIdleUnloadSeconds)
             contextNotice += " The CPU engine was configured to release its idle model after "
                 + idleUnloadSeconds + " seconds to reduce PaRuX RAM use between requests.";
-        if (result.Success && smallModelNotice is not null) contextNotice += " " + smallModelNotice.Combined;
+        if (fallbackReported && smallModelNotice is not null) contextNotice += " " + smallModelNotice.Combined;
         return result.Success && (choice.RecoveredFromSavedChoice || contextNotice.Length > 0)
             ? new RuntimeResult(true, result.Message + contextNotice + fallbackNotice)
             : result;

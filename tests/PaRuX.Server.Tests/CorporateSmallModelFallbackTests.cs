@@ -30,6 +30,7 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
     public void Dispose()
     {
         CorporateSmallModelFallback.ClearPublished();
+        CorporateSmallModelFallback.Memory.Shared.Forget();
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
@@ -220,6 +221,53 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
         string runtime = ProductionSource("RuntimeManagerService.cs");
         Assert.Contains("await CorporateSmallModelFallback.ResolveForCurrentPackageAsync(", runtime);
         Assert.Contains("defaultPath, p => File.Exists(p) && LooksLikeValidGguf(p), ct).ConfigureAwait(false);", runtime);
+    }
+
+    [Fact]
+    public void A_refused_or_cancelled_launch_never_publishes_or_remembers_a_fallback()
+    {
+        const string starter = "starter.gguf", small = "smaller.gguf";
+        CorporateFallbackNotice candidate = CorporateSmallModelFallback.BuildNotice(starter, small, 2600, 1400);
+        Assert.Null(CorporateSmallModelFallback.CurrentFor(small));
+        Assert.False(CorporateSmallModelFallback.CommitReadyLaunch(candidate, 1400, runtimeReady: false, CancellationToken.None));
+        Assert.False(CorporateSmallModelFallback.CommitReadyLaunch(candidate, 1400, runtimeReady: true, new CancellationToken(canceled: true)));
+        Assert.Null(CorporateSmallModelFallback.CurrentFor(small));
+        Assert.Null(CorporateSmallModelFallback.Memory.Shared.Get(starter));
+
+        Assert.True(CorporateSmallModelFallback.CommitReadyLaunch(candidate, 1400, runtimeReady: true, CancellationToken.None));
+        Assert.Equal(candidate, CorporateSmallModelFallback.CurrentFor(small));
+        Assert.Equal(1400, CorporateSmallModelFallback.Memory.Shared.Get(starter)?.AvailableMib);
+    }
+
+    [Fact]
+    public void Runtime_manager_commits_after_the_delegated_launch_that_may_clear_the_previous_notice()
+    {
+        string runtime = ProductionSource("RuntimeManagerService.cs");
+        string scoped = runtime[runtime.IndexOf("CorporateFallbackNotice? smallNotice = null;", StringComparison.Ordinal)..];
+        int delegated = scoped.IndexOf("await _process.RunActionAsync(", StringComparison.Ordinal);
+        int committed = scoped.IndexOf("CommitReadyLaunch(smallNotice, fallbackAvailableMib, result.Success, ct)", StringComparison.Ordinal);
+        Assert.True(delegated >= 0 && committed > delegated);
+        string prelaunch = scoped[..delegated];
+        Assert.DoesNotContain("CommitReadyLaunch(", prelaunch);
+        Assert.DoesNotContain(".Remember(", prelaunch);
+    }
+
+    [Fact]
+    public void The_direct_corporate_cpu_and_vulkan_paths_commit_only_after_launch_readiness()
+    {
+        string manager = ProductionSource("LocalAiProcessManager.cs");
+        int first = manager.IndexOf("private async Task<RuntimeResult> StartCorporateCpuTextAsync(", StringComparison.Ordinal);
+        int last = manager.IndexOf("private static bool IsUsableCorporateTextGguf(", first, StringComparison.Ordinal);
+        string scoped = manager[first..last];
+        int port = scoped.IndexOf("ChooseTextPortForLaunch()", StringComparison.Ordinal);
+        int gpuLaunch = scoped.IndexOf("await TryStartCorporateVulkanAsync(", StringComparison.Ordinal);
+        int gpuReady = scoped.IndexOf("if (gpuResult.Success)", StringComparison.Ordinal);
+        int gpuCommit = scoped.IndexOf("CommitReadyLaunch(smallModelNotice, fallbackAvailableMib, gpuResult.Success, ct)", StringComparison.Ordinal);
+        int cpuLaunch = scoped.IndexOf("await LaunchAndWaitAsync(", StringComparison.Ordinal);
+        int cpuCommit = scoped.IndexOf("CommitReadyLaunch(smallModelNotice, fallbackAvailableMib, result.Success, ct)", StringComparison.Ordinal);
+        Assert.True(port >= 0 && gpuLaunch > port && gpuReady > gpuLaunch && gpuCommit > gpuReady
+            && cpuLaunch > gpuCommit && cpuCommit > cpuLaunch);
+        Assert.DoesNotContain(".Remember(", scoped[..gpuLaunch]);
     }
 
     private static string ProductionSource(string fileName)
@@ -432,7 +480,7 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
         Assert.Contains(notice.English, notice.Combined, StringComparison.Ordinal);
 
         Assert.Null(CorporateSmallModelFallback.CurrentFor(small));
-        CorporateSmallModelFallback.Publish(notice);
+        Assert.True(CorporateSmallModelFallback.CommitReadyLaunch(notice, 1600, runtimeReady: true, CancellationToken.None));
         Assert.Same(notice, CorporateSmallModelFallback.CurrentFor(small));
         Assert.Null(CorporateSmallModelFallback.CurrentFor(def));                // the default model is not "a fallback"
         Assert.Null(CorporateSmallModelFallback.CurrentFor(null));
