@@ -204,9 +204,18 @@ internal static class RepoIndexStageEvidence
                     expectedMembership.Add(new("CONTAINS", relation.Id, from.Source!));
                     contains++;
                     break;
-                case "TESTS" when to.EntityType == "file" && relation.Source == scope: tests++; break;
-                case "DEPENDS_ON" when to.EntityType == "file" && relation.Source == scope: deps++; break;
-                case "CALLS" when to.EntityType == "symbol" && relation.Source == scope: calls++; break;
+                case "TESTS" when to.EntityType == "file" && relation.Source == scope && from.Source != to.Source:
+                    expectedMembership.Add(new("TESTS", relation.Id, scope, from.Id, to.Id));
+                    tests++;
+                    break;
+                case "DEPENDS_ON" when to.EntityType == "file" && relation.Source == scope && from.Source != to.Source:
+                    expectedMembership.Add(new("DEPENDS_ON", relation.Id, scope, from.Id, to.Id));
+                    deps++;
+                    break;
+                case "CALLS" when to.EntityType == "symbol" && relation.Source == scope && from.Source != to.Source:
+                    expectedMembership.Add(new("CALLS", relation.Id, scope, from.Id, to.Id));
+                    calls++;
+                    break;
                 default: throw new InvalidDataException("Repository stage contains an unexpected relation.");
             }
         }

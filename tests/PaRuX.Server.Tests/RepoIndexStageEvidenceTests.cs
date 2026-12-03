@@ -194,6 +194,101 @@ public sealed class RepoIndexStageEvidenceTests
         finally { host.Delete(recursive: true); }
     }
 
+    [Fact]
+    public void Cross_file_topology_is_atomically_recorded_with_exact_revision_and_endpoint_ids()
+    {
+        DirectoryInfo host = Directory.CreateTempSubdirectory("parux-stage-topology-proof-");
+        try
+        {
+            string repo = Path.Combine(host.FullName, "repo");
+            string scope = RepoIndexService.RepoScope(repo);
+            var stage = CreateStage(host, "private", repo);
+            var live = SeededLive(Path.Combine(host.FullName, "live"), repo);
+            string liveBefore = Snapshot(live);
+            var captured = Files().Select(file => new RepoIndexStageEvidence.CapturedFile(file.RelativePath,
+                file.Content.ToArray(), Encoding.UTF8.GetString(file.Content.Span).Split('\n'))).ToArray();
+            RepoIndexService.ProjectSnapshotForStage(stage, repo, captured, default);
+
+            var proof = stage.ReadStageMembership(scope).Where(m => m.Kind is "TESTS" or "DEPENDS_ON" or "CALLS").ToArray();
+            Assert.Equal(new[] { "CALLS", "DEPENDS_ON", "TESTS" }, proof.Select(m => m.Kind).Order(StringComparer.Ordinal));
+            using var connection = OpenFixtureDatabase(Path.Combine(host.FullName, "private"));
+            using var command = connection.CreateCommand();
+            command.CommandText = @"SELECT m.kind,
+    m.from_id = r.from_entity_id AND m.to_id = r.to_entity_id
+    AND from_member.revision = m.revision AND to_member.revision = m.revision
+    AND from_member.scope = m.scope AND to_member.scope = m.scope
+    AND from_member.source <> to_member.source
+FROM stage_repo_membership m
+JOIN context_relations r ON r.id = m.member_id AND r.relation_type = m.kind AND r.source = m.scope
+JOIN stage_repo_membership from_member ON from_member.member_id = m.from_id AND from_member.kind = 'file'
+JOIN stage_repo_membership to_member ON to_member.member_id = m.to_id
+    AND to_member.kind = CASE WHEN m.kind = 'CALLS' THEN 'symbol' ELSE 'file' END
+WHERE m.kind IN ('TESTS', 'DEPENDS_ON', 'CALLS');";
+            using var reader = command.ExecuteReader();
+            int count = 0;
+            while (reader.Read()) { Assert.Equal(1L, reader.GetInt64(1)); count++; }
+            Assert.Equal(3, count);
+            Assert.Equal(liveBefore, Snapshot(live));
+        }
+        finally { CleanLiveFixture(host); }
+    }
+
+    [Theory]
+    [InlineData("earlier-revision")]
+    [InlineData("wrong-type")]
+    [InlineData("untracked")]
+    [InlineData("wrong-scope")]
+    [InlineData("same-file")]
+    [InlineData("delete")]
+    public void Refused_topology_batch_never_leaves_an_edge_or_membership_from_valid_prefix(string refusal)
+    {
+        DirectoryInfo host = Directory.CreateTempSubdirectory("parux-stage-topology-refusal-");
+        try
+        {
+            string repo = Path.Combine(host.FullName, "repo");
+            string scope = RepoIndexService.RepoScope(repo);
+            var prior = CreateStage(host, "earlier", repo);
+            var stage = CreateStage(host, "current", repo);
+            string priorId = AddStageFile(prior, scope, "target.ts").Id;
+            string from = AddStageFile(stage, scope, "source.ts").Id;
+            string target = AddStageFile(stage, scope, "target.ts").Id;
+            string untracked = stage.CreateEntity(new() { EntityType = "file", Name = "Not indexed",
+                Source = scope + "untracked.ts" }).Id;
+            var valid = new CreateContextRelationRequest
+            {
+                FromEntityId = from, ToEntityId = target, Source = scope, RelationType = "DEPENDS_ON"
+            };
+            var rejected = new CreateContextRelationRequest
+            {
+                FromEntityId = from,
+                ToEntityId = refusal == "earlier-revision" ? priorId : refusal == "untracked" ? untracked :
+                    refusal == "same-file" ? from : target,
+                Source = refusal == "wrong-scope" ? scope + "other" : scope,
+                RelationType = refusal == "wrong-type" ? "CALLS" : "TESTS"
+            };
+
+            string before = Snapshot(stage);
+            var membersBefore = stage.ReadStageMembership(scope).ToArray();
+            Assert.Throws<InvalidDataException>(() => stage.ApplyRelationDelta(
+                refusal == "delete" ? [Guid.NewGuid().ToString("N")] : [],
+                [valid, rejected]));
+            Assert.Equal(before, Snapshot(stage));
+            Assert.Equal(membersBefore, stage.ReadStageMembership(scope).ToArray());
+        }
+        finally { CleanLiveFixture(host); }
+    }
+
+    private static ContextGraphStore CreateStage(DirectoryInfo host, string name, string repo)
+    {
+        var path = host.CreateSubdirectory(name);
+        Assert.True(LocalFileProtection.RestrictToCurrentUser(path.FullName));
+        return ContextGraphStore.CreateIsolatedRepoStage(path, repo);
+    }
+
+    private static ContextEntityDto AddStageFile(ContextGraphStore stage, string scope, string name) =>
+        Assert.Single(stage.ReplaceSourceEntitiesWithContainment(scope + name,
+            [new() { EntityType = "file", Name = name }], new("[]", "[]")));
+
     private static SqliteConnection OpenFixtureDatabase(string directory)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder

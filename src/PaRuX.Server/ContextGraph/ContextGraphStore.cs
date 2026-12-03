@@ -172,11 +172,16 @@ END;";
             if (IsIsolatedRepoStage)
             {
                 command.CommandText = @"CREATE TABLE stage_repo_membership (
-    kind TEXT NOT NULL CHECK (kind IN ('file', 'symbol', 'CONTAINS', 'topology')),
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'symbol', 'CONTAINS', 'topology', 'TESTS', 'DEPENDS_ON', 'CALLS')),
     member_id TEXT NOT NULL,
     source TEXT NOT NULL,
     scope TEXT NOT NULL,
     revision TEXT NOT NULL,
+    from_id TEXT,
+    to_id TEXT,
+    CHECK (CASE WHEN kind IN ('TESTS', 'DEPENDS_ON', 'CALLS')
+        THEN from_id IS NOT NULL AND to_id IS NOT NULL
+        ELSE from_id IS NULL AND to_id IS NULL END),
     PRIMARY KEY (kind, member_id));";
                 command.ExecuteNonQuery();
             }
@@ -344,35 +349,38 @@ VALUES ($id, $from, 'CONTAINS', $to, NULL, $source, $created);";
     }
 
     private void RecordStageMembership(SqliteConnection connection, SqliteTransaction transaction,
-        string kind, string id, string source)
+        string kind, string id, string source, string? from = null, string? to = null)
     {
         if (_stageScope == null) return;
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = @"INSERT INTO stage_repo_membership (kind, member_id, source, scope, revision)
-VALUES ($kind, $id, $source, $scope, $revision);";
+        command.CommandText = @"INSERT INTO stage_repo_membership (kind, member_id, source, scope, revision, from_id, to_id)
+VALUES ($kind, $id, $source, $scope, $revision, $from, $to);";
         command.Parameters.AddWithValue("$kind", kind);
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$source", source);
         command.Parameters.AddWithValue("$scope", _stageScope);
         command.Parameters.AddWithValue("$revision", _stageRevision!);
+        command.Parameters.AddWithValue("$from", (object?)from ?? DBNull.Value);
+        command.Parameters.AddWithValue("$to", (object?)to ?? DBNull.Value);
         command.ExecuteNonQuery();
     }
 
-    internal sealed record StageMembership(string Kind, string Id, string Source);
+    internal sealed record StageMembership(string Kind, string Id, string Source, string? From = null, string? To = null);
 
     internal IEnumerable<StageMembership> ReadStageMembership(string scope)
     {
         RequireIsolatedRepoStageScope(scope);
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT kind, member_id, source, scope, revision FROM stage_repo_membership;";
+        command.CommandText = "SELECT kind, member_id, source, scope, revision, from_id, to_id FROM stage_repo_membership;";
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
             if (reader.GetString(3) != _stageScope || reader.GetString(4) != _stageRevision)
                 throw new InvalidDataException("Repository stage membership has an unexpected scope or revision.");
-            yield return new(reader.GetString(0), reader.GetString(1), reader.GetString(2));
+            yield return new(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6));
         }
     }
 
@@ -974,6 +982,14 @@ AND from_entity_id IN (SELECT id FROM context_entities WHERE +entity_type = 'fil
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
+            if (IsIsolatedRepoStage)
+            {
+                if (deleteRelationIds.Count != 0)
+                    throw new InvalidDataException("A private repository stage cannot replace topology.");
+                AppendStageTopology(connection, transaction, creates);
+                transaction.Commit();
+                return;
+            }
             using (SqliteCommand delete = connection.CreateCommand())
             {
                 delete.Transaction = transaction;
@@ -1016,6 +1032,58 @@ WHERE EXISTS (SELECT 1 FROM context_entities WHERE id = $from)
             }
 
             transaction.Commit();
+        }
+    }
+
+    // The revision belongs to this private store from construction; no stale external
+    // capability or live membership is adopted. Each relation and its proof commit together.
+    private void AppendStageTopology(SqliteConnection connection, SqliteTransaction transaction,
+        IReadOnlyCollection<CreateContextRelationRequest> creates)
+    {
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        insert.CommandText = @"INSERT INTO context_relations
+(id, from_entity_id, relation_type, to_entity_id, metadata_json, source, created_utc)
+SELECT $id, $from, $type, $to, $metadata, $scope, $created
+WHERE EXISTS (
+    SELECT 1 FROM stage_repo_membership m JOIN context_entities e ON e.id = m.member_id
+    WHERE m.scope = $scope AND m.revision = $revision AND m.member_id = $from AND m.kind = 'file'
+      AND e.entity_type = m.kind AND e.source = m.source
+      AND substr(m.source, 1, length($scope)) = $scope AND length(m.source) > length($scope))
+AND EXISTS (
+    SELECT 1 FROM stage_repo_membership m JOIN context_entities e ON e.id = m.member_id
+    JOIN stage_repo_membership origin ON origin.member_id = $from AND origin.kind = 'file'
+        AND origin.scope = m.scope AND origin.revision = m.revision
+    WHERE m.scope = $scope AND m.revision = $revision AND m.member_id = $to AND m.kind = $toKind
+      AND e.entity_type = m.kind AND e.source = m.source AND m.source <> origin.source
+      AND substr(m.source, 1, length($scope)) = $scope AND length(m.source) > length($scope));";
+        var id = insert.Parameters.Add("$id", SqliteType.Text);
+        var from = insert.Parameters.Add("$from", SqliteType.Text);
+        var to = insert.Parameters.Add("$to", SqliteType.Text);
+        var type = insert.Parameters.Add("$type", SqliteType.Text);
+        var toKind = insert.Parameters.Add("$toKind", SqliteType.Text);
+        var metadata = insert.Parameters.Add("$metadata", SqliteType.Text);
+        insert.Parameters.AddWithValue("$scope", _stageScope!);
+        insert.Parameters.AddWithValue("$revision", _stageRevision!);
+        insert.Parameters.AddWithValue("$created", DateTime.UtcNow.ToString("O"));
+        foreach (var edge in creates)
+        {
+            if (!string.Equals(edge.Source, _stageScope, StringComparison.Ordinal) ||
+                edge.RelationType is not ("TESTS" or "DEPENDS_ON" or "CALLS") ||
+                !Guid.TryParseExact(edge.FromEntityId, "N", out _) || !Guid.TryParseExact(edge.ToEntityId, "N", out _))
+                throw new InvalidDataException("A staged topology edge must use exact scope, type and endpoint IDs.");
+
+            string relationId = Guid.NewGuid().ToString("N");
+            id.Value = relationId;
+            from.Value = edge.FromEntityId;
+            to.Value = edge.ToEntityId;
+            type.Value = edge.RelationType;
+            toKind.Value = edge.RelationType == "CALLS" ? "symbol" : "file";
+            metadata.Value = (object?)edge.MetadataJson ?? DBNull.Value;
+            if (insert.ExecuteNonQuery() != 1)
+                throw new InvalidDataException("A staged topology edge has no exact revision endpoint proof.");
+            RecordStageMembership(connection, transaction, edge.RelationType, relationId, _stageScope!,
+                edge.FromEntityId, edge.ToEntityId);
         }
     }
 
