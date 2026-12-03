@@ -1135,7 +1135,9 @@ public sealed class RuntimeManagerService
             };
         }
 
-        return await CheckHardwareCompatibilityAsync(path, role, ct).ConfigureAwait(false);
+        // This is the exclusive load preflight. A measured Corporate refusal here can prevent the final
+        // launcher from ever reaching its own recovery pass; give this same model one safe reread first.
+        return await CheckHardwareCompatibilityAsync(path, role, ct, allowCorporatePreflightReclaim: true).ConfigureAwait(false);
     }
 
     private async Task PrepareExclusiveTextTransitionAsync(CancellationToken ct)
@@ -1232,9 +1234,16 @@ public sealed class RuntimeManagerService
         return new RuntimeLoadResult { Success = result.Success, Role = role, ModelPath = checkpointFile, Message = result.Message };
     }
 
-    internal async Task<RuntimeLoadResult?> CheckHardwareCompatibilityAsync(string path, string role, CancellationToken ct)
+    internal async Task<RuntimeLoadResult?> CheckHardwareCompatibilityAsync(string path, string role, CancellationToken ct,
+        bool allowCorporatePreflightReclaim = false)
     {
         HardwareFitEstimate? fit = await EstimateHardwareFitForAdmissionAsync(path, ct).ConfigureAwait(false);
+        if (allowCorporatePreflightReclaim && CorporateMode.IsActive)
+        {
+            fit = await CorporateMemoryPreflightRecovery.RetryOnceAsync(fit,
+                static () => Knowledge.KnowledgeContextProvider.Current?.ReleaseIdleRetrievalModelsForMemoryPressure() ?? 0,
+                token => EstimateHardwareFitForAdmissionAsync(path, token), ct).ConfigureAwait(false);
+        }
         bool resident = _process.GetTextProcessId() != null;
         if (fit is { Compatible: false } && resident && !CorporateMode.IsActive)
             fit = ApplyResidentCredit(fit, await ResolveAdmissionHardwareAsync(ct).ConfigureAwait(false),
