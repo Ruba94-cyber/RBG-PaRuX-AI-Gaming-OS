@@ -9,6 +9,10 @@ No definitive tag, signing, or publication was performed.
 
 Work already integrated and validated in selected scopes:
 
+- Corporate memory reclamation shares an admission gate with active embedding
+  and reranking. Shutdown closes admission and defers disposal until the
+  last borrower exits. Both orderings are tested; native ONNX, live memory
+  measurements and transactional model-pack replacement remain open.
 - Android Tools now ties the selected document, delivery receipt and status
   retry to the selected PC instead of leaking a prior Core result into a new
   connection; it reports shared inbox progress separately from the file.
