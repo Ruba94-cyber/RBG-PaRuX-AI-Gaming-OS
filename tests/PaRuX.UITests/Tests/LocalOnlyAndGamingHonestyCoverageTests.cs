@@ -25,7 +25,7 @@ public sealed class LocalOnlyAndGamingHonestyCoverageTests
         }
     }
 
-    // The cloud-fallback block sits below the fold of the Settings page and focusing its switch does not scroll it
+    // The provider credential check sits below the fold of the Settings page and focusing its switch does not scroll it
     // into view. Step the enclosing ScrollViewer until the awaited text is on screen, bounded to 21 steps.
     private static void ScrollUntilOnScreen(AutomationElement anchor, Func<bool> isOnScreen, string description)
     {
@@ -113,104 +113,84 @@ public sealed class LocalOnlyAndGamingHonestyCoverageTests
             Assert.False(string.IsNullOrWhiteSpace(badge.Name), "Gaming status badge should display a state word");
         });
 
+    private const string ProviderCheckHeading = "PROVIDER CREDENTIAL CHECK (OPTIONAL)";
+    private const string ProviderCheckOff = "Provider check is off. Chat remains local.";
+    private const string ProviderCheckDisclosure =
+        "Chat runs locally. This optional check sends your API key to the selected provider over HTTPS and reads its model list. "
+        + "It does not send chats, files, or prompts, and it cannot enable cloud chat.";
+
+    private static bool Hidden(AutomationElement? element) =>
+        element == null || element.Properties.IsOffscreen.ValueOrDefault;
+
     [Fact, Trait("Category", "Smoke"), Trait("Category", "Settings"), Trait("Category", "Models")]
-    public void Cloud_fallback_section_is_labeled_optional_and_off_by_default() => Run(
-        nameof(Cloud_fallback_section_is_labeled_optional_and_off_by_default), app =>
+    public void Provider_credential_check_is_optional_off_by_default_and_does_not_enable_cloud_chat() => Run(
+        nameof(Provider_credential_check_is_optional_off_by_default_and_does_not_enable_cloud_chat), app =>
         {
             var page = new LocalOnlyAndGamingHonestyPage(app.MainWindow, app);
             page.OpenSettings();
             page.SelectCategory("Settings_Category_Models_Button");
 
-            AutomationElement? fallbackHeading = null;
-            UiWait.For(() =>
-            {
-                fallbackHeading = page.FindTextElement("CLOUD FALLBACK (OPTIONAL)");
-                return fallbackHeading != null; // below the fold in a short window; the section scrolls
-            }, "CLOUD FALLBACK (OPTIONAL) section heading");
-            Assert.NotNull(fallbackHeading);
-
-            AutomationElement? honestyNotice = null;
-            UiWait.For(() =>
-            {
-                honestyNotice = page.FindTextElement("PaRuX runs entirely on this device. This is the one exception, and it is off unless you turn it on");
-                return honestyNotice != null;
-            }, "Local-only honesty notice for cloud fallback");
-            Assert.NotNull(honestyNotice);
+            UiWait.For(() => page.FindExactTextElement(ProviderCheckHeading) != null,
+                "exact provider credential check heading");
+            UiWait.For(() => page.FindExactTextElement(ProviderCheckDisclosure) != null,
+                "exact disclosure of key-only HTTPS check, no chat/file/prompt egress and no cloud chat");
 
             var toggle = page.GetCloudFallbackToggle();
-            Assert.NotNull(toggle);
-            var togglePattern = toggle.Patterns.Toggle.PatternOrDefault;
-            if (togglePattern != null)
-            {
-                Assert.Equal(ToggleState.Off, togglePattern.ToggleState.Value);
-            }
+            var togglePattern = Assert.IsAssignableFrom<FlaUI.Core.Patterns.ITogglePattern>(
+                toggle.Patterns.Toggle.PatternOrDefault);
+            Assert.Equal(ToggleState.Off, togglePattern.ToggleState.Value);
 
-            ScrollUntilOnScreen(toggle,
-                () =>
-                {
-                    AutomationElement? visibleStatus = page.FindTextElement("Off. Every turn stays on this device; a local failure stays a failure.");
-                    return visibleStatus != null && !visibleStatus.Properties.IsOffscreen.ValueOrDefault;
-                },
-                "Cloud fallback initial off status text on screen");
-
-            AutomationElement? statusText = null;
-            UiWait.For(() =>
-            {
-                statusText = page.FindTextElement("Off. Every turn stays on this device; a local failure stays a failure.");
-                return statusText != null && !statusText.Properties.IsOffscreen.ValueOrDefault;
-            }, "Cloud fallback initial off status text");
-            Assert.NotNull(statusText);
-
-            var saveButton = page.GetSaveCloudFallbackButton();
-            Assert.True(saveButton == null || saveButton.Properties.IsOffscreen.ValueOrDefault,
-                "Save button should be collapsed while cloud fallback is off");
+            ScrollUntilOnScreen(toggle, () => !Hidden(page.FindExactTextElement(ProviderCheckOff)),
+                "provider credential check off and local chat status on screen");
+            UiWait.For(() => !Hidden(page.FindExactTextElement(ProviderCheckOff)),
+                "provider credential check off and local chat status visible");
+            Assert.True(Hidden(page.GetSaveCloudFallbackButton()), "Save must be unavailable while the check is off.");
+            Assert.True(Hidden(page.GetTestCloudFallbackButton()), "Provider check action must be unavailable while off.");
         });
 
     [Fact, Trait("Category", "Smoke"), Trait("Category", "Settings"), Trait("Category", "Models")]
-    public void Cloud_fallback_enabling_requires_explicit_configuration_and_save_action() => Run(
-        nameof(Cloud_fallback_enabling_requires_explicit_configuration_and_save_action), app =>
+    public void Provider_check_requires_explicit_save_and_can_be_turned_off_without_contacting_a_provider() => Run(
+        nameof(Provider_check_requires_explicit_save_and_can_be_turned_off_without_contacting_a_provider), app =>
         {
             var page = new LocalOnlyAndGamingHonestyPage(app.MainWindow, app);
             page.OpenSettings();
             page.SelectCategory("Settings_Category_Models_Button");
 
             var toggle = page.GetCloudFallbackToggle();
-            // A UIA toggle on an unrealized, below-the-fold switch does nothing, so bring the switch on screen first.
-            ScrollUntilOnScreen(toggle, () => !toggle.Properties.IsOffscreen.ValueOrDefault, "Cloud fallback switch on screen");
+            ScrollUntilOnScreen(toggle, () => !toggle.Properties.IsOffscreen.ValueOrDefault,
+                "provider credential check switch on screen");
             page.ToggleSwitch(toggle);
+            const string guidance = "Choose a provider, paste an API key and a model id, then Save.";
             AutomationElement? guidanceText = null;
-            UiWait.For(() =>
-            {
-                guidanceText = page.FindTextElement("Choose a provider, paste an API key and a model id, then Save.");
-                return guidanceText != null;
-            }, "Cloud fallback explicit configuration guidance text");
-            Assert.NotNull(guidanceText);
-            page.ScrollSettingsContentUntilOnScreen(guidanceText!, "Cloud fallback guidance on screen");
-            UiWait.For(() => !guidanceText.Properties.IsOffscreen.ValueOrDefault,
-                "Cloud fallback explicit configuration guidance visible");
+            UiWait.For(() => (guidanceText = page.FindExactTextElement(guidance)) != null,
+                "explicit setup guidance instead of an enabled credential check");
+            page.ScrollSettingsContentUntilOnScreen(guidanceText!, "provider setup guidance on screen");
 
             AutomationElement? saveButton = null;
-            UiWait.For(() =>
-            {
-                saveButton = page.GetSaveCloudFallbackButton();
-                return saveButton != null;
-            }, "Save button in cloud fallback detail panel");
-            Assert.NotNull(saveButton);
-            page.ScrollSettingsContentUntilOnScreen(saveButton!, "Cloud fallback Save button on screen");
-            UiWait.For(() => !saveButton.Properties.IsOffscreen.ValueOrDefault,
-                "Save button visible in cloud fallback detail panel");
-            UiWait.AssertEnabled(saveButton, "Save button should be enabled for explicit action");
+            UiWait.For(() => (saveButton = page.GetSaveCloudFallbackButton()) != null,
+                "Save button in provider check form");
+            page.ScrollSettingsContentUntilOnScreen(saveButton!, "provider Save button on screen");
+            Assert.Equal("Save", saveButton!.Name);
+            UiWait.AssertEnabled(saveButton, "Save remains an explicit action.");
 
             var testButton = page.GetTestCloudFallbackButton();
             Assert.NotNull(testButton);
+            Assert.Equal("Check saved key and model list", testButton.Name);
+            Assert.False(testButton.IsEnabled, "An unsaved form must not be able to contact a provider.");
+            Assert.NotNull(page.GetCloudFallbackApiKeyBox());
+            Assert.NotNull(page.FindExactTextElement(ProviderCheckDisclosure));
+            Assert.NotNull(page.FindExactTextElement(
+                "The saved key is encrypted for your Windows account. Turning this setting off removes the saved key."));
 
-            AutomationElement? keyBox = null;
-            UiWait.For(() =>
-            {
-                keyBox = page.GetCloudFallbackApiKeyBox();
-                return keyBox != null;
-            }, "API key box in cloud fallback detail panel");
-            Assert.NotNull(keyBox);
+            // No credentials are entered and the test never presses Save or Check. Turning it off is
+            // the explicit UI action; the service regression tests independently check key deletion and no inference egress.
+            page.ToggleSwitch(toggle);
+            ScrollUntilOnScreen(toggle, () => !Hidden(page.FindExactTextElement(ProviderCheckOff)),
+                "returned to provider check off state");
+            UiWait.For(() => !Hidden(page.FindExactTextElement(ProviderCheckOff)),
+                "turning off collapses setup and preserves local chat");
+            Assert.True(Hidden(page.GetSaveCloudFallbackButton()));
+            Assert.True(Hidden(page.GetTestCloudFallbackButton()));
         });
 
     [Fact, Trait("Category", "Smoke"), Trait("Category", "Chat"), Trait("Category", "Gaming")]

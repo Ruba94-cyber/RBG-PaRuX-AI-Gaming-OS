@@ -520,19 +520,19 @@
 
             <!-- ==================== Cloud fallback ==================== -->
             <StackPanel Spacing="{StaticResource PaRuXSpaceS}" Tag="Models">
-                <TextBlock Text="CLOUD FALLBACK (OPTIONAL)" loc:Loc.ItText="FALLBACK NEL CLOUD (FACOLTATIVO)" Style="{StaticResource PaRuXSectionHeaderTextStyle}" Margin="4,0,0,0" />
+                <TextBlock Text="PROVIDER CREDENTIAL CHECK (OPTIONAL)" loc:Loc.ItText="VERIFICA CREDENZIALI PROVIDER (FACOLTATIVA)" Style="{StaticResource PaRuXSectionHeaderTextStyle}" Margin="4,0,0,0" />
                 <Border Style="{StaticResource PaRuXCardStyle}">
                     <StackPanel>
                         <TextBlock
-                            Text="PaRuX runs entirely on this device. This is the one exception, and it is off unless you turn it on: if local inference cannot serve a turn at all - no model installed, the runtime will not start, not enough VRAM - PaRuX may answer that single turn through an OpenAI-compatible API instead of failing. It is never used while local inference is working, never during Gaming Mode, and every turn it serves is announced in the chat before the answer starts." loc:Loc.ItText="PaRuX funziona interamente su questo dispositivo. Questa è l&#x27;unica eccezione ed è disattivata finché non la attivi: se l&#x27;inferenza locale non riesce a gestire un turno (nessun modello installato, il runtime non si avvia, VRAM insufficiente) PaRuX può rispondere a quel singolo turno tramite un&#x27;API compatibile con OpenAI invece di fallire. Non viene mai usata mentre l&#x27;inferenza locale funziona, né durante la Modalità Gaming, e ogni turno gestito è annunciato nella chat prima della risposta."
+                            Text="Chat runs locally. This optional check sends your API key to the selected provider over HTTPS and reads its model list. It does not send chats, files, or prompts, and it cannot enable cloud chat." loc:Loc.ItText="La chat funziona in locale. Questa verifica facoltativa invia la chiave API al provider selezionato tramite HTTPS e legge l&#x27;elenco dei suoi modelli. Non invia chat, file o prompt e non può abilitare la chat nel cloud."
                             TextWrapping="Wrap"
                             Style="{StaticResource PaRuXCaptionTextStyle}" />
 
                         <ToggleSwitch
                             x:Name="CloudFallbackToggle"
                             AutomationProperties.AutomationId="CloudFallbackToggle"
-                            Header="Allow a cloud fallback when local inference fails" loc:Loc.ItHeader="Consenti un fallback nel cloud quando l&#x27;inferenza locale fallisce"
-                            OnContent="On"
+                            Header="Set up provider credential check" loc:Loc.ItHeader="Configura la verifica delle credenziali del provider"
+                            OnContent="On" loc:Loc.ItOnContent="Attivata"
                             OffContent="Off" loc:Loc.ItOffContent="Disattivato"
                             Margin="0,10,0,0"
                             Toggled="CloudFallbackToggle_Toggled" />
@@ -540,33 +540,37 @@
                         <StackPanel x:Name="CloudFallbackDetailPanel" Visibility="Collapsed" Spacing="{StaticResource PaRuXSpaceS}" Margin="0,6,0,0">
                             <ComboBox
                                 x:Name="CloudFallbackProviderCombo"
-                                Header="Provider"
+                                Header="Provider" loc:Loc.ItHeader="Fornitore"
                                 HorizontalAlignment="Stretch"
                                 SelectionChanged="CloudFallbackProvider_SelectionChanged" />
                             <TextBox
                                 x:Name="CloudFallbackBaseUrlBox"
                                 Header="API base URL" loc:Loc.ItHeader="URL di base dell&#x27;API"
+                                TextChanged="CloudFallbackField_TextChanged"
                                 PlaceholderText="https://your-gateway.example.com/v1" />
                             <TextBox
                                 x:Name="CloudFallbackModelBox"
                                 Header="Model id" loc:Loc.ItHeader="ID del modello"
+                                TextChanged="CloudFallbackField_TextChanged"
                                 PlaceholderText="openai/gpt-oss-120b" />
                             <PasswordBox
                                 x:Name="CloudFallbackApiKeyBox"
                                 AutomationProperties.AutomationId="CloudFallbackApiKeyBox"
                                 Header="API key" loc:Loc.ItHeader="Chiave API"
+                                PasswordChanged="CloudFallbackField_PasswordChanged"
                                 PlaceholderText="Leave blank to keep the saved key" loc:Loc.ItPlaceholder="Lascia vuoto per mantenere la chiave salvata" />
                             <TextBlock
-                                Text="The key is encrypted with Windows DPAPI for your account and never leaves PaRuX Core. It is sent to the provider you chose and to nobody else." loc:Loc.ItText="La chiave è cifrata con Windows DPAPI per il tuo account e non lascia mai PaRuX Core. Viene inviata al provider che hai scelto e a nessun altro."
+                                Text="The saved key is encrypted for your Windows account. Turning this setting off removes the saved key." loc:Loc.ItText="La chiave salvata è cifrata per il tuo account Windows. Disattivando questa impostazione rimuovi la chiave salvata."
                                 TextWrapping="Wrap"
                                 Style="{StaticResource PaRuXSubtleCaptionStyle}" />
                             <StackPanel Orientation="Horizontal" Spacing="{StaticResource PaRuXSpaceS}">
                                 <Button x:Name="SaveCloudFallbackButton" AutomationProperties.AutomationId="SaveCloudFallbackButton" Content="Save" loc:Loc.ItContent="Salva" Click="SaveCloudFallback_Click" Style="{StaticResource AccentButtonStyle}" />
-                                <Button x:Name="TestCloudFallbackButton" AutomationProperties.AutomationId="TestCloudFallbackButton" Content="Test connection" loc:Loc.ItContent="Prova la connessione" Click="TestCloudFallback_Click" />
+                                <Button x:Name="TestCloudFallbackButton" AutomationProperties.AutomationId="TestCloudFallbackButton" Content="Check saved key and model list" loc:Loc.ItContent="Verifica la chiave salvata e l&#x27;elenco dei modelli" IsEnabled="False" Click="TestCloudFallback_Click" />
                             </StackPanel>
                         </StackPanel>
 
                         <TextBlock x:Name="CloudFallbackStatusText" TextWrapping="Wrap" Margin="0,10,0,0" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
+                        <TextBlock x:Name="CloudFallbackTestStatusText" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Style="{StaticResource PaRuXSubtleCaptionStyle}" />
                         <TextBlock x:Name="CloudFallbackLastUsedText" TextWrapping="Wrap" Margin="0,4,0,0" Style="{StaticResource PaRuXSubtleCaptionStyle}" Visibility="Collapsed" />
                     </StackPanel>
                 </Border>

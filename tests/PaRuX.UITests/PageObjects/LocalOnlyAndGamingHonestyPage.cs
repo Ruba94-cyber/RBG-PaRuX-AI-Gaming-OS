@@ -72,6 +72,14 @@ internal sealed class LocalOnlyAndGamingHonestyPage
             && el.Properties.Name.ValueOrDefault.Contains(textSubstring, StringComparison.Ordinal));
     }
 
+    internal AutomationElement? FindExactTextElement(string text)
+    {
+        return _window.FindFirstDescendant(cf => cf.ByControlType(ControlType.Text).And(cf.ByName(text)))
+            ?? _app.FindRawDescendant(_window, el =>
+                el.Properties.ControlType.ValueOrDefault == ControlType.Text
+                && string.Equals(el.Properties.Name.ValueOrDefault, text, StringComparison.Ordinal));
+    }
+
     internal void ScrollSettingsContentUntilOnScreen(AutomationElement target, string description)
     {
         bool IsOnScreen() => !target.Properties.IsOffscreen.ValueOrDefault;
@@ -118,9 +126,10 @@ internal sealed class LocalOnlyAndGamingHonestyPage
             toggle = _window.FindFirstDescendant(cf =>
                 cf.ByAutomationId("CloudFallbackToggle").And(cf.ByControlType(ControlType.Button)))
                 ?? _window.FindFirstDescendant(cf => cf.ByAutomationId("CloudFallbackToggle"))
-                ?? FindControlByName("Allow a cloud fallback", ControlType.Button);
+                ?? _app.FindRawDescendant(_window, el =>
+                    string.Equals(el.Properties.AutomationId.ValueOrDefault, "CloudFallbackToggle", StringComparison.Ordinal));
             return toggle != null;
-        }, "CloudFallbackToggle switch");
+        }, "Provider credential check switch (CloudFallbackToggle)");
         return toggle!;
     }
 

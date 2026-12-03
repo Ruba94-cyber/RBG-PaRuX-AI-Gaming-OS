@@ -10,7 +10,7 @@ public sealed class SettingsSectionVisibilityPolicyTests
     [InlineData("General", "QUICK CHAT BUBBLE")]
     [InlineData("General", "FINDING YOUR WAY AROUND")]
     [InlineData("Chat Behavior", "SKILLS")]
-    [InlineData("Models", "CLOUD FALLBACK (OPTIONAL)")]
+    [InlineData("Models", "PROVIDER CREDENTIAL CHECK (OPTIONAL)")]
     [InlineData("Privacy & Network", "BROWSER ACCESS")]
     public void Corporate_hides_nonessential_shared_sections(string category, string heading)
     {
@@ -39,6 +39,13 @@ public sealed class SettingsSectionVisibilityPolicyTests
     {
         Assert.False(SettingsSectionVisibilityPolicy.IsVisible(
             category, heading, SetupProfile.GamingOnly, corporate: false));
+    }
+
+    [Fact]
+    public void Provider_credential_check_is_visible_in_standard_ai_only_settings()
+    {
+        Assert.True(SettingsSectionVisibilityPolicy.IsVisible(
+            "Models", "PROVIDER CREDENTIAL CHECK (OPTIONAL)", SetupProfile.AiOnly, corporate: false));
     }
 
     [Fact]

@@ -9,16 +9,13 @@ using PaRuX.Services;
 
 namespace PaRuX.Views
 {
-    /// <summary>
-    /// Settings for the optional cloud fallback. The section is written to make the boundary
-    /// obvious rather than to make the feature attractive: the switch is off, the state line always
-    /// says plainly whether a turn could leave the device, and once one has, the section keeps
-    /// saying so afterwards instead of only mentioning it in the chat stream that scrolled past.
-    /// </summary>
+    /// <summary>Desktop configuration and optional prompt-free provider check. Chat remains local.</summary>
     public sealed partial class SettingsView
     {
         private bool _cloudFallbackLoading;
         private bool _cloudFallbackSetupPending;
+        private bool _cloudFallbackFormDirty;
+        private CloudFallbackStatus? _cloudFallbackSavedStatus;
         private long _cloudFallbackUserActionVersion;
         private int _cloudFallbackSaveOperations;
         private int _cloudFallbackTestOperations;
@@ -26,7 +23,8 @@ namespace PaRuX.Views
 
         private async Task RefreshCloudFallbackAsync()
         {
-            if (CloudFallbackStatusText == null || _cloudFallbackSetupPending) return;
+            if (CloudFallbackStatusText == null || _cloudFallbackSetupPending || _cloudFallbackFormDirty
+                || _cloudFallbackTestOperations != 0 || _cloudFallbackSaveOperations != 0) return;
             long requestVersion = _cloudFallbackUserActionVersion;
             try
             {
@@ -35,11 +33,10 @@ namespace PaRuX.Views
                 if (requestVersion != _cloudFallbackUserActionVersion || _cloudFallbackSetupPending) return;
                 ApplyCloudFallbackStatus(status);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Log.Write("RefreshCloudFallbackAsync failed: " + ex.Message);
                 if (requestVersion != _cloudFallbackUserActionVersion || _cloudFallbackSetupPending) return;
-                CloudFallbackStatusText.Text = T("Couldn't load cloud fallback status: ", "Impossibile caricare lo stato del fallback nel cloud: ") + ex.Message;
+                CloudFallbackStatusText.Text = T("Couldn't load the saved provider settings.", "Impossibile leggere le impostazioni salvate del provider.");
             }
         }
 
@@ -86,32 +83,33 @@ namespace PaRuX.Views
 
                 ApplyCloudFallbackProviderDefaults(fillEmptyFieldsOnly: true);
 
-                CloudFallbackStatusText.Text = status.Armed
-                    ? T("Armed: if local inference fails, one turn may be answered by ", "Attivo: se l'inferenza locale fallisce, un turno può ricevere risposta da ")
-                        + status.ProviderDisplayName + " (" + status.Model + T(") and leave this device.", ") e lasciare questo dispositivo.")
-                    : status.Enabled
-                        ? T("Not armed - ", "Non attivo - ") + (status.NotArmedReason ?? T("the fallback is incomplete.", "il fallback è incompleto."))
-                        : T("Off. Every turn stays on this device; a local failure stays a failure.", "Disattivato. Ogni turno resta su questo dispositivo; un errore locale resta un errore.");
+                CloudFallbackStatus? previousStatus = _cloudFallbackSavedStatus;
+                if (previousStatus != null && (previousStatus.ProviderId != status.ProviderId
+                    || previousStatus.BaseUrl != status.BaseUrl || previousStatus.Model != status.Model
+                    || previousStatus.Enabled != status.Enabled || previousStatus.HasApiKey != status.HasApiKey))
+                    ClearCloudFallbackTestStatus();
+
+                _cloudFallbackSavedStatus = status;
+                _cloudFallbackFormDirty = false;
+                CloudFallbackStatusText.Text = !status.Enabled
+                    ? T("Provider check is off. Chat remains local.", "Verifica del provider disattivata. La chat resta in locale.")
+                    : status.HasApiKey
+                        ? T("Provider settings and key saved. This does not enable cloud chat.", "Impostazioni e chiave del provider salvate. La chat nel cloud resta disattivata.")
+                        : T("No provider key is saved. Add a key before checking.", "Nessuna chiave del provider salvata. Aggiungi una chiave prima della verifica.");
 
                 if (CloudFallbackLastUsedText != null)
                 {
-                    if (status.LastUsedUtc.HasValue)
-                    {
-                        CloudFallbackLastUsedText.Visibility = Visibility.Visible;
-                        CloudFallbackLastUsedText.Text = T("Last used ", "Ultimo utilizzo ")
-                            + status.LastUsedUtc.Value.ToLocalTime().ToString("g")
-                            + " (" + (status.UseCount == 1 ? T("1 turn total). Reason: ", "1 turno in totale). Motivo: ") : T($"{status.UseCount} turns total). Reason: ", $"{status.UseCount} turni in totale). Motivo: "))
-                            + (status.LastUsedReason ?? T("not recorded", "non registrato"));
-                    }
-                    else
-                    {
-                        CloudFallbackLastUsedText.Visibility = Visibility.Collapsed;
-                    }
+                    CloudFallbackLastUsedText.Visibility = status.LastUsedUtc.HasValue
+                        ? Visibility.Visible : Visibility.Collapsed;
+                    if (status.LastUsedUtc is DateTime lastUsed)
+                        CloudFallbackLastUsedText.Text = T("Historical cloud use: ", "Uso storico del cloud: ")
+                            + lastUsed.ToLocalTime().ToString("g");
                 }
             }
             finally
             {
                 _cloudFallbackLoading = false;
+                UpdateCloudFallbackButtons();
             }
         }
 
@@ -149,13 +147,47 @@ namespace PaRuX.Views
         private void CloudFallbackProvider_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_cloudFallbackLoading) return;
+            MarkCloudFallbackFormDirty();
             ApplyCloudFallbackProviderDefaults(fillEmptyFieldsOnly: false);
+        }
+
+        private void CloudFallbackField_TextChanged(object sender, TextChangedEventArgs e) =>
+            MarkCloudFallbackFormDirty();
+
+        private void CloudFallbackField_PasswordChanged(object sender, RoutedEventArgs e) =>
+            MarkCloudFallbackFormDirty();
+
+        private void MarkCloudFallbackFormDirty()
+        {
+            if (_cloudFallbackLoading || CloudFallbackStatusText == null) return;
+            ++_cloudFallbackUserActionVersion;
+            _cloudFallbackFormDirty = true;
+            ClearCloudFallbackTestStatus();
+            CloudFallbackStatusText.Text = T("Save your changes before checking.", "Salva le modifiche prima di eseguire la verifica.");
+            UpdateCloudFallbackButtons();
+        }
+
+        private void ClearCloudFallbackTestStatus()
+        {
+            if (CloudFallbackTestStatusText != null) CloudFallbackTestStatusText.Text = string.Empty;
+        }
+
+        private void UpdateCloudFallbackButtons()
+        {
+            bool idle = CloudFallbackToggle?.IsOn == true
+                && _cloudFallbackSaveOperations == 0 && _cloudFallbackTestOperations == 0;
+            if (SaveCloudFallbackButton != null) SaveCloudFallbackButton.IsEnabled = idle;
+            if (TestCloudFallbackButton != null)
+                TestCloudFallbackButton.IsEnabled = idle && !_cloudFallbackSetupPending && !_cloudFallbackFormDirty
+                    && _cloudFallbackSavedStatus is { Enabled: true, HasApiKey: true };
         }
 
         private async void CloudFallbackToggle_Toggled(object sender, RoutedEventArgs e)
         {
             if (_cloudFallbackLoading || CloudFallbackToggle == null) return;
             long actionVersion = ++_cloudFallbackUserActionVersion;
+            ClearCloudFallbackTestStatus();
+            UpdateCloudFallbackButtons();
 
             if (!CloudFallbackToggle.IsOn)
             {
@@ -169,11 +201,10 @@ namespace PaRuX.Views
                     _cloudFallbackSetupPending = false;
                     ApplyCloudFallbackStatus(status);
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     if (actionVersion != _cloudFallbackUserActionVersion) return;
-                    Log.Write("CloudFallbackToggle_Toggled (off) failed: " + ex.Message);
-                    // The server decides what the switch shows, not the click. If the fallback is still armed the
+                    // The server decides what the switch shows, not the click. If the check is still configured the
                     // switch stays On, and the status line says that the state could not be confirmed.
                     CloudFallbackStatus? observed = null;
                     ToggleRecovery recovered = await ToggleFailureRecovery.RecoverAsync(
@@ -185,7 +216,7 @@ namespace PaRuX.Views
                         },
                         CancellationToken.None);
                     if (actionVersion != _cloudFallbackUserActionVersion) return;
-                    string failure = "Couldn't turn the fallback off: " + ex.Message;
+                    string failure = T("Couldn't turn off the provider check.", "Impossibile disattivare la verifica del provider.");
                     if (observed != null)
                     {
                         // Applies the full status the server just reported (switch, detail panel and state line).
@@ -195,6 +226,7 @@ namespace PaRuX.Views
                     }
                     else
                     {
+                        _cloudFallbackSavedStatus = null;
                         _cloudFallbackLoading = true;
                         try
                         {
@@ -206,22 +238,25 @@ namespace PaRuX.Views
                         }
                         if (CloudFallbackDetailPanel != null)
                             CloudFallbackDetailPanel.Visibility = recovered.Displayed ? Visibility.Visible : Visibility.Collapsed;
+                        UpdateCloudFallbackButtons();
                         CloudFallbackStatusText.Text = failure
-                            + T(" The server could not confirm whether the fallback is still armed; the switch keeps its last known state.", " Il server non ha potuto confermare se il fallback è ancora attivo; l'interruttore mantiene l'ultimo stato noto.");
+                            + T(" The server could not confirm whether the provider check is still configured; the switch keeps its last known state.", " Il server non ha potuto confermare se la verifica del provider è ancora configurata; l'interruttore mantiene l'ultimo stato noto.");
                     }
                 }
                 return;
             }
 
-            // Turning it on only opens the form. Nothing is armed until Save succeeds with a key and
-            // a model, so flipping this switch by itself can never send anything anywhere.
+            // Turning it on only opens the form; it never sends a request to a provider.
             _cloudFallbackSetupPending = true;
+            UpdateCloudFallbackButtons();
             if (CloudFallbackDetailPanel != null) CloudFallbackDetailPanel.Visibility = Visibility.Visible;
             CloudFallbackStatusText.Text = T("Choose a provider, paste an API key and a model id, then Save.", "Scegli un provider, incolla una chiave API e un ID modello, poi premi Salva.");
         }
 
         private async void SaveCloudFallback_Click(object sender, RoutedEventArgs e)
         {
+            if (CloudFallbackToggle?.IsOn != true || _cloudFallbackSaveOperations != 0
+                || _cloudFallbackTestOperations != 0) return;
             CloudFallbackProviderOption? option = SelectedCloudFallbackProvider();
             if (option == null)
             {
@@ -230,6 +265,7 @@ namespace PaRuX.Views
             }
 
             long actionVersion = ++_cloudFallbackUserActionVersion;
+            ClearCloudFallbackTestStatus();
 
             string apiKey = CloudFallbackApiKeyBox?.Password ?? string.Empty;
             var request = new SetCloudFallbackRequest
@@ -245,61 +281,53 @@ namespace PaRuX.Views
             try
             {
                 _cloudFallbackSaveOperations++;
-                if (SaveCloudFallbackButton != null) SaveCloudFallbackButton.IsEnabled = false;
-                if (TestCloudFallbackButton != null) TestCloudFallbackButton.IsEnabled = false;
+                UpdateCloudFallbackButtons();
                 CloudFallbackStatus status = await _cloudFallbackMutations.EnqueueAsync(
                     () => CloudFallbackClient.Current.SaveAsync(request, CancellationToken.None));
                 if (actionVersion != _cloudFallbackUserActionVersion) return;
                 _cloudFallbackSetupPending = false;
                 ApplyCloudFallbackStatus(status);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 if (actionVersion != _cloudFallbackUserActionVersion) return;
-                Log.Write("SaveCloudFallback_Click failed: " + ex.Message);
-                CloudFallbackStatusText.Text = T("Couldn't save the fallback: ", "Impossibile salvare il fallback: ") + ex.Message;
+                CloudFallbackStatusText.Text = T("Couldn't save the provider settings. Check the HTTPS URL, model and key.", "Impossibile salvare le impostazioni del provider. Controlla URL HTTPS, modello e chiave.");
             }
             finally
             {
-                if (SaveCloudFallbackButton != null)
-                {
-                    if (_cloudFallbackSaveOperations > 0) _cloudFallbackSaveOperations--;
-                    SaveCloudFallbackButton.IsEnabled = _cloudFallbackSaveOperations == 0 && _cloudFallbackTestOperations == 0;
-                    if (TestCloudFallbackButton != null)
-                        TestCloudFallbackButton.IsEnabled = _cloudFallbackSaveOperations == 0 && _cloudFallbackTestOperations == 0;
-                }
+                _cloudFallbackSaveOperations--;
+                UpdateCloudFallbackButtons();
             }
         }
 
         private async void TestCloudFallback_Click(object sender, RoutedEventArgs e)
         {
+            if (CloudFallbackToggle?.IsOn != true || _cloudFallbackSetupPending || _cloudFallbackFormDirty
+                || _cloudFallbackSavedStatus is not { Enabled: true, HasApiKey: true }
+                || _cloudFallbackSaveOperations != 0 || _cloudFallbackTestOperations != 0) return;
             long actionVersion = ++_cloudFallbackUserActionVersion;
             try
             {
                 _cloudFallbackTestOperations++;
-                if (TestCloudFallbackButton != null) TestCloudFallbackButton.IsEnabled = false;
-                if (SaveCloudFallbackButton != null) SaveCloudFallbackButton.IsEnabled = false;
-                CloudFallbackStatusText.Text = T("Checking the provider...", "Controllo del provider...");
+                UpdateCloudFallbackButtons();
+                CloudFallbackTestStatusText.Text = T("Checking the saved key and model list…", "Verifica della chiave salvata e dell’elenco dei modelli…");
                 CloudFallbackTestResult result = await CloudFallbackClient.Current.TestAsync(CancellationToken.None);
                 if (actionVersion != _cloudFallbackUserActionVersion) return;
-                CloudFallbackStatusText.Text = result.Detail;
-                if (result.Success) await RefreshCloudFallbackAsync();
+                CloudFallbackTestStatusText.Text = result.Success
+                    ? result.ModelAvailable
+                        ? T("Model found in the provider catalogue. Chat remains local.", "Modello trovato nel catalogo del provider. La chat resta in locale.")
+                        : T("The provider answered, but the configured model could not be confirmed. Chat remains local.", "Il provider ha risposto, ma non è stato possibile confermare il modello configurato. La chat resta in locale.")
+                    : T("Credential check failed. Verify connectivity, the saved URL and key.", "Verifica delle credenziali non riuscita. Controlla la connessione, l’URL salvato e la chiave.");
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 if (actionVersion != _cloudFallbackUserActionVersion) return;
-                Log.Write("TestCloudFallback_Click failed: " + ex.Message);
-                CloudFallbackStatusText.Text = T("Couldn't reach the provider: ", "Impossibile raggiungere il provider: ") + ex.Message;
+                CloudFallbackTestStatusText.Text = T("Couldn’t complete the credential check.", "Impossibile completare la verifica delle credenziali.");
             }
             finally
             {
-                if (TestCloudFallbackButton != null)
-                {
-                    if (_cloudFallbackTestOperations > 0) _cloudFallbackTestOperations--;
-                    TestCloudFallbackButton.IsEnabled = _cloudFallbackTestOperations == 0;
-                    if (SaveCloudFallbackButton != null)
-                        SaveCloudFallbackButton.IsEnabled = _cloudFallbackTestOperations == 0 && _cloudFallbackSaveOperations == 0;
-                }
+                _cloudFallbackTestOperations--;
+                UpdateCloudFallbackButtons();
             }
         }
     }

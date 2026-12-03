@@ -313,6 +313,40 @@ public sealed class CloudFallbackTests : IDisposable
         Assert.True(result.ModelAvailable);
     }
 
+    [Fact]
+    public async Task Rejected_check_reports_only_http_status_and_never_reads_the_provider_error_body()
+    {
+        _policy.Save(enabled: true, "custom", "https://api.check.example/v1", "a-model", "fixture-key");
+        var answer = new CountingStream(1024);
+        var service = new CloudFallbackService(
+            _policy, new FixedAnswerHandler(HttpStatusCode.Unauthorized, answer), new InFlightRequestRegistry());
+
+        CloudFallbackTestResult result = await service.TestAsync(CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("The provider returned HTTP 401; the credential check did not succeed.", result.Detail);
+        Assert.Equal(0, answer.BytesRead);
+    }
+
+    [Fact]
+    public async Task Check_failure_never_returns_transport_exception_details()
+    {
+        _policy.Save(enabled: true, "custom", "https://api.check.example/v1", "a-model", "fixture-key");
+        var service = new CloudFallbackService(_policy, new FailingProbeHandler(), new InFlightRequestRegistry());
+
+        CloudFallbackTestResult result = await service.TestAsync(CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("Could not complete the provider credential check.", result.Detail);
+    }
+
+    private sealed class FailingProbeHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(new HttpRequestException("private fixture transport metadata"));
+    }
+
     /// <summary>
     /// A complete catalogue has no guaranteed small size: a list well past 256 KiB, with the requested model last, must be
     /// read in full and its model found. The bound refuses a runaway answer, not a large valid one.

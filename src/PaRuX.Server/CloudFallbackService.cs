@@ -185,14 +185,18 @@ public sealed class CloudFallbackService
             // Headers first: the default option would let HttpClient buffer the whole answer before the bounded read below.
             using HttpResponseMessage response = await _probeHttp.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, check.Token).ConfigureAwait(false);
-            (string body, bool truncated) = await ReadBoundedAsync(response.Content, check.Token).ConfigureAwait(false);
-
+            check.Token.ThrowIfCancellationRequested();
+            // A remote failure body may echo request credentials or private infrastructure details.
+            // Do not read or disclose it; only the protocol status is useful here.
             if (!response.IsSuccessStatusCode)
                 return new CloudFallbackTestResult
                 {
                     Success = false,
-                    Detail = $"The provider rejected the credential (HTTP {(int)response.StatusCode}): {Trim(body, 200)}"
+                    Detail = $"The provider returned HTTP {(int)response.StatusCode}; the credential check did not succeed."
                 };
+
+            (string body, bool truncated) = await ReadBoundedAsync(response.Content, check.Token).ConfigureAwait(false);
+            check.Token.ThrowIfCancellationRequested();
             if (truncated)
                 return new CloudFallbackTestResult
                 {
@@ -206,9 +210,8 @@ public sealed class CloudFallbackService
                 Success = true,
                 ModelAvailable = modelListed,
                 Detail = modelListed
-                    ? $"{settings.Model} is visible to this credential. PaRuX Core remains local-only and will not send inference to it."
-                    : $"The credential works, but '{settings.Model}' was not in the provider's model list. "
-                      + "PaRuX Core remains local-only and will not send inference to it."
+                    ? "The model is visible in the provider catalogue. PaRuX Core remains local-only."
+                    : "The provider responded successfully, but the model could not be confirmed. PaRuX Core remains local-only."
             };
         }
         catch (Exception) when (check.Token.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -220,10 +223,10 @@ public sealed class CloudFallbackService
                 Detail = "The check was cancelled because the cloud fallback was changed or turned off."
             };
         }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception)
         {
-            return new CloudFallbackTestResult { Success = false, Detail = "Could not reach the provider: " + Trim(ex.Message, 200) };
+            return new CloudFallbackTestResult { Success = false, Detail = "Could not complete the provider credential check." };
         }
     }
 
@@ -288,9 +291,4 @@ public sealed class CloudFallbackService
         }
     }
 
-    private static string Trim(string value, int max)
-    {
-        value = (value ?? string.Empty).Trim();
-        return value.Length <= max ? value : value[..max] + "…";
-    }
 }
