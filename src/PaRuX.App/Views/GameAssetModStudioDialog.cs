@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -53,6 +54,55 @@ internal static class GameAssetModStudioDialog
             }
             catch (Exception) { original.Text = string.Empty; }
         };
+        using var ddsLifetime = new CancellationTokenSource();
+        CancellationToken ddsCancellation = ddsLifetime.Token;
+        var inspectDds = new Button
+        {
+            Content = T("Inspect DDS header (read-only)", "Ispeziona intestazione DDS (sola lettura)"),
+            MinHeight = 44
+        };
+        AutomationProperties.SetAutomationId(inspectDds, "GameAssetStudio_InspectDds");
+        var ddsStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(ddsStatus, "GameAssetStudio_DdsStatus");
+        AutomationProperties.SetLiveSetting(ddsStatus, AutomationLiveSetting.Polite);
+        inspectDds.Click += async (_, _) =>
+        {
+            if (ddsCancellation.IsCancellationRequested) return;
+            inspectDds.IsEnabled = false;
+            try
+            {
+                var picker = new FileOpenPicker();
+                picker.FileTypeFilter.Add(".dds");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker,
+                    WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+                var file = await picker.PickSingleFileAsync();
+                ddsCancellation.ThrowIfCancellationRequested();
+                if (file is null) return;
+                await using FileStream source = OpenLocalDds(file.Path);
+                DdsTextureHeader header = await LocalGameTextureHeader.InspectDdsAsync(source, ddsCancellation);
+                ddsCancellation.ThrowIfCancellationRequested();
+                string format = header.RecognizedFormat ?? T("pixel format not recognized", "formato pixel non riconosciuto");
+                ddsStatus.Text = T(
+                    $"DDS header: {header.Width} × {header.Height}, {format}. Pixels were not read. DDS editing and preview are unavailable; mod-loader compatibility was not verified.",
+                    $"Intestazione DDS: {header.Width} × {header.Height}, {format}. I pixel non sono stati letti. Modifica e anteprima DDS non sono disponibili; la compatibilità con il mod loader non è stata verificata.");
+                ddsStatus.Visibility = Visibility.Visible;
+            }
+            catch (OperationCanceledException) when (ddsCancellation.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                ArgumentException or NotSupportedException or System.Runtime.InteropServices.COMException or
+                System.Security.SecurityException)
+            {
+                if (ddsCancellation.IsCancellationRequested) return;
+                ddsStatus.Text = T(
+                    "Could not inspect the DDS header. Choose a readable local DDS file within the supported dimension limits.",
+                    "Impossibile ispezionare l’intestazione DDS. Scegli un file DDS locale leggibile con dimensioni entro i limiti supportati.");
+                ddsStatus.Visibility = Visibility.Visible;
+            }
+            finally
+            {
+                if (!ddsCancellation.IsCancellationRequested) inspectDds.IsEnabled = true;
+            }
+        };
         var relative = new TextBox
         {
             Header = T("Documented virtual replacement path in the game's mod pack",
@@ -89,6 +139,8 @@ internal static class GameAssetModStudioDialog
         panel.Children.Add(game);
         panel.Children.Add(original);
         panel.Children.Add(browse);
+        panel.Children.Add(inspectDds);
+        panel.Children.Add(ddsStatus);
         panel.Children.Add(relative);
         panel.Children.Add(prompt);
         panel.Children.Add(offline);
@@ -101,6 +153,7 @@ internal static class GameAssetModStudioDialog
             CloseButtonText = T("Cancel", "Annulla"),
             DefaultButton = ContentDialogButton.Close
         };
+        ask.Closing += (_, _) => ddsLifetime.Cancel();
         if (await ask.ShowAsync() != ContentDialogResult.Primary) return;
         if (offline.IsChecked != true || string.IsNullOrWhiteSpace(game.Text) ||
             string.IsNullOrWhiteSpace(relative.Text) || string.IsNullOrWhiteSpace(prompt.Text) ||
@@ -213,6 +266,40 @@ internal static class GameAssetModStudioDialog
                     "La bozza è scaduta o la cartella di esportazione non è sicura."));
         if (saved.Succeeded && saved.Value is not null)
             await GameModDropInDialog.OfferInstallAsync(root, saved.Value);
+    }
+
+    private static FileStream OpenLocalDds(string? selectedPath)
+    {
+        if (string.IsNullOrWhiteSpace(selectedPath) || !Path.IsPathFullyQualified(selectedPath) ||
+            selectedPath.StartsWith(@"\\", StringComparison.Ordinal) ||
+            !Path.GetExtension(selectedPath).Equals(".dds", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The selected DDS is not an available local file.");
+
+        string path = Path.GetFullPath(selectedPath);
+        string root = Path.GetPathRoot(path)!;
+        if (new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+            throw new InvalidDataException("The selected DDS is not on a local drive.");
+
+        // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: data may still be remote.
+        // RECALL_ON_OPEN is enumeration-only and shares its bit with EA.
+        const FileAttributes recallOnDataAccess = (FileAttributes)0x00400000;
+        const FileAttributes unsupported = FileAttributes.Offline | FileAttributes.ReparsePoint |
+            FileAttributes.Device | recallOnDataAccess;
+        // Walk from the local drive toward the leaf before opening anything
+        // inside a directory that can redirect to a share or cloud placeholder.
+        var directories = new System.Collections.Generic.Stack<string>();
+        for (string? directory = Path.GetDirectoryName(path); directory is not null;
+            directory = Path.GetDirectoryName(directory))
+            directories.Push(directory);
+        foreach (string directory in directories)
+            if ((File.GetAttributes(directory) & unsupported) != 0)
+                throw new InvalidDataException("The selected DDS path uses an unavailable or redirected directory.");
+        if ((File.GetAttributes(path) & (unsupported | FileAttributes.Directory)) != 0)
+            throw new InvalidDataException("The selected DDS is not an available regular local file.");
+
+        // Disable FileStream's read-ahead buffer, so this action requests only
+        // the header bytes directly from the selected file.
+        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, useAsync: true);
     }
 
     private static async Task MessageAsync(XamlRoot root, string title, string message)
