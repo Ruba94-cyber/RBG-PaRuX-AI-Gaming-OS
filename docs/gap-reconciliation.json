@@ -943,5 +943,54 @@
     "review_commit": "b4d073b510cd127f07e7a462f448d200d90d75d3",
     "evidence": "GameSaveBackupSync mirrors to an owner-selected folder; its own cloud client may replicate the folder. GameSaveLocationHints can identify an already local Steam-copy directory, not authenticate to Steam Cloud. No direct foreign-provider save transaction is verified.",
     "next_action": "Keep real provider integration separate; authorize only an official permissible contract and verify read/write scope, exact conflict consent and backups."
+  },
+  {
+    "id": "AUD-20261201-74359b2c14538f33",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "0ae5427723f72b8cb57c53bca43d213dc006019a",
+    "evidence": "Local save mirroring verifies private staged pairs before create-only publication and retains existing destinations. Its held conflicts and copy candidates use one observed inventory; 89 managed checks.",
+    "next_action": "Verify actual Windows, owner-approved sync client/NAS, restart and interrupted two-name publication."
+  },
+  {
+    "id": "AUD-20261201-f9bd0369d0b6ee30",
+    "status": "OPEN",
+    "review_commit": "c68c5c58c31c40169a57098dbe6a7150107a0cac",
+    "evidence": "Managed prompt route prefers exact rendered counts and refuses clearly excessive estimates with margin. MCP turns remain bound to the admitted route.",
+    "next_action": "Verify actual loaded tokenizer, same-endpoint generation swaps and near-window prompts."
+  },
+  {
+    "id": "AUD-20261201-64f9d567943bc329",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "ae327df0107d4604a08ecdbcaae891cfd3d78113",
+    "evidence": "Typed refusal applies to the whole assembled MCP prompt. Managed cases cover a late long result, short fallback, exact precedence, cancellation, and route change.",
+    "next_action": "Verify live runtime and user interaction with near-limit prompts."
+  },
+  {
+    "id": "AUD-20261201-2f06cdcb1cb5d121",
+    "status": "OPEN",
+    "review_commit": "c68c5c58c31c40169a57098dbe6a7150107a0cac",
+    "evidence": "Managed projection chooses exact rendered count when available, otherwise an honest margin-aware estimate. No new exact-count capability is asserted for alternative runtimes.",
+    "next_action": "Verify real provider templates and native context or summarization transitions."
+  },
+  {
+    "id": "AUD-20261201-eb7c8482527fd541",
+    "status": "BLOCKED",
+    "review_commit": "c68c5c58c31c40169a57098dbe6a7150107a0cac",
+    "evidence": "Managed route and count tests do not verify same-address resident generation or actual native two-model lifecycle.",
+    "next_action": "On an exact native candidate with owner-approved models, repeat tokenizer/count checks across swap and restart."
+  },
+  {
+    "id": "AUD-20261201-38ab64a64394c0f5",
+    "status": "OPEN",
+    "review_commit": "625f43f130416620e14894e44c3392f3e2598391",
+    "evidence": "Managed training rechecks explicit and multi-CUDA adapter candidates before dispatch. Tests use synthetic devices; grouped methods and actual hardware are not implied.",
+    "next_action": "Run real multi-GPU lifecycle, then verify separately the planned diffusion, reward and wider multimodal methods."
+  },
+  {
+    "id": "AUD-20261201-c47ad9e4797e98d7",
+    "status": "BLOCKED",
+    "review_commit": "625f43f130416620e14894e44c3392f3e2598391",
+    "evidence": "Synthetic AMD/Radeon plus RTX 5080 now refuses Radeon as a replacement for the explicit CUDA launch. No native non-CUDA training support was proven.",
+    "next_action": "Verify the supported genuine non-NVIDIA training backend, or record an explicit owner-backed support limitation."
   }
 ]
