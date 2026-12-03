@@ -130,7 +130,6 @@ public sealed partial class MainWindow
 
             _plSurface = surface;
             _plDialog = dialog;
-            _playniteConsoleLauncherActive = action == PlayniteLauncherAction.Console;
             StartConsoleRawPad();   // pads WinUI does not drive (for example Stadia) can operate the launcher too
             surface.Start();
             _ = surface.RunAsync(action, fromRequest);

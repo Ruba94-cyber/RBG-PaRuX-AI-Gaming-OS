@@ -154,7 +154,13 @@ public sealed partial class MainWindow
     /// <summary>Pad action: Console &lt;-&gt; Desktop for a Playnite PaRuX started. A refusal is shown as a short toast.</summary>
     private async Task PadSwitchPlayniteAsync()
     {
-        var before = await PlayniteClient.Current.GetStatusAsync();
+        var before = await PlayniteClient.Current.GetLiveStatusAsync();
+        if (!before.Succeeded || !PlayniteLauncherAvailability.FromStatus(before.Value).CanSwitch)
+        {
+            PadToast(PadT("Switching requires a known PaRuX-started mode and the other Playnite mode.",
+                "Per cambiare modalità, PaRuX deve aver avviato quella attuale e l’altra deve essere disponibile."));
+            return;
+        }
         var result = await PlayniteClient.Current.SwitchAsync(PlayniteDisplayId());
         if (result.Error is { } error) { PadToast(error); return; }
         string mode = result.Value?.Mode == PlayniteModes.Console ? "Playnite Console" : "Playnite Desktop";

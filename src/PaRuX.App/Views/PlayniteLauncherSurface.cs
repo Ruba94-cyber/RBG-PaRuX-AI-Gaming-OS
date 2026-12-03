@@ -44,7 +44,7 @@ namespace PaRuX.Views
         private Button _console = null!, _desktop = null!, _streaming = null!, _settingsButton = null!, _switch = null!, _stopStreaming = null!;
         private Button _skip = null!, _installConfirm = null!, _shortcutsEntry = null!;
         private TextBox _path = null!;
-        private TextBlock _installText = null!;
+        private TextBlock _installText = null!, _setupTitle = null!, _setupHint = null!;
         private ToggleSwitch _yield = null!, _onlyTv = null!, _return = null!, _startup = null!;
         private ComboBox _startMode = null!, _fallback = null!;
         private TextBlock _shortcutPreview = null!;
@@ -135,6 +135,7 @@ namespace PaRuX.Views
             _root.Children.Add(_settingsPage);
             _root.Children.Add(_shortcutsPage);
             _message.Text = T("Looking at Playnite, the TV and streaming...", "Controllo Playnite, la TV e lo streaming...");
+            SetBusy(false);
         }
 
         private Button Big(string id, string title, string subtitle, Func<Task> run)
@@ -165,10 +166,12 @@ namespace PaRuX.Views
 
         private void BuildHome()
         {
-            // Setup (only shown when Playnite is missing or skipped): Detect again / Locate / Install with PaRuX / Skip.
-            _setup.Children.Add(new TextBlock { Text = T("Playnite is not set up yet", "Playnite non è ancora configurato"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            _setup.Children.Add(Note(T("Pick one: look again, show PaRuX where your Playnite is, let PaRuX install the official release for you only, or skip Playnite.",
-                                       "Scegli: cerca di nuovo, indica a PaRuX dov'è il tuo Playnite, lascia che PaRuX installi la versione ufficiale solo per te, oppure salta Playnite.")));
+            // Locate and repair also stay available when only one Playnite mode is detected.
+            _setupTitle = new TextBlock { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+            _setupHint = Note(string.Empty);
+            UpdateSetupCopy(partial: false);
+            _setup.Children.Add(_setupTitle);
+            _setup.Children.Add(_setupHint);
             _setup.Children.Add(Plain("Detect", T("Look again", "Cerca di nuovo"), () => RefreshAsync()));
             _path = new TextBox { PlaceholderText = T(@"Folder of Playnite, e.g. D:\Apps\Playnite", @"Cartella di Playnite, es. D:\Apps\Playnite"), MinHeight = 40 };
             AutomationProperties.SetAutomationId(_path, Id + "_LocatePath_TextBox");
@@ -207,6 +210,18 @@ namespace PaRuX.Views
             _stopStreaming = Plain("StopStreaming", T("Stop streaming and restore the display", "Ferma lo streaming e ripristina lo schermo"), () => StreamingAsync(false, false));
             _stopStreaming.Visibility = Visibility.Collapsed;
             _home.Children.Add(_stopStreaming);
+        }
+
+        private void UpdateSetupCopy(bool partial)
+        {
+            _setupTitle.Text = partial
+                ? T("Only one Playnite mode was found", "È stata trovata solo una modalità di Playnite")
+                : T("Playnite is not set up yet", "Playnite non è ancora configurato");
+            _setupHint.Text = partial
+                ? T("You can use the available mode, look again, or choose a Playnite folder that contains both modes.",
+                    "Puoi usare la modalità disponibile, cercare di nuovo o scegliere una cartella di Playnite con entrambe le modalità.")
+                : T("Look again, choose your Playnite folder, explicitly install the official release for your user, or skip Playnite.",
+                    "Cerca di nuovo, scegli la cartella di Playnite, installa la versione ufficiale per il tuo utente oppure salta Playnite.");
         }
 
         private void BuildSettings()
@@ -344,8 +359,11 @@ namespace PaRuX.Views
 
         private bool ActionEnabled(Button b)
         {
-            bool playnite = _status?.Component is { Detected: true, Skipped: false };
-            return ReferenceEquals(b, _console) || ReferenceEquals(b, _desktop) || ReferenceEquals(b, _switch) ? playnite : true;
+            var available = PlayniteLauncherAvailability.FromStatus(_status);
+            if (ReferenceEquals(b, _console)) return available.FullscreenDetected;
+            if (ReferenceEquals(b, _desktop)) return available.DesktopDetected;
+            if (ReferenceEquals(b, _switch)) return available.CanSwitch;
+            return true;
         }
 
         // ---- status -----------------------------------------------------------------------------------------------------------
@@ -405,10 +423,20 @@ namespace PaRuX.Views
             PlayniteStatusDto st = _status!;
             PlayniteComponentDto c = st.Component;
             _rows.Children.Clear();
-            string found = c.Skipped ? T("skipped by you", "saltato da te")
-                : !c.Detected ? T("not found", "non trovato")
+            var available = PlayniteLauncherAvailability.FromStatus(st);
+            bool anyMode = available.DesktopDetected || available.FullscreenDetected;
+            string found = available.Skipped ? T("skipped by you", "saltato da te")
+                : !anyMode ? T("no launch mode found", "nessuna modalità di avvio trovata")
+                : available.IsPartial ? T("one launch mode found", "una modalità di avvio trovata")
                 : (c.Version is { Length: > 0 } v ? v + " " : string.Empty) + (c.Running ? T("running", "in esecuzione") : T("ready", "pronto"));
-            Row("Playnite", c.Detected && !c.Skipped ? "ok" : c.Skipped ? "off" : "warn", "Playnite", found);
+            Row("Playnite", available.Skipped ? "off" : available.ShowSetup ? "warn" : "ok", "Playnite", found);
+            if (!available.Skipped)
+            {
+                Row("PlayniteDesktop", available.DesktopDetected ? "ok" : "warn", "Playnite Desktop",
+                    available.DesktopDetected ? T("detected", "rilevato") : T("not detected", "non rilevato"));
+                Row("PlayniteFullscreen", available.FullscreenDetected ? "ok" : "warn", "Playnite Fullscreen",
+                    available.FullscreenDetected ? T("detected", "rilevato") : T("not detected", "non rilevato"));
+            }
             PlayniteSessionDto se = st.Session;
             Row("Game", se.State is "yielded" or "yielding" ? "ok" : se.State == "failed" ? "warn" : "off", T("Game session", "Sessione di gioco"), SessionText(se));
             Row("Tv", _tvState == "connected" ? "ok" : _tvState == "absent" ? "warn" : "off", T("TV for Console", "TV per Console"), _tvState switch
@@ -424,21 +452,27 @@ namespace PaRuX.Views
             Row("Pad", padOn ? "ok" : "off", T("Controller buttons", "Pulsanti del controller"), padOn ? T("on (any pad)", "attivi (qualsiasi pad)") : T("off", "spenti"));
             if (!string.IsNullOrEmpty(se.LastError)) Row("Error", "warn", T("Last problem", "Ultimo problema"), se.LastError);
 
-            bool missing = !c.Detected || c.Skipped;
-            // The first Home focus can be in setup before detection completes. Never steal
-            // focus from another still-usable control (including the dialog Close button).
-            bool setupWillHideFocusedControl = !missing && _page == Page.Home
-                && _setup.Visibility == Visibility.Visible && IsInside(CurrentFocus(), _setup);
-            _setup.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
-            _skip.Content = c.Skipped ? T("Use Playnite again", "Usa di nuovo Playnite") : T("Skip Playnite", "Salta Playnite");
-            _switch.Visibility = !missing && se.PaRuXLaunchedPlaynite ? Visibility.Visible : Visibility.Collapsed;
+            // Never steal focus from another still-usable control (including dialog Close).
+            var focused = _page == Page.Home ? CurrentFocus() : null;
+            bool lostFocus = focused is not null &&
+                ((!available.ShowSetup && _setup.Visibility == Visibility.Visible && IsInside(focused, _setup))
+                 || (ReferenceEquals(focused, _console) && !available.FullscreenDetected)
+                 || (ReferenceEquals(focused, _desktop) && !available.DesktopDetected)
+                 || (ReferenceEquals(focused, _switch) && !available.CanSwitch));
+            UpdateSetupCopy(available.IsPartial);
+            _setup.Visibility = available.ShowSetup ? Visibility.Visible : Visibility.Collapsed;
+            _skip.Content = available.Skipped ? T("Use Playnite again", "Usa di nuovo Playnite") : T("Skip Playnite", "Salta Playnite");
+            _switch.Visibility = available.CanSwitch ? Visibility.Visible : Visibility.Collapsed;
             _stopStreaming.Visibility = streamOn ? Visibility.Visible : Visibility.Collapsed;
             if (_message.Text.StartsWith(T("Looking at", "Controllo"), StringComparison.Ordinal))
-                SetMessage(missing ? T("Playnite was not found. Look again, point PaRuX to your copy, install the official release, or skip it.",
-                                       "Playnite non è stato trovato. Cerca di nuovo, indica la tua copia, installa la versione ufficiale o salta.")
-                                   : T("Ready. Pick Console, Desktop, Streaming or Settings.", "Pronto. Scegli Console, Desktop, Streaming o Impostazioni."));
+                SetMessage(!anyMode
+                    ? T("No Playnite mode is available. You can look again, choose a folder, install the official release or skip Playnite.",
+                        "Nessuna modalità di Playnite è disponibile. Puoi cercare di nuovo, scegliere una cartella, installare la versione ufficiale o saltare Playnite.")
+                    : available.IsPartial
+                    ? T("One Playnite mode is available. Use it or choose a folder with both modes.", "È disponibile una modalità di Playnite. Usala o scegli una cartella con entrambe.")
+                    : T("Both Playnite modes are available.", "Sono disponibili entrambe le modalità di Playnite."));
             SetBusy(_busy);
-            if (setupWillHideFocusedControl)
+            if (lostFocus)
                 QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true);
 
             _applying = true;
@@ -474,26 +508,55 @@ namespace PaRuX.Views
         };
 
         // ---- actions ----------------------------------------------------------------------------------------------------------
+        private async Task<PlayniteStatusDto?> ReadActionStatusAsync()
+        {
+            try
+            {
+                var observed = await PlayniteClient.Current.GetLiveStatusAsync(_lifetime.Token);
+                if (!observed.Succeeded ||
+                    observed.Value is not { Component: not null, Session: not null, Settings: not null } status)
+                    return null;
+                if (!_disposed && !_busy)
+                {
+                    _status = status;
+                    Render();
+                }
+                return status;
+            }
+            catch (OperationCanceledException) { return null; }
+        }
+
         private async Task LaunchAsync(string mode, bool fromRequest)
         {
-            if (_busy) return;
-            App.MainWin?.SetPlayniteConsoleLauncherActive(mode == PlayniteModes.Console);
+            if (_busy || _disposed) return;
             Show(Page.Home);
-            if (_status is null) await RefreshAsync();
-            if (_status?.Component is not { Detected: true, Skipped: false })
+            var current = await ReadActionStatusAsync();
+            if (_busy || _disposed) return;
+            var available = PlayniteLauncherAvailability.FromStatus(current);
+            if (!available.CanLaunch(mode))
             {
-                SetMessage(T("Playnite was not found, so it cannot be opened. Use the options below to locate or install it, or skip it.",
-                             "Playnite non è stato trovato, quindi non può essere aperto. Usa le opzioni qui sotto per indicarlo, installarlo o saltarlo."));
+                SetMessage(!available.StatusKnown
+                    ? T("Playnite availability could not be confirmed. Look again before opening it.",
+                        "La disponibilità di Playnite non è stata confermata. Cerca di nuovo prima di aprirlo.")
+                    : available.Skipped
+                    ? T("Playnite is skipped. Choose Use Playnite again first.", "Playnite è stato saltato. Scegli prima Usa di nuovo Playnite.")
+                    : mode == PlayniteModes.Console
+                    ? T("Playnite Fullscreen was not detected. Locate a Playnite folder that contains it.",
+                        "Playnite Fullscreen non è stato rilevato. Indica una cartella di Playnite che lo contiene.")
+                    : T("Playnite Desktop was not detected. Locate a Playnite folder that contains it.",
+                        "Playnite Desktop non è stato rilevato. Indica una cartella di Playnite che lo contiene."));
                 return;
             }
             SetBusy(true);
             SetMessage(mode == PlayniteModes.Console ? T("Starting Playnite in Console mode...", "Avvio Playnite in modalità Console...") : T("Starting Playnite in Desktop mode...", "Avvio Playnite in modalità Desktop..."));
             try
             {
-                long? beforeCounter = _status?.Session.PaRuXLaunchedClosedCounter;
-                bool wasOwned = _status?.Session.PaRuXLaunchedPlaynite == true;
+                long? beforeCounter = current?.Session.PaRuXLaunchedClosedCounter;
+                bool wasOwned = current?.Session.PaRuXLaunchedPlaynite == true;
                 var result = await PlayniteClient.Current.LaunchAsync(mode, MainWindow.PlayniteDisplayId(), _lifetime.Token, explicitRequest: true);
                 bool ok = result.Succeeded && result.Value is { Ok: true };
+                if (ok && !_disposed)
+                    App.MainWin?.SetPlayniteConsoleLauncherActive(result.Value?.Mode == PlayniteModes.Console);
                 SetMessage(result.Error ?? result.Value?.Message ?? (ok ? T("Playnite started.", "Playnite avviato.") : T("Playnite was not started.", "Playnite non è stato avviato.")));
                 if (ok && (result.Value?.Outcome == "started" || wasOwned))
                     App.MainWin?.BeginPlayniteReturnWatch(beforeCounter);
@@ -506,11 +569,19 @@ namespace PaRuX.Views
 
         private async Task SwitchAsync()
         {
-            if (_busy) return;
+            if (_busy || _disposed) return;
+            var current = await ReadActionStatusAsync();
+            if (_busy || _disposed) return;
+            if (!PlayniteLauncherAvailability.FromStatus(current).CanSwitch)
+            {
+                SetMessage(T("Switching requires a known PaRuX-started mode and the other Playnite mode.",
+                    "Per cambiare modalità, PaRuX deve aver avviato quella attuale e l’altra deve essere disponibile."));
+                return;
+            }
             SetBusy(true);
             try
             {
-                long? beforeCounter = _status?.Session.PaRuXLaunchedClosedCounter;
+                long? beforeCounter = current?.Session.PaRuXLaunchedClosedCounter;
                 var result = await PlayniteClient.Current.SwitchAsync(MainWindow.PlayniteDisplayId(), _lifetime.Token);
                 SetMessage(result.Error ?? result.Value?.Message ?? T("Switched.", "Cambiato."));
                 if (result.Succeeded && result.Value is { Ok: true })
