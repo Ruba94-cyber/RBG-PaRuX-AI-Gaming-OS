@@ -521,6 +521,7 @@
     <string name="pair_debug_paste">Debug: paste pairing QR payload</string>
     <string name="pair_debug">Pair (debug)</string>
     <string name="pair_camera_error">The camera could not be opened for QR pairing (%1$s). You can enter the endpoint, pairing code and certificate fingerprint manually.</string>
+    <string name="chatvm_core_status_unconfirmed">This PC’s Gaming status has not been confirmed yet. PaRuX will not assume Gaming is off.</string>
     <string name="chatvm_gaming">Gaming Mode — PaRuX AI is suspended. Your draft is preserved.</string>
     <string name="chatvm_not_connected">Connect to the local PaRuX PC to send a message. Your draft is preserved.</string>
     <string name="chatvm_gaming_voice">Gaming Mode — Live Voice stays off while PaRuX AI is suspended.</string>

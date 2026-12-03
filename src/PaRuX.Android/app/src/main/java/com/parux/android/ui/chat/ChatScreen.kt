@@ -78,6 +78,8 @@ import com.parux.android.ui.jobs.CreateJobDialog
 fun ChatScreen(viewModel: ChatViewModel) {
     val state by viewModel.state.collectAsState()
     val localCore by viewModel.localCoreConnection.collectAsState()
+    val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore &&
+        viewModel.localCoreConnection.value === localCore
     var showHistory by remember(localCore, state.incognito) { mutableStateOf(false) }
     // Text is safe to preserve through Activity recreation. The base64 image
     // is deliberately NOT stored in savedInstanceState (Android binder limit).
@@ -105,8 +107,12 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     }
 
+    // Owned by the visible screen: refresh on entry and every connection replacement.
+    LaunchedEffect(localCore) {
+        viewModel.refreshHealthAndProfile(localCore)
+    }
+
     LaunchedEffect(Unit) {
-        viewModel.refreshHealthAndProfile()
         viewModel.refreshModelRouting()
         viewModel.refreshSkills()
         viewModel.refreshProjects()
@@ -168,7 +174,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
-            if (state.gamingMode) GamingBanner()
+            if (localCore != null && state.gamingMode)
+                GamingBanner(confirmed = currentCoreStatus && state.coreHealthKnown)
             if (state.incognito) {
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.chat_incognito_banner),
@@ -186,7 +193,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            ProfileRow(current = state.aiProfile, onChange = viewModel::setAiProfile)
+            ProfileRow(current = state.aiProfile.takeIf { currentCoreStatus },
+                enabled = localCore != null, onChange = viewModel::setAiProfile)
             ModelSelectorRow(
                 preference = state.modelRouting,
                 models = state.managedModels,
@@ -465,10 +473,10 @@ private fun voicePhaseLabel(phase: LiveVoicePhase): String = stringResource(when
 })
 
 @Composable
-private fun ProfileRow(current: String, onChange: (String) -> Unit) {
+private fun ProfileRow(current: String?, enabled: Boolean, onChange: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("STANDARD", "UNCENSORED").forEach { option ->
-            FilterChip(selected = current == option, onClick = { onChange(option) }, label = { Text(stringResource(if (option == "UNCENSORED") R.string.chat_profile_uncensored else R.string.chat_profile_standard)) })
+            FilterChip(selected = current == option, enabled = enabled, onClick = { onChange(option) }, label = { Text(stringResource(if (option == "UNCENSORED") R.string.chat_profile_uncensored else R.string.chat_profile_standard)) })
         }
     }
 }
@@ -513,11 +521,13 @@ private fun SkillSelectorRow(
 }
 
 @Composable
-private fun GamingBanner() {
+private fun GamingBanner(confirmed: Boolean) {
     Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Text(stringResource(R.string.settings_gaming_mode), style = MaterialTheme.typography.titleSmall)
-            Text(stringResource(R.string.chat_gaming_body), style = MaterialTheme.typography.bodySmall)
+            if (confirmed)
+                Text(stringResource(R.string.settings_gaming_mode), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(if (confirmed) R.string.chat_gaming_body else R.string.chatvm_core_status_unconfirmed),
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }

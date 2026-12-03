@@ -45,8 +45,11 @@ data class ChatUiState(
     val incognito: Boolean = false,
     val isLoadingList: Boolean = false,
     val isMutatingHistory: Boolean = false,
+    // Keep a previous confirmed Gaming-on gate until the new Core explicitly reports off.
     val gamingMode: Boolean = false,
-    val aiProfile: String = "STANDARD",
+    val coreHealthKnown: Boolean = false,
+    internal val coreStatusClient: java.lang.ref.WeakReference<Any>? = null,
+    val aiProfile: String? = null,
     val errorMessage: String? = null,
     val skills: List<com.parux.android.core.network.SkillManifest> = emptyList(),
     val projects: List<ProjectDto> = emptyList(),
@@ -89,6 +92,20 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var mediaReceiptClient: java.lang.ref.WeakReference<PaRuXHttpClient.AuthenticatedClient>? = null
     private var mediaHistoryClient: java.lang.ref.WeakReference<PaRuXHttpClient.AuthenticatedClient>? = null
     private var mediaHistoryJob: Job? = null
+
+    private val coreHealthRefresh = ChatCoreHealthRefresh(
+        scope = viewModelScope,
+        currentClient = { container.client.value },
+        resetStatus = { client ->
+            _state.value = _state.value.copy(coreHealthKnown = false, aiProfile = null,
+                coreStatusClient = client?.let { java.lang.ref.WeakReference<Any>(it) })
+        },
+        readGaming = { it.api.health().gamingMode },
+        readProfile = { it.api.getAiProfile().textProfile },
+        commitGaming = { _state.value = _state.value.copy(gamingMode = it, coreHealthKnown = true) },
+        stopVoiceForGaming = { if (_state.value.voiceModeEnabled) stopVoiceMode() },
+        commitProfile = { _state.value = _state.value.copy(aiProfile = it) },
+    )
 
     init {
         viewModelScope.launch {
@@ -265,16 +282,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(selectedProjectId = id)
     }
 
-    fun refreshHealthAndProfile() {
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            try {
-                val health = client.api.health()
-                _state.value = _state.value.copy(gamingMode = health.gamingMode)
-                if (health.gamingMode && _state.value.voiceModeEnabled) stopVoiceMode()
-            } catch (_: Exception) { }
-            try { _state.value = _state.value.copy(aiProfile = client.api.getAiProfile().textProfile) }
-            catch (_: Exception) { }
+    suspend fun refreshHealthAndProfile(expected: PaRuXHttpClient.AuthenticatedClient?) {
+        val refresh = coreHealthRefresh.replace(expected) ?: return
+        try {
+            refresh.join()
+        } finally {
+            refresh.cancel() // Also stop this screen's owned refresh when leaving Chat.
         }
     }
 
@@ -311,8 +324,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             try {
                 val updated = client.api.setAiProfile(com.parux.android.core.network.AiProfileRequest(profile))
-                _state.value = _state.value.copy(aiProfile = updated.textProfile)
-            } catch (e: Exception) { _state.value = _state.value.copy(errorMessage = friendlyError(e)) }
+                if (container.client.value === client && _state.value.coreStatusClient?.get() === client)
+                    _state.value = _state.value.copy(aiProfile = updated.textProfile)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (container.client.value === client)
+                    _state.value = _state.value.copy(errorMessage = friendlyError(e))
+            }
         }
     }
 
@@ -541,6 +560,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private fun gamingGateMessage(confirmedMessage: Int): String {
+        val status = _state.value
+        val client = container.client.value
+        val message = if (client == null) R.string.chatvm_not_connected
+            else if (status.coreHealthKnown && status.coreStatusClient?.get() === client) confirmedMessage
+            else R.string.chatvm_core_status_unconfirmed
+        return container.appContext.getString(message)
+    }
+
     /**
      * Returns whether the turn was admitted to the local queue. The Compose
      * composer must retain the draft if there is no connected Core, Gaming
@@ -550,7 +578,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (text.isBlank() && image == null) return false
         if (_state.value.isStreaming || _state.value.mediaSubmitting || _state.value.isMutatingHistory) return false
         if (_state.value.gamingMode) {
-            _state.value = _state.value.copy(errorMessage = container.appContext.getString(R.string.chatvm_gaming))
+            _state.value = _state.value.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming))
             return false
         }
         val client = container.client.value
@@ -569,7 +597,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val client = container.client.value ?: return
         if (_state.value.voiceModeEnabled) return
         if (_state.value.gamingMode) {
-            _state.value = _state.value.copy(errorMessage = container.appContext.getString(R.string.chatvm_gaming_voice))
+            _state.value = _state.value.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming_voice))
             return
         }
         voiceEngine.stopAll()
@@ -659,7 +687,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val client = container.client.value ?: return null
         if (client.deviceToken != conversationDeviceToken || _state.value.isStreaming || _state.value.isMutatingHistory) return null
         if (_state.value.gamingMode) {
-            _state.value = _state.value.copy(errorMessage = container.appContext.getString(R.string.chatvm_gaming_long))
+            _state.value = _state.value.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming_long))
             return null
         }
 

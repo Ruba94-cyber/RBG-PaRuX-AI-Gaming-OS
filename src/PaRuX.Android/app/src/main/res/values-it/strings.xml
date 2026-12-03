@@ -517,6 +517,7 @@
     <string name="pair_debug_paste">Debug: incolla il contenuto del QR di associazione</string>
     <string name="pair_debug">Associa (debug)</string>
     <string name="pair_camera_error">Impossibile aprire la fotocamera per l\'associazione con QR (%1$s). Puoi inserire a mano indirizzo, codice di associazione e impronta del certificato.</string>
+    <string name="chatvm_core_status_unconfirmed">Lo stato Gaming di questo PC non è ancora confermato. PaRuX non presume che sia disattivato.</string>
     <string name="chatvm_gaming">Modalità Gaming — l\'IA di PaRuX è sospesa. La bozza è stata conservata.</string>
     <string name="chatvm_not_connected">Connettiti al PC PaRuX locale per inviare un messaggio. La bozza è stata conservata.</string>
     <string name="chatvm_gaming_voice">Modalità Gaming — la voce live resta disattivata finché l\'IA di PaRuX è sospesa.</string>
