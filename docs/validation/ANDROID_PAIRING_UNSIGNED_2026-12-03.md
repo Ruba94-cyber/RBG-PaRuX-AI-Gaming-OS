@@ -35,7 +35,9 @@ the response SHA-256 is
 This is not reachability, native code, OS, plugin or product security sign-off.
 
 No physical Android, install, Windows pair, real LAN/tunnel, migration or
-native device/provider was used. An independent repeat stopped during R8
-after the Gradle daemon exited unexpectedly, so it produced no
-reproducibility verdict. The older [privacy-only APK](ANDROID_PRIVACY_UNSIGNED_2026-12-03.md)
+native device/provider was used. The first repeat stopped during R8 after an
+unexpected Gradle daemon exit. A later clean export built with the same
+cached compiler/SDK and a bounded Gradle JVM produced a byte-for-byte match
+with the same SHA-256. This verifies reproducibility within this toolchain,
+not on a different build host. The older [privacy-only APK](ANDROID_PRIVACY_UNSIGNED_2026-12-03.md)
 has a different source and digest. No signing, tag or publication was performed.
