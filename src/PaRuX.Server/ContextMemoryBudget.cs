@@ -97,8 +97,8 @@ public static class ContextMemoryBudget
 
     /// <summary>
     /// Live admission path shared by both context endpoints. Dedicated GPU memory is credited only
-    /// from a fresh, uniquely matched device-wide NVIDIA sample; other discrete adapters receive
-    /// no fabricated free-memory credit, while UMA continues to use the same RAM pool exactly once.
+    /// from a fresh, uniquely matched device-wide sample; an eligible discrete route with unknown
+    /// free memory receives no capacity. CPU and UMA continue to use the system RAM pool only once.
     /// </summary>
     internal static async Task<Budget> ForCurrentResourcesAsync(
         RuntimeManagerStatus status,
@@ -110,9 +110,7 @@ public static class ContextMemoryBudget
     {
         ArgumentNullException.ThrowIfNull(gpuTelemetryProvider);
         long gpuAvailableBytes = 0;
-        if (hardware.AcceleratorEligible
-            && !hardware.UsesSharedSystemMemoryAsPrimary
-            && hardware.DedicatedVideoMemoryBytes > 0)
+        if (RequiresDedicatedGpuSample(hardware))
         {
             // NVIDIA is measured by nvidia-smi; AMD/Intel discrete by the DXGI budget minus the
             // system-wide PDH usage. Either way an unknown sample is 0 free (no context capacity).
@@ -133,7 +131,7 @@ public static class ContextMemoryBudget
         long currentDedicatedGpuBytes)
     {
         if (status == null) return new Budget(0, 0);
-        if (hardware.DedicatedVideoMemoryBytes > 0 && currentDedicatedGpuBytes <= 0)
+        if (RequiresDedicatedGpuSample(hardware) && currentDedicatedGpuBytes <= 0)
         {
             // Context expansion can offer host-RAM KV offload, but that must not manufacture a
             // viable GPU configuration when no free primary VRAM has been verified. Keep the
@@ -144,6 +142,12 @@ public static class ContextMemoryBudget
         return ForCore(status, hardware, currentRamBudgetBytes, systemRamTotalBytes,
             Math.Clamp(currentDedicatedGpuBytes, 0, Math.Max(0, hardware.DedicatedVideoMemoryBytes)));
     }
+
+    // Physical VRAM remains visible for diagnostics even when no compatible backend is installed.
+    private static bool RequiresDedicatedGpuSample(RuntimeHardwareProfile hardware) =>
+        hardware.AcceleratorEligible
+        && !hardware.UsesSharedSystemMemoryAsPrimary
+        && hardware.DedicatedVideoMemoryBytes > 0;
 
     private static Budget For(
         RuntimeManagerStatus status,
