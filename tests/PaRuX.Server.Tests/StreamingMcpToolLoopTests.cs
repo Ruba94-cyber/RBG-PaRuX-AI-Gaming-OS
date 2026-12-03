@@ -247,6 +247,62 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
         Assert.Equal(19, final["usage"]!["completion_tokens"]!.GetValue<int>());
     }
 
+    [Theory]
+    [InlineData(int.MaxValue, 0, true)]
+    [InlineData(int.MaxValue, 1, false)]
+    [InlineData(int.MaxValue - 10, 0, true)]
+    public async Task Cumulative_usage_does_not_wrap_or_hide_independent_counts(
+        int firstPrompt, int secondPrompt, bool promptFits)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, ToolDelta(0, "observed", "lookup", "{}")),
+            new Step(0, Finish("tool_calls")), new Step(0, Usage(firstPrompt, 8)),
+            new Step(0, "data: [DONE]")
+        });
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, Usage(secondPrompt, 12)), new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        JsonNode usage = frame["usage"]!;
+        Assert.Equal(promptFits ? firstPrompt + secondPrompt : (int?)null,
+            usage["prompt_tokens"]?.GetValue<int>());
+        Assert.Equal(20, usage["completion_tokens"]!.GetValue<int>());
+        Assert.Null(usage["total_tokens"]);
+        Assert.Null(frame["timings"]);
+        Assert.Single(h.ToolInvocations);
+        Assert.Equal("Result.", Text(h));
+        Assert.Single(h.Frames, f => f.Text.Trim() == "data: [DONE]");
+    }
+
+    [Fact]
+    public async Task Cached_count_larger_than_explicit_prompt_is_not_shown_as_cache_usage()
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, Usage(10, 3)), new Step(0, Timings(0, 15, 5)),
+            new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(10, frame["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(3, frame["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(13, frame["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Null(frame["timings"]!["cache_n"]);
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(h.ToolInvocations);
+        Assert.Equal("Result.", Text(h));
+        Assert.Single(h.Frames, f => f.Text.Trim() == "data: [DONE]");
+    }
+
     [Fact]
     public async Task One_tool_round_streams_both_turns_and_feeds_the_result_back()
     {
