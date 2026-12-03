@@ -154,10 +154,20 @@ public sealed class GamingDisplayModeService : IDisposable
             if (_applied is null)
                 throw new InvalidOperationException("A previous display mode must be restored before applying a new one.");
             string id = _pending.DisplayId;
+            if (!HasExactCurrentMode(id, _applied))
+            {
+                _lastMessage = "The pending display mode changed or could not be verified. It was not saved; the restore point was kept.";
+                return Status();
+            }
             if (!_api.ApplyPermanent(id, _applied))
             {
                 // Keep both the restore journal and automatic timeout.
                 _lastMessage = "Windows could not save that mode. It is still unconfirmed; revert or retry before the timeout.";
+                return Status();
+            }
+            if (!HasExactCurrentMode(id, _applied))
+            {
+                _lastMessage = "Windows accepted the save, but PaRuX could not verify the active display mode. The restore point was kept.";
                 return Status();
             }
             _timer?.Dispose();
@@ -274,6 +284,19 @@ public sealed class GamingDisplayModeService : IDisposable
         }
     }
 
+    private bool HasExactCurrentMode(string displayId, DisplayModeEntry expected)
+    {
+        try
+        {
+            return _api.Current(displayId) == expected;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
     private bool ApplyAndVerifyPrevious(PendingRecord record)
     {
         try
@@ -281,7 +304,7 @@ public sealed class GamingDisplayModeService : IDisposable
             // A driver acknowledgement is not proof of the active mode. Keep
             // the journal unless a new read confirms the entire saved mode.
             return _api.ApplyTemporary(record.DisplayId, record.Previous) &&
-                _api.Current(record.DisplayId) == record.Previous;
+                HasExactCurrentMode(record.DisplayId, record.Previous);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)

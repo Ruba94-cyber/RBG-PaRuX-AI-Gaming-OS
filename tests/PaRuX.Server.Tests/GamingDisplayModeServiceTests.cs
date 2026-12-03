@@ -21,9 +21,12 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
             new(1920, 1080, 60, 32, 0, 0), new(3840, 2160, 60, 32, 0, 0), new(3840, 2160, 120, 32, 0, 0),
         };
         public Func<DisplayModeEntry, DisplayModeEntry?>? RestoreReadback;
+        public bool CurrentUnavailable;
+        public Action? OnPermanentAccepted;
         private bool _restoreAccepted;
         public DisplayModeEntry? Current(string id) =>
-            _restoreAccepted && RestoreReadback is { } readback ? readback(Now) : Now;
+            CurrentUnavailable ? null :
+                _restoreAccepted && RestoreReadback is { } readback ? readback(Now) : Now;
         public IReadOnlyList<DisplayModeEntry> Supported(string id) =>
             FailEnumeration ? throw new InvalidOperationException("Display temporarily disconnected.") : Modes;
         public Action? OnTest;
@@ -40,6 +43,7 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
         {
             if (FailPermanent) return false;
             Log.Add($"perm {m.Width}x{m.Height}@{m.RefreshRateHz}");
+            OnPermanentAccepted?.Invoke();
             return true;
         }
     }
@@ -159,6 +163,42 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
         var status = service.Confirm();
         Assert.False(status.Pending);
         Assert.Contains("perm 3840x2160@120", api.Log);
+        Assert.False(File.Exists(_record));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Confirm_requires_the_exact_live_mode_before_and_after_the_save(bool afterSave, bool unavailable)
+    {
+        var clock = new ManualClock();
+        var api = new FakeApi();
+        using var service = Make(api, clock: clock);
+        service.Request(new(Monitor, 3840, 2160, 120));
+        byte[] originalRecord = File.ReadAllBytes(_record);
+
+        void ChangeReadback()
+        {
+            if (unavailable) api.CurrentUnavailable = true;
+            else api.Now = api.Now with { Y = 1 };
+        }
+
+        if (afterSave) api.OnPermanentAccepted = ChangeReadback;
+        else ChangeReadback();
+
+        var status = service.Confirm();
+        Assert.True(status.Pending);
+        Assert.True(status.SecondsRemaining > 0);
+        Assert.Equal(originalRecord, File.ReadAllBytes(_record));
+        Assert.Equal(afterSave ? 1 : 0, api.Log.Count(entry => entry.StartsWith("perm ", StringComparison.Ordinal)));
+        Assert.Contains(afterSave ? "accepted the save" : "not saved", status.Message);
+
+        api.CurrentUnavailable = false;
+        clock.FireDue();
+        Assert.False(service.Status().Pending);
+        Assert.Equal(new DisplayModeEntry(1920, 1080, 60, 32, 0, 0), api.Now);
         Assert.False(File.Exists(_record));
     }
 
