@@ -1,0 +1,37 @@
+# Opt-in PresentMon capture on Windows
+
+Use PowerShell 7 on an authorized Windows machine. Start the game yourself,
+choose its PID, and use an already trusted local PresentMon executable with
+its independently known SHA-256. Create the destination folder first. The
+script never finds or downloads a tool, starts a game, attempts elevation, or
+stops another trace session.
+
+```powershell
+pwsh -NoProfile -File tools/validation-runs/capture-gaming-fps.ps1 `
+  -AllowCapture -GameProcessId <game-pid> -PresentMonExe <local-exe-path> `
+  -ExpectedPresentMonSha256 <known-digest> -OutputDirectory <local-directory> -DurationSeconds 45
+```
+
+Input and output paths must be absolute and nonlinked, on ready local fixed,
+removable or RAM drives. Mapped network drives are refused. Run for 30–180 seconds
+using one already-running PID. The tool uses the
+[PresentMon console capture flags](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md)
+for a unique trace session, v1 metrics, application presents (including those
+not displayed), and no input tracking. It checks its own process budget and
+attempts to stop only its own PresentMon process if the operation fails.
+A failed run can leave a private partial capture and has no successful receipt.
+
+A successful run writes `capture.csv` and a small `receipt.json` in a newly
+created `presentmon-<id>` directory. The report contains the tool hash,
+capture path relative to the receipt, exact size and SHA-256, selected PID,
+and requested duration. It does not include the executable's path, host/device
+identity, or trace console output. Keep raw evidence private: the CSV can
+still contain a process name and run-specific telemetry.
+
+`CAPTURED`/exit 0 means one bounded receipt was produced, not a performance
+pass. `BLOCKED`/exit 2 means no successful capture receipt. Obtain at least
+five real matched baseline/PaRuX pairs using the same controlled gameplay
+scenario, then pass their declared conditions and exact file hashes to
+[`evaluate-gaming-fps.py`](evaluate-gaming-fps.py). The capture helper does not
+measure displayed frames or attest the driver, settings, source, thermal
+conditions, device, or the benchmark target.
