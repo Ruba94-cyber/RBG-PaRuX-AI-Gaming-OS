@@ -147,3 +147,37 @@ concatenation/interpolation forms that can misread ordinary paths. Prefer
 `SqlitePoolIsolation.BuildConnectionString` or a structured builder with the
 original open settings. The check is scoped source evidence, not a parser
 or a substitute for actual persistence, backup and restore tests.
+
+## Reproduce the selected 3 December Linux rehearsal
+
+This is a managed regression filter, not the full mandatory suite or native
+acceptance. Use the intended exact source and an isolated Linux environment
+with the .NET SDK and installed Python packages required by the synthetic
+Office fixture generator. For the recorded result, use the managed source at
+`3d7808e4` and the member list below from this runbook (copy it outside that
+checkout before selecting the historical revision).
+
+From the source root, export `MEMBERS_FILE` with the absolute path to the
+copied `focused-rehearsal-2026-12-03.members` when comparing with the recorded revision.
+For a new rehearsal the checked-in list can be used directly:
+
+```bash
+members=${MEMBERS_FILE:-tools/validation-runs/managed-linux-shards/focused-rehearsal-2026-12-03.members}
+test -s "$members" || exit 1
+work=$(mktemp -d)
+mkdir -p "$work"/{data,home,config,cache,tmp,office,results}
+python3 -B tests/corporate/make-office-samples.py "$work/office"
+for name in Contratto_Fornitura.docx Manuale_Tecnico.pdf Ordini_2026.xlsx Piano_Progetto.pptx Verbale_Riunione.eml; do
+    test -s "$work/office/docs/$name" || exit 1
+done
+filter=$(sed 's/^/FullyQualifiedName~/' "$members" | paste -sd'|' -)
+HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" \
+XDG_CACHE_HOME="$work/cache" TMPDIR="$work/tmp" PARUX_DATA_ROOT="$work/data" \
+PARUX_OFFICE_SAMPLES="$work/office" dotnet test tests/PaRuX.Server.Tests \
+    -c Release -m:1 -p:UseSharedCompilation=false --filter "$filter" \
+    --results-directory "$work/results" --logger 'trx;LogFileName=focused-rehearsal.trx'
+```
+
+Preserve the exact revision, selected members, TRX and generated-fixture
+presence. Count skipped native cases as unexecuted, and do not infer mandatory
+pass rate, coverage, FPS or Windows/phone readiness from this rehearsal.

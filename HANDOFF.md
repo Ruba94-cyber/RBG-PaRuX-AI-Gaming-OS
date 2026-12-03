@@ -9,6 +9,29 @@ No definitive tag, signing, or publication was performed.
 
 Work already integrated and validated in selected scopes:
 
+- Direct repository index and search requests now respect Gaming admission.
+  The v2 sync also keeps its captured Gaming epoch, cancels cooperatively
+  before further publication, and requires an explicit retry after Gaming.
+  Context Build also defers explicitly selected repository retrieval without
+  deferring memory-only requests. Legacy and direct search already admitted
+  are not canceled; native load and FPS were not measured.
+- The Playnite launcher distinguishes Desktop and Fullscreen installations,
+  keeps Locate available when one is missing and verifies the selected mode
+  before launch or switching. The separate per-game PaRuX ZIP inventory is
+  read-only and has a cross-compiled keyboard acceptance fixture. WinUI,
+  physical Playnite/Aniky, controller and game-loader proof remain NOT RUN.
+- A failed Corporate Vulkan startup must re-admit the same model against
+  fresh RAM before attempting CPU. Linux tests used intercepted runtime
+  starts; real GPU/CPU readiness and the clean package remain unverified.
+- Single-file emulator recovery review does not touch live saves. Equal
+  content is not proof of ownership, and no automatic publication or
+  rollback has been enabled.
+- Fresh PPTX extraction now shares managed visibility rules across Core and
+  desktop Chat attachments. Historical affected Core search caches remain
+  withheld until explicit successful rescan. The original source files are
+  not deleted, and native renderer equivalence and legacy binary decoding
+  are not certified.
+
 - Corporate checks its own writable data location before Core consumers,
   protects the storage it uses and admits the legacy RAG database only after
   metadata checks. The scrubbed-profile diagnostic rejects old bootstrap
@@ -47,7 +70,12 @@ Work already integrated and validated in selected scopes:
   old extracts. Legacy binary .ppt remains listing-only. The latest expiry
   fix uses elapsed time for local workbook approval.
 
-Use [test results](docs/TEST_RESULTS.md) for exact counts and failures. The
+Use [test results](docs/TEST_RESULTS.md) for exact counts and failures. An
+isolated managed run at `3d7808e4` recorded 492 passes in 50 classes, zero
+failures and one native Windows held-file case not run. Its exact selection
+is recorded in the [local validation runbook](tools/validation-runs/README.md).
+Earlier 435-pass and newer focused results are separate, not additive.
+This is not full mandatory acceptance. The
 five-pattern managed coverage is **2,884/3,562 (80.96%)**, below 90%.
 The pinned Linux run at `27620511` attempted all 174 shards; 131 admitted failures
 and 235 unaccounted rows prevent a complete result;
