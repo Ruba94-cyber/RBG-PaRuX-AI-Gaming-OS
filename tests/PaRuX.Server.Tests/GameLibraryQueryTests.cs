@@ -28,6 +28,30 @@ public sealed class GameLibraryQueryTests
         Assert.Equal(new[] { "GOG" }, GameLibraryQuery.OtherStores(steam, new[] { steam, gog }));
     }
 
+    [NonWindowsGamePathTheory]
+    [InlineData(@"C:\Shared\Game", "c:/shared/game/", true)]
+    [InlineData(@"C:\Shared\Game", @"D:\Shared\Game", false)]
+    [InlineData(@"\\host\share\Game", @"\\HOST\Share\game\", true)]
+    [InlineData(@"\\host\share\Game", @"\\host\other\game", false)]
+    [InlineData("/fixtures/Game", "/fixtures/game/", false)]
+    [InlineData("/fixtures/game", "/fixtures/game/", true)]
+    [InlineData(@"C:\Shared\Game", "/fixtures/C:/Shared/Game", false)]
+    [InlineData(@"C:Game", @"c:Game", false)]
+    [InlineData(@"\Shared\Game", @"\shared\game", false)]
+    [InlineData(@"C:\Shared\..\Game", @"c:\shared\..\game", false)]
+    [InlineData(@"\\?\C:\Game", @"\\?\c:\game", false)]
+    public void Non_windows_duplicate_badge_compares_only_unambiguous_metadata(
+        string firstPath, string secondPath, bool expected)
+    {
+        var first = G("steam", "1", "Alpha", firstPath);
+        var second = G("epic", "2", "Different Name", secondPath);
+
+        Assert.Equal(expected, GameLibraryQuery.IsSameTitleInAnotherStore(first, second));
+        Assert.Equal(expected ? new[] { "EPIC" } : Array.Empty<string>(), GameLibraryQuery.OtherStores(first, new[] { first, second }));
+        Assert.Equal(("steam", "1", firstPath), (first.ProviderId, first.ProviderGameId, first.InstallDirectory));
+        Assert.Equal(("epic", "2", secondPath), (second.ProviderId, second.ProviderGameId, second.InstallDirectory));
+    }
+
     [Fact]
     public void Same_store_short_names_and_unrelated_titles_are_not_duplicates()
     {
@@ -77,5 +101,13 @@ public sealed class GameLibraryQueryTests
         var json = System.Text.Json.JsonSerializer.Serialize(new ManualGameLaunchResult(true, false, "x") { StartState = GameStartStates.ProcessStarted });
         Assert.Equal(GameStartStates.ProcessStarted,
             System.Text.Json.JsonSerializer.Deserialize<ManualGameLaunchResult>(json)!.StartState);
+    }
+}
+
+internal sealed class NonWindowsGamePathTheoryAttribute : TheoryAttribute
+{
+    public NonWindowsGamePathTheoryAttribute()
+    {
+        if (OperatingSystem.IsWindows()) Skip = "Requires a non-Windows host path grammar.";
     }
 }

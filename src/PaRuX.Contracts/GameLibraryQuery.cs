@@ -28,8 +28,36 @@ public static class GameLibraryQuery
     private static string NormalizeDirectory(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return string.Empty;
-        try { return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant(); }
+        if (!OperatingSystem.IsWindows())
+        {
+            // Imported Windows locations are metadata, not Unix paths relative to this process.
+            // Keep their comparison keys separate from native Unix paths.
+            if (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':')
+                return path.Length > 2 && IsSeparator(path[2])
+                    ? NormalizeForeignWindowsDirectory(path[..2], path[3..], 1)
+                    : string.Empty; // Drive-relative paths need the original Windows working directory.
+            if (path.StartsWith(@"\\", StringComparison.Ordinal))
+                return NormalizeForeignWindowsDirectory("UNC", path[2..], 2);
+            if (path[0] == '\\') return string.Empty; // Root of an unknown Windows drive.
+        }
+        try
+        {
+            string native = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return OperatingSystem.IsWindows() ? native.ToUpperInvariant() : native;
+        }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return string.Empty; }
+    }
+
+    private static bool IsSeparator(char value) => value is '/' or '\\';
+
+    private static string NormalizeForeignWindowsDirectory(string root, string tail, int minimumSegments)
+    {
+        string[] segments = tail.Replace('\\', '/').TrimEnd('/').Split('/');
+        if (segments.Length < minimumSegments
+            || segments.Any(segment => segment.Length == 0 || segment[^1] is '.' or ' '
+                || segment.Any(c => char.IsControl(c) || c is ':' or '"' or '<' or '>' or '|' or '?' or '*')))
+            return string.Empty; // Includes UNC device namespaces and ambiguous dot/parent segments.
+        return ("windows:" + root + "/" + string.Join('/', segments)).ToUpperInvariant();
     }
 
     /// <summary>True when both entries describe the same title from two different stores.</summary>
