@@ -163,6 +163,35 @@ internal static class ManagedPipInstallPolicy
     }
 
     /// <summary>
+    /// After Evaluate has admitted the caller shape, add PaRuX-owned uv wheel-only constraints
+    /// for exact shipped PyTorch locks. The dedicated Character Trainer lock has only three
+    /// known CUDA wheel distributions. The broader Torch closures still permit the existing
+    /// selection for their companion pins; ordinary engine locks may require an sdist.
+    /// </summary>
+    internal static IReadOnlyList<string> ApplyShippedBinaryPolicy(IReadOnlyList<string> admitted)
+    {
+        if (admitted.Count < 4 || admitted[0] != "--require-hashes" || admitted[^2] != "-r"
+            || !Path.IsPathFullyQualified(admitted[^1]))
+            return admitted;
+
+        string actual = Path.GetFullPath(admitted[^1]);
+        StringComparison pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        bool IsShipped(string set) =>
+            string.Equals(actual, Path.GetFullPath(ManagedRequirementLocks.PathFor(set)), pathComparison);
+
+        string? restriction = IsShipped("character-trainer-torch-cu128") ? "--only-binary=:all:"
+            : IsShipped("torch-cpu") || IsShipped("torch-cu128") ? "--only-binary=torch" : null;
+        if (restriction == null)
+            return admitted;
+
+        // Keep -r + its lock path together. This flag is not accepted from external callers.
+        var effective = admitted.ToList();
+        effective.Insert(effective.Count - 2, restriction);
+        return effective;
+    }
+
+    /// <summary>
     /// uv parses <c>--build-constraints</c> as a SPACE-delimited list of files (also in the <c>--flag=value</c> form), so an
     /// absolute lock path under a folder with a space - <c>C:\Program Files\PaRuX\...</c> for every MSI install - is split
     /// and the install fails with "File not found". The lock is then passed by file name and uv runs from the lock folder.

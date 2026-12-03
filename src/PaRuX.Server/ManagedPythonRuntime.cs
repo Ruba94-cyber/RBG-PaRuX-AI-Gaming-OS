@@ -279,7 +279,8 @@ public static class ManagedPythonRuntime
         PaRuX.Contracts.StoreEditionPolicy.RequireExecutableDownloads(); // pip downloads packages (executable code)
         // SEC-F02: refuse an unpinned requirement set before any process starts; a known PyTorch pin is rewritten
         // to its hash-locked closure.
-        arguments = ManagedPipInstallPolicy.Evaluate(arguments, unlockedSetId);
+        IReadOnlyList<string> admittedArguments = ManagedPipInstallPolicy.Evaluate(arguments, unlockedSetId);
+        arguments = ManagedPipInstallPolicy.ApplyShippedBinaryPolicy(admittedArguments);
         string python = VenvPython(venvRoot);
         if (!File.Exists(python)) throw new InvalidOperationException("The PaRuX managed venv does not exist: " + venvRoot);
         if (arguments.Contains("--require-hashes", StringComparer.Ordinal))

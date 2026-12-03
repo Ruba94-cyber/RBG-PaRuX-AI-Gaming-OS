@@ -112,6 +112,56 @@ public sealed class ManagedPipInstallPolicyTests : IDisposable
         Assert.True(ManagedRequirementLocks.Validate(args[^1]) > 0);
     }
 
+    [Theory]
+    [InlineData("character-trainer-torch-cu128", "--only-binary=:all:")]
+    [InlineData("torch-cu128", "--only-binary=torch")]
+    [InlineData("torch-cpu", "--only-binary=torch")]
+    public void Effective_uv_arguments_apply_only_reviewed_shipped_binary_constraints(string set, string flag)
+    {
+        string lockPath = ManagedRequirementLocks.PathFor(set);
+        string index = set == "torch-cpu" ? "https://download.pytorch.org/whl/cpu" : ExLlamaV3BuildCatalog.TorchIndexUrl;
+        string[] input = ["--require-hashes", "--no-deps", "--index-url", index, "-r", lockPath];
+        var admitted = ManagedPipInstallPolicy.Evaluate(input);
+        var effective = ManagedPipInstallPolicy.ApplyShippedBinaryPolicy(admitted);
+        Assert.Equal(new[] { "--require-hashes", "--no-deps", "--index-url", index, flag, "-r", lockPath }, effective);
+        Assert.Equal(input, admitted);
+        Assert.Throws<ManagedPipRefusalException>(() => ManagedPipInstallPolicy.Evaluate(effective));
+    }
+
+    [Fact]
+    public void Dedicated_wheel_only_closure_keeps_its_reviewed_three_distributions()
+    {
+        string[] pins = File.ReadLines(ManagedRequirementLocks.PathFor("character-trainer-torch-cu128"))
+            .Select(line => line.Trim())
+            .Where(line => line.Length != 0 && char.IsAsciiLetterOrDigit(line[0]))
+            .Select(line => line.Split(' ', 2)[0]).ToArray();
+        Assert.Equal(new[] { "torch==2.10.0+cu128", "torchaudio==2.10.0+cu128", "torchvision==0.25.0+cu128" }, pins);
+    }
+
+    [Theory]
+    [InlineData("avatar")]
+    [InlineData("speech")]
+    [InlineData("character-trainer")]
+    public void Other_shipped_locks_keep_their_existing_build_constraints(string set)
+    {
+        var input = ManagedRequirementLocks.ArgumentsFor(set);
+        var admitted = ManagedPipInstallPolicy.Evaluate(input);
+        Assert.Contains("--build-constraints", admitted);
+        Assert.Equal(input, ManagedPipInstallPolicy.ApplyShippedBinaryPolicy(admitted));
+    }
+
+    [Fact]
+    public void Same_basename_or_registered_local_wheel_does_not_change_install_shape()
+    {
+        string copied = WriteLock($"fixture==1.0 --hash=sha256:{Hash}", "character-trainer-torch-cu128.lock.txt");
+        var admitted = ManagedPipInstallPolicy.Evaluate(["--require-hashes", "--no-deps", "-r", copied]);
+        Assert.Equal(admitted, ManagedPipInstallPolicy.ApplyShippedBinaryPolicy(admitted));
+
+        string wheel = WriteLock("inert wheel admission fixture", "fixture.whl");
+        admitted = ManagedPipInstallPolicy.Evaluate([wheel], "exllamav3-wheel");
+        Assert.Equal(admitted, ManagedPipInstallPolicy.ApplyShippedBinaryPolicy(admitted));
+    }
+
     [Fact]
     public void An_unknown_torch_index_is_refused()
     {
