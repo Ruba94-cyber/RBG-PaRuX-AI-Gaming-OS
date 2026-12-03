@@ -593,5 +593,75 @@
     "review_commit": "24532eda71ad64865a7c5e34447d92194f2b7a65",
     "evidence": "Same read-only Texture Studio inspector supports the bounded header of DDS and plausible uncompressed true-color 24/32-bit TGA. It does not decode pixels, preview images, modify files, upload, install or verify a loader. The 39 dedicated managed tests passed; WinUI remains not run.",
     "next_action": "Validate the Windows file-picker, cancellation and labels, then scope supported decoding/preview/loader adapters and keep remaining TGA formats, 3D, verified native reload and transactional mod acceptance open."
+  },
+  {
+    "id": "AUD-20261201-8d5bc25ecf3d2f6f",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "MSI source has an optional controller-driver feature, explicit selection and detection of a preinstalled driver. This is not proof of the packaged bytes or installation behavior.",
+    "next_action": "On authorized clean Windows, validate decline, opt-in and already-present behavior; verify permissions and driver receipts independently."
+  },
+  {
+    "id": "AUD-20261201-1324e1d97e27dc55",
+    "status": "BLOCKED",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "BIC-07 asset verification and MSI traceability exist. Current evidence identifies an Android technical APK; the complete candidate MSI and Corporate artifacts and native lifecycle receipts are missing.",
+    "next_action": "Generate exact unsigned Windows receipts and validate lifecycle on disposable Windows. Keep authorized signing and post-sign/update verification separate."
+  },
+  {
+    "id": "AUD-20261201-e350c46fb0b0e2c9",
+    "status": "BLOCKED",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "The MSI lifecycle evidence verifier checks receipts, but no matching candidate MSI or native lifecycle results exist.",
+    "next_action": "Run exact clean start, upgrade, rollback, uninstall and controlled failure cases on authorized disposable Windows; distinguish provider revocation from local consent checks."
+  },
+  {
+    "id": "AUD-20261201-1c90e24443e795eb",
+    "status": "BLOCKED",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "The readiness dashboard reports no complete candidate; old signed releases and the current unsigned Android snapshot do not satisfy current physical or elevated acceptance.",
+    "next_action": "Obtain missing exact artifact and native/device receipts first. Leave final signing and publication to the owner."
+  },
+  {
+    "id": "AUD-20261201-c6b5b020f6fda803",
+    "status": "BLOCKED",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "Historical real offline Corporate and low-memory evidence belongs to earlier source/host combinations. The current exact clean, non-admin portable ZIP has no accepted Windows receipt.",
+    "next_action": "Verify offline indexing/inference, missing model/runtime, restrictive storage and recovery on an authorized clean 8–16 GB host. Record exact ZIP and source identities."
+  },
+  {
+    "id": "AUD-20261201-edd5161c31fd1055",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "NativeTorrentRecoveryStore uses Windows CurrentUser DPAPI. Existing managed admission tests validate duplicate reservation after decode, not encrypted Windows persistence or actual peers.",
+    "next_action": "Run a scoped restart test with separate Windows profiles, verify same-owner paused recovery and other-profile refusal, then validate independently authorized live peer behavior."
+  },
+  {
+    "id": "AUD-20261201-54e03b4bb81d3291",
+    "status": "OPEN",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "Strict local routing and pinned models do not prove protection of the RAG database, sidecar journal files or temporary processing files. Corporate policy checks do not certify Windows ACL behavior.",
+    "next_action": "Audit creation/reopen permissions for the database, its sidecars and temporary artifacts; validate native denial under distinct standard accounts and unsupported-filesystem refusal."
+  },
+  {
+    "id": "AUD-20261201-f269739c03620323",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "The 2631cd7d Android technical snapshot passed 121 JVM tests, lint and release packaging checks; this is neither complete UI translation proof nor native phone acceptance.",
+    "next_action": "Pair the exact app/Core with a supported phone and record runtime loading, inert local document input, incognito, history operations and EN/IT workflow results."
+  },
+  {
+    "id": "AUD-20261201-778a33e35ddd4c05",
+    "status": "BLOCKED",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "Current QR/pairing and companion contracts are source/JVM evidence; no exact paired-device proof exists for the technical APK.",
+    "next_action": "On an authorized isolated Windows/LAN setup test refusal before approval, then narrowly approved pairing, pinning, reconnect, revocation and cleanup on a physical phone."
+  },
+  {
+    "id": "AUD-20261201-86be5d5032d59747",
+    "status": "BLOCKED",
+    "review_commit": "e2d6e1dbdd46bdb2f88358a644785d4724d4cd65",
+    "evidence": "Byte-identical unsigned Android reconstructions and prior emulator installs do not verify current pairing, installed media behavior or phone lifecycle.",
+    "next_action": "Collect exact app/Core physical pairing and Jobs/Gallery/media/restart receipts; report emulator smoke independently."
   }
 ]

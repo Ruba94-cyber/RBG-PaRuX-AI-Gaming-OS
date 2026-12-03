@@ -56,11 +56,17 @@ to verify. HTTP restart admission retains manually paused, no-install
 recovery, with native DPAPI still open. The common chat/model display policy
 prevents full paths in the verified event/fallback labels.
 
+Before strict Corporate playback/testing, the local runner can optionally
+bind to the explicit ZIP hash and full source commit. The expected hash is
+checked on the held ZIP before extraction; the bounded manifest is verified
+before any application launch (`823aa583`). Sixteen portable preflight checks
+passed. This does not establish clean-host or native runtime acceptance.
+
 On a disposable Windows development checkout use the
 [local validation runner](docs/TEST_PLAN.md) with `-ExactSourceCommit <full-sha>`.
 Native Windows MSI lifecycle, clean Corporate offline model/RAG, installed
 UI/accessibility and physical Gaming hardware gates remain open. The scope
-contract and 584 unreconciled historical references are tracked in
+contract and 574 unreconciled historical references are tracked in
 [development status](docs/DEVELOPMENT_STATUS.md) and the
 [gap ledger](docs/gap-reconciliation.json), not a feature completion percentage.
 
