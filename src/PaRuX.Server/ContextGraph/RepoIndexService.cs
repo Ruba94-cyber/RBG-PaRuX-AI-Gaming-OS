@@ -393,8 +393,11 @@ public sealed class RepoIndexService
         {
             cancellationToken.ThrowIfCancellationRequested();
             history.TryGetValue(relativePath, out FileHistoryEvidence? fileHistory);
-            if (IndexFileInternal(repoRoot, root, relativePath, fileHistory, out _) == null)
+            if (IndexFileInternal(repoRoot, root, relativePath, fileHistory, out _, cancellationToken) == null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 RemoveFileIndex(repoRoot, relativePath);
+            }
             AfterFileProjectedForTest?.Invoke(relativePath);
         }
         PhaseObserver?.Invoke("project", System.Diagnostics.Stopwatch.GetElapsedTime(projectStart));
@@ -444,8 +447,10 @@ public sealed class RepoIndexService
         string root,
         string relativePath,
         FileHistoryEvidence? history,
-        out int symbolCount)
+        out int symbolCount,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         symbolCount = 0;
         string fullPath = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
         byte[] content;
@@ -454,6 +459,7 @@ public sealed class RepoIndexService
         {
             if (new FileInfo(fullPath).Length > MaximumIndexedFileBytes) return null;
             content = File.ReadAllBytes(fullPath);
+            ct.ThrowIfCancellationRequested();
             if (content.LongLength > MaximumIndexedFileBytes) return null;
             lines = DecodeLines(content);
         }
@@ -466,7 +472,7 @@ public sealed class RepoIndexService
             throw new IOException("Could not read repository file for indexing: " + relativePath, ex);
         }
 
-        return ProjectFileContent(repoRoot, relativePath, fullPath, content, lines, history, out symbolCount);
+        return ProjectFileContent(repoRoot, relativePath, fullPath, content, lines, history, out symbolCount, ct);
     }
 
     private IndexedFile ProjectFileContent(string repoRoot, string relativePath, string fullPath, byte[] content,
@@ -520,7 +526,7 @@ public sealed class RepoIndexService
         if (!_graph.IsIsolatedRepoStage)
             PhaseObserver?.Invoke("parse", System.Diagnostics.Stopwatch.GetElapsedTime(parseStart));
         IReadOnlyList<ContextEntityDto> Replace() => _graph.ReplaceSourceEntitiesWithContainment(
-            FileSource(repoRoot, relativePath), requests, topologyInputs);
+            FileSource(repoRoot, relativePath), requests, topologyInputs, ct);
         IReadOnlyList<ContextEntityDto> entities = _graph.IsIsolatedRepoStage ? Replace() : Timed("graph-write", Replace);
         ContextEntityDto fileEntity = entities[0];
         return new IndexedFile(relativePath, fullPath, fileEntity.Id);

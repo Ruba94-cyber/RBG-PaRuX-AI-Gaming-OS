@@ -247,6 +247,9 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
         return dto;
     }
 
+    // Observation only: no access to the transaction or SQLite connection.
+    internal Action<string>? BeforeFileProjectionCommitForTests { get; init; }
+
     /// <summary>
     /// Atomically replaces one source's file/symbol entities and CONTAINS relations. Removing the
     /// old source and publishing the new projection share a transaction, so readers cannot observe
@@ -255,8 +258,10 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
     internal IReadOnlyList<ContextEntityDto> ReplaceSourceEntitiesWithContainment(
         string source,
         IReadOnlyList<CreateContextEntityRequest> requests,
-        TopologyInputs? topologyInputs = null)
+        TopologyInputs? topologyInputs = null,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         ArgumentNullException.ThrowIfNull(requests);
         if (requests.Count == 0) throw new ArgumentException("At least one file entity is required.", nameof(requests));
@@ -268,6 +273,7 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
         var entities = new List<ContextEntityDto>(requests.Count);
         foreach (CreateContextEntityRequest request in requests)
         {
+            ct.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(request.EntityType)) throw new InvalidDataException("An entity type is required.");
             if (string.IsNullOrWhiteSpace(request.Name)) throw new InvalidDataException("An entity name is required.");
             entities.Add(new ContextEntityDto
@@ -284,8 +290,10 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
 
         lock (_gate)
         {
+            ct.ThrowIfCancellationRequested();
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
+            ct.ThrowIfCancellationRequested();
             if (IsIsolatedRepoStage)
             {
                 if (!source.StartsWith(_stageScope!, StringComparison.Ordinal) || source.Length == _stageScope!.Length ||
@@ -304,6 +312,7 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
 
             for (int i = 0; i < entities.Count; i++)
             {
+                ct.ThrowIfCancellationRequested();
                 ContextEntityDto entity = entities[i];
                 using SqliteCommand insert = connection.CreateCommand();
                 insert.Transaction = transaction;
@@ -336,12 +345,17 @@ VALUES ($id, $from, 'CONTAINS', $to, NULL, $source, $created);";
                 RecordStageMembership(connection, transaction, "CONTAINS", relationId, source);
             }
 
+            ct.ThrowIfCancellationRequested();
             if (topologyInputs != null)
             {
                 UpsertTopologyInputRow(connection, transaction, source, entities[0].Id, topologyInputs);
                 RecordStageMembership(connection, transaction, "topology", entities[0].Id, source);
             }
 
+            BeforeFileProjectionCommitForTests?.Invoke(source);
+            // Everything for this source (old-row deletion, new entities, edges and
+            // topology inputs) rolls back together if stop wins before commit.
+            ct.ThrowIfCancellationRequested();
             transaction.Commit();
         }
 
