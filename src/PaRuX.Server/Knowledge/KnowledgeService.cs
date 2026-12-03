@@ -774,11 +774,9 @@ public static class KnowledgeEndpoints
         app.MapPost("/api/v1/knowledge/sources/{id}/pause", (string id, KnowledgeJobService svc) => svc.Pause(id) ? Results.NoContent() : Results.NotFound()).RequireDesktopOwner();
         app.MapPost("/api/v1/knowledge/sources/{id}/resume", (string id, KnowledgeJobService svc) => svc.Resume(id) ? Results.NoContent() : Results.NotFound()).RequireDesktopOwner();
         app.MapPost("/api/v1/knowledge/sources/{id}/cancel", (string id, KnowledgeJobService svc) => svc.Cancel(id) ? Results.NoContent() : Results.NotFound()).RequireDesktopOwner();
-        app.MapGet("/api/v1/knowledge/sources/{id}/status", (string id, KnowledgeJobService svc) =>
-        {
-            var (files, chunks) = svc.Index.Stats(id);
-            return Results.Ok(new { job = svc.Status(id), files, chunks, problems = svc.Index.Problems(id) });
-        });
+        app.MapGet("/api/v1/knowledge/sources/{id}/status",
+            (string id, KnowledgeJobService svc, HttpContext http) =>
+                KnowledgeSourceStatusResponse.Create(http, id, svc.Index, svc.Status(id)));
         static IResult IndexBusy() => Results.Conflict(new { error = KnowledgeIndexBusyException.UserMessage, code = "knowledge_index_busy" });
         app.MapDelete("/api/v1/knowledge/sources/{id}", (string id, KnowledgeJobService svc) =>
         {

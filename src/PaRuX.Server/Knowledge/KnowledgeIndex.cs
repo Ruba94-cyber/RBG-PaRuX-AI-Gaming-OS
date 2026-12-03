@@ -797,6 +797,19 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
         return list;
     }
 
+    /// <summary>Whether this source still has cached rows from a withheld archive extractor. No files are opened.</summary>
+    internal bool HasWithheldArchiveRows(string sourceId)
+    {
+        EnsureSchema();
+        lock (_gate)
+        {
+            using SqliteConnection c = Open();
+            return Convert.ToInt64(Scalar(c, @"SELECT EXISTS (
+SELECT 1 FROM kn_files WHERE source_id=$source AND extractor IN ($v1,$v2,$v3));",
+                ("$source", sourceId), ("$v1", PriorArchive), ("$v2", PriorVisibleWorkbookArchive), ("$v3", PriorTypedMemberArchive))) != 0;
+        }
+    }
+
     public (int files, int chunks) Stats(string sourceId)
     {
         EnsureSchema();

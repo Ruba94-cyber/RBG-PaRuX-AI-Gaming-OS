@@ -101,6 +101,10 @@ namespace PaRuX.Views
                         ? " · " + current : string.Empty;
                 ui.Status.Text = stateText + " · " + st.Files + KT(" documents", " documenti")
                     + ", " + st.Chunks + KT(" passages", " passaggi") + counts + location;
+                if (st.ArchiveCacheGuidance == KnowledgeArchiveCacheGuidance.RescanRequired)
+                    ui.Status.Text += "\n" + KT(
+                        "Some archive results are hidden until you rescan this source. Source files have not been changed.",
+                        "Alcuni risultati degli archivi restano nascosti finché non esegui una nuova indicizzazione di questa fonte. I file originali non sono stati modificati.");
                 ui.Progress.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
                 // Only claim a real percentage when the PDF parser supplies
                 // concrete page/total counts. Folder traversal has no total.
