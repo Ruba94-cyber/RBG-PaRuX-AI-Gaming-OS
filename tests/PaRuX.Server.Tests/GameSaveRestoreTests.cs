@@ -115,6 +115,60 @@ public sealed class GameSaveRestoreTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task A_save_appearing_after_the_safety_snapshot_is_never_overwritten(bool earlierWrite)
+    {
+        if (earlierWrite)
+            File.WriteAllText(Path.Combine(_source, "a-first.dat"), "archived first slot");
+        File.WriteAllText(Path.Combine(_source, "b-new.dat"), "archived later slot");
+        var backup = await Make().CreateAsync(new GameSaveBackupRequest(_source, "Owned fixture"), default);
+        string target = Directory.CreateDirectory(Path.Combine(_root, "NewSaves")).FullName;
+        string first = Path.Combine(target, "a-first.dat");
+        string late = Path.Combine(target, "b-new.dat");
+        if (earlierWrite) File.WriteAllText(first, "pre-restore first slot");
+
+        bool appeared = false;
+        bool ObserveOrdinaryLocalWriter()
+        {
+            // Observe after backup and staged write admission, not merely
+            // before the restore call when the path would be an overwrite.
+            bool now = earlierWrite
+                ? File.ReadAllText(first) == "archived first slot"
+                : Directory.EnumerateDirectories(target, ".parux-restore-*").Any();
+            if (!appeared && now)
+            {
+                using var fresh = new FileStream(late, FileMode.CreateNew);
+                fresh.Write("fresh user save"u8);
+                appeared = true;
+            }
+            return false; // no Gaming takeover: only an ordinary new file
+        }
+
+        var service = new GameSaveBackupService(_backups, ObserveOrdinaryLocalWriter, () => CancellationToken.None);
+        var outcome = await service.RestoreAsync(backup.Id, new GameSaveRestoreRequest(target, true), default);
+
+        Assert.True(appeared);
+        Assert.Equal("fresh user save", File.ReadAllText(late));
+        Assert.False(outcome.Success);
+        Assert.Equal(earlierWrite ? 1 : 0, outcome.FilesWritten);
+        Assert.Empty(Directory.GetDirectories(target, ".parux-restore-*"));
+        Assert.True((await Make().VerifyAsync(backup.Id, default)).Valid);
+        if (earlierWrite)
+        {
+            Assert.Equal("archived first slot", File.ReadAllText(first));
+            Assert.Contains("Partial restore", outcome.Message);
+            string preserved = Assert.IsType<string>(outcome.PreRestoreBackupId);
+            Assert.True((await Make().VerifyAsync(preserved, default)).Valid);
+        }
+        else
+        {
+            Assert.Null(outcome.PreRestoreBackupId);
+            Assert.Contains("No save file was written", outcome.Message);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Destination_type_conflict_is_refused_before_any_save_is_written(bool parentIsFile)
     {
         var service = Make();

@@ -355,7 +355,8 @@ public sealed partial class GameSaveBackupService
             if (!plan.Ok) return new(id, false, plan.Message, 0, null);
             string target = Path.GetFullPath(request.TargetFolder);
             Manifest manifest = ReadManifest(id)!;
-            var changed = plan.Items.Where(i => i.Action != "unchanged").Select(i => i.Name).ToHashSet(StringComparer.Ordinal);
+            var changed = plan.Items.Where(i => i.Action is "create" or "overwrite")
+                .ToDictionary(i => i.Name, i => i.Action == "overwrite", StringComparer.Ordinal);
             if (changed.Count == 0) return new(id, true, plan.Message, 0, null);
 
             // Safety copy of what is there now. Without it nothing is overwritten.
@@ -391,11 +392,11 @@ public sealed partial class GameSaveBackupService
             {
                 string zipPath = Path.Combine(_root, "save-" + id + ".zip");
                 Directory.CreateDirectory(staging);
-                var staged = new List<(string Staged, string Dest, Item Item)>();
+                var staged = new List<(string Staged, string Dest, Item Item, bool Overwrite)>();
                 await using (var file = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous))
                 using (var zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true))
                 {
-                    foreach (Item item in manifest.Items.Where(i => changed.Contains(i.Name)))
+                    foreach (Item item in manifest.Items.Where(i => changed.ContainsKey(i.Name)))
                     {
                         linked.Token.ThrowIfCancellationRequested();
                         ZipArchiveEntry? entry = zip.GetEntry(item.Name);
@@ -421,11 +422,11 @@ public sealed partial class GameSaveBackupService
                         }
                         if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(item.Sha256, StringComparison.OrdinalIgnoreCase))
                             return new(id, false, "A file failed the SHA-256 check; nothing was changed.", 0, preId);
-                        staged.Add((temp, dest, item));
+                        staged.Add((temp, dest, item, changed[item.Name]));
                     }
                 }
 
-                foreach (var (stagedPath, dest, item) in staged)
+                foreach (var (stagedPath, dest, item, overwrite) in staged)
                 {
                     linked.Token.ThrowIfCancellationRequested();
                     if (_gaming()) throw new OperationCanceledException("Gaming started during restore.");
@@ -435,7 +436,9 @@ public sealed partial class GameSaveBackupService
                     if (HasDestinationTypeConflict(target, dest))
                         return Stopped("A file or folder appeared at an incompatible restore path.");
                     Directory.CreateDirectory(dir!);
-                    File.Move(stagedPath, dest, overwrite: true);
+                    // A planned create never authorizes replacing a new save
+                    // that appeared after the pre-restore safety snapshot.
+                    File.Move(stagedPath, dest, overwrite);
                     written++;
                     if (!string.Equals(await HashFileAsync(dest, linked.Token), item.Sha256, StringComparison.OrdinalIgnoreCase))
                         return Stopped("A restored file failed its post-restore SHA-256 check.");
