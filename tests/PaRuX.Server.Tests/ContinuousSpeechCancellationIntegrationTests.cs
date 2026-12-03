@@ -86,6 +86,57 @@ public sealed class ContinuousSpeechCancellationIntegrationTests : IAsyncLifetim
         Assert.Equal(new[] { 0, 1, 2 }, _worker.SequencesFor(followupId));
     }
 
+    [Theory]
+    [InlineData("synthetic timeout", "speech_timeout", "The local speech engine took too long. Try a shorter text or retry.")]
+    [InlineData("synthetic provider failure", "speech_failed", "The local speech engine could not complete this request. Try again.")]
+    [InlineData("synthetic Gaming interruption", "gaming_active", "Gaming Mode interrupted local speech. Retry after leaving Gaming Mode.")]
+    public async Task Worker_failure_after_audio_is_typed_and_does_not_taint_the_followup(
+        string scenario, string errorCode, string publicMessage)
+    {
+        using HttpRequestMessage firstRequest = CreateRequest(scenario);
+        using HttpResponseMessage firstResponse = await _client.SendAsync(firstRequest, HttpCompletionOption.ResponseHeadersRead);
+        firstResponse.EnsureSuccessStatusCode(); // headers already committed by start/audio
+        string firstId = firstResponse.Headers.GetValues("X-PaRuX-Request-Id").Single();
+        await using Stream firstStream = await firstResponse.Content.ReadAsStreamAsync();
+        using var firstReader = new StreamReader(firstStream);
+
+        Assert.Collection(await ReadToEndAsync(firstReader),
+            frame => AssertFrame(frame, firstId, "start", 0),
+            frame => AssertFrame(frame, firstId, "audio", 1),
+            frame =>
+            {
+                AssertFrame(frame, firstId, "error", 2);
+                Assert.Equal(errorCode, frame.ErrorCode);
+                Assert.Equal(publicMessage, frame.Error);
+                Assert.Empty(frame.Base64Data);
+            });
+
+        using HttpRequestMessage followupRequest = CreateRequest("synthetic follow-up");
+        using HttpResponseMessage followupResponse = await _client.SendAsync(followupRequest, HttpCompletionOption.ResponseHeadersRead);
+        followupResponse.EnsureSuccessStatusCode();
+        string followupId = followupResponse.Headers.GetValues("X-PaRuX-Request-Id").Single();
+        Assert.NotEqual(firstId, followupId);
+        await using Stream followupStream = await followupResponse.Content.ReadAsStreamAsync();
+        using var followupReader = new StreamReader(followupStream);
+        SpeechStreamFrame[] frames = await ReadToEndAsync(followupReader);
+        Assert.Collection(frames,
+            frame => AssertFrame(frame, followupId, "start", 0),
+            frame => AssertFrame(frame, followupId, "audio", 1),
+            frame => AssertFrame(frame, followupId, "done", 2));
+        Assert.All(frames, frame => Assert.Null(frame.ErrorCode));
+    }
+
+    [Fact]
+    public async Task Invalid_request_keeps_its_actionable_message_before_stream_start()
+    {
+        using HttpRequestMessage request = CreateRequest(" ");
+        using HttpResponseMessage response = await _client.SendAsync(request);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.False(response.Headers.Contains("X-PaRuX-Request-Id"));
+        using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("text is required.", body.RootElement.GetProperty("error").GetString());
+    }
+
     private static HttpRequestMessage CreateRequest(string text = "synthetic cancellation test") => new(
         HttpMethod.Post,
         "/api/v2/speech/synthesize/stream")
@@ -139,6 +190,10 @@ public sealed class ContinuousSpeechCancellationIntegrationTests : IAsyncLifetim
             await Emit("audio", 1, cancellationToken).ConfigureAwait(false);
             if (call == 1)
             {
+                const string internalDetail = "fixture-internal-provider-detail";
+                if (request.Text == "synthetic timeout") throw new TimeoutException(internalDetail);
+                if (request.Text == "synthetic provider failure") throw new InvalidOperationException(internalDetail);
+                if (request.Text == "synthetic Gaming interruption") throw new SpeechUnavailableDuringGamingException(internalDetail);
                 FirstAudioObserved.TrySetResult();
                 try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

@@ -58,5 +58,8 @@ public sealed class SpeechStreamFrame
     public int Samples { get; set; }
     public long TtfaMilliseconds { get; set; }
     public double DurationSeconds { get; set; }
+    /// <summary>Optional stable classification for a terminal error; older servers may omit it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ErrorCode { get; set; }
     public string? Error { get; set; }
 }

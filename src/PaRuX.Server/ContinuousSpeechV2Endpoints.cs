@@ -35,7 +35,14 @@ public static class ContinuousSpeechV2Endpoints
             int lastSequence = 0;
             try
             {
-                _ = SpeechStreamingProtocol.NormalizeVoice(request);
+                try { _ = SpeechStreamingProtocol.NormalizeVoice(request); }
+                catch (InvalidDataException ex)
+                {
+                    // Only this validation emits fixed, safe descriptions of submitted request fields.
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    await context.Response.WriteAsJsonAsync(new { error = ex.Message }, ct);
+                    return;
+                }
                 if (runtime.GamingMode)
                 {
                     context.Response.StatusCode = StatusCodes.Status409Conflict;
@@ -90,21 +97,23 @@ public static class ContinuousSpeechV2Endpoints
             {
                 await TextRuntimeUnavailableResponse.TryWriteAsync(context.Response, ex, CancellationToken.None);
             }
-            catch (InvalidDataException ex) when (!context.Response.HasStarted)
+            catch (Exception ex) when (!ct.IsCancellationRequested && !context.RequestAborted.IsCancellationRequested)
             {
-                context.Response.StatusCode = StatusCodes.Status400BadRequest;
-                await context.Response.WriteAsJsonAsync(new { error = ex.Message }, CancellationToken.None);
-            }
-            catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
-            {
+                (string code, string message) = ex switch
+                {
+                    TimeoutException => ("speech_timeout", "The local speech engine took too long. Try a shorter text or retry."),
+                    SpeechUnavailableDuringGamingException => (UnavailableDuringGamingException.ErrorCode, "Gaming Mode interrupted local speech. Retry after leaving Gaming Mode."),
+                    _ => ("speech_failed", "The local speech engine could not complete this request. Try again.")
+                };
                 if (!context.Response.HasStarted)
                 {
-                    context.Response.StatusCode = ex is InvalidDataException
-                        ? StatusCodes.Status400BadRequest
-                        : ex is InvalidOperationException && runtime.GamingMode
-                            ? StatusCodes.Status409Conflict
+                    context.Response.StatusCode = ex is SpeechUnavailableDuringGamingException ||
+                        (ex is InvalidOperationException && runtime.GamingMode)
+                        ? StatusCodes.Status409Conflict
+                        : ex is InvalidDataException
+                            ? StatusCodes.Status400BadRequest
                             : StatusCodes.Status503ServiceUnavailable;
-                    await context.Response.WriteAsJsonAsync(new { error = ex.Message }, CancellationToken.None);
+                    await context.Response.WriteAsJsonAsync(new { error = message, errorCode = code }, ct);
                     return;
                 }
 
@@ -118,8 +127,9 @@ public static class ContinuousSpeechV2Endpoints
                         SampleRate = SpeechStreamingProtocol.SampleRate,
                         Channels = SpeechStreamingProtocol.Channels,
                         Format = SpeechStreamingProtocol.Format,
-                        Error = Trim(ex.Message)
-                    }, CancellationToken.None).ConfigureAwait(false);
+                        ErrorCode = code,
+                        Error = message
+                    }, ct).ConfigureAwait(false);
                 }
                 catch { }
             }
@@ -134,11 +144,5 @@ public static class ContinuousSpeechV2Endpoints
         string json = JsonSerializer.Serialize(frame, StreamJson);
         await response.WriteAsync(json + "\n", cancellationToken).ConfigureAwait(false);
         await response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static string Trim(string? value)
-    {
-        string text = (value ?? string.Empty).Trim();
-        return text.Length <= 800 ? text : text[..800] + "…";
     }
 }
