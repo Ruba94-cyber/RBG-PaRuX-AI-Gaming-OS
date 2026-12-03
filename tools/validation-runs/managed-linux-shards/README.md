@@ -71,6 +71,30 @@ python3 tools/validation-runs/managed-linux-shards/test_run.py -v
 See [.NET CLI with VSTest](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-test-vstest)
 for the discovery, exact filter, and TRX command conventions.
 
+## Optional trusted PowerShell 7
+
+For a batch that requires PowerShell 7, add both options from the trusted
+local tool record:
+
+```text
+--pwsh /absolute/canonical/path/to/pwsh --pwsh-sha256 <known-executable-sha256>
+```
+
+The executable must be a regular, executable, nonlinked file named `pwsh`.
+Each phase exposes just that verified executable via a private PATH entry;
+the executable's installation directory and caller's ambient PATH are not
+added. The harness rechecks the executable bytes through the run and around
+merge. This is an executable pin, not an independent audit or hash of the
+PowerShell installation, its libraries, or additional modules.
+
+The absolute executable path and SHA-256 become part of the discovery plan
+and batch identity. Reuse the same two options for every continuation and
+when merging those batches. Previously collected v3 batches without a
+PowerShell override remain valid in their own no-override profile; omit
+both options when merging them. No-override and pinned batches, or batches
+with different pinned paths/hashes, cannot be merged or promoted to each
+other. The default allowlisted system PATH is unchanged.
+
 ## Continue from a stable shard and combine batches
 
 `--start-shard N` is a **1-based ordinal in the complete discovery plan**.
@@ -78,9 +102,10 @@ Using it does not omit the earlier cases from the inventory or renumber the
 later shards. Pair it with `--max-shards K` to run at most K consecutive
 shards, for example `--run --start-shard 1 --max-shards 10` and then
 `--run --start-shard 11 --max-shards 10`. Keep exactly the same
-`--rows-per-shard` setting, both artifact hashes, commit and canonical
-checkout path. Read the prior batch result before choosing a continuation: a time
-or evidence cap may have attempted fewer than K shards. Individual offset
+`--rows-per-shard` setting, both artifact hashes, commit, canonical checkout
+path and optional PowerShell profile. Read the prior batch result before
+choosing a continuation: a time or evidence cap may have attempted fewer
+than K shards. Individual offset
 batches cannot certify the entire suite.
 
 To combine completed, disjoint plan batches, supply their **original run

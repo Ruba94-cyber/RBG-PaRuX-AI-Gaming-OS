@@ -3,6 +3,7 @@ import hashlib
 import json
 import uuid
 import os
+import shutil
 from pathlib import Path
 import tempfile
 import subprocess
@@ -206,8 +207,67 @@ class ShardEvidence(unittest.TestCase):
         b, _, _ = shards.build_plan(scope, 120, "a" * 40, "b" * 64, "d" * 64)
         self.assertNotEqual(a, b)
 
+    def make_pwsh(self, name="explicit"):
+        root = Path(self.temp.name) / name
+        root.mkdir()
+        tool = root / "pwsh"
+        body = b"#!/bin/sh\nprintf 'synthetic local shell'\n"
+        tool.write_bytes(body)
+        tool.chmod(0o700)
+        return tool, hashlib.sha256(body).hexdigest()
+
+    def test_pwsh_requires_both_arguments_canonical_executable_and_exact_current_bytes(self):
+        tool, digest = self.make_pwsh()
+        self.assertIsNone(shards.requested_pwsh(None, None))
+        for path, checksum in [(tool, None), (None, digest), (Path("relative/pwsh"), digest),
+                               (tool, "not-a-hash"), (tool.with_name("other"), digest)]:
+            with self.subTest(path=path, checksum=checksum), self.assertRaises(ValueError):
+                shards.requested_pwsh(path, checksum)
+        profile = shards.requested_pwsh(tool, digest)
+        self.assertEqual(shards.verify_pwsh(profile), tool)
+        tool.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, "must be canonical"):
+            shards.verify_pwsh(profile)
+        tool.chmod(0o700)
+        tool.write_bytes(b"edited")
+        with self.assertRaisesRegex(ValueError, "SHA-256 differs"):
+            shards.verify_pwsh(profile)
+
+    def test_pwsh_link_input_is_rejected_and_dispatch_exposes_only_the_verified_tool(self):
+        tool, digest = self.make_pwsh()
+        (tool.parent / "unrelated-executable").write_text("not an approved tool")
+        outside = Path(self.temp.name) / "alias"
+        outside.mkdir()
+        linked = outside / "pwsh"
+        linked.symlink_to(tool)
+        with self.assertRaisesRegex(ValueError, "must be canonical"):
+            shards.verify_pwsh(shards.requested_pwsh(linked, digest))
+        phase = Path(self.temp.name) / "phase"
+        phase.mkdir()
+        env = shards.harness_env(Path("/known/dotnet"), phase, Path("/checkout"), shards.requested_pwsh(tool, digest))
+        dispatch = phase / "explicit-tools" / "pwsh"
+        self.assertEqual(Path(shutil.which("pwsh", path=env["PATH"])), dispatch)
+        self.assertEqual(dispatch.resolve(), tool)
+        self.assertEqual(set(dispatch.parent.iterdir()), {dispatch})
+        self.assertNotIn(str(tool.parent), env["PATH"].split(":"))
+        self.assertNotIn(str(outside), env["PATH"].split(":"))
+
+    def test_pwsh_profile_changes_plan_and_no_override_keeps_the_original_v3_hash(self):
+        scope = shards.discovery(listing(M, S, B + ".Second"))
+        standard, groups, _ = shards.build_plan(scope, 1, "a" * 40, "b" * 64, "c" * 64)
+        legacy_descriptor = [shards.BATCH_SCHEMA, "a" * 40, "b" * 64, "c" * 64, 1, groups, sorted(scope.items())]
+        legacy_digest = hashlib.sha256(json.dumps(legacy_descriptor, ensure_ascii=True,
+                                                  separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(standard, legacy_digest)
+        tool, digest = self.make_pwsh()
+        first, _, _ = shards.build_plan(scope, 1, "a" * 40, "b" * 64, "c" * 64, shards.requested_pwsh(tool, digest))
+        other, _ = self.make_pwsh("second")
+        second, _, _ = shards.build_plan(scope, 1, "a" * 40, "b" * 64, "c" * 64, shards.requested_pwsh(other, digest))
+        edited, _, _ = shards.build_plan(scope, 1, "a" * 40, "b" * 64, "c" * 64, shards.requested_pwsh(tool, "f" * 64))
+        self.assertEqual(len({standard, first, second, edited}), 4)
+
     def make_batch(self, number, rows, reported=None, terminal=True, commit="a" * 40, digest="b" * 64,
-                   mvc_digest="e" * 64,
+                   mvc_digest="e" * 64, pwsh_profile=None,
                    displays=(M, S, B + ".Second")):
         root = Path(self.temp.name)
         repo = root / "synthetic-repo"
@@ -219,7 +279,7 @@ class ShardEvidence(unittest.TestCase):
         disc.mkdir()
         (disc / "run.log").write_text(listing_text)
         counts = shards.discovery(listing_text)
-        plan_id, groups, _ = shards.build_plan(counts, 1, commit, digest, mvc_digest)
+        plan_id, groups, _ = shards.build_plan(counts, 1, commit, digest, mvc_digest, pwsh_profile)
         phase = batch / f"shard-{number:03d}"
         phase.mkdir()
         states = shards.Counter(state for _, state in rows)
@@ -247,11 +307,29 @@ class ShardEvidence(unittest.TestCase):
                        "console_sha256": hashlib.sha256((phase / "run.log").read_bytes()).hexdigest(),
                        "trx_sha256": hashlib.sha256((phase / "result.trx").read_bytes()).hexdigest(),
                        "process": {"exit": int(bool(failed)), "abort": None}}]}
+        if pwsh_profile is not None:
+            summary["pwsh"] = pwsh_profile
         (batch / "summary.json").write_text(json.dumps(summary))
         return batch, repo
 
-    def merge(self, roots, repo):
-        return shards.merge_batches(roots, repo, "a" * 40, "b" * 64, "e" * 64, 1)
+    def merge(self, roots, repo, pwsh_profile=None):
+        return shards.merge_batches(roots, repo, "a" * 40, "b" * 64, "e" * 64, 1, pwsh_profile)
+
+    def test_same_pinned_profile_merges_but_never_mixes_with_legacy_no_override(self):
+        tool, sha = self.make_pwsh()
+        pinned = shards.requested_pwsh(tool, sha)
+        first, repo = self.make_batch(1, [(M, "Passed"), (S, "Passed")], pwsh_profile=pinned)
+        second, _ = self.make_batch(2, [(B + ".Second", "Passed")], pwsh_profile=pinned)
+        legacy, _ = self.make_batch(2, [(B + ".Second", "Passed")])
+        other, _ = self.make_batch(2, [(B + ".Second", "Passed")],
+                                   pwsh_profile=shards.requested_pwsh(tool, "f" * 64))
+        report, complete = self.merge([first, second], repo, pinned)
+        self.assertTrue(complete)
+        self.assertEqual(report["pwsh"], pinned)
+        for paths, profile in [([first, legacy], pinned), ([first, second], None), ([first, other], pinned)]:
+            with self.subTest(paths=paths, profile=profile), self.assertRaisesRegex(ValueError, "nonmergeable"):
+                self.merge(paths, repo, profile)
+
 
     def test_nonoverlapping_offsets_merge_in_any_order_but_missing_shards_do_not_pass(self):
         one, repo = self.make_batch(1, [(M, "Passed"), (S, "Passed")])

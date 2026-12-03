@@ -24,6 +24,7 @@ MVC_PROJECTS = {name: Path("src") / name / (name + ".csproj")
 MVC_KEY = re.compile(r"(PaRuX\.(?:Server|Contracts|Intelligence)), "
                      r"Version=((?:[0-9]{1,5}\.){3}[0-9]{1,5}), Culture=neutral, PublicKeyToken=null")
 MAX_MVC_MANIFEST = 8 * 1024
+MAX_PWSH_BINARY = 32 * 1024 * 1024
 # A small number of existing characterization suites use the global namespace.
 # Both forms are constrained to literal CLR identifiers, never filter syntax.
 FQN = r"(?:PaRuX\.Server\.Tests(?:\.[A-Za-z_][A-Za-z0-9_]*){2,}|[A-Z][A-Za-z0-9_]*Tests\.[A-Za-z_][A-Za-z0-9_]*)"
@@ -207,7 +208,7 @@ def process(command, cwd, env, log, timeout):
                 finish_group()
 
 
-def harness_env(dotnet, phase, repo):
+def harness_env(dotnet, phase, repo, pwsh_profile=None):
     paths = {key: phase / value for key, value in {
         "HOME": "home", "TMPDIR": "tmp", "XDG_DATA_HOME": "xdg-data", "XDG_CACHE_HOME": "xdg-cache",
         "XDG_CONFIG_HOME": "xdg-config", "XDG_STATE_HOME": "xdg-state", "DOTNET_CLI_HOME": "dotnet",
@@ -218,8 +219,15 @@ def harness_env(dotnet, phase, repo):
     # ASP.NET Core checks this explicit setting before its manifest/key fallback.
     content_roots = {"ASPNETCORE_TEST_CONTENTROOT_" + name.upper().replace(".", "_"):
                      str(repo / relative.parent) for name, relative in MVC_PROJECTS.items()}
+    search_path = f"{dotnet.parent}:/usr/bin:/bin"
+    if pwsh_profile is not None:
+        executable = verify_pwsh(pwsh_profile)
+        tool_bin = phase / "explicit-tools"
+        tool_bin.mkdir(mode=0o700)
+        (tool_bin / "pwsh").symlink_to(executable)
+        search_path = f"{tool_bin}:{search_path}"
     return {**{key: str(path) for key, path in paths.items()}, **content_roots,
-            "PATH": f"{dotnet.parent}:/usr/bin:/bin", "DOTNET_ROOT": str(dotnet.parent),
+            "PATH": search_path, "DOTNET_ROOT": str(dotnet.parent),
             "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_PROCESSOR_COUNT": "2",
             "DOTNET_CLI_UI_LANGUAGE": "en-US", "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE": "true",
             "DOTNET_GENERATE_ASPNET_CERTIFICATE": "0", "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "0",
@@ -267,7 +275,24 @@ def validate_mvc_manifest(repo, expected_sha256):
     return expected_sha256
 
 
-def repo_snapshot(repo, revision, digest, mvc_manifest_sha256):
+def requested_pwsh(path, sha256):
+    if path is None and sha256 is None:
+        return None
+    require(path is not None and sha256 is not None and path.is_absolute() and path.name == "pwsh"
+            and re.fullmatch(r"[a-f0-9]{64}", sha256), "use --pwsh with an absolute pwsh path and --pwsh-sha256")
+    return {"path": str(path), "sha256": sha256}
+
+
+def verify_pwsh(profile):
+    path = Path(profile["path"])
+    require(path.resolve(strict=True) == path and path.is_file() and os.access(path, os.X_OK),
+            "explicit pwsh executable must be canonical, regular and executable")
+    require(hashlib.sha256(bounded_artifact(path, MAX_PWSH_BINARY)).hexdigest() == profile["sha256"],
+            "explicit pwsh SHA-256 differs from supplied tool record")
+    return path
+
+
+def repo_snapshot(repo, revision, digest, mvc_manifest_sha256, pwsh_profile=None):
     require(checked_git(repo, ["rev-parse", "--show-toplevel"]) == str(repo), "not the checkout root")
     require(checked_git(repo, ["rev-parse", "HEAD"]) == revision, "checkout HEAD differs from requested full commit")
     require(not checked_git(repo, ["status", "--porcelain=v1", "--untracked-files=normal"]), "checkout is not clean")
@@ -277,13 +302,19 @@ def repo_snapshot(repo, revision, digest, mvc_manifest_sha256):
     require(hashlib.sha256(bounded_artifact(repo / ASSEMBLY, MAX_BINARY)).hexdigest() == digest,
             "compiled test assembly SHA-256 differs from supplied build record")
     validate_mvc_manifest(repo, mvc_manifest_sha256)
+    if pwsh_profile is not None:
+        verify_pwsh(pwsh_profile)
 
 
-def build_plan(found, rows_per_shard, commit, assembly_sha256, mvc_manifest_sha256):
+def build_plan(found, rows_per_shard, commit, assembly_sha256, mvc_manifest_sha256, pwsh_profile=None):
     groups, classes = make_plan(found, rows_per_shard)
     require(len(groups) <= 300, "discovered scope exceeds maximum planning shard count")
-    encoded = json.dumps([BATCH_SCHEMA, commit, assembly_sha256, mvc_manifest_sha256, rows_per_shard,
-                          groups, sorted(found.items())], ensure_ascii=True, separators=(",", ":"))
+    identity = [BATCH_SCHEMA, commit, assembly_sha256, mvc_manifest_sha256, rows_per_shard,
+                groups, sorted(found.items())]
+    # No override remains the original v3 profile, including its plan digest.
+    if pwsh_profile is not None:
+        identity.append(["pwsh", pwsh_profile["path"], pwsh_profile["sha256"]])
+    encoded = json.dumps(identity, ensure_ascii=True, separators=(",", ":"))
     digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
     return digest, groups, classes
 
@@ -339,7 +370,7 @@ def no_duplicate_json_fields(items):
     return result
 
 
-def merge_batches(paths, repo, commit, assembly_sha256, mvc_manifest_sha256, rows_per_shard):
+def merge_batches(paths, repo, commit, assembly_sha256, mvc_manifest_sha256, rows_per_shard, pwsh_profile=None):
     require(1 <= len(paths) <= 64, "evidence batch count outside merge bounds")
     combined, identifiers, roots = {}, set(), set()
     common_found, common_plan = None, None
@@ -357,6 +388,7 @@ def merge_batches(paths, repo, commit, assembly_sha256, mvc_manifest_sha256, row
                 and batch.get("checkout") == str(repo) and batch.get("commit") == commit
                 and batch.get("assembly_sha256") == assembly_sha256 and batch.get("rows_per_shard") == rows_per_shard
                 and batch.get("mvc_manifest_sha256") == mvc_manifest_sha256 and batch.get("mvc_binding") == MVC_BINDING
+                and batch.get("pwsh") == pwsh_profile
                 and batch.get("selection") == "plan" and batch.get("discovery_complete") is True
                 and batch.get("discovery_process") == {"exit": 0, "abort": None}, "mixed or nonmergeable batch identity")
         identifier = batch.get("batch_id")
@@ -371,7 +403,7 @@ def merge_batches(paths, repo, commit, assembly_sha256, mvc_manifest_sha256, row
         require(any(line.startswith(f"Test run for {repo / ASSEMBLY} (") for line in discovery_log.split("\n")),
                 "raw discovery used a different assembly path")
         found = discovery(discovery_log)
-        plan, groups, classes = build_plan(found, rows_per_shard, commit, assembly_sha256, mvc_manifest_sha256)
+        plan, groups, classes = build_plan(found, rows_per_shard, commit, assembly_sha256, mvc_manifest_sha256, pwsh_profile)
         require(batch.get("plan_id") == plan and batch.get("plan_shards") == len(groups)
                 and batch.get("discovered_rows") == found.total(), "batch disagrees with raw discovery plan")
         if common_plan is None:
@@ -420,7 +452,7 @@ def merge_batches(paths, repo, commit, assembly_sha256, mvc_manifest_sha256, row
         if item["status"] != "ABORT":
             remaining.subtract(expected)
     overall = {"mode": "merge", "schema": BATCH_SCHEMA, "commit": commit, "assembly_sha256": assembly_sha256,
-               "mvc_manifest_sha256": mvc_manifest_sha256, "mvc_binding": MVC_BINDING,
+               "mvc_manifest_sha256": mvc_manifest_sha256, "mvc_binding": MVC_BINDING, "pwsh": pwsh_profile,
                "checkout": str(repo), "native_certification": "NOT RUN", "plan_id": common_plan,
                "plan_shards": len(groups), "discovered_rows": common_found.total(),
                "batch_ids": sorted(identifiers), "shards": items}
@@ -432,6 +464,7 @@ def run(args):
     require(sys.platform == "linux", "this harness supports Linux only")
     os.umask(0o077)
     repo = args.checkout.resolve(strict=True)
+    pwsh_profile = requested_pwsh(args.pwsh, args.pwsh_sha256)
     require(re.fullmatch(r"[a-f0-9]{40}", args.commit) and re.fullmatch(r"[a-f0-9]{64}", args.assembly_sha256)
             and re.fullmatch(r"[a-f0-9]{64}", args.mvc_manifest_sha256),
             "expected exact full Git commit, test assembly SHA-256 and MVC test manifest SHA-256")
@@ -444,14 +477,14 @@ def run(args):
             "merge mode does not execute .NET or select shards")
     if args.merge_evidence:
         try:
-            repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256)
+            repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256, pwsh_profile)
             summary, complete = merge_batches(args.merge_evidence, repo, args.commit, args.assembly_sha256,
-                                              args.mvc_manifest_sha256, args.rows_per_shard)
-            repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256)
+                                              args.mvc_manifest_sha256, args.rows_per_shard, pwsh_profile)
+            repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256, pwsh_profile)
         except (ValueError, OSError, ET.ParseError, subprocess.SubprocessError) as error:
             summary, complete = {"mode": "merge", "schema": BATCH_SCHEMA, "commit": args.commit,
                                  "assembly_sha256": args.assembly_sha256, "mvc_manifest_sha256": args.mvc_manifest_sha256,
-                                 "suite_result": "ABORT", "native_certification": "NOT RUN",
+                                 "pwsh": pwsh_profile, "suite_result": "ABORT", "native_certification": "NOT RUN",
                                  "successful_suite_complete": False, "error": str(error)}, False
         work = Path(tempfile.mkdtemp(prefix="parux-managed-shards-merge-", dir="/tmp"))
         summary_path = work / "summary.json"
@@ -466,7 +499,7 @@ def run(args):
     print(f"Evidence: {summary_path}", flush=True)
     overall = {"mode": "run" if args.run else "dry plan", "commit": args.commit,
                "assembly_sha256": args.assembly_sha256, "mvc_manifest_sha256": args.mvc_manifest_sha256,
-               "mvc_binding": MVC_BINDING, "native_certification": "NOT RUN",
+               "mvc_binding": MVC_BINDING, "pwsh": pwsh_profile, "native_certification": "NOT RUN",
                "suite_result": "ABORT", "discovery_complete": False, "all_discovered_rows_accounted": False,
                "successful_suite_complete": False, "schema": BATCH_SCHEMA, "batch_id": uuid.uuid4().hex,
                "checkout": str(repo), "start_shard": args.start_shard, "rows_per_shard": args.rows_per_shard,
@@ -475,19 +508,20 @@ def run(args):
         summary_path.write_text(json.dumps(overall, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     save()
     try:
-        repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256)
+        repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256, pwsh_profile)
         list_phase = work / "discover"
         list_phase.mkdir(mode=0o700)
         common = [str(dotnet), "test", str(repo / PROJECT), "-c", "Release", "--no-build", "--no-restore"]
-        result = process([*common, "--list-tests"], list_phase, harness_env(dotnet, list_phase, repo),
+        result = process([*common, "--list-tests"], list_phase, harness_env(dotnet, list_phase, repo, pwsh_profile),
                          list_phase / "run.log", min(args.timeout, 120))
         overall["discovery_process"] = result
         require(result["exit"] == 0 and not result["abort"], "test discovery failed or aborted")
         discovery_bytes = bounded_artifact(list_phase / "run.log", MAX_LOG)
         found = discovery(discovery_bytes.decode("utf-8"))
-        repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256)
+        repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256, pwsh_profile)
         overall["discovery_sha256"] = hashlib.sha256(discovery_bytes).hexdigest()
-        plan_id, shards, classes = build_plan(found, args.rows_per_shard, args.commit, args.assembly_sha256, args.mvc_manifest_sha256)
+        plan_id, shards, classes = build_plan(found, args.rows_per_shard, args.commit, args.assembly_sha256, args.mvc_manifest_sha256,
+                                                      pwsh_profile)
         require(args.start_shard <= len(shards), "start shard is outside the discovered plan")
         if args.only_class:
             require(args.only_class in classes, "requested class does not exactly match discovered scope")
@@ -512,7 +546,7 @@ def run(args):
                         evidence_bytes + MAX_LOG + MAX_TRX > args.evidence_mib * 1024 * 1024):
                     overall["execution_capped"] = True
                     break
-                repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256)
+                repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256, pwsh_profile)
                 phase = work / f"shard-{index:03d}"
                 phase.mkdir(mode=0o700)
                 item = {"number": index, "classes": group, "expected_rows": expected.total(),
@@ -520,13 +554,15 @@ def run(args):
                 overall["shards"].append(item)
                 save()
                 timing = process([*common, "--filter", expression, "--logger", "trx;LogFileName=result.trx",
-                                  "--results-directory", str(phase)], phase, harness_env(dotnet, phase, repo),
+                                  "--results-directory", str(phase)], phase, harness_env(dotnet, phase, repo, pwsh_profile),
                                  phase / "run.log", min(args.timeout, max(0.001, time_limit - time.monotonic())))
                 evidence_bytes += (phase / "run.log").stat().st_size
                 trx = phase / "result.trx"
                 if trx.is_file() and not trx.is_symlink():
                     evidence_bytes += trx.stat().st_size
                 item["process"] = timing
+                if pwsh_profile is not None:
+                    verify_pwsh(pwsh_profile)
                 try:
                     proof = raw_shard(phase, expected, repo / ASSEMBLY, timing)
                     item.update(proof)
@@ -536,7 +572,7 @@ def run(args):
                 except (ValueError, OSError, ET.ParseError) as error:
                     item["evidence_problem"] = str(error)
                 save()
-            repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256)
+            repo_snapshot(repo, args.commit, args.assembly_sha256, args.mvc_manifest_sha256, pwsh_profile)
         else:
             overall["shards"] = [{"number": n, "classes": group, "expected_rows": counts.total(), "status": "NOT RUN"}
                                   for n, (group, counts, _) in enumerate(desired, args.start_shard)]
@@ -556,6 +592,8 @@ def main():
     parser.add_argument("--commit", required=True)
     parser.add_argument("--assembly-sha256", required=True)
     parser.add_argument("--mvc-manifest-sha256", required=True)
+    parser.add_argument("--pwsh", type=Path)
+    parser.add_argument("--pwsh-sha256")
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--start-shard", type=int, default=1)
     parser.add_argument("--merge-evidence", type=Path, action="append", default=[])
