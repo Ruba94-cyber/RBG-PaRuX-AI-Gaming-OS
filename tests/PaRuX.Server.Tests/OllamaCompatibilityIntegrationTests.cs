@@ -299,23 +299,38 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         """;
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat") { Content = JsonBody(requestBody) };
-        using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("application/x-ndjson", response.Content.Headers.ContentType?.MediaType);
-        await using Stream resultStream = await response.Content.ReadAsStreamAsync();
-        using var reader = new StreamReader(resultStream, Encoding.UTF8);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        HttpResponseMessage? response = null;
         var lines = new List<string>();
-        string firstFrame = Assert.IsType<string>(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
-        lines.Add(firstFrame);
-        using (JsonDocument first = JsonDocument.Parse(firstFrame))
-            Assert.Equal("answer", first.RootElement.GetProperty("message").GetProperty("content").GetString());
+        try
+        {
+            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("application/x-ndjson", response.Content.Headers.ContentType?.MediaType);
+            Stream resultStream = await response.Content.ReadAsStreamAsync(deadline.Token);
+            using var reader = new StreamReader(resultStream, Encoding.UTF8, leaveOpen: true);
+            string firstFrame = Assert.IsType<string>(
+                await reader.ReadLineAsync(deadline.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+            lines.Add(firstFrame);
+            using (JsonDocument first = JsonDocument.Parse(firstFrame))
+                Assert.Equal("answer", first.RootElement.GetProperty("message").GetProperty("content").GetString());
 
-        // The provider intentionally cannot finish until the client has observed its first frame.
-        // This fails if the adapter buffers the upstream completion before writing HTTP output.
-        await provider.UpstreamReadBlocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        provider.ReleaseRemainingEvents();
-        while (await reader.ReadLineAsync() is { } line)
-            if (!string.IsNullOrWhiteSpace(line)) lines.Add(line);
+            // The provider cannot finish until the client observes the first frame. If the
+            // adapter buffers completion before writing, only the failing test's cleanup opens the gate.
+            await provider.UpstreamReadBlocked.Task.WaitAsync(TimeSpan.FromSeconds(5), deadline.Token);
+            provider.ReleaseRemainingEvents();
+            while (await reader.ReadLineAsync(deadline.Token) is { } line)
+                if (!string.IsNullOrWhiteSpace(line)) lines.Add(line);
+        }
+        finally
+        {
+            // Own teardown even if headers, the first frame, or EOF fail. Unblock the fake
+            // before disposing the response/TestServer, including on an assertion failure.
+            Task cancel = deadline.CancelAsync();
+            provider.ReleaseRemainingEvents();
+            try { await cancel; }
+            finally { response?.Dispose(); }
+        }
 
         Assert.Equal(3, lines.Count);
         JsonDocument[] parsedFrames = lines.Select(line => JsonDocument.Parse(line)).ToArray();
@@ -333,6 +348,40 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         foreach (JsonDocument frame in parsedFrames) frame.Dispose();
         using JsonDocument forwarded = JsonDocument.Parse(Assert.IsType<string>(provider.LastRequestBody));
         Assert.True(forwarded.RootElement.GetProperty("stream").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Gated_SSE_fixture_preserves_partial_segments_and_waits_for_release()
+    {
+        using var stream = new GatedSseStream("abcde", "fghij");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        byte[] buffer = new byte[2];
+        Assert.Equal(0, await stream.ReadAsync(Memory<byte>.Empty, deadline.Token));
+        Assert.Equal(2, await stream.ReadAsync(buffer.AsMemory(), deadline.Token));
+        Assert.Equal("ab", Encoding.UTF8.GetString(buffer));
+        Assert.Equal(2, await stream.ReadAsync(buffer.AsMemory(), deadline.Token));
+        Assert.Equal("cd", Encoding.UTF8.GetString(buffer));
+        Assert.Equal(1, await stream.ReadAsync(buffer.AsMemory(), deadline.Token));
+        Assert.Equal((byte)'e', buffer[0]);
+
+        try
+        {
+            Task<int> pending = stream.ReadAsync(buffer.AsMemory(), deadline.Token).AsTask();
+            await stream.UpstreamReadBlocked.Task.WaitAsync(deadline.Token);
+            Assert.False(pending.IsCompleted);
+            stream.ReleaseRemainingEvents();
+            Assert.Equal(2, await pending.WaitAsync(deadline.Token));
+            Assert.Equal("fg", Encoding.UTF8.GetString(buffer));
+            Assert.Equal(2, await stream.ReadAsync(buffer.AsMemory(), deadline.Token));
+            Assert.Equal("hi", Encoding.UTF8.GetString(buffer));
+            Assert.Equal(1, await stream.ReadAsync(buffer.AsMemory(), deadline.Token));
+            Assert.Equal((byte)'j', buffer[0]);
+            Assert.Equal(0, await stream.ReadAsync(buffer.AsMemory(), deadline.Token));
+        }
+        finally
+        {
+            stream.ReleaseRemainingEvents();
+        }
     }
 
     [Fact]
@@ -756,7 +805,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         private readonly GatedSseStream _stream;
 
         public GatedSseProviderHandler(string firstEvent, string remainingEvents) =>
-            _stream = new GatedSseStream(firstEvent, remainingEvents);
+            _stream = new GatedSseStream(firstEvent, remainingEvents, maxBytesPerRead: 7);
 
         public TaskCompletionSource UpstreamReadBlocked => _stream.UpstreamReadBlocked;
         public string? LastRequestBody { get; private set; }
@@ -775,12 +824,15 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     {
         private readonly byte[] _firstEvent;
         private readonly byte[] _remainingEvents;
-        private int _phase;
+        private readonly int _maxBytesPerRead;
+        private int _firstOffset;
+        private int _remainingOffset;
 
-        public GatedSseStream(string firstEvent, string remainingEvents)
+        public GatedSseStream(string firstEvent, string remainingEvents, int maxBytesPerRead = int.MaxValue)
         {
             _firstEvent = Encoding.UTF8.GetBytes(firstEvent);
             _remainingEvents = Encoding.UTF8.GetBytes(remainingEvents);
+            _maxBytesPerRead = maxBytesPerRead;
         }
 
         public TaskCompletionSource UpstreamReadBlocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -789,32 +841,29 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            if (_phase == 0)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (buffer.IsEmpty) return 0;
+            if (_firstOffset < _firstEvent.Length)
+                return Copy(_firstEvent, ref _firstOffset, buffer);
+
+            if (_remainingOffset == _remainingEvents.Length) return 0;
+            if (!Release.Task.IsCompleted)
             {
-                _phase = 1;
-                return Copy(_firstEvent, buffer);
-            }
-            if (_phase == 1)
-            {
-                _phase = 2;
                 UpstreamReadBlocked.TrySetResult();
                 await Release.Task.WaitAsync(cancellationToken);
             }
-            if (_phase == 2)
-            {
-                _phase = 3;
-                return Copy(_remainingEvents, buffer);
-            }
-            return 0;
+            cancellationToken.ThrowIfCancellationRequested();
+            return Copy(_remainingEvents, ref _remainingOffset, buffer);
         }
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
             ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-        private static int Copy(byte[] source, Memory<byte> destination)
+        private int Copy(byte[] source, ref int offset, Memory<byte> destination)
         {
-            int count = Math.Min(source.Length, destination.Length);
-            source.AsMemory(0, count).CopyTo(destination);
+            int count = Math.Min(Math.Min(source.Length - offset, destination.Length), _maxBytesPerRead);
+            source.AsMemory(offset, count).CopyTo(destination);
+            offset += count;
             return count;
         }
 
