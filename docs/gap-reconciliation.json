@@ -992,5 +992,33 @@
     "review_commit": "625f43f130416620e14894e44c3392f3e2598391",
     "evidence": "Synthetic AMD/Radeon plus RTX 5080 now refuses Radeon as a replacement for the explicit CUDA launch. No native non-CUDA training support was proven.",
     "next_action": "Verify the supported genuine non-NVIDIA training backend, or record an explicit owner-backed support limitation."
+  },
+  {
+    "id": "AUD-20261201-666680f46d9fa8f7",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "c4986efd7c39e80b9e556d1874d31e43d5710ead",
+    "evidence": "The embedded and externally configured torrent transports remain in the Core selection; 267 compiled Linux cases passed in the download, transport, recovery and portable-install selection, with two explicit restart cases skipped. Orderly shutdown preserves owned staging (5d615a26); the later fix drains a stalled queue after an adapter fault. Managed fixtures do not prove a real seeded-peer transfer or native client restart.",
+    "next_action": "Run dedicated legal seeded content against the actual transports and explicit external client on Windows; record restart and correct ownership of retained bytes."
+  },
+  {
+    "id": "AUD-20261201-05f41accb941cdd5",
+    "status": "OPEN",
+    "review_commit": "497cb1d657a2d6f89d88dce33bb60ba0813c16fc",
+    "evidence": "Current scoped code and tests cover owned partial recovery and non-mutating observations of ambiguous portable installations. Clean Windows package or restart, first-run flow and rollback parity are not inferred from the 45 managed Linux passes.",
+    "next_action": "Exercise native initial setup, restartable owned downloads, denied/unavailable choices and complete rollback on authorized inert package fixtures; do not treat competitive reference names as package sources."
+  },
+  {
+    "id": "AUD-20261201-07d2647d5164931a",
+    "status": "OPEN",
+    "review_commit": "c4986efd7c39e80b9e556d1874d31e43d5710ead",
+    "evidence": "Managed transfer liveness and restartable staging are now separately exercised, but neither this selected build nor the old parity table proves a native store transaction, full installer rollback or end-to-end desktop diff review.",
+    "next_action": "Record separate exact native acceptance for authorized store transactions, portable rollback and desktop diff review before closing any corresponding requirement."
+  },
+  {
+    "id": "AUD-20261201-52a6d5bb93bb215f",
+    "status": "OPEN",
+    "review_commit": "9648c547d001b185ec4fc22225ba398b261d9f8d",
+    "evidence": "157 compiled Linux cases include a controlled 5,000-file corpus and resumed incremental identity checks. That evidence does not establish resource budgets or retrieval precision on the required real repositories.",
+    "next_action": "Measure the exact 1,000/10,000/50,000 real repository scale cases with documented corpora, recall and bounded resource measurements."
   }
 ]
