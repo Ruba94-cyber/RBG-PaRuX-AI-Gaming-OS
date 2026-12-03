@@ -125,7 +125,11 @@ try {
         'TemporaryGameModServiceTests', 'MultilingualEmbeddingTests', 'CorporateCpuMemoryPlannerTests',
         'ConsoleSupportAppLifecycleTests', 'SupportAppTests', 'GameDownloadManagerTests',
         'PortableGameInstallServiceTests', 'KnowledgeIndexTests', 'KnowledgeLargePdfTests',
-        'GenericExtractorTests', 'ModelHubRefreshRequestTests', 'ModelHubSearchRequestTests'
+        'GenericExtractorTests', 'ModelHubRefreshRequestTests', 'ModelHubSearchRequestTests',
+        'ScopedEmulatorRestoreJournalTests', 'PortableGameInstallCleanupTests',
+        'ManagedSourceArchiveCorrectnessTests', 'KnowledgeReembedStopBoundaryTests',
+        'KnowledgeAutoRecoveryTests', 'CandidateEvaluationCancellationStorageTests',
+        'CompatErrorMatrixTests', 'ChatProxyBoundedStreamTests'
     )
     Assert-DiscoveredTests 'Focused integration regressions' @(
         $focusedClasses | ForEach-Object { ".$_." }
