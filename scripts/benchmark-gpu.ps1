@@ -234,6 +234,36 @@ function Get-GameModePhasePlan {
     return @('GameStart', 'GameStop')
 }
 
+function Confirm-OwnedGameStop {
+    # Only a genuine positive acknowledgement allows subsequent profile restoration.
+    if (-not $script:SentGameStart) { return $false }
+    try {
+        $reply = Invoke-RuntimeAction -Action 'GameStop'
+        if ($null -eq $reply -or $reply -is [array]) { return $false }
+        $success = $reply.PSObject.Properties['success']
+        if ($null -eq $success -or $success.Value -isnot [bool] -or -not $success.Value) { return $false }
+    } catch { return $false }
+    $script:SentGameStart = $false
+    return $true
+}
+
+function Invoke-RunTeardown {
+    param([string]$StartingProfile)
+    # A state that cannot be read counts as active; never restore AI underneath an unrelated game.
+    try { $gamingNow = [bool](Get-RuntimeStatus).gamingActive } catch { $gamingNow = $true }
+    $gamingWasActive = $script:GamingWasActive -or $gamingNow
+    foreach ($action in @(Get-RunTeardownPlan -SentGameStart $script:SentGameStart -GamingWasActive $gamingWasActive -StartingProfile $StartingProfile)) {
+        if ($action -eq 'GameStop') {
+            if (-not (Confirm-OwnedGameStop)) {
+                Write-Warning 'Owned GameStop was not confirmed; the starting AI profile was not restored.'
+                break
+            }
+            continue
+        }
+        Invoke-RuntimeAction -Action $action | Out-Null
+    }
+}
+
 function Receive-ConcurrencyOutcomes {
     # One outcome per request. A request still running at the batch deadline is a failure, not a missing row, and
     # the deadline bounds the whole batch rather than each job separately.
@@ -672,14 +702,16 @@ function Invoke-GameModePhase {
     # A game already on was not started by this run, so the phase sends neither GameStart nor GameStop for it.
     $gameAlreadyOn = [bool](Get-RuntimeStatus).gamingActive
     $ownsGame = @(Get-GameModePhasePlan -GameAlreadyOn $gameAlreadyOn) -contains 'GameStart'
-    $beforeVram = if ($script:HasGpu) { (Get-NvidiaSmi).VramUsedMib } else { $null }
+    $beforeSample = if ($script:HasGpu) { Get-NvidiaSmi } else { $null }
+    $beforeVram = if ($null -ne $beforeSample) { $beforeSample.VramUsedMib } else { $null }
     if ($ownsGame) {
         $script:SentGameStart = $true
         Invoke-RuntimeAction -Action 'GameStart' | Out-Null
     }
     Start-Sleep -Seconds 4
     $during = Get-RuntimeStatus
-    $duringVram = if ($script:HasGpu) { (Get-NvidiaSmi).VramUsedMib } else { $null }
+    $duringSample = if ($script:HasGpu) { Get-NvidiaSmi } else { $null }
+    $duringVram = if ($null -ne $duringSample) { $duringSample.VramUsedMib } else { $null }
     $textStillRunning = @($during.backends | Where-Object { $_.backend -like 'text-*' -and $_.running }).Count -gt 0
 
     $blocked = $false; $blockMessage = ''
@@ -689,19 +721,21 @@ function Invoke-GameModePhase {
         $blockMessage = $attempt.message
     } catch { $blocked = $true; $blockMessage = $_.Exception.Message }
 
-    if ($ownsGame) {
-        Invoke-RuntimeAction -Action 'GameStop' | Out-Null
-        $script:SentGameStart = $false
-    }
-
-    New-PhaseResult -Phase 'Game Mode hard-off' -Status 'measured' -Metrics @{
+    $stopConfirmed = $null
+    if ($ownsGame) { $stopConfirmed = Confirm-OwnedGameStop }
+    $phaseStatus = if ($ownsGame -and -not $stopConfirmed) { 'error' } else { 'measured' }
+    $phaseDetail = if ($phaseStatus -eq 'error') {
+        'Owned GameStop was not confirmed; retained metrics are diagnostic only.'
+    } else { '' }
+    New-PhaseResult -Phase 'Game Mode hard-off' -Status $phaseStatus -Detail $phaseDetail -Metrics @{
+        'gameMode.stopConfirmed'    = $stopConfirmed
         'gameMode.reported'         = $during.gamingActive
         'gameMode.textStopped'      = -not $textStillRunning
         'gameMode.startBlocked'     = $blocked
         'gameMode.blockMessage'     = $blockMessage
         'gameMode.vramBeforeMib'    = $beforeVram
         'gameMode.vramDuringMib'    = $duringVram
-        'gameMode.vramReleasedMib'  = if ($null -ne $beforeVram) { $beforeVram - $duringVram } else { $null }
+        'gameMode.vramReleasedMib'  = if ($null -ne $beforeVram -and $null -ne $duringVram) { $beforeVram - $duringVram } else { $null }
     }
 }
 
@@ -780,16 +814,8 @@ try {
     }
 }
 finally {
-    # Leave the machine as it was found, even after a mid-run failure. Gaming Mode is read again here: a game that started
-    # during the run must not have its AI profile restored underneath it, and a state that cannot be read counts as on.
-    try { $gamingNow = [bool](Get-RuntimeStatus).gamingActive } catch { $gamingNow = $true }
-    try {
-        $gamingWasActive = $script:GamingWasActive -or $gamingNow
-        foreach ($action in @(Get-RunTeardownPlan -SentGameStart $script:SentGameStart -GamingWasActive $gamingWasActive -StartingProfile $startingProfile)) {
-            Invoke-RuntimeAction -Action $action | Out-Null
-            if ($action -eq 'GameStop') { $script:SentGameStart = $false }
-        }
-    } catch { Write-Warning "Restore step failed: $($_.Exception.Message)" }
+    try { Invoke-RunTeardown -StartingProfile $startingProfile }
+    catch { Write-Warning "Restore step failed: $($_.Exception.Message)" }
     $script:Http.Dispose()
 }
 
