@@ -15,8 +15,11 @@ and the [release dashboard](RELEASE_READINESS.md).
   acceptance remain open.
 - Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
   and legacy slide visibility remains incomplete. Portable citation tests do not validate those capabilities.
-- Windows speaker playback remains buffered in Settings. Native Stop and audible first-audio targets
+- Windows Settings voice preview remains buffered by default. The explicit, per-visit experimental streaming option (`dd3f00df`) has portable ownership and cleanup tests only. Native Stop and audible first-audio targets
   were not measured for an incremental sink.
+- Corporate Windows storage admission and the fresh scrubbed-profile diagnostic are implemented.
+  Native drive classification, access from a second standard user, and clean Windows package lifecycle
+  remain unverified. A bootstrap observation alone does not establish a healthy Core.
 - Current unsigned candidate set is incomplete: only a technical APK was built; native MSI and Corporate
   build/lifecycle, paired device acceptance and full artifact-wide supply-chain verification remain open.
 - Final branch coverage has not reached 90% in the measured critical managed scope. No new complete
