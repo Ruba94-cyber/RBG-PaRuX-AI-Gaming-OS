@@ -8,7 +8,14 @@ namespace PaRuX.Contracts;
 public sealed record GameModDropInInstallRequest(
     string BundlePath, string BundleSha256, string TargetModFolder,
     bool CompatibleZipLoaderConfirmed, bool OfflineGameClosedConfirmed,
-    string GameExecutablePath);
+    string GameExecutablePath)
+{
+    /// <summary>Optional exact prerequisites explicitly selected by the desktop owner; no automatic resolution.</summary>
+    public IReadOnlyList<GameModDropInDependency>? RequiredMods { get; init; }
+}
+
+/// <summary>An exact already-installed PaRuX ZIP declared by the desktop owner.</summary>
+public sealed record GameModDropInDependency(string ReceiptId, string InstalledSha256);
 
 /// <summary>Read-only observation of the exact reviewed export and target mod directory.</summary>
 public sealed record GameModDropInPreviewRequest(
@@ -47,4 +54,7 @@ public sealed record GameModDropInReceiptDto(
 {
     /// <summary>Independent archival evidence: none, pending, staged or unverified.</summary>
     public string ArchiveState { get; init; } = "none";
+
+    /// <summary>Owner-declared direct prerequisites; not a current dependency-health attestation.</summary>
+    public IReadOnlyList<GameModDropInDependency>? RequiredMods { get; init; }
 }

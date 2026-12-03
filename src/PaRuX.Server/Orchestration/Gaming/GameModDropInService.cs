@@ -18,6 +18,7 @@ public sealed class GameModDropInService
 {
     private const int MaxBundleBytes = 16 * 1024 * 1024;
     private const int MaxReceipts = 200;
+    private const int MaxRequiredMods = 4;
     private const long OverlayScanBudget = 64L * 1024 * 1024;
     private readonly string _exportRoot;
     private readonly string _receiptRoot;
@@ -33,7 +34,8 @@ public sealed class GameModDropInService
     private sealed record Receipt(
         string Id, string GameName, string ModFolder, string InstalledFile,
         string BundleSha256, string InstalledSha256, DateTime CreatedUtc,
-        string? GameExecutablePath = null);
+        string? GameExecutablePath = null,
+        GameModDropInDependency[]? RequiredMods = null);
 
     public GameModDropInService(LocalRuntimeService runtime)
         : this(() => runtime.GamingMode,
@@ -390,6 +392,72 @@ public sealed class GameModDropInService
         }
     }
 
+    private static bool ValidRequiredMods(IReadOnlyList<GameModDropInDependency>? dependencies)
+    {
+        if (dependencies is null) return true;
+        if (dependencies.Count > MaxRequiredMods) return false;
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return dependencies.All(dependency => dependency is not null &&
+            ValidId(dependency.ReceiptId) && ValidSha(dependency.InstalledSha256) &&
+            ids.Add(dependency.ReceiptId));
+    }
+
+    private static bool SameDependencyPath(string? candidate, string admitted) =>
+        !string.IsNullOrWhiteSpace(candidate) &&
+        string.Equals(Path.TrimEndingDirectorySeparator(candidate),
+            Path.TrimEndingDirectorySeparator(admitted),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private void RequireVerifiedDependencies(
+        GameModDropInDependency[]? dependencies, string folder, string executable, string? dependentId = null)
+    {
+        if (dependencies is not { Length: > 0 }) return;
+        var declared = dependencies.Select(dependency => dependency.ReceiptId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (dependentId is not null && declared.Contains(dependentId))
+            throw new InvalidOperationException("The selected receipt cannot depend on itself.");
+
+        var records = ReadReceipts(onInvalid: id =>
+        {
+            if (declared.Contains(id))
+                throw new InvalidOperationException("A required PaRuX ZIP receipt cannot be verified.");
+        }).Where(candidate => declared.Contains(candidate.Id)).ToArray();
+        long remaining = OverlayScanBudget;
+        foreach (GameModDropInDependency dependency in dependencies)
+        {
+            var candidates = records.Where(item => string.Equals(item.Id, dependency.ReceiptId,
+                StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (candidates.Length != 1)
+                throw new InvalidOperationException("A required PaRuX ZIP receipt is missing or ambiguous.");
+            Receipt required = candidates[0];
+            if (!SameDependencyPath(required.ModFolder, folder) ||
+                !SameDependencyPath(required.GameExecutablePath, executable) ||
+                !SameDependencyPath(required.InstalledFile, Path.Combine(folder, "parux-mod-" + required.Id + ".zip")) ||
+                !string.Equals(required.InstalledSha256, dependency.InstalledSha256, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(required.InstalledSha256, required.BundleSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("A required PaRuX ZIP does not match the reviewed bytes, game, or mod folder.");
+
+            string recovery = ObserveArchiveState(required, ref remaining);
+            if (recovery is not ("none" or "staged") ||
+                TargetMayExist(RestoreStagePath(folder, required.Id)) ||
+                ObserveInstalledState(required, recovery, ref remaining, out _) != "installed")
+                throw new InvalidOperationException("A required PaRuX ZIP is not verified as installed or has unresolved recovery state.");
+        }
+    }
+
+    private void RequireNoInstalledDependents(Receipt prerequisite)
+    {
+        if (ReadReceipts().Any(other =>
+            other.RequiredMods is { Length: > 0 } &&
+            !string.Equals(other.Id, prerequisite.Id, StringComparison.OrdinalIgnoreCase) &&
+            other.RequiredMods.Any(dependency => string.Equals(dependency.ReceiptId,
+                prerequisite.Id, StringComparison.OrdinalIgnoreCase)) &&
+            // Archive-only/inactive restoration state is not an installed
+            // dependent. Any occupied/unsafe installed path is conservative.
+            TargetMayExist(other.InstalledFile)))
+            throw new InvalidOperationException("An installed PaRuX ZIP requires this mod. Remove the dependent ZIP first.");
+    }
+
     public GameModDropInReceiptDto Install(GameModDropInInstallRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -397,10 +465,17 @@ public sealed class GameModDropInService
             throw new ArgumentException("Confirm that the game's mod loader accepts this exact standalone ZIP format.");
         RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
         string executable = RequireStoppedGame(request.GameExecutablePath);
+        if (!ValidRequiredMods(request.RequiredMods))
+            throw new ArgumentException("Declare at most four distinct reviewed PaRuX ZIP receipt IDs and installed SHA-256 values.");
+        GameModDropInDependency[]? dependencies = request.RequiredMods is { Count: > 0 } declared
+            ? declared.Select(dependency => new GameModDropInDependency(dependency.ReceiptId.ToLowerInvariant(),
+                dependency.InstalledSha256.ToLowerInvariant())).ToArray()
+            : null;
         lock (_gate)
         {
             string folder = ValidateModFolder(request.TargetModFolder);
             (byte[] bundle, Overlay overlay) = ReadReviewedOverlay(request.BundlePath, request.BundleSha256);
+            RequireVerifiedDependencies(dependencies, folder, executable);
             EnsureReceiptRoot();
             if (Directory.EnumerateFiles(_receiptRoot, "parux-mod-*.json").Take(MaxReceipts + 1).Count() >= MaxReceipts)
                 throw new InvalidOperationException("Too many active PaRuX mod installations.");
@@ -419,7 +494,7 @@ public sealed class GameModDropInService
             string receiptPath = ReceiptPath(id);
             string partial = Path.Combine(folder, "parux-mod-" + id + ".partial");
             var receipt = new Receipt(id, overlay.Title, folder, target,
-                request.BundleSha256.ToLowerInvariant(), Sha(bundle), DateTime.UtcNow, executable);
+                request.BundleSha256.ToLowerInvariant(), Sha(bundle), DateTime.UtcNow, executable, dependencies);
             // Durable receipt is written BEFORE touching the mod folder so a
             // crash leaves a visible, recoverable pending entry.
             byte[] journal = JsonSerializer.SerializeToUtf8Bytes(receipt);
@@ -442,8 +517,10 @@ public sealed class GameModDropInService
                 ValidateModFolder(folder);
                 if (!string.Equals(Sha(File.ReadAllBytes(partial)), receipt.InstalledSha256, StringComparison.Ordinal))
                     throw new InvalidDataException("Mod ZIP changed while copying.");
-                // Final stop check AFTER disk integrity verification, as near
-                // the publish boundary as this non-atomic OS API allows.
+                // Recheck local dependency evidence after staging, then
+                // keep the existing final process gate near publication.
+                RequireVerifiedDependencies(dependencies, folder, executable);
+                if (dependencies is not null) RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
                 RequireStoppedGame(executable);
                 File.Move(partial, target); // create-only: NEVER overwrites an existing file.
                 return ToDto(receipt);
@@ -589,6 +666,7 @@ public sealed class GameModDropInService
             long remainingExpanded = OverlayScanBudget;
             Overlay overlay = ValidateBundle(verified, ref remainingExpanded);
             RequireClearRestoreConflicts(folder, overlay);
+            RequireVerifiedDependencies(receipt.RequiredMods, folder, executable, receipt.Id);
             RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
             RequireStoppedGame(executable);
             RequireArchiveScope(receipt, executable);
@@ -615,7 +693,9 @@ public sealed class GameModDropInService
             RequireFinalArchive(archive);
             _ = ReadArchiveBoundBytes(archive, receipt.InstalledSha256, MaxBundleBytes);
             _ = ReadArchiveBoundBytes(partial, receipt.InstalledSha256, MaxBundleBytes);
+            RequireVerifiedDependencies(receipt.RequiredMods, folder, executable, receipt.Id);
             RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+            if (receipt.RequiredMods is { Length: > 0 }) RequireStoppedGame(executable);
             RequireAbsentRestoreTarget(target);
 
             try
@@ -802,7 +882,8 @@ public sealed class GameModDropInService
         };
         return new GameModDropInReceiptDto(item.Id, item.GameName, item.ModFolder,
             item.InstalledFile, item.BundleSha256, item.InstalledSha256,
-            item.CreatedUtc, state, advisory, item.GameExecutablePath ?? "") { ArchiveState = archiveState };
+            item.CreatedUtc, state, advisory, item.GameExecutablePath ?? "")
+        { ArchiveState = archiveState, RequiredMods = item.RequiredMods };
     }
 
     private IEnumerable<Receipt> ReadReceipts(Action<string>? onInvalid = null)
@@ -828,6 +909,7 @@ public sealed class GameModDropInService
             if (receipt is null || !ValidId(receipt.Id) ||
                 !string.Equals(ReceiptPath(receipt.Id), file, StringComparison.OrdinalIgnoreCase) ||
                 !ValidSha(receipt.InstalledSha256) || !ValidSha(receipt.BundleSha256) ||
+                !ValidRequiredMods(receipt.RequiredMods) ||
                 receipt.ModFolder is not { Length: > 2 and <= 1024 } ||
                 receipt.InstalledFile is not { Length: > 2 and <= 1200 } ||
                 !Path.IsPathFullyQualified(receipt.ModFolder) ||
@@ -885,6 +967,7 @@ public sealed class GameModDropInService
         {
             Receipt? receipt = ReadReceipts().SingleOrDefault(x => x.Id == request.ReceiptId);
             if (receipt is null) return false;
+            RequireNoInstalledDependents(receipt);
             string archive = ArchivePath(receipt.Id);
             if (TargetMayExist(archive) || TargetMayExist(archive + ".partial") ||
                 TargetMayExist(RestoreStagePath(receipt.ModFolder, receipt.Id)))

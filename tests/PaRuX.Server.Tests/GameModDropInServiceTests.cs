@@ -185,6 +185,119 @@ public sealed class GameModDropInServiceTests : IDisposable
         new(path, sha, folder ?? Mods, compatible, closed, GameExe);
 
     [Fact]
+    public void Required_installation_is_verified_persisted_and_cannot_be_removed_first()
+    {
+        var prerequisiteBundle = WriteBundle();
+        var overlay = WriteBundle("textures/overlay.png");
+        var required = Service().Install(Request(prerequisiteBundle.Path, prerequisiteBundle.Sha));
+        GameModDropInDependency declaration = new(required.Id, required.InstalledSha256);
+        var installed = Service().Install(Request(overlay.Path, overlay.Sha) with
+        { RequiredMods = [declaration] });
+        var restarted = Service();
+        Assert.Equal(declaration, Assert.Single(restarted.List().Single(x => x.Id == installed.Id).RequiredMods!));
+        Assert.Throws<InvalidOperationException>(() => restarted.Remove(new(required.Id, true, true)));
+        Assert.True(File.Exists(required.InstalledFile));
+        Assert.True(restarted.Remove(new(installed.Id, true, true)));
+        Assert.True(restarted.Remove(new(required.Id, true, true)));
+    }
+
+    [Fact]
+    public void Restore_rechecks_persisted_required_ZIP_without_modifying_backup_or_target()
+    {
+        var prerequisiteBundle = WriteBundle();
+        var overlay = WriteBundle("textures/restorable-overlay.png");
+        var service = Service();
+        var required = service.Install(Request(prerequisiteBundle.Path, prerequisiteBundle.Sha));
+        GameModDropInDependency declaration = new(required.Id, required.InstalledSha256);
+        var installed = service.Install(Request(overlay.Path, overlay.Sha) with
+        { RequiredMods = [declaration] });
+        service.StageDisable(ArchiveRequest(installed));
+        var backup = Assert.Single(Directory.GetFiles(Receipts, "*.inactive-backup"));
+        byte[] backupBytes = File.ReadAllBytes(backup);
+        File.Delete(installed.InstalledFile); // isolated external disappearance, not a PaRuX disable
+        byte[] requiredBytes = File.ReadAllBytes(required.InstalledFile);
+        File.Delete(required.InstalledFile);
+        var restarted = Service();
+
+        Assert.Throws<InvalidOperationException>(() => restarted.RestoreBackup(RestoreRequest(installed)));
+        Assert.Empty(Directory.GetFiles(Mods));
+        Assert.Equal(backupBytes, File.ReadAllBytes(backup));
+        File.WriteAllBytes(required.InstalledFile, requiredBytes);
+        var restored = restarted.RestoreBackup(RestoreRequest(installed));
+        Assert.Equal(declaration, Assert.Single(restored.RequiredMods!));
+        Assert.Equal(backupBytes, File.ReadAllBytes(restored.InstalledFile));
+    }
+
+    [Fact]
+    public void Required_ZIP_changed_during_install_is_rechecked_before_publication()
+    {
+        var prerequisiteBundle = WriteBundle();
+        var overlay = WriteBundle("textures/recheck-overlay.png");
+        var required = Service().Install(Request(prerequisiteBundle.Path, prerequisiteBundle.Sha));
+        int checks = 0;
+        var service = new GameModDropInService(() => false, Exports, Receipts, _ =>
+        {
+            if (++checks == 2) File.AppendAllText(required.InstalledFile, "externally changed");
+            return false;
+        });
+        var request = Request(overlay.Path, overlay.Sha) with
+        { RequiredMods = [new(required.Id, required.InstalledSha256)] };
+        Assert.Throws<InvalidOperationException>(() => service.Install(request));
+        Assert.Equal(required.InstalledFile, Assert.Single(Directory.GetFiles(Mods)));
+        var pending = Assert.Single(Service().List(), receipt => receipt.Id != required.Id);
+        Assert.Equal("missing", pending.State);
+        Assert.True(Service().Remove(new(pending.Id, true, true)));
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("different-hash")]
+    [InlineData("changed")]
+    [InlineData("missing")]
+    [InlineData("different-folder")]
+    [InlineData("different-executable")]
+    [InlineData("duplicate")]
+    [InlineData("unverified-recovery")]
+    [InlineData("over-limit")]
+    public void Invalid_required_mod_does_not_create_new_ZIP_or_receipt(string condition)
+    {
+        var prerequisiteBundle = WriteBundle();
+        var overlay = WriteBundle("textures/overlay.png");
+        var service = Service();
+        var required = service.Install(Request(prerequisiteBundle.Path, prerequisiteBundle.Sha));
+        var request = Request(overlay.Path, overlay.Sha);
+        var declaration = new GameModDropInDependency(required.Id, required.InstalledSha256);
+        switch (condition)
+        {
+            case "unknown": declaration = declaration with { ReceiptId = Guid.NewGuid().ToString("N") }; break;
+            case "different-hash": declaration = declaration with { InstalledSha256 = new string('a', 64) }; break;
+            case "changed": File.AppendAllText(required.InstalledFile, "externally changed"); break;
+            case "missing": File.Delete(required.InstalledFile); break;
+            case "unverified-recovery":
+                service.StageDisable(ArchiveRequest(required));
+                File.WriteAllText(Assert.Single(Directory.GetFiles(Receipts, "*.inactive-backup")), "changed backup");
+                break;
+            case "different-folder":
+                string other = Directory.CreateDirectory(Path.Combine(_root, "other", "mods")).FullName;
+                request = request with { TargetModFolder = other };
+                break;
+            case "different-executable":
+                string otherExe = Path.Combine(_root, "otherGame.exe");
+                File.WriteAllText(otherExe, "inert fixture");
+                request = request with { GameExecutablePath = otherExe };
+                break;
+        }
+        request = request with { RequiredMods = condition == "duplicate" ? [declaration, declaration]
+            : condition == "over-limit" ? Enumerable.Range(0, 5).Select(_ => declaration with
+            { ReceiptId = Guid.NewGuid().ToString("N") }).ToArray() : [declaration] };
+        string[] initial = Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order().ToArray();
+        Exception? failure = Record.Exception(() => service.Install(request));
+        if (condition is "duplicate" or "over-limit") Assert.IsType<ArgumentException>(failure);
+        else Assert.IsType<InvalidOperationException>(failure);
+        Assert.Equal(initial, Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order().ToArray());
+    }
+
+    [Fact]
     public void Installs_only_a_fresh_named_zip_and_removes_after_restart_with_sha_proof()
     {
         var bundle = WriteBundle();
