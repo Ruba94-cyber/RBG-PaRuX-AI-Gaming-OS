@@ -51,9 +51,15 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     private sealed class Entry : IDisposable
     {
         public required FileSystemWatcher Watcher;
-        public required Timer Debounce;
-        public int Pending;
-        public void Dispose() { Watcher.Dispose(); Debounce.Dispose(); }
+        public ITimer? Debounce;
+        public object? Pending;
+        public long LastChange;
+        public long? DeferredForGaming;
+        public void Dispose()
+        {
+            try { Watcher.Dispose(); }
+            finally { Debounce?.Dispose(); }
+        }
     }
 
     private readonly Action<string> _reindex;
@@ -63,11 +69,17 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private readonly string _dataRoot;
+    private readonly TimeProvider _time;
     private bool _disposed;
 
     public KnowledgeFolderWatcher(Action<string> reindex, Func<bool>? gamingActive = null, TimeSpan? quiet = null,
         TimeSpan? gamingRetry = null, string? dataRoot = null)
+        : this(reindex, gamingActive, quiet, gamingRetry, dataRoot, TimeProvider.System) { }
+
+    internal KnowledgeFolderWatcher(Action<string> reindex, Func<bool>? gamingActive, TimeSpan? quiet,
+        TimeSpan? gamingRetry, string? dataRoot, TimeProvider clock)
     {
+        _time = clock;
         _reindex = reindex;
         _gamingActive = gamingActive ?? GamingHardOffWatch.MarkerActive;
         _quiet = quiet ?? TimeSpan.FromSeconds(8);
@@ -106,18 +118,29 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
                 InternalBufferSize = 64 * 1024
             };
-            var entry = new Entry { Watcher = watcher, Debounce = new Timer(_ => Fire(sourceId), null, Timeout.Infinite, Timeout.Infinite) };
-            void Touch(object? s, FileSystemEventArgs e) => Changed(sourceId, e.FullPath);
-            // A folder's own "changed" event only reports that something inside it changed; that inner change has its own event.
-            watcher.Changed += (s, e) => { if (!Directory.Exists(e.FullPath)) Changed(sourceId, e.FullPath); };
-            watcher.Created += Touch;
-            watcher.Deleted += Touch;
-            watcher.Renamed += (s, e) => Changed(sourceId, e.FullPath);
-            // A full buffer means events were lost: one index run catches everything up.
-            watcher.Error += (s, e) => Changed(sourceId, full);
-            watcher.EnableRaisingEvents = true;
-            _entries[sourceId] = entry;
-            return true;
+            var entry = new Entry { Watcher = watcher };
+            try
+            {
+                entry.Debounce = _time.CreateTimer(_ => Fire(sourceId, entry), null,
+                    Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                void Touch(object? s, FileSystemEventArgs e) => Changed(sourceId, entry, e.FullPath);
+                // A folder changed event only reports a descendant change, which already has an event.
+                watcher.Changed += (s, e) => { if (!Directory.Exists(e.FullPath)) Touch(s, e); };
+                watcher.Created += Touch;
+                watcher.Deleted += Touch;
+                watcher.Renamed += (s, e) => Touch(s, e);
+                // A full buffer means events were lost: one index run catches everything up.
+                watcher.Error += (s, e) => Changed(sourceId, entry, full);
+                _entries.Add(sourceId, entry);
+                watcher.EnableRaisingEvents = true;
+                return true;
+            }
+            catch
+            {
+                _entries.Remove(sourceId);
+                entry.Dispose();
+                throw;
+            }
         }
     }
 
@@ -140,7 +163,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return true; }
     }
 
-    private void Changed(string sourceId, string path)
+    private void Changed(string sourceId, Entry entry, string path)
     {
         // Temporary and hidden files are editor noise; sensitive files are skipped by the index anyway.
         // PaRuX's own files (the index database, logs, saved web pages' manifests) must never retrigger indexing: a watched
@@ -150,25 +173,75 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.StartsWith("~$", StringComparison.Ordinal)) return;
         lock (_gate)
         {
-            if (_disposed || !_entries.TryGetValue(sourceId, out Entry? entry)) return;
-            Interlocked.Exchange(ref entry.Pending, 1);
-            try { entry.Debounce.Change(_quiet, Timeout.InfiniteTimeSpan); } catch (ObjectDisposedException) { }
+            if (!IsCurrent(sourceId, entry)) return;
+            entry.Pending = new();
+            entry.LastChange = _time.GetTimestamp();
+            Arm(entry, Remaining(entry));
         }
     }
 
-    private void Fire(string sourceId)
+    // Same production Changed admission with the registration captured, so tests can
+    // force delivery of explicitly stale callbacks without depending on filesystem timing.
+    internal Action<string> CaptureChangeCallbackForTests(string sourceId)
     {
-        Entry? entry;
         lock (_gate)
         {
-            if (_disposed || !_entries.TryGetValue(sourceId, out entry)) return;
+            Entry entry = _entries[sourceId];
+            return path => Changed(sourceId, entry, path);
         }
-        if (_gamingActive())
+    }
+
+    // All Entry fields and decisions below belong to _gate.
+    private bool IsCurrent(string sourceId, Entry entry) =>
+        !_disposed && _entries.TryGetValue(sourceId, out var current) && ReferenceEquals(current, entry);
+
+    private TimeSpan Remaining(Entry entry)
+    {
+        long now = _time.GetTimestamp();
+        var quiet = _quiet - _time.GetElapsedTime(entry.LastChange, now);
+        if (entry.DeferredForGaming is not { } deferred) return quiet;
+        var retry = _gamingRetry - _time.GetElapsedTime(deferred, now);
+        return retry > quiet ? retry : quiet;
+    }
+
+    private static void Arm(Entry entry, TimeSpan remaining)
+    {
+        // System timers round down to milliseconds. Avoid a busy near-deadline loop
+        // without changing when quiet is considered complete.
+        var delay = remaining > TimeSpan.Zero && remaining < TimeSpan.FromMilliseconds(1)
+            ? TimeSpan.FromMilliseconds(1)
+            : remaining < TimeSpan.Zero ? TimeSpan.Zero : remaining;
+        entry.Debounce!.Change(delay, Timeout.InfiniteTimeSpan);
+    }
+
+    private void Fire(string sourceId, Entry entry)
+    {
+        object burst;
+        lock (_gate)
         {
-            try { entry.Debounce.Change(_gamingRetry, Timeout.InfiniteTimeSpan); } catch (ObjectDisposedException) { }
-            return;
+            if (!IsCurrent(sourceId, entry) || entry.Pending is not { } pending) return;
+            var remaining = Remaining(entry);
+            if (remaining > TimeSpan.Zero) { Arm(entry, remaining); return; }
+            burst = pending;
         }
-        if (Interlocked.Exchange(ref entry.Pending, 0) == 0) return;
+
+        bool gaming;
+        try { gaming = _gamingActive(); }
+        catch (Exception) { gaming = true; } // A failed probe may defer work; it must not kill the timer thread.
+        lock (_gate)
+        {
+            if (!IsCurrent(sourceId, entry) || !ReferenceEquals(entry.Pending, burst)) return;
+            var remaining = Remaining(entry);
+            if (remaining > TimeSpan.Zero) { Arm(entry, remaining); return; }
+            if (gaming)
+            {
+                entry.DeferredForGaming = _time.GetTimestamp();
+                Arm(entry, Remaining(entry));
+                return;
+            }
+            entry.Pending = null; // Claim exactly once before invoking owner work outside the gate.
+            entry.DeferredForGaming = null;
+        }
         try { _reindex(sourceId); }
         catch (Exception) { /* the next change retries; a failed start must never kill the timer thread */ }
     }
