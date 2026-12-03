@@ -158,9 +158,9 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     // Progress<T> posts callbacks asynchronously; a late callback can overwrite
     // a terminal job state. Indexing reports sequentially, so publish inline.
-    private sealed class InlineIndexProgress(Action<IndexProgress> report) : IProgress<IndexProgress>
+    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
     {
-        public void Report(IndexProgress value) => report(value);
+        public void Report(T value) => report(value);
     }
 
     public bool Start(string sourceId)
@@ -177,7 +177,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         var cts = new CancellationTokenSource();
         var control = new IndexControl();
         IndexProgress? lastProgress = null;
-        var progress = new InlineIndexProgress(p =>
+        var progress = new InlineProgress<IndexProgress>(p =>
         {
             lastProgress = p;
             _status[sourceId] = new KnowledgeJobStatus(sourceId, p.State, p, null, DateTime.UtcNow);
@@ -256,8 +256,16 @@ public sealed partial class KnowledgeJobService : IDisposable
             _reembedCts = cts;
             _reembedAutomatic = automatic;
             _reembed = new KnowledgeReembedStatus("running", 0, 0, 0, 0, 0, null, false, DateTime.UtcNow, automatic);
-            var progress = new Progress<KnowledgeReembedProgress>(p =>
-                _reembed = new KnowledgeReembedStatus("running", p.Processed, p.Updated, p.Failed, p.Total, 0, null, false, DateTime.UtcNow, automatic));
+            void Publish(KnowledgeReembedStatus status)
+            {
+                // A manual run can supersede an automatic run while the old one unwinds.
+                lock (_reembedGate)
+                {
+                    if (ReferenceEquals(_reembedCts, cts)) _reembed = status;
+                }
+            }
+            var progress = new InlineProgress<KnowledgeReembedProgress>(p =>
+                Publish(new KnowledgeReembedStatus("running", p.Processed, p.Updated, p.Failed, p.Total, 0, null, false, DateTime.UtcNow, automatic)));
             _reembedTask = Task.Run(async () =>
             {
                 if (predecessor != null) { try { await predecessor.ConfigureAwait(false); } catch (Exception) { } }
@@ -277,14 +285,22 @@ public sealed partial class KnowledgeJobService : IDisposable
                     }
                     else r = await Index.ReembedAsync(progress, KnowledgeIndex.DefaultReembedLimit, cts.Token).ConfigureAwait(false);
                     string state = r.Cancelled ? "cancelled" : r.RecoveredFromCorruption ? "recovered" : r.Remaining > 0 ? "partial" : "done";
-                    _reembed = new KnowledgeReembedStatus(state, r.Processed, r.Updated, r.Failed, r.Processed, r.Remaining, null, r.RecoveredFromCorruption, DateTime.UtcNow, automatic);
+                    Publish(new KnowledgeReembedStatus(state, r.Processed, r.Updated, r.Failed, r.Processed, r.Remaining, null, r.RecoveredFromCorruption, DateTime.UtcNow, automatic));
                     if (automatic) OnAutoRecoveryFinished(r, deferred, cts.IsCancellationRequested);
                     else OnManualReembedFinished(r);
                 }
                 catch (Exception ex)
                 {
-                    _reembed = new KnowledgeReembedStatus("failed", 0, 0, 0, 0, 0, ex.GetType().Name, false, DateTime.UtcNow, automatic);
+                    Publish(new KnowledgeReembedStatus("failed", 0, 0, 0, 0, 0, ex.GetType().Name, false, DateTime.UtcNow, automatic));
                     if (automatic) OnAutoRecoveryFailed();
+                }
+                finally
+                {
+                    lock (_reembedGate)
+                    {
+                        if (ReferenceEquals(_reembedCts, cts)) _reembedCts = null;
+                    }
+                    cts.Dispose();
                 }
             });
             return true;
@@ -304,9 +320,9 @@ public sealed partial class KnowledgeJobService : IDisposable
     {
         lock (_reembedGate)
         {
-            if (_reembedTask is not { IsCompleted: false }) return false;
+            if (_reembedTask is not { IsCompleted: false } || _reembedCts is not { } cts || _reembed.State != "running") return false;
             if (_reembedAutomatic) NoteAutoRecoveryCancelledByPerson();   // a person's Cancel is respected: no automatic restart
-            _reembedCts?.Cancel();
+            cts.Cancel();
             return true;
         }
     }

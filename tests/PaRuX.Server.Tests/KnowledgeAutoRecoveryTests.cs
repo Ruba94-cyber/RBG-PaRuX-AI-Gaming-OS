@@ -104,6 +104,42 @@ public sealed class KnowledgeAutoRecoveryTests : IDisposable
 
     private static async Task Settle(KnowledgeJobService svc) => await svc.WaitForReembedAsync(TimeSpan.FromSeconds(20));
 
+    private sealed class DelayedProgressContext : SynchronizationContext
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _pending = new();
+        public override void Post(SendOrPostCallback callback, object? state) => _pending.Enqueue((callback, state));
+        public void Release()
+        {
+            while (_pending.TryDequeue(out var item)) item.Callback(item.State);
+        }
+    }
+
+    [Fact]
+    public async Task Old_progress_cannot_replace_the_terminal_reembedding_status()
+    {
+        var embedder = new FlakyEmbedder { Healthy = false };
+        Rig rig = NewRig(embedder);
+        await rig.Index.IndexFolderAsync("s", Docs("status", 5), null, null, default);
+        Assert.True(rig.Index.EmbeddingState().Missing > 0);
+        embedder.Healthy = true;
+        var delayed = new DelayedProgressContext();
+        SynchronizationContext? original = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(delayed);
+            Assert.True(rig.Svc.StartReembed(out _));
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(original); }
+
+        await Settle(rig.Svc);
+        Assert.False(rig.Svc.ReembedRunning);
+        Assert.Equal("done", rig.Svc.ReembedStatus.State);
+        Assert.Equal(0, rig.Index.EmbeddingState().Missing);
+        delayed.Release();
+        Assert.Equal("done", rig.Svc.ReembedStatus.State);
+        Assert.True(rig.Svc.ReembedStatus.Updated > 0);
+    }
+
     [Fact]
     public async Task Embedder_that_fails_then_recovers_gets_its_missing_vectors_back_without_any_manual_action()
     {
