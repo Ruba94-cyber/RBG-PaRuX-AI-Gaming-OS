@@ -9,6 +9,13 @@ No definitive tag, signing, or publication was performed.
 
 Work already integrated and validated in selected scopes:
 
+- A planned new save no longer overwrites a file created after restore
+  planning. `24ae3894` passed 27 scoped Linux tests. The combined managed
+  follow-up recorded 208 passes, no failures and four explicit skips; it is
+  not a whole-suite pass. Android `ae03f2699` now renders the exact preferred
+  context without implying a different preset. The latest exact managed
+  coverage diagnostic at `deff1048` reached 81.41%, still below 90%.
+
 - Explicit MiniLM embedding installs now stage and verify the complete pack,
   wait for borrowed inference, probe one candidate session, and only then
   select it. A verified but unstartable candidate leaves the previous pack
