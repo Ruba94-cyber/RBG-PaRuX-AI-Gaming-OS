@@ -201,6 +201,8 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
         {
             using var refused = await client.PostAsJsonAsync(route, new BackupEmulatorSaveFolderRequest(folder, true));
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            using var refusedList = await client.GetAsync(route + "s");
+            Assert.Equal(HttpStatusCode.Forbidden, refusedList.StatusCode);
             Assert.False(Directory.Exists(BackupRoot));
             return;
         }
@@ -228,6 +230,14 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
         Assert.True((await backup.VerifyAsync(archive.Id, CancellationToken.None)).Valid);
         Assert.Equal("inert save", File.ReadAllText(path));
         Assert.Equal(archive.Id, Assert.Single(backup.List()).Id);
+        using var scoped = await client.GetAsync(route + "s");
+        Assert.Equal(HttpStatusCode.OK, scoped.StatusCode);
+        using JsonDocument page = JsonDocument.Parse(await scoped.Content.ReadAsStringAsync());
+        Assert.Equal(archive.Id, Assert.Single(page.RootElement.GetProperty("backups").EnumerateArray()).GetProperty("id").GetString());
+        Assert.Equal(JsonValueKind.Null, page.RootElement.GetProperty("nextAfter").ValueKind);
+        Assert.Equal(0, page.RootElement.GetProperty("excludedCount").GetInt32());
+        using var invalidCursor = await client.GetAsync(route + "s?after=invalid");
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCursor.StatusCode);
 
         Assert.True(library.SetEmulatorSaveFolder(game.Id, null, backup));
         using var cleared = await client.PostAsJsonAsync(route, new BackupEmulatorSaveFolderRequest(folder, true));
@@ -242,10 +252,52 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
         int checks = 0;
         var backup = Backup();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => backup.CreateReviewedEmulatorBackupAsync(
-            Path.GetDirectoryName(file)!, "Inert fixture", () => ++checks >= 4, CancellationToken.None));
+            new string('a', 32), Path.GetDirectoryName(file)!, "Inert fixture", () => ++checks >= 4, CancellationToken.None));
         Assert.Equal("inert save to preserve", File.ReadAllText(file));
         Assert.Empty(backup.List());
         Assert.DoesNotContain(Directory.GetFiles(BackupRoot), p => Path.GetExtension(p) is ".zip" or ".json" or ".partial");
+    }
+
+    [Fact]
+    public async Task Scoped_list_never_infers_from_labels_and_verifies_the_bound_manifest_snapshot()
+    {
+        var library = new ManualGameLibrary(LibraryFile);
+        var game = AddImportedGame(library);
+        var other = AddImportedGame(library, "Other inert title");
+        string folder = Path.GetDirectoryName(FileFixture("Saves", "progress.dat", "inert save"))!;
+        var backup = Backup();
+        var legacy = await backup.CreateAsync(new GameSaveBackupRequest(folder, game.Name), default);
+        var first = await backup.CreateReviewedEmulatorBackupAsync(game.Id, folder, game.Name, () => false, default);
+        var second = await backup.CreateReviewedEmulatorBackupAsync(game.Id, folder, game.Name, () => false, default);
+        var third = await backup.CreateReviewedEmulatorBackupAsync(game.Id, folder, game.Name, () => false, default);
+        var foreign = await backup.CreateReviewedEmulatorBackupAsync(other.Id, folder, game.Name, () => false, default);
+        Assert.True((await backup.VerifyAsync(legacy.Id, default)).Valid);
+
+        var pageOne = await backup.ListVerifiedEmulatorBackupsAsync(game.Id, null, () => false, default);
+        Assert.Equal(2, pageOne.Backups.Count);
+        Assert.NotNull(pageOne.NextAfter);
+        var pageTwo = await backup.ListVerifiedEmulatorBackupsAsync(game.Id, pageOne.NextAfter, () => false, default);
+        Assert.Null(pageTwo.NextAfter);
+        Assert.Equal(new[] { first.Id, second.Id, third.Id }.Order(StringComparer.Ordinal),
+            pageOne.Backups.Concat(pageTwo.Backups).Select(x => x.Id));
+        Assert.Equal(foreign.Id, Assert.Single((await backup.ListVerifiedEmulatorBackupsAsync(other.Id, null, () => false, default)).Backups).Id);
+        Assert.Equal(5, backup.List().Count);
+
+        var target = DirectoryFixture("Different saves");
+        var preview = await backup.PlanRestoreAsync(first.Id, target, default);
+        Assert.True(preview.Ok);
+        Assert.Equal("progress.dat", Assert.Single(preview.Items).Name);
+
+        // A stale local receipt with another game's recorded ID is not a
+        // match, even though its archive and per-file hashes are unchanged.
+        string receipt = Path.Combine(BackupRoot, "save-" + first.Id + ".json");
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(receipt))!;
+        manifest["ImportedGameId"] = other.Id;
+        File.WriteAllText(receipt, manifest.ToJsonString());
+        Assert.False((await backup.VerifyAsync(first.Id, default)).Valid);
+        var afterMismatch = await backup.ListVerifiedEmulatorBackupsAsync(other.Id, null, () => false, default);
+        Assert.Equal(1, afterMismatch.ExcludedCount);
+        Assert.Equal(foreign.Id, Assert.Single(afterMismatch.Backups).Id);
     }
 
 }

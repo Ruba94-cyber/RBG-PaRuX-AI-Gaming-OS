@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming;
@@ -21,7 +22,13 @@ public sealed partial class GameSaveBackupService
     private readonly Func<bool> _gaming;
     private readonly Func<CancellationToken> _gamingToken;
     private sealed record Item(string Name, long Bytes, string Sha256);
-    private sealed record Manifest(int Version, GameSaveBackupDto Backup, List<Item> Items);
+    private const string EmulatorBindingPrefix = "PaRuX:ImportedEmulatorSave:v1:";
+    private const int ScopedPageSize = 2;
+    private sealed record Manifest(int Version, GameSaveBackupDto Backup, List<Item> Items,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImportedGameId = null);
+
+    private static string EmulatorBinding(string gameId, string archiveId) =>
+        EmulatorBindingPrefix + gameId + ":" + archiveId;
 
     public GameSaveBackupService(LocalRuntimeService runtime)
         : this(Path.Combine(PaRuXDataRoot.Path, "server", "game-save-backups"),
@@ -132,17 +139,18 @@ public sealed partial class GameSaveBackupService
     }
 
     public Task<GameSaveBackupDto> CreateAsync(GameSaveBackupRequest request, CancellationToken ct) =>
-        CreateCoreAsync(request, ct, additionalGameplayGuard: null);
+        CreateCoreAsync(request, ct, additionalGameplayGuard: null, importedGameId: null);
 
-    internal Task<GameSaveBackupDto> CreateReviewedEmulatorBackupAsync(string folder, string label,
+    internal Task<GameSaveBackupDto> CreateReviewedEmulatorBackupAsync(string importedGameId, string folder, string label,
         Func<bool> gameRunning, CancellationToken ct)
     {
+        if (!ValidId(importedGameId)) throw new InvalidDataException("Invalid imported game ID.");
         if (_gaming() || gameRunning()) throw new InvalidOperationException("Exit Gaming and close the game before backing up saves.");
-        return CreateCoreAsync(new GameSaveBackupRequest(ValidateEmulatorSaveFolder(folder), label), ct, gameRunning);
+        return CreateCoreAsync(new GameSaveBackupRequest(ValidateEmulatorSaveFolder(folder), label), ct, gameRunning, importedGameId);
     }
 
     private async Task<GameSaveBackupDto> CreateCoreAsync(GameSaveBackupRequest request, CancellationToken ct,
-        Func<bool>? additionalGameplayGuard)
+        Func<bool>? additionalGameplayGuard, string? importedGameId)
     {
         bool GameActive() => _gaming() || additionalGameplayGuard?.Invoke() == true;
         ArgumentNullException.ThrowIfNull(request);
@@ -189,6 +197,9 @@ public sealed partial class GameSaveBackupService
             {
                 using (var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
                 {
+                    // Binding is hashed with the ZIP but does not add a payload
+                    // entry or affect restore filenames or legacy readers.
+                    if (importedGameId is not null) archive.Comment = EmulatorBinding(importedGameId, id);
                     foreach (var file in files)
                     {
                         linked.Token.ThrowIfCancellationRequested();
@@ -227,7 +238,7 @@ public sealed partial class GameSaveBackupService
             var dto = new GameSaveBackupDto(id, request.Label.Trim(), items.Count, items.Sum(i => i.Bytes),
                 DateTime.UtcNow, zipHash);
             manifestTemp = manifestPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(new Manifest(1, dto, items));
+            byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(new Manifest(1, dto, items, importedGameId));
             if (manifest.Length > 256 * 1024) throw new InvalidDataException("Save manifest exceeds its safe limit.");
             await File.WriteAllBytesAsync(manifestTemp, manifest, linked.Token);
             linked.Token.ThrowIfCancellationRequested();
@@ -264,7 +275,8 @@ public sealed partial class GameSaveBackupService
         {
             Manifest? manifest = JsonSerializer.Deserialize<Manifest>(File.ReadAllText(path));
             if (manifest is null || manifest.Version != 1 || manifest.Backup is null ||
-                manifest.Backup.Id != id || manifest.Items is null ||
+                manifest.Backup.Id != id || (manifest.ImportedGameId is not null && !ValidId(manifest.ImportedGameId)) ||
+                manifest.Items is null ||
                 manifest.Items.Count is <= 0 or > MaxFiles ||
                 manifest.Backup.Files != manifest.Items.Count ||
                 manifest.Backup.Bytes < 0 || manifest.Backup.Bytes > MaxBytes ||
@@ -298,13 +310,59 @@ public sealed partial class GameSaveBackupService
             .OrderByDescending(x => x.CreatedUtc).Take(MaxArchives).ToArray();
     }
 
+    internal async Task<ScopedEmulatorBackupList> ListVerifiedEmulatorBackupsAsync(string gameId, string? after,
+        Func<bool> gameRunning, CancellationToken ct)
+    {
+        if (!ValidId(gameId) || (after is not null && !ValidId(after)))
+            throw new InvalidDataException("Invalid game or archive cursor.");
+        void RequireIdle()
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_gaming() || gameRunning())
+                throw new InvalidOperationException("Exit Gaming and close the game before verifying backups.");
+        }
+        RequireIdle();
+        if (!Directory.Exists(_root)) return new([], null, 0);
+        CheckLocalDirectory(_root);
+        // No archive traversal through the entire bank in one request. The
+        // cursor is an opaque lexical archive ID, not a path or a time.
+        string[] ids = Directory.EnumerateFiles(_root, "save-*.json").Take(MaxArchives + 1)
+            .Select(Path.GetFileNameWithoutExtension).Where(x => x is { Length: 37 }).Select(x => x![5..])
+            .Where(x => ValidId(x) && (after is null || string.CompareOrdinal(x, after) > 0))
+            .Order(StringComparer.Ordinal).ToArray();
+        var candidates = ids.Select(ReadManifest).OfType<Manifest>()
+            .Where(x => string.Equals(x.ImportedGameId, gameId, StringComparison.Ordinal))
+            .Take(ScopedPageSize + 1).ToArray();
+        var verified = new List<GameSaveBackupDto>();
+        var excluded = 0;
+        foreach (Manifest manifest in candidates.Take(ScopedPageSize))
+        {
+            RequireIdle();
+            // The very same receipt used to select the game is verified and
+            // returned, never a second read selected by mutable display label.
+            if ((await VerifyManifestAsync(manifest.Backup.Id, manifest, ct, gameRunning)).Valid)
+                verified.Add(manifest.Backup);
+            else excluded++;
+        }
+        RequireIdle();
+        return new(verified, candidates.Length > ScopedPageSize ? candidates[ScopedPageSize - 1].Backup.Id : null, excluded);
+    }
+
+    internal sealed record ScopedEmulatorBackupList(IReadOnlyList<GameSaveBackupDto> Backups, string? NextAfter, int ExcludedCount);
+
     public async Task<GameSaveVerificationDto> VerifyAsync(string id, CancellationToken ct)
     {
         if (!ValidId(id)) return new(id, false, "Invalid local backup ID.", 0);
         if (_gaming()) return new(id, false, "Verification is disabled while Gaming.", 0);
         if (!Directory.Exists(_root)) return new(id, false, "No backup folder was found.", 0);
         CheckLocalDirectory(_root);
-        Manifest? manifest = ReadManifest(id);
+        return await VerifyManifestAsync(id, ReadManifest(id), ct, gameRunning: null);
+    }
+
+    private async Task<GameSaveVerificationDto> VerifyManifestAsync(string id, Manifest? manifest, CancellationToken ct,
+        Func<bool>? gameRunning)
+    {
+        bool Active() => _gaming() || gameRunning?.Invoke() == true;
         string path = Path.Combine(_root, "save-" + id + ".zip");
         if (manifest is null || !File.Exists(path) ||
             (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
@@ -320,6 +378,10 @@ public sealed partial class GameSaveBackupService
                 return new(id, false, "Archive SHA-256 differs from its saved manifest.", 0);
             file.Position = 0;
             using var zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
+            if (manifest.ImportedGameId is { } gameId
+                    ? !string.Equals(zip.Comment, EmulatorBinding(gameId, id), StringComparison.Ordinal)
+                    : zip.Comment?.StartsWith(EmulatorBindingPrefix, StringComparison.Ordinal) == true)
+                return new(id, false, "The emulator archive binding differs from its manifest.", 0);
             if (zip.Entries.Count != manifest.Items.Count)
                 return new(id, false, "Archive file count differs from its manifest.", 0);
             int verified = 0;
@@ -328,7 +390,7 @@ public sealed partial class GameSaveBackupService
             foreach (var entry in zip.Entries)
             {
                 linked.Token.ThrowIfCancellationRequested();
-                if (_gaming()) return new(id, false, "Verification interrupted by Gaming.", verified);
+                if (Active()) return new(id, false, "Verification interrupted by Gaming.", verified);
                 if (!seen.Add(entry.FullName) ||
                     !expected.TryGetValue(entry.FullName, out var item) || entry.Length != item.Bytes ||
                     item.Bytes < 0 || item.Bytes > MaxBytes)
@@ -340,7 +402,7 @@ public sealed partial class GameSaveBackupService
                 int size;
                 while ((size = await input.ReadAsync(buffer.AsMemory(), linked.Token)) != 0)
                 {
-                    if (_gaming()) return new(id, false, "Verification interrupted by Gaming.", verified);
+                    if (Active()) return new(id, false, "Verification interrupted by Gaming.", verified);
                     if (size > item.Bytes - readTotal)
                         return new(id, false, "A file exceeds the recorded size.", verified);
                     hash.AppendData(buffer, 0, size);

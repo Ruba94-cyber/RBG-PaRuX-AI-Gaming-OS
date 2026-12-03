@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -46,6 +47,15 @@ public sealed partial class ManualGameLibraryView
                 DefaultButton = ContentDialogButton.Close
             };
             bool backupRequested = false;
+            bool listRequested = false;
+            var list = new Button { Content = T("Verified backups for this game", "Backup verificati di questo gioco") };
+            AutomationProperties.SetAutomationId(list, "GameLibrary_EmulatorSave_VerifiedBackups");
+            list.Click += (_, _) =>
+            {
+                listRequested = true;
+                choose.Hide();
+            };
+            content.Children.Add(list);
             if (current is not null)
             {
                 var backup = new Button { Content = T("Create local backup", "Crea backup locale") };
@@ -58,6 +68,11 @@ public sealed partial class ManualGameLibraryView
                 content.Children.Add(backup);
             }
             var decision = await choose.ShowAsync();
+            if (listRequested)
+            {
+                await ShowVerifiedEmulatorBackupsAsync(root, game);
+                return;
+            }
             if (backupRequested && current is not null)
             {
                 await BackupRememberedEmulatorFolderAsync(root, game, current);
@@ -105,6 +120,60 @@ public sealed partial class ManualGameLibraryView
             _status.Text = T("Could not change the save folder.", "Impossibile cambiare la cartella salvataggi.");
         }
         finally { SetBusy(false); }
+    }
+
+    private async Task ShowVerifiedEmulatorBackupsAsync(XamlRoot root, ManualGameDto game)
+    {
+        string? after = null;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            var result = await GamingOrchestratorClient.Current.ListEmulatorSaveFolderBackupsAsync(game.Id, after);
+            if (!result.Succeeded || result.Value is not { } page)
+            {
+                _status.Text = T("Could not verify backups for this game. Exit Gaming and try again.",
+                    "Impossibile verificare i backup di questo gioco. Esci dalla modalità Gaming e riprova.");
+                return;
+            }
+            var panel = new StackPanel { Spacing = 10, MaxWidth = 560 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("This list includes only verified backups bound to this imported game. Older or generic copies remain in Save backups.",
+                    "L'elenco include solo i backup verificati associati a questo gioco importato. Le copie precedenti o generiche restano in Backup dei salvataggi."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            if (page.Backups.Count == 0)
+                panel.Children.Add(new TextBlock { Text = T("No verified backup on this page.", "Nessun backup verificato in questa pagina.") });
+            foreach (var item in page.Backups)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = item.Label + "\n" + item.CreatedUtc.ToLocalTime().ToString("g") + " · " +
+                        T("Files: ", "File: ") + item.Files + "\nSHA-256: " + item.ArchiveSha256,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+            if (page.ExcludedCount > 0)
+                panel.Children.Add(new TextBlock
+                {
+                    Text = T($"Could not verify {page.ExcludedCount} matching receipt(s).", $"Impossibile verificare {page.ExcludedCount} ricevute corrispondenti."),
+                    TextWrapping = TextWrapping.Wrap
+                });
+            string? next = page.NextAfter;
+            bool hasNext = !string.IsNullOrWhiteSpace(next) && visited.Count < 100 && !visited.Contains(next);
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root,
+                Title = T("Verified save backups", "Backup salvataggi verificati"),
+                Content = new ScrollViewer { Content = panel, MaxHeight = 400 },
+                PrimaryButtonText = hasNext ? T("Next page", "Pagina successiva") : "",
+                CloseButtonText = T("Close", "Chiudi"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !hasNext || next is null) return;
+            visited.Add(next);
+            after = next;
+        }
     }
 
     private async Task BackupRememberedEmulatorFolderAsync(XamlRoot root, ManualGameDto game, string reviewedFolder)

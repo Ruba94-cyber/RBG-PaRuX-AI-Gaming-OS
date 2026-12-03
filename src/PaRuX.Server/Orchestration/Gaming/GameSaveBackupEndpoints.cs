@@ -167,7 +167,7 @@ public static class GameSaveBackupEndpoints
                 ct.ThrowIfCancellationRequested();
                 var admission = library.AdmitEmulatorSaveBackup(id, request.Folder);
                 if (admission is not { } reviewed) return Results.NotFound();
-                return Results.Ok(await backup.CreateReviewedEmulatorBackupAsync(reviewed.Folder,
+                return Results.Ok(await backup.CreateReviewedEmulatorBackupAsync(id, reviewed.Folder,
                     reviewed.Label, () => playnite.GameRunning, ct));
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -183,6 +183,25 @@ public static class GameSaveBackupEndpoints
                 };
             }
         }).RequireDesktopOwner().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8_192));
+        app.MapGet(route + "/backups", async (string id, string? after, ManualGameLibrary library,
+            GameSaveBackupService backup, Playnite.PlayniteSessionService playnite, CancellationToken ct) =>
+        {
+            try
+            {
+                if (!library.GetEmulatorSaveFolder(id).Found) return Results.NotFound() as IResult;
+                return Results.Ok(await backup.ListVerifiedEmulatorBackupsAsync(id, after, () => playnite.GameRunning, ct));
+            }
+            catch (OperationCanceledException) { return Results.StatusCode(499); }
+            catch (Exception ex) when (IsSaveFolderError(ex))
+            {
+                return ex switch
+                {
+                    InvalidDataException or ArgumentException => Results.BadRequest(new { error = "Invalid emulator game or backup cursor." }),
+                    InvalidOperationException => Results.Conflict(new { error = ex.Message }),
+                    _ => Results.Problem("PaRuX could not verify the local emulator save backups.")
+                };
+            }
+        }).RequireDesktopOwner();
     }
 
     private static bool IsSaveFolderError(Exception ex) =>

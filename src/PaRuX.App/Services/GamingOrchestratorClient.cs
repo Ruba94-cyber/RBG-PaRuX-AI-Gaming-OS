@@ -323,6 +323,11 @@ namespace PaRuX.Services
             SendAsync<GameSaveBackupDto>(HttpMethod.Post, EmulatorSaveFolderRoute(id) + "/backup",
                 new CreateEmulatorSaveFolderBackupDto(reviewedFolder, Confirm: true), ct, InspectionHttpClient);
 
+        public Task<GamingCallResult<EmulatorSaveBackupPageDto>> ListEmulatorSaveFolderBackupsAsync(
+            string id, string? after, CancellationToken ct = default) =>
+            SendAsync<EmulatorSaveBackupPageDto>(HttpMethod.Get, EmulatorSaveFolderRoute(id) + "/backups" +
+                (after is null ? "" : "?after=" + Uri.EscapeDataString(after)), null, ct, InspectionHttpClient);
+
         public Task<GamingCallResult<EmulatorImportResultDto>> ImportEmulatorGamesAsync(EmulatorImportRequestDto request, CancellationToken ct = default) =>
             SendAsync<EmulatorImportResultDto>(HttpMethod.Post, "/api/v1/gaming/emulators/import", request, ct);
 

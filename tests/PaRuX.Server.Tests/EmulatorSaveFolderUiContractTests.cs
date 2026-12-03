@@ -51,4 +51,16 @@ public sealed class EmulatorSaveFolderUiContractTests
         Assert.True(cancelDefault >= 0 && confirmation > cancelDefault && dispatch > confirmation);
         Assert.Contains("ArchiveSha256.Length: 64", backup, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Scoped_backup_page_can_report_excluded_receipts_and_a_cursor_without_results()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var page = JsonSerializer.Deserialize<EmulatorSaveBackupPageDto>(
+            """{"backups":[],"nextAfter":"abc","excludedCount":2}""", options);
+        Assert.NotNull(page);
+        Assert.Empty(page.Backups);
+        Assert.Equal("abc", page.NextAfter);
+        Assert.Equal(2, page.ExcludedCount);
+    }
 }
