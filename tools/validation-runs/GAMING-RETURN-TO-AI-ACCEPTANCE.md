@@ -29,3 +29,10 @@ policy changes, downloads or unrelated process manipulation are needed. Record:
   prerequisites are `BLOCKED`; an unexecuted run is `NOT RUN`. None of these
   counts as a pass. Keep CPU-only, UMA and discrete GPU results separate;
   a GPU-less host cannot certify the VRAM criterion.
+
+A local JSON receipt may be preflighted with
+`python tools/validation-runs/evaluate-gaming-return-to-ai.py receipt.json --expected-source-commit <full-commit> --expected-artifact-sha256 <sha256>`.
+Independently obtain the expected identities; do not copy them from the receipt.
+The tool verifies only the shape and internal consistency of the observations.
+Even an admissible file returns `nativeAcceptanceVerified: false`; it does
+not start a runtime, verify the real readings, or complete the release gate.

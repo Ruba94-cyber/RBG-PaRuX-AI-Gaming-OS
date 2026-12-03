@@ -6,6 +6,7 @@
     {"id": "gap-reconciliation", "gate": "gap_closure", "status": "NOT RUN"},
     {"id": "mandatory-windows-tests", "gate": "mandatory_tests", "status": "BLOCKED"},
     {"id": "mandatory-android-pairing", "gate": "mandatory_tests", "status": "NOT RUN"},
+    {"id": "gaming-return-to-ai-native", "gate": "mandatory_tests", "status": "BLOCKED"},
     {"id": "bic-01-active-context", "gate": "mandatory_tests", "status": "NOT RUN"},
     {"id": "bic-02-edit-scope-audit", "gate": "mandatory_tests", "status": "NOT RUN"},
     {"id": "bic-03-coding-eval-floor", "gate": "mandatory_tests", "status": "NOT RUN"},
