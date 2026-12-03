@@ -57,6 +57,15 @@ public sealed class FirstModelAdvisorTests
         Assert.Equal(ModelSuitability.Unknown, FirstModelAdvisor.Classify(0, 16 * Gb, 32 * Gb));
     }
 
+    [Fact]
+    public void Reported_memory_sizes_do_not_wrap_around_the_fit_decision()
+    {
+        Assert.Equal(ModelSuitability.TooLarge,
+            FirstModelAdvisor.Classify(long.MaxValue, 16 * Gb, 32 * Gb));
+        Assert.Equal(ModelSuitability.SplitWithRam,
+            FirstModelAdvisor.Classify(long.MaxValue / 2, long.MaxValue / 2, long.MaxValue));
+    }
+
     // ---- the advice a person is shown ----
 
     [Fact]

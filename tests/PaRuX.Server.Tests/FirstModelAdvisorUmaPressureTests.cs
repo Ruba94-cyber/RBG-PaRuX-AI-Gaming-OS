@@ -43,6 +43,17 @@ public sealed class FirstModelAdvisorUmaPressureTests
         Assert.Equal(nameof(ModelSuitability.FitsOnGpu), advice.Candidates[0].Suitability);
     }
 
+    [Fact]
+    public void An_installed_model_that_does_not_fit_is_not_described_as_ready()
+    {
+        var advice = BuildAdvice(512, sharedGpu: true);
+        var large = Assert.Single(advice.Candidates, c => c.Model.Id == "local:fixture-large");
+        Assert.True(large.IsInstalled);
+        Assert.Equal(nameof(ModelSuitability.TooLarge), large.Suitability);
+        Assert.Contains("not enough usable memory", large.TradeoffsSummary, StringComparison.Ordinal);
+        Assert.DoesNotContain("ready immediately", large.TradeoffsSummary, StringComparison.Ordinal);
+    }
+
     private static FirstModelAdvice BuildAdvice(long? availableMib, bool sharedGpu) =>
         FirstModelAdvisor.Advise(new FirstModelAdvisorContext
         {

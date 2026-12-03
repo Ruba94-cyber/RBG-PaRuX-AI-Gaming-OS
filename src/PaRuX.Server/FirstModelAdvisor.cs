@@ -47,24 +47,8 @@ public static class FirstModelAdvisor
     private static ModelSuitability Classify(
         long modelBytes, long acceleratorMemoryBytes, long ramBytes, bool sharedMemoryPrimary,
         long? usableSystemRamOverride = null)
-    {
-        if (modelBytes <= 0) return ModelSuitability.Unknown;
-
-        long needed = (long)(modelBytes * RuntimeOverheadFactor);
-        long usableRam = usableSystemRamOverride.HasValue
-            ? Math.Max(0, usableSystemRamOverride.Value)
-            : RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(Math.Max(0, ramBytes));
-
-        if (acceleratorMemoryBytes > 0 && needed <= acceleratorMemoryBytes) return ModelSuitability.FitsOnGpu;
-        if (sharedMemoryPrimary)
-        {
-            if (acceleratorMemoryBytes > 0 && needed <= usableRam) return ModelSuitability.SplitWithRam;
-            return ModelSuitability.TooLarge;
-        }
-        if (acceleratorMemoryBytes > 0 && needed <= acceleratorMemoryBytes + usableRam) return ModelSuitability.SplitWithRam;
-        if (needed <= usableRam) return ModelSuitability.CpuOnly;
-        return ModelSuitability.TooLarge;
-    }
+        => Classify(modelBytes, acceleratorMemoryBytes, ramBytes, RuntimeOverheadFactor,
+            sharedMemoryPrimary, usableSystemRamOverride);
 
     public static FirstModelAdvice Advise(RuntimeManagerHardwareStatus? hardware)
     {
@@ -201,9 +185,9 @@ public static class FirstModelAdvisor
         long? quotaHeadroom = storage?.QuotaHeadroomBytes;
 
         // 1. Already-installed local GGUF models (never force downloads when a fitting local model exists).
-        if (context?.LocalModels != null)
+        if (context is { LocalModels: { } localModels } installedContext)
         {
-            foreach (ManagedModelInfo local in context.LocalModels)
+            foreach (ManagedModelInfo local in localModels)
             {
                 if (local.SizeBytes <= 0 || string.IsNullOrWhiteSpace(local.FilePath)) continue;
                 string fileNameWithoutExt = Path.GetFileNameWithoutExtension(local.FileName);
@@ -215,13 +199,13 @@ public static class FirstModelAdvisor
                     ? GgufFileNaming.QuantizationOrUnknown(local.FileName) : local.Quantization;
 
                 double? measuredTps = local.LastBenchmarkTokensPerSecond;
-                if (measuredTps is null && context.MeasuredTokensPerSecondByPath != null
-                    && context.MeasuredTokensPerSecondByPath.TryGetValue(local.FilePath, out double foundTps) && foundTps > 0)
+                if (measuredTps is null && installedContext.MeasuredTokensPerSecondByPath != null
+                    && installedContext.MeasuredTokensPerSecondByPath.TryGetValue(local.FilePath, out double foundTps) && foundTps > 0)
                     measuredTps = foundTps;
 
                 string? assignedRole = null;
-                bool isAssigned = context.AssignedRolesByPath != null
-                    && context.AssignedRolesByPath.TryGetValue(local.FilePath, out assignedRole);
+                bool isAssigned = installedContext.AssignedRolesByPath != null
+                    && installedContext.AssignedRolesByPath.TryGetValue(local.FilePath, out assignedRole);
 
                 RecommendedModel rec = new()
                 {
@@ -247,8 +231,8 @@ public static class FirstModelAdvisor
 
                 FirstModelCandidate candidate = BuildCandidate(
                     rec, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
-                    context?.Runtime, storage, isStore, true, isAssigned, assignedRole,
-                    measuredTps, isLocalFile: true, context);
+                    installedContext.Runtime, storage, isStore, true, isAssigned, assignedRole,
+                    measuredTps, isLocalFile: true, installedContext);
                 if (candidate.Rank > 0) candidate.Rank += 1000;
                 candidates.Add(candidate);
             }
@@ -527,7 +511,12 @@ public static class FirstModelAdvisor
     private static string BuildTradeoffsSummary(
         RecommendedModel model, ModelSuitability suitability, string diskStatus, bool isInstalled)
     {
-        if (isInstalled) return "Already on disk; ready immediately with zero download.";
+        if (isInstalled) return suitability switch
+        {
+            ModelSuitability.TooLarge => "Already on disk, but not enough usable memory. Choose a smaller model or quantisation.",
+            ModelSuitability.Unknown => "Already on disk. Memory fit has not been confirmed.",
+            _ => "Already on disk; no download needed."
+        };
         return suitability switch
         {
             ModelSuitability.FitsOnGpu => diskStatus == "tight"
@@ -1040,7 +1029,9 @@ public static class FirstModelAdvisor
     {
         if (modelBytes <= 0) return ModelSuitability.Unknown;
 
-        long needed = (long)(modelBytes * factor);
+        // A catalog count or inventory can be outside realistic hardware ranges.
+        // Keep both overhead and the separate GPU+RAM capacity representable.
+        decimal needed = RuntimeMemoryBytes(modelBytes, factor);
         long usableRam = usableSystemRamOverride.HasValue
             ? Math.Max(0, usableSystemRamOverride.Value)
             : RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(Math.Max(0, ramBytes));
@@ -1051,10 +1042,14 @@ public static class FirstModelAdvisor
             if (acceleratorMemoryBytes > 0 && needed <= usableRam) return ModelSuitability.SplitWithRam;
             return ModelSuitability.TooLarge;
         }
-        if (acceleratorMemoryBytes > 0 && needed <= acceleratorMemoryBytes + usableRam) return ModelSuitability.SplitWithRam;
+        if (acceleratorMemoryBytes > 0 && needed <= (decimal)acceleratorMemoryBytes + usableRam)
+            return ModelSuitability.SplitWithRam;
         if (needed <= usableRam) return ModelSuitability.CpuOnly;
         return ModelSuitability.TooLarge;
     }
+
+    private static decimal RuntimeMemoryBytes(long modelBytes, double factor) =>
+        decimal.Truncate(modelBytes * (decimal)factor);
 
     private static string Explain(
         ModelSuitability suitability, RecommendedModel model, long vram, long ram, string gpuName,
@@ -1062,7 +1057,7 @@ public static class FirstModelAdvisor
     {
         string size = Gb(model.EstimatedSizeBytes);
         string gpu = string.IsNullOrWhiteSpace(gpuName) ? "your GPU" : gpuName;
-        string needed = Gb((long)(model.EstimatedSizeBytes * runtimeMemoryFactor));
+        string needed = Gb(RuntimeMemoryBytes(model.EstimatedSizeBytes, runtimeMemoryFactor));
 
         return suitability switch
         {
@@ -1125,7 +1120,10 @@ public static class FirstModelAdvisor
     private static string GbMeasured(long bytes) => bytes == 0 ? "0 GB" : Gb(bytes);
 
     private static string Gb(long bytes) =>
-        bytes <= 0 ? "an unknown amount" : (bytes / 1024d / 1024d / 1024d).ToString("0.#", CultureInfo.InvariantCulture) + " GB";
+        bytes <= 0 ? "an unknown amount" : (bytes / (double)Gib).ToString("0.#", CultureInfo.InvariantCulture) + " GB";
+
+    private static string Gb(decimal bytes) =>
+        bytes <= 0 ? "an unknown amount" : (bytes / Gib).ToString("0.#", CultureInfo.InvariantCulture) + " GB";
 
     public static List<string> InferCapabilities(string? fileName, string? alias = null, string? repoId = null, IEnumerable<string>? tags = null)
     {
