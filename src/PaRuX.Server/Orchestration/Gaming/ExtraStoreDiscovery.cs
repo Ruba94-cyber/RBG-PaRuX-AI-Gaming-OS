@@ -1,4 +1,6 @@
+using System.Runtime.Versioning;
 using System.Security;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -27,6 +29,7 @@ internal interface IStoreFiles
 
 internal sealed class WindowsStoreRegistry : IStoreRegistry
 {
+    [SupportedOSPlatform("windows")]
     private static IEnumerable<RegistryKey> Roots()
     {
         foreach (RegistryHive hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
@@ -84,12 +87,23 @@ internal sealed class WindowsStoreFiles : IStoreFiles
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) ||
+            if (maxBytes < 0 || string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) ||
                 path.StartsWith(@"\\", StringComparison.Ordinal) || !File.Exists(path) ||
-                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
-                new FileInfo(path).Length > maxBytes)
+                (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
                 return null;
-            return File.ReadAllText(path);
+
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                bufferSize: 1, options: FileOptions.SequentialScan);
+            long length = stream.Length;
+            if (length > maxBytes) return null;
+            byte[] bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
+            // An editing file may grow despite the original length. Never
+            // pass extra bytes to the decoder or read the new remainder.
+            if (stream.ReadByte() != -1) return null;
+            using var content = new MemoryStream(bytes, writable: false);
+            using var reader = new StreamReader(content, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
             NotSupportedException or SecurityException) { return null; }

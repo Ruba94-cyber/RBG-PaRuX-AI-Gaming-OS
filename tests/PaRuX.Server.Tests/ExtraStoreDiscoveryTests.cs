@@ -1,3 +1,4 @@
+using System.Text;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration.Gaming;
 using Xunit;
@@ -34,6 +35,74 @@ public sealed class ExtraStoreDiscoveryTests
     // These are only keys in FakeFiles, never folders accessed on the host.
     private static string FixturePath(params string[] parts) =>
         Path.Combine(new[] { Path.GetTempPath(), "parux-extra-store-fixture" }.Concat(parts).ToArray());
+
+    [Theory]
+    [InlineData("utf8")]
+    [InlineData("utf8-bom")]
+    [InlineData("utf16-le")]
+    [InlineData("utf16-be")]
+    [InlineData("utf32-le")]
+    public void Local_text_reader_counts_encoded_bytes_and_keeps_bom_decoding(string name)
+    {
+        string directory = Directory.CreateTempSubdirectory("parux-store-text-").FullName;
+        try
+        {
+            string file = Path.Combine(directory, "settings.txt");
+            const string expected = "Giocabilità: café, 東京";
+            Encoding encoding = name switch
+            {
+                "utf8" => new UTF8Encoding(false),
+                "utf8-bom" => new UTF8Encoding(true),
+                "utf16-le" => Encoding.Unicode,
+                "utf16-be" => Encoding.BigEndianUnicode,
+                "utf32-le" => Encoding.UTF32,
+                _ => throw new ArgumentOutOfRangeException(nameof(name))
+            };
+            File.WriteAllText(file, expected, encoding);
+            int size = checked((int)new FileInfo(file).Length);
+            var reader = new WindowsStoreFiles();
+
+            Assert.True(size > expected.Length);
+            Assert.Equal(expected, reader.ReadText(file, size));
+            Assert.Null(reader.ReadText(file, size - 1));
+            Assert.Null(reader.ReadText(file, 0));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void Local_text_reader_returns_empty_only_for_an_existing_empty_file_with_a_valid_budget()
+    {
+        string directory = Directory.CreateTempSubdirectory("parux-store-empty-").FullName;
+        try
+        {
+            string file = Path.Combine(directory, "empty.txt");
+            File.WriteAllBytes(file, []);
+            var reader = new WindowsStoreFiles();
+            Assert.Equal(string.Empty, reader.ReadText(file, 0));
+            Assert.Null(reader.ReadText(file, -1));
+            Assert.Null(reader.ReadText(Path.Combine(directory, "missing.txt"), 8));
+            Assert.Null(reader.ReadText(directory, 8));
+            Assert.Null(reader.ReadText("relative.txt", 8));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private sealed class NoWindowsRegistryFactAttribute : FactAttribute
+    {
+        public NoWindowsRegistryFactAttribute()
+        {
+            if (OperatingSystem.IsWindows()) Skip = "Checks the fallback without touching a native registry.";
+        }
+    }
+
+    [NoWindowsRegistryFact]
+    public void Registry_adapter_refuses_native_registry_access_when_unavailable()
+    {
+        var registry = new WindowsStoreRegistry();
+        Assert.Empty(registry.SubKeys("PaRuX fixture"));
+        Assert.Null(registry.GetString("PaRuX fixture", "unused"));
+    }
 
     // ---- EA app ----
 
