@@ -604,6 +604,47 @@ public sealed class LocalAiProcessManager
         catch { return false; }
     }
 
+    /// <summary>
+    /// Corporate/portable bundled CPU selection is exact. A display profile, matching file
+    /// size or different on-disk copy does not prove that the selected model is serving.
+    /// No filesystem traversal: unknown spelling or case aliases may safely cause a reload.
+    /// </summary>
+    internal static bool IsExactCorporateCpuModelPath(string? activePath, string? selectedPath)
+    {
+        if (!TryCanonicalLocalPath(activePath, out string active) ||
+            !TryCanonicalLocalPath(selectedPath, out string selected))
+            return false;
+        return string.Equals(active, selected, StringComparison.Ordinal);
+
+        static bool TryCanonicalLocalPath(string? path, out string full)
+        {
+            full = "";
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)
+                || path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal)
+                || Path.EndsInDirectorySeparator(path))
+                return false;
+            try
+            {
+                string canonical = Path.GetFullPath(path);
+                if (Path.EndsInDirectorySeparator(canonical)) return false;
+                if (OperatingSystem.IsWindows())
+                {
+                    if (canonical.Length < 4 || !char.IsAsciiLetter(canonical[0]) || canonical[1] != ':'
+                        || canonical[2] != Path.DirectorySeparatorChar)
+                        return false;
+                    // The drive letter is insensitive; directories may be configured case-sensitive.
+                    canonical = char.ToUpperInvariant(canonical[0]) + canonical[1..];
+                }
+                full = canonical;
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+            {
+                return false;
+            }
+        }
+    }
+
     private static void WriteState(string path, string value)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -2037,7 +2078,7 @@ public sealed class LocalAiProcessManager
             && CorporateSmallModelFallback.Eligible(true, corporate, CorporateSmallModelFallback.IsUnassignedPackageDefault(model));
         CorporateSmallModelFallback.Memory smallMemory = CorporateSmallModelFallback.Memory.Shared;
         if (smallFallbackEligible && smallMemory.Get(model) is { } remembered
-            && PathsEqual(GetActiveTextModelPath(), remembered.FallbackModelPath)
+            && IsExactCorporateCpuModelPath(GetActiveTextModelPath(), remembered.FallbackModelPath)
             && await IsTextHealthyAsync(ct).ConfigureAwait(false))
         {
             // The remembered fallback is serving: do not stop and reload it for every request. Look at the default model again
@@ -2061,7 +2102,7 @@ public sealed class LocalAiProcessManager
                     + " CPU (Corporate Lite)" + (keptNotice is null ? string.Empty : " " + keptNotice.Combined));
             }
         }
-        if ((ReadTrimmed(LocalAiPaths.ActiveProfileFile) == profile || PathsEqual(GetActiveTextModelPath(), model))
+        if (IsExactCorporateCpuModelPath(GetActiveTextModelPath(), model)
             && await IsTextHealthyAsync(ct).ConfigureAwait(false))
             return new RuntimeResult(true, "Already running: " + profile + fallbackNotice);
         if (ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server") && !StopText())
