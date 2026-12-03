@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 
@@ -17,7 +18,12 @@ namespace PaRuX.Server;
 public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, ILocalInferencePromptTokenCounter, IAsyncDisposable
 {
     private const int MaximumOutputTokens = 32_768;
+    private const int PendingWorkerEvents = 16;
+    private const int DiagnosticTailLength = 2000;
     private static readonly TimeSpan CancellationDrainTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan WorkerCleanupTimeout = TimeSpan.FromSeconds(5);
+    private const string WorkerCleanupPending = "Windows ML worker cleanup could not be confirmed; replacement is blocked.";
+    private readonly WorkerCleanupFence _workerCleanup = new();
     private readonly string _providerName;
     private readonly string _expectedRuntimeIdentity;
     private readonly string _workerPath;
@@ -132,7 +138,8 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
             if (IsWorkerHealthyUnsafe()
                 && string.Equals(_activeVariantKey, variant.StableKey, StringComparison.OrdinalIgnoreCase))
                 return;
-            await StopWorkerUnsafeAsync().ConfigureAwait(false);
+            if (!await StopWorkerUnsafeAsync().ConfigureAwait(false))
+                throw new InvalidOperationException(WorkerCleanupPending);
             await StartWorkerUnsafeAsync(variant, cancellationToken).ConfigureAwait(false);
         }
         finally { _stateGate.Release(); }
@@ -212,12 +219,15 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
         finally
         {
             if (requestId != null) _requests.TryRemove(requestId, out _);
-            if (!protocolSynchronized)
+            try
             {
-                Interlocked.Increment(ref _forcedRestarts);
-                await RestartUnsafeAfterProtocolLossAsync().ConfigureAwait(false);
+                if (!protocolSynchronized && requestId != null)
+                {
+                    Interlocked.Increment(ref _forcedRestarts);
+                    await RestartUnsafeAfterProtocolLossAsync().ConfigureAwait(false);
+                }
             }
-            _generationGate.Release();
+            finally { _generationGate.Release(); }
         }
     }
 
@@ -259,12 +269,15 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
         finally
         {
             if (requestId != null) _requests.TryRemove(requestId, out _);
-            if (!protocolSynchronized)
+            try
             {
-                Interlocked.Increment(ref _forcedRestarts);
-                await RestartUnsafeAfterProtocolLossAsync().ConfigureAwait(false);
+                if (!protocolSynchronized && requestId != null)
+                {
+                    Interlocked.Increment(ref _forcedRestarts);
+                    await RestartUnsafeAfterProtocolLossAsync().ConfigureAwait(false);
+                }
             }
-            _generationGate.Release();
+            finally { _generationGate.Release(); }
         }
     }
 
@@ -283,11 +296,12 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
 
     private Channel<WindowsMlGenAiWorkerEvent> CreateRequestChannel(string requestId)
     {
-        var events = Channel.CreateUnbounded<WindowsMlGenAiWorkerEvent>(new UnboundedChannelOptions
+        var events = Channel.CreateBounded<WindowsMlGenAiWorkerEvent>(new BoundedChannelOptions(PendingWorkerEvents)
         {
             SingleReader = true,
             SingleWriter = true,
-            AllowSynchronousContinuations = false
+            AllowSynchronousContinuations = false,
+            FullMode = BoundedChannelFullMode.Wait
         });
         if (!_requests.TryAdd(requestId, events))
             throw new InvalidOperationException("Windows ML request id collision.");
@@ -368,7 +382,11 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         await _stateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { await StopWorkerUnsafeAsync().ConfigureAwait(false); }
+        try
+        {
+            if (!await StopWorkerUnsafeAsync().ConfigureAwait(false))
+                throw new InvalidOperationException(WorkerCleanupPending);
+        }
         finally { _stateGate.Release(); }
     }
 
@@ -410,6 +428,9 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
         ManagedModelVariantIdentity variant,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_workerCleanup.CanStart || _process != null)
+            throw new InvalidOperationException(WorkerCleanupPending);
         if (_runtime.GamingActive)
             throw new InvalidOperationException("Windows ML GenAI serving is blocked while Gaming Mode is active.");
         // A runtime that survives the stop keeps its VRAM and PID record, so the worker is not started beside it.
@@ -438,23 +459,26 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
         {
             if (!process.Start())
                 throw new InvalidOperationException("Could not start the PaRuX Windows ML GenAI worker.");
+            _process = process;
             ChildProcessJob.Assign(process);
             Interlocked.Increment(ref _workerStarts);
-            _process = process;
             _stdin = process.StandardInput;
             _stdout = process.StandardOutput;
-            _stderrDrain = process.StandardError.ReadToEndAsync();
+            _stderrDrain = DrainWorkerDiagnosticsAsync(process.StandardError);
+            // Use the same bounded reader for the handshake and pump: its buffer can already
+            // contain bytes after the ready line and those must not be lost in the handoff.
+            var framedOutput = new BoundedSseLineReader(_stdout);
 
             using var readyCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             readyCts.CancelAfter(TimeSpan.FromMinutes(10));
             string? line;
-            try { line = await _stdout.ReadLineAsync(readyCts.Token).ConfigureAwait(false); }
+            try { line = await ReadWorkerLineAsync(framedOutput, readyCts.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 throw new TimeoutException("Windows ML GenAI model load exceeded the 10 minute safety timeout.");
             }
             if (line == null)
-                throw new InvalidOperationException("Windows ML GenAI worker exited during model load: " + await ReadStderrUnsafeAsync().ConfigureAwait(false));
+                throw new InvalidOperationException("Windows ML GenAI worker stdout closed during model load: " + ReadCompletedStderrUnsafe());
             WindowsMlGenAiWorkerEvent ready = WindowsMlGenAiProtocol.ParseWorkerEvent(line);
             if (ready.Type == "error") throw new InvalidOperationException(ready.Error ?? "Windows ML GenAI worker failed during startup.");
             _activeDeviceIdentity = WindowsMlGenAiProtocol.ValidateReadyHandshake(
@@ -465,24 +489,63 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
                 ready.ThinkingControl, WindowsMlGenAiProtocol.ThinkingControlJinja, StringComparison.Ordinal);
 
             _workerLifetime = new CancellationTokenSource();
-            _stdoutPump = PumpWorkerEventsAsync(_stdout, _workerLifetime.Token);
             _activeVariantKey = variant.StableKey;
             _lastError = null;
+            _stdoutPump = PumpWorkerEventsAsync(framedOutput, _workerLifetime.Token);
         }
         catch (Exception ex)
         {
             _lastError = ex.Message;
+            if (_process == null)
+                process.Dispose();
             await StopWorkerUnsafeAsync().ConfigureAwait(false);
             throw;
         }
     }
 
-    private async Task PumpWorkerEventsAsync(StreamReader output, CancellationToken cancellationToken)
+    private static async ValueTask<string?> ReadWorkerLineAsync(BoundedSseLineReader output, CancellationToken ct)
+    {
+        try
+        {
+            var line = await output.ReadFramedLineAsync(ct).ConfigureAwait(false);
+            if (line is { IsTerminated: false })
+                throw new InvalidDataException("Windows ML worker stdout ended with an incomplete event.");
+            return line?.Text;
+        }
+        catch (SseLineTooLongException ex)
+        {
+            throw new InvalidDataException("Windows ML worker event exceeds the permitted frame size.", ex);
+        }
+    }
+
+    internal static async Task<string> DrainWorkerDiagnosticsAsync(TextReader diagnostics)
+    {
+        char[] buffer = new char[4096];
+        var tail = new StringBuilder(DiagnosticTailLength);
+        int read;
+        while ((read = await diagnostics.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) > 0)
+        {
+            if (read >= DiagnosticTailLength)
+            {
+                tail.Clear();
+                tail.Append(buffer, read - DiagnosticTailLength, DiagnosticTailLength);
+            }
+            else
+            {
+                int discard = tail.Length + read - DiagnosticTailLength;
+                if (discard > 0) tail.Remove(0, discard);
+                tail.Append(buffer, 0, read);
+            }
+        }
+        return tail.ToString();
+    }
+
+    private async Task PumpWorkerEventsAsync(BoundedSseLineReader output, CancellationToken cancellationToken)
     {
         Exception? terminalError = null;
         try
         {
-            while (await output.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+            while (await ReadWorkerLineAsync(output, cancellationToken).ConfigureAwait(false) is { } line)
             {
                 WindowsMlGenAiWorkerEvent evt = WindowsMlGenAiProtocol.ParseWorkerEvent(line);
                 if (string.IsNullOrWhiteSpace(evt.Id))
@@ -513,54 +576,103 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
         }
     }
 
-    private async Task StopWorkerUnsafeAsync()
+    // The state gate serializes detach/retry/start. Any pending cleanup retains the exact owned
+    // Process and old pump; no subsequent worker can publish into the shared request map yet.
+    private async Task<bool> StopWorkerUnsafeAsync()
     {
-        Process? process = _process;
-        _process = null;
-        StreamWriter? input = _stdin;
-        _stdin = null;
-        StreamReader? output = _stdout;
-        _stdout = null;
-        Task<string>? stderr = _stderrDrain;
-        _stderrDrain = null;
-        CancellationTokenSource? lifetime = _workerLifetime;
-        _workerLifetime = null;
-        Task? pump = _stdoutPump;
-        _stdoutPump = null;
-        _activeVariantKey = null;
-        _activeDeviceIdentity = null;
-        _activeThinkingControlExposed = false;
+        if (_process is { } process)
+        {
+            StreamWriter? input = _stdin;
+            StreamReader? output = _stdout;
+            Task<string>? stderr = _stderrDrain;
+            CancellationTokenSource? lifetime = _workerLifetime;
+            Task? pump = _stdoutPump;
+            _workerCleanup.Hold(() => CleanupWorkerAsync(process, input, output, lifetime, pump, stderr));
+            _process = null;
+            _stdin = null;
+            _stdout = null;
+            _stderrDrain = null;
+            _workerLifetime = null;
+            _stdoutPump = null;
+            _activeVariantKey = null;
+            _activeDeviceIdentity = null;
+            _activeThinkingControlExposed = false;
+        }
 
+        bool stopped = await _workerCleanup.TryFinishAsync(WorkerCleanupTimeout).ConfigureAwait(false);
+        if (!stopped) _lastError = WorkerCleanupPending;
+        return stopped;
+    }
+
+    private static async Task<bool> CleanupWorkerAsync(
+        Process process, StreamWriter? input, StreamReader? output,
+        CancellationTokenSource? lifetime, Task? pump, Task<string>? stderr)
+    {
         try { lifetime?.Cancel(); } catch { }
+        try
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch when (process.HasExited) { } // normal exit won the race with termination
+                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            if (!process.HasExited) return false;
+        }
+        catch { return false; } // keep the exact process handle for a later attempt
+
+        // Only after confirmed exit, close local pipe handles to unblock drains even if another
+        // process inherited a pipe. An old pump must finish before sharing the request map again.
         try { input?.Dispose(); } catch { }
         try { output?.Dispose(); } catch { }
-        if (process != null)
-        {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-                }
-            }
-            catch { }
-            try { process.Dispose(); } catch { }
-        }
+        try { process.StandardError.Dispose(); } catch { }
         if (pump != null) { try { await pump.ConfigureAwait(false); } catch { } }
         if (stderr != null) { try { _ = await stderr.ConfigureAwait(false); } catch { } }
         try { lifetime?.Dispose(); } catch { }
+        try { process.Dispose(); } catch { }
+        return true;
     }
 
-    private async Task<string> ReadStderrUnsafeAsync()
+    private string ReadCompletedStderrUnsafe()
     {
-        if (_stderrDrain == null) return string.Empty;
-        try
+        if (_stderrDrain is not { IsCompletedSuccessfully: true } drain) return string.Empty;
+        return drain.Result.Trim();
+    }
+
+    /// <summary>Bound each caller's wait without cancelling or forgetting an owned cleanup.
+    /// All access is serialized by the owning engine's state gate.</summary>
+    internal sealed class WorkerCleanupFence
+    {
+        private Func<Task<bool>>? _cleanup;
+        private Task<bool>? _attempt;
+        internal bool CanStart => _cleanup == null;
+
+        internal void Hold(Func<Task<bool>> cleanup)
         {
-            string value = (await _stderrDrain.ConfigureAwait(false)).Trim();
-            return value.Length <= 2000 ? value : value[^2000..];
+            if (!CanStart) throw new InvalidOperationException(WorkerCleanupPending);
+            _cleanup = cleanup;
         }
-        catch { return string.Empty; }
+
+        internal async Task<bool> TryFinishAsync(TimeSpan timeout)
+        {
+            Func<Task<bool>>? cleanup = _cleanup;
+            if (cleanup == null) return true;
+            // Pipe disposal and kill may themselves block; keep them off the gate's caller and
+            // track exactly one attempt, even across caller timeouts.
+            _attempt ??= Task.Run(() => RunCleanupAsync(cleanup));
+            bool confirmed;
+            try { confirmed = await _attempt.WaitAsync(timeout).ConfigureAwait(false); }
+            catch (TimeoutException) { return false; }
+            _attempt = null;
+            if (confirmed) _cleanup = null;
+            return confirmed;
+        }
+
+        private static async Task<bool> RunCleanupAsync(Func<Task<bool>> cleanup)
+        {
+            try { return await cleanup().ConfigureAwait(false); }
+            catch { return false; }
+        }
     }
 
     private static void ValidateRequest(LocalInferenceRequest request)

@@ -277,10 +277,34 @@ public sealed class LocalInferenceEngineCoordinator : IAsyncDisposable
     public async Task StopAlternativeEnginesAsync(CancellationToken cancellationToken)
     {
         (List<ExLlamaV3LocalInferenceEngine> exLlama, List<WindowsMlGenAiLocalInferenceEngine> winMl) = await SnapshotAsync(cancellationToken).ConfigureAwait(false);
-        foreach (ExLlamaV3LocalInferenceEngine engine in exLlama)
-            await engine.StopAsync(cancellationToken).ConfigureAwait(false);
-        foreach (WindowsMlGenAiLocalInferenceEngine engine in winMl)
-            await engine.StopAsync(cancellationToken).ConfigureAwait(false);
+        await StopOwnedAlternativesAsync(
+            exLlama.Cast<ILocalInferenceEngine>().Concat(winMl)
+                .Select(engine => (Func<CancellationToken, Task>)engine.StopAsync),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task StopOwnedAlternativesAsync(
+        IEnumerable<Func<CancellationToken, Task>> ownedStops, CancellationToken cancellationToken)
+    {
+        List<Exception>? failures = null;
+        foreach (Func<CancellationToken, Task> stop in ownedStops)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try { await stop(cancellationToken).ConfigureAwait(false); }
+            catch (Exception ex)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // A failed release is still a failure for the caller, but does not make the
+                // other exact owned engines in this snapshot unsafe to stop.
+                (failures ??= []).Add(ex);
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (failures != null)
+            throw new InvalidOperationException(
+                $"Stop could not be confirmed for {failures.Count} owned alternative AI engine(s).",
+                new AggregateException(failures));
     }
 
     public async Task<LocalInferenceEngineStatus?> GetActiveAlternativeStatusAsync(CancellationToken cancellationToken)

@@ -58,6 +58,12 @@ while (Console.ReadLine() is { } line)
     }
 
     if (string.Equals(prompt, "crash", StringComparison.Ordinal)) return 73;
+    if (string.Equals(prompt, "oversized-fixture-line", StringComparison.Ordinal))
+    {
+        WriteEvent(new { apiVersion = workerApiVersion, id, type = "delta", content = new string('x', 512 * 1024) });
+        WriteEvent(new { apiVersion = workerApiVersion, id, type = "done" });
+        continue;
+    }
 
     WriteEvent(new { apiVersion = workerApiVersion, id, type = "delta", content = "result:" + prompt });
     WriteEvent(new { apiVersion = workerApiVersion, id, type = "done" });

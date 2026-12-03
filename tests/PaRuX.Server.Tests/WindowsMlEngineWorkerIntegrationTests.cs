@@ -92,6 +92,19 @@ public sealed class WindowsMlEngineWorkerIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Worker_event_over_the_frame_budget_fails_without_poisoning_the_next_turn()
+    {
+        await using var engine = NewEngine(ProviderName, null);
+
+        Exception error = await Assert.ThrowsAnyAsync<Exception>(async () =>
+            await CollectTextAsync(engine, "oversized-fixture-line"));
+        Assert.Contains("worker event exceeds", error.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, engine.WorkerStartCount);
+        Assert.Equal(new[] { "result:next-small-turn" }, await CollectTextAsync(engine, "next-small-turn"));
+        Assert.Equal(2, engine.WorkerStartCount);
+    }
+
+    [Fact]
     public async Task Structured_output_is_rejected_explicitly_without_starting_a_worker()
     {
         var provider = new WindowsMlProviderInfo
