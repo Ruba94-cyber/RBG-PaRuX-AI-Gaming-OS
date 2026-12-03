@@ -670,5 +670,26 @@
     "review_commit": "21e450f6707804397714659c29379c8e17fc7f1b",
     "evidence": "Managed ownership tests keep the worker slot and partial destination across cancellation (5bef135e). Two new compiled Linux fixtures cover orderly shutdown preserving written partial bytes and identity, and removal of completed transfer history while its installer owns the verified archive.",
     "next_action": "Run Windows transfer under Gaming start/stop, network interruption and shutdown/restart; verify actual queue restoration and no orphan installation."
+  },
+  {
+    "id": "AUD-20261201-293a8efddda93c40",
+    "status": "BLOCKED",
+    "review_commit": "a8d49c9413c4c9dc8e87951051f52d73c4aab47d",
+    "evidence": "The portable benchmark diagnostic refuses an unconfirmed AI stop and missing VRAM samples. Managed tests and validation-script checks do not establish Windows UI, native NVIDIA behavior, physical controller/TV, matched FPS or the Corporate memory target.",
+    "next_action": "Use the exact unsigned release artifacts on authorized Windows and physical NVIDIA/TV/controller targets; retain separate FlaUI, matched FPS, and CPU-only Corporate 8 GB receipts."
+  },
+  {
+    "id": "AUD-20261201-6b48b9e22752f3d2",
+    "status": "BLOCKED",
+    "review_commit": "577b5bd390e5cf787475b3d2dc861bc562f31b6e",
+    "evidence": "The native Gaming receipt evaluator validates evidence structure only and explicitly cannot assert native acceptance. The narrow managed display/focus checks do not cover actual Playnite fullscreen, console focus, resume or controller duplication.",
+    "next_action": "Capture real Playnite fullscreen, hot-plug/navigation, TV focus, sleep and reboot, and duplicate-input acceptance on supported hardware."
+  },
+  {
+    "id": "AUD-20261201-092d8b0fa7a92a5c",
+    "status": "OPEN",
+    "review_commit": "7d3d0b5f86b74dbeb1a037e67d4d058bd783ba98",
+    "evidence": "The Games workspace Return to AI path cannot publish ready or resume deferred work after an unconfirmed AI stop. The managed transition selection passed 42 tests; the legacy native Console presentation is not reinstated.",
+    "next_action": "Run actual Windows Games workspace reachability and an owned gaming exit/restore, with handoff acknowledgements, independent Core/runtime readiness and paused-work resume measured on the exact artifact."
   }
 ]
