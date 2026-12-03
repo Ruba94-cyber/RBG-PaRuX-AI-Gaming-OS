@@ -497,6 +497,7 @@
     <string name="pk_truncated"> · bounded/truncated</string>
     <string name="pk_empty">No authoritative task or Artifact is attached yet. The Project goal itself is still part of the context pack.</string>
     <string name="jobs_connect">Connect to view local jobs</string>
+    <string name="jobs_loading">Loading media jobs…</string>
     <string name="jobs_unavailable">Jobs unavailable</string>
     <string name="jobs_none">No jobs yet</string>
     <string name="jobs_pair_hint">Pair with your PaRuX PC in Settings.</string>

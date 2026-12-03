@@ -8,19 +8,28 @@ import androidx.lifecycle.viewModelScope
 import com.parux.android.PaRuXApplication
 import com.parux.android.R
 import com.parux.android.core.AppContainer
-import com.parux.android.core.network.MediaJobRequest
+import com.parux.android.core.network.PaRuXHttpClient
 import com.parux.android.core.network.MediaJobStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/** Safe to carry in UI state: object identity only, no credential-bearing toString(). */
+class JobsQueueSource internal constructor(private val client: PaRuXHttpClient.AuthenticatedClient) {
+    internal fun isFor(candidate: PaRuXHttpClient.AuthenticatedClient?): Boolean = client === candidate
+}
+
 data class JobsUiState(
     val jobs: List<MediaJobStatus> = emptyList(),
+    val queueSource: JobsQueueSource? = null,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val isSubmitting: Boolean = false,
@@ -39,42 +48,64 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
     val localCoreConnection = container.client
 
     private var pollingJob: Job? = null
-    private val completionNotifications = JobCompletionNotificationPolicy()
+    private val observers = JobsPollObservers()
+    private val readOwner = JobsReadOwner<PaRuXHttpClient.AuthenticatedClient>()
+    private var notificationClient: PaRuXHttpClient.AuthenticatedClient? = null
+    private var completionNotifications = JobCompletionNotificationPolicy()
 
-    fun startPolling(context: Context) {
-        if (pollingJob?.isActive == true) return
+    fun observeQueue(context: Context): Any {
+        val lease = observers.add()
+        if (pollingJob?.isActive == true) return lease
+        val appContext = context.applicationContext
         pollingJob = viewModelScope.launch {
-            while (isActive) {
-                refreshOnce(context.applicationContext)
-                delay(3000)
+            localCoreConnection.collectLatest { client ->
+                readOwner.stop()
+                if (notificationClient !== client) {
+                    notificationClient = client
+                    completionNotifications = JobCompletionNotificationPolicy()
+                }
+
+                val previous = _state.value
+                if (client == null || previous.queueSource?.isFor(client) != true) {
+                    _state.value = previous.copy(jobs = emptyList(), queueSource = client?.let(::JobsQueueSource),
+                        isLoading = client != null, errorMessage = null)
+                }
+                if (client == null) return@collectLatest
+                val read = readOwner.begin(client)
+                while (isActive) {
+                    refreshOnce(appContext, read)
+                    delay(3000)
+                }
             }
         }
+        return lease
     }
 
-    /** The tab may be retained in memory after navigation. Stop network
-     * polling when the UI is not visible; the next visit refreshes again. */
-    fun stopPolling() {
+    /** Stop network polling when the retained tab isn't visible. */
+    fun releaseQueue(lease: Any) {
+        if (!observers.remove(lease)) return
+        readOwner.stop()
         pollingJob?.cancel()
         pollingJob = null
     }
 
-    private suspend fun refreshOnce(appContext: Context) {
-        val client = container.client.value
-        if (client == null) {
-            _state.value = _state.value.copy(isLoading = false,
-                errorMessage = container.appContext.getString(R.string.jobs_err_not_connected))
-            return
-        }
+    private suspend fun refreshOnce(
+        appContext: Context,
+        read: JobsReadOwner.Session<PaRuXHttpClient.AuthenticatedClient>
+    ) {
         try {
-            val jobs = client.api.listJobs()
-            completionNotifications.newlyCompleted(jobs)
-                .forEach { notifyCompleted(appContext, it) }
+            val jobs = read.client.api.listJobs()
+            currentCoroutineContext().ensureActive()
+            if (!readOwner.owns(read, container.client.value)) return
+            val completed = completionNotifications.newlyCompleted(jobs)
             _state.value = _state.value.copy(jobs = jobs, isLoading = false, errorMessage = null)
+            completed.forEach { notifyCompleted(appContext, it) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Preserve any previously fetched jobs, but do NOT show them as
-            // live. A failed poll is not proof the job queue is empty.
+            currentCoroutineContext().ensureActive()
+            if (!readOwner.owns(read, container.client.value)) return
+            // Keep only this session's last snapshot, but do not show it as live.
             _state.value = _state.value.copy(isLoading = false,
                 errorMessage = container.appContext.getString(R.string.jobs_err_refresh))
         }
@@ -116,16 +147,15 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun cancelJob(id: String) {
+    fun cancelJob(id: String, displayedClient: PaRuXHttpClient.AuthenticatedClient) {
         val client = container.client.value
-        if (client == null) {
-            _state.value = _state.value.copy(errorMessage =
-                container.appContext.getString(R.string.jobs_err_cancel_nc))
-            return
-        }
+        if (displayedClient !== client) return
         viewModelScope.launch {
+            if (container.client.value !== client) return@launch
             try { client.api.cancelJob(id) }
+            catch (e: CancellationException) { throw e }
             catch (_: Exception) {
+                if (container.client.value !== client) return@launch
                 _state.value = _state.value.copy(errorMessage =
                     container.appContext.getString(R.string.jobs_err_cancel))
             }

@@ -59,13 +59,16 @@ import kotlinx.coroutines.CancellationException
 fun JobsScreen(viewModel: JobsViewModel) {
     val state by viewModel.state.collectAsState()
     val localCore by viewModel.localCoreConnection.collectAsState()
+    val rowOwner = localCore?.takeIf { state.queueSource?.isFor(it) == true }
+    val visibleRows = if (rowOwner == null) emptyList() else state.jobs
+    val readError = if (rowOwner == null) null else state.errorMessage
     val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
     // Stop HTTP polling when leaving this tab, including Gaming/TV mode.
     // Compose disposal is separate from ViewModel lifetime and must own it.
     DisposableEffect(viewModel) {
-        viewModel.startPolling(context.applicationContext)
-        onDispose { viewModel.stopPolling() }
+        val lease = viewModel.observeQueue(context.applicationContext)
+        onDispose { viewModel.releaseQueue(lease) }
     }
 
     Scaffold(
@@ -84,20 +87,22 @@ fun JobsScreen(viewModel: JobsViewModel) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall)
-            } else if (state.errorMessage != null) {
-                Text(state.errorMessage.orEmpty(),
+            } else if (readError != null) {
+                Text(readError,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall)
             }
-            if (state.jobs.isEmpty()) {
+            if (visibleRows.isEmpty()) {
                 Column(
                     Modifier.fillMaxSize().padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(if (localCore == null) stringResource(R.string.jobs_connect) else
-                        if (state.errorMessage != null) stringResource(R.string.jobs_unavailable) else stringResource(R.string.jobs_none),
+                        if (readError != null) stringResource(R.string.jobs_unavailable)
+                        else if (rowOwner == null || state.isLoading) stringResource(R.string.jobs_loading)
+                        else stringResource(R.string.jobs_none),
                         style = MaterialTheme.typography.titleMedium)
                     Text(
                         if (localCore == null) stringResource(R.string.jobs_pair_hint)
@@ -108,8 +113,8 @@ fun JobsScreen(viewModel: JobsViewModel) {
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
-                    items(state.jobs, key = { it.id }) { job ->
-                        JobRow(job, onCancel = { viewModel.cancelJob(job.id) })
+                    items(visibleRows, key = { it.id }) { job ->
+                        JobRow(job, onCancel = { rowOwner?.let { viewModel.cancelJob(job.id, it) } })
                     }
                 }
             }

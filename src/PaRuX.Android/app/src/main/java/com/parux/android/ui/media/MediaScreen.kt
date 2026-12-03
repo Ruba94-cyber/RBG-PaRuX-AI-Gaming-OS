@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +50,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.parux.android.core.AppContainer
 import com.parux.android.core.network.MediaJobStatus
@@ -58,6 +58,8 @@ import com.parux.android.ui.jobs.JobsViewModel
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -69,10 +71,21 @@ private const val MAX_MEDIA_DOWNLOAD_BYTES = 512L * 1024L * 1024L
 fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
-    LaunchedEffect(Unit) { viewModel.startPolling(context) }
+    val localCore by viewModel.localCoreConnection.collectAsState()
+    DisposableEffect(viewModel) {
+        val lease = viewModel.observeQueue(context.applicationContext)
+        onDispose { viewModel.releaseQueue(lease) }
+    }
 
-    val completed = state.jobs.filter { it.status == "completed" && it.asset != null }
-    var viewing by remember { mutableStateOf<MediaJobStatus?>(null) }
+    val currentSource = state.queueSource?.takeIf { it.isFor(localCore) }
+    val transport = remember(currentSource, container) {
+        localCore?.takeIf { currentSource != null }?.let { owner ->
+            OwnedMediaTransport(owner.endpoint, owner.okHttp) { container.client.value === owner }
+        }
+    }
+    val completed = if (transport == null) emptyList()
+        else state.jobs.filter { it.status == "completed" && it.asset != null }
+    var viewing by remember(transport) { mutableStateOf<MediaJobStatus?>(null) }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.media_title)) }) }) { padding ->
         if (completed.isEmpty()) {
@@ -81,7 +94,10 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(stringResource(R.string.media_empty), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(if (localCore == null) R.string.media_transfer_disconnected else R.string.media_empty),
+                    style = MaterialTheme.typography.titleMedium
+                )
                 Text(
                     stringResource(R.string.media_empty_hint),
                     style = MaterialTheme.typography.bodyMedium,
@@ -95,23 +111,23 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp)
             ) {
                 items(completed, key = { it.id }) { job ->
-                    MediaTile(job, container) { viewing = job }
+                    transport?.let { MediaTile(job, it) { viewing = job } }
                 }
             }
         }
     }
 
-    viewing?.let { job -> MediaViewerDialog(job = job, container = container, onDismiss = { viewing = null }) }
+    if (transport != null) {
+        viewing?.let { job -> MediaViewerDialog(job, transport, onDismiss = { viewing = null }) }
+    }
 }
 
 @Composable
-private fun MediaTile(job: MediaJobStatus, container: AppContainer, onClick: () -> Unit) {
-    val client by container.client.collectAsState()
-    val endpoint = client?.endpoint ?: return
+private fun MediaTile(job: MediaJobStatus, transport: OwnedMediaTransport, onClick: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.padding(4.dp).aspectRatio(1f)) {
         Box(Modifier.fillMaxSize()) {
             if (job.type == "image") {
-                AuthenticatedAsyncImage(url = "$endpoint/api/v1/media/${job.id}", container = container)
+                AuthenticatedAsyncImage(url = transport.url(job.id), okHttp = transport.http)
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.media_video), modifier = Modifier.padding(24.dp))
@@ -122,17 +138,19 @@ private fun MediaTile(job: MediaJobStatus, container: AppContainer, onClick: () 
 }
 
 @Composable
-private fun AuthenticatedAsyncImage(url: String, container: AppContainer) {
+private fun AuthenticatedAsyncImage(url: String, okHttp: okhttp3.OkHttpClient) {
     val context = LocalContext.current
-    val client by container.client.collectAsState()
-    val okHttp = client?.okHttp
     val imageLoader = remember(okHttp) {
         coil.ImageLoader.Builder(context)
-            .okHttpClient { okHttp ?: okhttp3.OkHttpClient() }
+            .okHttpClient { okHttp }
             .build()
     }
     AsyncImage(
-        model = ImageRequest.Builder(context).data(url).crossfade(true).build(),
+        model = ImageRequest.Builder(context).data(url).crossfade(true)
+            // A new pairing can reuse the same URL; never use a prior owner's cache entry.
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .build(),
         imageLoader = imageLoader,
         contentDescription = null,
         contentScale = ContentScale.Crop,
@@ -141,25 +159,23 @@ private fun AuthenticatedAsyncImage(url: String, container: AppContainer) {
 }
 
 @Composable
-private fun MediaViewerDialog(job: MediaJobStatus, container: AppContainer, onDismiss: () -> Unit) {
+private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTransport, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val client by container.client.collectAsState()
-    val endpoint = client?.endpoint ?: return
-    val okHttp = client?.okHttp ?: return
-    val mediaUrl = "$endpoint/api/v1/media/${job.id}"
+    val mediaUrl = transport.url(job.id)
+    val okHttp = transport.http
     val scope = rememberCoroutineScope()
 
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Box(Modifier.fillMaxSize()) {
             if (job.type == "video") VideoPlayer(url = mediaUrl, okHttp = okHttp)
-            else AuthenticatedAsyncImage(url = mediaUrl, container = container)
+            else AuthenticatedAsyncImage(url = mediaUrl, okHttp = okHttp)
 
             Column(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_close)) }
-                IconButton(onClick = { scope.launch { saveToGallery(context, job, container) } }) {
+                IconButton(onClick = { scope.launch { saveToGallery(context, job, transport) } }) {
                     Icon(Icons.Default.Download, contentDescription = stringResource(R.string.common_save))
                 }
-                IconButton(onClick = { scope.launch { shareMedia(context, job, container) } }) {
+                IconButton(onClick = { scope.launch { shareMedia(context, job, transport) } }) {
                     Icon(Icons.Default.Share, contentDescription = stringResource(R.string.common_share))
                 }
             }
@@ -171,7 +187,7 @@ private fun MediaViewerDialog(job: MediaJobStatus, container: AppContainer, onDi
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun VideoPlayer(url: String, okHttp: okhttp3.OkHttpClient) {
     val context = LocalContext.current
-    val exoPlayer = remember {
+    val exoPlayer = remember(url, okHttp) {
         val dataSourceFactory = OkHttpDataSource.Factory(okHttp)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
@@ -182,20 +198,20 @@ private fun VideoPlayer(url: String, okHttp: okhttp3.OkHttpClient) {
                 playWhenReady = true
             }
     }
-    DisposableEffect(Unit) { onDispose { exoPlayer.release() } }
+    DisposableEffect(exoPlayer) { onDispose { exoPlayer.release() } }
     AndroidView(factory = { PlayerView(it).apply { player = exoPlayer } }, modifier = Modifier.fillMaxSize())
 }
 
-private suspend fun saveToGallery(context: Context, job: MediaJobStatus, container: AppContainer) {
+private suspend fun saveToGallery(context: Context, job: MediaJobStatus, transport: OwnedMediaTransport) {
     val asset = job.asset ?: return
     try {
         withContext(Dispatchers.IO) {
-            val client = container.client.value ?: throw MediaTransferFailure(R.string.media_transfer_disconnected)
+            transport.requireCurrent()
             val request = Request.Builder()
-                .url("${client.endpoint.trimEnd('/')}/api/v1/media/${job.id}")
+                .url(transport.url(job.id))
                 .get()
                 .build()
-            client.okHttp.newCall(request).execute().use { response ->
+            transport.http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw MediaTransferFailure(R.string.media_transfer_http, response.code)
                 val body = response.body ?: throw MediaTransferFailure(R.string.media_transfer_empty)
                 rejectOversizedDownload(body.contentLength())
@@ -207,22 +223,33 @@ private suspend fun saveToGallery(context: Context, job: MediaJobStatus, contain
                     put(MediaStore.MediaColumns.MIME_TYPE, mediaType)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         put(MediaStore.MediaColumns.RELATIVE_PATH, if (isVideo) "Movies/PaRuX" else "Pictures/PaRuX")
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
                     }
                 }
                 val collection = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                     else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                transport.requireCurrent()
+                currentCoroutineContext().ensureActive()
                 val uri = context.contentResolver.insert(collection, values)
                     ?: throw MediaTransferFailure(R.string.media_save_destination_create)
                 try {
                     context.contentResolver.openOutputStream(uri)?.use { output ->
-                        body.byteStream().use { input -> copyBounded(input, output) }
+                        body.byteStream().use { input -> copyBounded(input, output, transport) }
                     } ?: throw MediaTransferFailure(R.string.media_save_destination_open)
+                    currentCoroutineContext().ensureActive()
+                    transport.requireCurrent()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                        if (context.contentResolver.update(uri, ready, null, null) != 1)
+                            throw MediaTransferFailure(R.string.media_save_destination_open)
+                    }
                 } catch (e: Exception) {
                     try { context.contentResolver.delete(uri, null, null) } catch (_: Exception) { }
                     throw e
                 }
             }
         }
+        transport.requireCurrent()
         Toast.makeText(
             context,
             context.getString(R.string.media_save_success),
@@ -230,7 +257,10 @@ private suspend fun saveToGallery(context: Context, job: MediaJobStatus, contain
         ).show()
     } catch (e: CancellationException) {
         throw e
+    } catch (_: StaleMediaOwner) {
+        // A retired viewer must not publish media or errors into a replacement pairing.
     } catch (e: Exception) {
+        if (!transport.stillCurrent()) return
         val detail = (e as? MediaTransferFailure)?.localized(context)
         val message = if (detail == null) context.getString(R.string.media_save_failed)
             else context.getString(R.string.media_save_failed_detail, detail)
@@ -238,40 +268,54 @@ private suspend fun saveToGallery(context: Context, job: MediaJobStatus, contain
     }
 }
 
-private suspend fun shareMedia(context: Context, job: MediaJobStatus, container: AppContainer) {
+private suspend fun shareMedia(context: Context, job: MediaJobStatus, transport: OwnedMediaTransport) {
     val asset = job.asset ?: return
     try {
-        val staged = withContext(Dispatchers.IO) {
-            val client = container.client.value ?: throw MediaTransferFailure(R.string.media_transfer_disconnected)
-            val shareRoot = File(context.cacheDir, "shared-media").apply { mkdirs() }
-            val cacheFile = File(shareRoot, safeMediaName(asset.fileName, job.id))
-            val request = Request.Builder()
-                .url("${client.endpoint.trimEnd('/')}/api/v1/media/${job.id}")
-                .get()
-                .build()
-            client.okHttp.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw MediaTransferFailure(R.string.media_transfer_http, response.code)
-                val body = response.body ?: throw MediaTransferFailure(R.string.media_transfer_empty)
-                rejectOversizedDownload(body.contentLength())
-                cacheFile.outputStream().use { output ->
-                    body.byteStream().use { input -> copyBounded(input, output) }
+        withContext(Dispatchers.IO) {
+            transport.requireCurrent()
+            val shareRoot = File(context.cacheDir, "shared-media")
+            if (!shareRoot.isDirectory && !shareRoot.mkdirs() && !shareRoot.isDirectory)
+                throw MediaTransferFailure(R.string.media_save_destination_create)
+            val transferDir = java.nio.file.Files.createTempDirectory(shareRoot.toPath(), "asset-").toFile()
+            val cacheFile = File(transferDir, safeMediaName(asset.fileName, job.id))
+            var handedOff = false
+            try {
+                val request = Request.Builder().url(transport.url(job.id)).get().build()
+                val mediaType = transport.http.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw MediaTransferFailure(R.string.media_transfer_http, response.code)
+                    val body = response.body ?: throw MediaTransferFailure(R.string.media_transfer_empty)
+                    rejectOversizedDownload(body.contentLength())
+                    cacheFile.outputStream().use { output ->
+                        body.byteStream().use { input -> copyBounded(input, output, transport) }
+                    }
+                    response.header("Content-Type")?.substringBefore(';')
+                        ?.takeIf { it.isNotBlank() } ?: asset.mediaType
                 }
-                val mediaType = response.header("Content-Type")?.substringBefore(';')
-                    ?.takeIf { it.isNotBlank() } ?: asset.mediaType
-                cacheFile to mediaType
+                withContext(Dispatchers.Main.immediate) {
+                    currentCoroutineContext().ensureActive()
+                    transport.requireCurrent()
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = mediaType
+                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(android.content.Intent.createChooser(intent, context.getString(R.string.media_share_chooser)))
+                    handedOff = true
+                }
+            } finally {
+                if (!handedOff) {
+                    cacheFile.delete()
+                    transferDir.delete()
+                }
             }
         }
-
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", staged.first)
-        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-            type = staged.second
-            putExtra(android.content.Intent.EXTRA_STREAM, uri)
-            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(android.content.Intent.createChooser(intent, context.getString(R.string.media_share_chooser)))
     } catch (e: CancellationException) {
         throw e
+    } catch (_: StaleMediaOwner) {
+        // A retired viewer must not publish media or errors into a replacement pairing.
     } catch (e: Exception) {
+        if (!transport.stillCurrent()) return
         val detail = (e as? MediaTransferFailure)?.localized(context)
         val message = if (detail == null) context.getString(R.string.media_share_failed)
             else context.getString(R.string.media_share_failed_detail, detail)
@@ -300,10 +344,12 @@ private fun rejectOversizedDownload(contentLength: Long) {
     }
 }
 
-private fun copyBounded(input: java.io.InputStream, output: java.io.OutputStream) {
+private suspend fun copyBounded(input: java.io.InputStream, output: java.io.OutputStream, transport: OwnedMediaTransport) {
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     var total = 0L
     while (true) {
+        currentCoroutineContext().ensureActive()
+        transport.requireCurrent()
         val read = input.read(buffer)
         if (read < 0) return
         total += read

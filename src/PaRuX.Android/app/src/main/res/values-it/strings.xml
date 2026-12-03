@@ -493,6 +493,7 @@
     <string name="pk_truncated"> · limitato/troncato</string>
     <string name="pk_empty">Ancora nessuna attività o file affidabile collegato. L\'obiettivo del progetto fa comunque parte del contesto.</string>
     <string name="jobs_connect">Connettiti per vedere i lavori locali</string>
+    <string name="jobs_loading">Caricamento dei processi multimediali…</string>
     <string name="jobs_unavailable">Lavori non disponibili</string>
     <string name="jobs_none">Ancora nessun lavoro</string>
     <string name="jobs_pair_hint">Associa il tuo PC PaRuX nelle Impostazioni.</string>
