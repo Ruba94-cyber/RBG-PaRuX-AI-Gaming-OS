@@ -1,3 +1,8 @@
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
+using PaRuX.Server.Knowledge;
 using System.Text.Json;
 using PaRuX.Contracts;
 
@@ -1035,22 +1040,28 @@ public static class LocalAiPaths
         if (normalized == "standard" && IsFallbackOnlyModel(modelPath))
             throw new InvalidDataException("Qwen3.5-4B is a fallback-only model and cannot be a Standard-role candidate.");
 
-        Dictionary<string, List<string>> pools = LoadCandidatePools();
-        List<string> existing = pools.TryGetValue(normalized, out List<string>? found) ? new List<string>(found) : new List<string>();
-        if (!existing.Any(p => PathsEqual(p, modelPath))) existing.Add(modelPath);
-        Dictionary<string, List<string>> updated = new(pools) { [normalized] = existing };
-        SaveCandidatePools(updated);
+        lock (OverrideWriteGate)
+        {
+            Dictionary<string, List<string>> pools = LoadCandidatePools();
+            List<string> existing = pools.TryGetValue(normalized, out List<string>? found) ? new List<string>(found) : new List<string>();
+            if (!existing.Any(p => PathsEqual(p, modelPath))) existing.Add(modelPath);
+            Dictionary<string, List<string>> updated = new(pools) { [normalized] = existing };
+            SaveCandidatePools(updated);
+        }
     }
 
     public static void RemoveCandidate(string role, string modelPath)
     {
         string? normalized = NormalizeTextRole(role);
         if (normalized == null) return;
-        Dictionary<string, List<string>> pools = LoadCandidatePools();
-        if (!pools.TryGetValue(normalized, out List<string>? existing)) return;
-        List<string> updated = existing.Where(p => !PathsEqual(p, modelPath)).ToList();
-        Dictionary<string, List<string>> saved = new(pools) { [normalized] = updated };
-        SaveCandidatePools(saved);
+        lock (OverrideWriteGate)
+        {
+            Dictionary<string, List<string>> pools = LoadCandidatePools();
+            if (!pools.TryGetValue(normalized, out List<string>? existing)) return;
+            List<string> updated = existing.Where(p => !PathsEqual(p, modelPath)).ToList();
+            Dictionary<string, List<string>> saved = new(pools) { [normalized] = updated };
+            SaveCandidatePools(saved);
+        }
     }
 
     private static string DefaultConfigRoot => PaRuX.Contracts.PaRuXDataRoot.Path;
@@ -1062,7 +1073,11 @@ public static class LocalAiPaths
         void AddIfExists(string key, string fileName)
         {
             string path = Path.Combine(configRoot, fileName);
-            if (File.Exists(path)) result[key] = File.ReadAllText(path);
+            if (ReadBackupConfigBytes(path, requireOwner: false) is { } bytes)
+            {
+                using var reader = new StreamReader(new MemoryStream(bytes, writable: false));
+                result[key] = reader.ReadToEnd();
+            }
         }
         AddIfExists("role-overrides", "model-role-overrides.json");
         // The origin sidecar is bound to the override values; the two are backed up and restored as one unit.
@@ -1077,48 +1092,237 @@ public static class LocalAiPaths
 
     public static void ValidateBackupConfig(Dictionary<string, string> payload)
     {
-        if (payload.TryGetValue("role-overrides", out string? roleOverrides))
-            JsonSerializer.Deserialize<Dictionary<string, string>>(roleOverrides);
-        if (payload.TryGetValue("role-override-origins", out string? roleOverrideOrigins))
-            JsonSerializer.Deserialize<Dictionary<string, string>>(roleOverrideOrigins);
-        if (payload.TryGetValue("media-checkpoint-overrides", out string? mediaOverrides))
-            JsonSerializer.Deserialize<Dictionary<string, string>>(mediaOverrides);
-        if (payload.TryGetValue("candidate-pools", out string? candidatePools))
-            JsonSerializer.Deserialize<Dictionary<string, List<string>>>(candidatePools);
-        if (payload.TryGetValue("role-adapters", out string? roleAdapters))
-            JsonSerializer.Deserialize<Dictionary<string, string>>(roleAdapters);
-        if (payload.TryGetValue("component-locations", out string? componentLocations))
-            JsonSerializer.Deserialize<Dictionary<string, string>>(componentLocations);
-        if (payload.TryGetValue("component-skips", out string? componentSkips))
-            JsonSerializer.Deserialize<Dictionary<string, string>>(componentSkips);
+        void RequireObject<T>(string key)
+        {
+            if (payload.TryGetValue(key, out string? json)
+                && (json == null || JsonSerializer.Deserialize<Dictionary<string, T>>(json) == null))
+                throw new JsonException("Role configuration entries must contain JSON objects.");
+        }
+
+        RequireObject<string>("role-overrides");
+        RequireObject<string>("role-override-origins");
+        RequireObject<string>("media-checkpoint-overrides");
+        RequireObject<List<string>>("candidate-pools");
+        RequireObject<string>("role-adapters");
+        RequireObject<string>("component-locations");
+        RequireObject<string>("component-skips");
     }
 
-    public static void ImportBackupConfig(Dictionary<string, string> payload, string? root = null)
+    public static void ImportBackupConfig(Dictionary<string, string> payload, string? root = null) =>
+        ImportBackupConfig(payload, root, registerUndo: null);
+
+    internal static void ImportBackupConfig(Dictionary<string, string> payload, string? root,
+        Action<BackupConfigUndo>? registerUndo)
     {
         string configRoot = root ?? DefaultConfigRoot;
-        void WriteIfPresent(string key, string fileName)
+        using ManualSelectionGate.WriteLease lease = ManualSelectionGate.AcquireWrite(configRoot);
+        var changes = new List<BackupConfigChange>();
+        void Stage(string key, string fileName)
         {
             if (payload.TryGetValue(key, out string? json) && !string.IsNullOrEmpty(json))
             {
-                Directory.CreateDirectory(configRoot);
-                File.WriteAllText(Path.Combine(configRoot, fileName), json);
+                if (System.Text.Encoding.UTF8.GetByteCount(json) > MaxBackupConfigBytes)
+                    throw new InvalidDataException("A backup role configuration file is too large to restore safely.");
+                string path = Path.Combine(configRoot, fileName);
+                changes.Add(new BackupConfigChange(path, ReadBackupConfigBytes(path), System.Text.Encoding.UTF8.GetBytes(json)));
             }
         }
 
-        WriteIfPresent("role-overrides", "model-role-overrides.json");
+        Stage("role-overrides", "model-role-overrides.json");
         if (payload.ContainsKey("role-overrides"))
         {
-            // Restore overrides and origins together: a backup that has overrides but no origins must not leave a
-            // newer local sidecar behind (an absent sidecar reads as user-owned, i.e. fail closed).
-            if (payload.ContainsKey("role-override-origins")) WriteIfPresent("role-override-origins", "model-role-override-origins.json");
-            else File.Delete(Path.Combine(configRoot, "model-role-override-origins.json"));
+            // Absence of the origins sidecar in an older backup removes any stale local origins.
+            if (payload.ContainsKey("role-override-origins")) Stage("role-override-origins", "model-role-override-origins.json");
+            else
+            {
+                string path = Path.Combine(configRoot, "model-role-override-origins.json");
+                changes.Add(new BackupConfigChange(path, ReadBackupConfigBytes(path), null));
+            }
         }
-        WriteIfPresent("media-checkpoint-overrides", "media-checkpoint-overrides.json");
-        WriteIfPresent("candidate-pools", "model-role-candidate-pools.json");
-        WriteIfPresent("role-adapters", "model-role-adapters.json");
-        WriteIfPresent("component-locations", "component-locations.json");
-        WriteIfPresent("component-skips", "component-skips.json");
+        Stage("media-checkpoint-overrides", "media-checkpoint-overrides.json");
+        Stage("candidate-pools", "model-role-candidate-pools.json");
+        Stage("role-adapters", "model-role-adapters.json");
+        Stage("component-locations", "component-locations.json");
+        Stage("component-skips", "component-skips.json");
 
+        var undo = new BackupConfigUndo(configRoot);
+        registerUndo?.Invoke(undo);
+        try
+        {
+            foreach (BackupConfigChange change in changes)
+            {
+                if (SameBackupConfigBytes(change.Before, change.After)) continue;
+                WriteBackupConfigBytes(change.Path, change.After);
+                undo.Record(change);
+            }
+        }
+        finally { InvalidateBackupConfigCaches(); }
+    }
+
+    internal sealed record BackupConfigChange(string Path, byte[]? Before, byte[]? After);
+
+    /// <summary>Process-local undo for only the files the forward restore actually changed.
+    /// Original bytes are captured from the live machine, not interpreted as archive input.</summary>
+    internal sealed class BackupConfigUndo(string root)
+    {
+        private readonly List<BackupConfigChange> _applied = [];
+        internal void Record(BackupConfigChange change) => _applied.Add(change);
+
+        internal void Restore()
+        {
+            if (_applied.Count == 0) return;
+            using ManualSelectionGate.WriteLease lease = ManualSelectionGate.AcquireWrite(root);
+            // Compare every owned result before writing any of the coupled role/origins state.
+            // Do not replace new user changes just because they happened during a failed backup.
+            foreach (BackupConfigChange change in _applied)
+                if (!SameBackupConfigBytes(ReadBackupConfigBytes(change.Path), change.After))
+                    throw new IOException("Local AI role configuration changed after restore started; it was not overwritten by rollback.");
+
+            try
+            {
+                foreach (BackupConfigChange change in _applied)
+                    WriteBackupConfigBytes(change.Path, change.Before);
+            }
+            finally { InvalidateBackupConfigCaches(); }
+        }
+    }
+
+    private static bool SameBackupConfigBytes(byte[]? a, byte[]? b) =>
+        a == null ? b == null : b != null && a.AsSpan().SequenceEqual(b);
+
+    private const int MaxBackupConfigBytes = 4 * 1024 * 1024;
+
+    private static byte[]? ReadBackupConfigBytes(string path, bool requireOwner = true)
+    {
+        try
+        {
+            using FileStream stream = OpenRegularBackupConfig(path, requireOwner);
+            if (stream.Length > MaxBackupConfigBytes)
+                throw new IOException("A local role configuration file is too large to safely capture for rollback.");
+            var bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1)
+                throw new IOException("A local role configuration file changed during backup capture.");
+            return bytes;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    private static FileStream OpenRegularBackupConfig(string path, bool requireOwner)
+    {
+        FileAttributes attrs = File.GetAttributes(path);
+        if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+            throw new IOException("A local role configuration path is not a regular file.");
+        if (OperatingSystem.IsWindows())
+        {
+            if (requireOwner) CheckWindowsBackupConfigOwner(path, newStagingFile: false);
+            return File.OpenRead(path);
+        }
+        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
+            throw new IOException("This platform cannot verify that local role configuration is a regular file.");
+
+        // Same Linux UAPI as the scoped save reader: precheck the path and verify the opened inode,
+        // using nonblocking/no-follow open so a special file cannot block an undo capture.
+        try
+        {
+            RequireLinuxConfigFile(-100, path, 0x100, requireOwner); // AT_FDCWD, AT_SYMLINK_NOFOLLOW
+            int fd = OpenLinuxConfig(path, 0x800 | 0x20000 | 0x80000); // NONBLOCK, NOFOLLOW, CLOEXEC (x64/arm64)
+            if (fd < 0)
+            {
+                if (Marshal.GetLastPInvokeError() == 2) throw new FileNotFoundException();
+                throw new IOException("A local role configuration file could not be opened safely.");
+            }
+            var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+            try
+            {
+                RequireLinuxConfigFile(fd, string.Empty, 0x1000, requireOwner); // AT_EMPTY_PATH
+                return new FileStream(handle, FileAccess.Read, bufferSize: 4096, isAsync: false);
+            }
+            catch { handle.Dispose(); throw; }
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            throw new IOException("Regular-file verification is unavailable.", ex);
+        }
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 256)] // linux/stat.h statx ABI
+    private struct LinuxConfigStat
+    {
+        [FieldOffset(0)] public uint Mask;
+        [FieldOffset(20)] public uint Owner;
+        [FieldOffset(28)] public ushort Mode;
+    }
+
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int OpenLinuxConfig([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int StatLinuxConfig(int fd, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags, uint mask, out LinuxConfigStat stat);
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint EffectiveLinuxUser();
+
+    private static void RequireLinuxConfigFile(int fd, string path, int flags, bool requireOwner)
+    {
+        const uint typeMask = 0x1, ownerMask = 0x8;
+        uint required = requireOwner ? typeMask | ownerMask : typeMask;
+        if (StatLinuxConfig(fd, path, flags, required, out LinuxConfigStat stat) != 0)
+        {
+            if (fd == -100 && Marshal.GetLastPInvokeError() == 2) throw new FileNotFoundException();
+            throw new IOException("A local role configuration file could not be verified.");
+        }
+        if ((stat.Mask & required) != required || (stat.Mode & 0xf000) != 0x8000)
+            throw new IOException("A local role configuration path is not a regular file.");
+        if (requireOwner && stat.Owner != EffectiveLinuxUser())
+            throw new IOException("A local role configuration file is not owned by the current user.");
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void CheckWindowsBackupConfigOwner(string path, bool newStagingFile)
+    {
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        SecurityIdentifier owner = identity.User ?? throw new IOException("Could not determine the role config owner.");
+        var info = new FileInfo(path);
+        FileSecurity security = info.GetAccessControl(AccessControlSections.Owner);
+        if (owner.Equals(security.GetOwner(typeof(SecurityIdentifier)))) return;
+        if (!newStagingFile) throw new IOException("A local role configuration file is not owned by the current user.");
+
+        // A Windows token can default its new-file owner to Administrators rather than its user.
+        // This file is ours and still empty; establish its owner before writing any contents.
+        security.SetOwner(owner);
+        info.SetAccessControl(security);
+    }
+
+    private static void WriteBackupConfigBytes(string path, byte[]? bytes)
+    {
+        if (bytes == null) { File.Delete(path); return; }
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".restore-tmp";
+        try
+        {
+            var create = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows())
+                create.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            // Create empty and apply the existing private-file policy before any content is written.
+            using (new FileStream(temp, create)) { }
+            if (!LocalFileProtection.RestrictToCurrentUser(temp))
+                throw new IOException("The role configuration staging file could not be made private.");
+            if (OperatingSystem.IsWindows()) CheckWindowsBackupConfigOwner(temp, newStagingFile: true);
+            using (var stream = new FileStream(temp, FileMode.Open, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
+
+    private static void InvalidateBackupConfigCaches()
+    {
         _overrideCaches.Clear();
         _candidatePoolCache = null;
     }

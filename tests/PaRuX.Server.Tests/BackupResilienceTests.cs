@@ -704,6 +704,181 @@ public sealed class BackupResilienceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_role_config_file_created_by_failed_restore_does_not_survive_an_empty_snapshot()
+    {
+        using Instance app = Start();
+        string roles = Path.Combine(ClientDir, "model-role-overrides.json");
+        File.WriteAllText(roles, """{"fast":"fixture-archive.gguf"}""");
+        byte[] zip = await app.Backups.ExportAsync(CancellationToken.None);
+        File.Delete(roles);
+        app.Backups.CommitStepObserver = label =>
+        {
+            if (label == "model role/candidate assignments") throw new IOException("Fixture failure after creating local role config.");
+        };
+
+        IOException error = await Assert.ThrowsAsync<IOException>(
+            () => app.Backups.ImportAsync(new MemoryStream(zip), CancellationToken.None));
+
+        Assert.Contains("Rolled back automatically", error.Message);
+        Assert.False(File.Exists(roles));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_role_config_restore_recovers_absence_valid_state_and_exact_corrupt_bytes(bool previouslyHadOverrides)
+    {
+        using Instance app = Start();
+        string roles = Path.Combine(ClientDir, "model-role-overrides.json");
+        string origins = Path.Combine(ClientDir, "model-role-override-origins.json");
+        string pools = Path.Combine(ClientDir, "model-role-candidate-pools.json");
+        string unrelated = Path.Combine(ClientDir, "component-skips.json");
+        File.WriteAllText(roles, """{"fast":"fixture-archive.gguf"}""");
+        File.WriteAllText(pools, """{"fast":["fixture-archive.gguf"]}""");
+        SaveConversation(app.Conversations, "archived", "archive only");
+        byte[] zip = await app.Backups.ExportAsync(CancellationToken.None);
+
+        if (previouslyHadOverrides) File.WriteAllText(roles, """{"fast":"fixture-live.gguf"}""");
+        else File.Delete(roles);
+        // This old corrupt sidecar is local state, not accepted external archive input.
+        byte[] corrupt = [0xFF, 0xFE, 0x00];
+        File.WriteAllBytes(origins, corrupt);
+        File.WriteAllText(pools, """{"fast":["fixture-live.gguf"]}""");
+        File.WriteAllText(unrelated, """{"comfyui":"fixture-live"}""");
+        app.Conversations.Delete("archived");
+        SaveConversation(app.Conversations, "live", "keep live");
+        app.Backups.CommitStepObserver = label =>
+        {
+            if (label != "model role/candidate assignments") return;
+            Assert.Equal("""{"fast":"fixture-archive.gguf"}""", File.ReadAllText(roles));
+            Assert.False(File.Exists(origins)); // the input has no origins by design
+            throw new IOException("Fixture failure after the role configuration write.");
+        };
+
+        IOException error = await Assert.ThrowsAsync<IOException>(
+            () => app.Backups.ImportAsync(new MemoryStream(zip), CancellationToken.None));
+
+        Assert.Contains("Rolled back automatically", error.Message);
+        Assert.Equal(previouslyHadOverrides, File.Exists(roles));
+        if (previouslyHadOverrides) Assert.Equal("""{"fast":"fixture-live.gguf"}""", File.ReadAllText(roles));
+        Assert.Equal(corrupt, File.ReadAllBytes(origins));
+        Assert.Equal("""{"fast":["fixture-live.gguf"]}""", File.ReadAllText(pools));
+        Assert.Equal("""{"comfyui":"fixture-live"}""", File.ReadAllText(unrelated));
+        Assert.Equal("keep live", app.Conversations.Get("live")!.Title);
+        Assert.Null(app.Conversations.Get("archived"));
+    }
+
+    [Fact]
+    public async Task A_newer_role_config_edit_is_left_untouched_and_partial_rollback_is_reported()
+    {
+        using Instance app = Start();
+        string roles = Path.Combine(ClientDir, "model-role-overrides.json");
+        File.WriteAllText(roles, """{"fast":"fixture-archive.gguf"}""");
+        SaveConversation(app.Conversations, "archived", "archive only");
+        byte[] zip = await app.Backups.ExportAsync(CancellationToken.None);
+
+        File.Delete(roles);
+        app.Conversations.Delete("archived");
+        SaveConversation(app.Conversations, "live", "keep live");
+        app.Backups.CommitStepObserver = label =>
+        {
+            if (label != "model role/candidate assignments") return;
+            File.WriteAllText(roles, """{"fast":"fixture-new-edit.gguf"}""");
+            throw new IOException("Fixture failure after an independent role edit.");
+        };
+
+        IOException error = await Assert.ThrowsAsync<IOException>(
+            () => app.Backups.ImportAsync(new MemoryStream(zip), CancellationToken.None));
+
+        Assert.Contains("ROLLBACK ALSO FAILED", error.Message);
+        Assert.Contains("it was not overwritten by rollback", error.Message);
+        Assert.DoesNotContain("Rolled back automatically", error.Message);
+        Assert.Equal("""{"fast":"fixture-new-edit.gguf"}""", File.ReadAllText(roles));
+        Assert.Equal("keep live", app.Conversations.Get("live")!.Title);
+        Assert.Null(app.Conversations.Get("archived"));
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    public async Task Corrupt_role_config_supplied_by_a_backup_still_refuses_before_commit(string invalidConfig)
+    {
+        using Instance app = Start();
+        string roles = Path.Combine(ClientDir, "model-role-overrides.json");
+        File.WriteAllText(roles, invalidConfig);
+        byte[] zip = await app.Backups.ExportAsync(CancellationToken.None);
+        File.WriteAllText(roles, """{"fast":"fixture-live.gguf"}""");
+        bool started = false;
+        app.Backups.CommitStepObserver = _ => started = true;
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => app.Backups.ImportAsync(new MemoryStream(zip), CancellationToken.None));
+
+        Assert.False(started);
+        Assert.Equal("""{"fast":"fixture-live.gguf"}""", File.ReadAllText(roles));
+    }
+
+    private sealed class LinuxRoleConfigPermissionFactAttribute : FactAttribute
+    {
+        public LinuxRoleConfigPermissionFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture is not
+                (System.Runtime.InteropServices.Architecture.X64 or System.Runtime.InteropServices.Architecture.Arm64))
+                Skip = "Requires the Linux x64/arm64 role configuration filesystem and POSIX permission bits.";
+        }
+    }
+
+    [LinuxRoleConfigPermissionFact]
+    public async Task Optional_role_config_remains_owner_only_across_forward_replacement_and_rollback()
+    {
+        using Instance app = Start();
+        string path = Path.Combine(ClientDir, "model-role-overrides.json");
+        const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        File.WriteAllText(path, """{"fast":"fixture-archive.gguf"}""");
+        byte[] archive = await app.Backups.ExportAsync(CancellationToken.None);
+        File.WriteAllText(path, """{"fast":"fixture-live.gguf"}""");
+        File.SetUnixFileMode(path, privateMode);
+        UnixFileMode? duringRestore = null;
+        app.Backups.CommitStepObserver = label =>
+        {
+            if (label != "model role/candidate assignments") return;
+            duringRestore = File.GetUnixFileMode(path);
+            throw new IOException("Fixture failure during restore.");
+        };
+
+        IOException error = await Assert.ThrowsAsync<IOException>(
+            () => app.Backups.ImportAsync(new MemoryStream(archive), CancellationToken.None));
+
+        Assert.Contains("Rolled back automatically", error.Message);
+        Assert.Equal(privateMode, duringRestore);
+        Assert.Equal(privateMode, File.GetUnixFileMode(path));
+        Assert.Equal("""{"fast":"fixture-live.gguf"}""", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public async Task A_directory_at_an_optional_role_config_leaf_refuses_restore_without_mutating_live_data()
+    {
+        using Instance app = Start();
+        string path = Path.Combine(ClientDir, "model-role-overrides.json");
+        File.WriteAllText(path, """{"fast":"fixture-archive.gguf"}""");
+        byte[] archive = await app.Backups.ExportAsync(CancellationToken.None);
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+        string marker = Path.Combine(path, "untouched.txt");
+        File.WriteAllText(marker, "Existing fixture data.");
+        SaveConversation(app.Conversations, "live", "keep live");
+        bool enteredCommit = false;
+        app.Backups.CommitStepObserver = _ => enteredCommit = true;
+
+        IOException error = await Assert.ThrowsAsync<IOException>(
+            () => app.Backups.ImportAsync(new MemoryStream(archive), CancellationToken.None));
+
+        Assert.Contains("not a regular file", error.Message);
+        Assert.False(enteredCommit);
+        Assert.Equal("keep live", app.Conversations.Get("live")!.Title);
+        Assert.Equal("Existing fixture data.", File.ReadAllText(marker));
+    }
+
+    [Fact]
     public async Task Concurrent_restores_are_serialized()
     {
         (Instance app, byte[] zip) = await PrepareDivergedAsync();

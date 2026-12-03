@@ -443,13 +443,15 @@ public sealed class BackupService
     private async Task<BackupImportResult> ImportGatedAsync(
         Stream zipContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot)
     {
+        LocalAiPaths.BackupConfigUndo? roleConfigUndo = null;
         string? snapshotPath = null;
         IReadOnlyList<string> missing = Array.Empty<string>();
         try
         {
             BackupImportResult done = await ImportCoreAsync(
                 zipContent, ct, takeSnapshot: true, allowIncompleteRollbackSnapshot,
-                (path, unsnapshottable) => { snapshotPath = path; missing = unsnapshottable; }).ConfigureAwait(false);
+                (path, unsnapshottable) => { snapshotPath = path; missing = unsnapshottable; },
+                undo => roleConfigUndo = undo).ConfigureAwait(false);
             done.RollbackSnapshotPath = snapshotPath;
             done.UnsnapshottableStores = missing.ToList();
             return done;
@@ -459,10 +461,22 @@ public sealed class BackupService
             string outcome;
             try
             {
-                await using FileStream rollback = File.OpenRead(snapshotPath);
-                await ImportCoreAsync(rollback, CancellationToken.None, takeSnapshot: false, false, null).ConfigureAwait(false);
+                Exception? archiveFailure = null;
+                try
+                {
+                    await using FileStream rollback = File.OpenRead(snapshotPath);
+                    await ImportCoreAsync(rollback, CancellationToken.None, takeSnapshot: false, false, null).ConfigureAwait(false);
+                }
+                catch (Exception ex) { archiveFailure = ex; }
+                try { roleConfigUndo?.Restore(); }
+                catch (Exception roleFailure) when (archiveFailure != null)
+                {
+                    throw new IOException(archiveFailure.Message + " " + roleFailure.Message,
+                        new AggregateException(archiveFailure, roleFailure));
+                }
+                if (archiveFailure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(archiveFailure).Throw();
                 outcome = missing.Count == 0
-                    ? "Rolled back automatically: every restored part was returned to its pre-restore content."
+                    ? "Rolled back automatically using the pre-restore snapshot."
                     : "Rolled back automatically from a PARTIAL snapshot. These stores could not be snapshotted and CANNOT be rolled back: "
                       + string.Join(", ", missing) + ".";
             }
@@ -579,7 +593,8 @@ public sealed class BackupService
 
     private async Task<BackupImportResult> ImportCoreAsync(
         Stream zipContent, CancellationToken ct, bool takeSnapshot, bool allowIncompleteRollbackSnapshot,
-        Action<string, IReadOnlyList<string>>? snapshotCreated)
+        Action<string, IReadOnlyList<string>>? snapshotCreated,
+        Action<LocalAiPaths.BackupConfigUndo>? registerRoleConfigUndo = null)
     {
         string workDir = Path.Combine(CorporateTempFiles.Root, "parux-restore-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDir);
@@ -714,7 +729,9 @@ public sealed class BackupService
                 ExtractEntryOrThrow(archive, "capability-profiles.db", capabilityProfilesPath);
                 ValidateSqliteFileOrThrow(capabilityProfilesPath, "capability-profiles.db");
             }
-            if (manifest.Contents.LocalAiRoleConfigIncluded)
+            // The internal rollback restores only its own touched files from the in-memory
+            // undo. Its local snapshot may contain the exact corrupt config we started with.
+            if (takeSnapshot && manifest.Contents.LocalAiRoleConfigIncluded)
             {
                 ZipArchiveEntry configEntry = archive.GetEntry("local-ai-role-config.json")
                     ?? throw new InvalidDataException("The backup manifest lists local AI role config but local-ai-role-config.json is missing from the archive.");
@@ -827,7 +844,8 @@ public sealed class BackupService
             if (autoLabPath != null) RunStep("PaRuX AutoLab's experiments", () => _autoLab.ReplaceDatabaseFile(autoLabPath));
             if (workflowsPath != null) RunStep("Workflow Builder's templates", () => _workflows.ReplaceDatabaseFile(workflowsPath));
             if (capabilityProfilesPath != null) RunStep("the Capability Profiler's run history", () => _capabilityProfiles.ReplaceDatabaseFile(capabilityProfilesPath));
-            if (localAiRoleConfig != null) RunStep("model role/candidate assignments", () => LocalAiPaths.ImportBackupConfig(localAiRoleConfig, _clientRoot));
+            if (localAiRoleConfig != null) RunStep("model role/candidate assignments",
+                () => LocalAiPaths.ImportBackupConfig(localAiRoleConfig, _clientRoot, registerRoleConfigUndo));
             if (modelBenchmarksPath != null) RunStep("model benchmark history", () => _modelBenchmarks.ReplaceDatabaseFile(modelBenchmarksPath));
             if (personas != null) RunStep("Personas", () => _personas.ImportForBackup(personas));
             if (mcpClients != null) await RunStepAsync("configured MCP servers", () => _mcpClients.ImportForBackupAsync(mcpClients, commitCt)).ConfigureAwait(false);
