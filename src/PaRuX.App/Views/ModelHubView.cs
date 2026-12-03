@@ -430,6 +430,11 @@ namespace PaRuX.Views
             body.Children.Add(_hardwareSummary);
             AutomationProperties.SetAutomationId(_hardwareDetailsButton, "ModelHub_HardwareDetails_Button");
             _hardwareDetailsButton.HorizontalAlignment = HorizontalAlignment.Left;
+            string hardwareDetailsHelp = T(
+                "Show the hardware PaRuX detected and how it estimates whether a model fits.",
+                "Mostra l'hardware rilevato da PaRuX e come viene stimata la compatibilità dei modelli.");
+            ToolTipService.SetToolTip(_hardwareDetailsButton, hardwareDetailsHelp);
+            AutomationProperties.SetHelpText(_hardwareDetailsButton, hardwareDetailsHelp);
             _hardwareDetailsButton.Click += async (_, _) => await ShowModelDetailsAsync(StartItalian ? "Dettagli idoneità hardware" : "Hardware fit details",
                 new (string Label, string? Value)[] { (StartItalian ? "Hardware rilevato e regole di idoneità" : "Detected hardware and fit rules", _hardwareDetailText) });
             body.Children.Add(_hardwareDetailsButton);
@@ -4356,7 +4361,9 @@ namespace PaRuX.Views
             if (_hardware == null)
             {
                 _hardwareSummary.Text = T("Hardware fit unavailable. Estimates are not verified.", "Compatibilità hardware non disponibile. Le stime non sono verificate.");
-                _hardwareDetailText = "Hardware inventory is unavailable; PaRuX cannot confirm a VRAM fit.";
+                _hardwareDetailText = T(
+                    "Hardware inventory is unavailable; PaRuX cannot confirm a VRAM fit.",
+                    "I dati sull'hardware non sono disponibili: PaRuX non può confermare che la VRAM sia sufficiente.");
                 _hardwareDetailsButton.IsEnabled = true;
                 return;
             }
@@ -4367,20 +4374,22 @@ namespace PaRuX.Views
                 .ToList();
             RuntimeAcceleratorProfile? accelerator = _hardware.AcceleratorProfile;
             string gpu = accelerator is { AcceleratorEligible: true, SharedMemoryPrimary: true }
-                ? (accelerator.AdapterName ?? "Integrated GPU") + " · " + FormatBytes(accelerator.SharedSystemMemoryLimitBytes)
+                ? (accelerator.AdapterName ?? T("Integrated GPU", "GPU integrata")) + " · " + FormatBytes(accelerator.SharedSystemMemoryLimitBytes)
                     + T(" shared system-memory limit (", " di memoria di sistema condivisa al massimo (") + accelerator.Backend + T("; not extra VRAM)", "; non è VRAM aggiuntiva)")
                 : accelerator is { AcceleratorEligible: true }
                     ? (accelerator.AdapterName ?? "GPU") + " · " + FormatBytes(accelerator.DedicatedVideoMemoryBytes)
                         + T(" dedicated (", " dedicati (") + accelerator.Backend + ")"
                     : accelerator is { GpuPresent: true, AcceleratorEligible: false }
-                        ? (accelerator.AdapterName ?? "Physical GPU") + T(" detected, but no compatible installed PaRuX text backend is eligible; current model fit uses CPU/RAM only", " rilevata, ma nessun backend di testo PaRuX compatibile installato è idoneo; l'adattamento dei modelli usa solo CPU/RAM")
+                        ? (accelerator.AdapterName ?? T("Physical GPU", "GPU fisica")) + T(" detected, but no compatible installed PaRuX text backend is eligible; current model fit uses CPU/RAM only", " rilevata, ma nessun backend di testo PaRuX compatibile installato è idoneo; l'adattamento dei modelli usa solo CPU/RAM")
                         : adapters.Count == 0
                         ? (_hardware.GpuDetected ? "CUDA GPU · " + _hardware.VramTotalMib + " MiB" : T("no dedicated GPU capacity reported", "nessuna GPU dedicata rilevata"))
                         : string.Join(" · ", adapters.Select(adapter => adapter.Name + " " + FormatBytes(adapter.DedicatedVideoMemoryBytes)));
-            _hardwareDetailText = "Hardware fit source: "
-                + (_hardware.GpuInventoryAvailable ? _hardware.GpuInventorySource : "runtime fallback")
-                + " · " + gpu + " · system RAM " + FormatBytes(_hardware.RamTotalBytes)
-                + ". Independent GPU VRAM pools are never summed as an automatic single-model fit.";
+            string source = _hardware.GpuInventoryAvailable ? _hardware.GpuInventorySource
+                : T("runtime fallback", "stima di ripiego dal runtime");
+            string systemRam = FormatBytes(_hardware.RamTotalBytes);
+            _hardwareDetailText = T(
+                $"Hardware fit source: {source} · {gpu} · system RAM {systemRam}. Independent GPU VRAM pools are never summed as an automatic single-model fit.",
+                $"Fonte della stima hardware: {source} · {gpu} · RAM di sistema {systemRam}. La VRAM di GPU distinte non viene sommata automaticamente per stimare se un singolo modello può essere caricato.");
             _hardwareSummary.Text = T("This PC: ", "Questo PC: ") + ModelHubRowPresentation.CompactDescription(gpu, 84)
                 + T(" · RAM ", " · RAM ") + FormatBytes(_hardware.RamTotalBytes);
             _hardwareDetailsButton.IsEnabled = true;
