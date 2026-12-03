@@ -13,6 +13,7 @@ and the [release dashboard](RELEASE_READINESS.md).
   [native Return to AI gate](../tools/validation-runs/GAMING-RETURN-TO-AI-ACCEPTANCE.md)
   remains NOT RUN; mock stop/retry and device-wide counters do not certify it.
 - Scoped emulator restore can verify the same-game review and stage its exact before/after bytes, but
+  can revalidate them and re-open the same durable Prepared checkpoint, but
   has no writer. A standalone native create-only fixture is prepared, not run on Windows.
   Managed ZIP prerequisites are verified on install/restore; general disable/re-enable and real loader
   acceptance remain open.

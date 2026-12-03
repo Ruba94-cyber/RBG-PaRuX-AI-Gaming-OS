@@ -40,7 +40,8 @@ Work already integrated and validated in selected scopes:
 - Model Hub Start refresh no longer writes roles. Setup can explicitly choose an
   installed Chat model and only confirms the exact assignment reported by Core.
   The picker does not download or run verification automatically.
-- Fresh nested PPTX indexing follows declared, non-hidden slides. The
+- Fresh nested PPTX indexing follows declared, non-hidden slides and supported
+  structurally visible text owners. It does not emulate PowerPoint rendering. The
   previous archive cache versions are withheld from search without deleting
   source files or resetting the index; a successful authorized rescan replaces
   old extracts. Legacy binary .ppt remains listing-only. The latest expiry
