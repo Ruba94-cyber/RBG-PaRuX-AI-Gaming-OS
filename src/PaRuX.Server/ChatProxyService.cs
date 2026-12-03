@@ -1519,7 +1519,13 @@ public sealed class ChatProxyService
     /// PrepareProviderPayload plus the served template's reasoning-effort vocabulary: an effort the
     /// template does not accept is a hard HTTP 500 from llama.cpp, not a hint it ignores.
     /// </summary>
-    internal async Task<JsonObject> PrepareProviderPayloadAsync(ChatCompletionRequest request, bool stream, CancellationToken cancellationToken)
+    internal Task<JsonObject> PrepareProviderPayloadAsync(ChatCompletionRequest request, bool stream, CancellationToken cancellationToken) =>
+        PrepareProviderPayloadAsync(request, stream, cancellationToken, ct =>
+            ReasoningEffortCompatibility.GetCompatibilityAsync(Http, _runtime.ProviderEndpoint, ct));
+
+    // Isolates payload policy from the production attested transport in portable tests.
+    internal async Task<JsonObject> PrepareProviderPayloadAsync(ChatCompletionRequest request, bool stream,
+        CancellationToken cancellationToken, Func<CancellationToken, Task<ReasoningEffortCompatibility.TemplateCompatibility>> readCompatibility)
     {
         JsonObject payload = PrepareProviderPayload(request, stream);
         if (payload["chat_template_kwargs"] is JsonObject kwargs
@@ -1530,8 +1536,7 @@ public sealed class ChatProxyService
             bool thinkingDisabled = kwargs["enable_thinking"] is JsonValue thinkingValue
                 && thinkingValue.TryGetValue(out bool enableThinking)
                 && !enableThinking;
-            ReasoningEffortCompatibility.TemplateCompatibility compat = await ReasoningEffortCompatibility
-                .GetCompatibilityAsync(Http, _runtime.ProviderEndpoint, cancellationToken).ConfigureAwait(false);
+            ReasoningEffortCompatibility.TemplateCompatibility compat = await readCompatibility(cancellationToken).ConfigureAwait(false);
             if (thinkingDisabled
                 && compat.SupportsEnableThinking
                 && string.Equals(effort, "minimal", StringComparison.OrdinalIgnoreCase)
@@ -1568,7 +1573,9 @@ public sealed class ChatProxyService
             // An explicit client setting is the caller's own contract and is never rewritten here.
             if (!reasoning.Explicit && ChatSamplingOptions.EffectiveMaxTokens(request) is { } cap && cap < 512 && reasoning.Budget > 0)
                 reasoning = new AdaptiveReasoningPolicy.Decision("minimal", 0, reasoning.Demand);
-            bool zeroThinking = request.PreferLowLatency || reasoning.Budget <= 0;
+            // AdaptiveReasoningPolicy already accounts for low latency after checking explicit
+            // per-request controls. Reapplying it here would veto a caller's explicit choice.
+            bool zeroThinking = reasoning.Budget <= 0;
             payload["reasoning_format"] = "auto";
             payload["reasoning_control"] = true;
             payload["thinking_budget_tokens"] = zeroThinking ? 0 : reasoning.Budget;
@@ -1580,7 +1587,7 @@ public sealed class ChatProxyService
                 foreach (JsonProperty property in clientKwargs.EnumerateObject())
                     templateKwargs[property.Name] = JsonNode.Parse(property.Value.GetRawText());
             templateKwargs["enable_thinking"] = !zeroThinking;
-            templateKwargs["reasoning_effort"] = zeroThinking && request.PreferLowLatency ? "minimal" : reasoning.Effort;
+            templateKwargs["reasoning_effort"] = reasoning.Effort;
             payload["chat_template_kwargs"] = templateKwargs;
 
             ApplyContinuation(payload, request, usesExternalProvider: false);

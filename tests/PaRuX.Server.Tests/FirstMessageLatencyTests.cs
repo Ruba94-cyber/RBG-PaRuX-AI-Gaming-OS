@@ -3,8 +3,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -304,78 +302,6 @@ public sealed class FirstMessageLatencyTests : IDisposable
         Assert.NotNull(updatedFit);
         Assert.NotSame(firstFit, updatedFit);
         Assert.True(updatedFit!.NeededMib > firstFit!.NeededMib);
-    }
-
-    [Fact]
-    public async Task PrepareProviderPayloadAsync_disables_thinking_and_does_not_upgrade_minimal_to_low_for_trivial_greeting()
-    {
-        const string qwen38Template =
-            "{%- if enable_thinking is defined and enable_thinking is false %}\n" +
-            "{%- set resolved_reasoning_effort = reasoning_effort|default('xhigh') %}\n" +
-            "{%- if resolved_reasoning_effort not in ('xhigh', 'medium', 'low') %}\n" +
-            "{{- raise_exception('Unexpected reasoning effort ' ~ reasoning_effort) }}";
-
-        using var propsServer = RecordingLoopbackServer.Start((method, path) =>
-            method == "GET" && path == "/props"
-                ? (200, JsonSerializer.Serialize(new { chat_template = qwen38Template }))
-                : (404, "{}"));
-        using var propsPortScope = LocalAiPaths.UseTextPortForTests(propsServer.Port);
-
-        var process = new LocalAiProcessManager(0);
-        var runtime = new LocalRuntimeService(null!, process, null!);
-        var models = new ModelDownloadService();
-        var chatProxy = new ChatProxyService(
-            runtime,
-            new StubRoleRouter(),
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            models,
-            process,
-            null!);
-
-        // Case A: "ciao" with PreferLowLatency=true against a template supporting enable_thinking and ('xhigh','medium','low').
-        var fastCiao = new ChatCompletionRequest
-        {
-            PreferLowLatency = true,
-            Messages = [new ChatCompletionMessage { Role = "user", Content = "ciao" }]
-        };
-        JsonObject fastPayload = await chatProxy.PrepareProviderPayloadAsync(fastCiao, stream: true, CancellationToken.None);
-        Assert.Equal(0, fastPayload["reasoning_budget"]!.GetValue<int>());
-        Assert.Equal(0, fastPayload["thinking_budget_tokens"]!.GetValue<int>());
-        JsonObject fastKwargs = fastPayload["chat_template_kwargs"]!.AsObject();
-        Assert.False(fastKwargs["enable_thinking"]!.GetValue<bool>());
-        Assert.NotEqual("low", fastKwargs["reasoning_effort"]?.GetValue<string>());
-        Assert.False(fastKwargs.ContainsKey("reasoning_effort"));
-
-        // Case B: "ciao" with PreferLowLatency=false (Budget == 0 from adaptive policy).
-        var normalCiao = new ChatCompletionRequest
-        {
-            PreferLowLatency = false,
-            Messages = [new ChatCompletionMessage { Role = "user", Content = "ciao" }]
-        };
-        JsonObject normalPayload = await chatProxy.PrepareProviderPayloadAsync(normalCiao, stream: true, CancellationToken.None);
-        Assert.Equal(0, normalPayload["reasoning_budget"]!.GetValue<int>());
-        Assert.Equal(0, normalPayload["thinking_budget_tokens"]!.GetValue<int>());
-        Assert.False(normalPayload["chat_template_kwargs"]!["enable_thinking"]!.GetValue<bool>());
-
-        // Case C: Template that explicitly includes 'none' maps minimal -> none (never 'low').
-        ReasoningEffortCompatibility.Invalidate();
-        const string templateWithNone =
-            "{%- if enable_thinking is defined %}\n" +
-            "{%- if reasoning_effort not in ('none', 'low', 'medium', 'high') %}{{- raise_exception('bad') }}";
-        using var nonePropsServer = RecordingLoopbackServer.Start((method, path) =>
-            method == "GET" && path == "/props"
-                ? (200, JsonSerializer.Serialize(new { chat_template = templateWithNone }))
-                : (404, "{}"));
-        using var nonePortScope = LocalAiPaths.UseTextPortForTests(nonePropsServer.Port);
-
-        JsonObject nonePayload = await chatProxy.PrepareProviderPayloadAsync(fastCiao, stream: true, CancellationToken.None);
-        Assert.Equal(0, nonePayload["reasoning_budget"]!.GetValue<int>());
-        Assert.False(nonePayload["chat_template_kwargs"]!["enable_thinking"]!.GetValue<bool>());
-        Assert.Equal("none", nonePayload["chat_template_kwargs"]!["reasoning_effort"]!.GetValue<string>());
     }
 
     [WindowsFact("Uses Windows TCP listener ownership to verify cold routing runs before EnsureReadyAsync.")]
