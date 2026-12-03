@@ -18,6 +18,7 @@ namespace PaRuX.Server.Orchestration.Gaming;
 /// </summary>
 public sealed class GameSkinStudioService
 {
+    internal const string UnsupportedSkinHost = "Minecraft skin processing requires Windows 10 or later.";
     private const int MaxSourceBytes = 16 * 1024 * 1024;
     private const int MaxPendingDrafts = 4;
     private static readonly TimeSpan DraftLifetime = TimeSpan.FromMinutes(10);
@@ -57,6 +58,7 @@ public sealed class GameSkinStudioService
         if (_gamingActive())
             throw new InvalidOperationException("Leave Gaming Mode before generating images; game VRAM stays reserved for the game.");
         // Do not start multiple expensive image jobs or leave speculative GPU work running.
+        EnsureSkinGenerationSupported(ct);
         if (!await _generationLease.WaitAsync(0, ct).ConfigureAwait(false))
             throw new InvalidOperationException("A skin generation is already in progress.");
         try
@@ -104,6 +106,7 @@ public sealed class GameSkinStudioService
         catch (FormatException ex) { throw new ArgumentException("The original skin is not valid base64 PNG.", ex); }
         MinecraftSkinUvRestyler.ValidateSkinPng(basePng);
         if (_gamingActive()) throw new InvalidOperationException("Exit Gaming Mode before AI image generation.");
+        EnsureSkinGenerationSupported(ct);
         if (!await _generationLease.WaitAsync(0, ct).ConfigureAwait(false))
             throw new InvalidOperationException("A skin generation is already in progress.");
         try
@@ -189,6 +192,14 @@ public sealed class GameSkinStudioService
         }
     }
 
+    private static void EnsureSkinGenerationSupported(CancellationToken ct)
+    {
+        // Keep cancellation precedence without reserving the generation lease.
+        ct.ThrowIfCancellationRequested();
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+            throw new PlatformNotSupportedException(UnsupportedSkinHost);
+    }
+
     private static void ValidateRequest(GameSkinDraftRequest? request)
     {
         if (request is null || string.IsNullOrWhiteSpace(request.Prompt)
@@ -217,8 +228,8 @@ public sealed class GameSkinStudioService
     /// </summary>
     internal static byte[] NormalizeSkinPng(byte[] data)
     {
-        if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("The Minecraft skin decoder requires Windows.");
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+            throw new PlatformNotSupportedException(UnsupportedSkinHost);
         if (data is not { Length: > 0 and <= MaxSourceBytes })
             throw new InvalidDataException("Generated skin image is missing or too large.");
         (int pngWidth, int pngHeight) = PngAssetGuard.ReadDimensions(data);

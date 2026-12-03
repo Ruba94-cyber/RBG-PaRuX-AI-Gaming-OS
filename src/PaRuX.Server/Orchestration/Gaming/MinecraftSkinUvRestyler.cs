@@ -94,8 +94,8 @@ internal static class MinecraftSkinUvRestyler
     internal static byte[] Recolour(byte[] originalPng, byte[] referenceImage,
         string part, string armStyle)
     {
-        if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("Minecraft skin decoding requires Windows.");
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+            throw new PlatformNotSupportedException(GameSkinStudioService.UnsupportedSkinHost);
         ValidateSelection(part, armStyle);
         ValidateSkinPng(originalPng);
         if (referenceImage is not { Length: > 0 and <= 16 * 1024 * 1024 })
