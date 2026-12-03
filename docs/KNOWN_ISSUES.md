@@ -17,7 +17,7 @@ and the [release dashboard](RELEASE_READINESS.md).
   Managed ZIP prerequisites are verified on install/restore; general disable/re-enable and real loader
   acceptance remain open.
 - Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
-  and legacy slide visibility remains incomplete. Portable citation tests do not validate those capabilities.
+  and legacy .ppt slide visibility remains incomplete; such archive members are listed by name only. Nested .pptx fresh extraction now excludes unlisted or slide-level-hidden parts. Old archive extracts remain locally stored but are withheld from search until a successful source rescan. Shape-level visibility and native Office are not certified.
 - Windows Settings voice preview remains buffered by default. The explicit, per-visit experimental streaming option (`dd3f00df`) has portable ownership and cleanup tests only. Native Stop and audible first-audio targets
   were not measured for an incremental sink.
 - Corporate Windows storage admission and the fresh scrubbed-profile diagnostic are implemented.
