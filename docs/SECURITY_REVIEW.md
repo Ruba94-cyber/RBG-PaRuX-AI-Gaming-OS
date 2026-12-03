@@ -61,6 +61,12 @@ candidate artifact.
 - Local compatible API bounds individual SSE messages and buffered provider
   responses before returning them (`73efb1b2`, `776c3985`); tested with inert
   content, not a deployed inference provider or a product-wide load exercise.
+- The browser-session inventory now explicitly records DENY for 18 current local
+  and paired-device surfaces. An exact in-process registration check previously
+  failed because the reviewed inventory omitted them; the runtime already denied
+  access. The production policy and ALLOW set are unchanged. The 21-case
+  scoped Linux run passed after the fixture update (`1703f060`); distributed
+  binary and live Windows/browser security acceptance remain separate.
 - Structured archive member coordinates, typed IPC and owner-bound byte
   previews are partial boundaries. They do not prove the missing native
   decoder sandbox or authorize writes to game-save folders.
