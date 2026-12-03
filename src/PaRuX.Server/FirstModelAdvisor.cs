@@ -133,10 +133,13 @@ public static class FirstModelAdvisor
         }
 
         RuntimeHardwareProfile profile = RuntimeHardwareProfileResolver.Resolve(context.Status, context.Inventory);
+        long usableRamBytes = Math.Min(
+            ResolveUsableSystemRamBytes(context.Status.RamTotalBytes, context.Status.RamAvailableBytes),
+            profile.UsableSystemRamBytes);
         long acceleratorMemoryBytes = !profile.AcceleratorEligible
             ? 0
             : profile.SharedMemoryPrimary
-                ? Math.Min(profile.SharedSystemMemoryLimitBytes, profile.UsableSystemRamBytes)
+                ? Math.Min(profile.SharedSystemMemoryLimitBytes, usableRamBytes)
                 : profile.DedicatedVideoMemoryBytes;
 
         return AdviseCore(
@@ -144,9 +147,7 @@ public static class FirstModelAdvisor
             Math.Max(0, context.Status.RamTotalBytes),
             profile.AdapterName ?? string.Empty,
             profile.AcceleratorEligible && profile.SharedMemoryPrimary,
-            Math.Min(
-                ResolveUsableSystemRamBytes(context.Status.RamTotalBytes, context.Status.RamAvailableBytes),
-                profile.UsableSystemRamBytes),
+            usableRamBytes,
             profile.GpuPresent,
             profile.AcceleratorEligible,
             context);
@@ -169,14 +170,15 @@ public static class FirstModelAdvisor
         long conservativeTotalBudget = RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(Math.Max(0, totalRamBytes));
         // Windows available RAM already includes reclaimable standby memory. Cap the conservative
         // total-RAM budget with that live snapshot; do not subtract the reserve a second time.
-        // Missing/zero samples retain the conservative total-RAM estimate for older callers.
-        return liveAvailableRamBytes is > 0
+        // Missing samples retain the conservative total-RAM estimate for older callers;
+        // zero is a valid measured boundary and permits no RAM fit.
+        return liveAvailableRamBytes is >= 0
             ? Math.Min(conservativeTotalBudget, liveAvailableRamBytes.Value)
             : conservativeTotalBudget;
     }
 
-    private static string DescribeMemorySnapshot(long? liveAvailableRamBytes) => liveAvailableRamBytes is > 0
-        ? $" Current available system RAM is {Gb(liveAvailableRamBytes.Value)} at this snapshot; the advisor has no live commit-headroom sample, so load-time memory admission can still reject a model."
+    private static string DescribeMemorySnapshot(long? liveAvailableRamBytes) => liveAvailableRamBytes is >= 0
+        ? $" Current available system RAM is {GbMeasured(liveAvailableRamBytes.Value)} at this snapshot; the advisor has no live commit-headroom sample, so load-time memory admission can still reject a model."
         : string.Empty;
 
     private static FirstModelAdvice AdviseCore(
@@ -1080,8 +1082,8 @@ public static class FirstModelAdvisor
                 + $"({Gb(usableSystemRamBytes)} usable of {Gb(ram)} total) and runs on the processor without GPU acceleration."
                 + (liveAvailableRamBytes is > 0 ? $" Windows reported {Gb(liveAvailableRamBytes.Value)} available at the latest snapshot." : string.Empty),
             ModelSuitability.TooLarge =>
-                liveAvailableRamBytes is > 0 && usableSystemRamBytes < RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ram)
-                    ? $"About {size} of weights, {needed} with runtime overhead, exceeding the current conservative RAM headroom ({Gb(usableSystemRamBytes)} usable; {Gb(liveAvailableRamBytes.Value)} reported available at the latest snapshot, {Gb(ram)} total). The snapshot can change before load."
+                liveAvailableRamBytes is >= 0 && usableSystemRamBytes < RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ram)
+                    ? $"About {size} of weights, {needed} with runtime overhead, exceeding the current conservative RAM headroom ({GbMeasured(usableSystemRamBytes)} usable; {GbMeasured(liveAvailableRamBytes.Value)} reported available at the latest snapshot, {Gb(ram)} total). The snapshot can change before load."
                     : $"About {size} of weights, {needed} with runtime overhead - more than this machine can "
                       + (sharedMemoryPrimary
                           ? "hold within the shared-memory limit and conservative usable system RAM together."
@@ -1105,6 +1107,11 @@ public static class FirstModelAdvisor
         }
         if (vram <= 0)
         {
+            if (sharedMemoryPrimary)
+            {
+                string adapter = string.IsNullOrWhiteSpace(gpuName) ? "The GPU" : gpuName;
+                return $"{adapter} uses shared system memory. No usable shared capacity could be established for this snapshot.";
+            }
             return ram > 0
                 ? $"No dedicated GPU detected, {Gb(ram)} of system RAM. Models will run on the processor."
                 : "PaRuX could not read this machine's memory, so these suggestions are generic.";
@@ -1114,6 +1121,8 @@ public static class FirstModelAdvisor
             return $"{gpu} with up to {Gb(vram)} of shared system memory for acceleration; {Gb(ram)} of RAM total (one shared pool, not extra VRAM).";
         return $"{gpu} with {Gb(vram)} of video memory, {Gb(ram)} of system RAM.";
     }
+
+    private static string GbMeasured(long bytes) => bytes == 0 ? "0 GB" : Gb(bytes);
 
     private static string Gb(long bytes) =>
         bytes <= 0 ? "an unknown amount" : (bytes / 1024d / 1024d / 1024d).ToString("0.#", CultureInfo.InvariantCulture) + " GB";
