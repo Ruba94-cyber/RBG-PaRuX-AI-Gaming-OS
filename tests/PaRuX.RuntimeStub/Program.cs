@@ -26,6 +26,19 @@ internal static class Program
         TcpListener? listener = null;
         int portIndex = Array.IndexOf(args, "--port");
         bool retrieval = args.Contains("--embedding") || args.Contains("--reranking");
+        // Isolated fixture for the embedding-resilience tests. No change to generic health-only or chat stubs.
+        int healthDelayIndex = Array.IndexOf(args, "--parux-test-embedding-health-delay-ms");
+        int? embeddingHealthDelay = null;
+        if (healthDelayIndex >= 0)
+        {
+            if (!args.Contains("--embedding") || healthDelayIndex + 1 >= args.Length
+                || !int.TryParse(args[healthDelayIndex + 1], out int delay) || delay is < 0 or > 2000)
+            {
+                Environment.ExitCode = 2;
+                return;
+            }
+            embeddingHealthDelay = delay;
+        }
         // SEC-F01: opt-in (PARUX_STUB_SERVE_HTTP=1) full chat-style responder, so the per-launch key can be proven against a
         // real child process. Off by default: other tests own the text port's listener themselves.
         bool serveHttp = retrieval || Environment.GetEnvironmentVariable("PARUX_STUB_SERVE_HTTP") == "1";
@@ -37,7 +50,7 @@ internal static class Program
             string? apiKey = Environment.GetEnvironmentVariable("LLAMA_API_KEY");
             if (Environment.GetEnvironmentVariable("PARUX_STUB_LEAK_KEY") == "1" && !string.IsNullOrEmpty(apiKey))
                 Console.Error.WriteLine("stub received api key " + apiKey);
-            _ = Task.Run(() => ServeAsync(listener, string.IsNullOrEmpty(apiKey) ? null : apiKey, shutdown.Token));
+            _ = Task.Run(() => ServeAsync(listener, string.IsNullOrEmpty(apiKey) ? null : apiKey, embeddingHealthDelay, shutdown.Token));
         }
 
         try
@@ -55,7 +68,7 @@ internal static class Program
 
     private static readonly string[] PublicPaths = { "/health", "/v1/health", "/models", "/v1/models" };
 
-    private static async Task ServeAsync(TcpListener listener, string? apiKey, CancellationToken cancellationToken)
+    private static async Task ServeAsync(TcpListener listener, string? apiKey, int? embeddingHealthDelay, CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -67,11 +80,15 @@ internal static class Program
                 bool isPublic = PublicPaths.Contains(path, StringComparer.Ordinal);
                 bool authorized = apiKey is null || isPublic
                     || string.Equals(authorization, "Bearer " + apiKey, StringComparison.Ordinal);
+                if (embeddingHealthDelay is > 0 && path == "/health")
+                    await Task.Delay(embeddingHealthDelay.Value, cancellationToken).ConfigureAwait(false);
                 (int status, string body) = !authorized
                     ? (401, "{\"error\":{\"message\":\"Invalid API Key\",\"type\":\"authentication_error\",\"code\":401}}")
                     : path switch
                     {
                         "/slots" => (200, "[{\"id\":0,\"is_processing\":false}]"),
+                        "/v1/embeddings" when embeddingHealthDelay.HasValue =>
+                            (200, "{\"data\":[{\"index\":0,\"embedding\":[3.0,4.0]}]}"),
                         "/props" => (200, "{\"default_generation_settings\":{\"n_ctx\":4096}}"),
                         "/v1/chat/completions" => (200,
                             "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"4\"},\"finish_reason\":\"stop\"}]}"),
