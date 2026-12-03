@@ -1,6 +1,17 @@
 ## 2026-12-03 — Latest scoped development checkpoint
 
-Current technical Android package: [source-bound unsigned inspection and 113 tests](docs/validation/ANDROID_UNSIGNED_CHECKPOINT_2026-12-03.md). It does not replace the missing Windows/Corporate set or the physical paired-device acceptance.
+Current technical Android package: [source-bound unsigned inspection and 115 tests](docs/validation/ANDROID_TOOLS_UNSIGNED_2026-12-03.md). It does not replace the missing Windows/Corporate set or the physical paired-device acceptance.
+
+Latest [instrumented managed regression](docs/validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md):
+exact `7dd7bbb4`, 1,362/1,362 selected Linux tests and 2,563/3,478 branches
+(73.69%). The 90% target and full mandatory suite remain open. This lane omitted
+only the separately reported Playnite exclusive-folder diagnostic; rerun that
+test on Windows without changing its assertion. The earlier journal race was fixed.
+
+On a disposable Windows development checkout, use the
+[local validation runner](docs/TEST_PLAN.md) with `-ExactSourceCommit <full-sha>`
+for clean commit-bound evidence. Windows package, clean Corporate model/RAG,
+native accessibility, physical Gaming and phone checks are separate and not run.
 
 See [current development status](docs/DEVELOPMENT_STATUS.md) and
 [gap reconciliation](docs/gap-reconciliation.json). Resume from current main
