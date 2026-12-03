@@ -9,6 +9,13 @@ No definitive tag, signing, or publication was performed.
 
 Work already integrated and validated in selected scopes:
 
+- Android Tools now ties the selected document, delivery receipt and status
+  retry to the selected PC instead of leaking a prior Core result into a new
+  connection; it reports shared inbox progress separately from the file.
+  Core stages uploads privately and atomically publishes without overwrite:
+  actual concurrent same-name HTTP fixture plus 64 compiled Linux tests.
+  Current one-build technical unsigned APK at `58758c65`: 162 JVM passes;
+  native phone, Windows filesystem and same-source reproducibility pending.
 - Portable ZIP deployment records its verified intent before touching the
   candidate tree. Two real Linux process terminations at the rename/Add and
   Add/receipt boundaries preserved the exact files and metadata. Downloads now
