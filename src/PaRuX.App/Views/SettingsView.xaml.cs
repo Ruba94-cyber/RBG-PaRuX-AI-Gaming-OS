@@ -23,6 +23,7 @@ using QRCoder;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using Windows.Media.Core;
+using Windows.Media.Playback;
 using PaRuX.Intelligence;
 
 namespace PaRuX.Views
@@ -37,6 +38,7 @@ namespace PaRuX.Views
         private readonly HashSet<ToggleSwitch> _switchesBeingReverted = new();
         private bool _remoteAccessEnabled;
         private bool _benchmarkPollActive;
+        private readonly VoicePreviewSession _voicePreview = new();
 
         private static string T(string en, string it) => KT(en, it);
 
@@ -80,6 +82,7 @@ namespace PaRuX.Views
                 LoadFromSettings();
                 UpdateSettingsLayout(SettingsLayoutGrid.ActualWidth);
             };
+            Unloaded += (_, _) => _voicePreview.Stop();
         }
 
         // ------------------------------------------------------------------
@@ -316,6 +319,7 @@ namespace PaRuX.Views
         private void SelectSettingsCategory(string category)
         {
             if (!_categoryButtons.ContainsKey(category)) return;
+            if (category != "Media Generation") _voicePreview.Stop();
             _selectedSettingsCategory = category;
 
             if (SettingsCompactCategoryPicker != null)
@@ -4017,30 +4021,69 @@ namespace PaRuX.Views
 
         private async void TtsSpeak_Click(object sender, RoutedEventArgs e)
         {
-            string? text = (TtsTextBox?.Text ?? string.Empty).Trim();
+            if (_voicePreview.IsActive)
+            {
+                _voicePreview.Stop();
+                return;
+            }
+
+            string text = (TtsTextBox?.Text ?? string.Empty).Trim();
             if (text.Length == 0) return;
-            TtsSpeakButton.IsEnabled = false;
-            TtsStatus.Text = T("Synthesizing locally…", "Sintesi in locale…");
+            TtsSpeakButton.Content = T("Stop preview", "Ferma anteprima");
+            TtsStatus.Text = T("Preparing local voice preview…", "Preparazione dell’anteprima vocale locale…");
             try
             {
-                SynthesizeResponse result = await SpeechClient.Current.SynthesizeAsync(text, null, CancellationToken.None);
-                byte[] bytes = Convert.FromBase64String(result.Base64Data);
-                string extension = result.MediaType.Contains("mpeg") ? ".mp3" : ".wav";
-                string path = Path.Combine(Path.GetTempPath(), "parux-tts-" + Guid.NewGuid().ToString("N") + extension);
-                await File.WriteAllBytesAsync(path, bytes);
-                TtsPlayer.Source = MediaSource.CreateFromUri(new Uri(path));
-                TtsPlayer.MediaPlayer.Play();
-                TtsStatus.Text = T("Spoken locally · ", "Pronunciato in locale · ") + result.DurationSeconds.ToString("0.0") + "s";
+                VoicePreviewOutcome outcome = await _voicePreview.RunAsync(text,
+                    (value, ct) => SpeechClient.Current.SynthesizeBytesAsync(value, null, ct),
+                    async (bytes, ct) =>
+                    {
+                        TtsStatus.Text = T("Playing local voice preview…", "Riproduzione dell’anteprima vocale locale…");
+                        await PlayTtsPreviewAsync(bytes, ct);
+                    });
+                TtsStatus.Text = outcome switch
+                {
+                    VoicePreviewOutcome.Stopped => T("Preview stopped.", "Anteprima interrotta."),
+                    VoicePreviewOutcome.TimedOut => T("Preview timed out. Try a shorter text.", "Tempo scaduto. Prova con un testo più breve."),
+                    VoicePreviewOutcome.Completed => T("Preview finished.", "Anteprima terminata."),
+                    _ => T("A preview is already running.", "Un'anteprima è già in corso.")
+                };
             }
             catch (Exception ex)
             {
-                Log.Write("TtsSpeak failed: " + ex.Message);
-                TtsStatus.Text = T("Speech failed: ", "Sintesi vocale non riuscita: ") + ex.Message;
+                Log.Write("Voice preview failed: " + ex.GetType().Name);
+                TtsStatus.Text = T("Could not play the local voice preview.", "Impossibile riprodurre l’anteprima vocale locale.");
             }
             finally
             {
-                TtsSpeakButton.IsEnabled = true;
+                TtsSpeakButton.Content = T("Speak", "Pronuncia");
             }
+        }
+
+        private static async Task PlayTtsPreviewAsync(byte[] wave, CancellationToken ct)
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream))
+            {
+                try
+                {
+                    writer.WriteBytes(wave);
+                    await writer.StoreAsync();
+                }
+                finally { writer.DetachStream(); }
+            }
+
+            ct.ThrowIfCancellationRequested();
+            stream.Seek(0);
+            using var source = MediaSource.CreateFromStream(stream, "audio/wav");
+            using var player = new MediaPlayer();
+            var playback = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            player.MediaEnded += (_, _) => playback.TrySetResult(true);
+            player.MediaFailed += (_, _) => playback.TrySetResult(false);
+            player.Source = source;
+            ct.ThrowIfCancellationRequested();
+            player.Play();
+            if (!await playback.Task.WaitAsync(ct))
+                throw new InvalidOperationException("The media player could not play the voice preview.");
         }
 
         private async void SttPick_Click(object sender, RoutedEventArgs e)

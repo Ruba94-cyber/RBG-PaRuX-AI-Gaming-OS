@@ -1830,10 +1830,9 @@
                         <TextBlock Text="Text to speech" loc:Loc.ItText="Sintesi vocale" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
                         <Grid ColumnSpacing="{StaticResource PaRuXSpaceS}">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <TextBox x:Name="TtsTextBox" Grid.Column="0" PlaceholderText="Text to speak…" loc:Loc.ItPlaceholder="Testo da pronunciare…" AcceptsReturn="True" MaxHeight="80" TextWrapping="Wrap" />
+                            <TextBox x:Name="TtsTextBox" Grid.Column="0" MaxLength="500" PlaceholderText="Text to speak…" loc:Loc.ItPlaceholder="Testo da pronunciare…" AcceptsReturn="True" MaxHeight="80" TextWrapping="Wrap" />
                             <Button x:Name="TtsSpeakButton" Grid.Column="1" Content="Speak" loc:Loc.ItContent="Pronuncia" Click="TtsSpeak_Click" VerticalAlignment="Bottom" />
                         </Grid>
-                        <MediaPlayerElement x:Name="TtsPlayer" Height="0" Visibility="Collapsed" AreTransportControlsEnabled="False" />
                         <TextBlock x:Name="TtsStatus" Style="{StaticResource PaRuXCaptionTextStyle}" TextWrapping="Wrap" />
 
                         <TextBlock Text="Speech to text" loc:Loc.ItText="Riconoscimento vocale" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
