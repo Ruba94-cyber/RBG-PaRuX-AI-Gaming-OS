@@ -176,6 +176,80 @@ public sealed class KnowledgeLargePdfTests : IDisposable
         Assert.Equal(0, StagedRows(Database, "kn_pdf_progress"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Final_pdf_verification_or_publication_can_stop_and_resume_without_requesting_staged_pages(bool stopBeforePublication)
+    {
+        MakePdf("verify-resume.pdf", 40, "ORIGINAL");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using (KnowledgeIndex first = Index())
+        {
+            await first.IndexFolderAsync("corporate", Docs, ct: deadline.Token);
+        }
+        MakePdf("verify-resume.pdf", 40, "REPLACEMENT_TEXT");
+
+        using (var interrupt = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token))
+        using (KnowledgeIndex stage = Index())
+        {
+            var reachedPause = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int gaming = 0, verificationReads = 0, publicationNotifications = 0;
+            var control = new IndexControl(() =>
+            {
+                bool paused = Volatile.Read(ref gaming) != 0;
+                if (paused) reachedPause.TrySetResult();
+                return paused;
+            });
+            stage.PdfVerificationReadForTests = () => Interlocked.Increment(ref verificationReads);
+            Task<IndexProgress> processing = Task.Run(() => stage.IndexFolderAsync("corporate", Docs,
+                new ImmediateProgress(p =>
+                {
+                    bool publishing = p.Current?.Contains("publishing verified search index", StringComparison.Ordinal) == true;
+                    if (publishing) Interlocked.Increment(ref publicationNotifications);
+                    if (stopBeforePublication ? publishing : p.CurrentPage == 40)
+                        Volatile.Write(ref gaming, 1);
+                }), control, interrupt.Token));
+            try
+            {
+                await reachedPause.Task.WaitAsync(deadline.Token);
+                if (stopBeforePublication)
+                {
+                    Assert.True(Volatile.Read(ref verificationReads) > 0);
+                    Assert.Equal(1, Volatile.Read(ref publicationNotifications));
+                }
+                else
+                {
+                    Assert.Equal(0, Volatile.Read(ref verificationReads));
+                    Assert.Equal(0, Volatile.Read(ref publicationNotifications));
+                }
+
+                Assert.Equal(40, StagedRows(Database, "kn_pdf_staging"));
+                Assert.Single(stage.Search("ORIGINAL_PAGE_0040", KnowledgeSearchMode.Exact));
+                Assert.Empty(stage.Search("REPLACEMENT_TEXT_PAGE_0040", KnowledgeSearchMode.Exact));
+            }
+            finally
+            {
+                interrupt.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processing);
+            }
+        }
+
+        using KnowledgeIndex reopened = Index();
+        var pageRequests = new List<int>();
+        int resumedReads = 0;
+        reopened.PdfPageRequestedForTests = pageRequests.Add;
+        reopened.PdfVerificationReadForTests = () => resumedReads++;
+        IndexProgress completed = await reopened.IndexFolderAsync("corporate", Docs, ct: deadline.Token);
+        Assert.Equal(1, completed.Indexed);
+        Assert.Empty(pageRequests);
+        Assert.True(resumedReads > 0);
+        Assert.Empty(reopened.Search("ORIGINAL_PAGE_0040", KnowledgeSearchMode.Exact));
+        Assert.Equal(40, Assert.Single(reopened.Search("REPLACEMENT_TEXT_PAGE_0040", KnowledgeSearchMode.Exact)).Position.Page);
+        Assert.Equal((1, 41), reopened.Stats("corporate"));
+        Assert.Equal(0, StagedRows(Database, "kn_pdf_staging"));
+        Assert.Equal(0, StagedRows(Database, "kn_pdf_progress"));
+    }
+
     [Fact]
     public async Task Enabling_opt_in_OCR_reindexes_only_missing_pages_with_exact_source_positions()
     {

@@ -18,6 +18,7 @@ public sealed partial class KnowledgeIndex
 {
     // Observes only explicit page requests from this loop, not PdfPig's internal page-tree work.
     internal Action<int>? PdfPageRequestedForTests { get; set; }
+    internal Action? PdfVerificationReadForTests { get; set; }
 
     private const int PdfPagesPerCheckpoint = 16;
     private const int PdfChunksPerPromotion = 256;
@@ -283,24 +284,43 @@ WHERE source_id=$s AND path=$p;";
         if (processed > 0) FlushCheckpoint();
         if (state.NextPage != totalPages + 1)
             throw new InvalidDataException("PDF page extraction stopped before the final page. The checkpoint was retained.");
-        ct.ThrowIfCancellationRequested();
+        WaitForPdfWork(control, ct);
 
-        // Detect replacement/edit during the many-minute extraction before any
-        // previously searchable document content is removed.
-        using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        // Compare the full file again before replacing previously searchable content.
+        // A checkpoint includes staged text, not permission to keep reading while paused.
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var verification = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
         {
-            string after = Convert.ToHexString(SHA256.HashData(stream));
+            byte[] buffer = new byte[64 * 1024];
+            while (true)
+            {
+                WaitForPdfWork(control, ct);
+                PdfVerificationReadForTests?.Invoke();
+                int read = stream.Read(buffer, 0, buffer.Length);
+                if (read == 0) break;
+                verification.AppendData(buffer, 0, read);
+            }
+
+            string after = Convert.ToHexString(verification.GetHashAndReset());
             if (!string.Equals(hash, after, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("PDF changed during indexing. Restart to discard stale page checkpoints.");
         }
-        ct.ThrowIfCancellationRequested();
+        WaitForPdfWork(control, ct);
         // The document is read, but SQLite FTS/trigram publication can still
         // take time for millions of chunks. A 100% page bar is NOT the same
         // as a fully searchable index: show a truthful indeterminate phase.
         progress?.Report(snap("running", Path.GetFileName(path)
             + " · publishing verified search index (previous complete version remains searchable)"));
+        WaitForPdfWork(control, ct);
         PromotePdf(sourceId, path, info, ticks, hash, duplicateOf, existingId, state, totalPages, ocrMode, ct);
         return new LargePdfIndexResult(totalPages, state.EmptyPages);
+    }
+
+    private static void WaitForPdfWork(IndexControl? control, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        control?.WaitIfPausedAsync(ct).GetAwaiter().GetResult();
+        ct.ThrowIfCancellationRequested();
     }
 
     private void PromotePdf(string sourceId, string path, FileInfo info, long ticks,
@@ -309,6 +329,7 @@ WHERE source_id=$s AND path=$p;";
     {
         lock (_gate)
         {
+            ct.ThrowIfCancellationRequested();
             using SqliteConnection db = Open();
             using SqliteTransaction tx = db.BeginTransaction();
             // This single commit keeps old content searchable until the complete
@@ -380,6 +401,7 @@ WHERE source_id=$s AND path=$p AND ord>$last ORDER BY ord LIMIT $n;";
             }
             ExecPdf(db, tx, "DELETE FROM kn_pdf_staging WHERE source_id=$s AND path=$p;", sourceId, path);
             ExecPdf(db, tx, "DELETE FROM kn_pdf_progress WHERE source_id=$s AND path=$p;", sourceId, path);
+            ct.ThrowIfCancellationRequested();
             tx.Commit();
         }
     }
