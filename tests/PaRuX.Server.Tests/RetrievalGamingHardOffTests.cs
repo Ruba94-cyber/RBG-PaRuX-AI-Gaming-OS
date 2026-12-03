@@ -49,7 +49,6 @@ while ($true) {
 
     public RetrievalGamingHardOffTests()
     {
-        Assert.True(OperatingSystem.IsWindows(), "The fake retrieval server uses Windows PowerShell.");
         File.WriteAllBytes(_modelPath, new byte[] { 1 });
     }
 
@@ -105,7 +104,7 @@ while ($true) {
         _registry.ReopenAll();
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task EmbedBatch_WorksAndNormalizesWhenGamingIsOff()
     {
         LlamaCppEmbeddingProvider provider = NewProvider();
@@ -114,7 +113,7 @@ while ($true) {
         Assert.Equal(1, _spawnCount);
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task GamingStart_KillsTheResidentServer_AndRefusesWithoutRespawning()
     {
         LlamaCppEmbeddingProvider provider = NewProvider();
@@ -143,7 +142,7 @@ while ($true) {
         Assert.Equal(0, _spawnCount);
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task InFlightRequest_GetsTheTypedError_WhenGamingStarts()
     {
         _hang = true;
@@ -159,7 +158,7 @@ while ($true) {
         await Assert.ThrowsAsync<UnavailableDuringGamingException>(() => inFlight.WaitAsync(TimeSpan.FromSeconds(30)));
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task CallerCancel_IsNotRewrittenAsGaming()
     {
         _hang = true;
@@ -171,7 +170,7 @@ while ($true) {
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => inFlight.WaitAsync(TimeSpan.FromSeconds(30)));
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task AfterGaming_TheServerRecoversLazily()
     {
         LlamaCppEmbeddingProvider provider = NewProvider();

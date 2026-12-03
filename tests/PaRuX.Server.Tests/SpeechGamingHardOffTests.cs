@@ -37,7 +37,6 @@ public sealed class SpeechGamingHardOffTests : IDisposable
 
     public SpeechGamingHardOffTests()
     {
-        Assert.True(OperatingSystem.IsWindows(), "Fake speech children use Windows PowerShell.");
         _admission = new SpeechProcessAdmission(() => _gaming);
     }
 
@@ -158,7 +157,7 @@ public sealed class SpeechGamingHardOffTests : IDisposable
         }
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task Gaming_start_stops_and_reaps_the_resident_child_and_confirms_exit()
     {
         SpeechService service = NewService();
@@ -174,7 +173,7 @@ public sealed class SpeechGamingHardOffTests : IDisposable
         Assert.Equal(0, _admission.TrackedCount);
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task In_flight_request_is_cancelled_with_the_typed_error_even_when_only_the_pipe_closes()
     {
         // Regression: a killed child used to surface as "closed its response stream unexpectedly" (a generic 503)
@@ -193,7 +192,7 @@ public sealed class SpeechGamingHardOffTests : IDisposable
         Assert.Equal(0, _admission.TrackedCount);
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task Worker_cancels_an_in_flight_request_from_the_gaming_token_without_waiting_for_the_guard()
     {
         _childScript = HangingChild;
@@ -213,7 +212,7 @@ public sealed class SpeechGamingHardOffTests : IDisposable
         Assert.Null(tokenWorker.ChildProcessId);
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task Caller_cancellation_is_not_rewritten_as_a_gaming_error()
     {
         _childScript = HangingChild;
@@ -248,7 +247,7 @@ public sealed class SpeechGamingHardOffTests : IDisposable
         Assert.True(typeof(InvalidOperationException).IsAssignableFrom(typeof(SpeechUnavailableDuringGamingException)));
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task Hard_off_arriving_during_child_spawn_leaves_no_resident_child()
     {
         _childScript = SlowReadyChild;
@@ -300,7 +299,7 @@ public sealed class SpeechGamingHardOffTests : IDisposable
         Assert.Null(worker.ChildProcessId);
     }
 
-    [Fact]
+    [WindowsFact("The owned fake process requires Windows PowerShell; native child lifecycle was not run on this host.")]
     public async Task Speech_recovers_lazily_after_gaming_stops_without_an_automatic_warm_up()
     {
         SpeechService service = NewService();

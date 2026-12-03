@@ -72,7 +72,7 @@ public sealed class GamingMidRunStopTests : IDisposable
         : run.IsCompleted ? "the run completed with status " + run.Status
         : "the run was still waiting";
 
-    [Fact]
+    [WindowsFact("The live llama-server performance probe requires Windows process and loopback peer attestation.")]
     public async Task A_probe_running_when_the_game_marker_appears_is_stopped_and_reports_gaming()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
