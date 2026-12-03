@@ -51,9 +51,9 @@
   {
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
-    "review_commit": "7661e0e8c71bd2d991c2be432e2ddb97c546ca01",
-    "evidence": "Nested 7z, text PDF, DOCX main body, conventional PPTX, literal XLSX, Unicode Outlook MSG and strict Word 97 DOC main stories use bounded in-memory parsing and virtual citations. Linux production Release build and all 40 extractor tests against the fresh assembly passed. MSG attachment/HTML/RTF and Word field/secondary content are not opened or emitted. Archived XLSX now admits only visible explicitly referenced worksheets; the next successful source scan refreshes legacy archives even with identical bytes or a rename. A selected Linux run passed 147/147.",
-    "next_action": "Verify actual native RAG refresh and citations, pre-scan cached results, safe legacy PPT and remaining Word/MSG variants, and bounded native RAR/7z decoder containment."
+    "review_commit": "b9e7cd721c24886dda601c73ead4c4b83c1682d6",
+    "evidence": "Nested 7z, text PDF, DOCX main body, conventional PPTX, literal XLSX, Unicode Outlook MSG and strict Word 97 DOC main stories use bounded in-memory parsing and virtual citations. Linux production Release build and all 40 extractor tests against the fresh assembly passed. MSG attachment/HTML/RTF and Word field/secondary content are not opened or emitted. Archived XLSX now admits only visible explicitly referenced worksheets; the next successful source scan refreshes legacy archives even with identical bytes or a rename. A selected Linux run passed 147/147. Before refresh, outdated archives are excluded from direct or ranked passage access and reembedding; originals/cache remain intact and ordinary rescan refreshes them. 252 selected Linux tests passed.",
+    "next_action": "Verify native scheduling, source and citation refresh; complete legacy formats and independently bounded RAR/7z decoding."
   },
   {
     "id": "AUD-20261201-f776967798346999",
@@ -240,16 +240,16 @@
   {
     "id": "AUD-20261201-6f76bebbdbd9f274",
     "status": "OPEN",
-    "review_commit": "878ce334aa652595f082380245001faed600baf1",
-    "evidence": "Gallery actions/status and safe errors use 13 English/Italian resources. Exact source offline Gradle run 103/103 and technical unsigned APK inspected.",
-    "next_action": "Verify installed Android EN/IT and accessibility; reconcile other Android screens, WinUI Integrations and Model Hub wording separately."
+    "review_commit": "f394419aaad5d2be25c5786de73d855db12888d3",
+    "evidence": "Gallery actions/status and safe errors use 13 English/Italian resources. Exact source offline Gradle run 103/103 and technical unsigned APK inspected. English/Italian Model Hub Hardware Details help, fallback and empty-state messages now use existing language control without translating provider data.",
+    "next_action": "Verify installed EN/IT Windows and Android accessibility; reconcile other Model Hub catalogue and Integrations text separately."
   },
   {
     "id": "AUD-20261201-24e231632ca7c36c",
     "status": "OPEN",
-    "review_commit": "29895e661b33635237f7fb5871d540d9e3caae3e",
-    "evidence": "Saved alternate per imported game and independent confirmed launch are wired. Exact choice, owner authorization, no fallback and unchanged default tested; 168 scoped Linux tests passed. Broader run reproduced nine earlier Windows-path Linux failures.",
-    "next_action": "Run native WinUI, existing launch, real alternative and physical controller; separately complete profiles/save management."
+    "review_commit": "52b60fecbcd220ebaa60a95e1adb763c0e6f5508",
+    "evidence": "Saved alternate per imported game and independent confirmed launch are wired. Exact choice, owner authorization, no fallback and unchanged default tested; 168 scoped Linux tests passed. Broader run reproduced nine earlier Windows-path Linux failures. Native library also remembers one explicit owner-selected save folder with restart-safe metadata and readback; 63 scoped Linux checks.",
+    "next_action": "Verify native emulator, WinUI and controller, real save backup and restore; complete per-game archive identity and separate controller/graphics profiles."
   },
   {
     "id": "AUD-20261201-9a4d1cb5417048e1",
