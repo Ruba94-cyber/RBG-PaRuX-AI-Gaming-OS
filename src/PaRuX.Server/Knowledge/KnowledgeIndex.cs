@@ -220,7 +220,8 @@ CREATE VIEW IF NOT EXISTS kn_searchable_files AS
     SELECT * FROM kn_files WHERE extractor IS NOT 'archive';
 CREATE TABLE IF NOT EXISTS kn_chunks (
     id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, ord INTEGER NOT NULL, text TEXT NOT NULL, heading TEXT,
-    page INTEGER, sheet TEXT, cell_range TEXT, slide INTEGER, char_offset INTEGER NOT NULL DEFAULT 0, embedding BLOB);
+    page INTEGER, sheet TEXT, cell_range TEXT, slide INTEGER, char_offset INTEGER NOT NULL DEFAULT 0,
+    embedding BLOB, archive_member_path TEXT);
 CREATE INDEX IF NOT EXISTS ix_kn_chunks_file ON kn_chunks(file_id);
 CREATE TABLE IF NOT EXISTS kn_problems (source_id TEXT NOT NULL, rel_path TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kn_pdf_progress (
@@ -235,6 +236,8 @@ CREATE TABLE IF NOT EXISTS kn_pdf_staging (
 CREATE INDEX IF NOT EXISTS ix_kn_pdf_stage_source ON kn_pdf_staging(source_id,path);");
             // Upgrade databases created by earlier Corporate versions without
             // discarding any indexed passages, citations or user documents.
+            try { Exec(c, "ALTER TABLE kn_chunks ADD COLUMN archive_member_path TEXT;"); }
+            catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
             try { Exec(c, "ALTER TABLE kn_files ADD COLUMN ocr_mode INTEGER NOT NULL DEFAULT 0;"); }
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
             try
@@ -633,14 +636,15 @@ VALUES($s,$p,$n,$z,$m,$h,$t,$e,$o,$d,$u,$ocr); SELECT last_insert_rowid();";
                 using (SqliteCommand ic = c.CreateCommand())
                 {
                     ic.Transaction = tx;
-                    ic.CommandText = @"INSERT INTO kn_chunks(file_id,ord,text,heading,page,sheet,cell_range,slide,char_offset,embedding,embed_key)
-VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
+                    ic.CommandText = @"INSERT INTO kn_chunks(file_id,ord,text,heading,page,sheet,cell_range,slide,char_offset,embedding,embed_key,archive_member_path)
+VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert_rowid();";
                     ic.Parameters.AddWithValue("$f", fileId); ic.Parameters.AddWithValue("$o", ord++); ic.Parameters.AddWithValue("$t", text);
                     ic.Parameters.AddWithValue("$h", (object?)pos.Heading ?? DBNull.Value); ic.Parameters.AddWithValue("$pg", (object?)pos.Page ?? DBNull.Value);
                     ic.Parameters.AddWithValue("$sh", (object?)pos.Sheet ?? DBNull.Value); ic.Parameters.AddWithValue("$cr", (object?)pos.CellRange ?? DBNull.Value);
                     ic.Parameters.AddWithValue("$sl", (object?)pos.Slide ?? DBNull.Value); ic.Parameters.AddWithValue("$co", pos.CharOffset);
                     ic.Parameters.AddWithValue("$e", vec == null ? DBNull.Value : ToBlob(vec));
                     ic.Parameters.AddWithValue("$ek", vec == null || _embedder == null ? DBNull.Value : _embedder.Identity.StableKey);
+                    ic.Parameters.AddWithValue("$archive_path", (object?)ArchiveMemberPathStorage.Encode(pos.ArchiveMemberPath) ?? DBNull.Value);
                     chunkId = (long)ic.ExecuteScalar()!;
                 }
                 if (!_hasFts5) continue;
@@ -919,7 +923,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek); SELECT last_insert_rowid();";
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset
+            cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,k.archive_member_path
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f ORDER BY k.ord;";
             cmd.Parameters.AddWithValue("$f", fileId);
             using SqliteDataReader r = cmd.ExecuteReader();
@@ -931,7 +935,10 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f ORDE
             {
                 string text = r.GetString(0);
                 var pos = new DocumentPosition(r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4),
-                    r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(1) ? null : r.GetString(1), r.GetInt64(6));
+                    r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(1) ? null : r.GetString(1), r.GetInt64(6))
+                {
+                    ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(7) ? null : r.GetString(7))
+                };
                 if (pos.Heading == "file name" && text.StartsWith("File: ", StringComparison.Ordinal)) continue;
                 bool continues = groupPos != null && SamePlace(groupPos, pos) && pos.CharOffset >= groupStart && pos.CharOffset <= groupStart + merged.Length;
                 if (!continues)
@@ -949,7 +956,8 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f ORDE
     }
 
     private static bool SamePlace(DocumentPosition a, DocumentPosition b) =>
-        a.Page == b.Page && a.Sheet == b.Sheet && a.CellRange == b.CellRange && a.Slide == b.Slide && a.Heading == b.Heading;
+        a.Page == b.Page && a.Sheet == b.Sheet && a.CellRange == b.CellRange && a.Slide == b.Slide && a.Heading == b.Heading &&
+        a.ArchiveMemberPath.AsSpan().SequenceEqual(b.ArchiveMemberPath.AsSpan());
 
     /// <summary>Up to <paramref name="max"/> chunks of the chosen sources, in file order, as hits with a "scan" match label. Bounded; for whole-corpus checks.</summary>
     public IReadOnlyList<KnowledgeHit> ScanChunks(IReadOnlyCollection<string>? sourceIds, int max)
@@ -961,7 +969,7 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f ORDE
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name
+            cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,k.archive_member_path
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id
 WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')"
                 + AppendSourceRestriction(cmd, sourceIds, "f") + " ORDER BY f.id,k.ord LIMIT $limit;";
@@ -970,7 +978,10 @@ WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')
             while (r.Read())
             {
                 var pos = new DocumentPosition(r.IsDBNull(3) ? null : r.GetInt32(3), r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5),
-                    r.IsDBNull(6) ? null : r.GetInt32(6), r.IsDBNull(2) ? null : r.GetString(2), r.GetInt64(7));
+                    r.IsDBNull(6) ? null : r.GetInt32(6), r.IsDBNull(2) ? null : r.GetString(2), r.GetInt64(7))
+                {
+                    ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(10) ? null : r.GetString(10))
+                };
                 hits.Add(new KnowledgeHit(r.GetInt64(0), r.GetString(8), r.GetString(9), r.GetString(1), pos, 1.0, "scan"));
             }
         }
@@ -1320,14 +1331,17 @@ WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')
     {
         if (hits.TryGetValue(chunkId, out KnowledgeHit? known)) { hits[chunkId] = known with { Score = known.Score + score }; return; }
         using SqliteCommand cmd = c.CreateCommand();
-        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id
+        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i;";
         cmd.Parameters.AddWithValue("$i", chunkId);
         using SqliteDataReader r = cmd.ExecuteReader();
         if (!r.Read()) return;
         if (sources != null && !sources.Contains(r.GetString(9))) return;
         var pos = new DocumentPosition(r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4),
-            r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(1) ? null : r.GetString(1), r.GetInt64(6));
+            r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(1) ? null : r.GetString(1), r.GetInt64(6))
+        {
+            ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(10) ? null : r.GetString(10))
+        };
         hits[chunkId] = new KnowledgeHit(chunkId, r.GetString(7), r.GetString(8), r.GetString(0), pos, score, label);
     }
 }

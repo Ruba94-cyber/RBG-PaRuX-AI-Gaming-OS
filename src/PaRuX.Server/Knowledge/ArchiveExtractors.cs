@@ -23,12 +23,13 @@ internal sealed class ArchiveExtractor : StreamExtractor
     private const int MaxPdfPages = 256;
 
     internal const string LegacyName = "archive";
-    internal const string CurrentName = "archive-visible-workbook-v2";
+    private const string VisibilityOnlyName = "archive-visible-workbook-v2";
+    internal const string CurrentName = "archive-typed-members-v3";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
     internal static bool NeedsContentRefresh(string path, string storedExtractor) =>
-        storedExtractor == LegacyName && Exts.Contains(Path.GetExtension(path));
+        (storedExtractor is LegacyName or VisibilityOnlyName) && Exts.Contains(Path.GetExtension(path));
 
     internal sealed record Item(string Name, long Size, long CompressedSize, bool IsDirectory, bool IsLink,
         Func<Stream> Open, Action? CancelBeforeDrain = null, bool IndependentSevenZipMember = false);

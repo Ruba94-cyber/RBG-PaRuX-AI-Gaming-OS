@@ -353,6 +353,56 @@ public sealed class GenericExtractorTests : IDisposable
     }
 
     [Fact]
+    public async Task Indexed_archive_passages_remain_distinct_when_rendered_citations_match()
+    {
+        string source = Directory.CreateDirectory(P("archive-source")).FullName;
+        string file = Path.Combine(source, "members.zip");
+        string db = P("members-index.db");
+        byte[] nestedZip = ZipBytes(("section.txt", "nestedmoon document text"));
+        File.WriteAllBytes(file, ZipBytes(("inside.zip", nestedZip),
+            ("inside.zip!section.txt", "literalmoon document text")));
+
+        using (var first = new KnowledgeIndex(db))
+            Assert.Equal(1, (await first.IndexFolderAsync("archives", source)).Indexed);
+
+        using var reopened = new KnowledgeIndex(db);
+        var entry = Assert.Single(reopened.FindFiles("members.zip", new[] { "archives" }));
+        var parts = reopened.GetPassages(entry.Id);
+        var literal = Assert.Single(parts, p => p.Text == "literalmoon document text");
+        var nested = Assert.Single(parts, p => p.Text == "nestedmoon document text");
+        Assert.Equal(literal.Position.Describe(), nested.Position.Describe());
+        Assert.Equal(new[] { "inside.zip!section.txt" }, literal.Position.ArchiveMemberPath.ToArray());
+        Assert.Equal(new[] { "inside.zip", "section.txt" }, nested.Position.ArchiveMemberPath.ToArray());
+        Assert.Contains(reopened.Search("nestedmoon", KnowledgeSearchMode.Lexical),
+            h => h.Position.ArchiveMemberPath.ToArray().SequenceEqual(new[] { "inside.zip", "section.txt" }));
+        Assert.Contains(reopened.ScanChunks(new[] { "archives" }, 20),
+            h => h.Position.ArchiveMemberPath.ToArray().SequenceEqual(new[] { "inside.zip!section.txt" }));
+    }
+
+    [Fact]
+    public async Task Archives_with_visible_but_untyped_cache_are_reextracted_after_the_schema_upgrade()
+    {
+        string source = Directory.CreateDirectory(P("old-source")).FullName;
+        string db = P("old-index.db");
+        File.WriteAllBytes(Path.Combine(source, "before.zip"), ZipBytes(("note.txt", "oldcourse lecture")));
+        using var store = new KnowledgeIndex(db);
+        Assert.Equal(1, (await store.IndexFolderAsync("archives", source)).Indexed);
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = db, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var update = connection.CreateCommand();
+            update.CommandText = "UPDATE kn_files SET extractor='archive-visible-workbook-v2'; UPDATE kn_chunks SET archive_member_path=NULL;";
+            update.ExecuteNonQuery();
+        }
+        var earlier = Assert.Single(store.Search("oldcourse", KnowledgeSearchMode.Lexical));
+        Assert.Empty(earlier.Position.ArchiveMemberPath);
+        Assert.Equal(1, (await store.IndexFolderAsync("archives", source)).Indexed);
+        var refreshed = Assert.Single(store.Search("oldcourse", KnowledgeSearchMode.Lexical));
+        Assert.Equal(new[] { "note.txt" }, refreshed.Position.ArchiveMemberPath.ToArray());
+    }
+
+    [Fact]
     public void Archive_member_identity_distinguishes_literal_and_nested_delimiters()
     {
         const string archiveName = "members.zip";
