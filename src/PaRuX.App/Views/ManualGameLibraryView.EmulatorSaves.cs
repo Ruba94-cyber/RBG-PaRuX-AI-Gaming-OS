@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
@@ -25,23 +27,42 @@ public sealed partial class ManualGameLibraryView
                 return;
             }
             string? current = stored.Value.Folder;
+            var content = new StackPanel { Spacing = 12 };
+            content.Children.Add(new TextBlock
+            {
+                Text = game.Name + "\n\n" + (current ?? T("No folder saved.", "Nessuna cartella salvata.")) + "\n\n" +
+                    T("Remembering a folder does not read or change files. You can create a backup only after reviewing the saved folder.",
+                        "Memorizzare il percorso non legge né modifica file. Puoi creare un backup solo dopo aver controllato la cartella salvata."),
+                TextWrapping = TextWrapping.Wrap
+            });
             var choose = new ContentDialog
             {
                 XamlRoot = root,
                 Title = T("Game save folder", "Cartella salvataggi del gioco"),
-                Content = new TextBlock
-                {
-                    Text = game.Name + "\n\n" + (current ?? T("No folder saved.", "Nessuna cartella salvata.")) + "\n\n" +
-                        T("This remembers a folder without reading or changing files. Use Save backups to create or restore a copy.",
-                            "Questo salva il percorso senza leggere o modificare file. Usa Backup dei salvataggi per creare o ripristinare una copia."),
-                    TextWrapping = TextWrapping.Wrap
-                },
+                Content = content,
                 PrimaryButtonText = T("Choose folder", "Scegli cartella"),
                 SecondaryButtonText = current is null ? "" : T("Forget folder", "Rimuovi percorso"),
                 CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Close
             };
+            bool backupRequested = false;
+            if (current is not null)
+            {
+                var backup = new Button { Content = T("Create local backup", "Crea backup locale") };
+                AutomationProperties.SetAutomationId(backup, "GameLibrary_EmulatorSave_Backup");
+                backup.Click += (_, _) =>
+                {
+                    backupRequested = true;
+                    choose.Hide();
+                };
+                content.Children.Add(backup);
+            }
             var decision = await choose.ShowAsync();
+            if (backupRequested && current is not null)
+            {
+                await BackupRememberedEmulatorFolderAsync(root, game, current);
+                return;
+            }
             if (decision == ContentDialogResult.Secondary && current is not null)
             {
                 var cleared = await client.ClearEmulatorSaveFolderAsync(game.Id);
@@ -84,5 +105,33 @@ public sealed partial class ManualGameLibraryView
             _status.Text = T("Could not change the save folder.", "Impossibile cambiare la cartella salvataggi.");
         }
         finally { SetBusy(false); }
+    }
+
+    private async Task BackupRememberedEmulatorFolderAsync(XamlRoot root, ManualGameDto game, string reviewedFolder)
+    {
+        var confirm = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = T("Back up this save folder?", "Creare il backup di questa cartella?"),
+            Content = new TextBlock
+            {
+                Text = game.Name + "\n\n" + reviewedFolder + "\n\n" +
+                    T("PaRuX will create a new verified local copy without changing the source. You can find it in Save backups.",
+                        "PaRuX creerà una nuova copia locale verificata senza modificare i file originali. La trovi in Backup dei salvataggi."),
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = T("Create backup", "Crea backup"),
+            CloseButtonText = T("Cancel", "Annulla"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+        var backup = await GamingOrchestratorClient.Current.CreateEmulatorSaveFolderBackupAsync(game.Id, reviewedFolder);
+        bool confirmed = backup is { Succeeded: true, Value: { Id.Length: > 0, ArchiveSha256.Length: 64 } receipt } &&
+            receipt.ArchiveSha256.All(Uri.IsHexDigit);
+        _status.Text = confirmed
+            ? T("Local backup created and verified. Your source files were not changed.",
+                "Backup locale creato e verificato. I file originali non sono stati modificati.")
+            : T("Backup not confirmed. Check the saved folder and leave Gaming mode before retrying.",
+                "Backup non confermato. Controlla il percorso salvato ed esci dalla modalità Gaming prima di riprovare.");
     }
 }

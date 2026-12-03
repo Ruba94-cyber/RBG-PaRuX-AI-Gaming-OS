@@ -131,10 +131,22 @@ public sealed partial class GameSaveBackupService
         throw new IOException("The save backup is busy.");
     }
 
-    public async Task<GameSaveBackupDto> CreateAsync(GameSaveBackupRequest request, CancellationToken ct)
+    public Task<GameSaveBackupDto> CreateAsync(GameSaveBackupRequest request, CancellationToken ct) =>
+        CreateCoreAsync(request, ct, additionalGameplayGuard: null);
+
+    internal Task<GameSaveBackupDto> CreateReviewedEmulatorBackupAsync(string folder, string label,
+        Func<bool> gameRunning, CancellationToken ct)
     {
+        if (_gaming() || gameRunning()) throw new InvalidOperationException("Exit Gaming and close the game before backing up saves.");
+        return CreateCoreAsync(new GameSaveBackupRequest(ValidateEmulatorSaveFolder(folder), label), ct, gameRunning);
+    }
+
+    private async Task<GameSaveBackupDto> CreateCoreAsync(GameSaveBackupRequest request, CancellationToken ct,
+        Func<bool>? additionalGameplayGuard)
+    {
+        bool GameActive() => _gaming() || additionalGameplayGuard?.Invoke() == true;
         ArgumentNullException.ThrowIfNull(request);
-        if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
+        if (GameActive()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
         if (string.IsNullOrWhiteSpace(request.Label) || request.Label.Length > 100 ||
             request.Label.Any(char.IsControl))
             throw new InvalidDataException("Enter a label (1–100 characters, no control characters).");
@@ -158,7 +170,7 @@ public sealed partial class GameSaveBackupService
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
         using var lease = await AcquireLeaseAsync(linked.Token);
-        if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
+        if (GameActive()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
         if (Directory.GetFiles(_root, "save-*.json").Length >= MaxArchives)
             throw new InvalidDataException("The local backup capacity of 100 archives was reached.");
         var files = Inspect(source);
@@ -180,7 +192,7 @@ public sealed partial class GameSaveBackupService
                     foreach (var file in files)
                     {
                         linked.Token.ThrowIfCancellationRequested();
-                        if (_gaming()) throw new OperationCanceledException("Gaming started during save backup.");
+                        if (GameActive()) throw new OperationCanceledException("Gaming started during save backup.");
                         if ((File.GetAttributes(file.Absolute) & FileAttributes.ReparsePoint) != 0)
                             throw new InvalidDataException("The source file was replaced by a link.");
                         var metadata = new FileInfo(file.Absolute);
@@ -195,7 +207,7 @@ public sealed partial class GameSaveBackupService
                         int read;
                         while ((read = await input.ReadAsync(buffer.AsMemory(), linked.Token)) != 0)
                         {
-                            if (_gaming()) throw new OperationCanceledException("Gaming started during save backup.");
+                            if (GameActive()) throw new OperationCanceledException("Gaming started during save backup.");
                             if (read > file.Bytes - copied) throw new InvalidDataException("A save file grew during backup.");
                             hash.AppendData(buffer, 0, read);
                             await destination.WriteAsync(buffer.AsMemory(0, read), linked.Token);
@@ -208,7 +220,7 @@ public sealed partial class GameSaveBackupService
                 await output.FlushAsync(linked.Token);
             }
             linked.Token.ThrowIfCancellationRequested();
-            if (_gaming()) throw new OperationCanceledException("Gaming started before save backup publication.");
+            if (GameActive()) throw new OperationCanceledException("Gaming started before save backup publication.");
             string zipHash;
             await using (var input = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read))
                 zipHash = Convert.ToHexString(await SHA256.HashDataAsync(input, linked.Token)).ToLowerInvariant();
@@ -219,7 +231,7 @@ public sealed partial class GameSaveBackupService
             if (manifest.Length > 256 * 1024) throw new InvalidDataException("Save manifest exceeds its safe limit.");
             await File.WriteAllBytesAsync(manifestTemp, manifest, linked.Token);
             linked.Token.ThrowIfCancellationRequested();
-            if (_gaming()) throw new OperationCanceledException("Gaming started before save backup publication.");
+            if (GameActive()) throw new OperationCanceledException("Gaming started before save backup publication.");
             File.Move(temp, zipPath);
             zipPublished = true;
             File.Move(manifestTemp, manifestPath);

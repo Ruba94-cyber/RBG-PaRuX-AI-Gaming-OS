@@ -18,6 +18,9 @@ public sealed class EmulatorSaveFolderUiContractTests
         using var consent = JsonDocument.Parse(JsonSerializer.Serialize(new SetEmulatorSaveFolderDto("C:/Games/Saves", true), options));
         Assert.Equal("C:/Games/Saves", consent.RootElement.GetProperty("folder").GetString());
         Assert.True(consent.RootElement.GetProperty("confirm").GetBoolean());
+        using var backup = JsonDocument.Parse(JsonSerializer.Serialize(new CreateEmulatorSaveFolderBackupDto("C:/Games/Saves", true), options));
+        Assert.Equal("C:/Games/Saves", backup.RootElement.GetProperty("folder").GetString());
+        Assert.True(backup.RootElement.GetProperty("confirm").GetBoolean());
     }
 
     [Fact]
@@ -32,5 +35,20 @@ public sealed class EmulatorSaveFolderUiContractTests
         Assert.Contains("cleared.Succeeded ? await client.GetEmulatorSaveFolderAsync(game.Id)", view, StringComparison.Ordinal);
         Assert.DoesNotContain("CreateGameSaveBackupAsync", view, StringComparison.Ordinal);
         Assert.DoesNotContain("ExecuteGameSaveRestoreAsync", view, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Remembered_folder_backup_needs_separate_cancel_default_confirmation()
+    {
+        DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "PaRuX.App"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        string view = File.ReadAllText(Path.Combine(dir.FullName, "src", "PaRuX.App", "Views", "ManualGameLibraryView.EmulatorSaves.cs"));
+        string backup = view[view.IndexOf("private async Task BackupRememberedEmulatorFolderAsync(", StringComparison.Ordinal)..];
+        int cancelDefault = backup.IndexOf("DefaultButton = ContentDialogButton.Close", StringComparison.Ordinal);
+        int confirmation = backup.IndexOf("if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;", StringComparison.Ordinal);
+        int dispatch = backup.IndexOf("CreateEmulatorSaveFolderBackupAsync(game.Id, reviewedFolder)", StringComparison.Ordinal);
+        Assert.True(cancelDefault >= 0 && confirmation > cancelDefault && dispatch > confirmation);
+        Assert.Contains("ArchiveSha256.Length: 64", backup, StringComparison.Ordinal);
     }
 }

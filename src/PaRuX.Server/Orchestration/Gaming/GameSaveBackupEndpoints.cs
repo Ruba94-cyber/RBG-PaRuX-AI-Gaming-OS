@@ -5,6 +5,7 @@ using PaRuX.Contracts;
 namespace PaRuX.Server.Orchestration.Gaming;
 
 public sealed record SetEmulatorSaveFolderRequest(string Folder, bool Confirm = false);
+public sealed record BackupEmulatorSaveFolderRequest(string Folder, bool Confirm = false);
 
 /// <summary>Authenticated local-only, explicitly requested save backup operations.</summary>
 public static class GameSaveBackupEndpoints
@@ -154,6 +155,34 @@ public static class GameSaveBackupEndpoints
             }
             catch (Exception ex) when (IsSaveFolderError(ex)) { return SaveFolderError(ex); }
         }).RequireDesktopOwner();
+        app.MapPost(route + "/backup", async (string id, BackupEmulatorSaveFolderRequest request,
+            ManualGameLibrary library, GameSaveBackupService backup, Playnite.PlayniteSessionService playnite,
+            CancellationToken ct) =>
+        {
+            if (!request.Confirm || string.IsNullOrWhiteSpace(request.Folder) || request.Folder.Length > 1024 ||
+                request.Folder.Any(char.IsControl))
+                return Results.BadRequest(new { error = "Explicitly confirm the reviewed emulator save folder." }) as IResult;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                var admission = library.AdmitEmulatorSaveBackup(id, request.Folder);
+                if (admission is not { } reviewed) return Results.NotFound();
+                return Results.Ok(await backup.CreateReviewedEmulatorBackupAsync(reviewed.Folder,
+                    reviewed.Label, () => playnite.GameRunning, ct));
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            { return Results.Conflict(new { error = "Gaming interrupted the save backup." }); }
+            catch (OperationCanceledException) { return Results.StatusCode(499); }
+            catch (Exception ex) when (IsSaveFolderError(ex))
+            {
+                return ex switch
+                {
+                    InvalidDataException or ArgumentException => Results.BadRequest(new { error = "The selected save folder or its contents are not eligible for local backup." }),
+                    InvalidOperationException => Results.Conflict(new { error = ex.Message }),
+                    _ => Results.Problem("PaRuX could not create the local save backup.")
+                };
+            }
+        }).RequireDesktopOwner().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8_192));
     }
 
     private static bool IsSaveFolderError(Exception ex) =>

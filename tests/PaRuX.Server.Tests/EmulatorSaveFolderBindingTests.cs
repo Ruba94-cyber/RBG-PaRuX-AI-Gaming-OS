@@ -126,6 +126,7 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(library);
         builder.Services.AddSingleton(backup);
+        builder.Services.AddSingleton(new PaRuX.Server.Orchestration.Gaming.Playnite.PlayniteSessionService(null!, null!, null!, null!, null!));
         await using var app = builder.Build();
         app.Use(async (context, next) =>
         {
@@ -161,4 +162,90 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
         Assert.True(Directory.Exists(folder));
         Assert.False(Directory.Exists(BackupRoot));
     }
+    [Theory]
+    [InlineData("desktop")]
+    [InlineData("browser")]
+    [InlineData("paired")]
+    public async Task Backup_requires_owner_and_current_exact_folder_then_creates_a_digest_verified_local_archive(string principal)
+    {
+        var library = new ManualGameLibrary(LibraryFile);
+        var game = AddImportedGame(library);
+        var other = AddImportedGame(library, "Other inert title");
+        var backup = Backup();
+        string previous = DirectoryFixture("Old saves");
+        string path = FileFixture("New saves été", "progress.dat", "inert save");
+        string folder = Path.GetDirectoryName(path)!;
+        Assert.True(library.SetEmulatorSaveFolder(game.Id, previous, backup));
+        Assert.True(library.SetEmulatorSaveFolder(game.Id, folder, backup));
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(library);
+        builder.Services.AddSingleton(backup);
+        // Only the thread-safe GameRunning snapshot is used here. No polling, native provider or launch.
+        builder.Services.AddSingleton(new PaRuX.Server.Orchestration.Gaming.Playnite.PlayniteSessionService(null!, null!, null!, null!, null!));
+        await using var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Items["PaRuXOwner"] = principal;
+            await next(context);
+        });
+        GameSaveBackupEndpoints.MapEmulatorSaveFolders(app);
+        await app.StartAsync();
+
+        using var client = app.GetTestClient();
+        string For(string id) => "/api/v1/gaming/emulators/library/" + id + "/save-folder/backup";
+        string route = For(game.Id);
+        if (principal != "desktop")
+        {
+            using var refused = await client.PostAsJsonAsync(route, new BackupEmulatorSaveFolderRequest(folder, true));
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.False(Directory.Exists(BackupRoot));
+            return;
+        }
+
+        using var noConsent = await client.PostAsJsonAsync(route, new BackupEmulatorSaveFolderRequest(folder));
+        Assert.Equal(HttpStatusCode.BadRequest, noConsent.StatusCode);
+        using var stale = await client.PostAsJsonAsync(route, new BackupEmulatorSaveFolderRequest(previous, true));
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var noSelection = await client.PostAsJsonAsync(For(other.Id), new BackupEmulatorSaveFolderRequest(folder, true));
+        Assert.Equal(HttpStatusCode.Conflict, noSelection.StatusCode);
+        using var unknown = await client.PostAsJsonAsync(For("unknown"), new BackupEmulatorSaveFolderRequest(folder, true));
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        _gaming = true;
+        using var gaming = await client.PostAsJsonAsync(route, new BackupEmulatorSaveFolderRequest(folder, true));
+        Assert.Equal(HttpStatusCode.Conflict, gaming.StatusCode);
+        Assert.False(Directory.Exists(BackupRoot));
+
+        _gaming = false;
+        using var ok = await client.PostAsJsonAsync(route, new BackupEmulatorSaveFolderRequest(folder, true));
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var archive = Assert.IsType<GameSaveBackupDto>(await ok.Content.ReadFromJsonAsync<GameSaveBackupDto>());
+        Assert.Equal(game.Name, archive.Label);
+        Assert.Equal(1, archive.Files);
+        Assert.Equal(64, archive.ArchiveSha256.Length);
+        Assert.True((await backup.VerifyAsync(archive.Id, CancellationToken.None)).Valid);
+        Assert.Equal("inert save", File.ReadAllText(path));
+        Assert.Equal(archive.Id, Assert.Single(backup.List()).Id);
+
+        Assert.True(library.SetEmulatorSaveFolder(game.Id, null, backup));
+        using var cleared = await client.PostAsJsonAsync(route, new BackupEmulatorSaveFolderRequest(folder, true));
+        Assert.Equal(HttpStatusCode.Conflict, cleared.StatusCode);
+        Assert.Equal(archive.Id, Assert.Single(backup.List()).Id);
+    }
+
+    [Fact]
+    public async Task A_game_start_during_backup_discards_partial_output()
+    {
+        string file = FileFixture("Saves", "progress.dat", "inert save to preserve");
+        int checks = 0;
+        var backup = Backup();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => backup.CreateReviewedEmulatorBackupAsync(
+            Path.GetDirectoryName(file)!, "Inert fixture", () => ++checks >= 4, CancellationToken.None));
+        Assert.Equal("inert save to preserve", File.ReadAllText(file));
+        Assert.Empty(backup.List());
+        Assert.DoesNotContain(Directory.GetFiles(BackupRoot), p => Path.GetExtension(p) is ".zip" or ".json" or ".partial");
+    }
+
 }

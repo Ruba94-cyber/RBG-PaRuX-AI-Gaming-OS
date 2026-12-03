@@ -273,6 +273,24 @@ public sealed class ManualGameLibrary
         }
     }
 
+    internal (string Folder, string Label)? AdmitEmulatorSaveBackup(string id, string reviewedFolder)
+    {
+        ValidateId(id);
+        lock (_gate)
+        {
+            LibraryFile file = Read();
+            var game = file.Games.SingleOrDefault(game => IsImportedEmulatorGame(game, id));
+            if (game is null) return null;
+            // Bind to the exact persisted path shown to the owner. Never copy
+            // from a request-provided path, infer a provider location, or scan here.
+            var folder = file.EmulatorSaveFolders?.GetValueOrDefault(id);
+            if (folder is null || !string.Equals(folder, reviewedFolder, StringComparison.Ordinal))
+                throw new InvalidOperationException("The selected save folder changed. Review it again before backing up.");
+            string label = string.Concat(game.Name.Where(c => !char.IsControl(c)).Take(100)).Trim();
+            return (folder, label.Length == 0 ? "Emulator save" : label);
+        }
+    }
+
     internal bool SetEmulatorSaveFolder(string id, string? folder, GameSaveBackupService backup)
     {
         ValidateId(id);
