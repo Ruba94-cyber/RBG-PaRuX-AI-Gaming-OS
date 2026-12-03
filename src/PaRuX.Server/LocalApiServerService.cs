@@ -29,6 +29,11 @@ public sealed class LocalApiServerService
 {
     private static readonly HttpClient SharedHttp = new(ManagedRuntimePeers.CreateHandler()) { Timeout = TimeSpan.FromMinutes(5) };
 
+    // Limits apply to provider content bytes before charset decoding. SSE
+    // successes remain streaming and use the existing independent line bound.
+    internal const int MaximumBufferedProviderBytes = 8 * 1024 * 1024;
+    internal const int MaximumProviderDiagnosticBytes = 64 * 1024;
+
     private readonly LocalRuntimeService _runtime;
     private readonly IRoleRouter _router;
     private readonly HttpClient _http;
@@ -321,11 +326,17 @@ public sealed class LocalApiServerService
         if (error != null) return error;
 
         using HttpRequestMessage upstream = BuildUpstreamRequest(prepared!);
-        HttpResponseMessage response;
+        using var deadline = StartBufferedProviderDeadline(cancellationToken);
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        string payload;
         try
         {
-            response = await _http.SendAsync(upstream, cancellationToken);
+            using HttpResponseMessage response = await _http.SendAsync(
+                upstream, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (!response.IsSuccessStatusCode)
+                return await ReadProviderErrorAsync(response, deadline.Token);
+
+            payload = await ReadBoundedProviderBodyAsync(response.Content, MaximumBufferedProviderBytes, deadline.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -335,32 +346,88 @@ public sealed class LocalApiServerService
             return LocalApiCompletionResult.UpstreamFailure(
                 $"Upstream request timed out after {stopwatch.ElapsedMilliseconds}ms for model \"{requested}\" (resolved: \"{resolvedModel}\").");
         }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            return LocalApiCompletionResult.UpstreamFailure("The local model provider response exceeded the 8 MiB buffered completion limit.");
+        }
+        catch (InvalidOperationException)
+        {
+            return LocalApiCompletionResult.UpstreamFailure("The local model provider response could not be decoded.");
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            stopwatch.Stop();
             return LocalApiCompletionResult.UpstreamFailure("Could not reach the local model provider: " + ex.Message);
         }
 
-        using (response)
+        JsonNode? result;
+        try
         {
-            string payload = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (!response.IsSuccessStatusCode)
-                return LocalApiCompletionResult.UpstreamError((int)response.StatusCode, payload);
+            result = JsonNode.Parse(payload);
+        }
+        catch (JsonException)
+        {
+            return LocalApiCompletionResult.UpstreamFailure("The local model returned an unparseable response.");
+        }
 
-            JsonNode? result;
-            try
-            {
-                result = JsonNode.Parse(payload);
-            }
-            catch (JsonException)
-            {
-                return LocalApiCompletionResult.UpstreamFailure("The local model returned an unparseable response.");
-            }
+        if (result is not JsonObject resultObj)
+            return LocalApiCompletionResult.UpstreamFailure("The local model returned no completion object.");
+        resultObj["model"] = prepared!.RequestedModel;
+        return LocalApiCompletionResult.Ok(resultObj.ToJsonString());
+    }
 
-            if (result is not JsonObject resultObj)
-                return LocalApiCompletionResult.UpstreamFailure("The local model returned no completion object.");
-            resultObj["model"] = prepared!.RequestedModel;
-            return LocalApiCompletionResult.Ok(resultObj.ToJsonString());
+    private CancellationTokenSource StartBufferedProviderDeadline(CancellationToken caller)
+    {
+        // ResponseHeadersRead limits the client's built-in timeout to headers.
+        // A single linked deadline preserves that same budget through the
+        // buffered body; it is not supplied to successful SSE readers.
+        var deadline = CancellationTokenSource.CreateLinkedTokenSource(caller);
+        if (_http.Timeout != Timeout.InfiniteTimeSpan)
+            deadline.CancelAfter(_http.Timeout);
+        return deadline;
+    }
+
+    private static async Task<string> ReadBoundedProviderBodyAsync(HttpContent content, int limit, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (content.Headers.ContentLength is long advertised && advertised > limit)
+            throw new HttpRequestException(HttpRequestError.ConfigurationLimitExceeded, "Provider content exceeds the buffering limit.");
+
+        // This .NET bounded buffer enforces the actual bytes written even
+        // when length is absent. The string decoder below reads only from
+        // that capped snapshot and preserves the original charset/BOM rules.
+        await content.LoadIntoBufferAsync(limit, ct);
+        ct.ThrowIfCancellationRequested();
+        return await content.ReadAsStringAsync(ct);
+    }
+
+    private static async Task<LocalApiCompletionResult> ReadProviderErrorAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        int status = (int)response.StatusCode;
+        try
+        {
+            return LocalApiCompletionResult.UpstreamError(status, await ReadBoundedProviderBodyAsync(
+                response.Content, MaximumProviderDiagnosticBytes, ct));
+        }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            return ProviderErrorWithoutDiagnostic(status, "The local model provider diagnostic exceeded the 64 KiB response limit.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException)
+        {
+            return ProviderErrorWithoutDiagnostic(status, "The local model provider diagnostic could not be read.");
+        }
+    }
+
+    private static LocalApiCompletionResult ProviderErrorWithoutDiagnostic(int status, string message) =>
+        LocalApiCompletionResult.UpstreamError(status, JsonSerializer.Serialize(new { error = new { message } }));
+
+    private static async Task<LocalApiCompletionResult> ReadStreamingAdmissionErrorAsync(
+        HttpResponseMessage response, CancellationToken deadline, CancellationToken caller)
+    {
+        try { return await ReadProviderErrorAsync(response, deadline); }
+        catch (OperationCanceledException) when (!caller.IsCancellationRequested)
+        {
+            return ProviderErrorWithoutDiagnostic((int)response.StatusCode, "The local model provider diagnostic timed out.");
         }
     }
 
@@ -378,6 +445,7 @@ public sealed class LocalApiServerService
         using HttpRequestMessage upstream = BuildUpstreamRequest(prepared!);
         upstream.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
 
+        using var deadline = StartBufferedProviderDeadline(cancellationToken);
         HttpResponseMessage response;
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         try
@@ -401,10 +469,7 @@ public sealed class LocalApiServerService
         using (response)
         {
             if (!response.IsSuccessStatusCode)
-            {
-                string payload = await response.Content.ReadAsStringAsync(cancellationToken);
-                return LocalApiCompletionResult.UpstreamError((int)response.StatusCode, payload);
-            }
+                return await ReadStreamingAdmissionErrorAsync(response, deadline.Token, cancellationToken);
 
             try
             {
@@ -454,6 +519,7 @@ public sealed class LocalApiServerService
 
         using HttpRequestMessage upstream = BuildUpstreamRequest(prepared!);
         upstream.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
+        using var deadline = StartBufferedProviderDeadline(cancellationToken);
         HttpResponseMessage response;
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         try
@@ -477,10 +543,7 @@ public sealed class LocalApiServerService
         using (response)
         {
             if (!response.IsSuccessStatusCode)
-            {
-                string payload = await response.Content.ReadAsStringAsync(cancellationToken);
-                return LocalApiCompletionResult.UpstreamError((int)response.StatusCode, payload);
-            }
+                return await ReadStreamingAdmissionErrorAsync(response, deadline.Token, cancellationToken);
 
             await onStarted();
             await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken);
