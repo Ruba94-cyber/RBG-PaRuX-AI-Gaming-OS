@@ -30,10 +30,14 @@ Work already integrated and validated in selected scopes:
   lint fix passes release lint. The [new unsigned technical APK](docs/validation/ANDROID_CHAT_RECONNECT_UNSIGNED_2026-12-03.md)
   at `173298ad` is source-stamped and integrity-checked; it does not inherit
   the older artifact's reproducibility/advisory evidence or prove native pairing.
+  The [later unsigned privacy build](docs/validation/ANDROID_PRIVACY_UNSIGNED_2026-12-03.md)
+  has 127 JVM passes and explicit backup/device-transfer rules in its compiled
+  manifest. Actual migration on Android is NOT RUN.
 
 Use [test results](docs/TEST_RESULTS.md) for exact counts and failures. The
-five-pattern managed coverage is **2,875/3,552 (80.94%)**, below 90%.
-The pinned Linux run at `514b9d8c` attempted 172 shards and remains incomplete/failed;
+five-pattern managed coverage is **2,884/3,562 (80.96%)**, below 90%.
+The pinned Linux run at `27620511` attempted all 174 shards; 131 admitted failures
+and 235 unaccounted rows prevent a complete result;
 do not count invalid shard results as passes. Separate clean managed builds
 at `27620511` and `a8d49c94` compiled with zero errors, each with 609 reported warnings.
 Newer partial and focused tests cannot be added to results for another assembly.

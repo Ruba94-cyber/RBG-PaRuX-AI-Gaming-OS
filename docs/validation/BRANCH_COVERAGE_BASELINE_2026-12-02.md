@@ -238,3 +238,15 @@ attribution. The Windows device probe, separately opted-in large PDF run
 and separately documented Playnite Windows lock remain outside this result's
 PASS count. The test assembly was restored after instrumentation. This is
 not Windows, packages, physical hardware or full-candidate coverage.
+
+## Exact semantic coherence rerun (3 December)
+
+At fetched source `202bfba4a8f980575946bb4cd0a01a3a7cfbb9a1`, the same
+five Core type patterns and previous managed selection plus the
+`KnowledgeExactSemanticCoherenceTests` class produced **1,843 PASS,
+0 FAIL and 2 explicit SKIP**. The skips are the Windows device probe and
+the separately opt-in large PDF fixture. The existing Playnite diagnostic
+remains separately recorded. The managed test assembly's checksum matched
+before and after instrumenting it. The measured Cobertura counters were
+**2,884 / 3,562 branches (80.96%)**. The 90% gate remains unmet.
+This is neither a frozen release-wide denominator nor native validation.
