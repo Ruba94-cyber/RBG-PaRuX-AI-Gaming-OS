@@ -12,13 +12,25 @@ public sealed class EmulatorEden2Tests
         EmulatorDefinition eden = EmulatorRegistry.Find("eden")!;
         Assert.Contains("lichii.exe", eden.ExecutableNames, StringComparer.OrdinalIgnoreCase);
         Assert.Contains(".nup", eden.GameExtensions, StringComparer.OrdinalIgnoreCase);
-        Assert.True(EmulatorRegistry.IsGameFile(eden, @"C:\Games\Mario Kart World\games\MKW.nup"));
+        string fixtureRom = Path.Combine(Path.GetTempPath(), "Synthetic game library", "fixture game.nup");
+        Assert.True(EmulatorRegistry.IsGameFile(eden, fixtureRom));
 
-        EmulatorLaunchPlan plan = EmulatorCommandBuilder.Build(eden, @"C:\Games\Mario Kart World\games\MKW.nup", fullscreen: true,
+        EmulatorLaunchPlan plan = EmulatorCommandBuilder.Build(eden, fixtureRom, fullscreen: true,
             extraArguments: null, corePath: null, launchMode: null, inputProfile: null, pcsx2BigPicture: false);
         Assert.Null(plan.Error);
-        Assert.Contains("-g", plan.ArgumentList);
-        Assert.Contains(@"C:\Games\Mario Kart World\games\MKW.nup", plan.ArgumentList);
+        int gameArgument = plan.ArgumentList.ToList().IndexOf("-g");
+        Assert.InRange(gameArgument, 0, plan.ArgumentList.Count - 2);
+        Assert.Equal(fixtureRom, plan.ArgumentList[gameArgument + 1]);
+    }
+
+    [Fact]
+    public void Eden_still_refuses_a_relative_game_path()
+    {
+        EmulatorDefinition eden = EmulatorRegistry.Find("eden")!;
+        var plan = EmulatorCommandBuilder.Build(eden, Path.Combine("fixtures", "fixture game.nup"), fullscreen: true,
+            extraArguments: null, corePath: null, launchMode: null, inputProfile: null, pcsx2BigPicture: false);
+        Assert.Equal("The game path must be an absolute local path.", plan.Error);
+        Assert.Empty(plan.ArgumentList);
     }
 
     [Fact]
