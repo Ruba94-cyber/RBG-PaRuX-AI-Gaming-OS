@@ -1290,6 +1290,11 @@ public sealed class ChatProxyService
         using HttpResponseMessage upstream = await OpenUpstreamAsync(request, cancellationToken);
         await using Stream stream = await upstream.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream, Encoding.UTF8);
+        return await ReadComparisonReplyAsync(reader, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<string> ReadComparisonReplyAsync(TextReader reader, CancellationToken cancellationToken)
+    {
         var text = new StringBuilder();
         var bounded = new BoundedSseLineReader(reader);
         while (await bounded.ReadLineAsync(cancellationToken) is { } line)
@@ -1297,7 +1302,7 @@ public sealed class ChatProxyService
             cancellationToken.ThrowIfCancellationRequested();
             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
             string data = line[5..].Trim();
-            if (data == "[DONE]") break;
+            if (data == "[DONE]") return text.ToString();
             if (data.Length == 0) continue;
             (string? fragment, bool isError, bool isReasoning) = TryExtractDelta(data);
             if (isError) throw new InvalidOperationException("The model provider returned an error while generating.");
@@ -1308,7 +1313,7 @@ public sealed class ChatProxyService
                 text.Append(fragment);
             }
         }
-        return text.ToString();
+        throw new IOException("The model comparison ended before the provider confirmed a complete reply.");
     }
 
     internal static bool IsAttestationRefusal(Exception? failure)

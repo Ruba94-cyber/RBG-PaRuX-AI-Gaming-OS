@@ -47,4 +47,19 @@ public sealed class ChatProxyBoundedStreamTests
         await Assert.ThrowsAsync<SseLineTooLongException>(() => ChatProxyService.PumpRawAsync(source, context.Response, default));
         Assert.Equal(prefix, Encoding.UTF8.GetString(output.ToArray()));
     }
+
+    [Fact]
+    public async Task Model_comparison_never_publishes_a_partial_or_failed_stream_as_a_valid_answer()
+    {
+        const string fragment = "data: {\"choices\":[{\"delta\":{\"content\":\"exact response\"}}]}\n\n";
+        using var partial = new StringReader(fragment);
+        await Assert.ThrowsAsync<IOException>(() => ChatProxyService.ReadComparisonReplyAsync(partial, default));
+
+        const string terminal = "data: [DONE]\n\n";
+        using var error = new StringReader(fragment + "data: {\"error\":{\"message\":\"inert failure\"}}\n\n" + terminal);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ChatProxyService.ReadComparisonReplyAsync(error, default));
+
+        using var completed = new StringReader(fragment + terminal);
+        Assert.Equal("exact response", await ChatProxyService.ReadComparisonReplyAsync(completed, default));
+    }
 }
