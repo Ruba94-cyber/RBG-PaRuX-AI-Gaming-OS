@@ -100,6 +100,8 @@ public sealed class WorkloadOrchestrator : BackgroundService
     private readonly List<IGameSuspendProvider> _suspendProviders;
     private readonly Func<CancellationToken, Task<bool>> _runtimeHealthCheck;
     private readonly Func<CancellationToken, Task> _restoreRuntimeToReady;
+    internal Func<CancellationToken, Task<bool>>? EndGamingForTests { get; init; }
+    private const string RestoreErrorPrefix = "Failed to restore AI: ";
 
     private readonly Func<CancellationToken, Task<int?>> _gpuUsedMibSampler;
     private readonly Func<IReadOnlyList<int>> _ownedInferenceProbe;
@@ -756,6 +758,8 @@ public sealed class WorkloadOrchestrator : BackgroundService
                 _remoteDisconnectUtc = null;
                 _sessionStartedUtc = null;
                 _manualReturnRequiredReason = null;
+                if (_lastErrorMessage?.StartsWith(RestoreErrorPrefix, StringComparison.Ordinal) == true)
+                    _lastErrorMessage = null;
                 SetState(_suspendedProcessId.HasValue ? "GameSuspended" : "AiReady");
             }
 
@@ -765,7 +769,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
         {
             lock (_stateGate)
             {
-                _lastErrorMessage = "Failed to restore AI: " + ex.Message;
+                _lastErrorMessage = RestoreErrorPrefix + ex.Message;
                 SetState("Error");
             }
             return false;
@@ -889,7 +893,10 @@ public sealed class WorkloadOrchestrator : BackgroundService
     /// </summary>
     public async Task RestoreAiResourcesAsync(CancellationToken ct, bool reloadRuntime = true, bool resumePausedWork = false)
     {
-        await _runtime.EndGamingAsync(ct).ConfigureAwait(false);
+        bool stopped = await (EndGamingForTests?.Invoke(ct) ?? _runtime.EndGamingAsync(ct)).ConfigureAwait(false);
+        if (!stopped)
+            throw new InvalidOperationException(
+                "A PaRuX AI process did not confirm it stopped. Retry Return to AI before resuming paused work.");
         _runtime.SetGamingState(false);
         _speech.AllowWorkersAfterGaming();
         if (reloadRuntime)
