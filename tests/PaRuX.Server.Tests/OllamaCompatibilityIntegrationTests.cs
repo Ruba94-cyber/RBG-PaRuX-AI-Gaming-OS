@@ -336,6 +336,35 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Fact]
+    public async Task Streaming_chat_keeps_valid_text_when_optional_usage_is_unknown_or_incomplete()
+    {
+        const string upstream = "data: {\"choices\":[null]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}],\"usage\":{\"prompt_tokens\":null,\"completion_tokens\":4}}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\" second\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":\"unknown\",\"completion_tokens\":-1}}\n\n" +
+            "data: [DONE]\n\n";
+        using var provider = new RecordingProviderHandler(upstream, "text/event-stream");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+
+        using HttpResponseMessage response = await client.PostAsync("/api/chat", JsonBody(
+            """{"model":"parux-main","messages":[{"role":"user","content":"one phrase"}],"stream":true}"""));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        string[] rows = (await response.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, rows.Length);
+        using JsonDocument first = JsonDocument.Parse(rows[0]);
+        using JsonDocument second = JsonDocument.Parse(rows[1]);
+        using JsonDocument terminal = JsonDocument.Parse(rows[2]);
+        Assert.Equal("first", first.RootElement.GetProperty("message").GetProperty("content").GetString());
+        Assert.Equal(" second", second.RootElement.GetProperty("message").GetProperty("content").GetString());
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("stop", terminal.RootElement.GetProperty("done_reason").GetString());
+        Assert.Equal(4, terminal.RootElement.GetProperty("eval_count").GetInt32());
+        Assert.False(terminal.RootElement.TryGetProperty("prompt_eval_count", out _));
+    }
+
+    [Fact]
     public async Task Json_schema_chat_roundtrips_the_exact_schema_and_structured_answer_over_http()
     {
         const string schema = "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}";

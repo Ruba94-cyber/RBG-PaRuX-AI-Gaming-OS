@@ -156,21 +156,22 @@ internal sealed class OllamaStreamTranslator : Stream
         {
             using JsonDocument document = JsonDocument.Parse(data);
             JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
             int? promptTokens = null;
             int? completionTokens = null;
             if (root.TryGetProperty("usage", out JsonElement usage) && usage.ValueKind == JsonValueKind.Object)
             {
-                if (usage.TryGetProperty("prompt_tokens", out JsonElement prompt) && prompt.TryGetInt32(out int p))
-                    promptTokens = p;
-                if (usage.TryGetProperty("completion_tokens", out JsonElement completion) && completion.TryGetInt32(out int c))
-                    completionTokens = c;
+                // Missing or unmeasurable telemetry must not discard valid answer text or replace a measured count.
+                promptTokens = ReadTokenCount(usage, "prompt_tokens");
+                completionTokens = ReadTokenCount(usage, "completion_tokens");
             }
 
             string? content = null;
             string? thinking = null;
             string? doneReason = null;
             if (root.TryGetProperty("choices", out JsonElement choices)
-                && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0)
+                && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
+                && choices[0].ValueKind == JsonValueKind.Object)
             {
                 JsonElement choice = choices[0];
                 if (choice.TryGetProperty("finish_reason", out JsonElement finish)
@@ -203,6 +204,10 @@ internal sealed class OllamaStreamTranslator : Stream
         }
         catch (JsonException) { return null; }
     }
+
+    private static int? ReadTokenCount(JsonElement usage, string name) =>
+        usage.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out int count) && count >= 0 ? count : null;
 
     internal sealed record StreamEvent(
         string? Content,
