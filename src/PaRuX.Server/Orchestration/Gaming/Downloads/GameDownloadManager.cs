@@ -1122,11 +1122,29 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         // Active HTTP and native torrent jobs are restored separately from encrypted sidecars.
         try
         {
-            if (_historyPath is null || !File.Exists(_historyPath) || new FileInfo(_historyPath).Length > 4 * 1024 * 1024) return;
-            var items = JsonSerializer.Deserialize<List<HistoryItem>>(File.ReadAllText(_historyPath)) ?? new();
-            bool changed = false;
-            foreach (HistoryItem h in items.Take(MaxHistory))
+            if (_historyPath is null || !File.Exists(_historyPath)) return;
+            byte[] bytes;
+            using (var file = File.OpenRead(_historyPath))
             {
+                long length = file.Length;
+                if (length > 4 * 1024 * 1024) return;
+                bytes = new byte[(int)length];
+                file.ReadExactly(bytes);
+                if (file.ReadByte() != -1) return; // The history grew during the bounded read.
+            }
+
+            // Retain BOM handling of File.ReadAllText and validate the whole JSON before admitting any row.
+            using var reader = new StreamReader(new MemoryStream(bytes, writable: false));
+            using var document = JsonDocument.Parse(reader.ReadToEnd());
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return;
+
+            bool changed = false;
+            foreach (JsonElement item in document.RootElement.EnumerateArray().Take(MaxHistory))
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                HistoryItem? h;
+                try { h = item.Deserialize<HistoryItem>(); }
+                catch (JsonException) { continue; } // A legacy row with incompatible types cannot hide valid siblings.
                 if (h is null || string.IsNullOrWhiteSpace(h.Id) || !GameDownloadStates.IsTerminal(h.State)) continue;
                 string source = HistoryDisplaySource(h.Source);
                 string kind = h.Kind is null ? LegacyTerminalHistoryKind(source) : NormalizeTerminalHistoryKind(h.Kind);
