@@ -151,8 +151,11 @@ Official binding behavior: [ASP.NET Core 10.0.15 WebApplicationFactory source](h
 ## Scoped managed branch coverage (separate from the all-shard verdict)
 
 The [checked-in VSTest filter](critical-managed.vstest-filter) selects the
-current managed regression and the existing archive-worker input/projection
-checks. Keep the Windows Playnite folder-lock diagnostic in its native lane.
+current managed regression, existing archive-worker input/projection checks,
+classic and Structured document readiness, bounded GPU diagnostic consumer
+fixtures, and the portable install intent/review logic. Keep the Windows
+Playnite folder-lock and explicit subprocess-restart fixtures in their separate
+lanes.
 The filter does not define the mandatory release set. It includes explicit
 platform skips; neither an excluded native scenario nor a skip counts as pass.
 
@@ -187,14 +190,17 @@ DOTNET="$dotnet" ASSEMBLY="$assembly" FILTER="$filter" EVIDENCE="$work" \
   --include '[PaRuX.Server]*KnowledgeIndex*' --include '[PaRuX.Server]*Archive*' \
   --include '[PaRuX.Server]*GameDownloadManager*' \
   --include '[PaRuX.Server]*PortableGameInstallService*' \
+  --include '[PaRuX.Server]*PortableGameInstallIntentJournal*' \
   --include '[PaRuX.Server]*StreamingMcpToolLoop*'
 sha256sum -c "$work/before.sha256"
 python3 "$repo/tools/validation-runs/check-branch-coverage.py" \
   "$work/critical-managed.xml" --minimum 90
 ```
 
-The threshold tool checks numeric coverage only. Inspect the matching TRX
-for failures, skips and missing results even when the check passes. Preserve
+The threshold tool checks numeric coverage only. Adding the new durable
+intent journal as a sixth type pattern widens the denominator; report the
+older five-pattern baseline separately instead of comparing raw percentages
+without scope. Inspect the matching TRX for failures, skips and missing results even when the check passes. Preserve
 the source identity and both raw files for a failed diagnostic as well as for
 a green run. This does not exercise an actual isolated archive worker, game
 loader, clean Windows package, or physical hardware.
