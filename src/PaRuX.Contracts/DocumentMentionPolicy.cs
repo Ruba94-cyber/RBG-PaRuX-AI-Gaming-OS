@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -23,8 +22,15 @@ public static class DocumentMentionPolicy
     /// <summary>The mention name of a folder, e.g. <c>C:\Docs\Service Manuals 2025</c> becomes <c>service-manuals-2025</c>.</summary>
     public static string Slug(string? folderPath)
     {
-        string name = Path.GetFileName((folderPath ?? string.Empty).TrimEnd('\\', '/'));
-        if (string.IsNullOrEmpty(name)) name = folderPath ?? string.Empty;
+        string path = folderPath ?? string.Empty;
+        // Stored folder labels may come from a different OS. Use their spelling only
+        // for this display slug, not to resolve paths or establish source identity.
+        bool windowsSpelling = path.StartsWith(@"\\", StringComparison.Ordinal)
+            || (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/');
+        ReadOnlySpan<char> trimmed = windowsSpelling ? path.AsSpan().TrimEnd("/\\") : path.AsSpan().TrimEnd('/');
+        int separator = windowsSpelling ? trimmed.LastIndexOfAny('/', '\\') : trimmed.LastIndexOf('/');
+        string name = trimmed[(separator + 1)..].ToString();
+        if (name.Length == 0) name = path;
         var sb = new StringBuilder();
         bool dash = false;
         foreach (char c in name.Normalize(NormalizationForm.FormKC).ToLowerInvariant())

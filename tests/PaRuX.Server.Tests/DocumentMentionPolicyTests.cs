@@ -16,6 +16,10 @@ public sealed class DocumentMentionPolicyTests
     [InlineData(@"C:\Docs\Service Manuals 2025", "service-manuals-2025")]
     [InlineData(@"D:\Legal\", "legal")]
     [InlineData(@"C:\Progetti\Relazione_Tecnica (v2)", "relazione-tecnica-v2")]
+    [InlineData(@"C:\Docs/Field Guides/", "field-guides")]
+    [InlineData(@"\\fileserver\share\Field Guides\", "field-guides")]
+    [InlineData("/srv/documents/Field Guides/", "field-guides")]
+    [InlineData(@"/srv/documents/Specs\Hardware/", "specs-hardware")]
     public void Slug_is_the_folder_name_lowercased_with_dashes(string path, string expected) =>
         Assert.Equal(expected, DocumentMentionPolicy.Slug(path));
 
@@ -66,6 +70,24 @@ public sealed class DocumentMentionPolicyTests
         var r = DocumentMentionPolicy.Resolve("#legal", Sources);
         Assert.Equal(new[] { "b" }, r.SourceIds);
         Assert.Equal("#legal", r.CleanText);
+    }
+
+    [Fact]
+    public void Portable_labels_can_only_select_ids_already_supplied_and_prefix_ambiguity_stays_denied()
+    {
+        var authorized = new[]
+        {
+            (Id: "unc-id", FolderPath: @"\\fileserver\share\Field Guides"),
+            (Id: "unix-id", FolderPath: "/srv/Field Reports"),
+            (Id: "literal-id", FolderPath: @"/srv/Specs\Hardware")
+        };
+
+        Assert.Equal(new[] { "unc-id", "literal-id" },
+            DocumentMentionPolicy.Resolve("#field-guides #specs-hardware compare", authorized).SourceIds);
+        var unresolved = DocumentMentionPolicy.Resolve("#field #hardware #private report", authorized);
+        Assert.Empty(unresolved.SourceIds);
+        Assert.Equal(new[] { "field", "hardware", "private" }, unresolved.Unmatched);
+        Assert.Equal("#field #hardware #private report", unresolved.CleanText);
     }
 
     [Fact]
