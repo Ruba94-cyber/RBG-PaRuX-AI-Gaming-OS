@@ -107,16 +107,15 @@ public sealed class DisplayTopologySimulationTests
         desktop.Monitors.Add(Mode(Primary, true, 0, 0, 1920, 1080));
         desktop.Monitors.Add(Mode(Secondary, false, -2560, 0, 2560, 1440, 144));
         GamingDisplayTopologyService topology = desktop.Service();
-        var placement = new OwnedGameWindowPlacementService(topology);
         GamingDisplayModeDto expected = topology.Snapshot().Displays.Single(d => d.DisplayId == Secondary);
 
-        Assert.True(placement.HasConnectedTarget(Secondary));
+        Assert.True(OwnedGameWindowPlacementService.HasConnectedTargetInSnapshot(topology.Snapshot(), Secondary));
         Assert.True(GameTvLaunchAdmissionPolicy.TryResolveTarget(true, topology.Snapshot(), TvOn(Secondary), Secondary, out string? resolved));
         Assert.Equal(Secondary, resolved);
 
         desktop.Monitors.RemoveAll(m => m.DisplayId == Secondary); // unplugged while PaRuX is running
 
-        Assert.False(placement.HasConnectedTarget(Secondary));
+        Assert.False(OwnedGameWindowPlacementService.HasConnectedTargetInSnapshot(topology.Snapshot(), Secondary));
         Assert.False(GameTvLaunchAdmissionPolicy.TryResolveTarget(true, topology.Snapshot(), TvOn(Secondary), Secondary, out string? after));
         Assert.Null(after);
         Assert.Null(ConsoleDisplaySelectionPolicy.SelectTarget(topology.Snapshot(), TvOn(Secondary), Secondary));
@@ -136,7 +135,7 @@ public sealed class DisplayTopologySimulationTests
 
         Assert.True(snapshot.Supported);
         Assert.Null(ConsoleDisplaySelectionPolicy.SelectTarget(snapshot, TvOn(Secondary), Secondary));
-        Assert.False(new OwnedGameWindowPlacementService(desktop.Service()).HasConnectedTarget(Secondary));
+        Assert.False(OwnedGameWindowPlacementService.HasConnectedTargetInSnapshot(snapshot, Secondary));
         // even a 4K panel is not a TV unless the person said so
         Assert.Null(ConsoleDisplaySelectionPolicy.SelectTarget(snapshot, Array.Empty<ConsoleDisplayAssignment>(), Primary));
     }
@@ -172,7 +171,7 @@ public sealed class DisplayTopologySimulationTests
         GamingDisplaySnapshotDto snapshot = desktop.Service().Snapshot();
 
         Assert.Single(snapshot.Displays);
-        Assert.False(new OwnedGameWindowPlacementService(desktop.Service()).HasConnectedTarget(Secondary));
+        Assert.False(OwnedGameWindowPlacementService.HasConnectedTargetInSnapshot(snapshot, Secondary));
         Assert.Null(ConsoleDisplaySelectionPolicy.SelectTarget(snapshot, TvOn(Secondary), Secondary));
     }
 
@@ -192,6 +191,19 @@ public sealed class DisplayTopologySimulationTests
     }
 
     [Fact]
+    public void Duplicate_connected_snapshot_ids_do_not_authorize_a_placement()
+    {
+        var snapshot = new GamingDisplaySnapshotDto(true, "inert duplicate fixture",
+        [
+            Mode(Primary, true, 0, 0, 1920, 1080),
+            Mode(Secondary, false, -2560, 0, 2560, 1440),
+            Mode(Secondary.ToLowerInvariant(), false, 1920, 0, 1920, 1080)
+        ]);
+        Assert.False(OwnedGameWindowPlacementService.HasConnectedTargetInSnapshot(snapshot, Secondary));
+        Assert.True(OwnedGameWindowPlacementService.HasConnectedTargetInSnapshot(snapshot, Primary));
+    }
+
+    [Fact]
     public void A_failing_or_empty_display_query_degrades_to_unsupported_without_throwing()
     {
         var desktop = new FakeDesktop { Failure = new InvalidOperationException("display driver is resetting") };
@@ -200,7 +212,7 @@ public sealed class DisplayTopologySimulationTests
         GamingDisplaySnapshotDto failed = topology.Snapshot();
         Assert.False(failed.Supported);
         Assert.Empty(failed.Displays);
-        Assert.False(new OwnedGameWindowPlacementService(topology).HasConnectedTarget(Secondary));
+        Assert.False(OwnedGameWindowPlacementService.HasConnectedTargetInSnapshot(failed, Secondary));
 
         desktop.Failure = null; // the driver came back: the next snapshot works without a restart
         desktop.Monitors.Add(Mode(Primary, true, 0, 0, 1920, 1080));

@@ -75,7 +75,12 @@ public sealed class OwnedGameWindowPlacementService
     public bool HasConnectedTarget(string? displayId) =>
         OperatingSystem.IsWindows() &&
         ConsoleDisplaySelectionPolicy.ValidDisplayId(displayId) &&
-        _topology.Snapshot() is { Supported: true } topology &&
+        HasConnectedTargetInSnapshot(_topology.Snapshot(), displayId);
+
+    // Managed decision shared by real Windows admission and deterministic topology simulations.
+    internal static bool HasConnectedTargetInSnapshot(GamingDisplaySnapshotDto? snapshot, string? displayId) =>
+        ConsoleDisplaySelectionPolicy.ValidDisplayId(displayId) &&
+        snapshot is { Supported: true } topology &&
         topology.Displays.Count(d =>
             string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase) &&
             d.Width > 0 && d.Height > 0) == 1;
