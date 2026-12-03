@@ -6,8 +6,8 @@ namespace PaRuX.Server.Tests;
 public sealed class AgentWorktreeGitTrustCharacterizationTests
 {
     [Theory]
-    [InlineData(@"C:\Users\me\repo\src")]
-    [InlineData(@"C:\repo\work")]
+    [InlineData("fixture-root/Users/me/repo/src")]
+    [InlineData("fixture-root/repo/work")]
     [InlineData(".")]
     [InlineData("..")]
     [InlineData("worktree")]
@@ -19,44 +19,54 @@ public sealed class AgentWorktreeGitTrustCharacterizationTests
     }
 
     [Theory]
-    [InlineData(@"C:\repo\.parux-agents\task1")]
-    [InlineData(@"C:\repo\.parux-agents\task1\src")]
-    [InlineData(@"C:\multi-worktrees\shared\task2")]
-    [InlineData(@"C:\a\b\multi-worktrees")]
+    [InlineData("fixture-root/repo/.parux-agents/task1")]
+    [InlineData("fixture-root/repo/.parux-agents/task1/src")]
+    [InlineData("fixture-root/multi-worktrees/shared/task2")]
+    [InlineData("fixture-root/a/b/multi-worktrees")]
     public void IsAgentWorktreePath_returns_true_when_marker_segment_is_present(string path)
     {
         Assert.True(AgentWorktreeGitTrust.IsAgentWorktreePath(path));
     }
 
     [Theory]
-    [InlineData(@"C:\repo\.PARUX-AGENTS\t")]
-    [InlineData(@"C:\repo\Multi-Worktrees")]
-    [InlineData(@"C:\repo\.Parux-Agents\t")]
+    [InlineData("fixture-root/repo/.PARUX-AGENTS/t")]
+    [InlineData("fixture-root/repo/Multi-Worktrees")]
+    [InlineData("fixture-root/repo/.Parux-Agents/t")]
     public void IsAgentWorktreePath_marker_match_is_case_insensitive(string path)
     {
         Assert.True(AgentWorktreeGitTrust.IsAgentWorktreePath(path));
     }
 
-    [Fact]
-    public void IsAgentWorktreePath_alt_separator_is_recognized()
+    [WindowsFact("Requires Windows backslash and alternative slash path syntax.")]
+    public void IsAgentWorktreePath_recognizes_both_Windows_separator_spellings()
     {
+        Assert.True(AgentWorktreeGitTrust.IsAgentWorktreePath(@"C:\repo\.parux-agents\t1"));
+        Assert.True(AgentWorktreeGitTrust.IsAgentWorktreePath(@"C:\repo\Multi-Worktrees\t2"));
         Assert.True(AgentWorktreeGitTrust.IsAgentWorktreePath(@"C:/repo/.parux-agents/t1"));
+        Assert.False(AgentWorktreeGitTrust.IsAgentWorktreePath(@"C:\repo\not-parux-agents\t1"));
+    }
+
+    [Fact]
+    public void IsAgentWorktreePath_has_the_same_marker_result_for_real_host_path_separators()
+    {
+        Assert.True(AgentWorktreeGitTrust.IsAgentWorktreePath(Path.Combine("fixture-root", ".parux-agents", "t1")));
+        Assert.True(AgentWorktreeGitTrust.IsAgentWorktreePath(Path.Combine("fixture-root", "multi-worktrees", "t2")));
     }
 
     [Theory]
-    [InlineData(@"C:\parux-parux\agents\t")]
-    [InlineData(@"C:\x\not-parux-agents\t")]
-    [InlineData(@"C:\x\multi-worktree\t")]
-    [InlineData(@"C:\x\my-multi-worktrees2\t")]
-    [InlineData(@"C:\x\parux-agents\t")]
+    [InlineData("fixture-root/parux-parux/agents/t")]
+    [InlineData("fixture-root/x/not-parux-agents/t")]
+    [InlineData("fixture-root/x/multi-worktree/t")]
+    [InlineData("fixture-root/x/my-multi-worktrees2/t")]
+    [InlineData("fixture-root/x/parux-agents/t")]
     public void IsAgentWorktreePath_only_exact_segments_match(string path)
     {
         Assert.False(AgentWorktreeGitTrust.IsAgentWorktreePath(path));
     }
 
     [Theory]
-    [InlineData(@"C:\Users\me\repo\src\")]
-    [InlineData(@"C:\repo\main")]
+    [InlineData("fixture-root/Users/me/repo/src/")]
+    [InlineData("fixture-root/repo/main")]
     public void IsTrustedGitWorkingDirectory_trusts_non_agent_paths(string path)
     {
         Assert.True(AgentWorktreeGitTrust.IsTrustedGitWorkingDirectory(path, out string reason));
@@ -64,17 +74,17 @@ public sealed class AgentWorktreeGitTrustCharacterizationTests
     }
 
     [Fact]
-    public void IsTrustedGitWorkingDirectory_trusts_non_agent_paths_case_insensitively()
+    public void IsTrustedGitWorkingDirectory_trusts_case_variants_of_non_agent_paths()
     {
-        Assert.True(AgentWorktreeGitTrust.IsTrustedGitWorkingDirectory(@"c:\users\me\repo", out string reason));
+        Assert.True(AgentWorktreeGitTrust.IsTrustedGitWorkingDirectory("fixture-root/users/me/repo", out string reason));
         Assert.Equal(string.Empty, reason);
     }
 
     [Theory]
     [InlineData("")]
     [InlineData(null)]
-    [InlineData(@"C:\Users\me\repo\.parux-agents\t1")]
-    [InlineData(@"C:\repo\multi-worktrees\shared\t2")]
+    [InlineData("fixture-root/Users/me/repo/.parux-agents/t1")]
+    [InlineData("fixture-root/repo/multi-worktrees/shared/t2")]
     public void IsTrustedGitWorkingDirectory_never_trusts_agent_worktree_paths_without_validated_metadata(string? path)
     {
         Assert.False(AgentWorktreeGitTrust.IsTrustedGitWorkingDirectory(path, out string reason));
@@ -356,8 +366,8 @@ public sealed class AgentWorktreeGitTrustCharacterizationTests
 
             Assert.True(AgentWorktreeGitTrust.TryResolveWorktreeMetadata(worktree, out string gitDirectory, out string commonDirectory, out string reason));
             Assert.Equal(string.Empty, reason);
-            Assert.Equal(Path.GetFullPath(gitDir), gitDirectory, ignoreCase: true);
-            Assert.Equal(Path.GetFullPath(Path.Combine(repo, ".git")), commonDirectory, ignoreCase: true);
+            Assert.Equal(Path.GetFullPath(gitDir), gitDirectory, ignoreCase: OperatingSystem.IsWindows());
+            Assert.Equal(Path.GetFullPath(Path.Combine(repo, ".git")), commonDirectory, ignoreCase: OperatingSystem.IsWindows());
         }
         finally
         {

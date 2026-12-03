@@ -43,7 +43,7 @@ public sealed class AgentWorktreeGitTrustTests : IDisposable
     [Fact]
     public async Task Genuine_agent_worktree_is_trusted_and_host_git_runs()
     {
-        Assert.True(CodingAgentTools.IsTrustedGitWorkingDirectory(_worktree, out _));
+        Assert.True(CodingAgentTools.IsTrustedGitWorkingDirectory(_worktree, out string reason), reason);
         (int exit, _) = await CodingAgentTools.RunGitAsync(_worktree, CancellationToken.None, "status", "--porcelain=v1");
         Assert.Equal(0, exit);
     }

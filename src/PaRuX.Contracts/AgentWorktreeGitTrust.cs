@@ -71,8 +71,8 @@ public static class AgentWorktreeGitTrust
             DirectoryInfo? worktreesDir = Directory.GetParent(gitDir);
             DirectoryInfo? common = worktreesDir?.Parent;
             if (worktreesDir == null || common == null
-                || !worktreesDir.Name.Equals("worktrees", StringComparison.OrdinalIgnoreCase)
-                || !common.Name.Equals(".git", StringComparison.OrdinalIgnoreCase))
+                || !worktreesDir.Name.Equals("worktrees", NativePathComparison)
+                || !common.Name.Equals(".git", NativePathComparison))
             {
                 reason = "the agent worktree's .git link does not name a repository's .git\\worktrees entry";
                 return false;
@@ -88,12 +88,22 @@ public static class AgentWorktreeGitTrust
             // A worktree under "<repo>\.parux-agents\<id>" must belong to exactly "<repo>\.git".
             string[] segments = Segments(root);
             int agents = Array.FindIndex(segments, s => s.Equals(".parux-agents", StringComparison.OrdinalIgnoreCase));
-            if (agents > 0)
+            if (agents >= 0)
             {
-                string primary = string.Join(Path.DirectorySeparatorChar, segments.Take(agents));
-                if (primary.EndsWith(':')) primary += Path.DirectorySeparatorChar;
-                string expected = Normalize(Path.Combine(primary, ".git"));
-                if (!string.Equals(expected, commonDir, StringComparison.OrdinalIgnoreCase))
+                // Use the native ancestor rather than joining segments: splitting an absolute
+                // path loses its Unix root or Windows UNC prefix. Keep the outermost marker as
+                // the authority, and refuse if that lexical marker has no actual native parent.
+                DirectoryInfo? marker = new DirectoryInfo(root);
+                for (int i = agents + 1; i < segments.Length && marker != null; i++)
+                    marker = marker.Parent;
+                if (marker?.Parent is not DirectoryInfo primary
+                    || !marker.Name.Equals(".parux-agents", StringComparison.OrdinalIgnoreCase))
+                {
+                    reason = "the agent worktree's primary repository could not be resolved";
+                    return false;
+                }
+                string expected = Normalize(Path.Combine(primary.FullName, ".git"));
+                if (!string.Equals(expected, commonDir, NativePathComparison))
                 {
                     reason = "the agent worktree's .git link names a different repository";
                     return false;
@@ -104,7 +114,7 @@ public static class AgentWorktreeGitTrust
             string backLinkFile = Path.Combine(gitDir, "gitdir");
             if (!File.Exists(backLinkFile)) { reason = "the worktree's Git metadata has no back-link"; return false; }
             string backLink = Resolve(gitDir, File.ReadAllText(backLinkFile).Trim());
-            if (!string.Equals(backLink, Normalize(link), StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(backLink, Normalize(link), NativePathComparison))
             {
                 reason = "the worktree's Git metadata belongs to a different worktree";
                 return false;
@@ -114,7 +124,7 @@ public static class AgentWorktreeGitTrust
             if (File.Exists(commonDirFile))
             {
                 string declared = Resolve(gitDir, File.ReadAllText(commonDirFile).Trim());
-                if (!string.Equals(declared, commonDir, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(declared, commonDir, NativePathComparison))
                 {
                     reason = "the worktree's Git metadata declares a different common directory";
                     return false;
@@ -170,6 +180,9 @@ public static class AgentWorktreeGitTrust
 
     private static string[] Segments(string path) =>
         (path ?? string.Empty).Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+
+    private static StringComparison NativePathComparison =>
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private static bool IsInsideOrEqual(string candidate, string root)
     {
