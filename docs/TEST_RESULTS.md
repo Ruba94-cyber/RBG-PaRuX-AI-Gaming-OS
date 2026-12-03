@@ -7,6 +7,8 @@ not a desktop, native package, real game/controller or connected-provider run.
 | Check | Source | Outcome |
 |---|---|---|
 | Latest expanded standard Linux diagnostic | `3c4b1c9d` | 1,326 executed: **1,325 PASS, 1 FAIL**, 0 skipped. The concurrent scoped emulator journal fixture passed after the correction. The only failure is the unchanged Playnite busy-folder diagnostic. |
+| Pairing, managed source ZIP, portable deployment, restore journal and Chat | `9b1f9a07`, `79ed66b2`, `65afbb76` | 56/56 selected Release Linux tests against the matched combined changes. Both new pairing fixtures failed on the older source then passed; no physical pairing, engine execution, or real play session. |
+| Scoped journal contention repetitions | `14beff76` production change in the same combined build | 15 isolated runner invocations, 30/30. Each ran concurrent publication and contention against an exclusive handle on actual temporary files. No Windows or live game claim. |
 | Managed chat terminal frame | `3c4b1c9d` | 45/45 focused Linux on the matching change. An unterminated marker never invents completion; normal CR/LF/CRLF and useful partial text survive. No provider/device contact. |
 | Latest expanded Linux coverage and regression diagnostic | `661bd43b` | 1,314 executed: **1,313 PASS, 1 FAIL**, 0 skipped. The separate Playnite folder-lock diagnostic is omitted; a real concurrent emulator journal race failed. Coverage **2,520/3,470 (72.62%)**, below 90%. |
 | Prior expanded Linux diagnostic with Local API, raw Chat, voice, and save journal regressions | `5ec267c5` | 1,305 executed: **1,304 passed, 1 failed, 0 skipped** in 45 seconds of fixture execution. The unchanged Playnite busy-folder case is the only failure. |
