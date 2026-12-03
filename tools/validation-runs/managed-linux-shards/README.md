@@ -56,3 +56,48 @@ python3 tools/validation-runs/managed-linux-shards/test_run.py -v
 
 See [.NET CLI with VSTest](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-test-vstest)
 for the discovery, exact filter, and TRX command conventions.
+
+## Continue from a stable shard and combine batches
+
+`--start-shard N` is a **1-based ordinal in the complete discovery plan**.
+Using it does not omit the earlier cases from the inventory or renumber the
+later shards. Pair it with `--max-shards K` to run at most K consecutive
+shards, for example `--run --start-shard 1 --max-shards 10` and then
+`--run --start-shard 11 --max-shards 10`. Keep exactly the same
+`--rows-per-shard` setting, artifact hash, commit and canonical checkout
+path. Read the prior batch result before choosing a continuation: a time
+or evidence cap may have attempted fewer than K shards. Individual offset
+batches cannot certify the entire suite.
+
+To combine completed, disjoint plan batches, supply their **original run
+directories** (not just their summaries), and omit `--run` and `--dotnet`:
+
+```bash
+python3 tools/validation-runs/managed-linux-shards/run.py \
+  --checkout /path/to/clean/parux \
+  --commit '<same full commit>' \
+  --assembly-sha256 '<same compiled test assembly SHA-256>' \
+  --rows-per-shard 120 \
+  --merge-evidence /tmp/parux-managed-shards-first \
+  --merge-evidence /tmp/parux-managed-shards-second
+```
+
+Merge does not execute tests. It independently parses each raw discovery log,
+rebuilds the whole plan and expected rows for the batch's exact global
+ordinals, then checks the raw shard console summary and TRX rows. The recorded
+discovery, console and TRX hashes must agree with the supplied bytes.
+Overlapping or repeated batch IDs/ordinals, mixed plans/builds/checkouts,
+unexpected physical shard directories, or edited/missing evidence cannot
+produce a successful merge. Original batch directories are not changed.
+Nonexecuted ordinals remain missing; tests that really failed are retained
+as FAIL, and invalid/missing shard proof or a runner abort remains ABORT.
+A pass with explicit skips accounts for those selected rows, but the
+combined suite remains INCOMPLETE and native validation remains NOT RUN.
+If rerunning an overlapping batch, explicitly choose which complete batch
+evidence to include; this tool never silently replaces an earlier result.
+
+Only batches emitted by this version with the full-plan selection support
+merge; legacy runs and `--only-class` runs are intentionally not promoted
+into global shards. Evidence is locally cross-checked, not cryptographically
+signed. The tool cannot independently authenticate someone who constructs
+an entire fabricated report and matching local metadata.

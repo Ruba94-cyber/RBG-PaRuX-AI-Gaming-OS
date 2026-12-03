@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import xml.etree.ElementTree as ET
 
 PROJECT = Path("tests/PaRuX.Server.Tests/PaRuX.Server.Tests.csproj")
@@ -27,6 +28,10 @@ MAX_LOG = 24 * 1024 * 1024
 MAX_BINARY = 128 * 1024 * 1024
 MAX_TRX = 24 * 1024 * 1024
 NS = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+BATCH_SCHEMA = "parux-linux-shards-v2"
+FINISH_LOG = re.compile(r"^(Passed!|Failed!) +-[ ]+Failed: +([0-9]+), Passed: +([0-9]+), "
+                        r"Skipped: +([0-9]+), Total: +([0-9]+), Duration: .+ - PaRuX.Server.Tests.dll \(net10.0\)$",
+                        re.MULTILINE)
 
 
 def require(flag, message):
@@ -146,6 +151,7 @@ def inspect_trx(path, expected, assembly):
         "missing": sorted((expected - observed).elements()),
         "unexpected": sorted((observed - expected).elements()),
         "passed": outcomes["Passed"], "failed": outcomes["Failed"], "explicit_skips": skips,
+        "trx_sha256": hashlib.sha256(raw).hexdigest(),
         "abort": bool(bad or any(counts[x] for x in summary_bad) or summary_outcome not in {"Completed", "Failed", "Passed"}
                       or summary_outcome == "Failed" and not outcomes["Failed"]
                       or summary_outcome == "Passed" and outcomes["Failed"]),
@@ -228,27 +234,193 @@ def repo_snapshot(repo, revision, digest):
             "compiled test assembly SHA-256 differs from supplied build record")
 
 
+def build_plan(found, rows_per_shard, commit, assembly_sha256):
+    groups, classes = make_plan(found, rows_per_shard)
+    require(len(groups) <= 300, "discovered scope exceeds maximum planning shard count")
+    encoded = json.dumps([BATCH_SCHEMA, commit, assembly_sha256, rows_per_shard,
+                          groups, sorted(found.items())], ensure_ascii=True, separators=(",", ":"))
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return digest, groups, classes
+
+
+def shard_summary(overall, remaining, requested_run, allow_complete, batch_abort=False):
+    statuses = {item["status"] for item in overall["shards"]}
+    complete = (requested_run and allow_complete and not remaining and not batch_abort
+                and not statuses.intersection({"ABORT", "FAIL", "PASS WITH EXPLICIT SKIPS"}))
+    overall["missing_discovered_rows"] = sorted(remaining.elements())
+    overall["all_discovered_rows_accounted"] = not remaining
+    overall["successful_suite_complete"] = complete
+    overall["suite_result"] = (
+        "NOT RUN" if not requested_run else "ABORT" if batch_abort or "ABORT" in statuses
+        else "FAIL" if "FAIL" in statuses else "INCOMPLETE" if not complete
+        else "PASS WITH EXPLICIT SKIPS" if "PASS WITH EXPLICIT SKIPS" in statuses else "PASS")
+    return complete
+
+
+def plain_evidence_dir(path):
+    require(path.is_absolute() and path.resolve(strict=True) == path and path.is_dir(),
+            "missing or noncanonical evidence directory")
+    return path
+
+
+def raw_shard(phase, expected, assembly, timing):
+    require(isinstance(timing, dict) and set(timing) == {"exit", "abort"}
+            and (timing["exit"] is None or type(timing["exit"]) is int)
+            and (timing["abort"] is None or isinstance(timing["abort"], str)), "invalid shard termination record")
+    proof = inspect_trx(phase / "result.trx", expected, assembly)
+    console_bytes = bounded_artifact(phase / "run.log", MAX_LOG)
+    proof["console_sha256"] = hashlib.sha256(console_bytes).hexdigest()
+    matches = FINISH_LOG.findall(console_bytes.decode("utf-8"))
+    proof["status"] = "ABORT"
+    if proof["missing"] or proof["unexpected"] or proof["abort"] or timing["abort"] or len(matches) != 1:
+        proof["abort"] = True
+        return proof
+    marker, failed, passed, skipped, total = matches[0]
+    require(tuple(map(int, (failed, passed, skipped, total))) ==
+            (proof["failed"], proof["passed"], len(proof["explicit_skips"]), expected.total()),
+            "console terminal result contradicts raw TRX")
+    if timing["exit"] == 0 and not proof["failed"] and marker == "Passed!":
+        proof["status"] = "PASS" if not proof["explicit_skips"] else "PASS WITH EXPLICIT SKIPS"
+    elif timing["exit"] == 1 and proof["failed"] and marker == "Failed!":
+        proof["status"] = "FAIL"
+    proof["abort"] = proof["status"] == "ABORT"
+    return proof
+
+
+def no_duplicate_json_fields(items):
+    result = {}
+    for key, value in items:
+        require(key not in result, "ambiguous duplicate evidence metadata field")
+        result[key] = value
+    return result
+
+
+def merge_batches(paths, repo, commit, assembly_sha256, rows_per_shard):
+    require(1 <= len(paths) <= 64, "evidence batch count outside merge bounds")
+    combined, identifiers, roots = {}, set(), set()
+    common_found, common_plan = None, None
+    batch_abort = False
+    for supplied in paths:
+        phase = plain_evidence_dir(supplied.absolute())
+        require(phase not in roots, "repeated evidence directory")
+        roots.add(phase)
+        try:
+            batch = json.loads(bounded_artifact(phase / "summary.json", MAX_LOG).decode("utf-8"),
+                               object_pairs_hook=no_duplicate_json_fields)
+        except RecursionError as error:
+            raise ValueError("over-nested batch summary") from error
+        require(isinstance(batch, dict) and batch.get("schema") == BATCH_SCHEMA and batch.get("mode") == "run"
+                and batch.get("checkout") == str(repo) and batch.get("commit") == commit
+                and batch.get("assembly_sha256") == assembly_sha256 and batch.get("rows_per_shard") == rows_per_shard
+                and batch.get("selection") == "plan" and batch.get("discovery_complete") is True
+                and batch.get("discovery_process") == {"exit": 0, "abort": None}, "mixed or nonmergeable batch identity")
+        identifier = batch.get("batch_id")
+        require(isinstance(identifier, str) and re.fullmatch(r"[a-f0-9]{32}", identifier)
+                and identifier not in identifiers, "missing or repeated batch identity")
+        identifiers.add(identifier)
+        discover = plain_evidence_dir(phase / "discover")
+        discovery_bytes = bounded_artifact(discover / "run.log", MAX_LOG)
+        require(batch.get("discovery_sha256") == hashlib.sha256(discovery_bytes).hexdigest(),
+                "raw discovery bytes changed since batch collection")
+        discovery_log = discovery_bytes.decode("utf-8")
+        require(any(line.startswith(f"Test run for {repo / ASSEMBLY} (") for line in discovery_log.split("\n")),
+                "raw discovery used a different assembly path")
+        found = discovery(discovery_log)
+        plan, groups, classes = build_plan(found, rows_per_shard, commit, assembly_sha256)
+        require(batch.get("plan_id") == plan and batch.get("plan_shards") == len(groups)
+                and batch.get("discovered_rows") == found.total(), "batch disagrees with raw discovery plan")
+        if common_plan is None:
+            common_plan, common_found = plan, found
+        require(common_plan == plan and common_found == found, "mixed raw discovery plans")
+        start, entries = batch.get("start_shard"), batch.get("shards")
+        require(type(start) is int and 1 <= start <= len(groups) and isinstance(entries, list)
+                and 0 <= len(entries) <= len(groups) - start + 1, "invalid stable shard range")
+        raw_ordinals = set()
+        for index, child in enumerate(phase.iterdir()):
+            require(index < 320, "over-budget evidence directory entries")
+            if child.name.startswith("shard-"):
+                raw_ordinals.add(child.name)
+        require(raw_ordinals == {f"shard-{n:03d}" for n in range(start, start + len(entries))},
+                "unrecorded or missing physical shard directory")
+        batch_abort |= not entries or "error" in batch
+        for number, entry in enumerate(entries, start):
+            require(isinstance(entry, dict) and type(entry.get("number")) is int and entry["number"] == number
+                    and number not in combined, "overlapping, missing or reordered shard ordinal")
+            group = groups[number - 1]
+            expected = sum((classes[klass] for klass in group), Counter())
+            require(entry.get("classes") == group and entry.get("expected_rows") == expected.total(),
+                    "shard scope differs from its discovery-plan ordinal")
+            directory = plain_evidence_dir(phase / f"shard-{number:03d}")
+            item = {"number": number, "classes": group, "expected_rows": expected.total(),
+                    "batch_id": identifier, "status": "ABORT"}
+            status = entry.get("status")
+            require(isinstance(status, str) and status in {"ABORT", "FAIL", "PASS", "PASS WITH EXPLICIT SKIPS"},
+                    "invalid persisted shard status")
+            try:
+                proof = raw_shard(directory, expected, repo / ASSEMBLY, entry.get("process"))
+                item.update(proof)
+                if proof["status"] != status or any(entry.get(key) != proof[key]
+                        for key in ("trx_sha256", "console_sha256")):
+                    item["status"] = "ABORT"
+                    item["abort"] = True
+                    item["evidence_problem"] = "persisted status or hashes do not match independent raw evidence"
+            except (ValueError, OSError, ET.ParseError) as error:
+                item["evidence_problem"] = str(error)
+            combined[number] = (expected, item)
+    remaining = common_found.copy()
+    items = []
+    for number in sorted(combined):
+        expected, item = combined[number]
+        items.append(item)
+        if item["status"] != "ABORT":
+            remaining.subtract(expected)
+    overall = {"mode": "merge", "schema": BATCH_SCHEMA, "commit": commit, "assembly_sha256": assembly_sha256,
+               "checkout": str(repo), "native_certification": "NOT RUN", "plan_id": common_plan,
+               "plan_shards": len(groups), "discovered_rows": common_found.total(),
+               "batch_ids": sorted(identifiers), "shards": items}
+    complete = shard_summary(overall, +remaining, True, True, batch_abort)
+    return overall, complete
+
+
 def run(args):
     require(sys.platform == "linux", "this harness supports Linux only")
     os.umask(0o077)
     repo = args.checkout.resolve(strict=True)
-    dotnet = args.dotnet.resolve(strict=True)
-    require(dotnet.is_file() and os.access(dotnet, os.X_OK) and dotnet.name == "dotnet", "expected explicit .NET CLI")
     require(re.fullmatch(r"[a-f0-9]{40}", args.commit) and re.fullmatch(r"[a-f0-9]{64}", args.assembly_sha256),
             "expected exact full Git commit and test assembly SHA-256")
     require(1 <= args.rows_per_shard <= 1000 and 1 <= args.timeout <= 3600
             and 1 <= args.max_shards <= 256 and 1 <= args.wall_time <= 7200
-            and 64 <= args.evidence_mib <= 512, "invalid resource bounds")
+            and 64 <= args.evidence_mib <= 512 and 1 <= args.start_shard <= 300, "invalid resource bounds")
     require(args.run or args.only_class is None, "class selection requires explicit --run")
+    require(not args.only_class or args.start_shard == 1, "class-only mode cannot use a plan offset")
+    require(not args.merge_evidence or not (args.run or args.only_class or args.dotnet or args.start_shard != 1),
+            "merge mode does not execute .NET or select shards")
     repo_snapshot(repo, args.commit, args.assembly_sha256)
+    if args.merge_evidence:
+        try:
+            summary, complete = merge_batches(args.merge_evidence, repo, args.commit, args.assembly_sha256,
+                                              args.rows_per_shard)
+            repo_snapshot(repo, args.commit, args.assembly_sha256)
+        except (ValueError, OSError, ET.ParseError, subprocess.SubprocessError) as error:
+            summary, complete = {"mode": "merge", "suite_result": "ABORT", "native_certification": "NOT RUN",
+                                 "successful_suite_complete": False, "error": str(error)}, False
+        work = Path(tempfile.mkdtemp(prefix="parux-managed-shards-merge-", dir="/tmp"))
+        summary_path = work / "summary.json"
+        summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"Evidence: {summary_path}", flush=True)
+        return 0 if complete else 1
+    require(args.dotnet is not None, "discovery/run requires an explicit .NET CLI")
+    dotnet = args.dotnet.resolve(strict=True)
+    require(dotnet.is_file() and os.access(dotnet, os.X_OK) and dotnet.name == "dotnet", "expected explicit .NET CLI")
     work = Path(tempfile.mkdtemp(prefix="parux-managed-shards-", dir="/tmp"))
     summary_path = work / "summary.json"
     print(f"Evidence: {summary_path}", flush=True)
     overall = {"mode": "run" if args.run else "dry plan", "commit": args.commit,
                "assembly_sha256": args.assembly_sha256, "native_certification": "NOT RUN",
                "suite_result": "ABORT", "discovery_complete": False, "all_discovered_rows_accounted": False,
-               "successful_suite_complete": False,
-               "shards": []}
+               "successful_suite_complete": False, "schema": BATCH_SCHEMA, "batch_id": uuid.uuid4().hex,
+               "checkout": str(repo), "start_shard": args.start_shard, "rows_per_shard": args.rows_per_shard,
+               "selection": "class" if args.only_class else "plan", "shards": []}
     def save():
         summary_path.write_text(json.dumps(overall, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     save()
@@ -260,19 +432,22 @@ def run(args):
                          list_phase / "run.log", min(args.timeout, 120))
         overall["discovery_process"] = result
         require(result["exit"] == 0 and not result["abort"], "test discovery failed or aborted")
-        found = discovery(bounded_artifact(list_phase / "run.log", MAX_LOG).decode("utf-8"))
-        shards, classes = make_plan(found, args.rows_per_shard)
-        require(len(shards) <= 300, "discovered scope exceeds maximum planning shard count")
+        discovery_bytes = bounded_artifact(list_phase / "run.log", MAX_LOG)
+        found = discovery(discovery_bytes.decode("utf-8"))
+        overall["discovery_sha256"] = hashlib.sha256(discovery_bytes).hexdigest()
+        plan_id, shards, classes = build_plan(found, args.rows_per_shard, args.commit, args.assembly_sha256)
+        require(args.start_shard <= len(shards), "start shard is outside the discovered plan")
         if args.only_class:
             require(args.only_class in classes, "requested class does not exactly match discovered scope")
             planned = [[args.only_class]]
         else:
-            planned = shards
+            planned = shards[args.start_shard - 1:]
         desired = []
         for group in planned:
             expected = sum((classes[klass] for klass in group), Counter())
             desired.append((group, expected, test_filter(expected)))
-        overall.update(discovery_complete=True, discovered_rows=found.total(), discovered_classes=len(classes),
+        overall.update(discovery_complete=True, plan_id=plan_id, plan_shards=len(shards),
+                       discovered_rows=found.total(), discovered_classes=len(classes),
                        discovered_methods=len({display_method(name) for name in found}))
         (work / "inventory.json").write_text(json.dumps(found, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         overall["planned_rows"] = sum(counts.total() for _, counts, _ in desired)
@@ -280,8 +455,8 @@ def run(args):
         if args.run:
             time_limit = time.monotonic() + args.wall_time
             evidence_bytes = (list_phase / "run.log").stat().st_size
-            for index, (group, expected, expression) in enumerate(desired, 1):
-                if index > args.max_shards or time.monotonic() >= time_limit or (
+            for index, (group, expected, expression) in enumerate(desired, args.start_shard):
+                if index - args.start_shard >= args.max_shards or time.monotonic() >= time_limit or (
                         evidence_bytes + MAX_LOG + MAX_TRX > args.evidence_mib * 1024 * 1024):
                     overall["execution_capped"] = True
                     break
@@ -301,32 +476,19 @@ def run(args):
                     evidence_bytes += trx.stat().st_size
                 item["process"] = timing
                 try:
-                    proof = inspect_trx(phase / "result.trx", expected, repo / ASSEMBLY)
+                    proof = raw_shard(phase, expected, repo / ASSEMBLY, timing)
                     item.update(proof)
-                    if not proof["missing"] and not proof["unexpected"] and not proof["abort"] and not timing["abort"]:
-                        if timing["exit"] == 0 and not proof["failed"]:
-                            item["status"] = "PASS" if not proof["explicit_skips"] else "PASS WITH EXPLICIT SKIPS"
-                        elif timing["exit"] == 1 and proof["failed"]:
-                            item["status"] = "FAIL"
-                        if item["status"] != "ABORT":
-                            remaining.subtract(expected)
-                            remaining = +remaining
+                    if item["status"] != "ABORT":
+                        remaining.subtract(expected)
+                        remaining = +remaining
                 except (ValueError, OSError, ET.ParseError) as error:
                     item["evidence_problem"] = str(error)
                 save()
             repo_snapshot(repo, args.commit, args.assembly_sha256)
         else:
             overall["shards"] = [{"number": n, "classes": group, "expected_rows": counts.total(), "status": "NOT RUN"}
-                                  for n, (group, counts, _) in enumerate(desired, 1)]
-        overall["missing_discovered_rows"] = sorted(remaining.elements())
-        statuses = {item["status"] for item in overall["shards"]}
-        complete = args.run and args.only_class is None and not remaining and "ABORT" not in statuses and "FAIL" not in statuses
-        overall["all_discovered_rows_accounted"] = not remaining
-        overall["successful_suite_complete"] = complete
-        overall["suite_result"] = (
-            "NOT RUN" if not args.run else "ABORT" if "ABORT" in statuses else "FAIL" if "FAIL" in statuses
-            else "INCOMPLETE" if not complete else "PASS WITH EXPLICIT SKIPS" if "PASS WITH EXPLICIT SKIPS" in statuses
-            else "PASS")
+                                  for n, (group, counts, _) in enumerate(desired, args.start_shard)]
+        complete = shard_summary(overall, remaining, args.run, args.only_class is None and args.start_shard == 1)
         save()
         return 0 if complete or not args.run else 1
     except (ValueError, OSError, ET.ParseError, subprocess.SubprocessError) as error:
@@ -338,10 +500,12 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkout", type=Path, required=True)
-    parser.add_argument("--dotnet", type=Path, required=True)
+    parser.add_argument("--dotnet", type=Path)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--assembly-sha256", required=True)
     parser.add_argument("--run", action="store_true")
+    parser.add_argument("--start-shard", type=int, default=1)
+    parser.add_argument("--merge-evidence", type=Path, action="append", default=[])
     parser.add_argument("--only-class")
     parser.add_argument("--rows-per-shard", type=int, default=120)
     parser.add_argument("--max-shards", type=int, default=256)
