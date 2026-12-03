@@ -27,14 +27,26 @@ internal sealed class EmbeddedTorrentTransport : IGameDownloadTransport, IDispos
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _active = new();
     private readonly Func<bool> _gamingActive;
     private readonly string _cacheDirectory;
+    private readonly PeerTransferFixture? _peerTransferFixture;
+
+    // Internal-only integration seam: a test may confine its engine and supply one known local peer.
+    // The production constructors never supply it, and there is no API or preference that can enable it.
+    internal sealed record PeerTransferFixture(
+        Func<EngineSettings, ClientEngine> CreateEngine,
+        TorrentSettings TorrentSettings,
+        Func<TorrentManager, Task> AdmitKnownPeer);
 
     public EmbeddedTorrentTransport(LocalRuntimeService runtime)
         : this(() => runtime.GamingMode, Path.Combine(PaRuXDataRoot.Path, "cache", "native-torrent")) { }
 
     internal EmbeddedTorrentTransport(Func<bool> gamingActive, string cacheDirectory)
+        : this(gamingActive, cacheDirectory, null) { }
+
+    internal EmbeddedTorrentTransport(Func<bool> gamingActive, string cacheDirectory, PeerTransferFixture? peerTransferFixture)
     {
         _gamingActive = gamingActive ?? throw new ArgumentNullException(nameof(gamingActive));
         _cacheDirectory = Path.GetFullPath(cacheDirectory);
+        _peerTransferFixture = peerTransferFixture;
     }
 
     internal static string StagingPath(GameDownloadJob job) =>
@@ -48,6 +60,8 @@ internal sealed class EmbeddedTorrentTransport : IGameDownloadTransport, IDispos
         GameDownloadJob job = context.Job;
         if (job.Kind is not (GameDownloadKinds.Magnet or GameDownloadKinds.TorrentFile))
             throw new GameDownloadException("The integrated engine accepts only magnets and local .torrent files.");
+        if (_peerTransferFixture is not null && job.Kind != GameDownloadKinds.TorrentFile)
+            throw new GameDownloadException("The peer fixture accepts only local torrent metadata.");
         if (PaRuX.Contracts.CorporateMode.IsActive || _gamingActive() || context.GamingActive())
             throw new OperationCanceledException("Gaming or Corporate Lite disabled torrent transfers.");
         GameDownloadManager.EnsureSafeDownloadPaths(job);
@@ -85,7 +99,7 @@ internal sealed class EmbeddedTorrentTransport : IGameDownloadTransport, IDispos
             if (!ManualGameLibrary.IsSafeDirectory(_cacheDirectory))
                 throw new GameDownloadException("The torrent metadata cache must be a regular local directory.");
 
-            engine = new ClientEngine(settings);
+            engine = _peerTransferFixture is null ? new ClientEngine(settings) : _peerTransferFixture.CreateEngine(settings);
             Torrent metadata;
             if (job.Kind == GameDownloadKinds.TorrentFile)
             {
@@ -121,11 +135,17 @@ internal sealed class EmbeddedTorrentTransport : IGameDownloadTransport, IDispos
 
             // From here on, MonoTorrent may create validated payload files only in the
             // PaRuX-owned stage. It cannot write directly to the user's library.
-            manager = await engine.AddAsync(metadata, staging).ConfigureAwait(false);
+            if (_peerTransferFixture is not null && (metadata.AnnounceUrls.Count != 0 || metadata.HttpSeeds.Count != 0))
+                throw new GameDownloadException("Peer fixture metadata cannot specify trackers or web seeds.");
+            manager = _peerTransferFixture is null
+                ? await engine.AddAsync(metadata, staging).ConfigureAwait(false)
+                : await engine.AddAsync(metadata, staging, _peerTransferFixture.TorrentSettings).ConfigureAwait(false);
             job.ExternalId = job.InfoHash;
             if (manager.Files.Count != metadata.Files.Count)
                 throw new GameDownloadException("Torrent engine inventory changed after metadata validation.");
             await manager.StartAsync().ConfigureAwait(false);
+            if (_peerTransferFixture is not null)
+                await _peerTransferFixture.AdmitKnownPeer(manager).ConfigureAwait(false);
 
             while (!manager.Complete)
             {
