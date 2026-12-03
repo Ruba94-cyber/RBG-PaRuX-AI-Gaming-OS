@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +16,7 @@ using Microsoft.Extensions.Hosting;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using PaRuX.Server.Orchestration;
+using PaRuX.Server.ContextGraph;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -376,6 +378,97 @@ public sealed class ProductV2EndpointsCoverageTests : IClassFixture<ApiSecurityT
         Assert.Contains(repositories!, item => item.Alias == "coverage-repo");
         Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
         Assert.DoesNotContain(remaining!, item => item.Alias == "coverage-repo");
+    }
+
+    [Fact]
+    public async Task Semantic_sync_http_defers_active_gaming_and_only_a_fresh_request_runs_after_exit()
+    {
+        LocalRuntimeService runtime = _factory.Services.GetRequiredService<LocalRuntimeService>();
+        using HttpClient client = AuthorizedClient();
+        string repository = Path.Combine(_scratch, "gaming-repository");
+        Directory.CreateDirectory(repository);
+        File.WriteAllText(Path.Combine(repository, "Report.cs"), "public class PreparedReport {}");
+        string alias = "gaming-sync-" + Guid.NewGuid().ToString("N");
+        var sync = new SemanticIndexSyncRequest { Aliases = [alias] };
+
+        using HttpResponseMessage register = await client.PutAsJsonAsync(
+            "/api/v2/semantic-index/repositories",
+            new RegisterSemanticRepositoryRequest { Alias = alias, RepositoryRoot = repository });
+        register.EnsureSuccessStatusCode();
+        try
+        {
+            runtime.SetGamingState(true);
+            using HttpResponseMessage stopped = await client.PostAsJsonAsync("/api/v2/semantic-index/sync", sync);
+            Assert.Equal(HttpStatusCode.Conflict, stopped.StatusCode);
+            using var problem = JsonDocument.Parse(await stopped.Content.ReadAsStringAsync());
+            Assert.Equal(UnavailableDuringGamingException.ErrorCode, problem.RootElement.GetProperty("code").GetString());
+
+            runtime.SetGamingState(false);
+            var listed = await client.GetFromJsonAsync<List<SemanticRepositoryRegistrationDto>>("/api/v2/semantic-index/repositories");
+            Assert.Null(Assert.Single(listed!, item => item.Alias == alias).LastSyncedUtc);
+            using HttpResponseMessage retry = await client.PostAsJsonAsync("/api/v2/semantic-index/sync", sync);
+            retry.EnsureSuccessStatusCode();
+            var result = await retry.Content.ReadFromJsonAsync<SemanticIndexSyncResponse>();
+            var indexed = Assert.Single(result!.Repositories);
+            Assert.True(indexed.FullRebuild);
+            Assert.Equal(1, indexed.IndexedFiles);
+        }
+        finally
+        {
+            runtime.SetGamingState(false);
+            using HttpResponseMessage remove = await client.DeleteAsync("/api/v2/semantic-index/repositories/" + alias);
+        }
+    }
+
+    [Fact]
+    public void Prepared_semantic_sync_cannot_publish_after_a_gaming_epoch_or_misclassify_caller_abort()
+    {
+        LocalRuntimeService runtime = _factory.Services.GetRequiredService<LocalRuntimeService>();
+        string repository = Path.Combine(_scratch, "prepared");
+        string state = Path.Combine(_scratch, "state");
+        Directory.CreateDirectory(repository);
+        Directory.CreateDirectory(state);
+        string source = Path.Combine(repository, "Report.cs");
+        var graph = new ContextGraphStore(state);
+        var index = new RepoIndexService(graph);
+        var owner = new SemanticIndexV2Service(state, index);
+        var request = new SemanticIndexSyncRequest { Aliases = ["prepared"], VerifyAllHashes = true };
+        using var caller = new CancellationTokenSource();
+
+        File.WriteAllText(source, "public class PreviousReport {}");
+        owner.Register(new RegisterSemanticRepositoryRequest { Alias = "prepared", RepositoryRoot = repository });
+        owner.Sync(request);
+        DateTime? previouslySynced = Assert.Single(owner.ListRepositories()).LastSyncedUtc;
+        File.WriteAllText(source, "public class UpdatedMonthlyReport {}");
+
+        void GamingEpoch()
+        {
+            runtime.SetGamingState(true);
+            runtime.SetGamingState(false);
+        }
+
+        try
+        {
+            IResult stopped = ProductV2Endpoints.SyncSemanticIndex(request, runtime, () =>
+                new SemanticIndexV2Service(state, index) { BeforePublishForTests = GamingEpoch }, CancellationToken.None);
+            Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<IStatusCodeHttpResult>(stopped).StatusCode);
+            Assert.Equal(previouslySynced, Assert.Single(owner.ListRepositories()).LastSyncedUtc);
+            Assert.Contains(graph.ListEntities("symbol"), item => item.Name == "PreviousReport");
+            Assert.DoesNotContain(graph.ListEntities("symbol"), item => item.Name == "UpdatedMonthlyReport");
+
+            Assert.ThrowsAny<OperationCanceledException>(() => ProductV2Endpoints.SyncSemanticIndex(request, runtime, () =>
+                new SemanticIndexV2Service(state, index)
+                {
+                    BeforePublishForTests = () => { caller.Cancel(); GamingEpoch(); }
+                }, caller.Token));
+            Assert.Equal(previouslySynced, Assert.Single(owner.ListRepositories()).LastSyncedUtc);
+
+            var fresh = ProductV2Endpoints.SyncSemanticIndex(request, runtime, () => owner, CancellationToken.None);
+            Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(fresh).StatusCode);
+            Assert.DoesNotContain(graph.ListEntities("symbol"), item => item.Name == "PreviousReport");
+            Assert.Contains(graph.ListEntities("symbol"), item => item.Name == "UpdatedMonthlyReport");
+        }
+        finally { runtime.SetGamingState(false); }
     }
 
     [Fact]

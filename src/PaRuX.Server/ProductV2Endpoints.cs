@@ -312,15 +312,10 @@ public static class ProductV2Endpoints
         }).RequireDesktopOwner();
 
         app.MapPost("/api/v2/semantic-index/sync", (
-            SemanticIndexSyncRequest request, HttpContext context, RepoIndexService index, EmbeddingService embeddings) =>
-        {
-            try { return Results.Ok(new SemanticIndexV2Service(index, embeddings).Sync(request, context.RequestAborted)); }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
-            catch (SemanticIndexV2Service.SyncSupersededException ex)
-            { return Results.Conflict(new { error = "semantic_index_sync_superseded", message = ex.Message }); }
-            catch (Exception ex) when (ex is InvalidDataException or ArgumentException or DirectoryNotFoundException or IOException)
-            { return Results.BadRequest(new { error = ex.Message }); }
-        }).RequireDesktopOwner();
+            SemanticIndexSyncRequest request, HttpContext context, RepoIndexService index, EmbeddingService embeddings,
+            LocalRuntimeService runtime) =>
+            SyncSemanticIndex(request, runtime, () => new SemanticIndexV2Service(index, embeddings), context.RequestAborted))
+            .RequireDesktopOwner();
 
         app.MapPost("/api/v2/semantic-index/search", (
             SemanticIndexSearchRequest request, RepoIndexService index, EmbeddingService embeddings) =>
@@ -331,6 +326,34 @@ public static class ProductV2Endpoints
             { return Results.BadRequest(new { error = ex.Message }); }
         }).RequireDesktopOwner();
     }
+
+    internal static IResult SyncSemanticIndex(
+        SemanticIndexSyncRequest request, LocalRuntimeService runtime,
+        Func<SemanticIndexV2Service> createService, CancellationToken requestAborted)
+    {
+        // Capture the epoch before inspecting the marker. An enter/exit never makes
+        // an already admitted operation eligible again; a caller must retry explicitly.
+        CancellationToken gamingEpoch = runtime.GamingCancellationToken;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, gamingEpoch);
+        try
+        {
+            requestAborted.ThrowIfCancellationRequested();
+            if (runtime.GamingMode) return SemanticIndexGamingConflict();
+            linked.Token.ThrowIfCancellationRequested();
+            return Results.Ok(createService().Sync(request, linked.Token));
+        }
+        catch (OperationCanceledException) when (gamingEpoch.IsCancellationRequested && !requestAborted.IsCancellationRequested)
+        { return SemanticIndexGamingConflict(); }
+        catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+        catch (SemanticIndexV2Service.SyncSupersededException ex)
+        { return Results.Conflict(new { error = "semantic_index_sync_superseded", message = ex.Message }); }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or DirectoryNotFoundException or IOException)
+        { return Results.BadRequest(new { error = ex.Message }); }
+    }
+
+    private static IResult SemanticIndexGamingConflict() => GamingHardOff.Conflict(
+        new UnavailableDuringGamingException(
+            "Repository indexing was deferred or interrupted by Gaming Mode. Retry after leaving Gaming Mode."));
 
     /// <summary>Explicit restore opt-in: <c>?allowIncompleteRollbackSnapshot=true</c>.</summary>
     internal static bool AllowIncompleteRollbackSnapshot(HttpContext context) =>

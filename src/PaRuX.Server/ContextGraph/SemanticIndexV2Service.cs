@@ -255,11 +255,13 @@ ON CONFLICT(alias) DO UPDATE SET
     public SemanticIndexSyncResponse Sync(SemanticIndexSyncRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
         List<SyncSnapshot> snapshots = new();
         try
         {
             lock (Gate)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 using SqliteConnection connection = Open();
                 foreach (SemanticRepositoryRegistrationDto item in SelectRepositories(ListInternal(connection), request.Aliases))
                 {
@@ -414,7 +416,7 @@ ON CONFLICT(alias) DO UPDATE SET
             }
 
             synced = DateTime.UtcNow;
-            PersistManifest(repository.Alias, current, manifestUpserts, removed, synced, full);
+            PersistManifest(repository.Alias, current, manifestUpserts, removed, synced, full, cancellationToken);
         }
         return new SemanticRepositorySyncResult
         {
@@ -483,10 +485,12 @@ ON CONFLICT(alias) DO UPDATE SET
         IReadOnlyCollection<string> upserts,
         IReadOnlyCollection<string> removed,
         DateTime synced,
-        bool full)
+        bool full,
+        CancellationToken cancellationToken)
     {
         lock (Gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
 
@@ -502,6 +506,7 @@ ON CONFLICT(alias) DO UPDATE SET
             {
                 foreach (string relative in removed)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     using SqliteCommand delete = connection.CreateCommand();
                     delete.Transaction = transaction;
                     delete.CommandText = "DELETE FROM semantic_files WHERE alias=$alias AND relative_path=$path;";
@@ -514,6 +519,7 @@ ON CONFLICT(alias) DO UPDATE SET
             IEnumerable<string> pathsToWrite = full ? current.Keys : upserts;
             foreach (string relative in pathsToWrite)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!current.TryGetValue(relative, out FileFingerprint? fingerprint)) continue;
                 using SqliteCommand insert = connection.CreateCommand();
                 insert.Transaction = transaction;
@@ -547,6 +553,8 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
                 update.Parameters.AddWithValue("$alias", alias);
                 update.ExecuteNonQuery();
             }
+            // Leave the earlier pending journal/full-rebuild marker intact on rollback.
+            cancellationToken.ThrowIfCancellationRequested();
             transaction.Commit();
         }
     }
