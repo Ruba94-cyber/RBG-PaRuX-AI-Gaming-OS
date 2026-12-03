@@ -54,6 +54,21 @@ try {
     $coverage = Read-PaRuXTrxEvidence -Path $fixture -RequiredClasses @('CoreTests', 'ConsoleTests', 'UnselectedTests')
     Assert-Equal $coverage.status 'FAIL' 'successful partial selection cannot pass'
     Assert-Equal ($coverage.missingRequiredClasses -join ',') 'ConsoleTests,UnselectedTests' 'class misses'
+    $xml = (Get-Content -LiteralPath $fixture -Raw).Replace('notExecuted="1"', 'notExecuted="0"')
+    Set-Content -LiteralPath $fixture -Encoding UTF8 -Value $xml
+    $observed = Read-PaRuXTrxEvidence -Path $fixture -RequiredClasses @('CoreTests', 'ArchiveTests')
+    Assert-Equal $observed.status 'PASS' 'valid executed subset with VSTest skip-counter underreport'
+    Assert-Equal $observed.notExecuted 1 'true skip remains visible to RequireAllExecuted'
+    Assert-Equal $observed.reportedNotExecuted 0 'original runner skip value retained'
+    Assert-Equal (Read-PaRuXTrxEvidence -Path $fixture -RequiredClasses @('ConsoleTests')).status 'FAIL' 'skipped required class cannot pass'
+    Set-Content -LiteralPath $fixture -Encoding UTF8 -Value ($xml.Replace('outcome="NotExecuted"', 'outcome="Passed"'))
+    $inconsistent = $false
+    try { Read-PaRuXTrxEvidence -Path $fixture | Out-Null } catch { $inconsistent = $true }
+    Assert-Equal $inconsistent $true 'missing explicit skip rows cannot repair evidence'
+    Set-Content -LiteralPath $fixture -Encoding UTF8 -Value ($xml.Replace('outcome="Passed" testName="PaRuX.Readiness.ArchiveTests', 'outcome="Failed" testName="PaRuX.Readiness.ArchiveTests'))
+    $inconsistent = $false
+    try { Read-PaRuXTrxEvidence -Path $fixture | Out-Null } catch { $inconsistent = $true }
+    Assert-Equal $inconsistent $true 'inconsistent pass rows cannot repair evidence'
     Write-Host 'TRX evidence tests: PASS'
 } finally {
     Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue

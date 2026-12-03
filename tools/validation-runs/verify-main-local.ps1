@@ -136,7 +136,10 @@ try {
         'ScopedEmulatorRestoreJournalTests', 'PortableGameInstallCleanupTests',
         'ManagedSourceArchiveCorrectnessTests', 'KnowledgeReembedStopBoundaryTests',
         'KnowledgeAutoRecoveryTests', 'CandidateEvaluationCancellationStorageTests',
-        'CompatErrorMatrixTests', 'ChatProxyBoundedStreamTests'
+        'CompatErrorMatrixTests', 'ChatProxyBoundedStreamTests', 'KnowledgeIndexGamingPauseTests',
+        'KnowledgeReembedGamingBoundaryTests', 'KnowledgeFolderJobOwnershipTests', 'KnowledgeSpreadsheetHeaderTests',
+        'NativeTorrentQueueRecoveryTests', 'ManualGamePadSessionBridgeTests', 'ManualGamePadSessionPolicyTests',
+        'GameModDropInRestoreInventoryTests', 'GameModDropInExecutableInventoryTests', 'StreamingModeIntegrationTests'
     )
     Assert-DiscoveredTests 'Focused integration regressions' @(
         $focusedClasses | ForEach-Object { ".$_." }
@@ -174,7 +177,7 @@ try {
         Invoke-Checked 'Restore WinUI UI tests' @('restore', $uiTests, '-p:Platform=x64', '--nologo')
         Invoke-VerifiedSuite 'WinUI UI smoke tests (interactive desktop only)' 'ui' 'ui-smoke.trx' @(
             'test', $uiTests, '-c', 'Release', '-p:Platform=x64', '--no-restore'
-        )
+        ) -RequiredClasses @('SignInAppListUiTests')
     }
 
     if ($results.sourceCommit) {

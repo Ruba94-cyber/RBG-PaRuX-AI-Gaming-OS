@@ -36,9 +36,26 @@ function Read-PaRuXTrxEvidence {
         }
         $result[$field] = $value
     }
-    if ($result.passed -gt $result.executed -or $result.executed -gt $result.total -or
-        $result.notExecuted -ne ($result.total - $result.executed)) {
+    if ($result.passed -gt $result.executed -or $result.executed -gt $result.total) {
         throw 'TRX result counters are inconsistent.'
+    }
+    $unexecuted = $result.total - $result.executed
+    $result['reportedNotExecuted'] = $result.notExecuted
+    $reportedSkippedRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="NotExecuted"]', $ns).Count
+    if ($reportedSkippedRows -gt $unexecuted) {
+        throw 'TRX explicitly skipped rows exceed the result counters.'
+    }
+    if ($result.notExecuted -ne $unexecuted) {
+        # Some VSTest/xUnit reports have notExecuted=0 but still provide every
+        # result row, including explicit NotExecuted entries. Do not discard
+        # these skips or correct any other counter mismatch by assumption.
+        $resultRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult', $ns)
+        $passingRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns).Count
+        if ($result.notExecuted -ne 0 -or $reportedSkippedRows -ne $unexecuted -or
+            $resultRows.Count -ne $result.total -or $passingRows -ne $result.passed) {
+            throw 'TRX result counters are inconsistent.'
+        }
+        $result['notExecuted'] = $unexecuted
     }
 
     $result['outcome'] = $summary.GetAttribute('outcome')
