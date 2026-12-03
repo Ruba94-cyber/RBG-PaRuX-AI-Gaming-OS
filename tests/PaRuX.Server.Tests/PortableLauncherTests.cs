@@ -60,14 +60,14 @@ public sealed class PortableLauncherTests : IDisposable
     public void A_launcher_that_sits_in_a_legacy_flat_folder_does_not_run_a_sibling_PaRuX_exe()
     {
         // PaRuX.exe beside the launcher is the launcher itself in a real package; only app\PaRuX.exe counts.
-        File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), Path.Combine(_package, "PaRuX.exe"));
+        File.WriteAllText(Path.Combine(_package, "PaRuX.exe"), "Inert test fixture; not executable.");
         var messages = new List<string>();
 
         Assert.Equal(LauncherCore.ExitAppMissing, LauncherCore.Run(_package, new[] { "/c", "exit", "0" }, messages.Add));
         Assert.Single(messages);
     }
 
-    [Theory]
+    [WindowsLauncherTheory]
     [InlineData(0)]
     [InlineData(7)]
     [InlineData(2)]   // what "PaRuX.exe --exit" returns when no instance was running
@@ -83,7 +83,7 @@ public sealed class PortableLauncherTests : IDisposable
         Assert.Empty(messages);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows child argument semantics.")]
     public void Arguments_with_spaces_reach_the_application_as_one_argument()
     {
         string package = PackageWithFakeApp();
@@ -94,7 +94,7 @@ public sealed class PortableLauncherTests : IDisposable
         Assert.Equal(9, exit);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows child working-directory semantics.")]
     public void The_application_starts_with_app_as_its_working_directory()
     {
         string package = PackageWithFakeApp();
@@ -105,7 +105,7 @@ public sealed class PortableLauncherTests : IDisposable
         Assert.Equal(11, exit);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows Job Object and an owned fixture child.")]
     public void The_job_object_kills_the_child_when_the_last_handle_closes()
     {
         string ping = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "ping.exe");
@@ -160,6 +160,15 @@ public sealed class PortableLauncherTests : IDisposable
         string versionTest = File.ReadAllText(Path.Combine(root, "tests", "PaRuX.Server.Tests", "ReleaseVersionSourceContractTests.cs"));
         Assert.Contains("PaRuX.Launcher", versionTest, StringComparison.Ordinal);
         Assert.Contains("PaRuX.Launcher", File.ReadAllText(Path.Combine(root, "PaRuX.sln")), StringComparison.Ordinal);
+    }
+
+    private sealed class WindowsLauncherTheoryAttribute : TheoryAttribute
+    {
+        public WindowsLauncherTheoryAttribute()
+        {
+            if (!OperatingSystem.IsWindows())
+                Skip = "Requires native Windows child exit-code propagation.";
+        }
     }
 
     private static string RepoRoot()

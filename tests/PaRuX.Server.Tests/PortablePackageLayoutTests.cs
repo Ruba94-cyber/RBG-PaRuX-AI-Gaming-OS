@@ -7,7 +7,7 @@ namespace PaRuX.Server.Tests;
 /// <summary>
 /// The layered portable layout contract: the ZIP root folder holds ONLY PaRuX.exe plus app, PaRuXData, docs
 /// and launchers. The rule lives in scripts/portable-layout.ps1 and is used by BOTH builders to verify the
-/// finished archive, so it is executed here for real (Windows PowerShell), not just read as text.
+/// finished archive, so it is executed here for real (Windows PowerShell on Windows, PowerShell 7 elsewhere), not just read as text.
 /// </summary>
 public sealed class PortablePackageLayoutTests
 {
@@ -177,29 +177,54 @@ public sealed class PortablePackageLayoutTests
 
     private static string RunPowerShell(string command, bool expectFailure)
     {
+        bool windows = OperatingSystem.IsWindows();
+        string? executable = windows
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe")
+            : (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator)
+                .Where(Path.IsPathFullyQualified)
+                .Select(root => Path.Combine(root, "pwsh"))
+                .FirstOrDefault(File.Exists);
+        Assert.True(executable is not null && File.Exists(executable),
+            "Package layout fixtures require Windows PowerShell on Windows or trusted PowerShell 7 on PATH.");
         string layout = Path.Combine(RepoRoot(), "scripts", "portable-layout.ps1");
-        string script = ". '" + layout.Replace("'", "''") + "'\r\n$ErrorActionPreference = 'Stop'\r\ntry { " + command + " } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 7 }\r\n";
+        string requireVersion = windows ? string.Empty :
+            "if ($PSVersionTable.PSVersion.Major -ne 7) { throw 'Package layout fixtures require PowerShell 7.' }\r\n";
+        string script = "$ErrorActionPreference = 'Stop'\r\n" + requireVersion + ". '" + layout.Replace("'", "''") +
+            "'\r\ntry { " + command + " } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 7 }\r\n";
         string file = Path.Combine(Path.GetTempPath(), "parux-layout-test-" + Guid.NewGuid().ToString("N") + ".ps1");
         File.WriteAllText(file, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         try
         {
-            string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-            var info = new ProcessStartInfo(exe)
+            var info = new ProcessStartInfo(executable!)
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
-            foreach (string a in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file }) info.ArgumentList.Add(a);
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-NonInteractive");
+            if (windows)
+            {
+                // Existing Windows-only local generated-fixture invocation.
+                info.ArgumentList.Add("-ExecutionPolicy");
+                info.ArgumentList.Add("Bypass");
+            }
+            info.ArgumentList.Add("-File");
+            info.ArgumentList.Add(file);
             using Process process = Process.Start(info)!;
             Task<string> stdout = process.StandardOutput.ReadToEndAsync();
             Task<string> stderr = process.StandardError.ReadToEndAsync();
-            Assert.True(process.WaitForExit(60_000), "PowerShell did not finish.");
-            string combined = stdout.Result + stderr.Result;
-            if (expectFailure) Assert.NotEqual(0, process.ExitCode);
-            else Assert.True(process.ExitCode == 0, "PowerShell failed: " + combined);
-            return expectFailure ? combined : stdout.Result;
+            if (!process.WaitForExit(60_000))
+            {
+                try { process.Kill(); } catch (InvalidOperationException) { }
+                Assert.Fail("PowerShell did not finish.");
+            }
+            string output = stdout.GetAwaiter().GetResult();
+            string combined = output + stderr.GetAwaiter().GetResult();
+            Assert.True(process.ExitCode == (expectFailure ? 7 : 0),
+                "PowerShell returned an unexpected exit code: " + combined);
+            return expectFailure ? combined : output;
         }
         finally { File.Delete(file); }
     }
