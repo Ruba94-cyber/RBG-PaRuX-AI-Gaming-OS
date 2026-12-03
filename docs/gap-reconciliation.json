@@ -404,5 +404,47 @@
     "review_commit": "3c4b1c9d89e44c7da6b493b93ac0af79dbec4a71",
     "evidence": "Bounded PCM transport and coordinator, SDK-compiled unselected WinRT sink, and opt-in exact-source Windows speaker fixture exist. Linux tests exercise the portable coordinator; Windows test correctly returned BLOCKED, and the Settings consumer remains buffered.",
     "next_action": "Run native speaker/latency verification and wire live streaming/explicit barge-in only after observable native completion and cancellation."
+  },
+  {
+    "id": "AUD-20261201-a537b3cdb4d71174",
+    "status": "OPEN",
+    "review_commit": "65afbb76e9ddb83faf0de39ba586ad32263bebf4",
+    "evidence": "Release Linux scoped tests exercise temporary portable package writes, owner metadata removal, late Gaming and cleanup after real local JSON write failure. This is not two actual Windows installed games or a disposable volume quota run.",
+    "next_action": "Exercise two managed real Windows installer lifecycles and a disposable-volume quota with the expected exact ZIP hashes; verify partial cleanup, first launch and no leftover files."
+  },
+  {
+    "id": "AUD-20261201-c9c5763cfdca3197",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "ad90b3e52673c66c59abce9f446cd17a4b6f3caa",
+    "evidence": "The five gateway surfaces including both Ollama streaming modes reject an unframed terminal, invalid terminal reason and provider error with an explicit failure; all twenty red/green compatibility regressions pass, without a real provider. Published capability boundaries remain explicit.",
+    "next_action": "Repeat supported flows with the official client against the exact live Core local backend and verify cancellation recovery and vision; do not claim unsupported streaming tools."
+  },
+  {
+    "id": "AUD-20261201-1d6dae4526514a8f",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "ad90b3e52673c66c59abce9f446cd17a4b6f3caa",
+    "evidence": "Current executable Core fixtures cover framed versus truncated terminal data and explicit provider errors; broad exact 7dd7 graph includes 20 cases within 1,362 passing managed tests. Typed Ollama NDJSON errors do not leak provider text.",
+    "next_action": "Rerun live client tool/result, vision, structured output, timeout and status parity on the current package."
+  },
+  {
+    "id": "AUD-20261201-629475a01b5761cd",
+    "status": "OPEN",
+    "review_commit": "7dd7bbb496c851948bf6d5c6bacb76e19700ed44",
+    "evidence": "Current Linux HTTP fixtures cover all five formats, but the provider is inert. Historical official Ollama-client checks on older commits are not acceptance of this source.",
+    "next_action": "Run the official client against the exact candidate with a real local model and a vision-capable model, and verify Stop plus processing the next turn."
+  },
+  {
+    "id": "AUD-20261201-3295da77e8f3b258",
+    "status": "OPEN",
+    "review_commit": "da07c7f1ecc6e95c0a3cba29f37b346bbf105135",
+    "evidence": "The production evaluator now signals Stop even if the history store was already unavailable. A 90-case local Linux scope verifies this behavior and preserved existing records; no runtime model evaluation or hardware telemetry was collected.",
+    "next_action": "Run real GPU Candidate evaluation in current package against the exact revision/hash and verify quality, telemetry and durable eligibility separately."
+  },
+  {
+    "id": "AUD-20261201-e1d631efa11c3960",
+    "status": "OPEN",
+    "review_commit": "63a3581c26272f1bbb5a795b840014866bc3f8a7",
+    "evidence": "Corporate Document Search had a real workspace keyboard lookup gap. Corrected and supported by 33 source-linked policy tests including three failing on the unchanged base. Live theme, Windows keyboard focus and UI Automation have not been run.",
+    "next_action": "Verify keyboard-only focus through all modes plus high contrast, 100/125/150% scaling, layouts and controller focus on native WinUI."
   }
 ]
