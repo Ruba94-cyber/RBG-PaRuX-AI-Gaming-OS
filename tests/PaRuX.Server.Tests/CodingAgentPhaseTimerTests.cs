@@ -188,17 +188,70 @@ public sealed class CodingAgentReadBatchTests
     [Fact]
     public async Task Synchronous_blocking_items_really_run_in_parallel()
     {
-        var items = Enumerable.Range(0, 4).Select(i => Read("f" + i)).ToList();
-        int active = 0, peak = 0;
-        await CodingAgentReadBatch.ExecuteAsync(items, (item, ct) =>
+        var items = new[] { Read("first"), Read("second") };
+        using var entered = new CountdownEvent(items.Length);
+        int overlapped = 0;
+
+        var results = await CodingAgentReadBatch.ExecuteAsync(items, (item, ct) =>
         {
-            int now = Interlocked.Increment(ref active);
-            int seen; while ((seen = Volatile.Read(ref peak)) < now && Interlocked.CompareExchange(ref peak, now, seen) != seen) { }
-            Thread.Sleep(200); // synchronous, like grep/glob/list/range reads
-            Interlocked.Decrement(ref active);
+            // Both synchronous prefixes must actually enter before either one can complete.
+            // The timeout only lets a broken serial implementation finish, not decide overlap.
+            entered.Signal();
+            if (entered.Wait(TimeSpan.FromSeconds(5), ct))
+                Interlocked.Increment(ref overlapped);
             return Task.FromResult(new CodingBatchReadResult(item.Path, "ok"));
         }, CancellationToken.None);
-        Assert.True(peak >= 2, "peak concurrency " + peak);
+
+        Assert.Equal(items.Select(item => item.Path), results.Select(result => result.Description));
+        Assert.Equal(items.Length, overlapped);
+    }
+
+    [Fact]
+    public async Task Cancelling_saturated_reads_does_not_start_items_from_another_batch_waiting_for_a_permit()
+    {
+        var items = Enumerable.Range(0, CodingAgentReadBatch.MaxConcurrency)
+            .Select(i => Read("f" + i)).ToList();
+        using var cts = new CancellationTokenSource();
+        using var release = new ManualResetEventSlim();
+        var saturated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int started = 0;
+        Task<CodingBatchReadResult> ReadFixture(CodingBatchReadItem item, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref started) == CodingAgentReadBatch.MaxConcurrency)
+                saturated.TrySetResult();
+            release.Wait(ct);
+            return Task.FromResult(new CodingBatchReadResult(item.Path, "ok"));
+        }
+
+        var first = CodingAgentReadBatch.ExecuteAsync(items, ReadFixture, cts.Token);
+        Task<IReadOnlyList<CodingBatchReadResult>>? second = null;
+        try
+        {
+            await saturated.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            second = CodingAgentReadBatch.ExecuteAsync(new[] { Read("other-batch") }, ReadFixture, cts.Token);
+            Assert.Equal(CodingAgentReadBatch.MaxConcurrency, Volatile.Read(ref started));
+        }
+        finally
+        {
+            cts.Cancel();
+            release.Set();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            if (second != null)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
+        }
+        Assert.Equal(CodingAgentReadBatch.MaxConcurrency, started);
+
+        using var nextEntered = new CountdownEvent(CodingAgentReadBatch.MaxConcurrency);
+        int nextOverlapped = 0;
+        var next = await CodingAgentReadBatch.ExecuteAsync(items, (item, ct) =>
+        {
+            nextEntered.Signal();
+            if (nextEntered.Wait(TimeSpan.FromSeconds(5), ct))
+                Interlocked.Increment(ref nextOverlapped);
+            return Task.FromResult(new CodingBatchReadResult(item.Path, "ok"));
+        }, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(items.Count, next.Count);
+        Assert.Equal(CodingAgentReadBatch.MaxConcurrency, nextOverlapped);
     }
 
     [Fact]

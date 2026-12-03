@@ -36,6 +36,10 @@ namespace PaRuX.Services
         public const int MaxConcurrency = 4;
         public const int MaxTotalObservationChars = 24_000;
 
+        // One process-wide permit pool: simultaneous batches must not multiply the number
+        // of dedicated workers used for synchronously blocking read prefixes.
+        private static readonly SemaphoreSlim WorkerSlots = new(MaxConcurrency, MaxConcurrency);
+
         private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
         {
             "read_file", "read_file_range", "read_file_lines", "grep_search", "glob_search", "list_directory"
@@ -88,16 +92,23 @@ namespace PaRuX.Services
             CancellationToken ct)
         {
             var results = new CodingBatchReadResult[items.Count];
-            using var gate = new SemaphoreSlim(MaxConcurrency);
             IEnumerable<Task> tasks = items.Select(async (item, index) =>
             {
-                await gate.WaitAsync(ct).ConfigureAwait(false);
+                await WorkerSlots.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
                     ct.ThrowIfCancellationRequested();
-                    // Task.Run: grep/glob/list/range reads do synchronous file IO, so without a thread hop
-                    // the "concurrent" items would run one after another.
-                    results[index] = await Task.Run(() => executeOne(item, ct), ct).ConfigureAwait(false);
+                    // Grep/glob/list/range can block before the first await. Start only that prefix
+                    // on a dedicated worker so a constrained shared pool does not serialize the reads.
+                    // After suspension the async tail uses its usual scheduling; its permit still counts.
+                    CodingBatchReadResult result = await Task.Factory.StartNew(() =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        return executeOne(item, ct);
+                    }, ct, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,
+                        TaskScheduler.Default).Unwrap().ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    results[index] = result;
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
@@ -106,9 +117,10 @@ namespace PaRuX.Services
                         item.Action + " \"" + (string.IsNullOrEmpty(item.Path) ? item.Pattern : item.Path) + "\" (failed)",
                         "(" + ex.GetType().Name + ": " + ex.Message + ")");
                 }
-                finally { gate.Release(); }
+                finally { WorkerSlots.Release(); }
             }).ToList();
             await Task.WhenAll(tasks).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             return results;
         }
 
