@@ -194,13 +194,14 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 GameTorrentFile torrentFile = GameDownloadSourceValidator.ValidateTorrentFile(request.Url);
                 target = torrentFile.FullPath;
                 infoHash = torrentFile.InfoHashHex;
-                source = "torrent-file/" + (SafeFileName(Path.GetFileName(torrentFile.FullPath)) ?? "file");
+                source = "torrent-file";
                 defaultName = torrentFile.Name;
                 break;
             default:
                 url = ValidateUrl(request.Url);
                 target = url.AbsoluteUri;
-                source = url.Host + url.AbsolutePath;
+                // Signed URLs may carry credentials in path segments, not just in the query.
+                source = url.Host;
                 defaultName = Path.GetFileName(Uri.UnescapeDataString(url.AbsolutePath));
                 break;
         }
@@ -853,7 +854,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                     var job = new GameDownloadJob
                     {
                         Id = saved.Id, Kind = GameDownloadKinds.Http, Url = url,
-                        Target = url.AbsoluteUri, Source = url.Host + url.AbsolutePath,
+                        Target = url.AbsoluteUri, Source = url.Host,
                         Directory = directory, FileName = saved.FileName,
                         ExpectedSha256 = saved.ExpectedSha256, Priority = Math.Clamp(saved.Priority, -10, 10),
                         CreatedUtc = saved.CreatedUtc, State = GameDownloadStates.Paused, UserPause = true,
@@ -946,8 +947,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 _entries.Add(new GameDownloadJob
                 {
                     Id = job.Id, Kind = job.Kind, Target = job.Target,
-                    Source = job.Kind == GameDownloadKinds.Magnet ? "magnet/" + job.InfoHash
-                        : "torrent-file/" + (SafeFileName(Path.GetFileName(job.Target)) ?? "file"),
+                    Source = job.Kind == GameDownloadKinds.Magnet ? "magnet/" + job.InfoHash : "torrent-file",
                     FileName = job.FileName, Directory = job.Directory,
                     InfoHash = job.InfoHash, ChosenTransport = _nativeTorrent,
                     ExpectedSha256 = job.ExpectedSha256, Priority = Math.Clamp(job.Priority, -10, 10),
@@ -1001,6 +1001,13 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     private void SaveHistory()
     {
         if (_historyPath is null) return;
+        SaveTerminalHistory(_historyPath);
+        SaveNativeTorrentRecovery();
+        SaveHttpRecovery();
+    }
+
+    private void SaveTerminalHistory(string historyPath)
+    {
         try
         {
             var items = _entries.Where(x => GameDownloadStates.IsTerminal(x.State)).OrderByDescending(x => x.FinishedUtc).Take(MaxHistory)
@@ -1008,14 +1015,26 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                     x.Priority, x.IntegrityChecked, x.VerifiedSha256, x.CreatedUtc, x.FinishedUtc,
                     x.PostInstallState == GamePostInstallStates.Installing ? GamePostInstallStates.Interrupted : x.PostInstallState,
                     x.PostInstallMessage)).ToList();
-            Directory.CreateDirectory(Path.GetDirectoryName(_historyPath)!);
-            string temp = _historyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            Directory.CreateDirectory(Path.GetDirectoryName(historyPath)!);
+            string temp = historyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(items));
-            File.Move(temp, _historyPath, overwrite: true);
+            File.Move(temp, historyPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        SaveNativeTorrentRecovery();
-        SaveHttpRecovery();
+    }
+
+    private static string HistoryDisplaySource(string? source)
+    {
+        if (string.IsNullOrWhiteSpace(source) || source.Length > 2048)
+            return "unknown source";
+        if (source.StartsWith("magnet/", StringComparison.Ordinal) &&
+            source.Length == 47 && source.AsSpan(7).IndexOfAnyExcept("0123456789abcdefABCDEF".AsSpan()) == -1)
+            return source;
+        if (source.StartsWith("torrent-file/", StringComparison.Ordinal))
+            return "torrent-file";
+        int separator = source.IndexOf('/');
+        string host = separator == -1 ? source : source[..separator];
+        return Uri.CheckHostName(host) != UriHostNameType.Unknown ? host : "unknown source";
     }
 
     private void LoadHistory()
@@ -1026,12 +1045,15 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         {
             if (_historyPath is null || !File.Exists(_historyPath) || new FileInfo(_historyPath).Length > 4 * 1024 * 1024) return;
             var items = JsonSerializer.Deserialize<List<HistoryItem>>(File.ReadAllText(_historyPath)) ?? new();
+            bool redacted = false;
             foreach (HistoryItem h in items.Take(MaxHistory))
             {
-                if (!GameDownloadStates.IsTerminal(h.State)) continue;
+                if (h is null || !GameDownloadStates.IsTerminal(h.State)) continue;
+                string source = HistoryDisplaySource(h.Source);
+                redacted |= !string.Equals(source, h.Source, StringComparison.Ordinal);
                 _entries.Add(new GameDownloadJob
                 {
-                    Id = h.Id, Kind = GameDownloadKinds.Http, Target = string.Empty, Source = h.Source, FileName = h.FileName, Directory = string.Empty, Priority = h.Priority,
+                    Id = h.Id, Kind = GameDownloadKinds.Http, Target = string.Empty, Source = source, FileName = h.FileName, Directory = string.Empty, Priority = h.Priority,
                     CreatedUtc = h.CreatedUtc, State = h.State, Reason = h.Reason, BytesDone = h.BytesDone, TotalBytes = h.TotalBytes,
                     IntegrityChecked = h.IntegrityChecked, VerifiedSha256 = h.VerifiedSha256, FinishedUtc = h.FinishedUtc,
                     PostInstallState = h.PostInstallState == GamePostInstallStates.Installing
@@ -1039,6 +1061,8 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                     PostInstallMessage = h.PostInstallMessage,
                 });
             }
+            // Rewrite only terminal history; active jobs have not been loaded yet.
+            if (redacted) SaveTerminalHistory(_historyPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
     }

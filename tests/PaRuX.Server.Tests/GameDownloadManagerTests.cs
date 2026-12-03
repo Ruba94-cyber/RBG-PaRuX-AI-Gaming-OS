@@ -864,18 +864,22 @@ public sealed class GameDownloadManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task History_keeps_finished_jobs_without_query_strings_and_can_be_cleared()
+    public async Task Finished_history_redacts_signed_path_and_query_and_can_be_cleared()
     {
         _server.Data = Bytes(5_000);
         string history = Path.Combine(_dir, "history.json");
         string id;
         using (var m = Make(history: history))
         {
-            id = m.Enqueue(new(_server.Url("file.bin?token=SECRET"), _dir)).Id;
+            string link = _server.Url("PRIVATE-PATH/file.bin?token=SECRET");
+            var queued = m.Enqueue(new(link, _dir));
+            Assert.Equal(new Uri(link).Host, queued.Source);
+            id = queued.Id;
             await WaitFor(m, id, GameDownloadStates.Completed);
         }
         string saved = File.ReadAllText(history);
         Assert.DoesNotContain("SECRET", saved);
+        Assert.DoesNotContain("PRIVATE-PATH", saved);
         Assert.DoesNotContain("token", saved);
 
         using var reopened = Make(history: history);
@@ -884,5 +888,32 @@ public sealed class GameDownloadManagerTests : IDisposable
         Assert.DoesNotContain("SECRET", dto.Source);
         Assert.True(reopened.CancelOrRemove(id));
         Assert.Empty(reopened.List());
+    }
+
+    [Fact]
+    public async Task Reload_migrates_legacy_history_path_to_host_without_removing_the_entry()
+    {
+        _server.Data = Bytes(5_000);
+        string history = Path.Combine(_dir, "history-for-migration.json");
+        string link = _server.Url("file.bin");
+        string host = new Uri(link).Host;
+        string id;
+        using (var manager = Make(history: history))
+        {
+            id = manager.Enqueue(new(link, _dir)).Id;
+            await WaitFor(manager, id, GameDownloadStates.Completed);
+        }
+        var rows = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(history))!.AsArray();
+        rows[0]!.AsObject()["Source"] = host + "/old-private-path/file.bin";
+        rows.Add(null);
+        File.WriteAllText(history, rows.ToJsonString());
+
+        using var reopened = Make(history: history);
+        var entry = Assert.Single(reopened.List());
+        Assert.Equal(id, entry.Id);
+        Assert.Equal(host, entry.Source);
+        Assert.Equal(GameDownloadStates.Completed, entry.State);
+        Assert.DoesNotContain("old-private-path", File.ReadAllText(history));
+        Assert.True(File.Exists(Path.Combine(_dir, "file.bin")));
     }
 }

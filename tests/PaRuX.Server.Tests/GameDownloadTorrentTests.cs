@@ -421,7 +421,7 @@ public sealed class GameDownloadTorrentTests : IDisposable
         _client.Exists = false; _client.Deleted = false;
         var b = manager.Enqueue(new(torrentPath, _dir, FileName: "b.bin", Kind: GameDownloadKinds.TorrentFile));
         // The fake client reports the magnet's hash; use the torrent's own hash for this second job.
-        Assert.StartsWith("torrent-file/", b.Source);
+        Assert.Equal("torrent-file", b.Source);
         Assert.DoesNotContain(_dir, b.Source);
         await Task.Delay(50);
         string text = await File.ReadAllTextAsync(history);
