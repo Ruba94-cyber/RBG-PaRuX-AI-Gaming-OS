@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -43,6 +46,51 @@ public sealed class MobileRuntimeDocumentEndpointTests : IClassFixture<ApiSecuri
         if (method == "POST") request.Content = JsonContent.Create(new { });
         using HttpResponseMessage response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Authorized_uploads_of_same_name_publish_distinct_complete_files_in_exact_inbox()
+    {
+        // Safety of the fixture: the module has isolated the data root from any real profile.
+        string root = Path.GetFullPath(PaRuXDataRoot.Path);
+        Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), root, StringComparison.OrdinalIgnoreCase);
+        string fileName = "mobile-fixture-" + Guid.NewGuid().ToString("N") + ".txt";
+        byte[] first = Encoding.UTF8.GetBytes("Inert first document for a temporary fixture.");
+        byte[] second = Encoding.UTF8.GetBytes("Inert second document for a temporary fixture.");
+        const string path = "/api/v2/mobile/documents";
+        using HttpClient client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-PaRuX-Token", _factory.Services.GetRequiredService<ServerState>().Token);
+        var uploads = await Task.WhenAll(client.PostAsJsonAsync(path, Upload(fileName, first)),
+            client.PostAsJsonAsync(path, Upload(fileName, second)));
+        try
+        {
+            string? folderSource = null;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < uploads.Length; i++)
+            {
+                using var response = uploads[i];
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var payload = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+                string name = payload.RootElement.GetProperty("fileName").GetString()!;
+                string sourceId = payload.RootElement.GetProperty("sourceId").GetString()!;
+                Assert.True(names.Add(name));
+                Assert.True(name == fileName || name == Path.GetFileNameWithoutExtension(fileName) + " (2).txt");
+                Assert.DoesNotContain(root, payload.RootElement.GetRawText(), StringComparison.Ordinal);
+                Assert.False(string.IsNullOrWhiteSpace(sourceId));
+                folderSource ??= sourceId;
+                Assert.Equal(folderSource, sourceId);
+                Assert.Equal(i == 0 ? first : second, await File.ReadAllBytesAsync(
+                    Path.Combine(root, MobileRuntimeDocumentEndpoints.InboxFolderName, name)));
+            }
+            using var known = await client.GetAsync(path + "/" + folderSource + "/status");
+            Assert.Equal(HttpStatusCode.OK, known.StatusCode);
+            using var unknown = await client.GetAsync(path + "/" + Guid.NewGuid().ToString("N") + "/status");
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        }
+        finally
+        {
+            foreach (var upload in uploads) upload.Dispose();
+        }
     }
 
     [Fact]

@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using PaRuX.Contracts;
 using PaRuX.Server.Knowledge;
 
@@ -13,6 +16,10 @@ public static class MobileRuntimeDocumentEndpoints
 {
     public const string InboxFolderName = "phone-documents";
     public const int MaxDocumentBytes = 8 * 1024 * 1024;
+
+    internal const string StagingFolderName = ".phone-documents-staging";
+    private static readonly object FolderAdmissionGate = new();
+    private static readonly object SourceRegistrationGate = new();
 
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -81,17 +88,31 @@ public static class MobileRuntimeDocumentEndpoints
             if (!TryValidateUpload(request, out string safeName, out byte[] bytes, out string error))
                 return Results.BadRequest(new { error });
 
-            string inbox = Path.Combine(PaRuXDataRoot.Path, InboxFolderName);
-            Directory.CreateDirectory(inbox);
-            string target = UniquePath(inbox, safeName);
-            await File.WriteAllBytesAsync(target, bytes, ct);
+            string root = PaRuXDataRoot.Path;
+            string fileName;
+            try { fileName = await PublishUploadAsync(root, safeName, bytes, ct); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+                or EntryPointNotFoundException or DllNotFoundException or System.Security.SecurityException)
+            {
+                return Results.Json(new { error = "document_storage_unavailable" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
 
-            string inboxFull = Path.GetFullPath(inbox).TrimEnd('\\', '/');
-            RagSourceDto source = rag.ListSources().FirstOrDefault(s =>
-                string.Equals(Path.GetFullPath(s.FolderPath).TrimEnd('\\', '/'), inboxFull, StringComparison.OrdinalIgnoreCase))
-                ?? rag.AddSource(inbox);
-            bool started = knowledge.Start(source.Id);
-            return Results.Ok(new { fileName = Path.GetFileName(target), sourceId = source.Id, indexingStarted = started });
+            // Publication is already committed. Folder indexing is separate; an existing or
+            // queued folder job is never proof that this particular upload has been indexed.
+            var indexing = TryStartInboxIndexing(() =>
+            {
+                string inbox = Path.Combine(root, InboxFolderName);
+                string inboxFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(inbox));
+                lock (SourceRegistrationGate)
+                {
+                    return (rag.ListSources().FirstOrDefault(s =>
+                        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(s.FolderPath)), inboxFull,
+                            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                        ?? rag.AddSource(inbox)).Id;
+                }
+            }, knowledge.Start);
+            return Results.Ok(new { fileName, sourceId = indexing.SourceId, indexingStarted = indexing.Started });
         });
     }
 
@@ -143,18 +164,205 @@ public static class MobileRuntimeDocumentEndpoints
         return true;
     }
 
-    private static string UniquePath(string folder, string fileName)
+    internal static (string SourceId, bool Started) TryStartInboxIndexing(Func<string> register, Func<string, bool> start)
     {
-        string candidate = Path.Combine(folder, fileName);
-        if (!File.Exists(candidate)) return candidate;
-        string stem = Path.GetFileNameWithoutExtension(fileName), ext = Path.GetExtension(fileName);
-        for (int i = 2; i < 1000; i++)
+        string sourceId = string.Empty;
+        try
         {
-            candidate = Path.Combine(folder, $"{stem} ({i}){ext}");
-            if (!File.Exists(candidate)) return candidate;
+            sourceId = register();
+            return (sourceId, start(sourceId));
         }
-        return Path.Combine(folder, $"{stem}-{Guid.NewGuid():N}{ext}");
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("Mobile document saved; inbox indexing could not be requested: " + ex.GetType().Name);
+            return (sourceId, false);
+        }
     }
+
+    internal static async Task<string> PublishUploadAsync(string dataRoot, string fileName, byte[] bytes,
+        CancellationToken ct, Action? afterStagingForTests = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!Path.IsPathFullyQualified(dataRoot) || dataRoot.StartsWith(@"\\", StringComparison.Ordinal)
+            || bytes.Length is 0 or > MaxDocumentBytes || Path.GetFileName(fileName) != fileName
+            || fileName.Contains('\\') || fileName.Contains(':') || !AllowedExtensions.Contains(Path.GetExtension(fileName)))
+            throw new IOException("The mobile inbox publication request is invalid.");
+
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataRoot));
+        string inbox = Path.Combine(root, InboxFolderName);
+        string staging = Path.Combine(root, StagingFolderName);
+        lock (FolderAdmissionGate)
+        {
+            RequirePlainOwnedDirectory(root);
+            PrepareDirectory(inbox, needsPrivateAccess: false);
+            PrepareDirectory(staging, needsPrivateAccess: true);
+        }
+
+        string temporary = Path.Combine(staging, Guid.NewGuid().ToString("N") + ".partial");
+        bool ownsTemporary = false;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var options = new FileStreamOptions
+            {
+                Access = FileAccess.Write, Mode = FileMode.CreateNew, Share = FileShare.None,
+                Options = FileOptions.Asynchronous | FileOptions.WriteThrough
+            };
+            if (OperatingSystem.IsLinux())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            await using (var file = new FileStream(temporary, options))
+            {
+                ownsTemporary = true;
+                await file.WriteAsync(bytes, ct);
+                file.Flush(flushToDisk: true);
+            }
+
+            afterStagingForTests?.Invoke();
+            ct.ThrowIfCancellationRequested();
+            RequirePlainOwnedDirectory(inbox);
+            RequirePlainOwnedDirectory(staging);
+            RequirePrivateStaging(staging);
+
+            string stem = Path.GetFileNameWithoutExtension(fileName), ext = Path.GetExtension(fileName);
+            for (int n = 1; n <= 1000; n++)
+            {
+                string candidate = n == 1 ? fileName : $"{stem} ({n}){ext}";
+                string destination = Path.Combine(inbox, candidate);
+                ct.ThrowIfCancellationRequested();
+                if (TryPublishCreateOnly(temporary, destination))
+                    return candidate; // Do not observe request cancellation after committing this destination.
+            }
+            throw new IOException("No unused inbox file name is available.");
+        }
+        finally
+        {
+            if (ownsTemporary)
+            {
+                try
+                {
+                    RequirePlainOwnedDirectory(staging);
+                    if ((File.GetAttributes(temporary) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
+                        File.Delete(temporary);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+                    or EntryPointNotFoundException or DllNotFoundException or System.Security.SecurityException)
+                {
+                    // Cleanup is best effort, and must not change a successful commit to an error.
+                    // An unremoved staging link has a private .partial name outside the indexed inbox.
+                }
+            }
+        }
+    }
+
+    private static void PrepareDirectory(string path, bool needsPrivateAccess)
+    {
+        bool existed = Directory.Exists(path);
+        if (!existed)
+        {
+            if (OperatingSystem.IsLinux()) Directory.CreateDirectory(path,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            else Directory.CreateDirectory(path);
+        }
+        RequirePlainOwnedDirectory(path);
+        if (needsPrivateAccess && !existed && !LocalFileProtection.RestrictToCurrentUser(path))
+            throw new IOException("Private staging for the mobile inbox could not be created.");
+        if (needsPrivateAccess) RequirePrivateStaging(path);
+    }
+
+    private static void RequirePrivateStaging(string path)
+    {
+        if (!LocalFileProtection.IsRestricted(path) ||
+            (OperatingSystem.IsLinux() && (File.GetUnixFileMode(path) & (UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute)) != 0))
+            throw new IOException("Private staging for the mobile inbox could not be verified.");
+    }
+
+    private static void RequirePlainOwnedDirectory(string path)
+    {
+        if (path == Path.GetPathRoot(path)) throw new IOException("A private PaRuX data folder is required.");
+        string? volume = Path.GetPathRoot(path);
+        if (volume is null || new DriveInfo(volume).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+            throw new IOException("A local mobile inbox volume is required.");
+        var ancestors = new Stack<string>();
+        for (string? ancestor = path; ancestor != null; ancestor = Path.GetDirectoryName(ancestor))
+            ancestors.Push(ancestor);
+        while (ancestors.TryPop(out string? ancestor))
+            if ((File.GetAttributes(ancestor) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                throw new IOException("The mobile inbox requires plain owned folders.");
+
+        if (OperatingSystem.IsWindows())
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var me = identity.User ?? throw new IOException("The mobile inbox owner is unavailable.");
+            var acl = new DirectoryInfo(path).GetAccessControl();
+            var owner = (SecurityIdentifier?)acl.GetOwner(typeof(SecurityIdentifier));
+            // An elevated same-user creation may default its owner to the trusted local administrators group.
+            if (owner == null || (!owner.Equals(me) && !owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)))
+                throw new IOException("The mobile inbox owner is unavailable.");
+            const FileSystemRights mutation = FileSystemRights.Write | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
+                FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+            foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            {
+                var sid = (SecurityIdentifier)rule.IdentityReference;
+                if (rule.AccessControlType == AccessControlType.Allow && (rule.FileSystemRights & mutation) != 0 &&
+                    !sid.Equals(me) && !sid.IsWellKnown(WellKnownSidType.LocalSystemSid) &&
+                    !sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
+                    throw new IOException("The mobile inbox is writable outside the owner boundary.");
+            }
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            const uint typeModeUid = 0x000B;
+            // Linux statx has the same 256-byte UAPI layout on supported x64/arm64.
+            if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
+                LinuxStat(-100, path, 0x100, typeModeUid, out var stat) != 0 || (stat.Mask & typeModeUid) != typeModeUid ||
+                stat.Uid != LinuxEffectiveUid() || (stat.Mode & 0xF000) != 0x4000 || (stat.Mode & 0x12) != 0)
+                throw new IOException("The mobile inbox owner is unavailable or the folder is shared.");
+        }
+        else throw new PlatformNotSupportedException("Atomic mobile inbox publication is unsupported.");
+    }
+
+    private static bool TryPublishCreateOnly(string staged, string destination)
+    {
+        // A local hard-link publishes the flushed inode only if the destination does not
+        // exist. It cannot replace another upload or expose partially written bytes.
+        // Unsupported or cross-volume filesystems fail closed instead of copying to final.
+        if (OperatingSystem.IsWindows())
+        {
+            if (WindowsCreateHardLink(destination, staged, IntPtr.Zero)) return true;
+            int error = Marshal.GetLastPInvokeError();
+            if (error is 80 or 183 || Path.Exists(destination)) return false;
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            if (LinuxLink(staged, destination) == 0) return true;
+            if (Marshal.GetLastPInvokeError() == 17) return false; // EEXIST
+        }
+        throw new IOException("Atomic create-only publication of the mobile document is unavailable.");
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    private struct LinuxFileStat
+    {
+        [FieldOffset(0)] public uint Mask;
+        [FieldOffset(20)] public uint Uid;
+        [FieldOffset(28)] public ushort Mode;
+    }
+
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int LinuxStat(int dirFd, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags, uint mask, out LinuxFileStat info);
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint LinuxEffectiveUid();
+
+    [DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int LinuxLink([MarshalAs(UnmanagedType.LPUTF8Str)] string existing,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string destination);
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WindowsCreateHardLink(string newFileName, string existingFileName, IntPtr security);
 
     /// <summary>The phone-safe view of the text runtime: model file NAME only, never a path.</summary>
     internal static MobileRuntimeStatus ProjectRuntime(RuntimeManagerStatus status)
