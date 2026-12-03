@@ -49,7 +49,10 @@ internal sealed class ArchiveExtractor : StreamExtractor
         return parts.Count == 0 ? null : string.Join("/", parts);
     }
 
-    public override void Read(Stream stream, string fileName, ExtractionSink sink)
+    public override void Read(Stream stream, string fileName, ExtractionSink sink) =>
+        ReadMembers(fileName, sink, visit => Walk(stream, fileName, sink, visit));
+
+    internal static void ReadMembers(string fileName, ExtractionSink sink, Action<Func<Item, bool>> walk)
     {
         if (sink.ArchiveDepth >= MaxDepth) return;
         string outerPrefix = sink.Prefix ?? fileName;
@@ -61,6 +64,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
         var listing = new List<string>();
         int seen = 0, unsafeNames = 0, links = 0, failed = 0, suspicious = 0, tooDeep = 0;
         int pdfSizeLimited = 0, pdfPageLimited = 0, pdfWithoutText = 0, docxLimited = 0, pptxLimited = 0, xlsxLimited = 0, msgLimited = 0, msgWithoutBody = 0, legacyDocLimited = 0, legacyDocUnsupported = 0;
+        int legacyPptListed = 0;
         bool stopped = false, stoppedSevenZip = false;
 
         bool Visit(Item it)
@@ -82,12 +86,22 @@ internal sealed class ArchiveExtractor : StreamExtractor
             string? safe = Normalize(it.Name);
             if (safe == null) { unsafeNames++; return it.IsDirectory || StopIfSevenZip(); }
             if (it.IsDirectory) return true;
-            if (listing.Count < MaxListed) listing.Add(safe + (it.Size >= 0 ? " (" + it.Size + " bytes)" : ""));
+            string extension = Path.GetExtension(safe);
+            bool legacyPpt = extension.Equals(".ppt", StringComparison.OrdinalIgnoreCase);
+            if (listing.Count < MaxListed)
+                listing.Add(legacyPpt || it.Size < 0 ? safe : safe + " (" + it.Size + " bytes)");
             else sink.Truncated = true;
+
+            // Legacy slide/edit visibility is not proved by the binary reader. Classify
+            // before reader selection and before any call to the member's Open callback.
+            if (legacyPpt)
+            {
+                legacyPptListed++;
+                return it.IndependentSevenZipMember || StopIfSevenZip();
+            }
 
             StreamExtractor? ex = GenericExtractors.Find(safe);
             bool plain = ex == null && SourceCodeExtractor.IsPlainText(safe);
-            string extension = Path.GetExtension(safe);
             bool pdf = extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase);
             bool docx = extension.Equals(".docx", StringComparison.OrdinalIgnoreCase);
             bool pptx = extension.Equals(".pptx", StringComparison.OrdinalIgnoreCase);
@@ -208,7 +222,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
         try
         {
             sink.Prefix = outerPrefix;
-            Walk(stream, fileName, sink, Visit);
+            walk(Visit);
         }
         catch (InvalidDataException) { sink.Truncated = true; sink.Note = Join(sink.Note, "Archive expansion limit reached or archive is damaged; partial content only."); }
         finally { sink.ArchiveDepth--; }
@@ -242,6 +256,9 @@ internal sealed class ArchiveExtractor : StreamExtractor
         if (msgWithoutBody > 0) notes.Add(msgWithoutBody + " MSG entries had no supported Unicode plain-text body");
         if (legacyDocLimited > 0) notes.Add(legacyDocLimited + " DOC entries exceeded the available compound file or main-text limits");
         if (legacyDocUnsupported > 0) notes.Add(legacyDocUnsupported + " DOC entries used encryption or an unsupported Word layout and were listed only");
+        if (legacyPptListed > 0) notes.Add("Legacy PowerPoint (.ppt): "
+            + (legacyPptListed == 1 ? "1 member was" : legacyPptListed + " members were")
+            + " listed by name only. For slide text, index a separately verified .pptx copy containing only content you intend to make searchable");
         if (pdfPageLimited > 0) notes.Add(pdfPageLimited + " PDF entries exceeded the " + MaxPdfPages + "-page limit");
         if (pdfWithoutText > 0) notes.Add(pdfWithoutText + " PDF entries had no text layer (archive OCR is not used)");
         if (stopped) notes.Add("entry or size limit reached");
