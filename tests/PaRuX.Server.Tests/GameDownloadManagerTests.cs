@@ -290,6 +290,66 @@ public sealed class GameDownloadManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task Stop_during_portable_retry_admission_preserves_retryability_and_verified_download()
+    {
+        const string inert = "inert saved demo bytes; never executed";
+        using (var bytes = new MemoryStream())
+        {
+            using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                await using Stream output = zip.CreateEntry("Demo.exe").Open();
+                await output.WriteAsync(System.Text.Encoding.UTF8.GetBytes(inert));
+            }
+            _server.Data = bytes.ToArray();
+        }
+        int admittedInstalls = 0;
+        var library = new ManualGameLibrary(Path.Combine(_dir, "retry-games.json"));
+        var installer = new PortableGameInstallService(library, () => _gaming, () => CancellationToken.None,
+            Path.Combine(_dir, "retry-installed"), afterLeaseAcquired: _ =>
+            {
+                if (Interlocked.Increment(ref admittedInstalls) == 1)
+                    throw new OperationCanceledException("The original install was interrupted after acquisition.");
+                return Task.CompletedTask;
+            });
+        var stopAtAdmission = new AsyncLocal<CancellationTokenSource?>();
+        using var manager = new GameDownloadManager(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+            { Timeout = Timeout.InfiniteTimeSpan },
+            () => { stopAtAdmission.Value?.Cancel(); return _gaming; },
+            _ => long.MaxValue, null, Array.Empty<TimeSpan>(), portableInstaller: installer);
+        var request = new GameDownloadRequest(_server.Url("demo.zip"), _dir, FileName: "retry.zip",
+            ExpectedSha256: Sha(_server.Data), AutoInstallPortable: true,
+            PortableExecutableRelativePath: "Demo.exe", PortableGameTitle: "Retry demo");
+        var job = manager.Enqueue(request);
+        DateTime end = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < end && manager.List().Single().PostInstallState != GamePostInstallStates.Interrupted)
+            await Task.Delay(15);
+        var interrupted = manager.List().Single();
+        Assert.Equal(GameDownloadStates.Completed, interrupted.State);
+        Assert.Equal(GamePostInstallStates.Interrupted, interrupted.PostInstallState);
+        Assert.True(interrupted.IntegrityChecked);
+        Assert.True(await manager.WhenIdleAsync(TimeSpan.FromSeconds(5)));
+
+        using var stop = new CancellationTokenSource();
+        stopAtAdmission.Value = stop;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.RetryPortableInstallAsync(job.Id, stop.Token));
+        stopAtAdmission.Value = null;
+        Assert.Equal(GamePostInstallStates.Interrupted, manager.List().Single().PostInstallState);
+        Assert.Equal(1, admittedInstalls);
+        Assert.Empty(library.List());
+
+        _gaming = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.RetryPortableInstallAsync(job.Id, default));
+        _gaming = false;
+        var retried = await manager.RetryPortableInstallAsync(job.Id, default);
+        Assert.Equal(GamePostInstallStates.Installed, retried.PostInstallState);
+        Assert.Equal(2, admittedInstalls);
+        Assert.Equal(1, _server.Requests);
+        Assert.Equal(Sha(_server.Data), Sha(await File.ReadAllBytesAsync(Path.Combine(_dir, "retry.zip"))));
+        Assert.Equal(inert, await File.ReadAllTextAsync(Assert.Single(library.List()).ExecutablePath));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.RetryPortableInstallAsync(job.Id, default));
+    }
+
+    [Fact]
     public async Task Oversize_auto_deploy_zip_is_rejected_during_transfer_without_publication()
     {
         _server.Data = Bytes(128);

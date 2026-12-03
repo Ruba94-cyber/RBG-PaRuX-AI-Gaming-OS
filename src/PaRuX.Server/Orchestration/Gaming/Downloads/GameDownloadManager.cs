@@ -346,15 +346,17 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     }
 
     /// <summary>Test seam and shutdown helper: waits until no job is running.</summary>
-    internal async Task WhenIdleAsync(TimeSpan timeout)
+    internal async Task<bool> WhenIdleAsync(TimeSpan timeout)
     {
         DateTime deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
             lock (_gate)
-                if (!_entries.Any(e => e.State == GameDownloadStates.Running || (e.State == GameDownloadStates.Queued && !_gamingActive()))) return;
+                if (!_entries.Any(e => e.Run is not null || e.InstallerRun is not null ||
+                    e.State == GameDownloadStates.Running || (e.State == GameDownloadStates.Queued && !_gamingActive()))) return true;
             await Task.Delay(10);
         }
+        return false;
     }
 
     // ------------------------------------------------------------------ scheduling
@@ -437,7 +439,14 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 }
                 if (failure.Contains("SHA-256", StringComparison.Ordinal)) CleanPartial(e); // a corrupt file is not kept for resume
             }
-            else if (e.State == GameDownloadStates.Completed) { /* set by TransferAsync */ }
+            else if (e.State == GameDownloadStates.Completed)
+            {
+                if (e.AutoInstallPortable && e.PostInstallState == GamePostInstallStates.Pending)
+                {
+                    e.PostInstallState = GamePostInstallStates.Interrupted;
+                    e.PostInstallMessage = "Portable install stopped before starting; the verified ZIP is still available.";
+                }
+            }
             else if (externalPause is not null)
             {
                 // Paused inside the user's own client: stays paused until the user resumes it here.
@@ -469,28 +478,34 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         lock (_gate)
         {
             entry = Find(id) ?? throw new InvalidOperationException("The download is not in this session.");
-            if (_disposed || _gamingActive() || !entry.AutoInstallPortable ||
-                entry.State != GameDownloadStates.Completed ||
-                entry.PostInstallState is not (GamePostInstallStates.Interrupted or GamePostInstallStates.Failed or GamePostInstallStates.Busy) ||
-                entry.InstallerRun is not null || entry.ExpectedSha256 is null ||
-                string.IsNullOrEmpty(entry.PublishedPath))
-                throw new InvalidOperationException("This portable install cannot be retried now.");
-            // Re-authorize exactly one owner-requested retry. Removing history
-            // after this check revokes authorization before the install starts.
-            entry.PostInstallState = GamePostInstallStates.Pending;
-            entry.PostInstallMessage = "Owner-approved retry awaiting verification.";
         }
-        await RunAutoPortableInstallAsync(entry, ct).ConfigureAwait(false);
+        await RunAutoPortableInstallAsync(entry, ct, ownerRetry: true).ConfigureAwait(false);
         lock (_gate) return ToDto(entry);
     }
 
-    private async Task RunAutoPortableInstallAsync(GameDownloadJob e, CancellationToken ct)
+    private async Task RunAutoPortableInstallAsync(GameDownloadJob e, CancellationToken ct, bool ownerRetry = false)
     {
-        if (_portableInstaller is null) return;
+        if (_portableInstaller is null)
+        {
+            if (ownerRetry) throw new InvalidOperationException("Portable installation is unavailable.");
+            return;
+        }
         CancellationTokenSource linked;
         lock (_gate)
         {
-            if (!_entries.Contains(e) || ct.IsCancellationRequested ||
+            if (ownerRetry)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_disposed || !_entries.Contains(e) || _gamingActive() || !e.AutoInstallPortable ||
+                    e.State != GameDownloadStates.Completed || e.InstallerRun is not null ||
+                    e.PostInstallState is not (GamePostInstallStates.Interrupted or GamePostInstallStates.Failed or GamePostInstallStates.Busy) ||
+                    e.ExpectedSha256 is null || string.IsNullOrEmpty(e.PublishedPath))
+                    throw new InvalidOperationException("This portable install cannot be retried now.");
+                // Reserve exactly one owner-approved retry here, in the same lock that publishes
+                // its cancel token. Stop before admission leaves the former retryable state intact.
+                ct.ThrowIfCancellationRequested();
+            }
+            else if (!_entries.Contains(e) || ct.IsCancellationRequested ||
                 e.PostInstallState == GamePostInstallStates.Interrupted ||
                 e.InstallerRun is not null ||
                 e.PostInstallState is GamePostInstallStates.Installing or GamePostInstallStates.Installed)
