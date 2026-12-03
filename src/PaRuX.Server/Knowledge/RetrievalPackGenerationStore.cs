@@ -119,10 +119,33 @@ internal sealed class RetrievalPackGenerationStore
         return new(selected, path);
     }
 
-    internal Task<VerifiedSelection> ActivateAsync(string candidate, Selection observed, CancellationToken ct)
+    // Presence observation used by per-request capability admission. Never authorizes native
+    // loading: ResolveAsync and activation still reverify the selected generation's full pins.
+    internal string? ObserveInstalledDirectory()
+    {
+        RequireWorkspace();
+        using FileStream lease = OpenPointerLease();
+        string? active = ReadPointer().Active;
+        if (active == null) return null;
+        string folder = GenerationPath(active);
+        VerifyFileSet(folder, CancellationToken.None);
+        return folder;
+    }
+
+    internal async Task<string> ResolveCandidateAsync(string candidate, CancellationToken ct)
     {
         if (!ValidId(candidate)) throw new InvalidDataException("Invalid retrieval generation identifier.");
-        return SwitchAsync(candidate, observed, requirePrevious: false, ct);
+        RequireWorkspace();
+        return (await VerifyGenerationAsync(candidate, ct).ConfigureAwait(false))!;
+    }
+
+    // The optional owner boundary encloses only the final pointer rename and resident assignment.
+    // All byte verification and flushed temporary-file preparation already finished.
+    internal Task<VerifiedSelection> ActivateAsync(string candidate, Selection observed, CancellationToken ct,
+        Action<Action>? commitUnderOwnerGate = null)
+    {
+        if (!ValidId(candidate)) throw new InvalidDataException("Invalid retrieval generation identifier.");
+        return SwitchAsync(candidate, observed, requirePrevious: false, ct, commitUnderOwnerGate);
     }
 
     internal Task<VerifiedSelection> RollbackAsync(Selection observed, CancellationToken ct)
@@ -132,7 +155,8 @@ internal sealed class RetrievalPackGenerationStore
         return SwitchAsync(observed.Previous, observed, requirePrevious: true, ct);
     }
 
-    private async Task<VerifiedSelection> SwitchAsync(string? next, Selection observed, bool requirePrevious, CancellationToken ct)
+    private async Task<VerifiedSelection> SwitchAsync(string? next, Selection observed, bool requirePrevious, CancellationToken ct,
+        Action<Action>? commitUnderOwnerGate = null)
     {
         ct.ThrowIfCancellationRequested();
         RequireWorkspace();
@@ -156,9 +180,15 @@ internal sealed class RetrievalPackGenerationStore
                 file.Write(bytes);
                 file.Flush(flushToDisk: true);
             }
-            ct.ThrowIfCancellationRequested();
-            File.Move(temporary, PointerPath, overwrite: true);
-            ownedTemporary = false;
+            void Commit()
+            {
+                ct.ThrowIfCancellationRequested();
+                File.Move(temporary, PointerPath, overwrite: true);
+                ownedTemporary = false;
+            }
+            if (commitUnderOwnerGate == null) Commit();
+            else commitUnderOwnerGate(Commit);
+            if (ownedTemporary) throw new InvalidOperationException("The retrieval generation commit was not admitted.");
             return new(new Selection(revision, next, current.Active), path);
         }
         finally { if (ownedTemporary) File.Delete(temporary); }

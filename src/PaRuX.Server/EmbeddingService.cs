@@ -2,6 +2,7 @@ using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using Microsoft.ML.Tokenizers;
 using PaRuX.Contracts;
+using PaRuX.Server.Knowledge;
 
 namespace PaRuX.Server;
 
@@ -60,9 +61,15 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     private readonly object _loadGate = new();
     private InferenceSession? _session;
     private BertTokenizer? _tokenizer;
+    private string? _residentDirectory;
     private bool _loadAttempted;
     private int _loadFailures;
     private long _loadFailedTicks;
+    private readonly CancellationTokenSource _shutdown = new();
+    private TaskCompletionSource? _switchDrain;
+    private TaskCompletionSource<bool>? _coldLoad;
+    private static readonly TimeSpan PackDrainBudget = TimeSpan.FromSeconds(5);
+    private sealed record NativeEngine(InferenceSession Session, BertTokenizer Tokenizer);
 
     public EmbeddingService() : this(DefaultRuntimeRoot)
     {
@@ -80,11 +87,36 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     private static string DefaultRuntimeRoot => Path.Combine(
         PaRuX.Contracts.PaRuXDataRoot.Path, "ai-runtimes", "embeddings");
 
-    private string ModelPath => Path.Combine(_runtimeRoot, "model.onnx");
-    private string VocabPath => Path.Combine(_runtimeRoot, "vocab.txt");
+    private string PackWorkspace => Path.Combine(_runtimeRoot, ".parux-packs");
+    private const PinnedRetrievalPackStage.Engine PackEngine = PinnedRetrievalPackStage.Engine.MiniLmEmbedding;
     private string LastErrorPath => Path.Combine(_runtimeRoot, "last-install-error.txt");
 
-    public bool IsInstalled => File.Exists(ModelPath) && File.Exists(VocabPath);
+    public bool IsInstalled
+    {
+        get
+        {
+            if (Volatile.Read(ref _closed)) return false;
+            try { return ResolveInstalledDirectory(verifyPins: false) != null; }
+            catch (Exception ex) when (IsPackReadFailure(ex)) { return false; }
+        }
+    }
+
+    private string? ResolveInstalledDirectory(bool verifyPins = true)
+    {
+        string folder = _runtimeRoot;
+        if (Directory.Exists(PackWorkspace) || File.Exists(PackWorkspace) ||
+            new DirectoryInfo(PackWorkspace).LinkTarget != null)
+        {
+            var store = CreatePackStore(PackWorkspace);
+            folder = (verifyPins ? store.ResolveAsync(_shutdown.Token).GetAwaiter().GetResult().GenerationDirectory :
+                store.ObserveInstalledDirectory()) ?? _runtimeRoot;
+        }
+        return File.Exists(Path.Combine(folder, "model.onnx")) && File.Exists(Path.Combine(folder, "vocab.txt")) ? folder : null;
+    }
+
+    private static bool IsPackReadFailure(Exception ex) =>
+        ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or
+            NotSupportedException or OperationCanceledException;
 
     public EmbeddingEngineStatus GetStatus()
     {
@@ -106,36 +138,144 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     /// automatic.</summary>
     public async Task<string> InstallEngineAsync(IProgress<string>? progress, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
-        Directory.CreateDirectory(_runtimeRoot);
+        OfflinePolicy.ThrowIfBlocked("the model download", SettingsOverrideForTests);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
+        var token = lifetime.Token;
+        PinnedRetrievalPackStage? stage = null;
+        TaskCompletionSource? drain = null;
+        bool nativeOwnershipTransferred = false;
         try
         {
-            // Strict offline / Corporate mode refuses here, before any request; every file is checked against its pinned
-            // SHA-256 (or content-address digest) at a fixed revision before it can be loaded.
-            await Downloader.DownloadAsync(PaRuX.Server.Knowledge.PinnedModelManifest.MiniLmL6V2, _runtimeRoot, progress, ct);
-
+            token.ThrowIfCancellationRequested();
+            string workspace = PackWorkspace;
+            RequireLocalWorkspaceAncestry(workspace);
+            if (!Directory.Exists(workspace))
+            {
+                Directory.CreateDirectory(workspace);
+                RequireLocalWorkspaceAncestry(workspace);
+                if (!LocalFileProtection.RestrictToCurrentUser(workspace))
+                    throw new IOException("The embedding pack workspace could not be protected.");
+            }
+            stage = PreparePackForTests != null
+                ? await PreparePackForTests(workspace, token).ConfigureAwait(false)
+                : await PinnedRetrievalPackStage.PrepareAsync(workspace, PackEngine, null, progress, token)
+                    .ConfigureAwait(false);
+            var store = CreatePackStore(workspace);
+            var observed = await store.ResolveAsync(token).ConfigureAwait(false);
+            string id = await store.PublishAsync(stage, token).ConfigureAwait(false);
+            string candidateFolder = await store.ResolveCandidateAsync(id, token).ConfigureAwait(false);
             lock (_loadGate)
             {
-                ct.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 ObjectDisposedException.ThrowIf(_closed, this);
-                _session?.Dispose(); _session = null; _tokenizer = null; _loadAttempted = false;
+                if (_switchDrain != null) throw new InvalidOperationException("The embedding engine is switching.");
+                _switchDrain = drain = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (_inFlight == 0) drain.TrySetResult();
             }
-            if (!TryEnsureLoaded()) throw new InvalidOperationException("Downloaded files did not load as a valid embedding engine.");
 
+            await EmbeddingPackReplacement.RunAsync(drain.Task, PackDrainBudget, RetireServing,
+                () =>
+                {
+                    try { return OpenNative(candidateFolder); }
+                    catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                    {
+                        throw new InvalidOperationException("The verified embedding pack could not start. The previous pack remains selected.");
+                    }
+                },
+                async candidate =>
+                {
+                    OfflinePolicy.ThrowIfBlocked("the embedding pack activation", SettingsOverrideForTests);
+                    await store.ActivateAsync(id, observed.Selection, token, commit =>
+                    {
+                        lock (_loadGate)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            ObjectDisposedException.ThrowIf(_closed, this);
+                            OfflinePolicy.ThrowIfBlocked("the embedding pack activation", SettingsOverrideForTests);
+                            commit();
+                            _session = candidate.Session;
+                            _tokenizer = candidate.Tokenizer;
+                            _residentDirectory = candidateFolder;
+                            _loadAttempted = true;
+                            _loadFailures = 0;
+                            nativeOwnershipTransferred = true;
+                        }
+                    }).ConfigureAwait(false);
+                    if (!nativeOwnershipTransferred)
+                        throw new InvalidOperationException("The embedding pack commit did not bind the candidate.");
+                },
+                candidate =>
+                {
+                    if (!nativeOwnershipTransferred) candidate.Session.Dispose();
+                }, token).ConfigureAwait(false);
             try { File.Delete(LastErrorPath); } catch { }
-            return "Embedding engine installed at " + _runtimeRoot;
+            return "The verified embedding pack is active and its engine loaded.";
         }
         catch (Exception ex)
         {
-            string detail = ex.Message;
             if (!Volatile.Read(ref _closed))
-                try { await File.WriteAllTextAsync(LastErrorPath, detail, ct); } catch { }
-            throw;
+            {
+                string detail = ex is OfflineBlockedException ? ex.Message :
+                    "The embedding engine was not switched. The previously selected pack was retained.";
+                try { await File.WriteAllTextAsync(LastErrorPath, detail, ct).ConfigureAwait(false); } catch { }
+            }
+            if (ex is OfflineBlockedException or OperationCanceledException or ObjectDisposedException) throw;
+            // Do not surface private generation paths or native constructor details through the API.
+            throw new InvalidOperationException("The embedding engine was not switched. The previously selected pack was retained.");
+        }
+        finally
+        {
+            lock (_loadGate)
+            {
+                if (drain != null && ReferenceEquals(_switchDrain, drain)) _switchDrain = null;
+            }
+            try { stage?.Dispose(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("An embedding pack stage could not be safely cleaned.");
+            }
+        }
+
+        void RetireServing()
+        {
+            InferenceSession? retired;
+            lock (_loadGate)
+            {
+                token.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(_closed, this);
+                if (_inFlight != 0) throw new InvalidOperationException("The embedding engine did not drain.");
+                retired = _session;
+                _session = null;
+                _tokenizer = null;
+                _residentDirectory = null;
+                _loadAttempted = false;
+                _loadFailures = 0;
+            }
+            retired?.Dispose();
         }
     }
 
-    /// <summary>Replaceable in tests (fake HTTP handler / isolated settings).</summary>
-    internal PaRuX.Server.Knowledge.PinnedModelDownloader Downloader { get; set; } = new();
+    private static void RequireLocalWorkspaceAncestry(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
+            path.StartsWith("//", StringComparison.Ordinal) ||
+            new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network)
+            throw new InvalidDataException("A local embedding pack workspace is required.");
+        for (DirectoryInfo? directory = new(path); directory != null; directory = directory.Parent)
+        {
+            if (directory.LinkTarget != null || directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("A linked embedding pack workspace is not allowed.");
+        }
+    }
+
+    internal KnowledgeSettingsStore? SettingsOverrideForTests { get; set; }
+    internal Func<string, CancellationToken, Task<PinnedRetrievalPackStage>>? PreparePackForTests { get; set; }
+    internal Func<string, RetrievalPackGenerationStore>? PackStoreForTests { get; set; }
+    private RetrievalPackGenerationStore CreatePackStore(string workspace) =>
+        PackStoreForTests?.Invoke(workspace) ?? new RetrievalPackGenerationStore(workspace, PackEngine);
+
 
     /// <summary>Upper bound for ONNX intra-op threads (0 = runtime default). Set from the knowledge resource plan.</summary>
     public int ThreadLimit { get; set; }
@@ -151,11 +291,12 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     {
         lock (_loadGate)
         {
-            if (_closed || _session == null || Volatile.Read(ref _inFlight) > 0) return false;
+            if (_closed || _switchDrain != null || _session == null || Volatile.Read(ref _inFlight) > 0) return false;
             if (DateTime.UtcNow - LastUsedUtc < idle) return false;
             _session.Dispose();
             _session = null;
             _tokenizer = null;
+            _residentDirectory = null;
             _loadAttempted = false;
             return true;
         }
@@ -169,7 +310,9 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     public float[]? TryEmbed(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        if (!InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed)) return null;
+        lock (_loadGate)
+            if (_switchDrain != null || !InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed))
+                return null;
         try
         {
             if (!TryEnsureLoaded()) return null;
@@ -220,8 +363,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         {
             // Publish the completion time before an idle check can observe the last lease released.
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
-            if (InferenceIdleAdmission.ExitForShutdown(_loadGate, ref _inFlight, ref _closed))
-                DisposeClosedGeneration();
+            FinishBorrow();
         }
     }
 
@@ -250,35 +392,105 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         return vector;
     }
 
+    private NativeEngine OpenNative(string directory)
+    {
+        var tokenizer = BertTokenizer.Create(Path.Combine(directory, "vocab.txt"));
+        using var options = new Microsoft.ML.OnnxRuntime.SessionOptions();
+        if (ThreadLimit > 0) { options.IntraOpNumThreads = ThreadLimit; options.InterOpNumThreads = 1; }
+        return new(new InferenceSession(Path.Combine(directory, "model.onnx"), options), tokenizer);
+    }
+
     private bool TryEnsureLoaded()
     {
+        TaskCompletionSource<bool>? completion = null;
+        string? resident = null;
+        bool owner = false;
         lock (_loadGate)
         {
             if (_closed) return false;
-            if (_session != null && _tokenizer != null) return true;
-            if (!IsInstalled) return false;
-            if (_loadAttempted && !OnnxLoadRetryPolicy.MayRetry(_loadFailures, _loadFailedTicks, DateTime.UtcNow)) return false; // bounded retry after a cool-down
-            _loadAttempted = true;
-            try
+            if (_session != null && _tokenizer != null) resident = _residentDirectory;
+            else if (_switchDrain != null) return false;
+            else if (_coldLoad is { } existing) completion = existing;
+            else
             {
-                _tokenizer = BertTokenizer.Create(VocabPath);
-                var options = new Microsoft.ML.OnnxRuntime.SessionOptions();
-                if (ThreadLimit > 0) { options.IntraOpNumThreads = ThreadLimit; options.InterOpNumThreads = 1; }
-                _session = new InferenceSession(ModelPath, options);
-                _loadFailures = 0;
-                try { File.Delete(LastErrorPath); } catch (Exception) { /* best effort */ }
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _loadFailures++; _loadFailedTicks = DateTime.UtcNow.Ticks;
-                try { File.WriteAllText(LastErrorPath, "Failed to load embedding engine: " + ex.GetType().Name + ": " + ex.Message + (ex.InnerException is null ? "" : " | " + ex.InnerException.Message)); } catch { }
-                _session?.Dispose();
-                _session = null;
-                _tokenizer = null;
-                return false;
+                if (_loadAttempted && !OnnxLoadRetryPolicy.MayRetry(_loadFailures, _loadFailedTicks, DateTime.UtcNow))
+                    return false;
+                if (!InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed)) return false;
+                _coldLoad = completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _loadAttempted = true;
+                owner = true;
             }
         }
+        if (resident != null)
+        {
+            try
+            {
+                return string.Equals(resident, ResolveInstalledDirectory(verifyPins: false), StringComparison.Ordinal);
+            }
+            catch (Exception ex) when (IsPackReadFailure(ex)) { return false; }
+        }
+        if (completion == null) return false;
+        if (!owner) return completion.Task.GetAwaiter().GetResult();
+
+        NativeEngine? candidate = null;
+        bool loaded = false;
+        try
+        {
+            string? directory = ResolveInstalledDirectory();
+            if (directory == null)
+            {
+                lock (_loadGate) _loadAttempted = false;
+                return false;
+            }
+            _shutdown.Token.ThrowIfCancellationRequested();
+            candidate = OpenNative(directory);
+            lock (_loadGate)
+            {
+                if (_closed || _switchDrain != null) return false;
+                _session = candidate.Session;
+                _tokenizer = candidate.Tokenizer;
+                _residentDirectory = directory;
+                _loadFailures = 0;
+                loaded = true;
+            }
+            try { File.Delete(LastErrorPath); } catch { }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            lock (_loadGate)
+            {
+                _loadFailures++;
+                _loadFailedTicks = DateTime.UtcNow.Ticks;
+            }
+            if (!Volatile.Read(ref _closed))
+                try { File.WriteAllText(LastErrorPath, "Failed to verify or load the active embedding engine (" + ex.GetType().Name + ")."); } catch { }
+            return false;
+        }
+        finally
+        {
+            try { if (!loaded) candidate?.Session.Dispose(); }
+            finally
+            {
+                lock (_loadGate)
+                {
+                    _coldLoad = null;
+                    completion.TrySetResult(loaded);
+                }
+                FinishBorrow();
+            }
+        }
+    }
+
+    private void FinishBorrow()
+    {
+        bool dispose;
+        lock (_loadGate)
+        {
+            dispose = InferenceIdleAdmission.ExitForShutdown(_loadGate, ref _inFlight, ref _closed);
+            if (_inFlight == 0) _switchDrain?.TrySetResult();
+        }
+        if (dispose) DisposeClosedGeneration();
     }
 
     private static void Normalize(float[] v)
@@ -298,8 +510,9 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
 
     public void Dispose()
     {
-        if (InferenceIdleAdmission.Close(_loadGate, ref _inFlight, ref _closed))
-            DisposeClosedGeneration();
+        bool dispose = InferenceIdleAdmission.Close(_loadGate, ref _inFlight, ref _closed);
+        _shutdown.Cancel();
+        if (dispose) DisposeClosedGeneration();
     }
 
     private void DisposeClosedGeneration()
@@ -310,6 +523,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             retired = _session;
             _session = null;
             _tokenizer = null;
+            _residentDirectory = null;
             _loadAttempted = false;
         }
         // Never dispose under the admission lock or while an inference still borrows this generation.

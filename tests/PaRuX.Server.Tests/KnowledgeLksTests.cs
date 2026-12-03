@@ -315,10 +315,20 @@ public sealed class KnowledgeLksTests : IDisposable
     {
         var settings = new KnowledgeSettingsStore(Path.Combine(_root, "s.json"));
         settings.Save(new KnowledgeSettings { StrictOffline = true });
-        var handler = new FakeHandler(_ => Array.Empty<byte>());
-        using var service = new EmbeddingService(Path.Combine(_root, "emb")) { Downloader = new PinnedModelDownloader(handler, settings) };
+        int attempts = 0;
+        string folder = Path.Combine(_root, "emb");
+        using var service = new EmbeddingService(folder)
+        {
+            SettingsOverrideForTests = settings,
+            PreparePackForTests = (_, _) =>
+            {
+                Interlocked.Increment(ref attempts);
+                throw new InvalidOperationException("The blocked installer did not stop at preflight.");
+            }
+        };
         await Assert.ThrowsAsync<OfflineBlockedException>(() => service.InstallEngineAsync(null, CancellationToken.None));
-        Assert.Equal(0, handler.Requests);
+        Assert.Equal(0, attempts);
+        Assert.False(Directory.Exists(folder));
         Assert.False(service.IsInstalled);
     }
 
