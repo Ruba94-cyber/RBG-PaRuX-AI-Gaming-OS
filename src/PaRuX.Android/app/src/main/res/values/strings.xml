@@ -221,6 +221,8 @@
     <string name="docs_inbox_index_cancelled">The PC inbox scan was cancelled.</string>
     <string name="docs_inbox_index_paused">The PC inbox scan is paused.</string>
     <string name="docs_inbox_index_running">Indexing the PC inbox…</string>
+    <string name="docs_empty">The selected document is empty.</string>
+    <string name="docs_unreadable">Could not open or read the selected document. Choose it again or try another file.</string>
     <string name="docs_too_big">The document is larger than 8 MB.</string>
     <string name="docs_reindex">Reindex</string>
 

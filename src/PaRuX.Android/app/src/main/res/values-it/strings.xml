@@ -217,6 +217,8 @@
     <string name="docs_inbox_index_cancelled">Scansione della cartella di ricezione annullata.</string>
     <string name="docs_inbox_index_paused">Scansione della cartella di ricezione in pausa.</string>
     <string name="docs_inbox_index_running">Indicizzazione della cartella di ricezione sul PC…</string>
+    <string name="docs_empty">Il documento selezionato è vuoto.</string>
+    <string name="docs_unreadable">Impossibile aprire o leggere il documento selezionato. Selezionalo di nuovo o prova un altro file.</string>
     <string name="docs_too_big">Il documento supera gli 8 MB.</string>
     <string name="docs_reindex">Reindicizza</string>
 

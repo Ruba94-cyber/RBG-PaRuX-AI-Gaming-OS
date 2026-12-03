@@ -61,7 +61,10 @@ import androidx.compose.ui.unit.dp
 import com.parux.android.core.network.MemoryEntryDto
 import com.parux.android.core.network.RagSourceDto
 import com.parux.android.core.network.SkillManifest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -94,6 +97,7 @@ fun ToolsScreen(viewModel: ToolsViewModel) {
                     unconfirmed = state.documentIndexUnconfirmed, retryable = state.documentIndexRetryable,
                     pickerAvailable = state.documentPickerAvailable, beginPicker = viewModel::beginDocumentPicker,
                     ownsPicker = viewModel::ownsDocumentPicker, abandonPicker = viewModel::abandonDocumentPicker,
+                    rejectPicker = viewModel::rejectDocumentPicker,
                     onReindex = { id -> viewModel.reindexRag(id, displayedSourceEpoch) },
                     onRemove = { id -> viewModel.removeRag(id, displayedSourceEpoch) },
                     onUpload = viewModel::uploadDocument, retryIndexStatus = viewModel::retryDocumentIndexStatus,
@@ -332,28 +336,22 @@ private fun RuntimeSection(
     }
 }
 
-private const val MAX_PICKED_DOCUMENT_BYTES = 8 * 1024 * 1024
-
-/** Reads a picked document with a hard byte bound; returns null when it is unreadable or too large. */
-private fun readPickedDocument(resolver: ContentResolver, uri: Uri): Pair<String, ByteArray>? = try {
+/** Reads content on the IO dispatcher; picker errors are not sent as empty uploads. */
+private fun readPickedDocument(
+    resolver: ContentResolver,
+    uri: Uri,
+    ensureActive: () -> Unit,
+): Pair<String, PickedDocumentBytes> = try {
+    ensureActive()
     val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst()) c.getString(0) else null
     } ?: uri.lastPathSegment ?: "document"
-    val bytes = resolver.openInputStream(uri)?.use { input ->
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val n = input.read(buffer)
-            if (n < 0) break
-            total += n
-            if (total > MAX_PICKED_DOCUMENT_BYTES) return@use null
-            out.write(buffer, 0, n)
-        }
-        out.toByteArray()
-    }
-    if (bytes == null) null else name to bytes
-} catch (_: Exception) { null }
+    name to readBoundedPickedDocument({ resolver.openInputStream(uri) }, ensureActive = ensureActive)
+} catch (cancel: CancellationException) {
+    throw cancel
+} catch (_: Exception) {
+    "document" to PickedDocumentBytes.Failure.Unreadable
+}
 
 @Composable
 private fun IndexProgressBlock(index: com.parux.android.core.network.MobileIndexStatusDto) {
@@ -388,6 +386,7 @@ private fun RagSection(
     beginPicker: () -> DocumentChoice?,
     ownsPicker: (DocumentChoice) -> Boolean,
     abandonPicker: (DocumentChoice) -> Unit,
+    rejectPicker: (DocumentChoice, PickedDocumentBytes.Failure) -> Unit,
     onReindex: (String) -> Unit,
     onRemove: (String) -> Unit,
     onUpload: (DocumentChoice, String, ByteArray) -> Unit,
@@ -411,10 +410,16 @@ private fun RagSection(
         scope.launch {
             var handedOff = false
             try {
-                val picked = withContext(Dispatchers.IO) { readPickedDocument(context.contentResolver, uri) }
-                if (ownsPicker(choice)) {
-                    onUpload(choice, picked?.first ?: "document", picked?.second ?: ByteArray(0))
-                    handedOff = true
+                val (name, read) = withContext(Dispatchers.IO) {
+                    val readContext = currentCoroutineContext()
+                    readPickedDocument(context.contentResolver, uri) { readContext.ensureActive() }
+                }
+                if (ownsPicker(choice)) when (read) {
+                    is PickedDocumentBytes.Ready -> {
+                        onUpload(choice, name, read.bytes)
+                        handedOff = true
+                    }
+                    is PickedDocumentBytes.Failure -> rejectPicker(choice, read)
                 }
             } finally {
                 if (!handedOff) abandonPicker(choice)
@@ -428,7 +433,14 @@ private fun RagSection(
             beginPicker()?.let { choice ->
                 pending = choice
                 try { picker.launch(arrayOf("*/*")) }
-                catch (_: Exception) { pending = null; abandonPicker(choice) }
+                catch (cancel: CancellationException) {
+                    pending = null
+                    abandonPicker(choice)
+                    throw cancel
+                } catch (_: Exception) {
+                    pending = null
+                    rejectPicker(choice, PickedDocumentBytes.Failure.Unreadable)
+                }
             }
         }, enabled = pickerAvailable && !uploading && !reading && pending == null) {
             val label = when {

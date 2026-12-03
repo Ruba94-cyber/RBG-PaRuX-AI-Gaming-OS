@@ -101,7 +101,6 @@ data class ToolsUiState(
  * Android creates/supervises a durable `computer-use` AgentTask and never gains phone Accessibility
  * or raw Windows input privileges.
  */
-private const val MAX_DOCUMENT_BYTES = 8 * 1024 * 1024
 
 internal typealias DocumentChoice = DocumentUploadOwner.Selection<PaRuXHttpClient.AuthenticatedClient, EndpointRouter.Route?>
 private typealias DocumentReceipt = DocumentUploadOwner.Receipt<PaRuXHttpClient.AuthenticatedClient, EndpointRouter.Route?>
@@ -227,12 +226,22 @@ class ToolsViewModel(private val container: AppContainer) : ViewModel() {
 
     internal fun abandonDocumentPicker(choice: DocumentChoice) = documentOwner.abandon(choice)
 
+    internal fun rejectDocumentPicker(choice: DocumentChoice, failure: PickedDocumentBytes.Failure) {
+        if (!ownsDocumentPicker(choice)) return
+        documentOwner.abandon(choice)
+        _state.value = _state.value.copy(documentNotice = UiNotice(when (failure) {
+            PickedDocumentBytes.Failure.Empty -> R.string.docs_empty
+            PickedDocumentBytes.Failure.TooLarge -> R.string.docs_too_big
+            PickedDocumentBytes.Failure.Unreadable -> R.string.docs_unreadable
+        }))
+    }
+
     // A receipt confirms file delivery, not that this particular file was indexed.
     internal fun uploadDocument(choice: DocumentChoice, fileName: String, bytes: ByteArray) {
         if (!ownsDocumentPicker(choice) || _state.value.documentUploading) return
         if (bytes.isEmpty() || bytes.size > MAX_DOCUMENT_BYTES) {
-            documentOwner.abandon(choice)
-            _state.value = _state.value.copy(documentNotice = UiNotice(R.string.docs_too_big))
+            rejectDocumentPicker(choice, if (bytes.isEmpty()) PickedDocumentBytes.Failure.Empty
+                else PickedDocumentBytes.Failure.TooLarge)
             return
         }
         _state.value = _state.value.copy(documentUploading = true, documentNotice = null)
