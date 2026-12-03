@@ -121,9 +121,9 @@
   {
     "id": "AUD-20261201-fc1ea3afb65864a5",
     "status": "OPEN",
-    "review_commit": "0f4b55127b44cc19258599134f1420bb36c9eb68",
-    "evidence": "Owner-only, read-only mod preview before install shows recorded ZIP overlay conflicts. Verified rollback backup staging and UI are implemented without removing the installed ZIP. 59 focused backend Linux tests, 10 linked UI policy tests; WinUI/loader not run.",
-    "next_action": "Implement separately consented native identity-bound disable/re-enable, supported updates and dependencies where feasible, and validate with real Windows game loader."
+    "review_commit": "9c88d21fd82d0ebbfe1bafe42346ddc2e5041186",
+    "evidence": "Owner-only, read-only mod preview before install shows recorded ZIP overlay conflicts. Verified rollback backup staging and UI are implemented without removing the installed ZIP. 59 focused backend Linux tests, 10 linked UI policy tests; WinUI/loader not run. Verified backup-only copies may now be restored with explicit consent and create-only publication; the exact path/receipt is checked and the backup retained. No actual loader or Windows UI was tested.",
+    "next_action": "Validate native restore and runtime loader; complete deliberately disabled-state detach/re-enable and update with transactional receipts and conflict checks."
   },
   {
     "id": "AUD-20261201-34be69ef675a2b8a",
@@ -257,5 +257,19 @@
     "review_commit": "d92c540668fcf745e7b89471abb53fc8f4ddaef1",
     "evidence": "One local Settings preview can stop or time out, does not stage persistent audio, and only succeeds after native playback completion; 23 selected Linux tests and XML/C# syntax checks passed. Preview remains buffered.",
     "next_action": "Verify native audio completion/error/stop and accessibility with a real Windows local provider; implement and measure first-audio streaming before closing the BIC-13 row."
+  },
+  {
+    "id": "AUD-20261201-a4bf9f0bf4d057ca",
+    "status": "OPEN",
+    "review_commit": "d7df116b7308f34d51c4e7c3432a4d192e947cec",
+    "evidence": "Pinned MCP typed callback carries real unique state and optional issuer to SDK; browser no longer attests token exchange. 88 selected Linux Release tests passed with obsolete API warning blocking the build.",
+    "next_action": "Verify an explicitly authorized live test provider, SDK issuer enforcement against actual metadata, native browser, and the separate SEC-F05 surface."
+  },
+  {
+    "id": "AUD-20261201-1273bac55d582a5a",
+    "status": "OPEN",
+    "review_commit": "22b87d7ba910f1a364c39c1aaba419b8b3706aa6",
+    "evidence": "Offline comparator validates hashes, declared scenario/build/preset and useful frame intervals for five or more matched game captures, and checks strict <2% for each pair. 12 synthetic tests only, no hardware captures.",
+    "next_action": "Run matched captures on a physical game workload, keep candidate provenance and raw data; validate TTFT, OOM, VRAM and CPU-only separately."
   }
 ]

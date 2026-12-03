@@ -78,3 +78,9 @@ review the saved outputs against a predeclared quality floor and verify successf
 reliability and resources. A failed, truncated or materially worse answer never wins on latency.
 First-request latency is not labelled cold unless model/runtime unload and cold-state evidence were
 independently established; cold and warm results must be reported separately when both matter.
+
+## Physical gaming performance
+
+Use the [matched PresentMon capture check](validation/GAMING_FPS_MATCHED_CAPTURES.md)
+for the separate application-present FPS target. It is not the AI response benchmark
+described here and does not confer physical evidence without actual captures.

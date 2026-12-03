@@ -58,3 +58,14 @@ workbook relationships and legacy refresh. These are not identical
 denominators; don't interpret the percentage difference as a same-source
 coverage regression. No full release scope or native/platform evidence
 is implied. Windows-required test bodies may not execute on this host.
+
+## Wider ongoing test selection (3 December)
+
+Exact fetched source `22b87d7ba910f1a364c39c1aaba419b8b3706aa6` matched
+the working tree before instrumentation. With the same type filters, the
+previous tests plus lease admission, Playnite theme file policy, edition
+guards and six benign archive cases ran **532/532**, 0 failed or reported
+skipped. Managed branch coverage was **2,334/3,360 (69.46%)**. The 90% gate
+remains unmet. The new admission helper expanded the instrumentation
+denominator, while the added tests covered more branches. Custom platform
+checks that need Windows still require native evidence.
