@@ -17,6 +17,14 @@ Work already integrated and validated in selected scopes:
   are not canceled; native load and FPS were not measured. The private stage
   now binds derived links between files to their exact typed endpoints and
   revision (74 managed tests); it still cannot promote into the live graph.
+- [Strict Corporate package acceptance](docs/TEST_PLAN.md) has a single
+  bounded command for an authorized clean Windows x64 snapshot, exact ZIP
+  hash and source. 22 offline PowerShell checks passed. The direct Linux
+  run refused the native lane; Windows is not inferred.
+- The shared managed PowerPoint reader preserves words across formatting,
+  spaces and authored soft breaks; direct/structured/archive and exact SQLite
+  citations were verified in 110 Linux tests. Native rendering and already
+  cached text are separate.
 - Gaming entry now refuses if an active Candidate evaluation has not finished
   runner and callback cleanup. The managed 142-case regression tested manual,
   host and Gaming stop origins; device telemetry and real launch remain

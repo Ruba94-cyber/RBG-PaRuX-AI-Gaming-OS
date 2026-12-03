@@ -2,6 +2,8 @@
 
 Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
 
+- PowerPoint extraction keeps words together across formatting changes, preserves authored line breaks, and continues to omit hidden and unlisted content.
+- The strict Corporate offline package check now has a one-command disposable-Windows runner with pinned artifact identity and fresh required stage evidence.
 - Android keeps job drafts across PC changes, treats a cancellation request separately from its final result, and opens Gallery outputs according to their actual image/video format. Chat and Gallery label PC-only results instead of offering broken downloads.
 - Corporate document indexing pauses between initial hash reads and resumes large PDFs at the first unstaged page. The prior searchable revision stays available if replacement is stopped.
 - Gaming handoff refuses while an owned evaluation or media scope has not confirmed local cleanup. The initial media recovery probe now cooperates with Gaming cancellation without claiming the remote prompt stopped. Native VRAM, FPS and game launch results are separate.
