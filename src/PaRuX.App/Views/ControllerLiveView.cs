@@ -81,10 +81,7 @@ namespace PaRuX.Views
                 _changed.Text = T("The controller is not available.", "Il controller non è disponibile.");
                 return false;
             }
-            string openedId = _source.DeviceId;
-            var info = WindowsRawGamepadSource.ListDevices().FirstOrDefault(d => string.Equals(d.Id, openedId, StringComparison.Ordinal));
-            _buttonLabels = info is null ? null : ControllerLiveModel.MeasuredButtonLabels(
-                info.VendorId, info.ProductId, info.ButtonCount, info.AxisCount, info.SwitchCount, IsItalian);
+            _buttonLabels = _source.ReadButtonLabels(IsItalian);
             _previousButtons = null;
             _previousAxes = null;
             _changed.Text = T("Press a button or move a stick: the control you touch is named here.",
@@ -140,7 +137,7 @@ namespace PaRuX.Views
 
         private void EnsureControls(int buttonCount, int axisCount)
         {
-            while (_chips.Count < Math.Min(buttonCount, 32))
+            while (_chips.Count < Math.Min(buttonCount, ControllerLiveModel.VisibleButtonCount))
             {
                 string label = ControllerLiveModel.ButtonIndexLabel(_chips.Count, _buttonLabels);
                 var chip = new Border

@@ -34,6 +34,21 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
 
     public string DeviceId { get; }
 
+    /// <summary>One bounded metadata read from the same WinRT controller supplying raw samples. Never changes mappings.</summary>
+    public IReadOnlyList<string?>? ReadButtonLabels(bool italian)
+    {
+        try
+        {
+            return ControllerLiveModel.LiveButtonLabels(_device.HardwareVendorId, _device.HardwareProductId,
+                _buttons.Length, _axes.Length, _switches.Length, italian, index =>
+                {
+                    try { return _device.GetButtonLabel(index).ToString(); }
+                    catch (Exception) { return null; }
+                });
+        }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>True when Windows reports at least one force-feedback motor on this controller.</summary>
     public bool HasRumble
     {

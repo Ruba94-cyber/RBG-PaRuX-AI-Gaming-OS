@@ -39,6 +39,51 @@ public sealed class ControllerLiveModelTests
         Assert.Equal("1", ControllerLiveModel.ButtonIndexLabel(1, labels));
     }
 
+    [Theory]
+    [InlineData("XboxY", "Y", "Y")]
+    [InlineData("LetterB", "B", "B")]
+    [InlineData("Cross", "Cross", "Croce")]
+    [InlineData("Triangle", "Triangle", "Triangolo")]
+    [InlineData("Options", "Options", "Opzioni")]
+    [InlineData("Plus", "+", "+")]
+    public void Known_reported_labels_follow_the_actual_index_and_language(string reported, string english, string italian)
+    {
+        foreach (var language in new[] { (false, english), (true, italian) })
+        {
+            var labels = ControllerLiveModel.LiveButtonLabels(1, 1, 3, 0, 0, language.Item1,
+                index => index == 2 ? reported : "None");
+            Assert.Equal("0", ControllerLiveModel.ButtonIndexLabel(0, labels));
+            Assert.Equal($"2 ({language.Item2})", ControllerLiveModel.ButtonIndexLabel(2, labels));
+        }
+    }
+
+    [Fact]
+    public void Measured_stadia_names_take_priority_and_unrecognized_metadata_stays_numeric()
+    {
+        var labels = ControllerLiveModel.LiveButtonLabels(0x18D1, 0x9400, 15, 6, 1, true,
+            index => index switch { 0 or 11 => "Cross", 13 => "Options", _ => "Unknown77" });
+        Assert.Equal("0 (A)", ControllerLiveModel.ButtonIndexLabel(0, labels));
+        Assert.Equal("11 (Assistente)", ControllerLiveModel.ButtonIndexLabel(11, labels));
+        Assert.Equal("13 (Opzioni)", ControllerLiveModel.ButtonIndexLabel(13, labels));
+        Assert.Equal("14", ControllerLiveModel.ButtonIndexLabel(14, labels));
+        Assert.Null(ControllerLiveModel.LiveButtonLabels(0, 0, 1, 0, 0, false, _ => ""));
+    }
+
+    [Fact]
+    public void Label_reads_are_bounded_to_the_visible_controls_and_never_read_a_negative_count()
+    {
+        var observed = new List<int>();
+        var labels = ControllerLiveModel.LiveButtonLabels(0, 0, 128, 0, 0, false, index =>
+        {
+            observed.Add(index);
+            return "XboxA";
+        });
+        Assert.Equal(Enumerable.Range(0, ControllerLiveModel.VisibleButtonCount), observed);
+        Assert.Equal("32", ControllerLiveModel.ButtonIndexLabel(32, labels));
+        Assert.Null(ControllerLiveModel.LiveButtonLabels(0, 0, -1, 0, 0, false,
+            _ => throw new InvalidOperationException("Should not read metadata")));
+    }
+
     [Fact]
     public void Last_control_remains_the_raw_index_with_optional_label_and_localized_control_type()
     {

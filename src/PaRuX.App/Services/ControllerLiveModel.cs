@@ -8,6 +8,51 @@ namespace PaRuX.Services
     /// <summary>Pure helpers behind the live controller view: which control just moved, and where a stick dot sits. No UI, no device access.</summary>
     public static class ControllerLiveModel
     {
+        public const int VisibleButtonCount = 32;
+
+        /// <summary>Keep an exact measured layout when available. Otherwise use only recognized labels reported for the opened device.</summary>
+        public static IReadOnlyList<string?>? LiveButtonLabels(ushort vendorId, ushort productId, int buttonCount,
+            int axisCount, int switchCount, bool italian, Func<int, string?> reportedLabel)
+        {
+            var measured = MeasuredButtonLabels(vendorId, productId, buttonCount, axisCount, switchCount, italian);
+            int count = Math.Clamp(buttonCount, 0, VisibleButtonCount);
+            if (count == 0) return null;
+            var labels = new string?[count];
+            bool any = false;
+            for (int i = 0; i < count; i++)
+            {
+                labels[i] = measured?[i] ?? FormatReportedLabel(reportedLabel(i), italian);
+                any |= labels[i] is not null;
+            }
+            return any ? Array.AsReadOnly(labels) : null;
+        }
+
+        // Enum names are the WinRT API contract, not a guessed layout or a VID/PID switch.
+        // Unknown, blank and newly introduced values leave the raw index visible.
+        private static string? FormatReportedLabel(string? label, bool italian) => label switch
+        {
+            "XboxA" or "LetterA" => "A", "XboxB" or "LetterB" => "B", "LetterC" => "C",
+            "LetterL" => "L", "LetterR" => "R", "XboxX" or "LetterX" => "X",
+            "XboxY" or "LetterY" => "Y", "LetterZ" => "Z",
+            "Cross" => italian ? "Croce" : "Cross", "Circle" => italian ? "Cerchio" : "Circle",
+            "Square" => italian ? "Quadrato" : "Square", "Triangle" => italian ? "Triangolo" : "Triangle",
+            "XboxLeftBumper" or "LeftBumper" => "LB", "XboxRightBumper" or "RightBumper" => "RB",
+            "XboxLeftTrigger" or "LeftTrigger" => "LT", "XboxRightTrigger" or "RightTrigger" => "RT",
+            "XboxLeftStickButton" or "LeftStickButton" or "Left3" => "L3",
+            "XboxRightStickButton" or "RightStickButton" or "Right3" => "R3",
+            "Left1" => "L1", "Left2" => "L2", "Right1" => "R1", "Right2" => "R2",
+            "XboxBack" or "Back" => "Back", "XboxStart" or "Start" => "Start",
+            "XboxMenu" or "Menu" => "Menu", "XboxView" or "View" => "View",
+            "Mode" => italian ? "Modalità" : "Mode", "Select" => "Select",
+            "Options" => italian ? "Opzioni" : "Options", "Share" => italian ? "Condividi" : "Share",
+            "Plus" => "+", "Minus" => "−",
+            "XboxUp" or "Up" => italian ? "Su" : "Up", "XboxDown" or "Down" => italian ? "Giù" : "Down",
+            "XboxLeft" or "Left" => italian ? "Sinistra" : "Left", "XboxRight" or "Right" => italian ? "Destra" : "Right",
+            "XboxPaddle1" or "Paddle1" => "P1", "XboxPaddle2" or "Paddle2" => "P2",
+            "XboxPaddle3" or "Paddle3" => "P3", "XboxPaddle4" or "Paddle4" => "P4",
+            _ => null
+        };
+
         /// <summary>
         /// Physical labels are shown only for the matching measured raw layout. The Stadia preset's buttons were measured
         /// even though its stick and hat proposal is still unverified; other preset indexes are only suggestions.
