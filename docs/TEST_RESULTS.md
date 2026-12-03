@@ -1,15 +1,20 @@
 # Current test results
 
-Latest broad standard Linux diagnostic: exact compiled source `da7c4605e2e268fc966103666eff4bde970b268f`. Separate instrumented scope below.
+Latest broad standard Linux diagnostic: `b09dfbd8` with the tested RAG and presentation changes subsequently integrated as `f33b98d3`. Separate exact-source instrumented scope below.
 **Not a release acceptance pass.** This is standard Release Core compilation and xUnit,
 not a desktop, native package, real game/controller or connected-provider run.
 
 | Check | Source | Outcome |
 |---|---|---|
-| Latest expanded standard Linux diagnostic | `da7c4605` | 1,426 executed: **1,424 PASS, 2 FAIL**, zero skipped. Same Playnite busy-folder diagnostic plus RAG re-embedding cancellation status returned to “running” after Stop. The latter is a separate real regression under investigation. |
+| Latest expanded standard Linux diagnostic | `b09dfbd8` plus `f33b98d3` changes | **1,469 PASS / 1 FAIL**, 0 skipped. The unchanged Playnite busy-folder assertion is the only failure. New RAG deferral, 21 retrieval-mode tests and four staged mod restore cases passed. No current native WinUI or Playnite proof. |
+| After-sign-in list UI fixture | `376cff73` | Full FlaUI project cross-compiled on Linux with zero errors and three earlier warnings. Real UI and native sign-in lifecycle NOT RUN. |
+| Mod actions when exact executable disappears | `14118de7` | 63/63 focused Release Linux on matching changes; two tests failed before and passed after. Game loader/native file lifetime NOT RUN. |
+| Android Maven version remediation and artifact rebuild | `2e991cc7` | Exact clean public unsigned APK inspected; 117/117 offline Gradle JVM, release R8/lint, exact SHA and zero matches reported in the 119-coordinate scoped OSV reply. Seven tool tests and 94 total Python release-tool tests PASS independently. [Evidence](validation/ANDROID_GUAVA_UNSIGNED_2026-12-03.md); no physical phone. |
+| Earlier expanded standard Linux diagnostic | `da7c4605` | 1,426 executed: **1,424 PASS, 2 FAIL**, zero skipped. Same Playnite busy-folder diagnostic plus RAG re-embedding cancellation status returned to “running” after Stop. The latter is a separate real regression under investigation. |
 | WinML resource and cleanup boundary | `da7c4605` | 53/53 managed Linux with actual disposable inert subprocesses, over-budget frame rejection (the old source accepted it), pending-event and diagnostic bounds, and exact-owned sibling Stop behavior. No native Windows, live provider or cross-engine replacement claim. |
 | Android PC Studio read ownership | `7f95be5f` | [Exact compiled and inspected unsigned APK](validation/ANDROID_PC_STUDIO_UNSIGNED_2026-12-03.md), 117/117 offline Gradle unit tests in 24 suites. Delayed receipts cannot replace another connection/project or supervise a stale task in the tested ownership logic; physical reconnection and background supervision NOT RUN. |
-| Latest expanded managed coverage selection | `7dd7bbb4` | **1,362/1,362 PASS**, 0 skipped. [2,563/3,478 branches (73.69%)](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md), below 90%. Omits only the separately reported Playnite busy-folder diagnostic. Corporate optional I/O fallback 32/32 within this selection. |
+| Latest expanded managed coverage selection | `352043c2` | **1,434/1,434 PASS**, 0 skipped; 2,620/3,530 branches (**74.22%**), below 90%. [Critical-scope coverage details](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md). Separately reported Playnite busy-folder diagnostic excluded only from numeric selection. |
+| Earlier expanded managed coverage selection | `7dd7bbb4` | **1,362/1,362 PASS**, 0 skipped. [2,563/3,478 branches (73.69%)](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md), below 90%. Omits only the separately reported Playnite busy-folder diagnostic. Corporate optional I/O fallback 32/32 within this selection. |
 | Corporate workspace, keyboard route | `63a3581c` | Source-linked policy and actual XAML/lookup 33/33, including three failing tests on pre-fix source, green afterward. Native WinUI focus and accessibility NOT RUN. |
 | Latest expanded standard Linux diagnostic | `3c4b1c9d` | 1,326 executed: **1,325 PASS, 1 FAIL**, 0 skipped. The concurrent scoped emulator journal fixture passed after the correction. The only failure is the unchanged Playnite busy-folder diagnostic. |
 | Pairing, managed source ZIP, portable deployment, restore journal and Chat | `9b1f9a07`, `79ed66b2`, `65afbb76` | 56/56 selected Release Linux tests against the matched combined changes. Both new pairing fixtures failed on the older source then passed; no physical pairing, engine execution, or real play session. |

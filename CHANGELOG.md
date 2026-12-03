@@ -2,6 +2,10 @@
 
 Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
 
+- Pause ordinary folder indexing and defer a pending vector-repair batch at safe checkpoints during Gaming. A manual hold remains in force; committed data stays available.
+- Explain when a staged mod recovery is blocked or the recorded game executable is unavailable, while retaining verified recovery material.
+- Use the fixed Android Guava variant through Media3 and keep advisory evidence tied to the exact rebuilt package.
+
 - Preserve typed archive member names across index reload, including distinct members that render the same caption.
 - Show a read-only restore preview for a verified backup of the selected imported emulator game. It does not write save files.
 - Show controller button labels when Windows reports one for the selected device; keep raw indexes available.

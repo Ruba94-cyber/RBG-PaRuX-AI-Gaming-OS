@@ -121,8 +121,8 @@
   {
     "id": "AUD-20261201-fc1ea3afb65864a5",
     "status": "OPEN",
-    "review_commit": "9c88d21fd82d0ebbfe1bafe42346ddc2e5041186",
-    "evidence": "Owner-only, read-only mod preview before install shows recorded ZIP overlay conflicts. Verified rollback backup staging and UI are implemented without removing the installed ZIP. 59 focused backend Linux tests, 10 linked UI policy tests; WinUI/loader not run. Verified backup-only copies may now be restored with explicit consent and create-only publication; the exact path/receipt is checked and the backup retained. No actual loader or Windows UI was tested.",
+    "review_commit": "14118de708569bab7c480f65c8bf93bb8fa15342",
+    "evidence": "Owner-only, read-only mod preview before install shows recorded ZIP overlay conflicts. Verified rollback backup staging and UI are implemented without removing the installed ZIP. 59 focused backend Linux tests, 10 linked UI policy tests; WinUI/loader not run. Verified backup-only copies may now be restored with explicit consent and create-only publication; the exact path/receipt is checked and the backup retained. No actual loader or Windows UI was tested. Inventory now preserves staged receipts and warns about blocked partials; when the recorded executable is unavailable, checked archives remain for recovery but installed/restore actions are withheld. The new executable-move regressions passed in 63 Linux tests.",
     "next_action": "Validate native restore and runtime loader; complete deliberately disabled-state detach/re-enable and update with transactional receipts and conflict checks."
   },
   {
@@ -446,5 +446,47 @@
     "review_commit": "63a3581c26272f1bbb5a795b840014866bc3f8a7",
     "evidence": "Corporate Document Search had a real workspace keyboard lookup gap. Corrected and supported by 33 source-linked policy tests including three failing on the unchanged base. Live theme, Windows keyboard focus and UI Automation have not been run.",
     "next_action": "Verify keyboard-only focus through all modes plus high contrast, 100/125/150% scaling, layouts and controller focus on native WinUI."
+  },
+  {
+    "id": "AUD-20261201-3473bb3d16887324",
+    "status": "OPEN",
+    "review_commit": "376cff7369579ae8142abaf46432f6c994131b3a",
+    "evidence": "SignInAppListUiTests adds, edits and removes an inert entry with startup disabled and checks actual isolated Core persistence and absence of a recorded run. Full Windows-targeted FlaUI project cross-compiled on Linux (zero errors, three existing warnings).",
+    "next_action": "Run the new FlaUI case on an unlocked authorized Windows test desktop. Native task registration and actual authorized sign-in launch are a separate acceptance lane."
+  },
+  {
+    "id": "AUD-20261201-df8b309513504fd1",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "352043c238112ce7a6f1062fef3b5b762e41644e",
+    "evidence": "SettingsView.Knowledge selects from the installed or available catalog and displays the selected model vector identity. KnowledgeRetrievalModeTests verify distinct identity tags, settings round trip and stale vector isolation; all 21 ran in the 1,434-case instrumented Linux selection.",
+    "next_action": "Verify local model switching and guarded rebuild from WinUI with actual supported native models."
+  },
+  {
+    "id": "AUD-20261201-52e71069531c4d85",
+    "status": "OPEN",
+    "review_commit": "352043c238112ce7a6f1062fef3b5b762e41644e",
+    "evidence": "StreamingModeService and DisplayChangeJournal implement a distinct streaming HDR change and cleanup lane; WindowsStreamingDisplayController is the native adapter. The general Gaming display mode service still does not change HDR or WCG.",
+    "next_action": "Verify explicit streaming opt-in, target identity, crash recovery and restoration on a real HDR display; retain generic per-game HDR separately."
+  },
+  {
+    "id": "AUD-20261201-baab204c4ce4a2fb",
+    "status": "OPEN",
+    "review_commit": "352043c238112ce7a6f1062fef3b5b762e41644e",
+    "evidence": "Console and Gaming surfaces report that VRR is not configured or verified. Streaming HDR has a separate transaction, which is not VRR support.",
+    "next_action": "Keep VRR acceptance open and use an exact real display, driver and mode reference to distinguish measurements from configuration."
+  },
+  {
+    "id": "AUD-20261201-69c84d1c3630efd6",
+    "status": "OPEN",
+    "review_commit": "352043c238112ce7a6f1062fef3b5b762e41644e",
+    "evidence": "StreamingModeService, Sunshine trigger safety and display fallback have managed implementation and dedicated tests. This does not establish remote Moonlight playback, HDR fidelity or VRR.",
+    "next_action": "Run matched native Sunshine/Moonlight sessions including application lifecycle and display recovery; do not infer VRR."
+  },
+  {
+    "id": "AUD-20261201-aee5dedcd5bb4ed5",
+    "status": "BLOCKED",
+    "review_commit": "da7c4605e2e268fc966103666eff4bde970b268f",
+    "evidence": "Fifty-three selected managed tests cover worker protocol, ownership, isolation and stop behavior with inert fixture processes. They do not select or measure a physical AMD XDNA device.",
+    "next_action": "Run a supported native Windows ML provider with an actual supported NPU and real model; record the selected hardware device, fallback and observed execution."
   }
 ]

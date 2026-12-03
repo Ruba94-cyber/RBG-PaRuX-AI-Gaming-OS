@@ -1,23 +1,34 @@
 ## 2026-12-03 — Latest scoped development checkpoint
 
-Current technical Android package: [source-bound unsigned inspection and 117 tests](docs/validation/ANDROID_PC_STUDIO_UNSIGNED_2026-12-03.md). It does not replace the missing Windows/Corporate set or the physical paired-device acceptance.
+**Not release-ready.** Current Android evidence points to the [exact public
+unsigned rebuilding after the Guava update](docs/validation/ANDROID_GUAVA_UNSIGNED_2026-12-03.md):
+`2e991cc7`, 117 tests, and a complete scoped 119-coordinate advisory
+response with zero matches. The older `7f95be5f` technical build must not
+be carried forward. No physical paired-device acceptance.
 
 Latest [instrumented managed regression](docs/validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md):
-exact `7dd7bbb4`, 1,362/1,362 selected Linux tests and 2,563/3,478 branches
-(73.69%). The 90% target and full mandatory suite remain open. This lane omitted
-only the separately reported Playnite exclusive-folder diagnostic; rerun that
-test on Windows without changing its assertion. The earlier journal race was fixed.
+exact `352043c2`, 1,434/1,434 selected Linux tests and 2,620/3,530 branches
+(74.22%). The measured critical scope is below 90%. Keep the separate
+Playnite lock assertion in the standard diagnostic and rerun it on Windows
+without changing its behavior. The later combined standard test passed
+1,469/1,470 with that single Playnite case. Check evidence at the revision
+that ran; do not add overlapping selections or infer native coverage.
 
-On a disposable Windows development checkout, use the
-[local validation runner](docs/TEST_PLAN.md) with `-ExactSourceCommit <full-sha>`
-for clean commit-bound evidence. Windows package, clean Corporate model/RAG,
-native accessibility, physical Gaming and phone checks are separate and not run.
+Newest managed source protects in-flight vector regeneration and ordinary
+folder index work when Gaming starts (`f33b98d3`, `8e616566`); manual
+pause stays in force and only committed data is kept. Game mod inventory
+retains restore staging evidence and hides unsupported actions until the
+recorded executable is available again (`b09dfbd8`, `14118de7`). The
+after-sign-in list regression only cross-compiled as a FlaUI test
+(`376cff73`); native desktop automation remains to run.
 
-See [current development status](docs/DEVELOPMENT_STATUS.md) and
-[gap reconciliation](docs/gap-reconciliation.json). Resume from current main
-instead of repeating older checks. Exact-scope emulator restore review has no writer;
-Corporate low-memory preflight has no clean native package result. Continue software
-and reconciliation work independently while native Windows and physical lanes are unavailable.
+On a disposable Windows development checkout use the
+[local validation runner](docs/TEST_PLAN.md) with `-ExactSourceCommit <full-sha>`.
+Native Windows MSI lifecycle, clean Corporate offline model/RAG, installed
+UI/accessibility and physical Gaming hardware gates remain open. The scope
+contract and 599 unreconciled historical references are tracked in
+[development status](docs/DEVELOPMENT_STATUS.md) and the
+[gap ledger](docs/gap-reconciliation.json), not a feature completion percentage.
 
 ## 2026-12-03 — Source and validation continuation
 

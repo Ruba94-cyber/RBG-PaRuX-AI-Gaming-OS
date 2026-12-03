@@ -122,3 +122,16 @@ Cobertura: **2,563 / 3,478 branches (73.69%)**, below the required
 so this is not same-source A/B coverage. Neither the full release-critical
 scope nor native Windows, device, model and physical performance acceptance
 is certified.
+
+
+## 3 December: RAG terminal status and archived workbook evidence
+
+Exact checkout `352043c238112ce7a6f1062fef3b5b762e41644e` compiled in Release on Linux
+with zero errors and 584 warning emissions; this is not a Windows solution build.
+In the expanded instrumented scope, the new workbook-coordinate and first-run
+shared-memory tests joined the earlier selection. The TRX recorded **1,434
+executed, 1,434 passed, zero failed or reported skipped**. The independent
+numeric check of Cobertura counters reports **2,620/3,530 = 74.22%**, below
+90%. Source and denominators changed from earlier snapshots. The one named
+Playnite busy-folder assertion remains in the standard diagnostic, not in this
+instrumented figure. No native acceptance or full-candidate claim.

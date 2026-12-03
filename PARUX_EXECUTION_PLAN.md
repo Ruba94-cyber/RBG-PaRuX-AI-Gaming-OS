@@ -1,3 +1,14 @@
+## 2026-12-03 — Current validation continuation (PARTIAL)
+
+The [test evidence](docs/TEST_RESULTS.md) now includes the fixed Android
+Maven graph on an exact unsigned public APK, ordinary indexing and vector
+repair Gaming pauses, mod restore inventory, and the cross-compiled
+after-sign-in FlaUI fixture. Keep unresolved requirements in the
+[gap register](docs/MASTER_GAP_REGISTER.md) and
+[traceability matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md).
+Selected managed branch coverage is 74.22% (2,620/3,530) and is below 90%.
+No native Windows/device acceptance, complete candidate set or signing yet.
+
 ## 2026-12-02 — Release-readiness continuation (PARTIAL)
 
 The [Master Gap Register](docs/MASTER_GAP_REGISTER.md) and [Requirements Traceability Matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md) record confirmed current gaps and test evidence without changing this plan's scope. The historical audit exporter supplies stable IDs for 669 source rows, not a counted set of mandatory requirements.

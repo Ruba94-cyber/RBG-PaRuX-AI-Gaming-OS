@@ -5,8 +5,26 @@ reported no vulnerable NuGet packages for the resolved `PaRuX.Server` graph
 (37 packages including transitive dependencies, configured nuget.org source).
 This check was read-only and does not cover WinUI, Android/Maven advisories,
 OS/runtime components, optional staged engines, or source vulnerabilities.
-The Android 118-component scoped BOM and exact APK's eight JNI hashes
-describe packaged evidence, not an advisory scan or license adjudication.
+The separate Android scan used public Maven coordinates only and queried all
+118 components of the resolved `7f95be5f` release runtime graph. It found one
+package-version match, [GHSA-xxph-c9ww-hj94 / CVE-2026-102554](https://osv.dev/vulnerability/GHSA-xxph-c9ww-hj94),
+in Guava `33.0.0-android` (OSV/GitHub advisory severity High; fixed Android range
+starts at `33.7.2-android`).
+This holds that unsigned snapshot from candidacy; it is not confirmation of
+reachability or a statement about the distributed APKs, complete dependency
+closure, native binaries or license compliance.
+
+Main now pins the fixed Android variant (`2e991cc7`). In pre-integration
+offline testing (`6a858edd`), Gradle confirmed the affected Media3 1.4.1
+transitive request was replaced with `33.7.2-android`; 117 JVM tests, release
+lint and R8 passed. Independent fresh queries across all 119 components in the pre-integration
+and exact clean public `2e991cc7` graphs returned zero matches. The [rebuilt
+unsigned APK](validation/ANDROID_GUAVA_UNSIGNED_2026-12-03.md) was checksum-
+and source-inspected, with 117/117 JVM tests plus release lint/R8. Use the [scoped advisory
+procedure](../tools/validation-runs/ANDROID-MAVEN-OSV.md) for every promoted
+artifact. A native paired device and the remainder of the distributed
+dependency audit are separate.
+
 
 ## Current candidate gate (2026-12-03)
 

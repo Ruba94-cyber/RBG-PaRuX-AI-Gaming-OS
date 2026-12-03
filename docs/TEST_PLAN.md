@@ -19,6 +19,10 @@ checks have been mapped. A Linux or emulator pass does not replace a native or h
 
 ## Existing runners
 
+- The [Android Maven advisory procedure](../tools/validation-runs/ANDROID-MAVEN-OSV.md)
+  compares the exact resolved runtime graph to one complete public advisory
+  response. Device, packaging and the remaining artifact supply-chain lanes stay separate.
+
 - [Main local Windows verification](../tools/validation-runs/verify-main-local.ps1) has explicit full,
   AppContainer smoke and UI switches. For exact-source evidence pass
   `-ExactSourceCommit <full-sha>` on an isolated Windows test checkout. It refuses dirty tracked or
