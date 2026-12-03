@@ -174,13 +174,20 @@ public sealed class LauncherPlayTimeTrackerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(@"C:\Games\A\game.exe", @"C:\Games\A", true)]
-    [InlineData(@"c:\games\a\bin\GAME.EXE", @"C:\Games\A\", true)]
-    [InlineData(@"C:\Games\AB\game.exe", @"C:\Games\A", false)]
-    [InlineData(@"C:\Games\A\..\B\game.exe", @"C:\Games\A", false)]
-    [InlineData(null, @"C:\Games\A", false)]
-    public void Inside_test_is_separator_aware(string? image, string dir, bool expected) =>
-        Assert.Equal(expected, LauncherPlayTimeTracker.IsInside(image, dir));
+    [InlineData("A/game.exe", false, false, true)]
+    [InlineData("a/bin/GAME.EXE", true, true, true)]
+    [InlineData("AB/game.exe", false, false, false)]
+    [InlineData("A/../B/game.exe", false, false, false)]
+    [InlineData(null, false, false, false)]
+    public void Inside_test_is_separator_aware(string? relative, bool lowercaseRoot, bool trailingSeparator, bool expected)
+    {
+        string basePath = Path.Combine(_root, "Games");
+        string directory = Path.Combine(basePath, "A");
+        if (trailingSeparator) directory += Path.DirectorySeparatorChar;
+        string? image = relative is null ? null : Path.Combine(lowercaseRoot ? basePath.ToLowerInvariant() : basePath,
+            relative.Replace('/', Path.DirectorySeparatorChar));
+        Assert.Equal(expected, LauncherPlayTimeTracker.IsInside(image, directory));
+    }
 
     // ---- real throw-away processes ----
 
@@ -193,10 +200,9 @@ public sealed class LauncherPlayTimeTrackerTests : IDisposable
         return copy;
     }
 
-    [Fact]
+    [WindowsFact("The real launcher fixture uses the Windows process probe; it was not run on this host.")]
     public async Task Real_game_process_is_credited_after_the_launcher_has_already_exited()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string game = CopyOfSystemExe("ping.exe", "game.exe");
         DateTime requested = DateTime.UtcNow;
 
@@ -218,10 +224,9 @@ public sealed class LauncherPlayTimeTrackerTests : IDisposable
         Assert.InRange(outcome.Played.TotalSeconds, 2.0, 12.0);
     }
 
-    [Fact]
+    [WindowsFact("The real launcher fixture uses the Windows process probe; it was not run on this host.")]
     public async Task Real_child_started_by_the_game_is_followed_after_the_game_exe_exits()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string game = CopyOfSystemExe("cmd.exe", "game.exe");
         DateTime requested = DateTime.UtcNow;
 
@@ -243,10 +248,9 @@ public sealed class LauncherPlayTimeTrackerTests : IDisposable
         Assert.True(outcome.Played.TotalSeconds >= 4.5, "child must extend the session past the game exe: " + outcome.Played);
     }
 
-    [Fact]
+    [WindowsFact("The real launcher fixture uses the Windows process probe; it was not run on this host.")]
     public async Task Real_nothing_started_reports_not_observed()
     {
-        if (!OperatingSystem.IsWindows()) return;
         Directory.CreateDirectory(Path.Combine(_root, "Game"));
         var options = new LauncherPlayTimeTracker.Options(
             TimeSpan.FromMilliseconds(600), TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(300));

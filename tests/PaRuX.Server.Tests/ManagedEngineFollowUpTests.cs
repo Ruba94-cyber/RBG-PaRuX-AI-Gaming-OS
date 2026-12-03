@@ -31,18 +31,24 @@ public sealed class ManagedEngineFollowUpTests
 
     // The Python folder follows the product layout: <data root>\ai-runtimes\toolchain\python.
     private static ManagedUvCachePlan.Plan PlanFor(string cache, string dataRoot, string? portableRoot, string? localAppData) =>
-        ManagedUvCachePlan.Resolve(cache, dataRoot + @"\ai-runtimes\toolchain\python", dataRoot, portableRoot, localAppData);
+        ManagedUvCachePlan.Resolve(cache, Path.Combine(dataRoot, "ai-runtimes", "toolchain", "python"),
+            dataRoot, portableRoot, localAppData);
+
+    private static string FixturePath(params string[] parts) =>
+        Path.Combine(new[] { Path.GetPathRoot(AppContext.BaseDirectory)! }.Concat(parts).ToArray());
 
     [Fact]
     public void A_short_cache_with_a_python_folder_too_deep_for_the_compiler_is_still_relocated()
     {
-        // Real run: cl.exe C1083 on Include\cpython\bytearrayobject.h (260 characters) under a 164-character data root.
-        string dataRoot = @"C:\" + new string('d', 150);
-        string python = dataRoot + @"\ai-runtimes\toolchain\python";
+        // Real run: cl.exe C1083 under a deep compiler include path.
+        string dataRoot = FixturePath(new string('d', 150));
+        string python = Path.Combine(dataRoot, "ai-runtimes", "toolchain", "python");
+        string localAppData = FixturePath("Users", "a", "AppData", "Local");
         Assert.True(python.Length > ManagedUvCachePlan.MaxPythonRootLength);
-        ManagedUvCachePlan.Plan plan = ManagedUvCachePlan.Resolve(@"C:\short\cache", python, dataRoot, null, @"C:\Users\a\AppData\Local");
+        ManagedUvCachePlan.Plan plan = ManagedUvCachePlan.Resolve(FixturePath("short", "cache"),
+            python, dataRoot, null, localAppData);
         Assert.True(plan.Relocated);
-        Assert.StartsWith(@"C:\Users\a\AppData\Local\PaRuX\uvp\", plan.PythonRoot);
+        Assert.Equal(Path.Combine(localAppData, "PaRuX", "uvp"), Path.GetDirectoryName(plan.PythonRoot));
         Assert.True(plan.PythonRoot.Length <= ManagedUvCachePlan.MaxPythonRootLength);
     }
 
@@ -70,17 +76,21 @@ public sealed class ManagedEngineFollowUpTests
     [Fact]
     public void A_deep_data_root_gets_a_short_per_data_root_cache_under_the_user_profile()
     {
-        string dataRoot = @"C:\Users\runner\Desktop\PaRuX\.ai\artifacts\realapp-20261114\engines-data";
-        string deepCache = dataRoot + @"\ai-runtimes\toolchain\cache";
-        ManagedUvCachePlan.Plan plan = PlanFor(deepCache, dataRoot, null, @"C:\Users\runner\AppData\Local");
+        string dataRoot = FixturePath("Users", "runner", "Desktop", "PaRuX", ".ai", "artifacts", "realapp-20261114", "engines-data");
+        string deepCache = Path.Combine(dataRoot, "ai-runtimes", "toolchain", "cache");
+        string localAppData = FixturePath("Users", "runner", "AppData", "Local");
+        ManagedUvCachePlan.Plan plan = PlanFor(deepCache, dataRoot, null, localAppData);
         Assert.True(plan.Relocated);
         Assert.True(plan.WithinBudget);
         Assert.True(plan.CacheRoot.Length <= ManagedUvCachePlan.MaxCacheRootLength);
-        Assert.StartsWith(@"C:\Users\runner\AppData\Local\PaRuX\uvc\", plan.CacheRoot);
+        Assert.Equal(Path.Combine(localAppData, "PaRuX", "uvc"), Path.GetDirectoryName(plan.CacheRoot));
+        Assert.Equal(Path.Combine(localAppData, "PaRuX", "uvp"), Path.GetDirectoryName(plan.PythonRoot));
+        Assert.Equal(Path.GetFileName(plan.CacheRoot), Path.GetFileName(plan.PythonRoot));
         Assert.True((plan.CacheRoot + SdistSuffix + DeepestLinkerPath).Length < 260);
         // Stable per data root, different between two data roots.
-        Assert.Equal(plan.CacheRoot, PlanFor(deepCache, dataRoot.ToUpperInvariant() + @"\", null, @"C:\Users\runner\AppData\Local").CacheRoot);
-        Assert.NotEqual(plan.CacheRoot, PlanFor(deepCache, dataRoot + "2", null, @"C:\Users\runner\AppData\Local").CacheRoot);
+        Assert.Equal(plan.CacheRoot, PlanFor(deepCache, dataRoot.ToUpperInvariant() + Path.DirectorySeparatorChar,
+            null, localAppData).CacheRoot);
+        Assert.NotEqual(plan.CacheRoot, PlanFor(deepCache, dataRoot + "2", null, localAppData).CacheRoot);
     }
 
     [Fact]
