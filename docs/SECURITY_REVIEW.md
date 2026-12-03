@@ -1,6 +1,15 @@
 ## Current scoped dependency evidence (3 December 2026)
 
-For the latest [unsigned Android media-availability APK](validation/ANDROID_MEDIA_AVAILABILITY_UNSIGNED_2026-12-03.md), the exact runtime Maven graph returned zero matches in a fresh 119-coordinate OSV batch. Eight packaged native ZIP entries each match one cached AAR JNI entry by bytes. This is scoped evidence, not overall reachability, device execution or license sign-off.
+The [exact CameraX-fix Android APK](validation/ANDROID_CAMERA_16K_UNSIGNED_2026-12-03.md)
+has a separate complete OSV response with no matches for its 121 resolved
+Maven runtime coordinates. The later exact localized Android artifact at
+2daee1a2 updates code/resources and rechecks APK identity and actual native
+alignment. Its exact APK-bound runtime graph has 121 resolved public
+Maven coordinates with zero reported matches in a fresh OSV response.
+Advisory matching and static alignment do not certify native code,
+application reachability, real devices or licenses.
+
+For the older [unsigned Android media-availability APK](validation/ANDROID_MEDIA_AVAILABILITY_UNSIGNED_2026-12-03.md), the exact runtime Maven graph returned zero matches in a fresh 119-coordinate OSV batch. Eight packaged native ZIP entries each match one cached AAR JNI entry by bytes. This is scoped evidence, not overall reachability, device execution or license sign-off.
 
 The earlier unsigned [Android pairing APK](validation/ANDROID_PAIRING_UNSIGNED_2026-12-03.md)
 rebuilt byte-identically in a separate clean export. On its exact resolved

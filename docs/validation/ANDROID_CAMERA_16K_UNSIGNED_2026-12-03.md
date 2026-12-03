@@ -49,3 +49,15 @@ of independent matching builds.
 - The earlier two-build reproduction and 121-coordinate OSV receipt above
   remain historical. This technical APK was not signed, installed, paired,
   or approved for release. Physical 16 KiB handset and real camera NOT RUN.
+
+The refreshed exact APK also has a fresh resolved Release APK-bound
+CycloneDX runtime inventory, covering 121 public Maven coordinates. The
+actual fresh OSV response reported no matches for the submitted coordinates.
+It is not a license, native-binary, reachability or platform audit.
+
+| Refreshed scoped evidence | SHA-256 |
+|---|---|
+| APK-bound runtime BOM | 5c34dbc78821290f1bf5fd2d4db9e37d843ad21ffc49b9eb937c604dd7b8a4f0 |
+| Submitted public coordinate batch (identical to the earlier public request) | 18fb2aeafd795669e90c8d72dc0e8f5a8d01d4c2d88ef672a4a3660272684417 |
+| Fresh response bytes | 1d5a677dadf1933cfc2a35c28fbc203f25b7a638ac614dc9cd3c4432a9865f25 |
+| Receipt binding the BOM, request and response | aeeab7ab151dafef926c1e857efe3f1daae779cf6243755a2f5a99239e69f934 |
