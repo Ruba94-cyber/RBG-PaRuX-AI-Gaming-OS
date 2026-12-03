@@ -417,3 +417,25 @@ No full candidate, mandatory suite, native Windows or phone acceptance.
 
 The broader run was started separately using the restored, hash-checked
 binary from that same clean build. Its result is not implied by this section.
+
+## 3 December exact route, recovery and legacy-slide follow-up
+
+Clean source `f31163aff5dbe0c4dfe54fb5dbcdb675394f516c`, .NET 10.0.302 and
+Coverlet 10.1.0. Managed Release build: 0 errors, 582 warning emissions.
+The six instrumented type patterns are unchanged; the source and selected
+cases now include legacy visibility migration, the pinned complete MCP turn
+and orderly download shutdown. **2,095 PASS / 0 FAIL / 6 explicit SKIP** of
+2,101 on Linux. **3,362 / 4,111 branches (81.78%)**; the 90% numeric gate
+**FAIL** (exit 1), even though the selected test process exited 0. The same
+denominator would require 338 more covered branches. This is not a native or
+whole mandatory-suite acceptance result.
+
+| Evidence and verified restored inputs | SHA-256 |
+|---|---|
+| Tests DLL | 96fdfdba0cb522030920aeeef58bf621a50c5b42b03ae734d11fdcc5be48a149 |
+| Core DLL | c280b402ea9ea6f0dd66d2d995daf894ea65ff8df266da6a9fc066d27a2c0baa |
+| Filter | a45e97e556b6baf975f20bc55ee2a4dc900e385efd9963d200f9263865f4eaf6 |
+| MVC manifest | 5f850aefc9c0a6eb462240323f2e4034a0dca22734910a26ea4a6972d28e1b76 |
+| TRX | aa894686eb2e3ffafdc72d08e487cb92c57b1c100622d7d9903f6449ef386b23 |
+| Cobertura | 7b48931e574ed62856fed659b0ad8bd7056d1899564249d1d42f9c629f928ad8 |
+| Numeric gate | 865d83dfa8d49bb5a5776931af2594f4efb474f5f1e9ca768da0fbfc7c9f2111 |
