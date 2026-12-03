@@ -10,6 +10,11 @@ Not a release or a ready-for-signing candidate. See [current verification](docs/
 - Keep interrupted or failed Android stream tails visible only in that session; do not save, replay, or use them as completed context.
 - Bound Local API response sizes and raw Chat SSE framing, without changing provider approval or automatic cloud eligibility.
 - Refuse ambiguous or changed Playnite configuration before applying or rolling back the selected Aniki theme.
+- Serialize emulator restore checkpoint publication and reject out-of-date evidence without writing to game saves.
+- Retain completed portable installations when only the matching library metadata is removed.
+- Avoid leaving a recorded but unusable paired device when certificate metadata cannot be read.
+- Honor Stop before promoting new managed source files, and stop the selected Model Hub evaluation even if storing its history fails.
+- Localize the Android Tools screen in English and Italian and label actions for accessibility.
 
 ## 4.10.0 (release, 2026-11-30)
 
