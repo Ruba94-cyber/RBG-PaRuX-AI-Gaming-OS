@@ -33,7 +33,8 @@ interface PaRuXApi {
 
     @GET("api/v2/mobile/media-models") suspend fun listMediaJobModels(@Query("type") type: String): List<MediaJobModelOption>
     @POST("api/v1/jobs") suspend fun createJob(@Body request: MediaJobRequest): MediaJobStatus
-    @GET("api/v1/jobs") suspend fun listJobs(): List<MediaJobStatus>
+    @GET("api/v1/jobs")
+    suspend fun listJobs(@Query("metadataOnly") metadataOnly: Boolean = true): List<MediaJobStatus>
     @GET("api/v1/jobs/{id}") suspend fun getJob(@Path("id") id: String): MediaJobStatus
     @GET("api/v2/mobile/media-jobs/{id}") suspend fun getJobMetadata(@Path("id") id: String): MediaJobStatus
     @GET("api/v2/mobile/conversations/{id}/media-refs") suspend fun getConversationMediaRefs(@Path("id") id: String): List<String>

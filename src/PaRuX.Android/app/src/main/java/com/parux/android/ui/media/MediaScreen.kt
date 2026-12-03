@@ -84,8 +84,8 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
         }
     }
     val completed = if (transport == null) emptyList()
-        else state.jobs.filter { it.status == "completed" && it.asset != null }
-    var viewing by remember(transport) { mutableStateOf<MediaJobStatus?>(null) }
+        else state.jobs.filter { it.status == "completed" && (it.asset != null || it.availability().message != null) }
+    var viewingId by remember(transport) { mutableStateOf<String?>(null) }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.media_title)) }) }) { padding ->
         if (completed.isEmpty()) {
@@ -111,27 +111,44 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp)
             ) {
                 items(completed, key = { it.id }) { job ->
-                    transport?.let { MediaTile(job, it) { viewing = job } }
+                    transport?.let { MediaTile(job, it) { viewingId = job.id } }
                 }
             }
         }
     }
 
     if (transport != null) {
-        viewing?.let { job -> MediaViewerDialog(job, transport, onDismiss = { viewing = null }) }
+        viewingId?.let { id ->
+            // Use the fresh exact-owner queue, not the status captured when the viewer opened.
+            val job = completed.singleOrNull { it.id == id }
+            if (job != null) MediaViewerDialog(job, transport, onDismiss = { viewingId = null })
+            else androidx.compose.material3.AlertDialog(
+                onDismissRequest = { viewingId = null },
+                text = { Text(stringResource(R.string.media_result_no_longer_available)) },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewingId = null }) {
+                        Text(stringResource(R.string.common_close))
+                    }
+                }
+            )
+        }
     }
 }
+
+private fun MediaJobStatus.availability(): MobileMediaAvailability =
+    MobileMediaAvailability.forStatus(status, mobileContentAvailability)
 
 @Composable
 private fun MediaTile(job: MediaJobStatus, transport: OwnedMediaTransport, onClick: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.padding(4.dp).aspectRatio(1f)) {
         Box(Modifier.fillMaxSize()) {
             val format = GalleryMediaFormat.fromType(job.asset?.mediaType)
+            val message = job.availability().message ?: R.string.media_preview_unsupported.takeIf { format == null }
             when {
-                format == null -> Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.media_preview_unsupported), style = MaterialTheme.typography.bodySmall)
+                message != null -> Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
+                    Text(stringResource(message), style = MaterialTheme.typography.bodySmall)
                 }
-                format.isVideo -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                format?.isVideo == true -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.media_video), modifier = Modifier.padding(24.dp))
                 }
                 else -> AuthenticatedAsyncImage(url = transport.url(job.id), okHttp = transport.http)
@@ -171,17 +188,18 @@ private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTranspor
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Box(Modifier.fillMaxSize()) {
             val format = GalleryMediaFormat.fromType(job.asset?.mediaType)
+            val message = job.availability().message ?: R.string.media_preview_unsupported.takeIf { format == null }
             when {
-                format == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.media_preview_unsupported))
+                message != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(stringResource(message))
                 }
-                format.isVideo -> VideoPlayer(url = mediaUrl, mediaType = format.mime, okHttp = okHttp)
+                format?.isVideo == true -> VideoPlayer(url = mediaUrl, mediaType = format.mime, okHttp = okHttp)
                 else -> AuthenticatedAsyncImage(url = mediaUrl, okHttp = okHttp)
             }
 
             Column(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_close)) }
-                if (format != null) {
+                if (message == null) {
                     IconButton(onClick = { scope.launch { saveToGallery(context, job, transport) } }) {
                         Icon(Icons.Default.Download, contentDescription = stringResource(R.string.common_save))
                     }
@@ -223,6 +241,7 @@ private suspend fun saveToGallery(context: Context, job: MediaJobStatus, transpo
                 .get()
                 .build()
             transport.http.newCall(request).execute().use { response ->
+                if (response.code == 404) throw MediaTransferFailure(R.string.media_result_no_longer_available)
                 if (!response.isSuccessful) throw MediaTransferFailure(R.string.media_transfer_http, response.code)
                 val body = response.body ?: throw MediaTransferFailure(R.string.media_transfer_empty)
                 rejectOversizedDownload(body.contentLength())
@@ -290,6 +309,7 @@ private suspend fun shareMedia(context: Context, job: MediaJobStatus, transport:
             var handedOff = false
             try {
                 val format = transport.http.newCall(request).execute().use { response ->
+                    if (response.code == 404) throw MediaTransferFailure(R.string.media_result_no_longer_available)
                     if (!response.isSuccessful) throw MediaTransferFailure(R.string.media_transfer_http, response.code)
                     val body = response.body ?: throw MediaTransferFailure(R.string.media_transfer_empty)
                     rejectOversizedDownload(body.contentLength())

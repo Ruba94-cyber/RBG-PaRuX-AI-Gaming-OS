@@ -151,6 +151,9 @@
     <string name="media_title">Media</string>
     <string name="media_empty">Nothing generated yet</string>
     <string name="media_empty_hint">Images and videos you generate or receive show up here.</string>
+    <string name="media_result_desktop_only">This result is not available on your phone. Check it on the PC.</string>
+    <string name="media_result_no_longer_available">This media result is not available from the PC.</string>
+    <string name="jobs_failure_check_pc">Check the job on the PC for details.</string>
     <string name="media_preview_unsupported">This media format cannot be opened here.</string>
     <string name="media_transfer_type_mismatch">The media type returned by the PC does not match the saved result.</string>
     <string name="media_save_success">Saved to your gallery.</string>

@@ -25,6 +25,7 @@ import coil.request.ImageRequest
 import com.parux.android.R
 import com.parux.android.core.network.MediaJobStatus
 import com.parux.android.core.network.PaRuXHttpClient
+import com.parux.android.ui.media.MobileMediaAvailability
 
 /** Session receipt, not a persisted chat message. Payload is requested only
  * after the user opens a completed result, on the same authenticated client. */
@@ -32,7 +33,8 @@ import com.parux.android.core.network.PaRuXHttpClient
 internal fun ChatMediaResultCard(job: MediaJobStatus, stale: Boolean,
     client: PaRuXHttpClient.AuthenticatedClient?, onRefresh: () -> Unit, onDismiss: () -> Unit) {
     var preview by remember(job.id, client) { mutableStateOf(false) }
-    val kind = ChatMediaResultPolicy.previewKind(job.id, job.status, job.asset?.mediaType)
+    val kind = ChatMediaResultPolicy.previewKind(job.id, job.status, job.asset?.mediaType, job.mobileContentAvailability)
+    val unavailable = MobileMediaAvailability.forStatus(job.status, job.mobileContentAvailability).message
     val statusText = stringResource(when (job.status) {
         "queued" -> R.string.chat_media_status_queued
         "running" -> R.string.chat_media_status_running
@@ -58,6 +60,7 @@ internal fun ChatMediaResultCard(job: MediaJobStatus, stale: Boolean,
                 }
                 if (job.status == "failed") Text(stringResource(R.string.chat_media_failed_hint),
                     style = MaterialTheme.typography.bodySmall)
+                if (!stale && unavailable != null) Text(stringResource(unavailable), style = MaterialTheme.typography.bodySmall)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (client != null && kind != null && !stale) TextButton(onClick = { preview = true }) {

@@ -437,6 +437,8 @@ private fun JobRow(job: MediaJobStatus, cancelPhase: JobsCancelPhase?, cancelAtL
             // The Core's job error can quote absolute PC paths (e.g. a missing model file); show the cause on the phone
             // without the local directory layout.
             job.error?.let { Text(com.parux.android.ui.chat.ChatErrors.sanitize(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            if (job.status == "failed" && job.error.isNullOrBlank())
+                Text(stringResource(R.string.jobs_failure_check_pc), style = MaterialTheme.typography.bodySmall)
             val canRequest = job.status == "queued" || job.status == "running"
             val cancelFeedback = when (cancelPhase) {
                 JobsCancelPhase.Requesting -> R.string.jobs_cancel_requesting

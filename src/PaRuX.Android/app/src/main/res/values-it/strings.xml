@@ -147,6 +147,9 @@
     <string name="media_title">Media</string>
     <string name="media_empty">Ancora nulla di generato</string>
     <string name="media_empty_hint">Qui trovi le immagini e i video che generi o ricevi.</string>
+    <string name="media_result_desktop_only">Questo risultato non è disponibile sul telefono. Controllalo sul PC.</string>
+    <string name="media_result_no_longer_available">Il PC non rende disponibile questo risultato.</string>
+    <string name="jobs_failure_check_pc">Controlla il lavoro sul PC per i dettagli.</string>
     <string name="media_preview_unsupported">Questo formato multimediale non può essere aperto qui.</string>
     <string name="media_transfer_type_mismatch">Il formato restituito dal PC non corrisponde al risultato salvato.</string>
     <string name="media_save_success">Salvataggio nella galleria completato.</string>

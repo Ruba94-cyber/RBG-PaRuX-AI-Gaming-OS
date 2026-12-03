@@ -160,7 +160,8 @@ data class MediaJobStatus(
     val createdUtc: String,
     val updatedUtc: String,
     val asset: MediaAsset? = null,
-    val conversationLink: String? = null
+    val conversationLink: String? = null,
+    val mobileContentAvailability: String? = null
 )
 
 @Serializable
