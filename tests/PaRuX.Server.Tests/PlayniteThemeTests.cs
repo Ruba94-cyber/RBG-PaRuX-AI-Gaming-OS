@@ -79,6 +79,17 @@ public sealed class PlayniteThemeFileTests
         Assert.Null(PlayniteThemeConfig.WithTheme(Encoding.UTF8.GetBytes("not json"), Folder));
         Assert.Null(PlayniteThemeConfig.WithTheme(Encoding.UTF8.GetBytes("{\"Theme\":5}"), Folder));
     }
+
+    [Theory]
+    [InlineData("{\"Theme\":\"Old\",\"Theme\":\"Other\"}")]
+    [InlineData("{\"Theme\":\"Old\",\"Rows\":")]
+    [InlineData("{\"Theme\":\"Old\"}\n{}")]
+    public void Config_requires_one_complete_object_and_one_top_level_theme(string input)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(input);
+        Assert.False(PlayniteThemeConfig.ReadTheme(bytes).Readable);
+        Assert.Null(PlayniteThemeConfig.WithTheme(bytes, Folder));
+    }
 }
 
 public sealed class PlayniteThemeServiceTests : IDisposable
@@ -741,6 +752,59 @@ public sealed class PlayniteThemeServiceTests : IDisposable
         byte[] before = File.ReadAllBytes(Config);
         Assert.False(svc.RestoreSelection(true).Ok);
         Assert.Equal(before, File.ReadAllBytes(Config));
+    }
+
+    [Fact]
+    public async Task Select_does_not_overwrite_an_unrelated_change_after_staging()
+    {
+        PlayniteThemeService svc = await Installed();
+        WriteConfig("Old");
+        byte[] expectedBackup = File.ReadAllBytes(Config);
+        const string userConfig = "{\"Rows\":8,\"Theme\":\"Old\"}";
+        bool changed = false;
+        _env.OnProcessSnapshot = () =>
+        {
+            if (!changed && Directory.EnumerateFiles(Data, "fullscreenConfig.json.parux-*.tmp").Any())
+            {
+                changed = true;
+                File.WriteAllText(Config, userConfig);
+            }
+        };
+        var result = svc.Select(true);
+        Assert.True(changed);
+        Assert.False(result.Ok);
+        Assert.Equal(userConfig, File.ReadAllText(Config));
+        Assert.Equal(expectedBackup, File.ReadAllBytes(result.BackupFile!));
+        Assert.Empty(Directory.EnumerateFiles(Data, "fullscreenConfig.json.parux-*.tmp"));
+    }
+
+    [Fact]
+    public async Task A_failed_selection_journal_does_not_rollback_newer_configuration()
+    {
+        PlayniteThemeService svc = await Installed();
+        WriteConfig("Old");
+        byte[] expectedBackup = File.ReadAllBytes(Config);
+        string journal = Path.Combine(_root, "state", "theme.json");
+        File.Delete(journal);
+        Directory.CreateDirectory(journal);
+        const string userConfig = "{\"Rows\":7,\"Theme\":\"UserPickedThis\"}";
+        bool changed = false;
+        _env.OnProcessSnapshot = () =>
+        {
+            if (!changed && Directory.EnumerateFiles(Data, "fullscreenConfig.json.parux-*.tmp").Any()
+                && PlayniteThemeConfig.Read(Config).Theme == Folder)
+            {
+                changed = true;
+                File.WriteAllText(Config, userConfig);
+            }
+        };
+        var result = svc.Select(true);
+        Assert.True(changed);
+        Assert.False(result.Ok);
+        Assert.Contains("verify a rollback", result.Message);
+        Assert.Equal(userConfig, File.ReadAllText(Config));
+        Assert.Equal(expectedBackup, File.ReadAllBytes(result.BackupFile!));
+        Assert.Empty(Directory.EnumerateFiles(Data, "fullscreenConfig.json.parux-*.tmp"));
     }
 
     // ---- detect / locate / skip ----

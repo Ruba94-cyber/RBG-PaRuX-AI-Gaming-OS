@@ -76,10 +76,15 @@ internal sealed class FakeEnv : IPlayniteEnvironment
     public HashSet<string> Files = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> Versions = new(StringComparer.OrdinalIgnoreCase);
     public List<PlayniteRunningProcess> Running = new();
+    public Action? OnProcessSnapshot { get; set; }
     public IEnumerable<PlayniteUninstallEntry> UninstallEntries() => Uninstall;
     public bool FileExists(string path) => Files.Contains(path);
     public string? FileVersion(string path) => Versions.TryGetValue(path, out string? v) ? v : null;
-    public IReadOnlyList<PlayniteRunningProcess> RunningPlaynite() => Running.ToList();
+    public IReadOnlyList<PlayniteRunningProcess> RunningPlaynite()
+    {
+        OnProcessSnapshot?.Invoke();
+        return Running.ToList();
+    }
 }
 
 public sealed class PlayniteSessionServiceTests : IDisposable

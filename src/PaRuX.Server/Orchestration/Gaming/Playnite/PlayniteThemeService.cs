@@ -752,7 +752,7 @@ internal sealed class PlayniteThemeService
             return Refused("Playnite is running, so PaRuX will not edit its configuration. Close Playnite (Desktop and Fullscreen), or choose the Aniki ReMake theme yourself in Playnite Fullscreen > Settings > Theme.");
         if (!c.ConfigReadable) return Refused("Playnite's Fullscreen configuration has no readable Theme setting. Start Playnite Fullscreen once, or choose the theme in Playnite yourself.");
         if (c.Selected) return new PlayniteThemeActionResultDto { Ok = true, Outcome = "already-selected", Message = "Aniki ReMake is already the selected Fullscreen theme." };
-        return ChangeTheme(c.PlayniteDataFolder!, c.ThemeFolderName, "selected", previous => _store.Update(s => { s.SelectedByPaRuX = c.ThemeFolderName; s.SelectionDataFolder = c.PlayniteDataFolder; s.PreviousTheme = previous; }));
+        return ChangeTheme(c.PlayniteDataFolder!, c.SelectedTheme, c.ThemeFolderName, "selected", previous => _store.Update(s => { s.SelectedByPaRuX = c.ThemeFolderName; s.SelectionDataFolder = c.PlayniteDataFolder; s.PreviousTheme = previous; }));
     }
 
     /// <summary>Puts the previously selected theme back, but only if PaRuX made the change and nothing has changed it since.</summary>
@@ -765,10 +765,11 @@ internal sealed class PlayniteThemeService
             return Refused("Playnite is running, so PaRuX will not edit its configuration. Close it first, or change the theme in Playnite yourself.");
         if (st.SelectedByPaRuX is null || st.PreviousTheme is null || !c.CanRestoreSelection)
             return Refused("PaRuX did not change the theme, or it was changed afterwards, so PaRuX leaves it as it is.");
-        return ChangeTheme(c.PlayniteDataFolder!, st.PreviousTheme, "restored", _ => _store.Update(s => { s.SelectedByPaRuX = null; s.SelectionDataFolder = null; s.PreviousTheme = null; }));
+        return ChangeTheme(c.PlayniteDataFolder!, c.SelectedTheme, st.PreviousTheme, "restored", _ => _store.Update(s => { s.SelectedByPaRuX = null; s.SelectionDataFolder = null; s.PreviousTheme = null; }));
     }
 
-    private PlayniteThemeActionResultDto ChangeTheme(string dataFolder, string newTheme, string outcome, Func<string?, bool> record)
+    private PlayniteThemeActionResultDto ChangeTheme(string dataFolder, string? expectedTheme, string newTheme,
+        string outcome, Func<string?, bool> record)
     {
         if (!_single.Wait(0)) return Refused("A theme operation is already running.");
         try
@@ -777,36 +778,35 @@ internal sealed class PlayniteThemeService
             return Refused("The selected Playnite profile changed. Refresh the theme status before editing.");
         if (PlayniteRunning()) return Refused("Playnite started while the theme was being configured. Close it and retry.");
         string config = PlayniteThemeConfig.FilePath(dataFolder);
+        string? backup = null;
+        bool published = false;
         try
         {
-            byte[] original = File.ReadAllBytes(config);
-            if (original.Length > PlayniteThemeConfig.MaxBytes) return Refused("Playnite's configuration file is unexpectedly large; nothing was changed.");
-            string? previous = PlayniteThemeConfig.Read(config).Theme;
+            byte[]? original = PlayniteThemeConfig.ReadSnapshot(config);
+            if (original is null) return Refused("Playnite's configuration is unavailable or too large; nothing was changed.");
+            var (readable, previous) = PlayniteThemeConfig.ReadTheme(original);
+            if (!readable || !string.Equals(previous, expectedTheme, StringComparison.Ordinal))
+                return Refused("Playnite's selected theme changed or its configuration is ambiguous; nothing was changed.");
             byte[]? changed = PlayniteThemeConfig.WithTheme(original, newTheme);
             if (changed is null) return Refused("The configuration could not be edited safely; nothing was changed.");
 
             Directory.CreateDirectory(_backupFolder);
-            string backup = Path.Combine(_backupFolder, "fullscreenConfig." + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + ".json");
-            File.WriteAllBytes(backup, original);
-            string temp = config + ".parux-" + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                File.WriteAllBytes(temp, changed);
-                if (PlayniteRunning()) return Refused("Playnite was started during configuration; the original file was not replaced.");
-                File.Move(temp, config, overwrite: true);
-            }
-            finally { try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
-
-            string? after = PlayniteThemeConfig.Read(config).Theme;
-            if (!string.Equals(after, newTheme, StringComparison.Ordinal))
-            {
-                File.WriteAllBytes(config, original);   // verification failed: put the original bytes back
-                return Refused("The change could not be verified, so the original configuration was put back.");
-            }
+            backup = Path.Combine(_backupFolder, "fullscreenConfig." + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") +
+                "." + Guid.NewGuid().ToString("N") + ".json");
+            using (var copy = new FileStream(backup, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                copy.Write(original);
+            if (!ReplaceConfigIfCurrent(config, original, changed))
+                return Refused("Playnite started or its configuration changed before replacement; PaRuX left it untouched.", backup);
+            published = true;
+            if (PlayniteThemeConfig.ReadSnapshot(config) is not { } after || !after.AsSpan().SequenceEqual(changed))
+                return Refused("The change could not be verified. PaRuX did not overwrite the current file again; the backup is available.", backup);
             if (!record(previous))
             {
-                File.WriteAllBytes(config, original);
-                return Refused("PaRuX could not save the selection journal, so the original Playnite configuration was restored.");
+                bool rolledBack = ReplaceConfigIfCurrent(config, changed, original) &&
+                    PlayniteThemeConfig.ReadSnapshot(config) is { } restored && restored.AsSpan().SequenceEqual(original);
+                return Refused(rolledBack
+                    ? "PaRuX could not save the selection journal, so the original Playnite configuration was restored."
+                    : "PaRuX could not save the selection journal or verify a rollback. The backup is available.", backup);
             }
             return new PlayniteThemeActionResultDto
             {
@@ -818,13 +818,32 @@ internal sealed class PlayniteThemeService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return Refused("Playnite's configuration could not be changed (" + ex.GetType().Name + "); nothing was changed.");
+            return Refused(published
+                ? "PaRuX could not complete verification after replacing the configuration. The backup is available."
+                : "Playnite's configuration could not be changed (" + ex.GetType().Name + ").", backup);
         }
         }
         finally { _single.Release(); }
     }
 
-    private static PlayniteThemeActionResultDto Refused(string message) => new() { Ok = false, Outcome = "refused", Message = message };
+    private bool ReplaceConfigIfCurrent(string config, byte[] expected, byte[] replacement)
+    {
+        string temp = config + ".parux-" + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                output.Write(replacement);
+            // This checks a fresh snapshot, not an OS-level lease spanning a third-party writer.
+            if (PlayniteRunning() || PlayniteThemeConfig.ReadSnapshot(config) is not { } found || !found.AsSpan().SequenceEqual(expected))
+                return false;
+            File.Move(temp, config, overwrite: true);
+            return true;
+        }
+        finally { try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
+    }
+
+    private static PlayniteThemeActionResultDto Refused(string message, string? backup = null) =>
+        new() { Ok = false, Outcome = "refused", Message = message, BackupFile = backup };
 
     private static PlayniteThemeInstallStatusDto Copy(PlayniteThemeInstallStatusDto s) => new()
     { Stage = s.Stage, BytesDownloaded = s.BytesDownloaded, TotalBytes = s.TotalBytes, Error = s.Error, Version = s.Version, RolledBack = s.RolledBack };

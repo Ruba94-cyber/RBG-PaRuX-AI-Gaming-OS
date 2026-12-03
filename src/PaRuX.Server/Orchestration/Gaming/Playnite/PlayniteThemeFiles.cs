@@ -279,21 +279,25 @@ internal static class PlayniteThemeConfig
 
     public static string FilePath(string dataFolder) => Path.Combine(dataFolder, FileName);
 
-    private static (int Start, int End)? FindThemeValue(byte[] bytes, out int bomLength)
+    private static (int Start, int End)? FindThemeValue(byte[] bytes)
     {
-        bomLength = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        if (bytes.Length > MaxBytes) return null;
+        int bomLength = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
         try
         {
             var reader = new Utf8JsonReader(bytes.AsSpan(bomLength), new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return null;
+            (int Start, int End)? match = null;
             while (reader.Read())
             {
+                if (reader.TokenType == JsonTokenType.EndObject && reader.CurrentDepth == 0)
+                    return reader.Read() ? null : match; // Reject data beyond the one complete configuration object.
                 if (reader.TokenType == JsonTokenType.PropertyName && reader.CurrentDepth == 1 && reader.ValueTextEquals("Theme"))
                 {
-                    if (!reader.Read() || reader.TokenType != JsonTokenType.String) return null;
+                    if (match is not null || !reader.Read() || reader.TokenType != JsonTokenType.String) return null;
                     int end = bomLength + (int)reader.BytesConsumed;
                     int start = bomLength + (int)reader.TokenStartIndex;
-                    return (start, end);
+                    match = (start, end);
                 }
                 if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray) reader.Skip();
             }
@@ -304,13 +308,13 @@ internal static class PlayniteThemeConfig
 
     /// <summary>Reads the selected Fullscreen theme without writing anything.</summary>
     public static (bool Readable, string? Theme) Read(string configFile)
+        => ReadSnapshot(configFile) is { } bytes ? ReadTheme(bytes) : (false, null);
+
+    internal static (bool Readable, string? Theme) ReadTheme(byte[] bytes)
     {
         try
         {
-            var info = new FileInfo(configFile);
-            if (!info.Exists || info.Length > MaxBytes) return (false, null);
-            byte[] bytes = File.ReadAllBytes(configFile);
-            var span = FindThemeValue(bytes, out int bom);
+            var span = FindThemeValue(bytes);
             if (span is null) return (false, null);
             using JsonDocument doc = JsonDocument.Parse(bytes.AsMemory(span.Value.Start, span.Value.End - span.Value.Start));
             return (true, doc.RootElement.GetString());
@@ -318,11 +322,25 @@ internal static class PlayniteThemeConfig
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return (false, null); }
     }
 
+    internal static byte[]? ReadSnapshot(string configFile)
+    {
+        try
+        {
+            using var input = new FileStream(configFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+            long length = input.Length;
+            if (length is <= 0 or > MaxBytes) return null;
+            var bytes = new byte[(int)length];
+            input.ReadExactly(bytes);
+            return input.Length == length && input.ReadByte() == -1 ? bytes : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>The new file content with only the Theme value replaced, or null when the file has no top-level string "Theme".</summary>
     public static byte[]? WithTheme(byte[] original, string theme)
     {
         if (!IsSafeThemeName(theme)) return null;
-        var span = FindThemeValue(original, out _);
+        var span = FindThemeValue(original);
         if (span is null) return null;
         byte[] value = JsonSerializer.SerializeToUtf8Bytes(theme);
         var result = new byte[original.Length - (span.Value.End - span.Value.Start) + value.Length];
