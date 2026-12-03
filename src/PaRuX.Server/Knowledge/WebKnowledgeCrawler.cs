@@ -609,11 +609,12 @@ public sealed class WebKnowledgeCrawler
     /// there (a hand-edited manifest must not point deletes or writes elsewhere).</summary>
     internal static string? SafePath(string folder, string? fileName)
     {
-        if (string.IsNullOrEmpty(fileName) || !string.Equals(fileName, Path.GetFileName(fileName), StringComparison.Ordinal)) return null;
-        if (fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || fileName is "." or "..") return null;
+        // A saved manifest may be reused on Windows, regardless of what this host accepts.
+        if (fileName is null || !PortableLeafName.IsValid(fileName)) return null;
         string root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        string full = Path.GetFullPath(Path.Combine(folder, fileName));
-        return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? full : null;
+        string full = Path.GetFullPath(Path.Combine(root, fileName));
+        return full.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            ? full : null;
     }
 
     internal static string FileNameFor(string url)

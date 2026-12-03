@@ -627,6 +627,16 @@ public sealed class WebKnowledgeTests : IDisposable
         Assert.Equal(0, site.Hits.GetValueOrDefault("/o/b.html"));
     }
 
+    [Fact]
+    public void Manifest_accepts_stable_page_names_and_refuses_ambiguous_trailing_characters()
+    {
+        string folder = Path.GetTempPath();
+        const string ordinary = "document-notes-042.md";
+        Assert.Equal(Path.Combine(Path.GetFullPath(folder), ordinary), WebKnowledgeCrawler.SafePath(folder, ordinary));
+        Assert.Null(WebKnowledgeCrawler.SafePath(folder, "document-notes-042.md "));
+        Assert.Null(WebKnowledgeCrawler.SafePath(folder, "document-notes-042.md."));
+    }
+
     [Theory]
     [InlineData("..\\evil.txt")]
     [InlineData("sub\\x.md")]

@@ -162,8 +162,7 @@ public sealed class ChatCodeRunner
         foreach (ChatCodeInputFile input in inputs)
         {
             string name = input.Name ?? string.Empty;
-            if (name.Length is 0 or > 100 || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
-                || name.StartsWith('.') || name.EndsWith('.') || name.EndsWith(' ') || IsReservedDeviceName(name))
+            if (name.Length > 100 || !PortableLeafName.IsValid(name) || name.StartsWith('.') || IsReservedDeviceName(name))
                 return "Attached file name \"" + (name.Length > 40 ? name[..40] : name) + "\" is not allowed.";
             if (!seen.Add(name)) return "Two attached files are named \"" + name + "\".";
             total += input.Content?.LongLength ?? 0;
