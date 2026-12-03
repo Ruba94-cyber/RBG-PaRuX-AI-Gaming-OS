@@ -1,8 +1,6 @@
 package com.parux.android.core.network
 
-import java.io.BufferedReader
 import java.io.IOException
-import java.io.InputStreamReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
@@ -29,6 +27,7 @@ sealed interface ChatStreamEvent {
     data class Delta(val text: String) : ChatStreamEvent
     data object Done : ChatStreamEvent
     data object Interrupted : ChatStreamEvent
+    data object StreamFailed : ChatStreamEvent
     /** [failure] is set when the Core rejected the request with an HTTP error, so the UI can localize it. */
     data class Error(
         val message: String,
@@ -72,7 +71,6 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
         private const val MAX_ERROR_BODY_BYTES = 16L * 1024
     }
 
-    private val json = Json { ignoreUnknownKeys = true }
     private var activeCall: Call? = null
 
     fun stream(
@@ -127,29 +125,28 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
                         return
                     }
                     try {
-                        BufferedReader(InputStreamReader(source, Charsets.UTF_8)).use { reader ->
-                            val completion = readChatSse(reader, call::isCanceled) { data ->
-                                val modelRouted = extractModelRouted(data)
-                                val ragSources = extractRagSources(data)
-                                val skillSelected = extractSkillSelected(data)
-                                val cloudFallback = parseCloudFallbackEvent(data)
-                                val event: ChatStreamEvent? = when {
-                                    modelRouted != null -> modelRouted
-                                    cloudFallback != null -> cloudFallback
-                                    isSwitchedToUncensoredEvent(data) -> ChatStreamEvent.SwitchedToUncensored
-                                    ragSources != null -> ChatStreamEvent.RagSources(ragSources)
-                                    skillSelected != null -> skillSelected
-                                    else -> extractContent(data)?.let { fragment -> ChatStreamEvent.Delta(fragment) }
-                                }
-                                // This callback runs on OkHttp's worker thread, not the UI. A full
-                                // channel applies backpressure rather than dropping text or terminal events.
-                                event == null || trySendBlocking(event).isSuccess
+                        val completion = readChatSse(source, call::isCanceled) { frame ->
+                            val modelRouted = extractModelRouted(frame)
+                            val ragSources = extractRagSources(frame)
+                            val skillSelected = extractSkillSelected(frame)
+                            val cloudFallback = parseCloudFallbackObject(frame)
+                            val event: ChatStreamEvent? = when {
+                                modelRouted != null -> modelRouted
+                                cloudFallback != null -> cloudFallback
+                                isSwitchedToUncensoredEvent(frame) -> ChatStreamEvent.SwitchedToUncensored
+                                ragSources != null -> ChatStreamEvent.RagSources(ragSources)
+                                skillSelected != null -> skillSelected
+                                else -> extractContent(frame)?.let { fragment -> ChatStreamEvent.Delta(fragment) }
                             }
-                            if (!call.isCanceled()) when (completion) {
-                                ChatSseCompletion.Done -> trySendBlocking(ChatStreamEvent.Done)
-                                ChatSseCompletion.Interrupted -> trySendBlocking(ChatStreamEvent.Interrupted)
-                                ChatSseCompletion.ConsumerClosed -> Unit
-                            }
+                            // This callback runs on OkHttp's worker thread, not the UI. A full
+                            // channel applies backpressure rather than dropping text or terminal events.
+                            event == null || trySendBlocking(event).isSuccess
+                        }
+                        if (!call.isCanceled()) when (completion) {
+                            ChatSseCompletion.Done -> trySendBlocking(ChatStreamEvent.Done)
+                            ChatSseCompletion.Interrupted -> trySendBlocking(ChatStreamEvent.Interrupted)
+                            ChatSseCompletion.Failed -> trySendBlocking(ChatStreamEvent.StreamFailed)
+                            ChatSseCompletion.ConsumerClosed -> Unit
                         }
                         close()
                     } catch (e: Exception) {
@@ -168,14 +165,12 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
         activeCall = null
     }
 
-    private fun isSwitchedToUncensoredEvent(data: String): Boolean {
-        val root = parseObject(data) ?: return false
+    private fun isSwitchedToUncensoredEvent(root: JsonObject): Boolean {
         val marker = root["parux_event"]?.jsonPrimitive ?: return false
         return marker.isString && marker.content == "switched_uncensored"
     }
 
-    private fun extractModelRouted(data: String): ChatStreamEvent.ModelRouted? {
-        val root = parseObject(data) ?: return null
+    private fun extractModelRouted(root: JsonObject): ChatStreamEvent.ModelRouted? {
         if (root["parux_event"]?.jsonPrimitive?.contentOrNull != "model_routed") return null
         fun text(name: String): String? = root[name]?.jsonPrimitive?.contentOrNull
         fun number(name: String): Double? = text(name)?.toDoubleOrNull()
@@ -192,16 +187,14 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
         )
     }
 
-    private fun extractRagSources(data: String): List<String>? {
-        val root = parseObject(data) ?: return null
+    private fun extractRagSources(root: JsonObject): List<String>? {
         val marker = root["parux_event"]?.jsonPrimitive ?: return null
         if (!marker.isString || marker.content != "rag_sources") return null
         val files = root["files"] as? JsonArray ?: return null
         return files.mapNotNull { it.jsonPrimitive.contentOrNull }
     }
 
-    private fun extractSkillSelected(data: String): ChatStreamEvent.SkillSelected? {
-        val root = parseObject(data) ?: return null
+    private fun extractSkillSelected(root: JsonObject): ChatStreamEvent.SkillSelected? {
         val marker = root["parux_event"]?.jsonPrimitive ?: return null
         if (!marker.isString || marker.content != "skill_selected") return null
         val name = root["displayName"]?.jsonPrimitive?.contentOrNull ?: "General"
@@ -209,8 +202,7 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
         return ChatStreamEvent.SkillSelected(name, mode)
     }
 
-    private fun extractContent(data: String): String? {
-        val root = parseObject(data) ?: return null
+    private fun extractContent(root: JsonObject): String? {
         val choices = root["choices"] as? JsonArray ?: return null
         val first = choices.firstOrNull()?.jsonObject ?: return null
         val delta = first["delta"]?.jsonObject ?: return null
@@ -218,8 +210,6 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
         return if (content.jsonPrimitive.isString) content.jsonPrimitive.content else null
     }
 
-    private fun parseObject(data: String): JsonObject? =
-        try { json.parseToJsonElement(data) as? JsonObject } catch (_: Exception) { null }
 }
 
 /**
@@ -229,6 +219,10 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
  */
 internal fun parseCloudFallbackEvent(data: String): ChatStreamEvent.CloudFallback? {
     val root = try { Json.parseToJsonElement(data) as? JsonObject } catch (_: Exception) { null } ?: return null
+    return parseCloudFallbackObject(root)
+}
+
+private fun parseCloudFallbackObject(root: JsonObject): ChatStreamEvent.CloudFallback? {
     val marker = root["parux_event"] as? JsonPrimitive ?: return null
     if (!marker.isString || marker.content != "cloud_fallback") return null
     return ChatStreamEvent.CloudFallback(

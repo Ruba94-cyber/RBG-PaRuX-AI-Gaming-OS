@@ -758,8 +758,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         finishTurn(client, conversation.id, incognito)
                         finalized = true
                     }
-                    ChatStreamEvent.Interrupted -> {
-                        val message = container.appContext.getString(R.string.chatvm_stream_interrupted)
+                    ChatStreamEvent.Interrupted, ChatStreamEvent.StreamFailed -> {
+                        val message = container.appContext.getString(
+                            if (event == ChatStreamEvent.StreamFailed) R.string.chatvm_stream_failed
+                            else R.string.chatvm_stream_interrupted
+                        )
                         val state = _state.value
                         val partial = finalAssistantText(builder.toString())
                         _state.value = state.copy(

@@ -563,6 +563,7 @@
     <string name="chat_media_open_result">Open result</string>
     <string name="chat_media_refresh">Refresh status</string>
     <string name="chat_media_preview_failed">This result could not be opened. Check the Media screen on the paired PC.</string>
+    <string name="chatvm_stream_failed">PaRuX could not complete the reply. Any partial text stays here only.</string>
     <string name="chatvm_stream_interrupted">The connection ended before PaRuX confirmed the reply. Any partial text stays here only. Check the connection before sending again.</string>
     <string name="chatvm_history_save_unconfirmed">Could not confirm this conversation was saved on the PC. It remains visible here for now.</string>
     <string name="chat_media_history_unconfirmed">The job was accepted. Saving it in this chat was not confirmed. Find it in Jobs.</string>
