@@ -304,6 +304,8 @@ public sealed partial class GameSaveBackupService
             string? blocked = FirstLinkBelow(target, dest);
             if (blocked is not null)
                 return new(id, false, "A linked folder or file lies inside the target; nothing was changed.", Array.Empty<GameSaveRestoreItemDto>());
+            if (HasDestinationTypeConflict(target, dest))
+                return new(id, false, "A restore path is occupied by a different file or folder type; nothing was changed.", Array.Empty<GameSaveRestoreItemDto>());
             string action;
             if (!File.Exists(dest)) action = "create";
             else if (new FileInfo(dest).Length == item.Bytes &&
@@ -315,6 +317,17 @@ public sealed partial class GameSaveBackupService
         int changes = items.Count(i => i.Action != "unchanged");
         return new(id, true, changes == 0 ? "The target already matches this backup." :
             changes + " file(s) would be written; a backup of the target is made first.", items);
+    }
+
+    private static bool HasDestinationTypeConflict(string target, string dest)
+    {
+        if (Directory.Exists(dest)) return true;
+        for (string? parent = Path.GetDirectoryName(dest); parent is not null && parent.Length > target.Length;
+            parent = Path.GetDirectoryName(parent))
+        {
+            if (File.Exists(parent)) return true;
+        }
+        return false;
     }
 
     /// <summary>The first existing link (reparse point) at or below <paramref name="target"/> on the way to <paramref name="dest"/>, or null.</summary>
@@ -363,6 +376,17 @@ public sealed partial class GameSaveBackupService
             if (_gaming()) return new(id, false, "Restore interrupted by Gaming; nothing was changed.", 0, preId);
             string staging = Path.Combine(target, ".parux-restore-" + Guid.NewGuid().ToString("N"));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
+            int written = 0;
+            GameSaveRestoreResultDto Stopped(string message)
+            {
+                if (written == 0)
+                    return new(id, false, message + " No save file was written.", 0, preId);
+                string backupNotice = preId is null
+                    ? "No pre-restore backup was needed for the original empty folder."
+                    : "The pre-restore backup preserves the earlier files.";
+                return new(id, false, message + " Partial restore: " + written + " file(s) were written. "
+                    + backupNotice + " No automatic rollback was performed.", written, preId);
+            }
             try
             {
                 string zipPath = Path.Combine(_root, "save-" + id + ".zip");
@@ -401,29 +425,30 @@ public sealed partial class GameSaveBackupService
                     }
                 }
 
-                int written = 0;
                 foreach (var (stagedPath, dest, item) in staged)
                 {
                     linked.Token.ThrowIfCancellationRequested();
                     if (_gaming()) throw new OperationCanceledException("Gaming started during restore.");
                     string? dir = Path.GetDirectoryName(dest);
                     if (FirstLinkBelow(target, dest) is not null)
-                        return new(id, false, "A link appeared inside the target; restore stopped (" + written + " file(s) written). The pre-restore backup keeps the earlier state.", written, preId);
+                        return Stopped("A link appeared inside the target; restore stopped.");
+                    if (HasDestinationTypeConflict(target, dest))
+                        return Stopped("A file or folder appeared at an incompatible restore path.");
                     Directory.CreateDirectory(dir!);
                     File.Move(stagedPath, dest, overwrite: true);
                     written++;
                     if (!string.Equals(await HashFileAsync(dest, linked.Token), item.Sha256, StringComparison.OrdinalIgnoreCase))
-                        return new(id, false, "A restored file failed its post-restore SHA-256 check; the pre-restore backup keeps the earlier state.", written, preId);
+                        return Stopped("A restored file failed its post-restore SHA-256 check.");
                 }
                 return new(id, true, written + " file(s) restored and verified.", written, preId);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                return new(id, false, "Gaming interrupted the restore; the pre-restore backup keeps the earlier state.", 0, preId);
+                return Stopped("Gaming interrupted the restore.");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
-                return new(id, false, "The restore could not be completed; the pre-restore backup keeps the earlier state.", 0, preId);
+                return Stopped("The restore could not be completed.");
             }
             finally
             {

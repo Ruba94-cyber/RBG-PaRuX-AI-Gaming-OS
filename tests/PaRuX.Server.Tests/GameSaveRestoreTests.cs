@@ -112,6 +112,56 @@ public sealed class GameSaveRestoreTests : IDisposable
         Assert.Equal("original-profile", await File.ReadAllTextAsync(Path.Combine(empty, "slot1", "profile.dat")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Destination_type_conflict_is_refused_before_any_save_is_written(bool parentIsFile)
+    {
+        var service = Make();
+        var backup = await BackupOfSampleAsync(service);
+        string target = Directory.CreateDirectory(Path.Combine(_root, "ConflictingTarget")).FullName;
+        string settings = Path.Combine(target, "settings.ini");
+        await File.WriteAllTextAsync(settings, "current-settings");
+        string slot = Path.Combine(target, "slot1");
+        if (parentIsFile) await File.WriteAllTextAsync(slot, "keep-parent-file");
+        else Directory.CreateDirectory(Path.Combine(slot, "profile.dat"));
+
+        var review = await service.PlanRestoreAsync(backup.Id, target, default);
+        Assert.False(review.Ok);
+        var outcome = await service.RestoreAsync(backup.Id, new GameSaveRestoreRequest(target, true), default);
+        Assert.False(outcome.Success);
+        Assert.Equal(0, outcome.FilesWritten);
+        Assert.Null(outcome.PreRestoreBackupId);
+        Assert.Equal("current-settings", await File.ReadAllTextAsync(settings));
+        if (parentIsFile) Assert.Equal("keep-parent-file", await File.ReadAllTextAsync(slot));
+        else Assert.True(Directory.Exists(Path.Combine(slot, "profile.dat")));
+        Assert.Single(service.List());
+    }
+
+    [Fact]
+    public async Task Gaming_interrupt_after_first_move_reports_partial_count_and_retains_snapshot()
+    {
+        var backup = await BackupOfSampleAsync(Make());
+        string target = Directory.CreateDirectory(Path.Combine(_root, "InterruptedTarget")).FullName;
+        string settings = Path.Combine(target, "settings.ini");
+        string profile = Path.Combine(Directory.CreateDirectory(Path.Combine(target, "slot1")).FullName, "profile.dat");
+        await File.WriteAllTextAsync(settings, "earlier-settings");
+        await File.WriteAllTextAsync(profile, "earlier-profile");
+        bool Gaming() => File.ReadAllText(settings) == "saves=true";
+        var service = new GameSaveBackupService(_backups, Gaming, () => CancellationToken.None);
+
+        var outcome = await service.RestoreAsync(backup.Id, new GameSaveRestoreRequest(target, true), default);
+
+        Assert.False(outcome.Success);
+        Assert.Equal(1, outcome.FilesWritten);
+        Assert.Contains("partial", outcome.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(outcome.PreRestoreBackupId);
+        Assert.Equal("saves=true", await File.ReadAllTextAsync(settings));
+        Assert.Equal("earlier-profile", await File.ReadAllTextAsync(profile));
+        Assert.Empty(Directory.GetDirectories(target, ".parux-restore-*"));
+        Assert.True((await Make().VerifyAsync(outcome.PreRestoreBackupId, default)).Valid);
+    }
+
     [Fact]
     public async Task Tampered_archive_is_refused_and_target_untouched()
     {
