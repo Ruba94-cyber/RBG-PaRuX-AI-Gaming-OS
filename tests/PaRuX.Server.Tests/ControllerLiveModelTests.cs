@@ -144,4 +144,31 @@ public sealed class ControllerLiveModelTests
         Assert.Equal((0.0, 0.0), ControllerLiveModel.StickPoint(null, 2));
         Assert.Equal((0.0, 0.0), ControllerLiveModel.StickPoint(new[] { double.NaN, double.PositiveInfinity }, 0));
     }
+
+    [Theory]
+    [InlineData(0, 0, false, null)]
+    [InlineData(0, 1, false, null)]
+    [InlineData(0, 2, false, "Raw axes 0 / 1")]
+    [InlineData(0, 3, true, "Assi grezzi 0 / 1")]
+    [InlineData(2, 3, false, null)]
+    [InlineData(2, 4, false, "Raw axes 2 / 3")]
+    [InlineData(2, 6, true, "Assi grezzi 2 / 3")]
+    [InlineData(-1, 6, false, null)]
+    public void Live_plots_name_only_the_available_raw_axis_pairs(int first, int count,
+        bool italian, string? expected) =>
+        Assert.Equal(expected, ControllerLiveModel.RawAxisPairCaption(first, count, italian));
+
+    [Theory]
+    [InlineData(false, null, false, "No raw switch reported.")]
+    [InlineData(false, null, true, "Nessun selettore grezzo rilevato.")]
+    [InlineData(false, -1, false, "No raw switch reported.")]
+    [InlineData(true, -1, false, "Raw switch 0: centered")]
+    [InlineData(true, -1, true, "Selettore grezzo 0: al centro")]
+    [InlineData(true, 0, false, "Raw switch 0: position 0")]
+    [InlineData(true, 7, true, "Selettore grezzo 0: posizione 7")]
+    [InlineData(true, null, false, "Raw switch 0: position unavailable")]
+    [InlineData(true, 8, true, "Selettore grezzo 0: posizione non disponibile")]
+    public void Live_switch_distinguishes_absence_center_and_unknown_position(bool present, int? position,
+        bool italian, string expected) =>
+        Assert.Equal(expected, ControllerLiveModel.RawSwitchCaption(present, position, italian));
 }

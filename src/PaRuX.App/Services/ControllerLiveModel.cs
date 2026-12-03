@@ -5,10 +5,30 @@ using PaRuX.Server.Orchestration.Gaming.Providers.VirtualPad;
 
 namespace PaRuX.Services
 {
-    /// <summary>Pure helpers behind the live controller view: which control just moved, and where a stick dot sits. No UI, no device access.</summary>
+    /// <summary>Pure helpers behind the live controller view: which control just moved and how to label raw samples. No UI, no device access.</summary>
     public static class ControllerLiveModel
     {
         public const int VisibleButtonCount = 32;
+
+        public static string? RawAxisPairCaption(int firstAxis, int axisCount, bool italian)
+        {
+            if (firstAxis < 0 || axisCount < 2 || firstAxis >= axisCount - 1) return null;
+            return (italian ? "Assi grezzi " : "Raw axes ")
+                + firstAxis.ToString(CultureInfo.InvariantCulture) + " / "
+                + (firstAxis + 1).ToString(CultureInfo.InvariantCulture);
+        }
+
+        public static string RawSwitchCaption(bool hasSwitch, int? position, bool italian)
+        {
+            if (!hasSwitch) return italian ? "Nessun selettore grezzo rilevato." : "No raw switch reported.";
+            string label = italian ? "Selettore grezzo 0: " : "Raw switch 0: ";
+            return label + (position switch
+            {
+                -1 => italian ? "al centro" : "centered",
+                >= 0 and <= 7 => (italian ? "posizione " : "position ") + position.Value.ToString(CultureInfo.InvariantCulture),
+                _ => italian ? "posizione non disponibile" : "position unavailable"
+            });
+        }
 
         /// <summary>Keep an exact measured layout when available. Otherwise use only recognized labels reported for the opened device.</summary>
         public static IReadOnlyList<string?>? LiveButtonLabels(ushort vendorId, ushort productId, int buttonCount,

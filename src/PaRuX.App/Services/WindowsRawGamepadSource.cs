@@ -34,6 +34,21 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
 
     public string DeviceId { get; }
 
+    // Diagnostics metadata from the same device/reading as the rendered samples.
+    internal int AxisCount => _axes.Length;
+    internal bool HasRawSwitch => _switches.Length > 0;
+    internal int? FirstRawSwitchPosition
+    {
+        get
+        {
+            if (!HasRawSwitch) return null;
+            var raw = _switches[0];
+            if (raw == GameControllerSwitchPosition.Center) return -1;
+            int position = Hat(raw);
+            return position >= 0 ? position : null;
+        }
+    }
+
     /// <summary>One bounded metadata read from the same WinRT controller supplying raw samples. Never changes mappings.</summary>
     public IReadOnlyList<string?>? ReadButtonLabels(bool italian)
     {

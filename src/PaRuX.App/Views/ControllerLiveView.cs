@@ -14,8 +14,8 @@ using PaRuX.Services;
 namespace PaRuX.Views
 {
     /// <summary>
-    /// Read-only live picture of one physical controller: two stick circles, every button as a chip that lights while pressed, the
-    /// axes as bars, the hat, and a caption naming the control that just moved (so its index can be typed into the mapping boxes).
+    /// Read-only live picture of one physical controller: raw axis-pair circles, every button as a chip that lights while pressed, the
+    /// axes as bars, the first raw switch, and a caption naming the control that just moved (so its index can be typed into the mapping boxes).
     /// It only reads the device; nothing is sent to games and no virtual pad is created. Reading stops when <see cref="Stop"/> is
     /// called or the view leaves the visual tree.
     /// </summary>
@@ -24,13 +24,15 @@ namespace PaRuX.Views
         private const double StickSize = 96;
         private static readonly Windows.UI.Color Idle = Windows.UI.Color.FromArgb(0x33, 0x80, 0x80, 0x80);
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(40) };
-        private readonly Ellipse _leftDot = Dot(), _rightDot = Dot();
+        private readonly Ellipse _firstAxesDot = Dot(), _secondAxesDot = Dot();
+        private readonly TextBlock _firstAxesCaption = AxisCaption(), _secondAxesCaption = AxisCaption();
+        private readonly StackPanel _firstAxesPanel, _secondAxesPanel;
         private readonly WrapRowPanel _buttonsPanel = new();
         private readonly List<Border> _chips = new();
         private readonly StackPanel _axisBars = new() { Spacing = 2 };
         private readonly List<ProgressBar> _bars = new();
         private readonly TextBlock _changed = new() { Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
-        private readonly TextBlock _hat = new() { Opacity = 0.7 };
+        private readonly TextBlock _rawSwitch = new() { Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
         private WindowsRawGamepadSource? _source;
         private IReadOnlyList<string?>? _buttonLabels;
         private bool[]? _previousButtons;
@@ -40,13 +42,16 @@ namespace PaRuX.Views
         {
             Spacing = 8;
             AutomationProperties.SetAutomationId(this, "GameDevices_RawLive_View");
-            var sticks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
-            sticks.Children.Add(StickPad(_leftDot, "Left stick", "Levetta sinistra"));
-            sticks.Children.Add(StickPad(_rightDot, "Right stick", "Levetta destra"));
-            Children.Add(sticks);
+            var pairs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+            _firstAxesPanel = AxisPairPlot(_firstAxesDot, _firstAxesCaption, "GameDevices_RawLive_Axes01_Text");
+            _secondAxesPanel = AxisPairPlot(_secondAxesDot, _secondAxesCaption, "GameDevices_RawLive_Axes23_Text");
+            pairs.Children.Add(_firstAxesPanel);
+            pairs.Children.Add(_secondAxesPanel);
+            Children.Add(pairs);
             Children.Add(_buttonsPanel);
             Children.Add(_axisBars);
-            Children.Add(_hat);
+            AutomationProperties.SetAutomationId(_rawSwitch, "GameDevices_RawLive_Switch_Text");
+            Children.Add(_rawSwitch);
             AutomationProperties.SetAutomationId(_changed, "GameDevices_RawLive_Changed_Text");
             Children.Add(_changed);
             _timer.Tick += (_, _) => Poll();
@@ -59,16 +64,22 @@ namespace PaRuX.Views
 
         private static Ellipse Dot() => new() { Width = 14, Height = 14, Fill = new SolidColorBrush(Colors.OrangeRed) };
 
-        private static FrameworkElement StickPad(Ellipse dot, string en, string it)
+        private static TextBlock AxisCaption() => new()
+        {
+            FontSize = 12, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center
+        };
+
+        private static StackPanel AxisPairPlot(Ellipse dot, TextBlock caption, string automationId)
         {
             var canvas = new Canvas { Width = StickSize, Height = StickSize };
             canvas.Children.Add(new Ellipse { Width = StickSize, Height = StickSize, Stroke = new SolidColorBrush(Colors.Gray), StrokeThickness = 1.5 });
             canvas.Children.Add(dot);
             Canvas.SetLeft(dot, (StickSize - 14) / 2);
             Canvas.SetTop(dot, (StickSize - 14) / 2);
-            var panel = new StackPanel { Spacing = 2 };
+            var panel = new StackPanel { Spacing = 2, Visibility = Visibility.Collapsed };
             panel.Children.Add(canvas);
-            panel.Children.Add(new TextBlock { Text = T(en, it), FontSize = 12, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center });
+            AutomationProperties.SetAutomationId(caption, automationId);
+            panel.Children.Add(caption);
             return panel;
         }
 
@@ -82,10 +93,12 @@ namespace PaRuX.Views
                 return false;
             }
             _buttonLabels = _source.ReadButtonLabels(IsItalian);
+            ShowAxisPair(_firstAxesPanel, _firstAxesCaption, 0, _source.AxisCount);
+            ShowAxisPair(_secondAxesPanel, _secondAxesCaption, 2, _source.AxisCount);
             _previousButtons = null;
             _previousAxes = null;
-            _changed.Text = T("Press a button or move a stick: the control you touch is named here.",
-                              "Premi un pulsante o muovi una levetta: qui compare il controllo che tocchi.");
+            _changed.Text = T("Press a button or move an analog control to see its raw index. A name appears only when known.",
+                              "Premi un pulsante o muovi un controllo analogico per vedere il suo indice grezzo. Il nome appare solo se noto.");
             _timer.Start();
             return true;
         }
@@ -99,14 +112,16 @@ namespace PaRuX.Views
             _buttonsPanel.Children.Clear();
             _bars.Clear();
             _axisBars.Children.Clear();
-            _hat.Text = string.Empty;
-            Move(_leftDot, (0, 0));
-            Move(_rightDot, (0, 0));
+            _rawSwitch.Text = string.Empty;
+            _firstAxesPanel.Visibility = Visibility.Collapsed;
+            _secondAxesPanel.Visibility = Visibility.Collapsed;
+            Move(_firstAxesDot, (0, 0));
+            Move(_secondAxesDot, (0, 0));
         }
 
         private void Poll()
         {
-            if (_source is null || !_source.TryRead(out var state) || state is null)
+            if (_source is not { } source || !source.TryRead(out var state) || state is null)
             {
                 Stop();
                 _changed.Text = T("The controller was disconnected.", "Il controller è stato scollegato.");
@@ -117,15 +132,23 @@ namespace PaRuX.Views
             EnsureControls(buttons.Length, axes.Length);
             for (int i = 0; i < buttons.Length && i < _chips.Count; i++)
                 _chips[i].Background = new SolidColorBrush(buttons[i] ? Colors.OrangeRed : Idle);
-            Move(_leftDot, ControllerLiveModel.StickPoint(axes, 0));
-            Move(_rightDot, ControllerLiveModel.StickPoint(axes, 2));
+            if (_firstAxesPanel.Visibility == Visibility.Visible)
+                Move(_firstAxesDot, ControllerLiveModel.StickPoint(axes, 0));
+            if (_secondAxesPanel.Visibility == Visibility.Visible)
+                Move(_secondAxesDot, ControllerLiveModel.StickPoint(axes, 2));
             for (int i = 0; i < axes.Length && i < _bars.Count; i++) _bars[i].Value = (axes[i] + 1) * 50;
-            _hat.Text = T("Hat / D-pad: ", "Croce direzionale: ")
-                + (state.HatDirection < 0 ? T("centered", "al centro") : state.HatDirection.ToString(CultureInfo.InvariantCulture));
+            _rawSwitch.Text = ControllerLiveModel.RawSwitchCaption(source.HasRawSwitch, source.FirstRawSwitchPosition, IsItalian);
             string? changed = ControllerLiveModel.DescribeChange(_previousButtons, _previousAxes, buttons, axes, buttonLabels: _buttonLabels, italian: IsItalian);
             if (changed is not null) _changed.Text = T("Last control touched: ", "Ultimo controllo toccato: ") + changed;
             _previousButtons = buttons;
             _previousAxes = axes;
+        }
+
+        private static void ShowAxisPair(StackPanel panel, TextBlock caption, int firstAxis, int axisCount)
+        {
+            string? label = ControllerLiveModel.RawAxisPairCaption(firstAxis, axisCount, IsItalian);
+            caption.Text = label ?? string.Empty;
+            panel.Visibility = label is null ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private static void Move(Ellipse dot, (double X, double Y) p)
