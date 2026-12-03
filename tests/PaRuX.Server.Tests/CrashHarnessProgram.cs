@@ -18,6 +18,8 @@ public static class CrashHarnessProgram
 {
     public static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == ComfyProgressTests.MediaFixtureCommand)
+            return args.Length == 2 ? await ComfyProgressTests.HoldMediaCleanupFixtureAsync(args[1]).ConfigureAwait(false) : 64;
         if (args.Length == 5 && args[0] == "--recommendation-runtime")
             return await RunRecommendationRuntimeAsync(args).ConfigureAwait(false);
         if (args.Length == 3 && args[0] == "manual-selection-role-write")

@@ -49,21 +49,25 @@ public sealed class ComponentProbeLaunchGuardTests : IDisposable
         Assert.False(ComponentInventoryService.IsWindowsPeImage(Path.Combine(_dir, "missing.exe")));
     }
 
-    [Fact]
+    [WindowsFact("Requires the test host to be a real Windows PE executable.")]
     public void A_real_pe_image_is_accepted()
     {
         string host = Environment.ProcessPath ?? throw new InvalidOperationException("No process path.");
         Assert.True(ComponentInventoryService.IsWindowsPeImage(host));
+    }
+
+    [Fact]
+    public void The_inert_header_fixture_is_recognized_by_the_pe_parser()
+    {
         byte[] minimal = new byte[128];
         minimal[0] = (byte)'M'; minimal[1] = (byte)'Z'; minimal[60] = 64;
         minimal[64] = (byte)'P'; minimal[65] = (byte)'E';
         Assert.True(ComponentInventoryService.IsWindowsPeImage(Write("minimal-pe.exe", minimal)));
     }
 
-    [Fact]
+    [WindowsFact("Requires the Windows native process launch guard.")]
     public async Task The_version_probe_skips_a_non_pe_exe_without_launching_it()
     {
-        Assert.True(OperatingSystem.IsWindows(), "The launch guard is a Windows behaviour.");
         string path = Write("stand-in-probe.exe", System.Text.Encoding.UTF8.GetBytes("stand-in for an already-installed component"));
         // Bounded: a regression must fail this test by timeout instead of hanging the whole suite inside CreateProcess.
         string? version = await ComponentInventoryService.ProbeVersionAsync("git", path, CancellationToken.None)

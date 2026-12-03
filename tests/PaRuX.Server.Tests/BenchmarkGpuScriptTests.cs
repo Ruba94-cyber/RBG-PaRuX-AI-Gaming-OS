@@ -6,14 +6,15 @@ namespace PaRuX.Server.Tests;
 
 /// <summary>
 /// Runs the pure helpers of scripts/benchmark-gpu.ps1 under PowerShell 7. The helpers are loaded from the script's
-/// own syntax tree, so the test exercises the shipped code, not a copy. A hung nvidia-smi and a hung request are
-/// stood in for by real sleeping PowerShell processes and jobs.
+/// own syntax tree, so the test exercises the shipped code, not a copy. The timeout probes start only an
+/// owned sleeping shell and thread jobs. Neither these tests nor the Windows child check call a GPU driver.
 /// </summary>
 public sealed class BenchmarkGpuScriptTests
 {
     private const string Harness = @"
-param([Parameter(Mandatory)][string]$ScriptPath)
+param([Parameter(Mandatory)][string]$ScriptPath, [switch]$WindowsChild)
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required for this helper harness.' }
 $errors = $null
 $tokens = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$errors)
@@ -22,17 +23,28 @@ $wanted = @('Invoke-NvidiaSmiBounded', 'Resolve-GpuGate', 'Get-RunTeardownPlan',
 $definitions = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and ($wanted -contains $node.Name) }, $true)
 foreach ($definition in $definitions) { . ([ScriptBlock]::Create($definition.Extent.Text)) }
 
-$sleeper = (Get-Command powershell.exe).Source
+$sleeper = if ($WindowsChild) {
+    if (-not $IsWindows) { throw 'The Windows PowerShell child is only available on Windows.' }
+    Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell/v1.0/powershell.exe'
+} else {
+    Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+}
+if (-not (Test-Path -LiteralPath $sleeper -PathType Leaf)) { throw 'The required fixture shell was not found.' }
 $report = [ordered]@{}
 
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
-$report.hungDriver = Invoke-NvidiaSmiBounded -Path $sleeper -Arguments @('-NoProfile', '-Command', 'Set-Content -LiteralPath $env:PARUX_GPU_HUNG_PID_FILE -Value $PID; Start-Sleep -Seconds 60') -TimeoutMilliseconds 5000
+$report.hungDriver = Invoke-NvidiaSmiBounded -Path $sleeper -Arguments @('-NoProfile', '-NonInteractive', '-Command', 'Set-Content -LiteralPath $env:PARUX_GPU_HUNG_PID_FILE -Value $PID; Start-Sleep -Seconds 60') -TimeoutMilliseconds 5000
 $report.hungDriverMs = [int]$clock.ElapsedMilliseconds
 $report.hungDriverPid = if (Test-Path -LiteralPath $env:PARUX_GPU_HUNG_PID_FILE) { [int](Get-Content -LiteralPath $env:PARUX_GPU_HUNG_PID_FILE -Raw) } else { $null }
 # The child sleeps for a minute, so a child that was not killed at the deadline is still running here, inside the run.
 Start-Sleep -Milliseconds 500
 $report.hungDriverAliveAfterDeadline = if ($null -ne $report.hungDriverPid) { $null -ne (Get-Process -Id $report.hungDriverPid -ErrorAction SilentlyContinue) } else { $null }
-$report.answeringDriver = Invoke-NvidiaSmiBounded -Path $sleeper -Arguments @('-NoProfile', '-Command', 'Write-Output 42') -TimeoutMilliseconds 30000
+$report.answeringDriver = Invoke-NvidiaSmiBounded -Path $sleeper -Arguments @('-NoProfile', '-NonInteractive', '-Command', 'Write-Output 42') -TimeoutMilliseconds 30000
+
+if ($WindowsChild) {
+    $report | ConvertTo-Json -Depth 8 -Compress
+    return
+}
 
 $report.gatePresentHeavy = Resolve-GpuGate -NvidiaSmiPresent $true -HeavyProfile $true
 $report.gatePresentBelowHeavy = Resolve-GpuGate -NvidiaSmiPresent $true -HeavyProfile $false
@@ -56,24 +68,16 @@ $report | ConvertTo-Json -Depth 8 -Compress
 
     private static string? FindPwsh()
     {
-        foreach (string candidate in new[] { "pwsh", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe") })
+        string binary = OperatingSystem.IsWindows() ? "pwsh.exe" : "pwsh";
+        foreach (string root in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
-            try
-            {
-                using Process probe = Process.Start(new ProcessStartInfo(candidate, "-NoProfile -NonInteractive -Command exit 0")
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                })!;
-                probe.StandardOutput.ReadToEnd();
-                probe.StandardError.ReadToEnd();
-                if (probe.WaitForExit(20_000) && probe.ExitCode == 0) return candidate;
-            }
-            catch (System.ComponentModel.Win32Exception) { }
+            if (Path.IsPathFullyQualified(root) && File.Exists(Path.Combine(root, binary)))
+                return Path.Combine(root, binary);
         }
-        return null;
+        if (!OperatingSystem.IsWindows()) return null;
+        string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "PowerShell", "7", binary);
+        return File.Exists(installed) ? installed : null;
     }
 
     private static string RepoRoot()
@@ -86,7 +90,47 @@ $report | ConvertTo-Json -Depth 8 -Compress
     }
 
     [Fact]
-    public async Task The_shipped_helpers_bound_a_hung_driver_gate_the_physical_gpu_plan_the_teardown_and_the_batch_deadline()
+    public async Task Portable_benchmark_helpers_bound_an_owned_sleeper_and_plan_synthetic_gpu_and_gaming_decisions()
+    {
+        using JsonDocument document = await RunHarnessAsync(windowsChild: false);
+        JsonElement report = document.RootElement;
+        await AssertBoundedChildAsync(report);
+
+        // The gate follows synthetic driver presence alone, separate from the heavy-profile flag.
+        Assert.True(report.GetProperty("gatePresentHeavy").GetProperty("PhysicalGpuPresent").GetBoolean());
+        Assert.Equal("", report.GetProperty("gatePresentHeavy").GetProperty("Gate").GetString());
+        Assert.True(report.GetProperty("gatePresentBelowHeavy").GetProperty("PhysicalGpuPresent").GetBoolean());
+        Assert.False(report.GetProperty("gatePresentBelowHeavy").GetProperty("HeavyGpuProfile").GetBoolean());
+        Assert.Equal("", report.GetProperty("gatePresentBelowHeavy").GetProperty("Gate").GetString());
+        Assert.False(report.GetProperty("gateAbsentBelowHeavy").GetProperty("PhysicalGpuPresent").GetBoolean());
+        Assert.Equal("PHYSICAL_GPU_TEST_REQUIRED", report.GetProperty("gateAbsentBelowHeavy").GetProperty("Gate").GetString());
+        Assert.Equal("PHYSICAL_GPU_TEST_REQUIRED", report.GetProperty("gateAbsentReportsHeavy").GetProperty("Gate").GetString());
+
+        // Only a marker created by this run can be removed, and a profile is restored only when no game was on.
+        Assert.Equal(new[] { "GameStop", "Standard" }, Strings(report.GetProperty("teardownGameStarted")));
+        Assert.Empty(Strings(report.GetProperty("teardownGamingAlreadyOn")));
+        Assert.Empty(Strings(report.GetProperty("teardownNothingChanged")));
+        Assert.Empty(Strings(report.GetProperty("gameModeAlreadyOn")));
+        Assert.Equal(new[] { "GameStart", "GameStop" }, Strings(report.GetProperty("gameModeOff")));
+
+        // A job still running at the shared deadline is a recorded failure, never a missing row.
+        JsonElement batch = report.GetProperty("batch");
+        Assert.Equal(2, batch.GetArrayLength());
+        int succeeded = batch.EnumerateArray().Count(outcome => outcome.GetProperty("ok").GetBoolean());
+        Assert.Equal(1, succeeded);
+        Assert.Contains(batch.EnumerateArray(), outcome =>
+            !outcome.GetProperty("ok").GetBoolean()
+            && outcome.GetProperty("error").GetString()!.Contains("deadline", StringComparison.Ordinal));
+    }
+
+    [WindowsFact("Requires the Windows PowerShell child process; physical GPU acceptance is separate.")]
+    public async Task The_benchmark_helper_stops_its_owned_windows_powershell_child_at_the_deadline()
+    {
+        using JsonDocument document = await RunHarnessAsync(windowsChild: true);
+        await AssertBoundedChildAsync(document.RootElement);
+    }
+
+    private static async Task<JsonDocument> RunHarnessAsync(bool windowsChild)
     {
         string? pwsh = FindPwsh();
         Assert.True(pwsh != null, "PowerShell 7 (pwsh) is required to run the benchmark helper checks.");
@@ -110,64 +154,44 @@ $report | ConvertTo-Json -Depth 8 -Compress
             start.ArgumentList.Add("-File");
             start.ArgumentList.Add(harnessPath);
             start.ArgumentList.Add(Path.Combine(RepoRoot(), "scripts", "benchmark-gpu.ps1"));
+            if (windowsChild) start.ArgumentList.Add("-WindowsChild");
 
             using Process process = Process.Start(start)!;
             Task<string> stdout = process.StandardOutput.ReadToEndAsync();
             Task<string> stderr = process.StandardError.ReadToEndAsync();
-            Assert.True(process.WaitForExit(170_000), "The helper checks did not finish in time.");
+            if (!process.WaitForExit(170_000))
+            {
+                // Terminate only this still-held fixture runner and its children, not a PID read from a file.
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { /* The fixture runner exited at the timeout. */ }
+                Assert.Fail("The helper checks did not finish in time.");
+            }
             string output = await stdout;
             string errors = await stderr;
             Assert.True(process.ExitCode == 0, "The helper checks failed: " + errors);
 
             string json = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Last();
-            using JsonDocument document = JsonDocument.Parse(json);
-            JsonElement report = document.RootElement;
-
-            // A driver that never answers is abandoned at its deadline and yields no output.
-            Assert.Equal(JsonValueKind.Null, report.GetProperty("hungDriver").ValueKind);
-            Assert.True(report.GetProperty("hungDriverMs").GetInt32() < 20_000, "The hung driver held the caller past its deadline.");
-            // The process it started is killed at the deadline, not left running after its output was abandoned.
-            JsonElement hungPid = report.GetProperty("hungDriverPid");
-            Assert.True(hungPid.ValueKind == JsonValueKind.Number, "The hung driver never reported its PID, so its child cannot be checked.");
-            // Checked inside the run: the harness outlives a child that was never killed, so the exit check below alone passes.
-            Assert.Equal(JsonValueKind.False, report.GetProperty("hungDriverAliveAfterDeadline").ValueKind);
-            Assert.True(await HasExitedAsync(hungPid.GetInt32(), TimeSpan.FromSeconds(10)),
-                "The hung driver's child was left running after its deadline.");
-            Assert.Equal("42", report.GetProperty("answeringDriver").GetString()!.Trim());
-
-            // The physical-GPU gate follows nvidia-smi alone; the heavy-profile flag is kept separate.
-            Assert.True(report.GetProperty("gatePresentHeavy").GetProperty("PhysicalGpuPresent").GetBoolean());
-            Assert.Equal("", report.GetProperty("gatePresentHeavy").GetProperty("Gate").GetString());
-            Assert.True(report.GetProperty("gatePresentBelowHeavy").GetProperty("PhysicalGpuPresent").GetBoolean());
-            Assert.False(report.GetProperty("gatePresentBelowHeavy").GetProperty("HeavyGpuProfile").GetBoolean());
-            Assert.Equal("", report.GetProperty("gatePresentBelowHeavy").GetProperty("Gate").GetString());
-            Assert.False(report.GetProperty("gateAbsentBelowHeavy").GetProperty("PhysicalGpuPresent").GetBoolean());
-            Assert.Equal("PHYSICAL_GPU_TEST_REQUIRED", report.GetProperty("gateAbsentBelowHeavy").GetProperty("Gate").GetString());
-            Assert.Equal("PHYSICAL_GPU_TEST_REQUIRED", report.GetProperty("gateAbsentReportsHeavy").GetProperty("Gate").GetString());
-
-            // A game marker is removed only when this run created it; the profile is restored only when no game was on.
-            Assert.Equal(new[] { "GameStop", "Standard" }, Strings(report.GetProperty("teardownGameStarted")));
-            Assert.Empty(Strings(report.GetProperty("teardownGamingAlreadyOn")));
-            Assert.Empty(Strings(report.GetProperty("teardownNothingChanged")));
-
-            // A game that is already on was started by someone else, so the phase sends neither GameStart nor GameStop.
-            Assert.Empty(Strings(report.GetProperty("gameModeAlreadyOn")));
-            Assert.Equal(new[] { "GameStart", "GameStop" }, Strings(report.GetProperty("gameModeOff")));
-
-            // One deadline bounds the batch. A request still running at it is a failure, not a missing row.
-            JsonElement batch = report.GetProperty("batch");
-            Assert.Equal(2, batch.GetArrayLength());
-            int succeeded = batch.EnumerateArray().Count(outcome => outcome.GetProperty("ok").GetBoolean());
-            Assert.Equal(1, succeeded);
-            Assert.Contains(batch.EnumerateArray(), outcome =>
-                !outcome.GetProperty("ok").GetBoolean()
-                && outcome.GetProperty("error").GetString()!.Contains("deadline", StringComparison.Ordinal));
+            return JsonDocument.Parse(json);
         }
         finally
         {
             try { File.Delete(harnessPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             try { File.Delete(hungPidFile); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static async Task AssertBoundedChildAsync(JsonElement report)
+    {
+        Assert.Equal(JsonValueKind.Null, report.GetProperty("hungDriver").ValueKind);
+        Assert.True(report.GetProperty("hungDriverMs").GetInt32() < 20_000, "The sleeper held the caller past its deadline.");
+        JsonElement hungPid = report.GetProperty("hungDriverPid");
+        Assert.True(hungPid.ValueKind == JsonValueKind.Number,
+            "The owned test sleeper never reported its PID, so its exit cannot be verified.");
+        // The harness checks the child before it exits itself, while an abandoned sleeper would still be running.
+        Assert.Equal(JsonValueKind.False, report.GetProperty("hungDriverAliveAfterDeadline").ValueKind);
+        Assert.True(await HasExitedAsync(hungPid.GetInt32(), TimeSpan.FromSeconds(10)),
+            "The owned test sleeper was left running after its deadline.");
+        Assert.Equal("42", report.GetProperty("answeringDriver").GetString()!.Trim());
     }
 
     private static string[] Strings(JsonElement array) =>

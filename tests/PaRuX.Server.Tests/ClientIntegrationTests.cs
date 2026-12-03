@@ -13,6 +13,8 @@ namespace PaRuX.Server.Tests;
 [EnglishUi]
 public sealed class ClientIntegrationTests : IDisposable
 {
+    private const string NativeConnectRequired = "Requires Windows CLI version/test fixtures and DPAPI key protection.";
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-integrations-" + Guid.NewGuid().ToString("N"));
     private readonly ClientIntegrationEnvironment _environment;
     private readonly IntegrationStore _store;
@@ -96,7 +98,7 @@ public sealed class ClientIntegrationTests : IDisposable
         Assert.Equal(0, ClientIntegrationService.CompareVersions("0.158.0-alpha.2.1", "0.158.0"));
     }
 
-    [Fact]
+    [WindowsFact(NativeConnectRequired)]
     public async Task OpenCode_connect_is_idempotent_and_disconnect_removes_only_parux()
     {
         string config = Path.Combine(_environment.OpenCodeConfigDirectory, "opencode.json");
@@ -129,7 +131,7 @@ public sealed class ClientIntegrationTests : IDisposable
         Assert.True((await service.DisconnectAsync(client, CancellationToken.None)).Success);            // idempotent
     }
 
-    [Fact]
+    [WindowsFact(NativeConnectRequired)]
     public async Task Restore_puts_back_the_exact_pre_connect_file()
     {
         string config = Path.Combine(_environment.OpenCodeConfigDirectory, "opencode.json");
@@ -145,7 +147,7 @@ public sealed class ClientIntegrationTests : IDisposable
         Assert.Null(service.Manifest("opencode"));
     }
 
-    [Fact]
+    [WindowsFact(NativeConnectRequired)]
     public async Task OpenCode_file_created_by_PaRuX_is_removed_on_disconnect()
     {
         string config = Path.Combine(_environment.OpenCodeConfigDirectory, "opencode.json");
@@ -157,7 +159,7 @@ public sealed class ClientIntegrationTests : IDisposable
         Assert.False(File.Exists(config));
     }
 
-    [Fact]
+    [WindowsFact(NativeConnectRequired)]
     public async Task Codex_connect_never_changes_config_toml_and_refuses_a_foreign_profile()
     {
         string main = Path.Combine(_environment.CodexHome, "config.toml");
@@ -183,7 +185,7 @@ public sealed class ClientIntegrationTests : IDisposable
         Assert.Null(service.Manifest("codex"));
     }
 
-    [Fact]
+    [WindowsFact(NativeConnectRequired)]
     public async Task Claude_profile_is_isolated_and_removed_on_disconnect()
     {
         string userSettings = Path.Combine(_environment.UserHome, ".claude", "settings.json");
@@ -204,7 +206,7 @@ public sealed class ClientIntegrationTests : IDisposable
         Assert.Equal("{ \"theme\": \"dark\" }", File.ReadAllText(userSettings));
     }
 
-    [Fact]
+    [WindowsFact(NativeConnectRequired)]
     public async Task Claude_disconnect_succeeds_while_an_open_session_holds_profile_files()
     {
         var client = new ClaudeCodeIntegration(_environment, () => new[] { FakeClient("PARUX_CLAUDE_OK", "parux_claude_test.txt") });
@@ -267,7 +269,7 @@ public sealed class ClientIntegrationTests : IDisposable
         finally { Environment.SetEnvironmentVariable(secretName, previous); }
     }
 
-    [Fact]
+    [WindowsFact(NativeConnectRequired)]
     public async Task OpenCode_disconnect_refuses_when_the_user_added_comments_after_connect()
     {
         string config = Path.Combine(_environment.OpenCodeConfigDirectory, "opencode.json");
@@ -286,7 +288,7 @@ public sealed class ClientIntegrationTests : IDisposable
         Assert.Equal("{ \"model\": \"local/qwen\" }", File.ReadAllText(config));
     }
 
-    [Fact]
+    [WindowsFact(NativeConnectRequired)]
     public async Task OpenCode_symlinked_config_stays_a_link_through_connect_and_restore()
     {
         string dotfiles = Path.Combine(_root, "dotfiles");
@@ -307,7 +309,7 @@ public sealed class ClientIntegrationTests : IDisposable
         Assert.Equal("{ \"model\": \"local/qwen\" }", File.ReadAllText(real));
     }
 
-    [Fact]
+    [WindowsFact(NativeConnectRequired)]
     public async Task Unreachable_gateway_or_failed_test_is_reported_honestly()
     {
         var client = new OpenCodeIntegration(_environment, () => new[] { FakeClient("WRONG", "parux_opencode_test.txt") });
@@ -322,9 +324,29 @@ public sealed class ClientIntegrationTests : IDisposable
         Assert.False(failed.Success);
         Assert.Contains("instead of PARUX_OPENCODE_OK", failed.Message);
         Assert.False(service.Manifest("opencode")!.LastTestPassed);
+    }
 
+    [Fact]
+    public async Task A_missing_client_is_reported_without_launching_it_or_checking_the_gateway()
+    {
         var missing = new OpenCodeIntegration(_environment, () => Array.Empty<string>());
-        Assert.Equal(ClientIntegrationStatus.NotInstalled, (await Service(missing).DetectAsync(missing, CancellationToken.None)).Status);
+        ClientIntegrationService service = Service(missing);
+        Assert.Equal(ClientIntegrationStatus.NotInstalled, (await service.DetectAsync(missing, CancellationToken.None)).Status);
+
+        using var shouldNotBeCalled = new HttpClient(new NoGatewayRequests());
+        var offline = new ClientIntegrationService(_store, _keys, new IClientIntegration[] { missing }, shouldNotBeCalled);
+        IntegrationOutcome outcome = await offline.ConnectAsync(missing, Endpoint.BaseUrl, "parux-auto", null, CancellationToken.None);
+        Assert.False(outcome.Success);
+        Assert.Equal(ClientIntegrationStatus.NotInstalled, outcome.Status);
+        Assert.Equal(0, _keys.Created);
+        Assert.Null(offline.Manifest("opencode"));
+        Assert.False(File.Exists(Path.Combine(_environment.OpenCodeConfigDirectory, "opencode.json")));
+    }
+
+    private sealed class NoGatewayRequests : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            throw new InvalidOperationException("Missing-client detection must not contact the gateway.");
     }
 
     private ClientIntegrationService Service(IClientIntegration client) =>
