@@ -116,6 +116,15 @@ dependencies {
     implementation("androidx.camera:camera-view:1.3.4")
     implementation("com.google.zxing:core:3.5.3")
 
+    constraints {
+        implementation("com.google.guava:guava") {
+            // Keep Media3's transitive Guava on the tested fixed Android variant. Revisit this
+            // constraint when upgrading Media3 or Guava; do not silently select the JRE variant.
+            version { strictly("33.7.2-android") }
+            because("CVE-2026-102554 / GHSA-xxph-c9ww-hj94: first fixed Guava Android version")
+        }
+    }
+
     // Video playback/streaming for generated video jobs.
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
