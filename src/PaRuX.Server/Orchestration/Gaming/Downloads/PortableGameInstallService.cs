@@ -82,6 +82,9 @@ public sealed class PortableGameInstallService
         string title = gameTitle?.Trim() ?? "";
         if (title.Length is < 1 or > 200 || title.Any(char.IsControl))
             throw new ArgumentException("Enter a short game title.");
+        // A canceled queued install need not stat or open its source.
+        ct.ThrowIfCancellationRequested();
+        if (_gaming()) throw new OperationCanceledException("Gaming suspended portable installation.");
         if (!string.Equals(Path.GetExtension(downloadedArchive), ".zip", StringComparison.OrdinalIgnoreCase)
             || !GameInstallerInspectionService.ValidLocalPackagePath(downloadedArchive))
             throw new InvalidDataException("Automatic portable installation supports regular local ZIP packages only.");
@@ -118,7 +121,9 @@ public sealed class PortableGameInstallService
             throw new InvalidDataException("Package changed during pre-install verification.");
 
         string normalized = relativeExecutable.Replace('\\', '/');
-        long expandedBytes = ValidateZipContents(downloadedArchive, normalized);
+        long expandedBytes = ValidateZipContents(downloadedArchive, normalized, token);
+        token.ThrowIfCancellationRequested();
+        if (_gaming()) throw new OperationCanceledException(token);
         string volume = Path.GetPathRoot(_root)!;
         if (new DriveInfo(volume).AvailableFreeSpace < expandedBytes + 256L * 1024 * 1024)
             throw new InvalidDataException("Not enough local free space for verified ZIP extraction.");
@@ -126,7 +131,8 @@ public sealed class PortableGameInstallService
         string id = Guid.NewGuid().ToString("N");
         string partial = Path.Combine(_root, ".parux-portable-" + id + ".partial");
         string installed = Path.Combine(_root, "game-" + id);
-        bool committed = false;
+        bool folderPublished = false;
+        bool completed = false;
         ManualGameDto? registration = null;
         try
         {
@@ -152,7 +158,7 @@ public sealed class PortableGameInstallService
             token.ThrowIfCancellationRequested();
             if (_gaming()) throw new OperationCanceledException(token);
             Directory.Move(partial, installed);
-            committed = true;
+            folderPublished = true;
 
             string installedExe = Path.Combine(installed,
                 normalized.Replace('/', Path.DirectorySeparatorChar));
@@ -166,6 +172,8 @@ public sealed class PortableGameInstallService
                 Kind: ManualEntryKinds.Game, Platform: "PC"));
             token.ThrowIfCancellationRequested();
             if (_gaming()) throw new OperationCanceledException(token);
+            token.ThrowIfCancellationRequested();
+            completed = true;
             return registration;
         }
         catch
@@ -179,10 +187,13 @@ public sealed class PortableGameInstallService
         }
         finally
         {
-            SafeDeleteOwnedTree(partial);
-            // Never remove game files while a surviving library entry can refer to
-            // them (e.g. transient library IO failure during rollback).
-            if (committed)
+            if (!folderPublished)
+                SafeDeleteOwnedTree(partial);
+            // Success no longer grants cleanup authority: library metadata can
+            // be removed independently without removing installed files. Only
+            // roll back an incomplete install, and preserve it if a reference
+            // might survive (e.g. a transient library I/O failure).
+            if (folderPublished && !completed)
             {
                 bool referenced;
                 try { referenced = _library.List().Any(x =>
@@ -195,8 +206,9 @@ public sealed class PortableGameInstallService
         }
     }
 
-    private static long ValidateZipContents(string archive, string requiredExecutable)
+    private static long ValidateZipContents(string archive, string requiredExecutable, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         using var zip = ZipFile.OpenRead(archive);
         if (zip.Entries.Count is < 1 or > MaxEntries)
             throw new InvalidDataException("This ZIP contains no entries or more than " + MaxEntries
@@ -206,6 +218,7 @@ public sealed class PortableGameInstallService
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (ZipArchiveEntry entry in zip.Entries)
         {
+            ct.ThrowIfCancellationRequested();
             string key = entry.FullName.Replace('\\', '/');
             if (!SafeArchiveExtractor.IsSafePortableEntryName(key)
                 || key.StartsWith('/') || key.Contains(':') || key.StartsWith("./", StringComparison.Ordinal)
