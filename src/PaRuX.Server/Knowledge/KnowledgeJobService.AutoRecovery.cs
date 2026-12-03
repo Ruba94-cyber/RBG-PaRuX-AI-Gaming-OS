@@ -79,7 +79,7 @@ public sealed partial class KnowledgeJobService
     {
         lock (_folderJobGate)
         {
-            if (_disposed || _activeRecoveryTick != null) return false;
+            if (_disposed || _indexDeletion != null || _activeRecoveryTick != null) return false;
             _activeRecoveryTick = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         try

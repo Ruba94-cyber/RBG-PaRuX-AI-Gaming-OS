@@ -66,6 +66,15 @@ public sealed partial class KnowledgeJobService : IDisposable
     private readonly object _folderJobGate = new();
     private readonly ConcurrentDictionary<string, FolderJob> _jobs = new();
     private volatile bool _disposed;
+    private sealed class DeletionReservation(string? sourceId)
+    {
+        public string? SourceId { get; } = sourceId;
+        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Covers(string id) => SourceId == null || StringComparer.Ordinal.Equals(SourceId, id);
+    }
+    private volatile DeletionReservation? _indexDeletion;
+    private int _allSourcesEpoch;
+    internal TimeSpan DeletionStopTimeout { get; set; } = TimeSpan.FromSeconds(10);
     private readonly ConcurrentDictionary<string, KnowledgeJobStatus> _status = new();
 
     public KnowledgeIndex Index { get; }
@@ -125,6 +134,7 @@ public sealed partial class KnowledgeJobService : IDisposable
             _disposed = true;
             pending = _jobs.Values.Select(job => job.Task).ToList();
             if (_activeRecoveryTick is { } tick) pending.Add(tick.Task);
+            if (_indexDeletion is { } deletion) pending.Add(deletion.Completion.Task);
             foreach (FolderJob job in _jobs.Values) job.RequestStop();
         }
         StopAutoRecovery();
@@ -209,14 +219,15 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     public bool Start(string sourceId)
     {
-        if (_disposed) return false;
+        if (_disposed || _indexDeletion?.Covers(sourceId) == true) return false;
+        int sourceEpoch = Volatile.Read(ref _allSourcesEpoch);
         RagSourceDto? source = _sources.ListSources().Find(s => s.Id == sourceId);
         if (source == null) return false;
         bool blocked = SensitivePathPolicy.EvaluateFolder(source.FolderPath).Verdict == SensitiveVerdict.Blocked;
 
         lock (_folderJobGate)
         {
-            if (_disposed) return false;
+            if (_disposed || _indexDeletion?.Covers(sourceId) == true || sourceEpoch != _allSourcesEpoch) return false;
             if (_jobs.ContainsKey(sourceId)) return true;
             if (blocked)
             {
@@ -321,6 +332,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         lock (_reembedGate)
         {
             if (_disposed) { refusal = "disposed"; return false; }
+            if (_indexDeletion != null) { refusal = "knowledge_index_busy"; return false; }
             if (automatic && !_jobs.IsEmpty) { refusal = "indexing"; return false; }
             Task? predecessor = null;
             if (_reembedTask is { IsCompleted: false } running)
@@ -441,38 +453,79 @@ public sealed partial class KnowledgeJobService : IDisposable
         }
     }
 
-    /// <summary>Stops the folder's job (waiting briefly so it cannot write after the delete), then securely removes its index data.</summary>
-    public SecureDeletionResult Remove(string sourceId)
-    {
-        StopAndWait(sourceId);
-        SecureDeletionResult result = Index.RemoveSource(sourceId);
-        _status.TryRemove(sourceId, out _);
-        return result;
-    }
+    /// <summary>Removes one folder's indexed data only after its worker is confirmed stopped.</summary>
+    public SecureDeletionResult Remove(string sourceId) => DeleteWhenQuiescent(sourceId);
 
-    /// <summary>"Delete everything": every folder's job is stopped, every source is removed from the folder list and the index
-    /// database (rows, FTS, trigram, vectors, WAL/SHM) is zeroed and deleted, as is the classic RAG store's data.</summary>
-    public SecureDeletionResult DeleteEverything()
-    {
-        foreach (string id in _jobs.Keys.ToList()) StopAndWait(id);
-        SecureDeletionResult result = Index.DeleteEverything();
-        _sources.RemoveAllSources();
-        _status.Clear();
-        return result;
-    }
+    /// <summary>Removes all indexed data and registrations only after all index writers are confirmed stopped.</summary>
+    public SecureDeletionResult DeleteEverything() => DeleteWhenQuiescent(null);
 
-    private void StopAndWait(string sourceId)
+    internal bool IsDeleting(string sourceId) => _indexDeletion?.Covers(sourceId) == true;
+
+    private SecureDeletionResult DeleteWhenQuiescent(string? sourceId)
     {
-        Task? task;
+        var reservation = new DeletionReservation(sourceId);
+        var pending = new List<Task>();
         lock (_folderJobGate)
         {
-            if (!_jobs.TryGetValue(sourceId, out FolderJob? job)) return;
-            job.RequestStop();
-            task = job.Task;
-            // Only the job can retire its reservation after indexing actually returns.
+            // SQLite scrub is index-wide. Serialize deletion requests, not unrelated ingestion jobs.
+            if (_disposed || _indexDeletion != null) throw new KnowledgeIndexBusyException();
+            _indexDeletion = reservation;
         }
-        try { task.Wait(TimeSpan.FromSeconds(10)); } catch (Exception) { /* cancelled or failed: either way it has stopped */ }
+        try
+        {
+            // No new re-embed can enter after publishing the reservation. Drain an already
+            // admitted index-wide writer without cancelling the person's separate request.
+            lock (_reembedGate)
+                if (_reembedTask is { IsCompleted: false } reembed) pending.Add(reembed);
+            lock (_folderJobGate)
+            {
+                if (_activeRecoveryTick is { } tick) pending.Add(tick.Task);
+                foreach (var owned in _jobs)
+                {
+                    if (!reservation.Covers(owned.Key)) continue;
+                    owned.Value.RequestStop();
+                    pending.Add(owned.Value.Task);
+                }
+            }
+
+            Task drain = Task.WhenAll(pending);
+            try
+            {
+                if (!drain.Wait(DeletionStopTimeout)) throw new KnowledgeIndexBusyException();
+            }
+            catch (AggregateException) when (drain.IsCompleted)
+            {
+                // A faulted/cancelled worker is quiescent; the wait does not need it to succeed.
+            }
+
+            if (sourceId != null)
+            {
+                SecureDeletionResult result = Index.RemoveSource(sourceId);
+                _status.TryRemove(sourceId, out _);
+                return result;
+            }
+            SecureDeletionResult all = Index.DeleteEverything();
+            _sources.RemoveAllSources();
+            _status.Clear();
+            return all;
+        }
+        finally
+        {
+            lock (_folderJobGate)
+            {
+                // Invalidate any Start that read the source list before a global delete finished.
+                if (sourceId == null) unchecked { _allSourcesEpoch++; }
+                _indexDeletion = null;
+                reservation.Completion.SetResult();
+            }
+        }
     }
+}
+
+internal sealed class KnowledgeIndexBusyException : InvalidOperationException
+{
+    internal const string UserMessage = "The knowledge index is busy. Try again after the current work finishes.";
+    public KnowledgeIndexBusyException() : base(UserMessage) { }
 }
 
 public sealed record KnowledgeReembedStatus(string State, int Processed, int Updated, int Failed, int Total, int Remaining, string? Error,
@@ -539,6 +592,7 @@ public static class KnowledgeEndpoints
         app.MapPost("/api/v1/knowledge/sources/{id}/index", (string id, KnowledgeJobService svc) =>
         {
             if (svc.Start(id)) return Results.Accepted();
+            if (svc.IsDeleting(id)) return IndexBusy();
             return svc.Status(id)?.Error == "blocked_sensitive_path"
                 ? Results.Json(new { error = "This folder holds credentials, keys or private application data and is not indexed.", code = "sensitive_blocked" }, statusCode: 403)
                 : Results.NotFound(new { error = "RAG source not found" });
@@ -627,6 +681,7 @@ public static class KnowledgeEndpoints
         app.MapPost("/api/v1/knowledge/reembed", (KnowledgeJobService svc) =>
         {
             if (svc.StartReembed(out string? refusal)) return Results.Accepted();
+            if (refusal == "knowledge_index_busy") return IndexBusy();
             return Results.Json(new { error = refusal == "gaming_active" ? "Gaming Mode is active. Start re-embedding again after it ends." : "No search model is installed to re-embed with.", code = refusal }, statusCode: 409);
         }).RequireDesktopOwner();
         app.MapPost("/api/v1/knowledge/reembed/cancel", (KnowledgeJobService svc) => svc.CancelReembed() ? Results.NoContent() : Results.NotFound()).RequireDesktopOwner();
@@ -674,12 +729,21 @@ public static class KnowledgeEndpoints
             var (files, chunks) = svc.Index.Stats(id);
             return Results.Ok(new { job = svc.Status(id), files, chunks, problems = svc.Index.Problems(id) });
         });
-        app.MapDelete("/api/v1/knowledge/sources/{id}", (string id, KnowledgeJobService svc) => { svc.Remove(id); return Results.NoContent(); }).RequireDesktopOwner();
+        static IResult IndexBusy() => Results.Conflict(new { error = KnowledgeIndexBusyException.UserMessage, code = "knowledge_index_busy" });
+        app.MapDelete("/api/v1/knowledge/sources/{id}", (string id, KnowledgeJobService svc) =>
+        {
+            try { svc.Remove(id); return Results.NoContent(); }
+            catch (KnowledgeIndexBusyException) { return IndexBusy(); }
+        }).RequireDesktopOwner();
         // Secure "delete everything": index database, FTS/trigram/vector entries, WAL/SHM and the folder list. Documents are never touched.
         app.MapPost("/api/v1/knowledge/delete-everything", (KnowledgeJobService svc) =>
         {
-            SecureDeletionResult r = svc.DeleteEverything();
-            return Results.Ok(new { files = r.FilesRemoved, chunks = r.ChunksRemoved, vacuumed = r.Vacuumed, databaseFilesRemoved = r.FilesRemovedOnDisk });
+            try
+            {
+                SecureDeletionResult r = svc.DeleteEverything();
+                return Results.Ok(new { files = r.FilesRemoved, chunks = r.ChunksRemoved, vacuumed = r.Vacuumed, databaseFilesRemoved = r.FilesRemovedOnDisk });
+            }
+            catch (KnowledgeIndexBusyException) { return IndexBusy(); }
         }).RequireDesktopOwner();
     }
 }
