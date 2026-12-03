@@ -16,8 +16,26 @@ client and saved pairing still own the result. The added tests use
 synthetic credential data and exercise the ownership and fingerprint
 selection logic. They do not validate live TLS or Keystore behavior.
 
+## Exact source dependency evidence
+
+The separately resolved `releaseRuntimeClasspath` uses the same Android
+source stamp and is linked to the packaged APK identity in a scoped
+CycloneDX 1.5 BOM. It includes 119 Maven artifact coordinates, with 114
+direct license declarations found in cached POMs and five lacking a direct
+declaration. Inherited licensing, native payload coverage and legal
+clearance remain separate. The BOM SHA-256 is
+`db97d87e53e08479f43fa74abc8fe8339b000d469b3c0ae066d85b9ccbee2f0b`.
+
+The [OSV batch API](https://google.github.io/osv.dev/post-v1-querybatch/) returned
+119 complete positional results with no matching advisories for this batch.
+The exact request SHA-256 is
+`e0d09f63dd2c9a10852811418e3132762362ebcc64c8c3ff56aa1e2410b337e0`;
+the response SHA-256 is
+`dcd26bb197dc66166a5cbfc7a10833ff2e31ce6eddffc97485fb0ea4586d7f75`.
+This is not reachability, native code, OS, plugin or product security sign-off.
+
 No physical Android, install, Windows pair, real LAN/tunnel, migration or
-native device/provider was used. No claim is made about a second byte-identical
-build or a new dependency advisory check for this artifact. The older
-[privacy-only APK](ANDROID_PRIVACY_UNSIGNED_2026-12-03.md) has a different
-source and digest. No signing, tag or publication was performed.
+native device/provider was used. An independent repeat stopped during R8
+after the Gradle daemon exited unexpectedly, so it produced no
+reproducibility verdict. The older [privacy-only APK](ANDROID_PRIVACY_UNSIGNED_2026-12-03.md)
+has a different source and digest. No signing, tag or publication was performed.
