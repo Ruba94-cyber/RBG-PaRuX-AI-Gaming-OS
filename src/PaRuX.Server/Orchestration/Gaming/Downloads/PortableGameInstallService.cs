@@ -128,9 +128,13 @@ public sealed class PortableGameInstallService
         if (new DriveInfo(volume).AvailableFreeSpace < expandedBytes + 256L * 1024 * 1024)
             throw new InvalidDataException("Not enough local free space for verified ZIP extraction.");
 
-        string id = Guid.NewGuid().ToString("N");
-        string partial = Path.Combine(_root, ".parux-portable-" + id + ".partial");
-        string installed = Path.Combine(_root, "game-" + id);
+        // Publish durable intent before creating either operation-owned directory.
+        // A later process can review this exact operation without treating an
+        // unregistered folder as disposable.
+        var intent = PortableGameInstallIntentJournal.Prepare(_root, Guid.NewGuid(),
+            Convert.ToHexString(actual), bytes, normalized, token);
+        string partial = Path.Combine(_root, intent.StagingLeaf);
+        string installed = Path.Combine(_root, intent.InstalledLeaf);
         bool folderPublished = false;
         bool completed = false;
         ManualGameDto? registration = null;
@@ -173,12 +177,24 @@ public sealed class PortableGameInstallService
             token.ThrowIfCancellationRequested();
             if (_gaming()) throw new OperationCanceledException(token);
             token.ThrowIfCancellationRequested();
+            // Registration is already durable and final Gaming/cancellation checks
+            // passed. An optional receipt failure must not turn this committed
+            // install into a rollback. An exact review can still see the live row.
             completed = true;
+            try
+            {
+                PortableGameInstallIntentJournal.Complete(_root, intent, registration.Id, CancellationToken.None);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                or System.Security.SecurityException or InvalidDataException)
+            {
+                Trace.TraceWarning("Portable install committed without an optional completion receipt.");
+            }
             return registration;
         }
         catch
         {
-            if (registration is not null)
+            if (registration is not null && !completed)
             {
                 try { _library.Remove(registration.Id); }
                 catch (Exception) { /* Preserve the folder if the entry could not be rolled back. */ }

@@ -76,6 +76,55 @@ public sealed class PortableGameInstallServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_blocked_intent_store_refuses_to_mutate_installed_files_and_can_be_retried()
+    {
+        string zip = CreateZip(("bin/Fixture.exe", "inert portable bytes"));
+        string hash = Sha(zip);
+        Directory.CreateDirectory(InstallRoot);
+        string occupied = Path.Combine(InstallRoot, ".parux-portable-intents");
+        File.WriteAllText(occupied, "ordinary existing path");
+        var service = NewService();
+
+        var error = await Record.ExceptionAsync(() => service.InstallAsync(zip,
+            hash, "bin/Fixture.exe", "Fixture", default));
+
+        Assert.True(error is IOException or UnauthorizedAccessException or InvalidDataException, error?.ToString());
+        Assert.Empty(Directory.GetDirectories(InstallRoot));
+        Assert.Empty(Library.List());
+        Assert.Equal("ordinary existing path", File.ReadAllText(occupied));
+        Assert.Equal(hash, Sha(zip));
+
+        File.Delete(occupied); // remove only the test's own path collision
+        var added = await service.InstallAsync(zip, hash, "bin/Fixture.exe", "Fixture", default);
+        Assert.Equal(added.Id, Assert.Single(Library.List()).Id);
+        Assert.Equal(hash, Sha(zip));
+    }
+
+    [Fact]
+    public async Task An_unwritable_completion_receipt_does_not_undo_a_committed_registration()
+    {
+        string zip = CreateZip(("bin/Fixture.exe", "inert portable bytes"));
+        string hash = Sha(zip);
+        string? blockedReceipt = null;
+        var service = new PortableGameInstallService(Library, () =>
+        {
+            if (blockedReceipt is not null || Library.List().Count == 0) return false;
+            string intentDir = Path.Combine(InstallRoot, ".parux-portable-intents");
+            string prepared = Assert.Single(Directory.GetFiles(intentDir, "*.prepared.json"));
+            blockedReceipt = prepared[..^".prepared.json".Length] + ".completed.json";
+            Directory.CreateDirectory(blockedReceipt);
+            return false;
+        }, () => default, InstallRoot);
+
+        var added = await service.InstallAsync(zip, hash, "bin/Fixture.exe", "Fixture", default);
+
+        Assert.Equal(added.Id, Assert.Single(Library.List()).Id);
+        Assert.True(File.Exists(added.ExecutablePath));
+        Assert.True(Directory.Exists(blockedReceipt));
+        Assert.Equal(hash, Sha(zip));
+    }
+
+    [Fact]
     public async Task At_real_library_capacity_published_candidate_rolls_back_without_touching_prior_install_and_retry_recovers()
     {
         const int libraryLimit = 10_000; // ManualGameLibrary.Add and persisted schema v1 limit.
@@ -130,7 +179,8 @@ public sealed class PortableGameInstallServiceTests : IDisposable
         Assert.Equal("Library limit reached.", refusal.Message);
         Assert.NotNull(observedPublishedRoot);
         Assert.False(Directory.Exists(observedPublishedRoot));
-        Assert.Equal(previousRoot, Assert.Single(Directory.GetDirectories(InstallRoot)));
+        Assert.Equal(new[] { Path.Combine(InstallRoot, ".parux-portable-intents"), previousRoot }.Order(),
+            Directory.GetDirectories(InstallRoot).Order());
         Assert.Equal(fullLibrarySha, Sha(LibraryPath));
         Assert.Equal(previous, Assert.Single(Library.List(), row => row.Id == previous.Id));
 
@@ -254,7 +304,8 @@ public sealed class PortableGameInstallServiceTests : IDisposable
 
         Assert.Equal(1, observedBoundary);
         Assert.Equal(existing.Id, Assert.Single(Library.List()).Id);
-        Assert.Equal(existingFolder, Assert.Single(Directory.GetDirectories(InstallRoot)));
+        Assert.Equal(new[] { Path.Combine(InstallRoot, ".parux-portable-intents"), existingFolder }.Order(),
+            Directory.GetDirectories(InstallRoot).Order());
         Assert.Equal(existingBytes, Sha(existing.ExecutablePath));
         Assert.Equal(pendingHash, Sha(pendingZip));
 

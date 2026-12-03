@@ -51,7 +51,8 @@ public sealed class PortableGameInstallCleanupTests : IDisposable
 
         Assert.True(observedTransition);
         Assert.Empty(library.List());
-        Assert.Equal(unrelated, Assert.Single(Directory.GetDirectories(GameRoot)));
+        Assert.Equal(new[] { Path.Combine(GameRoot, ".parux-portable-intents"), unrelated }.Order(),
+            Directory.GetDirectories(GameRoot).Order());
         Assert.Equal("existing user-owned bytes", File.ReadAllText(Path.Combine(unrelated, "keep.txt")));
         Assert.Equal(hash, Sha(archive));
     }
@@ -73,7 +74,8 @@ public sealed class PortableGameInstallCleanupTests : IDisposable
 
         Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
         Assert.Empty(library.List());
-        Assert.Equal(unrelated, Assert.Single(Directory.GetDirectories(GameRoot)));
+        Assert.Equal(new[] { Path.Combine(GameRoot, ".parux-portable-intents"), unrelated }.Order(),
+            Directory.GetDirectories(GameRoot).Order());
         Assert.Equal(hash, Sha(archive));
 
         Directory.Delete(LibraryPath);
@@ -107,7 +109,8 @@ public sealed class PortableGameInstallCleanupTests : IDisposable
         Assert.Equal("The selected game executable is missing or linked.", failure.Message);
         Assert.Empty(library.List());
         Assert.Empty(Directory.EnumerateDirectories(GameRoot, "*.partial"));
-        Assert.Equal(unrelated, Assert.Single(Directory.GetDirectories(GameRoot)));
+        Assert.Equal(new[] { Path.Combine(GameRoot, ".parux-portable-intents"), unrelated }.Order(),
+            Directory.GetDirectories(GameRoot).Order());
         Assert.Equal("existing user-owned bytes", File.ReadAllText(unrelatedFile));
         Assert.Equal(hash, Sha(archive));
 
