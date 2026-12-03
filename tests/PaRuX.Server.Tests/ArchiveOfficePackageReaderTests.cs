@@ -601,4 +601,64 @@ public sealed class ArchiveOfficePackageReaderTests
         Assert.True(ArchivePresentationTextReader.Read(zip, sink, 1_000_000));
         Assert.Equal("visible table cell", Assert.Single(sink.Build("fixture.pptx", "archive").Segments).Text);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Sdk_vertical_table_merge_has_one_text_owner_and_exact_expanded_budget(bool enoughBudget)
+    {
+        const string part = "ppt/slides/slide1.xml";
+        using var buffer = SdkVerticallyMergedDeck();
+        long metadata, slideBytes;
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Read, leaveOpen: true))
+        {
+            metadata = new[] { "_rels/.rels", "ppt/presentation.xml", PresentationRels }
+                .Sum(path => zip.GetEntry(path)!.Length);
+            slideBytes = zip.GetEntry(part)!.Length;
+        }
+        buffer.Position = 0;
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.Equal(enoughBudget, ArchivePresentationTextReader.Read(buffer, sink,
+            metadata + slideBytes - (enoughBudget ? 0 : 1)));
+        var segments = sink.Build("fixture.pptx", "archive").Segments;
+        Assert.Equal(metadata + (enoughBudget ? slideBytes : 0), sink.ExpandedBytes);
+        if (!enoughBudget) { Assert.Empty(segments); return; }
+        var segment = Assert.Single(segments);
+        Assert.Equal(part, segment.Position.Heading);
+        Assert.Equal("Merged agenda\nFirst item\nSecond item", segment.Text);
+    }
+
+    private static MemoryStream SdkVerticallyMergedDeck()
+    {
+        const string tableUri = "http://schemas.openxmlformats.org/drawingml/2006/table";
+        static A.TableCell Cell(string text) => new(new A.TextBody(new A.BodyProperties(), new A.ListStyle(),
+            new A.Paragraph(new A.Run(new A.Text(text)))), new A.TableCellProperties());
+
+        var anchor = Cell("Merged agenda");
+        anchor.RowSpan = 2;
+        var covered = Cell("Covered continuation is not searchable");
+        covered.VerticalMerge = true;
+        var independent = Cell("Second item");
+        independent.VerticalMerge = false;
+        var table = new A.Table(new A.TableProperties(), new A.TableGrid(
+            new A.GridColumn { Width = 100000L }, new A.GridColumn { Width = 100000L }),
+            new A.TableRow(anchor, Cell("First item")) { Height = 50000L },
+            new A.TableRow(covered, independent) { Height = 50000L });
+        var frame = new P.GraphicFrame(new P.NonVisualGraphicFrameProperties(
+            new P.NonVisualDrawingProperties { Id = 2U, Name = "Agenda table" },
+            new P.NonVisualGraphicFrameDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+            new P.Transform(new A.Offset { X = 0L, Y = 0L }, new A.Extents { Cx = 200000L, Cy = 100000L }),
+            new A.Graphic(new A.GraphicData(table) { Uri = tableUri }));
+        var bytes = new MemoryStream();
+        using (var document = PresentationDocument.Create(bytes, PresentationDocumentType.Presentation))
+        {
+            var deck = document.AddPresentationPart();
+            var slide = deck.AddNewPart<SlidePart>();
+            slide.Slide = new P.Slide(new P.CommonSlideData(new P.ShapeTree(
+                GroupProperties(1), new P.GroupShapeProperties(), frame)));
+            deck.Presentation = new P.Presentation(new P.SlideIdList(
+                new P.SlideId { Id = 256U, RelationshipId = deck.GetIdOfPart(slide) }));
+        }
+        bytes.Position = 0;
+        return bytes;
+    }
 }
