@@ -493,6 +493,41 @@ public sealed class FirstModelAdvisorTests
         Assert.Contains("not a task-quality winner", advice.Headline, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(ModelContentProfileIds.Uncensored, ModelCapabilityIds.GeneralChat)]
+    [InlineData(ModelContentProfileIds.Standard, ModelCapabilityIds.Coding)]
+    public void A_fitting_alternative_remains_visible_without_becoming_the_default_starter(string profile, string capability)
+    {
+        RecommendedModel alternate = StarterCandidate("alternate", 4, profile, capability);
+        FirstModelAdvice advice = FirstModelAdvisor.Advise(16 * Gb, 32 * Gb, "Synthetic GPU", catalog: [alternate]);
+        Assert.Null(advice.RecommendedId);
+        Assert.Contains("Model Hub", advice.Headline, StringComparison.Ordinal);
+        Assert.True(Assert.Single(advice.Candidates).Rank > 0);
+        FirstModelCapabilityGroup group = advice.CapabilityGroups.Single(g => g.ContentProfileId == profile && g.CapabilityId == capability);
+        Assert.Equal(alternate.Id, Assert.Single(group.TextCandidates).Model.Id);
+    }
+
+    [Fact]
+    public void The_general_chat_starter_does_not_inherit_the_higher_rank_of_a_specialist()
+    {
+        RecommendedModel specialist = StarterCandidate("coding", 4, ModelContentProfileIds.Standard, ModelCapabilityIds.Coding);
+        RecommendedModel starter = StarterCandidate("general", 18, ModelContentProfileIds.Standard, ModelCapabilityIds.GeneralChat);
+        FirstModelAdvice advice = FirstModelAdvisor.Advise(16 * Gb, 32 * Gb, "Synthetic GPU", catalog: [specialist, starter]);
+        Assert.Equal("coding", advice.Candidates[0].Model.Id);
+        Assert.True(advice.Candidates[0].Rank > advice.Candidates[1].Rank);
+        Assert.Equal("general", advice.RecommendedId);
+        Assert.Contains("general", advice.Headline, StringComparison.Ordinal);
+    }
+
+    private static RecommendedModel StarterCandidate(string id, int sizeGb, string profile, string capability) => new()
+    {
+        Id = id,
+        Title = id,
+        EstimatedSizeBytes = sizeGb * Gb,
+        ContentProfileId = profile,
+        CapabilityIds = [capability]
+    };
+
     [Fact]
     public void Locally_available_models_are_ranked_higher_than_uninstalled_seed_downloads()
     {

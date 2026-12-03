@@ -19,7 +19,8 @@ namespace PaRuX.Views
     {
         private FirstModelAdvice? _modelAdvice;
         private AiStorageBudgetStatus? _modelBudget;
-        private string? _selectedFirstModelId;
+        private string? _explicitlySelectedFirstModelId;
+        private int _firstModelAdviceEpoch;
 
         /// <summary>Raised when the user picks a model here, carrying the Hugging Face repo id so
         /// the shell can open Model Hub already searching for it.</summary>
@@ -31,6 +32,7 @@ namespace PaRuX.Views
         private async Task RefreshFirstModelAdviceAsync()
         {
             if (FirstModelHardwareText == null) return;
+            int epoch = ++_firstModelAdviceEpoch;
 
 #if DEBUG
             string? storageFixture = Environment.GetEnvironmentVariable("PARUX_UI_TEST_FIRST_MODEL_STORAGE");
@@ -139,36 +141,54 @@ namespace PaRuX.Views
             }
 #endif
 
-            _modelAdvice = null;
-            _modelBudget = null;
+            ResetFirstModelAdvicePresentation();
+            FirstModelHardwareText.Text = T("Checking this PC’s hardware…", "Verifica dell’hardware di questo PC…");
+
             try
             {
-                _modelAdvice = await ModelDownloadClient.Current.GetAdviceForThisPcAsync(CancellationToken.None);
+                FirstModelAdvice advice = await ModelDownloadClient.Current.GetAdviceForThisPcAsync(CancellationToken.None);
+                if (epoch != _firstModelAdviceEpoch) return;
+                _modelAdvice = advice;
                 // The recommendation is independently useful. Do not make it wait for a second
                 // Core request which can be slow while walking managed storage directories.
-                ApplyFirstModelAdvice(_modelAdvice);
+                ApplyFirstModelAdvice(advice);
             }
             catch (Exception ex)
             {
+                if (epoch != _firstModelAdviceEpoch) return;
                 Log.Write("RefreshFirstModelAdviceAsync failed: " + ex.Message);
+                ResetFirstModelAdvicePresentation();
                 FirstModelHardwareText.Text =
                     T("PaRuX couldn't read this machine's hardware, so it can't suggest a model yet. ", "PaRuX non è riuscito a leggere l'hardware di questa macchina, quindi per ora non può suggerire un modello. ")
                     + T("You can still choose one in Model Hub.", "Puoi comunque sceglierne uno nel Model Hub.");
-                if (FirstModelInstallButton != null)
-                    FirstModelInstallButton.Content = T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub");
-                ShowFirstModelActions(installable: true);
             }
 
             try
             {
-                _modelBudget = await ModelDownloadClient.Current.GetBudgetAsync(CancellationToken.None);
+                AiStorageBudgetStatus budget = await ModelDownloadClient.Current.GetBudgetAsync(CancellationToken.None);
+                if (epoch != _firstModelAdviceEpoch) return;
+                _modelBudget = budget;
             }
             catch (Exception ex)
             {
+                if (epoch != _firstModelAdviceEpoch) return;
                 Log.Write("RefreshFirstModelStorageAsync failed: " + ex.Message);
             }
 
             ApplyFirstModelStorage(_modelBudget);
+        }
+
+        private void ResetFirstModelAdvicePresentation()
+        {
+            _modelAdvice = null;
+            _modelBudget = null;
+            FirstModelHeadlineText.Visibility = Visibility.Collapsed;
+            FirstModelDetailText.Visibility = Visibility.Collapsed;
+            if (FirstModelStatusText != null) FirstModelStatusText.Visibility = Visibility.Collapsed;
+            if (FirstModelInstallButton != null)
+                FirstModelInstallButton.Content = T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub");
+            ShowFirstModelActions(installable: true);
+            ApplyFirstModelStorage(null);
         }
 
         /// <summary>Uses the Core's authoritative bundled-model decision carried in the advice;
@@ -195,17 +215,11 @@ namespace PaRuX.Views
                 return;
             }
 
-            if (_selectedFirstModelId != null
-                && !advice.Candidates.Any(candidate => candidate.Model.Id == _selectedFirstModelId))
-                _selectedFirstModelId = null;
-
-            // One-click default: start from the Core's hardware-fit pick so a first-time user never faces an empty choice.
-            FirstModelCandidate? recommended = FirstModelRecommendationPresenter.PickRecommended(advice);
-            if (_selectedFirstModelId == null && recommended != null) _selectedFirstModelId = recommended.Model.Id;
-
-            FirstModelCandidate? selected = advice.Candidates
-                .FirstOrDefault(candidate => candidate.Model.Id == _selectedFirstModelId);
-            bool selectedIsRecommended = selected != null && recommended != null && selected.Model.Id == recommended.Model.Id;
+            // Keep a still-listed manual choice. An automatic starter always comes from
+            // this advice snapshot; if no model qualifies, leave the choice empty.
+            var (selected, isExplicit) = FirstModelRecommendationPresenter.ResolveSelection(advice, _explicitlySelectedFirstModelId);
+            if (!isExplicit) _explicitlySelectedFirstModelId = null;
+            bool selectedIsRecommended = selected != null && !isExplicit;
             FirstModelHeadlineText.Text = selected == null
                 ? T("Choose a compatible chat model in Model Hub.", "Scegli un modello di chat compatibile nel Model Hub.")
                 : selectedIsRecommended
@@ -265,8 +279,8 @@ namespace PaRuX.Views
             FirstModelStorageText.Text = quota + "\n" + destination
                 + T("\nThese are current snapshots, not reservations; the exact model file may differ from the estimate.", "\nSono istantanee attuali, non prenotazioni; il file esatto del modello può differire dalla stima.");
 
-            FirstModelCandidate? selected = _modelAdvice?.Candidates
-                .FirstOrDefault(candidate => candidate.Model.Id == _selectedFirstModelId);
+            FirstModelCandidate? selected =
+                FirstModelRecommendationPresenter.ResolveSelection(_modelAdvice, _explicitlySelectedFirstModelId).Candidate;
             if (selected != null && budget.DestinationFreeBytes is long available
                 && selected.Model.EstimatedSizeBytes > 0 && available < selected.Model.EstimatedSizeBytes)
             {
@@ -285,8 +299,8 @@ namespace PaRuX.Views
 
         private void FirstModelInstall_Click(object sender, RoutedEventArgs e)
         {
-            FirstModelCandidate? best = _modelAdvice?.Candidates
-                .FirstOrDefault(c => c.Model.Id == _selectedFirstModelId);
+            FirstModelCandidate? best =
+                FirstModelRecommendationPresenter.ResolveSelection(_modelAdvice, _explicitlySelectedFirstModelId).Candidate;
             if (best == null)
             {
                 SuggestedQuantHintForHandoff = null;
@@ -452,8 +466,14 @@ namespace PaRuX.Views
                             return;
                         }
 
-                        _selectedFirstModelId = candidate.Model.Id;
-                        ApplyFirstModelAdvice(advice);
+                        // This dialog can outlive a refresh. Never select from or rerender
+                        // its old snapshot when the candidate is no longer in current advice.
+                        if (_modelAdvice is { } currentAdvice &&
+                            FirstModelRecommendationPresenter.ResolveSelection(currentAdvice, candidate.Model.Id).IsExplicit)
+                        {
+                            _explicitlySelectedFirstModelId = candidate.Model.Id;
+                            ApplyFirstModelAdvice(currentAdvice);
+                        }
                         dialog.Hide();
                     };
                     entry.Children.Add(choose);

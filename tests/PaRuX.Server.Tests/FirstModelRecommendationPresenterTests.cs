@@ -12,7 +12,7 @@ public sealed class FirstModelRecommendationPresenterTests
     {
         var candidate = new FirstModelCandidate
         {
-            Model = new RecommendedModel { Id = "m1", Title = "Starter 8B" },
+            Model = new RecommendedModel { Id = "m1", Title = "Starter 8B", CapabilityIds = [ModelCapabilityIds.GeneralChat] },
             Suitability = suitability,
             Reason = "raw core reason",
             Rank = rank,
@@ -50,5 +50,80 @@ public sealed class FirstModelRecommendationPresenterTests
         Assert.Contains("senza accelerazione GPU", FirstModelRecommendationPresenter.Reason(cpu.Candidates[0], cpu, italian: true));
         FirstModelAdvice unknown = Advice("FitsOnGpu", vram: 0, ram: 0);
         Assert.Equal("raw core reason", FirstModelRecommendationPresenter.Reason(unknown.Candidates[0], unknown, italian: false));
+    }
+
+    [Theory]
+    [InlineData(ModelContentProfileIds.Uncensored, ModelCapabilityIds.GeneralChat, "FitsOnGpu")]
+    [InlineData(ModelContentProfileIds.Standard, ModelCapabilityIds.Coding, "FitsOnGpu")]
+    [InlineData(ModelContentProfileIds.Standard, ModelCapabilityIds.GeneralChat, "Unknown")]
+    [InlineData("unknown-profile", ModelCapabilityIds.GeneralChat, "FitsOnGpu")]
+    public void Stale_recommended_id_cannot_preselect_an_ineligible_candidate(string profile, string capability, string fit)
+    {
+        FirstModelAdvice advice = Advice(fit);
+        advice.Candidates[0].Model.ContentProfileId = profile;
+        advice.Candidates[0].Model.CapabilityIds = [capability];
+        Assert.Null(FirstModelRecommendationPresenter.PickRecommended(advice));
+        Assert.DoesNotContain("Starter 8B", FirstModelRecommendationPresenter.GetModelButtonText(advice, italian: false));
+        Assert.Contains("No general-chat starter is recommended", FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false));
+        Assert.Contains("Nessun modello di partenza consigliato", FirstModelRecommendationPresenter.NoModelDescription(advice, italian: true));
+    }
+
+    [Theory]
+    [InlineData("FitsOnGpu")]
+    [InlineData("SplitWithRam")]
+    [InlineData("CpuOnly")]
+    public void A_confirmed_fit_estimate_remains_eligible_on_all_supported_backends(string fit)
+    {
+        FirstModelAdvice advice = Advice(fit);
+        Assert.Same(advice.Candidates[0], FirstModelRecommendationPresenter.PickRecommended(advice));
+    }
+
+    [Fact]
+    public void Automatic_pick_tracks_new_hardware_advice_or_becomes_empty()
+    {
+        FirstModelAdvice advice = Advice("FitsOnGpu");
+        var first = advice.Candidates[0];
+        var next = new FirstModelCandidate
+        {
+            Model = new RecommendedModel { Id = "m2", Title = "Smaller model", CapabilityIds = [ModelCapabilityIds.GeneralChat] },
+            Suitability = "CpuOnly",
+            Rank = 100
+        };
+
+        Assert.Equal((first, false), FirstModelRecommendationPresenter.ResolveSelection(advice, explicitlySelectedId: null));
+        advice.Candidates.Add(next);
+        advice.RecommendedId = next.Model.Id;
+        Assert.Equal((next, false), FirstModelRecommendationPresenter.ResolveSelection(advice, explicitlySelectedId: null));
+
+        // Old core sends a stale recommendation even though its current fit is no longer valid.
+        next.Suitability = "TooLarge";
+        Assert.Equal((null, false), FirstModelRecommendationPresenter.ResolveSelection(advice, explicitlySelectedId: null));
+        Assert.Equal((null, false), FirstModelRecommendationPresenter.ResolveSelection(null, explicitlySelectedId: null));
+    }
+
+    [Fact]
+    public void Explicit_choice_uses_latest_evidence_even_if_no_longer_eligible_for_automatic_selection()
+    {
+        FirstModelAdvice earlier = Advice("FitsOnGpu");
+        FirstModelCandidate old = earlier.Candidates[0];
+        FirstModelAdvice current = Advice("TooLarge", rank: 0);
+        FirstModelCandidate refreshed = current.Candidates[0];
+        refreshed.Reason = "No longer fits in the current budget.";
+        current.RecommendedId = null;
+
+        var manual = FirstModelRecommendationPresenter.ResolveSelection(current, old.Model.Id);
+        Assert.True(manual.IsExplicit);
+        Assert.Same(refreshed, manual.Candidate);
+        Assert.NotSame(old, manual.Candidate);
+        Assert.Contains("No longer fits", manual.Candidate!.Reason);
+    }
+
+    [Fact]
+    public void An_explicit_choice_removed_from_the_shortlist_returns_to_the_current_default()
+    {
+        FirstModelAdvice updated = Advice("CpuOnly");
+        Assert.Equal((updated.Candidates[0], false), FirstModelRecommendationPresenter.ResolveSelection(updated, "missing-model"));
+        updated.RecommendedId = null;
+        Assert.Equal((null, false), FirstModelRecommendationPresenter.ResolveSelection(updated, "missing-model"));
     }
 }

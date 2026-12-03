@@ -15,11 +15,20 @@ namespace PaRuX.Services
         public static FirstModelCandidate? PickRecommended(FirstModelAdvice? advice)
         {
             if (advice == null || string.IsNullOrWhiteSpace(advice.RecommendedId)) return null;
-            FirstModelCandidate? c = advice.Candidates.FirstOrDefault(x => x.Model.Id == advice.RecommendedId);
-            if (c == null || c.Rank <= 0) return null;
-            if (string.Equals(c.Suitability, "TooLarge", StringComparison.OrdinalIgnoreCase)) return null;
-            if (c.RuntimeRequirementState is "NeedsRuntimeUpdate" or "NeedsUserAction") return null;
-            return c;
+            FirstModelCandidate? candidate = advice.Candidates.FirstOrDefault(x => x?.Model?.Id == advice.RecommendedId);
+            return FirstModelStarterEligibility.CanRecommend(candidate) ? candidate : null;
+        }
+
+        /// <summary>Keep a manual choice if it is still listed, with current evidence. Otherwise
+        /// resolve the current eligible default or none; never retain an older automatic pick.</summary>
+        public static (FirstModelCandidate? Candidate, bool IsExplicit) ResolveSelection(
+            FirstModelAdvice? advice, string? explicitlySelectedId)
+        {
+            if (advice == null) return (null, false);
+            if (!string.IsNullOrWhiteSpace(explicitlySelectedId) &&
+                advice.Candidates.FirstOrDefault(x => x?.Model?.Id == explicitlySelectedId) is { } explicitChoice)
+                return (explicitChoice, true);
+            return (PickRecommended(advice), false);
         }
 
         /// <summary>One short sentence, e.g. "Fits your 16 GB graphics card, so replies are fast."</summary>
@@ -61,9 +70,12 @@ namespace PaRuX.Services
         {
             FirstModelCandidate? pick = PickRecommended(advice);
             string basis = italian
-                ? "PaRuX ha bisogno di un modello IA sul tuo PC per rispondere. Ci vuole un solo clic."
-                : "PaRuX needs an AI model on your PC to reply. It takes one click.";
-            return pick == null ? basis : basis + " " + Reason(pick, advice!, italian);
+                ? "PaRuX ha bisogno di un modello IA sul tuo PC per rispondere."
+                : "PaRuX needs an AI model on your PC to reply.";
+            if (pick != null) return basis + " " + Reason(pick, advice!, italian);
+            return basis + (italian
+                ? " Nessun modello di partenza consigliato per la chat generale. Puoi confrontare le opzioni nel Model Hub."
+                : " No general-chat starter is recommended. You can compare options in Model Hub.");
         }
 
         private static string Gb(long bytes) =>

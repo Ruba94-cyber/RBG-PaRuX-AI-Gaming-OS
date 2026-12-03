@@ -318,9 +318,9 @@ public static class FirstModelAdvisor
             .ThenByDescending(c => c.Model.EstimatedSizeBytes)
             .ToList();
 
-        FirstModelCandidate? best = ordered.FirstOrDefault(c => c.Rank > 0
-                && c.Model.ContentProfileId != ModelContentProfileIds.Uncensored)
-            ?? ordered.FirstOrDefault(c => c.Rank > 0);
+        // A task-specific or explicit content-preference candidate may still be browsed,
+        // but must never become the default standard general-chat starter.
+        FirstModelCandidate? best = ordered.FirstOrDefault(FirstModelStarterEligibility.CanRecommend);
         List<FirstModelCapabilityGroup> groups = BuildCapabilityGroups(ordered, context);
         List<FirstModelTierAlternative> generalAlternatives = groups
             .FirstOrDefault(g => g.CapabilityId == ModelCapabilityIds.GeneralChat && g.ContentProfileId == ModelContentProfileIds.Standard)
