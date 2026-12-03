@@ -118,19 +118,7 @@ public sealed class ModelSuggestionSystemTests : IDisposable
     [Fact]
     public void Live_available_ram_prevents_cpu_recommendation_that_only_fits_by_total_ram()
     {
-        const long totalRamBytes = 27_714_912_256; // 25.8 GiB
-        const long availableRamBytes = 12_519_000_000; // about 11.66 GiB at this snapshot
-
-        FirstModelAdvice liveAdvice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
-        {
-            Status = new RuntimeManagerStatus
-            {
-                RamTotalBytes = totalRamBytes,
-                RamAvailableBytes = availableRamBytes
-            },
-            Inventory = new GpuInventoryStatus { Available = true, Source = "sim-cpu-only" }
-        });
-
+        FirstModelAdvice liveAdvice = AdviseCpuOnly(availableRamBytes: 12_519_000_000); // about 11.66 GiB
         FirstModelCandidate gemma = liveAdvice.Candidates.Single(candidate => candidate.Model.Id == "gemma-3-27b-qat");
         Assert.Equal(nameof(ModelSuitability.TooLarge), gemma.Suitability);
         Assert.Equal(0, gemma.Rank);
@@ -139,23 +127,38 @@ public sealed class ModelSuggestionSystemTests : IDisposable
         Assert.Contains("snapshot", liveAdvice.HardwareSummary, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("load-time memory admission", liveAdvice.HardwareSummary, StringComparison.OrdinalIgnoreCase);
 
-        // Missing/zero samples are treated as unavailable measurements, preserving the prior
-        // conservative total-RAM estimate for older clients instead of declaring 0 bytes usable.
-        foreach (long? unavailableSample in new long?[] { null, 0 })
-        {
-            FirstModelAdvice fallbackAdvice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
-            {
-                Status = new RuntimeManagerStatus
-                {
-                    RamTotalBytes = totalRamBytes,
-                    RamAvailableBytes = unavailableSample
-                },
-                Inventory = new GpuInventoryStatus { Available = true, Source = "sim-cpu-only" }
-            });
-
-            Assert.True(fallbackAdvice.Candidates.Single(candidate => candidate.Model.Id == "gemma-3-27b-qat").Rank > 0);
-        }
+        // A missing measurement falls back to the conservative total-RAM
+        // budget. The curated candidate can fit, but isn't necessarily first.
+        FirstModelAdvice fallbackAdvice = AdviseCpuOnly(availableRamBytes: null);
+        FirstModelCandidate fallback = fallbackAdvice.Candidates.Single(candidate => candidate.Model.Id == gemma.Model.Id);
+        Assert.Equal(nameof(ModelSuitability.CpuOnly), fallback.Suitability);
+        Assert.True(fallback.Rank > 0);
+        Assert.Contains("conservative system RAM budget", fallback.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("snapshot", fallbackAdvice.HardwareSummary, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void Zero_available_ram_is_a_measurement_and_not_a_missing_snapshot()
+    {
+        FirstModelAdvice advice = AdviseCpuOnly(availableRamBytes: 0);
+        FirstModelCandidate gemma = advice.Candidates.Single(candidate => candidate.Model.Id == "gemma-3-27b-qat");
+        Assert.Equal(nameof(ModelSuitability.TooLarge), gemma.Suitability);
+        Assert.Equal(0, gemma.Rank);
+        Assert.Null(advice.RecommendedId);
+        Assert.Contains("0 GB reported available at the latest snapshot", gemma.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("0 GB at this snapshot", advice.HardwareSummary, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static FirstModelAdvice AdviseCpuOnly(long? availableRamBytes) =>
+        FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+        {
+            Status = new RuntimeManagerStatus
+            {
+                RamTotalBytes = 27_714_912_256, // 25.8 GiB
+                RamAvailableBytes = availableRamBytes
+            },
+            Inventory = new GpuInventoryStatus { Available = true, Source = "sim-cpu-only" }
+        });
 
     // ---- 3. All 8+ Task Categories & Motivated Tier Alternatives ----
 

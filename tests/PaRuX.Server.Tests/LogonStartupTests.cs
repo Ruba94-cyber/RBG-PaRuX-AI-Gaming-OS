@@ -3,7 +3,10 @@ using Xunit;
 
 namespace PaRuX.Server.Tests;
 
-/// <summary>Pure tests of the sign-in start decision, its arguments, the timing log and the reversible registration. Synthetic data only; nothing touches Windows.</summary>
+/// <summary>
+/// Portable tests of sign-in policy, timing, reversible registration via fake stores, and wiring source.
+/// Real Windows registry, Task Scheduler, startup apps and MSI execution are not exercised here.
+/// </summary>
 public sealed class LogonStartupTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-logon-" + Guid.NewGuid().ToString("N"));
@@ -158,7 +161,15 @@ public sealed class LogonStartupTests : IDisposable
     // ---- reversible registration (fake Run key) ----
 
     private LogonRegistration Reg(FakeRunKeyStore store) => new(store, Path.Combine(_root, "journal.json"));
-    private const string Exe = @"C:\Apps\PaRuX\PaRuX.exe";
+    // The planning code uses System.IO.Path for the host. Keep the original Windows strings
+    // on Windows, and use equally rooted synthetic paths under the disposable test root elsewhere.
+    private string Exe => OperatingSystem.IsWindows() ? @"C:\Apps\PaRuX\PaRuX.exe"
+        : Path.Combine(_root, "Apps", "PaRuX", "PaRuX.exe");
+
+    private string OtherTool => OperatingSystem.IsWindows() ? @"D:\Other\tool.exe"
+        : Path.Combine(_root, "Other", "tool.exe");
+
+    private string ForeignCommand => "\"" + OtherTool + "\" /x";
 
     [Fact]
     public void Enable_then_restore_puts_back_exactly_what_was_there()
@@ -190,14 +201,14 @@ public sealed class LogonStartupTests : IDisposable
     public void A_foreign_command_is_never_replaced_without_explicit_consent_and_is_restored_after()
     {
         var store = new FakeRunKeyStore();
-        store.Set(LogonRegistration.ValueName, "\"D:\\Other\\tool.exe\" /x");
+        store.Set(LogonRegistration.ValueName, ForeignCommand);
         LogonRegistration reg = Reg(store);
         Assert.Equal(LogonRegistrationState.Foreign, reg.Status(Exe));
         Assert.NotNull(reg.Enable(Exe));
-        Assert.Equal("\"D:\\Other\\tool.exe\" /x", store.Get(LogonRegistration.ValueName));
+        Assert.Equal(ForeignCommand, store.Get(LogonRegistration.ValueName));
         Assert.Null(reg.Enable(Exe, replaceForeign: true));
         Assert.Null(reg.Restore());
-        Assert.Equal("\"D:\\Other\\tool.exe\" /x", store.Get(LogonRegistration.ValueName));
+        Assert.Equal(ForeignCommand, store.Get(LogonRegistration.ValueName));
     }
 
     [Theory]
@@ -209,6 +220,17 @@ public sealed class LogonStartupTests : IDisposable
         var store = new FakeRunKeyStore();
         Assert.NotNull(Reg(store).Enable(exe));
         Assert.Null(store.Get(LogonRegistration.ValueName));
+    }
+
+    [Fact]
+    public void Enable_refuses_quotes_in_an_otherwise_fully_qualified_host_path()
+    {
+        string path = Path.Combine(_root, "wrong\"name", "PaRuX.exe");
+        Assert.True(Path.IsPathFullyQualified(path));
+        var store = new FakeRunKeyStore();
+        Assert.NotNull(Reg(store).Enable(path));
+        Assert.Null(store.Get(LogonRegistration.ValueName));
+        Assert.False(File.Exists(Path.Combine(_root, "journal.json")));
     }
 
     [Fact]
@@ -256,7 +278,9 @@ public sealed class LogonStartupTests : IDisposable
     [Fact]
     public void The_task_definition_is_for_this_user_only_least_privilege_normal_priority_and_escaped()
     {
-        string exe = @"C:\Program Files\Pa&RuX\PaRuX.exe";
+        string workingDirectory = OperatingSystem.IsWindows() ? @"C:\Program Files\Pa&RuX"
+            : Path.Combine(_root, "Program Files", "Pa&RuX");
+        string exe = Path.Combine(workingDirectory, "PaRuX.exe");
         string xml = LogonRegistration.BuildTaskXml(exe, User, Sid);
         var doc = System.Xml.Linq.XDocument.Parse(xml);
         string V(string local) => doc.Descendants().First(e => e.Name.LocalName == local).Value;
@@ -269,7 +293,7 @@ public sealed class LogonStartupTests : IDisposable
         Assert.Equal("false", V("DisallowStartIfOnBatteries"));
         Assert.Equal(exe, V("Command"));
         Assert.Equal("--logon", V("Arguments"));
-        Assert.Equal(@"C:\Program Files\Pa&RuX", V("WorkingDirectory"));
+        Assert.Equal(workingDirectory, V("WorkingDirectory"));
         Assert.DoesNotContain("HighestAvailable", xml);
         Assert.DoesNotContain("GroupId", xml);   // never "any user"
     }
@@ -303,14 +327,14 @@ public sealed class LogonStartupTests : IDisposable
         var run = new FakeRunKeyStore();
         run.Set(LogonRegistration.ValueName, LogonRegistration.CommandFor(Exe, false));
         var tasks = new FakeLogonTaskStore();
-        string foreignXml = LogonRegistration.BuildTaskXml(@"D:\Other\tool.exe", User, Sid).Replace("--logon", "/quiet");
+        string foreignXml = LogonRegistration.BuildTaskXml(OtherTool, User, Sid).Replace("--logon", "/quiet");
         tasks.Register(LogonRegistration.TaskName, foreignXml);
         LogonRegistration reg = TaskReg(run, tasks);
 
         Assert.True(reg.Describe(Exe).ForeignTask);
         LogonEnableResult refused = reg.EnableDetailed(Exe);
         Assert.False(refused.Ok);
-        Assert.Equal(@"D:\Other\tool.exe", tasks.Get(LogonRegistration.TaskName)!.Command);   // untouched without consent
+        Assert.Equal(OtherTool, tasks.Get(LogonRegistration.TaskName)!.Command);   // untouched without consent
         Assert.False(File.Exists(Path.Combine(_root, "journal.json")));
 
         Assert.True(reg.EnableDetailed(Exe, replaceForeign: true).Ok);
@@ -324,13 +348,13 @@ public sealed class LogonStartupTests : IDisposable
     public void A_foreign_run_value_does_not_block_the_task_and_is_left_alone()
     {
         var run = new FakeRunKeyStore();
-        run.Set(LogonRegistration.ValueName, "\"D:\\Other\\tool.exe\" /x");
+        run.Set(LogonRegistration.ValueName, ForeignCommand);
         var tasks = new FakeLogonTaskStore();
         LogonRegistration reg = TaskReg(run, tasks);
         Assert.Equal(LogonMechanism.ScheduledTask, reg.EnableDetailed(Exe).Mechanism);
-        Assert.Equal("\"D:\\Other\\tool.exe\" /x", run.Get(LogonRegistration.ValueName));
+        Assert.Equal(ForeignCommand, run.Get(LogonRegistration.ValueName));
         Assert.Null(reg.Restore(Exe));
-        Assert.Equal("\"D:\\Other\\tool.exe\" /x", run.Get(LogonRegistration.ValueName));
+        Assert.Equal(ForeignCommand, run.Get(LogonRegistration.ValueName));
     }
 
     [Fact]
@@ -452,7 +476,8 @@ public sealed class LogonStartupTests : IDisposable
     [Fact]
     public void Uninstall_cleanup_never_touches_foreign_entries_or_entries_for_another_parux_copy()
     {
-        const string otherPaRuX = @"D:\Portable\PaRuX\PaRuX.exe";
+        string otherPaRuX = OperatingSystem.IsWindows() ? @"D:\Portable\PaRuX\PaRuX.exe"
+            : Path.Combine(_root, "Portable", "PaRuX", "PaRuX.exe");
         var run = new FakeRunKeyStore();
         var tasks = new FakeLogonTaskStore();
 
@@ -465,12 +490,12 @@ public sealed class LogonStartupTests : IDisposable
         Assert.Equal(otherPaRuX, tasks.Get(LogonRegistration.TaskName)!.Command);
 
         // Completely foreign entries must also stay untouched.
-        run.Set(LogonRegistration.ValueName, "\"D:\\Other\\tool.exe\" /x");
-        tasks.Tasks[LogonRegistration.TaskName] = new LogonTaskInfo(@"D:\Other\tool.exe", "--logon", true, null, null, "<Task/>");
+        run.Set(LogonRegistration.ValueName, ForeignCommand);
+        tasks.Tasks[LogonRegistration.TaskName] = new LogonTaskInfo(OtherTool, "--logon", true, null, null, "<Task/>");
 
         LogonRegistration.RemoveOwnOnUninstall(run, tasks, Exe);
-        Assert.Equal("\"D:\\Other\\tool.exe\" /x", run.Get(LogonRegistration.ValueName));
-        Assert.Equal(@"D:\Other\tool.exe", tasks.Get(LogonRegistration.TaskName)!.Command);
+        Assert.Equal(ForeignCommand, run.Get(LogonRegistration.ValueName));
+        Assert.Equal(OtherTool, tasks.Get(LogonRegistration.TaskName)!.Command);
     }
 
     private sealed class ThrowingRunKeyStore : IRunKeyStore
