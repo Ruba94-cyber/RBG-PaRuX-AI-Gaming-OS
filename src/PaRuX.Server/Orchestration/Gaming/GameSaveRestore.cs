@@ -361,12 +361,16 @@ public sealed partial class GameSaveBackupService
 
             // Safety copy of what is there now. Without it nothing is overwritten.
             string? preId = null;
+            Dictionary<string, Item>? protectedItems = null;
             try
             {
                 var pre = await CreateAsync(new GameSaveBackupRequest(target,
                     ("Pre-restore " + manifest.Backup.Label).Length > 100 ? ("Pre-restore " + manifest.Backup.Label)[..100]
                         : "Pre-restore " + manifest.Backup.Label), ct);
                 preId = pre.Id;
+                if (changed.ContainsValue(true) && ReadManifest(pre.Id) is { } snapshot &&
+                    snapshot.Backup.ArchiveSha256.Equals(pre.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
+                    protectedItems = snapshot.Items.ToDictionary(item => item.Name, StringComparer.Ordinal);
             }
             catch (InvalidDataException ex) when (ex.Message == NoFilesMessage) { /* empty target: nothing to protect */ }
             catch (InvalidDataException ex)
@@ -374,6 +378,8 @@ public sealed partial class GameSaveBackupService
                 return new(id, false, "The current files could not be backed up first (" + ex.Message + "); nothing was changed.", 0, null);
             }
 
+            if (changed.Any(pair => pair.Value && protectedItems?.ContainsKey(pair.Key) != true))
+                return new(id, false, "The safety backup did not include every file that would be replaced. No save file was written.", 0, preId);
             if (_gaming()) return new(id, false, "Restore interrupted by Gaming; nothing was changed.", 0, preId);
             string staging = Path.Combine(target, ".parux-restore-" + Guid.NewGuid().ToString("N"));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
@@ -388,6 +394,12 @@ public sealed partial class GameSaveBackupService
                 return new(id, false, message + " Partial restore: " + written + " file(s) were written. "
                     + backupNotice + " No automatic rollback was performed.", written, preId);
             }
+            void RequireRestoreIdle()
+            {
+                linked.Token.ThrowIfCancellationRequested();
+                if (_gaming()) throw new OperationCanceledException("Gaming started during restore.");
+            }
+
             try
             {
                 string zipPath = Path.Combine(_root, "save-" + id + ".zip");
@@ -435,9 +447,27 @@ public sealed partial class GameSaveBackupService
                         return Stopped("A link appeared inside the target; restore stopped.");
                     if (HasDestinationTypeConflict(target, dest))
                         return Stopped("A file or folder appeared at an incompatible restore path.");
-                    Directory.CreateDirectory(dir!);
-                    // A planned create never authorizes replacing a new save
-                    // that appeared after the pre-restore safety snapshot.
+                    if (overwrite)
+                    {
+                        Item protectedItem = protectedItems![item.Name];
+                        if (GetScopedDestinationLength(target, dest) != protectedItem.Bytes)
+                            return Stopped("A save changed after the safety backup; restore stopped.");
+                        string currentDigest;
+                        await using (var current = OpenScopedRegularFile(dest))
+                            currentDigest = await HashBoundedExactAsync(current, protectedItem.Bytes,
+                                protectedItem.Bytes, RequireRestoreIdle, linked.Token);
+                        RequireRestoreIdle();
+                        if (!currentDigest.Equals(protectedItem.Sha256, StringComparison.OrdinalIgnoreCase) ||
+                            GetScopedDestinationLength(target, dest) != protectedItem.Bytes)
+                            return Stopped("A save changed after the safety backup; restore stopped.");
+                    }
+                    else
+                    {
+                        Directory.CreateDirectory(dir!);
+                    }
+                    // A planned create never authorizes replacing a new save.
+                    // An overwrite's final validation is not a filesystem CAS;
+                    // a writer can still race it, so close the game and sync first.
                     File.Move(stagedPath, dest, overwrite);
                     written++;
                     if (!string.Equals(await HashFileAsync(dest, linked.Token), item.Sha256, StringComparison.OrdinalIgnoreCase))
