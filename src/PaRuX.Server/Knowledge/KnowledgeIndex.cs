@@ -68,13 +68,23 @@ public sealed class KnowledgeIndexOptions
 /// <summary>Pause/resume handle for a running index job.</summary>
 public sealed class IndexControl
 {
+    private readonly Func<bool>? _gamingActive;
     private volatile bool _paused;
-    public bool IsPaused => _paused;
+
+    public IndexControl() { }
+    internal IndexControl(Func<bool> gamingActive) => _gamingActive = gamingActive;
+
+    public bool IsPaused => _paused || _gamingActive?.Invoke() == true;
     public void Pause() => _paused = true;
     public void Resume() => _paused = false;
-    internal async Task WaitIfPausedAsync(CancellationToken ct)
+    internal async Task WaitIfPausedAsync(CancellationToken ct, Action<bool>? reportPause = null)
     {
-        while (_paused) await Task.Delay(100, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!IsPaused) return;
+        reportPause?.Invoke(true);
+        do { await Task.Delay(100, ct).ConfigureAwait(false); } while (IsPaused);
+        ct.ThrowIfCancellationRequested();
+        reportPause?.Invoke(false);
     }
 }
 
@@ -298,13 +308,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     public async Task<IndexProgress> IndexFolderAsync(string sourceId, string folder, IProgress<IndexProgress>? progress = null,
         IndexControl? control = null, CancellationToken ct = default)
     {
-        EnsureSchema();
-        string root = Path.GetFullPath(folder);
-        if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Folder not found.");
-
         int seen = 0, indexed = 0, unchanged = 0, metaOnly = 0, failed = 0, skipped = 0, removed = 0, renamed = 0, dupes = 0;
         IndexProgress Snap(string state, string? current = null) =>
             new(state, seen, indexed, unchanged, metaOnly, failed, skipped, removed, renamed, dupes, current);
+        Action<bool>? reportPause = progress == null ? null : paused => progress.Report(Snap(paused ? "paused" : "running"));
+        Task Checkpoint()
+        {
+            ct.ThrowIfCancellationRequested();
+            return control?.WaitIfPausedAsync(ct, reportPause) ?? Task.CompletedTask;
+        }
+
+        await Checkpoint().ConfigureAwait(false);
+        EnsureSchema();
+        string root = Path.GetFullPath(folder);
+        if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Folder not found.");
 
         KnowledgeResourcePlan? plan = _options.Plan;
         long maxFileBytes = plan == null ? _options.MaxFileBytes : Math.Min(_options.MaxFileBytes, plan.MaxFileBytes);
@@ -315,22 +332,23 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         var failedDirs = new List<string>();
         var onDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var files = new List<string>();
-        Walk(root, root, files, failedDirs, skippedByPolicy, ct);
+        await WalkAsync(root, root, files, failedDirs, skippedByPolicy, Checkpoint).ConfigureAwait(false);
         foreach (string f in files) onDisk.Add(f);
 
+        await Checkpoint().ConfigureAwait(false);
         lock (_gate) { using SqliteConnection c = Open(); Exec(c, "DELETE FROM kn_problems WHERE source_id=$s;", ("$s", sourceId)); }
         foreach (string dir in failedDirs) AddProblem(sourceId, Rel(root, dir), "folder", "Folder is not accessible; its files were left as they were.");
         foreach ((string rel, string reason) in skippedByPolicy) { skipped++; AddProblem(sourceId, rel, "skipped(policy)", reason); }
 
         foreach (string file in files)
         {
-            ct.ThrowIfCancellationRequested();
-            if (control != null) await control.WaitIfPausedAsync(ct).ConfigureAwait(false);
+            await Checkpoint().ConfigureAwait(false);
             seen++;
-            progress?.Report(Snap(control?.IsPaused == true ? "paused" : "running", Path.GetFileName(file)));
+            progress?.Report(Snap("running", Path.GetFileName(file)));
             int fixedPause = plan?.ThrottleMilliseconds ?? _options.ThrottleMilliseconds;
             if (fixedPause > 0) await Task.Delay(fixedPause, ct).ConfigureAwait(false);
             if (memory != null) await memory.WaitForHeadroomAsync(ct).ConfigureAwait(false);
+            await Checkpoint().ConfigureAwait(false);
             long workStart = Stopwatch.GetTimestamp();
 
             FileInfo info;
@@ -360,6 +378,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             catch (OperationCanceledException) { throw; }
             catch (Exception) { failed++; AddProblem(sourceId, Rel(root, file), "access", "File could not be read (in use or no permission)."); continue; }
 
+            await Checkpoint().ConfigureAwait(false);
             if (existing is { } same && same.hash == hash && !refreshParser)
             { Touch(same.id, info.Length, ticks); unchanged++; continue; }
 
@@ -404,6 +423,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 continue;
             }
             ExtractedDocument doc = await LowPriorityRunner.Run(() => StructuredDocumentExtractor.Extract(file, limits, ct), priority, ct).ConfigureAwait(false);
+            // A single decoder may finish after a pause; do not begin a new storage/embedding step
+            // until it clears. No SQLite transaction or index lock is held while waiting.
+            await Checkpoint().ConfigureAwait(false);
             if (doc.Tier == DocumentTier.Failed) { failed++; AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Could not be read."); }
             else if (doc.Tier == DocumentTier.MetadataOnly) { metaOnly++; if (doc.Note != null) AddProblem(sourceId, Rel(root, file), "metadata-only", doc.Note); }
             else { indexed++; if (doc.Note != null) AddProblem(sourceId, Rel(root, file), "partial", doc.Note); }
@@ -419,20 +441,38 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             }
         }
         // Deleted files are removed after the walk so a rename is recognised first; an inaccessible folder is not a deletion.
+        await Checkpoint().ConfigureAwait(false);
         removed += RemoveMissing(sourceId, onDisk, failedDirs);
         IndexProgress final = Snap(ct.IsCancellationRequested ? "cancelled" : "done");
         progress?.Report(final);
         return final;
     }
 
-    private void Walk(string root, string dir, List<string> files, List<string> failedDirs, List<(string rel, string reason)> policySkips, CancellationToken ct)
+    private async Task WalkAsync(string root, string dir, List<string> files, List<string> failedDirs,
+        List<(string rel, string reason)> policySkips, Func<Task> checkpoint)
     {
-        ct.ThrowIfCancellationRequested();
-        IEnumerable<string> entries;
-        try { entries = Directory.EnumerateFileSystemEntries(dir).ToList(); }
-        catch (Exception) { failedDirs.Add(dir); return; }
-        foreach (string entry in entries)
+        const int CheckpointInterval = 32;
+        await checkpoint().ConfigureAwait(false);
+        var entries = new List<string>();
+        // Retain the existing whole-directory read before classification: an enumeration
+        // failure still protects all existing rows for that directory from cleanup.
+        try
         {
+            foreach (string entry in Directory.EnumerateFileSystemEntries(dir))
+            {
+                if (entries.Count % CheckpointInterval == 0) await checkpoint().ConfigureAwait(false);
+                entries.Add(entry);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failedDirs.Add(dir);
+            return;
+        }
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (i % CheckpointInterval == 0) await checkpoint().ConfigureAwait(false);
+            string entry = entries[i];
             FileAttributes attributes;
             try { attributes = File.GetAttributes(entry); } catch (Exception) { continue; }
             if ((attributes & FileAttributes.ReparsePoint) != 0) continue;           // never follow links out of the folder
@@ -444,7 +484,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 { policySkips.Add((Rel(root, entry), "Skipped: PaRuX's own data folder.")); continue; }
                 SensitiveFinding sensitiveDir = SensitivePathPolicy.EvaluateEntry(Rel(root, entry), true);
                 if (sensitiveDir.Verdict == SensitiveVerdict.Blocked) { policySkips.Add((Rel(root, entry), sensitiveDir.Reason ?? "Skipped by policy.")); continue; }
-                Walk(root, entry, files, failedDirs, policySkips, ct);
+                await WalkAsync(root, entry, files, failedDirs, policySkips, checkpoint).ConfigureAwait(false);
             }
             else
             {

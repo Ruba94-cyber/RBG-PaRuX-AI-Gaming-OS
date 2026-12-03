@@ -175,7 +175,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         if (_jobs.TryGetValue(sourceId, out var running) && !running.Task.IsCompleted) return true;
         Index.UpdateOptions(BuildOptions());
         var cts = new CancellationTokenSource();
-        var control = new IndexControl();
+        var control = new IndexControl(() => GamingActive());
         IndexProgress? lastProgress = null;
         var progress = new InlineProgress<IndexProgress>(p =>
         {
