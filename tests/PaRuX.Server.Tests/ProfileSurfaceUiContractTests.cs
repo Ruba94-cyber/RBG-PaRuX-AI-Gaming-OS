@@ -350,13 +350,26 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("imageError = e.message", phone, StringComparison.Ordinal);
         Assert.Contains("coerceIn(0f, 1f)", phone, StringComparison.Ordinal);
         Assert.Contains("onAccepted = { showCreateDialog = false }", phone, StringComparison.Ordinal);
-        Assert.Contains("onDispose { viewModel.stopPolling() }", phone, StringComparison.Ordinal);
+        string phoneGallery = Read("src", "PaRuX.Android", "app", "src", "main", "java",
+            "com", "parux", "android", "ui", "media", "MediaScreen.kt");
+        foreach (string surface in new[] { phone, phoneGallery })
+        {
+            Assert.Contains("DisposableEffect(viewModel)", surface, StringComparison.Ordinal);
+            Assert.Contains("val lease = viewModel.observeQueue(context.applicationContext)", surface, StringComparison.Ordinal);
+            Assert.Contains("onDispose { viewModel.releaseQueue(lease) }", surface, StringComparison.Ordinal);
+        }
         Assert.Contains("if (localCore == null)", phone, StringComparison.Ordinal);
+        Assert.Contains("OwnedMediaTransport(owner.endpoint, owner.okHttp) { container.client.value === owner }",
+            phoneGallery, StringComparison.Ordinal);
         string jobsModel = Read("src", "PaRuX.Android", "app", "src", "main", "java",
             "com", "parux", "android", "ui", "jobs", "JobsViewModel.kt");
+        string owner = Read("src", "PaRuX.Android", "app", "src", "main", "java",
+            "com", "parux", "android", "ui", "jobs", "JobsReadOwner.kt");
         Assert.Contains("val isSubmitting: Boolean", jobsModel, StringComparison.Ordinal);
         Assert.Contains("completionNotifications.newlyCompleted(jobs)", jobsModel, StringComparison.Ordinal);
-        Assert.Contains("fun stopPolling()", jobsModel, StringComparison.Ordinal);
+        Assert.Contains("if (!observers.remove(lease)) return", jobsModel, StringComparison.Ordinal);
+        Assert.Contains("pollingJob?.cancel()", jobsModel, StringComparison.Ordinal);
+        Assert.Contains("visible.remove(lease) && visible.isEmpty()", owner, StringComparison.Ordinal);
         Assert.Contains("onAccepted()", jobsModel, StringComparison.Ordinal);
     }
 
