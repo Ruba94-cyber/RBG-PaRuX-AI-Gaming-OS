@@ -7,8 +7,8 @@ response with zero matches. The older `7f95be5f` technical build must not
 be carried forward. No physical paired-device acceptance.
 
 Latest [instrumented managed regression](docs/validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md):
-exact `e6148589`, 1,775 passed, two explicitly skipped and 2,766/3,552
-branches (77.87%). The measured scope is below 90%. A separately attempted
+exact `5590bdaa`, 1,814 passed, two explicitly skipped and 2,824/3,552
+branches (79.50%). The measured scope is below 90%. A separately attempted
 full managed Linux test aborted after 3,338 PASS / 57 FAIL / 6 SKIP.
 An isolated rerun of the last class recorded around the abort passed 7/7;
 the root cause is not established. Earlier unchanged Playnite exclusive
@@ -52,7 +52,7 @@ On a disposable Windows development checkout use the
 [local validation runner](docs/TEST_PLAN.md) with `-ExactSourceCommit <full-sha>`.
 Native Windows MSI lifecycle, clean Corporate offline model/RAG, installed
 UI/accessibility and physical Gaming hardware gates remain open. The scope
-contract and 586 unreconciled historical references are tracked in
+contract and 585 unreconciled historical references are tracked in
 [development status](docs/DEVELOPMENT_STATUS.md) and the
 [gap ledger](docs/gap-reconciliation.json), not a feature completion percentage.
 

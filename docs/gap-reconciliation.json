@@ -579,5 +579,12 @@
     "review_commit": "cfda95ee65a639716860c64146fcb85fb44d5ced",
     "evidence": "Optional Candidate evaluation requires reported external power before admission and rechecks before expensive phases. Known battery and unavailable status are distinct; completed evidence is retained. The matched Linux group passed 170 tests with one native skip.",
     "next_action": "Validate actual AC and battery transitions on Windows and the localized UI. Thermal policy, continuous in-phase behavior and other automatic Candidate work remain outside this repair and open."
+  },
+  {
+    "id": "AUD-20261201-b492bc2e5cfea519",
+    "status": "OPEN",
+    "review_commit": "5590bdaaa5173a5d74447a9fe2f2267267f1f4c9",
+    "evidence": "Measured coding outcomes now normalize historical stored Windows leaf names for reporting, but automatic ranking requires matching model origin and rejects ambiguous same-leaf addresses. The actual 52 selected Linux tests passed; controlled SQLite cases reproduce the prior incorrect attribution.",
+    "next_action": "Validate real model runs and current hardware cohort in both supported user profiles; continue exact provenance/selection tests. Filename reporting is not binary identity."
   }
 ]

@@ -188,3 +188,20 @@ manager from 310/420 to 317/422 after the new ownership logic. The **90% gate
 remains FAIL**. The separately tracked Playnite folder-lock diagnostic remains
 outside this numeric lane. This is neither full managed test completion nor
 Windows, Corporate package, live provider or hardware acceptance.
+
+
+## 3 December: archived Word acceptance-scope expansion
+
+The managed Release source and test graph matched public
+`5590bdaaa5173a5d74447a9fe2f2267267f1f4c9` across the exact `src`, `tests`,
+and `tools` inventory. Coverlet console used the same five type patterns
+and the same prior selection plus `ArchiveWordPackageReaderTests`.
+The actual TRX reported **1,814 PASS, 0 FAIL and 2 explicit SKIP**:
+the Windows device probe and the separately opt-in large PDF fixture.
+
+Coverage was **2,824 / 3,552 branches (79.50%)**, below the **90% gate**.
+The legacy Word reader moved from 73/126 to 113/126; the OOXML Word
+reader moved from 78/96 to 96/96 in this measured graph. These are scoped
+managed branches, not release-wide acceptance or real Office/Windows
+interoperability. The separately reported Playnite folder-lock diagnostic
+remains outside the numeric lane.
