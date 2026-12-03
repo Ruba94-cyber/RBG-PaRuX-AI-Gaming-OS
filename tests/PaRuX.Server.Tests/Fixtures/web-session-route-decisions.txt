@@ -32,6 +32,8 @@ DENY DELETE /api/v1/gaming/controller-profile
 DENY DELETE /api/v1/gaming/controller-profile/game/{titleKey}
 DENY DELETE /api/v1/gaming/downloads/torrent-client
 DENY DELETE /api/v1/gaming/downloads/{id}
+DENY DELETE /api/v1/gaming/emulators/library/{id}/alternate
+DENY DELETE /api/v1/gaming/emulators/library/{id}/save-folder
 DENY DELETE /api/v1/gaming/installers/staged/{id}
 DENY DELETE /api/v1/gaming/library/imported/{provider}/{externalId}
 DENY DELETE /api/v1/gaming/library/{id}
@@ -157,6 +159,9 @@ DENY GET /api/v1/gaming/downloads
 DENY GET /api/v1/gaming/downloads/torrent-client
 DENY GET /api/v1/gaming/downloads/torrent-engine
 DENY GET /api/v1/gaming/emulators
+DENY GET /api/v1/gaming/emulators/library/{id}/alternate
+DENY GET /api/v1/gaming/emulators/library/{id}/save-folder
+DENY GET /api/v1/gaming/emulators/library/{id}/save-folder/backups
 DENY GET /api/v1/gaming/game-bar
 DENY GET /api/v1/gaming/hidhide
 DENY GET /api/v1/gaming/hidhide/isolation
@@ -169,6 +174,8 @@ DENY GET /api/v1/gaming/library/discover/steam
 DENY GET /api/v1/gaming/library/discover/store/{provider}
 DENY GET /api/v1/gaming/library/imported
 DENY GET /api/v1/gaming/library/playnite/detect
+DENY GET /api/v1/gaming/library/{gameId}/mods/drop-in
+DENY GET /api/v1/gaming/library/{id}/controller-session
 DENY GET /api/v1/gaming/mods/adapters
 DENY GET /api/v1/gaming/mods/assets/drafts
 DENY GET /api/v1/gaming/mods/changesets/backups
@@ -363,6 +370,7 @@ DENY GET /api/v2/characters/{id}
 DENY GET /api/v2/characters/{id}/images/{file}
 DENY GET /api/v2/characters/{id}/plan
 DENY GET /api/v2/characters/{id}/samples/{file}
+DENY GET /api/v2/connectors
 DENY GET /api/v2/execution-profiles
 DENY GET /api/v2/goals/tasks/{taskId}
 DENY GET /api/v2/goals/tasks/{taskId}/verification-records
@@ -372,6 +380,7 @@ DENY GET /api/v2/media/engine-race/judge
 DENY GET /api/v2/media/engines
 DENY GET /api/v2/media/engines/diffusers
 DENY GET /api/v2/media/engines/ref2va
+DENY GET /api/v2/mobile/conversations/{conversationId:guid}/media-refs
 DENY GET /api/v2/mobile/documents/{sourceId}/status
 DENY GET /api/v2/mobile/execution-profile
 DENY GET /api/v2/mobile/goals/tasks/{taskId}
@@ -496,6 +505,9 @@ DENY POST /api/v1/gaming/downloads/{id}/portable/retry
 DENY POST /api/v1/gaming/downloads/{id}/resume
 DENY POST /api/v1/gaming/downloads/{id}/stage
 DENY POST /api/v1/gaming/emulators/import
+DENY POST /api/v1/gaming/emulators/library/{id}/alternate/launch
+DENY POST /api/v1/gaming/emulators/library/{id}/save-folder/backup
+DENY POST /api/v1/gaming/emulators/library/{id}/save-folder/backups/{backupId}/restore-plan
 DENY POST /api/v1/gaming/emulators/scan
 DENY POST /api/v1/gaming/enter
 DENY POST /api/v1/gaming/exit
@@ -522,7 +534,11 @@ DENY POST /api/v1/gaming/mods/changesets/apply
 DENY POST /api/v1/gaming/mods/changesets/prompt
 DENY POST /api/v1/gaming/mods/changesets/restore
 DENY POST /api/v1/gaming/mods/drop-in/install
+DENY POST /api/v1/gaming/mods/drop-in/preview
+DENY POST /api/v1/gaming/mods/drop-in/preview-detach
 DENY POST /api/v1/gaming/mods/drop-in/remove
+DENY POST /api/v1/gaming/mods/drop-in/restore-backup
+DENY POST /api/v1/gaming/mods/drop-in/stage-backup
 DENY POST /api/v1/gaming/mods/skin-studio/export
 DENY POST /api/v1/gaming/mods/skin-studio/generate
 DENY POST /api/v1/gaming/mods/skin-studio/restyle
@@ -827,6 +843,8 @@ DENY PUT /api/v1/gaming/controller-profile
 DENY PUT /api/v1/gaming/controller-profile/game/{titleKey}
 DENY PUT /api/v1/gaming/downloads/limit
 DENY PUT /api/v1/gaming/downloads/torrent-client
+DENY PUT /api/v1/gaming/emulators/library/{id}/alternate
+DENY PUT /api/v1/gaming/emulators/library/{id}/save-folder
 DENY PUT /api/v1/gaming/hooks/enabled
 DENY PUT /api/v1/gaming/library/{id}
 DENY PUT /api/v1/gaming/playnite/settings
