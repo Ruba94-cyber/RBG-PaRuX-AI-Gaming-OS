@@ -72,14 +72,15 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
 
     internal GameDownloadManager(HttpClient http, Func<bool> gamingActive, Func<string, long> freeBytes,
         string? historyPath, TimeSpan[] retryDelays, ExternalTorrentClientTransport? torrent = null,
-        EmbeddedTorrentTransport? nativeTorrent = null, PortableGameInstallService? portableInstaller = null)
+        EmbeddedTorrentTransport? nativeTorrent = null, PortableGameInstallService? portableInstaller = null,
+        IGameDownloadTransport? httpTransportOverride = null)
     {
         _http = http;
         _gamingActive = gamingActive;
         _freeBytes = freeBytes;
         _historyPath = historyPath;
         _retryDelays = retryDelays;
-        _transports[GameDownloadKinds.Http] = new HttpGameDownloadTransport(http);
+        _transports[GameDownloadKinds.Http] = httpTransportOverride ?? new HttpGameDownloadTransport(http);
         _torrent = torrent;
         _nativeTorrent = nativeTorrent;
         _portableInstaller = portableInstaller;
@@ -266,6 +267,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     {
         lock (_gate)
         {
+            if (_disposed) return false;
             GameDownloadJob? e = Find(id);
             if (e is null || GameDownloadStates.IsTerminal(e.State)) return false;
             e.UserPause = true;
@@ -304,6 +306,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     {
         lock (_gate)
         {
+            if (_disposed) return false;
             GameDownloadJob? e = Find(id);
             if (e is null) return false;
             if (GameDownloadStates.IsTerminal(e.State))
@@ -619,7 +622,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             Throttle = _limiter.WaitAsync,
             NetworkBytesPerSecond = () => _limiter.CurrentLimit,
             Report = (done, total) => { lock (_gate) { e.BytesDone = done; if (total is not null) e.TotalBytes = total; } },
-            UserCancelled = () => { lock (_gate) return e.State == GameDownloadStates.Cancelled || _disposed; },
+            // Shutdown stops the attempt through its cancellation token, but it
+            // does not authorize deleting resumable staging owned by the job.
+            UserCancelled = () => { lock (_gate) return e.State == GameDownloadStates.Cancelled; },
         };
         // The transport only produces the finished bytes at PartPath. Hashing, the
         // expected-checksum comparison and publication below never trust it.

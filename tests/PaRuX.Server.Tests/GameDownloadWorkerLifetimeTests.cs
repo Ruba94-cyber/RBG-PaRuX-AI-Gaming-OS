@@ -116,6 +116,70 @@ public sealed class GameDownloadWorkerLifetimeTests : IDisposable
         Assert.Equal(1, handler.Requests);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_explicit_owner_cancel_discards_an_owned_transfer_stage(bool ownerCancels)
+    {
+        string stage = Path.Combine(_root, "resume-stage.bin");
+        var transport = new StagingTransport(stage);
+        using var manager = new GameDownloadManager(new HttpClient(), () => false, _ => long.MaxValue,
+            historyPath: null, retryDelays: [], httpTransportOverride: transport);
+        var job = manager.Enqueue(Request("one", "resumable.bin"));
+        await transport.Entered.Task.WaitAsync(Wait);
+        if (ownerCancels) Assert.True(manager.CancelOrRemove(job.Id));
+        else manager.Dispose();
+        Assert.True(await manager.WhenIdleAsync(Wait));
+
+        Assert.Equal(ownerCancels, transport.ObservedOwnerCancel);
+        Assert.Equal(ownerCancels ? GameDownloadStates.Cancelled : GameDownloadStates.Paused,
+            Assert.Single(manager.List()).State);
+        if (ownerCancels) Assert.False(File.Exists(stage));
+        else Assert.Equal(DrainableHandler.Payload, File.ReadAllBytes(stage));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_commands_do_not_change_retained_state_after_shutdown(bool cancel)
+    {
+        using var handler = new DrainableHandler();
+        using var manager = Create(handler);
+        var job = manager.Enqueue(Request("one", "resumable.bin"));
+        await handler.FirstEntered.Task.WaitAsync(Wait);
+        manager.Dispose();
+        handler.ReleaseFirst.TrySetResult();
+        Assert.True(await manager.WhenIdleAsync(Wait));
+        var prior = Assert.Single(manager.List());
+        Assert.Contains("shutdown", prior.Reason, StringComparison.OrdinalIgnoreCase);
+
+        Assert.False(cancel ? manager.CancelOrRemove(job.Id) : manager.Pause(job.Id));
+        var retained = Assert.Single(manager.List());
+        Assert.Equal(prior.State, retained.State);
+        Assert.Equal(prior.Reason, retained.Reason);
+        Assert.Equal(1, handler.Requests);
+    }
+
+    private sealed class StagingTransport(string stage) : IGameDownloadTransport
+    {
+        internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool ObservedOwnerCancel { get; private set; }
+
+        public async Task FetchAsync(GameDownloadTransferContext context, CancellationToken ct)
+        {
+            File.WriteAllBytes(stage, DrainableHandler.Payload);
+            Entered.TrySetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); }
+            finally
+            {
+                ObservedOwnerCancel = context.UserCancelled();
+                if (ObservedOwnerCancel) File.Delete(stage);
+            }
+        }
+
+        public Task AbandonAsync(GameDownloadJob job, CancellationToken ct) => Task.CompletedTask;
+    }
+
     private GameDownloadManager Create(DrainableHandler handler, Func<bool>? gaming = null) =>
         new(new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan },
             gaming ?? (() => false), _ => long.MaxValue, historyPath: null, retryDelays: []) { MaxConcurrent = 1 };
