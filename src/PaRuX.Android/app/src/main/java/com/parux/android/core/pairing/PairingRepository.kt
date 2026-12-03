@@ -49,14 +49,16 @@ class PairingRepository(private val credentialStore: DeviceCredentialStore) {
         // before anything leaves the device.
         if (payload.hasTunnel && !TunnelEndpointPolicy.isAllowedTunnelEndpoint(payload.tunnel))
             return PairingResult.Failure("That Internet address is not one PaRuX will pair over (https with a host name only).")
-        val lanAllowed = payload.hasLan && payload.fp.isNotBlank() && LanEndpointPolicy.isAllowedPairingEndpoint(payload.endpoint)
-        if (payload.hasLan && !lanAllowed && !payload.hasTunnel)
+        val approvedLanPin = LanPairingPinPolicy.canonical(payload.fp)?.takeIf {
+            payload.hasLan && LanEndpointPolicy.isAllowedPairingEndpoint(payload.endpoint)
+        }
+        if (payload.hasLan && approvedLanPin == null && !payload.hasTunnel)
             return PairingResult.Failure(rejectionReasonFor(payload.endpoint) ?: "Not a PaRuX pairing code.")
-        if (!lanAllowed && !payload.hasTunnel) return PairingResult.Failure("Not a PaRuX pairing code.")
+        if (approvedLanPin == null && !payload.hasTunnel) return PairingResult.Failure("Not a PaRuX pairing code.")
 
         val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android device" }
-        if (lanAllowed) {
-            when (val lan = pairOverLan(payload, deviceName)) {
+        if (approvedLanPin != null) {
+            when (val lan = pairOverLan(payload, deviceName, approvedLanPin)) {
                 PairingResult.Success -> return PairingResult.Success
                 is PairingResult.Failure ->
                     // Only "could not reach it" falls through to the tunnel; a wrong or expired code is final.
@@ -66,23 +68,26 @@ class PairingRepository(private val credentialStore: DeviceCredentialStore) {
         return pairOverTunnel(payload, deviceName, onAwaitingApproval)
     }
 
-    private suspend fun pairOverLan(payload: PairingPayload, deviceName: String): PairingResult {
+    private suspend fun pairOverLan(payload: PairingPayload, deviceName: String, approvedLanPin: String): PairingResult {
         return try {
-            val api = PaRuXHttpClient.buildForPairing(payload.endpoint, payload.fp)
+            val api = PaRuXHttpClient.buildForPairing(payload.endpoint, approvedLanPin)
             val response = api.completePairing(PairingCompleteRequest(code = payload.code, deviceName = deviceName))
-            // The endpoint and fingerprint persisted come from whatever server answered, and this app then pins to them
-            // for every future request, so the response has to satisfy the same rule as the QR.
             if (rejectionReasonFor(response.endpoint) != null) {
                 return PairingResult.Failure(
                     "PaRuX PC answered with an address this app will not use " +
                         "(pairing is HTTPS on a private LAN address only). Nothing was saved."
                 )
             }
+            // The response may advertise another allowed LAN address, but it cannot change the approved certificate.
+            val verifiedPin = LanPairingPinPolicy.confirm(approvedLanPin, response.certificateFingerprint)
+                ?: return PairingResult.Failure(
+                    "Couldn't verify PaRuX PC's certificate. Scan the QR code again from PaRuX Windows."
+                )
             credentialStore.save(
                 DeviceCredentialStore.Credential(
                     endpoint = response.endpoint,
                     deviceToken = response.deviceToken,
-                    certificateFingerprint = response.certificateFingerprint,
+                    certificateFingerprint = verifiedPin,
                     deviceName = deviceName,
                     tunnelEndpoint = if (payload.hasTunnel) TunnelEndpointPolicy.normalize(payload.tunnel) else ""
                 )

@@ -36,7 +36,9 @@ class DeviceCredentialStore(context: Context) {
         val tunnelEndpoint: String = ""
     )
 
-    fun save(credential: Credential) {
+    fun save(credential: Credential) = synchronized(accessMonitor) { saveLocked(credential) }
+
+    private fun saveLocked(credential: Credential) {
         val plaintext = JSONObject()
             .put(KEY_ENDPOINT, credential.endpoint)
             .put(KEY_TOKEN, credential.deviceToken)
@@ -60,7 +62,9 @@ class DeviceCredentialStore(context: Context) {
         prefs.edit().putString(KEY_BLOB, encoded).apply()
     }
 
-    fun load(): Credential? {
+    fun load(): Credential? = synchronized(accessMonitor) { loadLocked() }
+
+    private fun loadLocked(): Credential? {
         val encoded = prefs.getString(KEY_BLOB, null) ?: return null
         return try {
             val parts = encoded.split(':', limit = 3)
@@ -107,7 +111,9 @@ class DeviceCredentialStore(context: Context) {
      * Forget device locally. Deleting the Keystore key as well as the ciphertext makes any stale
      * copy of the old blob cryptographically unrecoverable on this device.
      */
-    fun clear() {
+    fun clear() = synchronized(accessMonitor) { clearLocked() }
+
+    private fun clearLocked() {
         prefs.edit().clear().apply()
         try {
             val keyStore = openKeyStore()
@@ -154,6 +160,10 @@ class DeviceCredentialStore(context: Context) {
      * Still invisible outside this module - nothing about the app's public surface changes.
      */
     internal companion object {
+        // All instances use these same preference and Keystore identities in this process.
+        // Also shared with AppContainer's compound compare/write/client publication.
+        val accessMonitor = Any()
+
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "parux.android.pairing.aes-gcm.v1"
         const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"

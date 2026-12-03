@@ -3,7 +3,10 @@ package com.parux.android.core
 import android.content.Context
 import com.parux.android.core.network.PaRuXHttpClient
 import com.parux.android.core.pairing.DeviceCredentialStore
+import com.parux.android.core.pairing.PairedClientOwner
 import com.parux.android.core.pairing.PairingRepository
+import com.parux.android.core.pairing.TunnelAddressRefresh
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,9 +29,16 @@ class AppContainer(context: Context) {
     val activeProjectStore = ActiveProjectStore(appContext)
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val _client = MutableStateFlow(PaRuXHttpClient.buildAuthenticated(credentialStore))
+    private val _client = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(null)
+    private val clientOwner = PairedClientOwner(
+        storeMonitor = DeviceCredentialStore.accessMonitor,
+        load = credentialStore::load,
+        save = credentialStore::save,
+        build = { PaRuXHttpClient.buildAuthenticated(credentialStore) },
+        publish = { _client.value = it },
+    )
 
-    init { probeRoute() }
+    init { refreshClient() }
 
     /** Prefer the LAN when the PC answers there, else the Internet tunnel (see EndpointRouter). */
     private fun probeRoute() {
@@ -44,15 +54,16 @@ class AppContainer(context: Context) {
     suspend fun refreshTunnelAddress(client: PaRuXHttpClient.AuthenticatedClient? = _client.value) {
         client ?: return
         try {
+            if (!clientOwner.isCurrent(client)) return
             val reported = client.api.remoteAddress().tunnelEndpoint
-            val stored = credentialStore.load() ?: return
-            val updated = com.parux.android.core.pairing.TunnelAddressRefresh.newAddressToStore(stored.tunnelEndpoint, reported) ?: run {
-                if (reported.isNotBlank()) client.router?.clearTunnelStale()
-                return
-            }
-            credentialStore.save(stored.copy(tunnelEndpoint = updated))
-            _client.value = PaRuXHttpClient.buildAuthenticated(credentialStore)
-            _client.value?.router?.let { if (it.hasBoth) it.refresh() }
+            val replacement = clientOwner.updateIfCurrent(client) { stored ->
+                val updated = TunnelAddressRefresh.newAddressToStore(stored.tunnelEndpoint, reported)
+                if (updated == null && reported.isNotBlank()) client.router?.clearTunnelStale()
+                updated?.let { stored.copy(tunnelEndpoint = it) }
+            } ?: return
+            if (clientOwner.isCurrent(replacement)) replacement.router?.let { if (it.hasBoth) it.refresh() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // Not reachable right now, or an older PC without the route: keep the stored address.
         }
@@ -63,7 +74,7 @@ class AppContainer(context: Context) {
     val client: StateFlow<PaRuXHttpClient.AuthenticatedClient?> = _client.asStateFlow()
 
     fun refreshClient() {
-        _client.value = PaRuXHttpClient.buildAuthenticated(credentialStore)
+        clientOwner.rebuild()
         probeRoute()
     }
 
