@@ -1,4 +1,8 @@
+using System.Security;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using PaRuX.Contracts;
+using PaRuX.Server.Knowledge;
 
 namespace PaRuX.Server;
 
@@ -21,17 +25,7 @@ internal static class CorporateTempFiles
         get
         {
             if (!CorporateMode.IsActive) return Path.GetTempPath();
-            string root = ResolveRoot(true, PaRuXDataRoot.Path, Path.GetTempPath());
-            lock (Gate)
-            {
-                // Sweep once per process and root, before the first caller creates anything in it.
-                if (!string.Equals(_swept, root, StringComparison.OrdinalIgnoreCase))
-                {
-                    SweepResidue(root);
-                    _swept = root;
-                }
-            }
-            return root;
+            return PrepareCorporateRoot(PaRuXDataRoot.Path, LocalFileProtection.RestrictToCurrentUser);
         }
     }
 
@@ -39,10 +33,55 @@ internal static class CorporateTempFiles
     internal static string ResolveRoot(bool corporate, string dataRoot, string systemTemp) =>
         corporate ? Path.Combine(dataRoot, FolderName) : systemTemp;
 
-    /// <summary>Creates the folder and removes whatever an earlier run left in it. Best effort per entry.</summary>
-    internal static void SweepResidue(string root)
+    internal const string ProtectionFailureMessage =
+        "Corporate could not protect its private scratch folder. Use a PaRuX folder owned by your account on a volume that supports per-user permissions.";
+
+    internal static string PrepareCorporateRoot(string dataRoot, Func<string, bool> restrict)
     {
-        try { Directory.CreateDirectory(root); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        string data = Path.GetFullPath(dataRoot);
+        string root = ResolveRoot(true, data, string.Empty);
+        lock (Gate)
+        {
+            try
+            {
+                // Apply protection only to the fixed app-owned child, never to the containing path.
+                if (Path.TrimEndingDirectorySeparator(data) == Path.GetPathRoot(data) ||
+                    (OperatingSystem.IsWindows() && LocalFileProtection.IsSharedSystemFolder(data)))
+                    throw new UnauthorizedAccessException(ProtectionFailureMessage);
+                var target = new DirectoryInfo(root);
+                for (DirectoryInfo? current = target; current != null; current = current.Parent)
+                    if (current.LinkTarget != null)
+                        throw new UnauthorizedAccessException(ProtectionFailureMessage);
+                Directory.CreateDirectory(root);
+                if (OperatingSystem.IsWindows())
+                {
+                    using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+                    var acl = target.GetAccessControl(AccessControlSections.Owner);
+                    if (identity.User is not { } owner || !owner.Equals(acl.GetOwner(typeof(SecurityIdentifier))))
+                        throw new UnauthorizedAccessException(ProtectionFailureMessage);
+                }
+                // Check on every checkout: a successful earlier sweep is not current protection.
+                if (!restrict(root)) throw new UnauthorizedAccessException(ProtectionFailureMessage);
+
+                StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (!string.Equals(_swept, root, comparison))
+                {
+                    SweepResidue(root);
+                    _swept = root;
+                }
+                return root;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                // Do not expose a protected path or fall back to unprotected OS scratch.
+                throw new UnauthorizedAccessException(ProtectionFailureMessage);
+            }
+        }
+    }
+
+    /// <summary>Best-effort cleanup after protection is established.</summary>
+    private static void SweepResidue(string root)
+    {
         try
         {
             foreach (string directory in Directory.EnumerateDirectories(root))
