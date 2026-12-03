@@ -110,12 +110,22 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.Equal(2, table.ReadCount); // read, pin handle, verify, re-read
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows path grammar for the existing literal filename fixture.")]
     public void Image_path_comparison_ignores_case_and_normalises_the_path()
     {
         PeerAttestationResult result = Attest(
             TableOwning(4242), InspectorWith(image: @"c:\RUNTIME\.\llama-server.EXE"), Expected());
         Assert.True(result.IsAttested);
+    }
+
+    [Fact]
+    public void Normalising_host_shaped_image_paths_does_not_open_any_process_or_socket()
+    {
+        string fixture = Path.Combine(Path.GetTempPath(), "parux-image-path-fixture");
+        string expected = Path.Combine(fixture, "Runtime", "peer.exe");
+        string equivalent = Path.Combine(fixture, "runtime", ".", "PEER.EXE");
+        Assert.True(ConnectedPeerAttestation.SameImage(expected, equivalent));
+        Assert.False(ConnectedPeerAttestation.SameImage(expected, Path.Combine(fixture, "Runtime", "different.exe")));
     }
 
     [Fact]
@@ -278,7 +288,7 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
             () => http.GetAsync("http://192.0.2.1:1234/health"));
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows native attestation and a loopback listener.")]
     public async Task A_provider_that_throws_means_no_expected_peer_and_a_refusal()
     {
         var (_, listener) = StartInProcessHttp(IPAddress.Loopback);
@@ -345,10 +355,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         ConnectedPeerAttestation.TryCaptureIdentity(Environment.ProcessId)
         ?? throw new InvalidOperationException("core identity unreadable");
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public void Real_os_table_attests_this_process_over_ipv4()
     {
-        if (!OperatingSystem.IsWindows()) return;
         (_, TcpListener listener) = StartInProcessHttp(IPAddress.Loopback);
         var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         _cleanup.Add(client);
@@ -359,10 +368,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.Equal(Environment.ProcessId, result.OwnerProcessId);
     }
 
-    [Fact]
+    [NativeIpv6OwnershipFact]
     public void Real_os_table_attests_this_process_over_ipv6()
     {
-        if (!OperatingSystem.IsWindows() || !Socket.OSSupportsIPv6) return;
         TcpListener listener;
         try { (_, listener) = StartInProcessHttp(IPAddress.IPv6Loopback); } catch (SocketException) { return; }
         var client = new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp);
@@ -373,10 +381,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.True(result.IsAttested, result.Detail);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public void Real_os_table_refuses_this_process_when_another_identity_is_expected()
     {
-        if (!OperatingSystem.IsWindows()) return;
         (_, TcpListener listener) = StartInProcessHttp(IPAddress.Loopback);
         var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         _cleanup.Add(client);
@@ -394,10 +401,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
             CreateRealAttestation().Attest(client, new[] { core with { ImagePath = Path.Combine(Path.GetTempPath(), "other.exe") } }).Status);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public void Process_identity_is_read_with_start_time_and_image_for_a_live_process()
     {
-        if (!OperatingSystem.IsWindows()) return;
         ExpectedPeerIdentity core = CoreIdentity();
         using Process self = Process.GetCurrentProcess();
         Assert.Equal(self.StartTime.ToUniversalTime().Ticks, core.StartTimeUtcTicks);
@@ -406,10 +412,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.Null(ConnectedPeerAttestation.TryCaptureIdentity(int.MaxValue));
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task Production_handler_reaches_an_in_process_listener_and_pools_the_attested_connection()
     {
-        if (!OperatingSystem.IsWindows()) return;
         (_, TcpListener listener) = StartInProcessHttp(IPAddress.Loopback);
         var results = new List<PeerAttestationResult>();
         using var http = new HttpClient(AttestedLoopbackHttp.CreateHandler(
@@ -425,10 +430,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.True(results[0].IsAttested);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task Connect_time_ownership_recheck_runs_on_the_established_socket_and_refuses_when_it_disagrees()
     {
-        if (!OperatingSystem.IsWindows()) return;
         (_, TcpListener listener) = StartInProcessHttp(IPAddress.Loopback);
         int serverPort = ((IPEndPoint)listener.LocalEndpoint).Port;
 
@@ -484,10 +488,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         return dir;
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task Pre_cancelled_and_cancelled_after_attestation_connections_send_nothing_and_recovery_works()
     {
-        if (!OperatingSystem.IsWindows()) return;
         await using var child = await ChildListener.StartAsync(IPAddress.Loopback, 0, _cleanup);
         using var cts = new CancellationTokenSource();
         var results = new List<PeerAttestationResult>();
@@ -511,10 +514,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.Equal("ok", await ok.Content.ReadAsStringAsync());
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task Overhead_per_new_connection_is_measured_and_small()
     {
-        if (!OperatingSystem.IsWindows()) return;
         (_, TcpListener listener) = StartInProcessHttp(IPAddress.Loopback);
         ConnectedPeerAttestation attestation = CreateRealAttestation();
         ExpectedPeerIdentity[] expected = { CoreIdentity() };
@@ -541,10 +543,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
 
     // ---------------------------------------------------------------- integration: real child processes
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task A_real_child_listener_that_is_the_expected_peer_is_attested_and_serves_over_ipv4()
     {
-        if (!OperatingSystem.IsWindows()) return;
         await using var child = await ChildListener.StartAsync(IPAddress.Loopback, 0, _cleanup);
         var results = new List<PeerAttestationResult>();
         using var http = new HttpClient(AttestedLoopbackHttp.CreateHandler(
@@ -559,10 +560,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.True(child.BytesReceived > 0);
     }
 
-    [Fact]
+    [NativeIpv6OwnershipFact]
     public async Task A_real_child_listener_that_is_the_expected_peer_is_attested_and_serves_over_ipv6()
     {
-        if (!OperatingSystem.IsWindows() || !Socket.OSSupportsIPv6) return;
         ChildListener child;
         try { child = await ChildListener.StartAsync(IPAddress.IPv6Loopback, 0, _cleanup); }
         catch (InvalidOperationException) { return; } // host without IPv6 loopback
@@ -575,10 +575,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         }
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task A_foreign_real_listener_receives_no_bytes_over_ipv4()
     {
-        if (!OperatingSystem.IsWindows()) return;
         await using var foreign = await ChildListener.StartAsync(IPAddress.Loopback, 0, _cleanup);
         var results = new List<PeerAttestationResult>();
         using var http = new HttpClient(AttestedLoopbackHttp.CreateHandler(
@@ -592,10 +591,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.Equal(0, foreign.BytesReceived);
     }
 
-    [Fact]
+    [NativeIpv6OwnershipFact]
     public async Task A_foreign_real_listener_receives_no_bytes_over_ipv6()
     {
-        if (!OperatingSystem.IsWindows() || !Socket.OSSupportsIPv6) return;
         ChildListener foreign;
         try { foreign = await ChildListener.StartAsync(IPAddress.IPv6Loopback, 0, _cleanup); }
         catch (InvalidOperationException) { return; }
@@ -610,10 +608,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         }
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task A_foreign_listener_that_takes_the_port_after_the_preflight_receives_no_prompt()
     {
-        if (!OperatingSystem.IsWindows()) return;
         ChildListener owner = await ChildListener.StartAsync(IPAddress.Loopback, 0, _cleanup);
         int port = owner.Port;
         ExpectedPeerIdentity ownerIdentity = owner.Identity;
@@ -639,10 +636,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         }
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task A_matching_pid_with_a_forged_start_time_or_image_is_refused_on_a_real_process()
     {
-        if (!OperatingSystem.IsWindows()) return;
         await using var child = await ChildListener.StartAsync(IPAddress.Loopback, 0, _cleanup);
         ExpectedPeerIdentity real = child.Identity;
         var results = new List<PeerAttestationResult>();
@@ -665,10 +661,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.Equal(0, child.BytesReceived);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task A_replacement_runtime_is_attested_again_on_a_new_connection()
     {
-        if (!OperatingSystem.IsWindows()) return;
         ChildListener first = await ChildListener.StartAsync(IPAddress.Loopback, 0, _cleanup);
         ExpectedPeerIdentity current = first.Identity;
         var results = new List<PeerAttestationResult>();
@@ -694,10 +689,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.Equal(second.ProcessId, results[^1].OwnerProcessId);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task Core_is_an_expected_peer_only_for_a_port_Core_itself_listens_on()
     {
-        if (!OperatingSystem.IsWindows()) return;
         LocalAiProcessManager.ClearTextLaunchIdentity();
         Assert.Empty(ManagedRuntimePeers.Current()); // never a PID-file-derived guess
 
@@ -709,10 +703,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.Empty(ManagedRuntimePeers.ForEndpoint(new IPEndPoint(IPAddress.Loopback, foreign.Port)));
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task Production_handler_refuses_a_foreign_listener_and_the_refusal_is_recognised_as_non_fallbackable()
     {
-        if (!OperatingSystem.IsWindows()) return;
         LocalAiProcessManager.ClearTextLaunchIdentity();
         await using var foreign = await ChildListener.StartAsync(IPAddress.Loopback, 0, _cleanup);
         using var http = new HttpClient(ManagedRuntimePeers.CreateHandler());
@@ -737,10 +730,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         Assert.False(ChatProxyService.IsAttestationRefusal(null));
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task A_pid_file_without_a_recorded_launch_is_not_owned_and_not_healthy_so_relaunch_runs()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string state = Path.Combine(Path.GetTempPath(), "parux-peer-state-" + Guid.NewGuid().ToString("N"));
         await using var runtime = await ChildListener.StartAsync(IPAddress.Loopback, 0, _cleanup);
         using IDisposable stateScope = LocalAiPaths.UseStateDirForTests(state);
@@ -779,10 +771,9 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         }
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task A_recorded_identity_with_forged_start_time_is_not_verified()
     {
-        if (!OperatingSystem.IsWindows()) return;
         await using var child = await ChildListener.StartAsync(IPAddress.Loopback, 0, _cleanup);
         try
         {
@@ -802,18 +793,21 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
     [Fact]
     public async Task Handler_recycles_pooled_connections_and_never_follows_redirects_or_proxies()
     {
+        // Inspecting the handler options does not open a connection or query OS ownership.
+        ConnectedPeerAttestation attestation = OperatingSystem.IsWindows()
+            ? CreateRealAttestation()
+            : new ConnectedPeerAttestation(TableOwning(), new FakeInspector());
         using SocketsHttpHandler handler = AttestedLoopbackHttp.CreateHandler(
-            () => Array.Empty<ExpectedPeerIdentity>(), CreateRealAttestation());
+            () => Array.Empty<ExpectedPeerIdentity>(), attestation);
         Assert.Equal(TimeSpan.FromMinutes(5), handler.PooledConnectionLifetime);
         Assert.False(handler.UseProxy);
         Assert.False(handler.AllowAutoRedirect);
         await Task.CompletedTask;
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows connected-peer ownership or process identity.")]
     public async Task Ipv6_and_ipv4_rows_are_matched_on_the_exact_tuple_only()
     {
-        if (!OperatingSystem.IsWindows()) return;
         (_, TcpListener listener) = StartInProcessHttp(IPAddress.Loopback);
         var a = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         var b = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
