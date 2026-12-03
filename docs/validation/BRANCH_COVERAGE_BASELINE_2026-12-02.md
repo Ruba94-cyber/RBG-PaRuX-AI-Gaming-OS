@@ -170,3 +170,21 @@ case was executed). The same five Core type patterns measured **2,684 /
 folder-lock diagnostic is kept outside the numeric subset but still recorded.
 The full managed suite attempt at this revision was interrupted and does
 not inherit the scoped run's result.
+
+
+## 3 December: Office archive and download cancellation follow-up
+
+The current managed Release assembly and its test/source set match public
+`e614858916e136e2ad57f24f81ac1b6cb7bc58af` (explicit tracked/untracked
+inventory across `src`, `tests`, and `tools`). Coverlet retained the five
+type patterns above and the same previous selection, adding
+`ArchiveOfficePackageReaderTests` and `GameDownloadWorkerLifetimeTests`.
+The actual TRX contains **1,775 PASS, 0 FAIL, 2 explicit SKIP** (Windows
+device probe and non-opted-in large PDF fixture, the latter tested separately).
+
+Cobertura counts **2,766 / 3,552 = 77.87%**. Workbook reader branches improved
+from 206/298 to 258/298, presentation from 97/124 to 119/124, and the download
+manager from 310/420 to 317/422 after the new ownership logic. The **90% gate
+remains FAIL**. The separately tracked Playnite folder-lock diagnostic remains
+outside this numeric lane. This is neither full managed test completion nor
+Windows, Corporate package, live provider or hardware acceptance.

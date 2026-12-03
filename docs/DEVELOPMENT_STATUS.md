@@ -5,7 +5,7 @@ Current checkpoint: 2026-12-03. Evidence is tied to the revision or matched chan
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
 [gap register](MASTER_GAP_REGISTER.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The historical reconciliation currently contains 669 input rows, of which 590 await current
+The historical reconciliation currently contains 669 input rows, of which 588 await current
 review. Inputs overlap and include non-requirements; they are not a completion denominator.
 
 | Area | Verified this cycle | Remaining gate |
@@ -18,7 +18,7 @@ review. Inputs overlap and include non-requirements; they are not a completion d
 | Pairing and deployment | `9b1f9a07`, `79ed66b2`, `65afbb76`: 56 combined Linux tests for durable pairing, archive promotion, portable install cleanup, journal and chat; independent 15-run journal contention check | Native LAN/tunnel, packaging, storage, real game lifecycle and phone NOT RUN |
 | Android | [`2631cd7d`: exact Jobs/Gallery unsigned APK and 121 Gradle unit tests](validation/ANDROID_JOBS_UNSIGNED_2026-12-03.md); SHA verified and no matches in the exact 119-coordinate Maven scan | Install and pair on a physical phone with the candidate Core. The older affected APK is not a candidate |
 | Windows packaging | `0095fd63`: exact source- and hash-bound unsigned build scripts verified at the source/tool level | Native MSI and Corporate package build and lifecycle, before any signing |
-| Regression and coverage | [1,717 PASS and 2 SKIP](TEST_RESULTS.md) in exact managed coverage subset at `251f634c`; [75.61% scoped branches](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md). Full Linux attempt aborted after 3,338 PASS / 57 FAIL / 6 SKIP. Subsequent repairs verified in independent selections | Full mandatory suite, repaired reruns, 90% critical branch target and native evidence |
+| Regression and coverage | [1,775 PASS and 2 SKIP](TEST_RESULTS.md) in exact managed coverage subset at `e6148589`; [77.87% scoped branches](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md). Full Linux attempt aborted after 3,338 PASS / 57 FAIL / 6 SKIP. Subsequent repairs verified in independent selections | Full mandatory suite, repaired reruns, 90% critical branch target and native evidence |
 | Security / performance | [Historical security review](SECURITY_REVIEW.md); [performance evidence and acceptance](PERFORMANCE_REPORT.md); matched FPS evaluator tested with synthetic data only | Current artifact-wide audit and actual repeatable Windows performance results |
 
 Test counts above represent overlapping selections at different revisions; do not add them.

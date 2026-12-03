@@ -558,5 +558,12 @@
     "review_commit": "8931c6187bac37b2694d678c06c0877ff1f1f4a4",
     "evidence": "Automatic fallback remains hard-disabled; its existing rejection and one-shot grant lifecycle tests were exercised in the selected 334-pass Core regression. Desktop Settings presents only a separate explicit credential catalogue check; that is not a user-reviewed inference request.",
     "next_action": "Finish the trusted local explicit message-review and delivery flow, validate exact request scope and cancellation with no implicit fallback, then collect the separately authorized native and live-provider evidence."
+  },
+  {
+    "id": "AUD-20261201-c8c765b5a7ef551a",
+    "status": "OPEN",
+    "review_commit": "5bef135e0205b591d7d3b6ff106a05fd14877142",
+    "evidence": "A canceled download retains its concurrency slot and partial-path reservation until its actual worker drains even after history removal. Three deterministic regressions failed before and passed after; matched Linux download/install/runtime batch 86 PASS and 15 native SKIP. It is not publisher authenticity or a store transaction.",
+    "next_action": "Verify restart and cross-mode lifetime on native Windows, then implement or validate publisher provenance, authorized store adapters and transactional install/uninstall independently."
   }
 ]
