@@ -1,0 +1,389 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using PaRuX.Server.Knowledge;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class ArchiveOfficePackageReaderTests
+{
+    private const string PackageRel = "http://schemas.openxmlformats.org/package/2006/relationships";
+    private const string Rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    private const string StrictRel = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+    private const string SheetNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    private const string StrictSheetNs = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+    private const string PptNs = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    private const string DrawingNs = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    private const string StrictPptNs = "http://purl.oclc.org/ooxml/presentationml/main";
+    private const string StrictDrawingNs = "http://purl.oclc.org/ooxml/drawingml/main";
+    private const string SheetPart = "xl/worksheets/report.xml";
+    private const string BookRels = "xl/_rels/workbook.xml.rels";
+    private const string SharedPart = "xl/sharedStrings.xml";
+
+    private static MemoryStream Zip(IEnumerable<KeyValuePair<string, string>> parts)
+    {
+        var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+            foreach (var part in parts)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(part.Key).Open(), new UTF8Encoding(false));
+                writer.Write(part.Value);
+            }
+        stream.Position = 0;
+        return stream;
+    }
+
+    private static string Rels(string items) => $"<Relationships xmlns='{PackageRel}'>{items}</Relationships>";
+    private static string Relation(string id, string kind, string target, string ns = Rel) =>
+        $"<Relationship Id='{id}' Type='{ns}/{kind}' Target='{target}'/>";
+    private static string Sheet(string rows, string ns = SheetNs) =>
+        $"<worksheet xmlns='{ns}'><sheetData>{rows}</sheetData></worksheet>";
+    private static string NamedSheet(string id, string state = "") =>
+        $"<sheet name='{id}' sheetId='1' r:id='{id}'{state}/>";
+    private static string Book(string sheets, string ns = SheetNs, string rel = Rel) =>
+        $"<workbook xmlns='{ns}' xmlns:r='{rel}'><sheets>{sheets}</sheets></workbook>";
+
+    private static Dictionary<string, string> Workbook(string rows = "<row r='1'><c r='A1'><v>17</v></c></row>") =>
+        new()
+        {
+            ["[Content_Types].xml"] = "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>",
+            ["_rels/.rels"] = Rels(Relation("book", "officeDocument", "xl/workbook.xml")),
+            ["xl/workbook.xml"] = Book(NamedSheet("report")),
+            [BookRels] = Rels(Relation("report", "worksheet", "worksheets/report.xml")),
+            [SheetPart] = Sheet(rows)
+        };
+
+    private static string Slide(string data, string p = PptNs, string a = DrawingNs) =>
+        $"<p:sld xmlns:p='{p}' xmlns:a='{a}'>{data}</p:sld>";
+    private static string Paragraph(string text) => $"<a:p><a:r><a:t>{text}</a:t></a:r></a:p>";
+    private static Dictionary<string, string> Presentation() => new()
+    {
+        ["[Content_Types].xml"] = "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>",
+        ["ppt/presentation.xml"] = $"<p:presentation xmlns:p='{PptNs}'/>"
+    };
+
+    [Theory]
+    [InlineData("[Content_Types].xml")]
+    [InlineData("_rels/.rels")]
+    [InlineData("xl/workbook.xml")]
+    [InlineData(BookRels)]
+    public void Workbook_without_required_metadata_does_not_emit_rows(string missing)
+    {
+        var parts = Workbook();
+        parts.Remove(missing);
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.Throws<InvalidDataException>(() => ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        Assert.Empty(sink.Build("fixture.xlsx", "archive").Segments);
+    }
+
+    [Theory]
+    [InlineData("no-selection")]
+    [InlineData("other-selection")]
+    [InlineData("wrong-workbook-root")]
+    [InlineData("unknown-sheet")]
+    [InlineData("repeated-sheet")]
+    [InlineData("absent-worksheet")]
+    [InlineData("empty-target")]
+    [InlineData("different-worksheet-part")]
+    [InlineData("repeated-relationship")]
+    [InlineData("empty-worksheet")]
+    public void Workbook_incomplete_metadata_cannot_cite_orphan_text(string scenario)
+    {
+        var parts = Workbook();
+        switch (scenario)
+        {
+            case "no-selection": parts["_rels/.rels"] = Rels(""); break;
+            case "other-selection": parts["_rels/.rels"] = Rels(Relation("book", "officeDocument", "xl/other.xml")); break;
+            case "wrong-workbook-root": parts["xl/workbook.xml"] = "<other/>"; break;
+            case "unknown-sheet": parts["xl/workbook.xml"] = Book(NamedSheet("notRecorded")); break;
+            case "repeated-sheet": parts["xl/workbook.xml"] = Book(NamedSheet("report") + NamedSheet("report")); break;
+            case "absent-worksheet": parts.Remove(SheetPart); break;
+            case "empty-target": parts[BookRels] = Rels(Relation("report", "worksheet", "")); break;
+            case "different-worksheet-part": parts[BookRels] = Rels(Relation("report", "worksheet", "charts/report.xml")); break;
+            case "repeated-relationship": parts[BookRels] = Rels(Relation("report", "worksheet", "worksheets/report.xml") +
+                Relation("report", "worksheet", "worksheets/other.xml")); break;
+            case "empty-worksheet": parts[SheetPart] = ""; break;
+        }
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.Throws<InvalidDataException>(() => ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        Assert.Empty(sink.Build("fixture.xlsx", "archive").Segments);
+    }
+
+    [Fact]
+    public void Strict_workbook_uses_only_visible_worksheet_and_joined_literal_runs()
+    {
+        var parts = Workbook();
+        parts["_rels/.rels"] = Rels(Relation("book", "officeDocument", "/xl/workbook.xml", StrictRel));
+        parts["xl/workbook.xml"] = Book(NamedSheet("chart") + NamedSheet("hidden", " state='veryHidden'") +
+            NamedSheet("report", " state='visible'"), StrictSheetNs, StrictRel);
+        parts[BookRels] = Rels(Relation("chart", "chartsheet", "charts/chart.xml", StrictRel) +
+            Relation("hidden", "worksheet", "worksheets/hidden.xml", StrictRel) +
+            Relation("report", "worksheet", "/xl/worksheets/report.xml", StrictRel) +
+            Relation("strings", "sharedStrings", "sharedStrings.xml", StrictRel));
+        parts[SharedPart] = $"<sst xmlns='{StrictSheetNs}'><si><r><t>public </t></r><r><t>literal</t></r></si></sst>";
+        parts["xl/worksheets/hidden.xml"] = Sheet("<row r='1'><c r='A1'><v>hidden</v></c></row>", StrictSheetNs);
+        parts[SheetPart] = Sheet("<row r='1'><c r='A1' t='s'><v>0</v></c>" +
+            "<c r='B1' t='inlineStr'/><c r='C1' t='e'><v>error</v></c></row>", StrictSheetNs);
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.True(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        var row = Assert.Single(sink.Build("fixture.xlsx", "archive").Segments);
+        Assert.Equal("A1=public literal", row.Text);
+        Assert.Equal(SheetPart, row.Position.Sheet);
+        Assert.Equal("A1", row.Position.CellRange);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Workbook_shared_table_failure_keeps_verified_literal_cells(bool wrongRoot)
+    {
+        var parts = Workbook("<row r='1'><c r='A1' t='s'><v>0</v></c>" +
+            "<c r='B1' t='s'/><c r='C1' t='s'><v>invalid index</v></c><c r='D1'><v>47</v></c></row>");
+        parts[BookRels] = Rels(Relation("report", "worksheet", "worksheets/report.xml") +
+            Relation("strings", "sharedStrings", "sharedStrings.xml"));
+        parts[SharedPart] = wrongRoot ? "<wrong/>" : "<sst";
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.True(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        Assert.Contains("shared-string data could not be read", sink.Note);
+        Assert.Contains("omitted unresolved shared-string cells", sink.Note);
+        Assert.Equal("D1=47", Assert.Single(sink.Build("fixture.xlsx", "archive").Segments).Text);
+    }
+
+    [Fact]
+    public void Workbook_row_budget_and_ambiguous_coordinates_are_reported()
+    {
+        var parts = Workbook("<row r='0'><c r='A1'><v>ambiguous</v></c></row>" +
+            "<row r='2'><c r='A2'><v>123456789012345</v></c><c r='B2'><v>not included</v></c></row>" +
+            "<row r='3'><c r='A3'><v>over row budget</v></c></row>");
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(new ExtractionLimits(MaxSpreadsheetRows: 2, SegmentCharacters: 11), default);
+        Assert.False(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        Assert.Contains("omitted ambiguous cell coordinates", sink.Note);
+        var row = Assert.Single(sink.Build("fixture.xlsx", "archive").Segments);
+        Assert.Equal("A2=12345678", row.Text);
+        Assert.Equal("A2", row.Position.CellRange);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Workbook_XML_limits_do_not_publish_incomplete_worksheet(bool tooManyNodes)
+    {
+        string repetitive = tooManyNodes ? string.Concat(Enumerable.Repeat("<extra/>", 100_001)) :
+            new string(' ', 4_194_304);
+        var parts = Workbook();
+        parts[SheetPart] = Sheet("<row r='1'><c r='A1'><v>not committed</v></c></row>" + repetitive);
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.False(ArchiveWorkbookTextReader.Read(zip, sink, 8_000_000));
+        Assert.Empty(sink.Build("fixture.xlsx", "archive").Segments);
+    }
+
+    [Theory]
+    [InlineData("duplicate-part")]
+    [InlineData("wrong-relations-root")]
+    [InlineData("empty-sheets")]
+    [InlineData("no-sheet-data")]
+    public void Workbook_package_disposition_distinguishes_empty_from_invalid(string scenario)
+    {
+        var parts = Workbook();
+        IEnumerable<KeyValuePair<string, string>> entries = parts;
+        switch (scenario)
+        {
+            case "duplicate-part": entries = entries.Append(new(SheetPart, parts[SheetPart])); break;
+            case "wrong-relations-root": parts[BookRels] = "<other/>"; break;
+            case "empty-sheets": parts["xl/workbook.xml"] = Book(""); break;
+            case "no-sheet-data": parts[SheetPart] = $"<worksheet xmlns='{SheetNs}'/>"; break;
+        }
+        using var zip = Zip(entries);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        if (scenario == "empty-sheets")
+            Assert.True(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        else
+            Assert.Throws<InvalidDataException>(() => ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        Assert.Empty(sink.Build("fixture.xlsx", "archive").Segments);
+    }
+
+    [Theory]
+    [InlineData("_rels/.rels")]
+    [InlineData("xl/workbook.xml")]
+    [InlineData(BookRels)]
+    [InlineData(SharedPart)]
+    public void Workbook_reports_over_budget_metadata_but_preserves_small_independent_rows_when_possible(string limited)
+    {
+        var parts = Workbook();
+        parts[BookRels] = Rels(Relation("report", "worksheet", "worksheets/report.xml") +
+            Relation("strings", "sharedStrings", "sharedStrings.xml"));
+        parts[SharedPart] = $"<sst xmlns='{SheetNs}'/>";
+        // XML permits trailing whitespace; this is a valid but too-large part
+        // for the remaining archive expansion allowance of this request.
+        parts[limited] += new string(' ', 4000);
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.False(ArchiveWorkbookTextReader.Read(zip, sink, 3000));
+        Assert.InRange(sink.ExpandedBytes, 1, 3000);
+        var segments = sink.Build("fixture.xlsx", "archive").Segments;
+        if (limited == SharedPart)
+            Assert.Equal("A1=17", Assert.Single(segments).Text);
+        else
+            Assert.Empty(segments);
+    }
+
+    [Fact]
+    public void Workbook_sheet_cap_keeps_earliest_visible_sheet_citations()
+    {
+        var parts = Workbook();
+        parts.Remove(SheetPart);
+        var sheets = new StringBuilder();
+        var relations = new StringBuilder();
+        for (int i = 1; i <= 257; i++)
+        {
+            string key = $"sheet{i}";
+            sheets.Append($"<sheet name='{key}' sheetId='{i}' r:id='{key}'/>");
+            relations.Append(Relation(key, "worksheet", $"worksheets/{key}.xml"));
+            parts[$"xl/worksheets/{key}.xml"] = Sheet("<row r='1'><c r='A1'><v>19</v></c></row>");
+        }
+        parts["xl/workbook.xml"] = Book(sheets.ToString());
+        parts[BookRels] = Rels(relations.ToString());
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.False(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        var segments = sink.Build("fixture.xlsx", "archive").Segments;
+        Assert.Equal(256, segments.Count);
+        Assert.Equal("xl/worksheets/sheet1.xml", segments[0].Position.Sheet);
+        Assert.Equal("xl/worksheets/sheet256.xml", segments[^1].Position.Sheet);
+    }
+
+    [Fact]
+    public void Workbook_character_limits_skip_unpublishable_cells_and_stop_after_exhaustion()
+    {
+        var parts = Workbook("<row r='1'><c r='A1'><v>123456</v></c><c r='B1'><v>not included</v></c></row>" +
+            "<row r='2'><c r='A2'><v>also excluded</v></c></row>" +
+            "<row r='3'><c r='A3'><v>never reached</v></c></row>");
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(new ExtractionLimits(MaxCharacters: 14, SegmentCharacters: 10), default);
+        Assert.False(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        Assert.True(sink.Exhausted);
+        var segments = sink.Build("fixture.xlsx", "archive").Segments;
+        Assert.Equal("A1=123456", segments[0].Text);
+        Assert.Equal("A2=a", segments[1].Text);
+        Assert.Equal("A2", segments[1].Position.CellRange);
+    }
+
+    [Fact]
+    public void Workbook_and_slides_deny_over_limit_part_lists_and_pre_cancelled_reads()
+    {
+        var parts = Enumerable.Range(1, 1025)
+            .ToDictionary(i => $"unread/part{i}.xml", _ => "<other/>");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        foreach (bool workbook in new[] { true, false })
+        {
+            Func<Stream, ExtractionSink, long, bool> read = workbook
+                ? ArchiveWorkbookTextReader.Read : ArchivePresentationTextReader.Read;
+            using var zip = Zip(parts);
+            Assert.False(read(zip, new ExtractionSink(ExtractionLimits.Default, default), 1_000_000));
+            zip.Position = 0;
+            Assert.Throws<OperationCanceledException>(() =>
+                read(zip, new ExtractionSink(ExtractionLimits.Default, cancelled.Token), 1_000_000));
+        }
+    }
+
+    [Theory]
+    [InlineData("types")]
+    [InlineData("presentation")]
+    [InlineData("empty-slide")]
+    [InlineData("wrong-root")]
+    [InlineData("wrong-namespace")]
+    [InlineData("nested-text")]
+    [InlineData("no-common")]
+    [InlineData("duplicate-common")]
+    [InlineData("duplicate-part")]
+    public void Slides_reject_incomplete_or_ambiguous_parts_without_publishing_text(string condition)
+    {
+        var parts = Presentation();
+        const string part = "ppt/slides/slide1.xml";
+        parts[part] = Slide("<p:cSld>" + Paragraph("unpublished") + "</p:cSld>");
+        switch (condition)
+        {
+            case "types": parts.Remove("[Content_Types].xml"); break;
+            case "presentation": parts.Remove("ppt/presentation.xml"); break;
+            case "empty-slide": parts[part] = ""; break;
+            case "wrong-root": parts[part] = $"<p:layout xmlns:p='{PptNs}'/>"; break;
+            case "wrong-namespace": parts[part] = Slide("<p:cSld/>", "urn:fixture"); break;
+            case "nested-text": parts[part] = Slide("<p:cSld>" + Paragraph("ordinary <a:r/>") + "</p:cSld>"); break;
+            case "no-common": parts[part] = Slide(Paragraph("outside slide data")); break;
+            case "duplicate-common": parts[part] = parts[part].Replace("</p:sld>", "<p:cSld/></p:sld>", StringComparison.Ordinal); break;
+        }
+        IEnumerable<KeyValuePair<string, string>> entries = parts;
+        if (condition == "duplicate-part") entries = entries.Append(new(part, parts[part]));
+        using var zip = Zip(entries);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.Throws<InvalidDataException>(() => ArchivePresentationTextReader.Read(zip, sink, 1_000_000));
+        Assert.Empty(sink.Build("fixture.pptx", "archive").Segments);
+    }
+
+    [Fact]
+    public void Strict_slide_tracks_part_identity_and_preserves_run_and_line_breaks()
+    {
+        var parts = Presentation();
+        const string part = "ppt/slides/slide12.xml";
+        parts[part] = Slide("<p:cSld><a:p/><a:p><a:r><a:t>one</a:t><a:t/></a:r><a:br/>" +
+            "<a:r><a:t><![CDATA[two]]></a:t></a:r><a:tab/><a:r><a:t>three</a:t></a:r></a:p>" +
+            "<a:p><a:r><a:t/></a:r></a:p></p:cSld>" + Paragraph("outside"), StrictPptNs, StrictDrawingNs);
+        parts["ppt/slides/slide012.xml"] = Slide("<p:cSld>" + Paragraph("noncanonical") + "</p:cSld>");
+        parts["ppt/slides/slide2147483648.xml"] = Slide("<p:cSld/>");
+        parts["ppt/slides/slideextra.xml"] = Slide("<p:cSld/>");
+        parts["ppt/slides/slide.xml"] = Slide("<p:cSld/>");
+        parts["ppt/slides/slide3.xml"] = Slide("<p:cSld/>");
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.True(ArchivePresentationTextReader.Read(zip, sink, 1_000_000));
+        var segment = Assert.Single(sink.Build("fixture.pptx", "archive").Segments);
+        Assert.Equal("one\ntwo\tthree", segment.Text);
+        Assert.Equal(part, segment.Position.Heading);
+    }
+
+    [Fact]
+    public void Slide_depth_and_expanded_budget_leave_a_small_valid_sibling()
+    {
+        var parts = Presentation();
+        parts["ppt/slides/slide1.xml"] = Slide("<p:cSld>" + string.Concat(Enumerable.Repeat("<p:group>", 128)) +
+            Paragraph("too deep") + string.Concat(Enumerable.Repeat("</p:group>", 128)) + "</p:cSld>");
+        parts["ppt/slides/slide2.xml"] = Slide("<p:cSld>" + Paragraph(new string('x', 5000)) + "</p:cSld>");
+        parts["ppt/slides/slide3.xml"] = Slide("<p:cSld>" + Paragraph("small retained") + "</p:cSld>");
+        long depthBytes = Encoding.UTF8.GetByteCount(parts["ppt/slides/slide1.xml"]);
+        long smallBytes = Encoding.UTF8.GetByteCount(parts["ppt/slides/slide3.xml"]);
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.False(ArchivePresentationTextReader.Read(zip, sink, depthBytes + smallBytes));
+        var segment = Assert.Single(sink.Build("fixture.pptx", "archive").Segments);
+        Assert.Equal("small retained", segment.Text);
+        Assert.Equal("ppt/slides/slide3.xml", segment.Position.Heading);
+        Assert.Equal(depthBytes + smallBytes, sink.ExpandedBytes);
+    }
+
+    [Fact]
+    public void Slide_count_is_bounded_and_package_order_does_not_change_the_limit()
+    {
+        var parts = Presentation();
+        for (int slide = 257; slide >= 1; slide--)
+            parts.Add($"ppt/slides/slide{slide}.xml", Slide("<p:cSld>" + Paragraph("example") + "</p:cSld>"));
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.False(ArchivePresentationTextReader.Read(zip, sink, 1_000_000));
+        var segments = sink.Build("fixture.pptx", "archive").Segments;
+        Assert.Equal(256, segments.Count);
+        Assert.Equal("ppt/slides/slide1.xml", segments[0].Position.Heading);
+        Assert.Equal("ppt/slides/slide256.xml", segments[^1].Position.Heading);
+    }
+}
