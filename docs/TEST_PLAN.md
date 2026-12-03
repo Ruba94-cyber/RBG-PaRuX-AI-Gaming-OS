@@ -23,6 +23,8 @@ checks have been mapped. A Linux or emulator pass does not replace a native or h
   AppContainer smoke and UI switches. The script is not a hardware or packaging acceptance proxy.
 - [Pre-signing artifact inventory](../tools/validation-runs/PRE-SIGNING-INVENTORY.md) checks the supplied
   exact bytes and receipts; the [Windows package report collector](../tools/validation-runs/WINDOWS-PACKAGE-EVIDENCE.md) joins separate reported lifecycle lanes without running them. Neither certifies provenance or native behavior by itself.
+- The [opt-in Windows PCM fixture](../tools/PaRuX.WinRtSpeechAcceptance/README.md) checks native drain,
+  cancellation and a fresh turn without claiming synthesis, actual audibility, or first-audio latency.
 - [Physical acceptance procedures](validation/PHYSICAL_PC_ACCEPTANCE.md) contain the user-approved
   fixture workflows; actions against real accounts and actual registered integrations require separate authority.
 - [Release readiness](RELEASE_READINESS.md) reports current gates; [QA evidence](QA_EVIDENCE.md) contains

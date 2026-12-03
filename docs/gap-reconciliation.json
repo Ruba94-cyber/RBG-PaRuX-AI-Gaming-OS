@@ -254,9 +254,9 @@
   {
     "id": "AUD-20261201-9a4d1cb5417048e1",
     "status": "OPEN",
-    "review_commit": "d92c540668fcf745e7b89471abb53fc8f4ddaef1",
-    "evidence": "One local Settings preview can stop or time out, does not stage persistent audio, and only succeeds after native playback completion; 23 selected Linux tests and XML/C# syntax checks passed. Preview remains buffered.",
-    "next_action": "Verify native audio completion/error/stop and accessibility with a real Windows local provider; implement and measure first-audio streaming before closing the BIC-13 row."
+    "review_commit": "d8e3dc6cea89b4b22008f4d7f8e0d100288fe3b3",
+    "evidence": "The local authenticated PCM transport, bounded queue, cancellation-balanced coordinator and unselected WinRT device sink are implemented. The integrated selected portable suite passed 63/63; the new exact-source Windows fixture compiles against official Windows SDK .NET projection. Both its program and PowerShell launcher refuse on Linux with all device checks NOT RUN. Settings still uses the existing buffered preview.",
+    "next_action": "Run the explicitly opted-in native fixture on interactive Windows, confirm device drain, Stop, fresh turn and actual audible behavior. Only then connect the verified native implementation to the Settings preview and measure first-audio separately."
   },
   {
     "id": "AUD-20261201-a4bf9f0bf4d057ca",
@@ -282,22 +282,22 @@
   {
     "id": "AUD-20261201-edf8d4fbf3e59d3d",
     "status": "OPEN",
-    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
-    "evidence": "The current no-sign Windows producer binds output to an exact clean source and includes a separate matching MSI evidence gate. Four PowerShell source checks and inert receipt checks passed on Linux. No official installer, WiX consent, or native package lifecycle was exercised.",
+    "review_commit": "a245079532aecfee2dcae7d784bfc2a379139c81",
+    "evidence": "The current no-sign Windows producer binds output to an exact clean source and includes a separate matching MSI evidence gate. Four PowerShell source checks and inert receipt checks passed on Linux. No official installer, WiX consent, or native package lifecycle was exercised. Independent clean and upgrade summaries are now checked against the exact package by an offline collector (73 portable tool tests); no Windows report supplied.",
     "next_action": "On authorized clean Windows, build the candidate, verify hash-bound install and upgrade/downgrade lifecycles including uninstall, then keep final signing and signed verification distinct."
   },
   {
     "id": "AUD-20261201-5175edd43a4973da",
     "status": "OPEN",
-    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
-    "evidence": "The current no-sign Windows producer binds output to an exact clean source and includes a separate matching MSI evidence gate. Four PowerShell source checks and inert receipt checks passed on Linux. No official installer, WiX consent, or native package lifecycle was exercised.",
+    "review_commit": "a245079532aecfee2dcae7d784bfc2a379139c81",
+    "evidence": "The current no-sign Windows producer binds output to an exact clean source and includes a separate matching MSI evidence gate. Four PowerShell source checks and inert receipt checks passed on Linux. No official installer, WiX consent, or native package lifecycle was exercised. Independent clean and upgrade summaries are now checked against the exact package by an offline collector (73 portable tool tests); no Windows report supplied.",
     "next_action": "On authorized clean Windows, build the candidate, verify hash-bound install and upgrade/downgrade lifecycles including uninstall, then keep final signing and signed verification distinct."
   },
   {
     "id": "AUD-20261201-c26f8c80b30be949",
     "status": "OPEN",
-    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
-    "evidence": "The current no-sign Windows producer binds output to an exact clean source and includes a separate matching MSI evidence gate. Four PowerShell source checks and inert receipt checks passed on Linux. No official installer, WiX consent, or native package lifecycle was exercised.",
+    "review_commit": "a245079532aecfee2dcae7d784bfc2a379139c81",
+    "evidence": "The current no-sign Windows producer binds output to an exact clean source and includes a separate matching MSI evidence gate. Four PowerShell source checks and inert receipt checks passed on Linux. No official installer, WiX consent, or native package lifecycle was exercised. Independent clean and upgrade summaries are now checked against the exact package by an offline collector (73 portable tool tests); no Windows report supplied.",
     "next_action": "On authorized clean Windows, build the candidate, verify hash-bound install and upgrade/downgrade lifecycles including uninstall, then keep final signing and signed verification distinct."
   },
   {
@@ -334,5 +334,26 @@
     "review_commit": "878ce334aa652595f082380245001faed600baf1",
     "evidence": "Rebuilt an actual unsigned Android artifact from exact source; 103/103 offline Gradle unit tests passed and the source marker/hash were verified. Windows MSI elevation and physical Android pairing are not exercised. This is not WACK or signing evidence.",
     "next_action": "Run current clean Windows installer lifecycle and, only for an in-scope distribution, certification, then independently verify the actual Android app on a paired physical phone."
+  },
+  {
+    "id": "AUD-20261201-94b88fccd513a39d",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "bb471af130182338b24a415284e14c55de4c639c",
+    "evidence": "The first tool round may reuse one measured rendered count only for identical serialized input and the same verified local runtime launch. Changed messages, schema or model, uncertain launch, cancellation and later rounds do not reuse it. Actual composed HTTP transport fixtures and related regression passed in the selected 182-case Linux run.",
+    "next_action": "Measure actual first-token latency and safety across supported live local models; do not treat eliminating one fixture request as a measured 3–4 ms improvement."
+  },
+  {
+    "id": "AUD-20261201-235a5fd07d823d3e",
+    "status": "OPEN",
+    "review_commit": "30e6c4b47b009460e80e41902072ce4d402c8397",
+    "evidence": "The already-authorized verified local portable ZIP lane now preserves the published bytes and prior retryable status when Stop arrives before a retry is admitted. A real loopback HTTP transfer and inert ZIP exercise this path without starting a program in a selected 1,001-test Linux suite.",
+    "next_action": "This does not implement general EXE/MSI install/repair/rollback, store transactions or all package formats. Verify native lock and interrupted install lifecycle with disposable Windows data."
+  },
+  {
+    "id": "AUD-20261201-15ff57614b29da50",
+    "status": "OPEN",
+    "review_commit": "a245079532aecfee2dcae7d784bfc2a379139c81",
+    "evidence": "There is an actual unsigned Android technical build and a read-only Windows package collector that checks independent clean/upgrade MSI and synthetic Corporate result reports against exact candidate bytes. 73 portable tool tests passed. With only the real Android artifact available, collection correctly reports BLOCKED and every Windows package lane NOT RUN.",
+    "next_action": "Use the correct separate Windows hosts, authorized WiX setup, disposable native package acceptance, and physical TV/pad and Android. Keep signing distinct and pending."
   }
 ]

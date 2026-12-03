@@ -12,6 +12,7 @@ not a desktop, native package, real game/controller or connected-provider run.
 | Earlier Linux focused regression including interrupted portable install retry | `30e6c4b4` | 1,001/1,001; this separate selection used exact-match class delimiters and omits some wider fragments |
 | Scoped voice and rendered prompt integration | `bb471af1` | 182/182; the earlier attempt recorded one source-wiring assertion failure retained in private logs, then strengthened guard and wiring checks verified without dropping the test |
 | Source/receipt/package tools | `a2450795` | 73/73 Python tests. Actual APK-only intake is BLOCKED and all three Windows evidence lanes are NOT RUN |
+| Shared bounded Local API SSE and archive V2 | `38c4e3f0` and `73efb1b2` | 202/202. Two older Linux routing-fixture failures were reproduced independently; replacing hardcoded Windows path syntax with host paths restored the intended test without changing the routing assertions. No native worker or model was exercised. |
 | Current Android artifact | `878ce334` | Actual unsigned APK built and inspected, 103/103 Gradle unit tests. Phone and paired Core NOT RUN |
 | Managed feature branch coverage | `51d71f4a` | [2,515 / 3,470 (72.48%)](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md), below 90%; instrumented TRX 1,185/1,185. This selection omits only the named Playnite folder-lock diagnostic above. |
 | Scoped managed Python wheel admission and Aniki policy | `51d71f4a` | Portable lane 75/75. Wider run 109 PASS / 2 FAIL; both Linux Windows-path formatting assertions also fail unchanged on older `a97cbcd1`. No native uv install, engine execution, or actual Aniki installation was tested. |
@@ -20,6 +21,18 @@ Executed counts overlap; never add them. Windows-specific emulator-path diagnost
 also retain their own earlier failures and comparison evidence. .NET build warnings
 include platform-specific analysis on Linux and other code/fixture warnings; not all
 warnings are resolved or adjudicated. No source-only WinUI C# check establishes a native run.
+
+## Build-warning triage
+
+The Linux Release compilation for `51d71f4a` reported 571 unique warning
+locations when deduplicated by repository path, source line/column and warning
+code. This count covers that compiler graph, not WinUI or an installed package.
+Of those, 328 CA1416 warnings relate to platform-availability analysis; a
+native build and review of runtime guards are still required. Four CA2014
+warnings were in 3D test fixtures, not the 3D production code. There were
+167 xUnit diagnostics and 72 compiler diagnostics, including 63 nullability
+diagnostics. None of these groups is treated as resolved solely by grouping
+or by a passing test selection; the warning gate remains open.
 
 See the [test plan](TEST_PLAN.md), [current gate verdict](RELEASE_READINESS.md)
 and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
