@@ -2,6 +2,13 @@
 
 Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
 
+- Resolve private Corporate storage before opening Core state; refuse stale bootstrap evidence in clean-profile diagnostics.
+- Restore Playnite launcher focus across visits and verify exact connected-display selection without using the primary as a fallback.
+- Keep AI stopped when Gaming shutdown is unconfirmed. Separate native Return-to-AI evidence and retain unknown VRAM readings instead of inventing a delta.
+- Bound Chat's durable context read and reject stale semantic ranking or repository publications after concurrent updates.
+- Preserve typed local speech timeout through playback teardown without exposing raw worker errors; Stop retains priority.
+- Refresh Android Chat health/profile on reconnect, reject results from the previous Core, and preserve honest unknown Gaming status.
+
 - Pause ordinary folder indexing and defer a pending vector-repair batch at safe checkpoints during Gaming. A manual hold remains in force; committed data stays available.
 - Explain when a staged mod recovery is blocked or the recorded game executable is unavailable, while retaining verified recovery material.
 - Use the fixed Android Guava variant through Media3 and keep advisory evidence tied to the exact rebuilt package.

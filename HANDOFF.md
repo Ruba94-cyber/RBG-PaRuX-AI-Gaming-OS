@@ -1,4 +1,51 @@
-## 2026-12-03 — Latest scoped development checkpoint
+## 2026-12-03 — Active handoff (current, not a release candidate)
+
+Continue from the [canonical plan](PARUX_EXECUTION_PLAN.md), the
+[active gap register](docs/MASTER_GAP_REGISTER.md) and
+[requirements matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md).
+The candidate ledger is unfrozen and **NOT READY**. The verified GitHub
+branch census saw only `main`; local-only work was not inventoried by that census.
+No definitive tag, signing, or publication was performed.
+
+Work already integrated and validated in selected scopes:
+
+- Corporate checks its own writable data location before Core consumers,
+  protects the storage it uses and admits the legacy RAG database only after
+  metadata checks. The scrubbed-profile diagnostic rejects old bootstrap
+  evidence. Clean Windows, native ACL and second-user isolation are NOT RUN.
+- Playnite launcher returns controller/keyboard focus to the opening control.
+  Display simulation verifies exact connected-target refusal without bypassing
+  the Windows placement guard. Gaming exit now requires positive AI-stop
+  acknowledgement before restart or paused-work resume.
+  [Native Return to AI](tools/validation-runs/GAMING-RETURN-TO-AI-ACCEPTANCE.md)
+  is separate and NOT RUN; benchmark diagnostic VRAM is unknown if a sample is missing.
+- Chat uses the bounded durable ledger projection. Exact RAG search does not
+  expose a stale score when the active vector view changes; the semantic
+  repository index rejects older same-Core publication attempts. Audio stream
+  reports fixed error classifications; desktop preserves timeout and Stop
+  priority. No live provider, physical device or audible latency pass.
+- Android reconnect refreshes Chat status for the current Core only; stale
+  callbacks cannot change the replacement profile or cancel its voice mode.
+  125 JVM tests pass for the reconnect change, and the independent Compose
+  lint fix passes release lint. The [new unsigned technical APK](docs/validation/ANDROID_CHAT_RECONNECT_UNSIGNED_2026-12-03.md)
+  at `173298ad` is source-stamped and integrity-checked; it does not inherit
+  the older artifact's reproducibility/advisory evidence or prove native pairing.
+
+Use [test results](docs/TEST_RESULTS.md) for exact counts and failures. The
+five-pattern managed coverage is **2,875/3,552 (80.94%)**, below 90%.
+The pinned Linux run at `514b9d8c` attempted 172 shards and remains incomplete/failed;
+do not count invalid shard results as passes. Separate clean managed builds
+at `27620511` and `a8d49c94` compiled with zero errors, each with 609 reported warnings.
+Newer partial and focused tests cannot be added to results for another assembly.
+
+Next: reconcile the exact mandatory scope; repair and rerun current managed
+failures; gather exact Windows MSI/Corporate package, clean-host, current
+physical Android, Playnite, HDR/controller/eGPU and matched FPS evidence.
+Build unsigned reproducible artifacts to run those tests, and prepare the
+post-sign verification without signing. Do not delete unresolved
+historical rows or treat uncovered hardware as a pass.
+
+## 2026-12-03 — Earlier scoped development checkpoint
 
 **Not release-ready.** Current Android evidence points to the [exact public
 Jobs/Gallery unsigned checkpoint](docs/validation/ANDROID_JOBS_UNSIGNED_2026-12-03.md):
