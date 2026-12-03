@@ -222,5 +222,40 @@
     "review_commit": "ddfe0ddecb5ff05c560bc3de9c0baeaad8a6c74c",
     "evidence": "Production connector uses typed file options; scoped pool/restore tests and actual reopen fixtures passed. Targeted guard checks 824 Core and 627 desktop C# files for the known raw constructions.",
     "next_action": "Verify clean Windows and NTFS file-sharing/pool behaviour; broader BIC-15 listener acceptance is separate."
+  },
+  {
+    "id": "AUD-20261201-fe759aebb242c249",
+    "status": "OPEN",
+    "review_commit": "e499c15432c6474382bd6a4f33d06900f9d1134a",
+    "evidence": "The startup cancellation token reaches both Corporate routes and integrity checking of smaller local files. The combined 46 selected Linux tests passed; selection and pin semantics unchanged.",
+    "next_action": "Rebuild a clean offline package, exercise real bundled model and STOP with a non-admin 8/16 GB Windows user; measure startup and availability."
+  },
+  {
+    "id": "AUD-20261201-6a2e99707985cd1b",
+    "status": "OPEN",
+    "review_commit": "b79b2aeaf462914cf8a64da37e326ee0baacab39",
+    "evidence": "Linux confirms inert child timeout, refusal of oversized output, and cancellation before and after probe completion. This is not NVIDIA or CPU-only Windows evidence.",
+    "next_action": "Verify actual Windows driver/CPU-only fallback, ongoing Gaming transitions and no stale cached telemetry."
+  },
+  {
+    "id": "AUD-20261201-6f76bebbdbd9f274",
+    "status": "OPEN",
+    "review_commit": "878ce334aa652595f082380245001faed600baf1",
+    "evidence": "Gallery actions/status and safe errors use 13 English/Italian resources. Exact source offline Gradle run 103/103 and technical unsigned APK inspected.",
+    "next_action": "Verify installed Android EN/IT and accessibility; reconcile other Android screens, WinUI Integrations and Model Hub wording separately."
+  },
+  {
+    "id": "AUD-20261201-24e231632ca7c36c",
+    "status": "OPEN",
+    "review_commit": "29895e661b33635237f7fb5871d540d9e3caae3e",
+    "evidence": "Saved alternate per imported game and independent confirmed launch are wired. Exact choice, owner authorization, no fallback and unchanged default tested; 168 scoped Linux tests passed. Broader run reproduced nine earlier Windows-path Linux failures.",
+    "next_action": "Run native WinUI, existing launch, real alternative and physical controller; separately complete profiles/save management."
+  },
+  {
+    "id": "AUD-20261201-9a4d1cb5417048e1",
+    "status": "OPEN",
+    "review_commit": "d92c540668fcf745e7b89471abb53fc8f4ddaef1",
+    "evidence": "One local Settings preview can stop or time out, does not stage persistent audio, and only succeeds after native playback completion; 23 selected Linux tests and XML/C# syntax checks passed. Preview remains buffered.",
+    "next_action": "Verify native audio completion/error/stop and accessibility with a real Windows local provider; implement and measure first-audio streaming before closing the BIC-13 row."
   }
 ]

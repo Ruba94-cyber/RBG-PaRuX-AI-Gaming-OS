@@ -1,3 +1,28 @@
+## 2026-12-03 — Source and validation continuation
+
+- Current main remains not release-ready. This tranche integrated Corporate model
+  verification cancellation (`e499c154`), bounded/cancellable GPU probe output
+  (`b79b2aea`) and Settings voice-preview lifecycle (`d92c5406`). Linux selected
+  suites ran 46/46 and 23/23 respectively; the real Corporate memory workload,
+  NVIDIA hardware and Windows speech playback remain NOT RUN. Voice preview is
+  still buffered and neither first-audio latency nor a full voice acceptance is proven.
+- Alternate emulator for one managed imported game is now owner-selectable in the
+  library (`29895e66`); confirmed program identity is bound to that attempt and
+  the normal default remains unchanged. 168 scoped Linux tests passed. The
+  wider Linux diagnostic had 174 pass and nine Windows-path-related failures.
+  The exact nine are also reproduced by the older test assembly at the
+  `a97cbcd1` source baseline. They are not closed or passed on Windows.
+- Technical unsigned Android package at clean `878ce334`: 103/103 JUnit tests,
+  package `com.parux.android`, source marker checked in actual DEX, 4,541,326
+  bytes, SHA-256
+  `2499f8fdf5a310b0fad84dc3d13d21a2d0eeb736704addfce5cbfb35973085c3`.
+  Matching scoped CycloneDX 1.5 validation and Maven license evidence contain
+  118 artifacts, 113 explicit direct cached POM declarations and five without
+  one. No device, paired Core, full-package inventory, signing or publication.
+- See the [release-readiness report](docs/RELEASE_READINESS.md) and
+  [master gap register](docs/MASTER_GAP_REGISTER.md) for remaining gates.
+  Do not reuse these scoped results as complete acceptance for a new candidate.
+
 ## 2026-12-02 — Current release-readiness continuation
 
 Start from current `main`, not the historical candidate handoffs below. Keep the
