@@ -395,8 +395,7 @@ public sealed class GenericExtractorTests : IDisposable
             update.CommandText = "UPDATE kn_files SET extractor='archive-visible-workbook-v2'; UPDATE kn_chunks SET archive_member_path=NULL;";
             update.ExecuteNonQuery();
         }
-        var earlier = Assert.Single(store.Search("oldcourse", KnowledgeSearchMode.Lexical));
-        Assert.Empty(earlier.Position.ArchiveMemberPath);
+        Assert.Empty(store.Search("oldcourse", KnowledgeSearchMode.Lexical));
         Assert.Equal(1, (await store.IndexFolderAsync("archives", source)).Indexed);
         var refreshed = Assert.Single(store.Search("oldcourse", KnowledgeSearchMode.Lexical));
         Assert.Equal(new[] { "note.txt" }, refreshed.Position.ArchiveMemberPath.ToArray());
@@ -704,11 +703,16 @@ public sealed class GenericExtractorTests : IDisposable
             first.Slide = new Ppt.Slide(SlideData("Prepare the paper handouts", "Place pencils on both tables"));
             var second = deck.AddNewPart<SlidePart>();
             second.Slide = new Ppt.Slide(SlideData("Open the side entrance"));
+            var hidden = deck.AddNewPart<SlidePart>();
+            hidden.Slide = new Ppt.Slide(SlideData("Hidden meeting minutes")) { Show = false };
+            var orphan = deck.AddNewPart<SlidePart>();
+            orphan.Slide = new Ppt.Slide(SlideData("Unlisted rehearsal slide"));
             first.AddNewPart<NotesSlidePart>().NotesSlide = new Ppt.NotesSlide(SlideData("Speaker-only garden reminder"));
             // Package-part identity is stable even when the presentation orders its slides differently.
             deck.Presentation = new Ppt.Presentation(new Ppt.SlideIdList(
                 new Ppt.SlideId { Id = 256U, RelationshipId = deck.GetIdOfPart(second) },
-                new Ppt.SlideId { Id = 257U, RelationshipId = deck.GetIdOfPart(first) }));
+                new Ppt.SlideId { Id = 257U, RelationshipId = deck.GetIdOfPart(first) },
+                new Ppt.SlideId { Id = 258U, RelationshipId = deck.GetIdOfPart(hidden) }));
         }
         byte[] presentation = buffer.ToArray();
         byte[] nested = ZipBytes(("docs/events.pptx", presentation), ("no-macros.pptm", presentation));
@@ -723,6 +727,8 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Contains(doc.Segments, s => s.Position.Heading == "talks.zip!nested.zip!docs/events.pptx > ppt/slides/slide2.xml"
             && s.Position.Slide == null && s.Text.Contains("Open the side entrance"));
         Assert.DoesNotContain("Speaker-only garden reminder", doc.FullText);
+        Assert.DoesNotContain("Hidden meeting minutes", doc.FullText);
+        Assert.DoesNotContain("Unlisted rehearsal slide", doc.FullText);
         Assert.Contains(doc.Segments, s => s.Position.Heading == "talks.zip!nested.zip > contents" && s.Text.Contains("no-macros.pptm"));
         Assert.DoesNotContain(doc.Segments, s => s.Position.Heading?.Contains("no-macros.pptm", StringComparison.Ordinal) == true);
         Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
@@ -738,8 +744,14 @@ public sealed class GenericExtractorTests : IDisposable
         {
             using (var types = new StreamWriter(package.CreateEntry("[Content_Types].xml", CompressionLevel.NoCompression).Open()))
                 types.Write("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"></Types>");
+            const string packageRel = "http://schemas.openxmlformats.org/package/2006/relationships";
+            const string officeRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            using (var rels = new StreamWriter(package.CreateEntry("_rels/.rels", CompressionLevel.NoCompression).Open()))
+                rels.Write($"<Relationships xmlns='{packageRel}'><Relationship Id='rRoot' Type='{officeRel}/officeDocument' Target='ppt/presentation.xml'/></Relationships>");
             using (var root = new StreamWriter(package.CreateEntry("ppt/presentation.xml", CompressionLevel.NoCompression).Open()))
-                root.Write("<p:presentation xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"/>");
+                root.Write($"<p:presentation xmlns:p='http://schemas.openxmlformats.org/presentationml/2006/main' xmlns:r='{officeRel}'><p:sldIdLst><p:sldId id='256' r:id='r1'/><p:sldId id='257' r:id='r2'/></p:sldIdLst></p:presentation>");
+            using (var rels = new StreamWriter(package.CreateEntry("ppt/_rels/presentation.xml.rels", CompressionLevel.NoCompression).Open()))
+                rels.Write($"<Relationships xmlns='{packageRel}'><Relationship Id='r1' Type='{officeRel}/slide' Target='slides/slide1.xml'/><Relationship Id='r2' Type='{officeRel}/slide' Target='slides/slide2.xml'/></Relationships>");
             const string open = "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:cSld><a:p><a:r><a:t>";
             const string close = "</a:t></a:r></a:p></p:cSld></p:sld>";
             using (var large = new StreamWriter(package.CreateEntry("ppt/slides/slide1.xml", CompressionLevel.NoCompression).Open()))

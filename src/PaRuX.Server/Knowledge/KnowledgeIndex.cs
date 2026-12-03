@@ -225,10 +225,6 @@ CREATE TABLE IF NOT EXISTS kn_files (
     note TEXT, duplicate_of INTEGER, indexed_utc TEXT NOT NULL, ocr_mode INTEGER NOT NULL DEFAULT 0,
     UNIQUE(source_id, path));
 CREATE INDEX IF NOT EXISTS ix_kn_files_hash ON kn_files(source_id, hash);
--- Old archive rows predate explicit workbook visibility. Keep the source and
--- local cache intact, but do not offer its extracted content before a rescan.
-CREATE VIEW IF NOT EXISTS kn_searchable_files AS
-    SELECT * FROM kn_files WHERE extractor IS NOT 'archive';
 CREATE TABLE IF NOT EXISTS kn_chunks (
     id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, ord INTEGER NOT NULL, text TEXT NOT NULL, heading TEXT,
     page INTEGER, sheet TEXT, cell_range TEXT, slide INTEGER, char_offset INTEGER NOT NULL DEFAULT 0,
@@ -270,8 +266,42 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             }
             catch (SqliteException ex) when (!IsIndexDiskFull(ex)) { _hasFts5 = false; }   // scan fallback is used for search
             EnsureAnnRevision(c);
+            EnsureSearchableFilesView(c);
             _ready = true;
         }
+    }
+
+    private const string PriorArchive = ArchiveExtractor.LegacyName;
+    private const string PriorVisibleWorkbookArchive = ArchiveExtractor.VisibilityOnlyName;
+    private const string PriorTypedMemberArchive = ArchiveExtractor.TypedMembersName;
+
+    private static bool IsWithheldArchiveExtractor(string? extractor) =>
+        extractor is PriorArchive or PriorVisibleWorkbookArchive or PriorTypedMemberArchive;
+
+    private static void EnsureSearchableFilesView(SqliteConnection c)
+    {
+        // Prior text may have been read from non-visible presentation slides. Older indexes do not
+        // carry enough evidence to distinguish safe members. Withhold retrieval, not the stored data.
+        const string sql = "CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files WHERE extractor IS NULL OR extractor NOT IN ('"
+            + PriorArchive + "', '" + PriorVisibleWorkbookArchive + "', '" + PriorTypedMemberArchive + "')";
+        string? previous = Scalar(c, "SELECT sql FROM sqlite_master WHERE type='view' AND name='kn_searchable_files';") as string;
+        if (string.Equals(previous, sql, StringComparison.Ordinal)) return;
+
+        // CREATE VIEW IF NOT EXISTS would leave the old filter on actual upgraded databases.
+        // SQLite DDL and the vector eligibility revision are published together.
+        using SqliteTransaction tx = c.BeginTransaction();
+        using SqliteCommand cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "DROP VIEW IF EXISTS kn_searchable_files";
+        cmd.ExecuteNonQuery();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+        if (previous is not null)
+        {
+            cmd.CommandText = "UPDATE kn_vector_revision SET revision=revision+1 WHERE id=1";
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
 
     private static void Exec(SqliteConnection c, string sql, params (string, object?)[] parameters)
@@ -427,12 +457,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // A single decoder may finish after a pause; do not begin a new storage/embedding step
             // until it clears. No SQLite transaction or index lock is held while waiting.
             await Checkpoint().ConfigureAwait(false);
-            if (doc.Tier == DocumentTier.Failed) { failed++; AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Could not be read."); }
+            bool withheldArchive = existing is { } oldArchive && IsWithheldArchiveExtractor(oldArchive.extractor);
+            if (doc.Tier == DocumentTier.Failed ||
+                (withheldArchive && (doc.Extractor != ArchiveExtractor.CurrentName || IsWithheldArchiveExtractor(doc.Extractor))))
+            {
+                failed++;
+                AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Could not be read.");
+                // A failed or unversioned rescan cannot replace a withheld row or lose its refresh marker.
+                if (withheldArchive) continue;
+            }
             else if (doc.Tier == DocumentTier.MetadataOnly) { metaOnly++; if (doc.Note != null) AddProblem(sourceId, Rel(root, file), "metadata-only", doc.Note); }
             else { indexed++; if (doc.Note != null) AddProblem(sourceId, Rel(root, file), "partial", doc.Note); }
             if (doc.Truncated) AddProblem(sourceId, Rel(root, file), "truncated", "Read up to the configured limit; the rest is not indexed.");
 
-            Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id, ocrMode);
+            Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id, ocrMode,
+                withheldArchive ? ct : CancellationToken.None);
             // Duty cycle: after real work, rest for (1/duty - 1) times as long, so a light PC stays responsive.
             if (plan is { DutyCycle: > 0 and < 1 })
             {
@@ -640,8 +679,10 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
         del.ExecuteNonQuery();
     }
 
-    private void Store(string sourceId, string path, FileInfo info, long ticks, string hash, ExtractedDocument doc, long? duplicateOf, long? existingId, bool ocrMode)
+    private void Store(string sourceId, string path, FileInfo info, long ticks, string hash, ExtractedDocument doc,
+        long? duplicateOf, long? existingId, bool ocrMode, CancellationToken refreshCancellation)
     {
+        refreshCancellation.ThrowIfCancellationRequested();
         var chunks = new List<(string text, DocumentPosition pos)>();
         foreach (DocumentSegment segment in doc.Segments)
             foreach ((string text, long offset) in Split(segment.Text))
@@ -650,6 +691,7 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
 
         lock (_gate)
         {
+            refreshCancellation.ThrowIfCancellationRequested();
             using SqliteConnection c = Open();
             using SqliteTransaction tx = c.BeginTransaction();
             if (existingId.HasValue) { DeleteChunks(c, tx, existingId.Value); using var del = c.CreateCommand(); del.Transaction = tx; del.CommandText = "DELETE FROM kn_files WHERE id=$i;"; del.Parameters.AddWithValue("$i", existingId.Value); del.ExecuteNonQuery(); }
@@ -698,6 +740,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
                 f2.Parameters.AddWithValue("$i", chunkId); f2.Parameters.AddWithValue("$t", text);
                 f2.ExecuteNonQuery();
             }
+            refreshCancellation.ThrowIfCancellationRequested();
             tx.Commit();
         }
     }

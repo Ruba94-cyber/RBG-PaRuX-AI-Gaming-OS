@@ -142,11 +142,23 @@ public sealed class ArchiveOfficePackageReaderTests
     private static string Slide(string data, string p = PptNs, string a = DrawingNs) =>
         $"<p:sld xmlns:p='{p}' xmlns:a='{a}'>{data}</p:sld>";
     private static string Paragraph(string text) => $"<a:p><a:r><a:t>{text}</a:t></a:r></a:p>";
-    private static Dictionary<string, string> Presentation() => new()
+    private const string PresentationRels = "ppt/_rels/presentation.xml.rels";
+    private static Dictionary<string, string> Presentation(IEnumerable<int> liveSlides, bool strict = false)
     {
-        ["[Content_Types].xml"] = "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>",
-        ["ppt/presentation.xml"] = $"<p:presentation xmlns:p='{PptNs}'/>"
-    };
+        string p = strict ? StrictPptNs : PptNs, r = strict ? StrictRel : Rel;
+        string ids = string.Concat(liveSlides.Select((n, i) => $"<p:sldId id='{256 + i}' r:id='rSlide{n}'/>"));
+        string links = string.Concat(liveSlides.Select(n => $"<Relationship Id='rSlide{n}' Type='{r}/slide' Target='slides/slide{n}.xml'/>"));
+        return new()
+        {
+            ["[Content_Types].xml"] = "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>",
+            ["_rels/.rels"] = $"<Relationships xmlns='{PackageRel}'><Relationship Id='rRoot' Type='{r}/officeDocument' Target='ppt/presentation.xml'/></Relationships>",
+            ["ppt/presentation.xml"] = $"<p:presentation xmlns:p='{p}' xmlns:r='{r}'><p:sldIdLst>{ids}</p:sldIdLst></p:presentation>",
+            [PresentationRels] = $"<Relationships xmlns='{PackageRel}'>{links}</Relationships>"
+        };
+    }
+
+    private static long PresentationMetadataBytes(Dictionary<string, string> parts) =>
+        new[] { "_rels/.rels", "ppt/presentation.xml", PresentationRels }.Sum(name => (long)Encoding.UTF8.GetByteCount(parts[name]));
 
     [Theory]
     [InlineData("[Content_Types].xml")]
@@ -382,6 +394,8 @@ public sealed class ArchiveOfficePackageReaderTests
     [Theory]
     [InlineData("types")]
     [InlineData("presentation")]
+    [InlineData("relationships")]
+    [InlineData("missing-live-slide")]
     [InlineData("empty-slide")]
     [InlineData("wrong-root")]
     [InlineData("wrong-namespace")]
@@ -391,13 +405,15 @@ public sealed class ArchiveOfficePackageReaderTests
     [InlineData("duplicate-part")]
     public void Slides_reject_incomplete_or_ambiguous_parts_without_publishing_text(string condition)
     {
-        var parts = Presentation();
+        var parts = Presentation([1]);
         const string part = "ppt/slides/slide1.xml";
         parts[part] = Slide("<p:cSld>" + Paragraph("unpublished") + "</p:cSld>");
         switch (condition)
         {
             case "types": parts.Remove("[Content_Types].xml"); break;
             case "presentation": parts.Remove("ppt/presentation.xml"); break;
+            case "relationships": parts.Remove(PresentationRels); break;
+            case "missing-live-slide": parts.Remove(part); break;
             case "empty-slide": parts[part] = ""; break;
             case "wrong-root": parts[part] = $"<p:layout xmlns:p='{PptNs}'/>"; break;
             case "wrong-namespace": parts[part] = Slide("<p:cSld/>", "urn:fixture"); break;
@@ -416,7 +432,7 @@ public sealed class ArchiveOfficePackageReaderTests
     [Fact]
     public void Strict_slide_tracks_part_identity_and_preserves_run_and_line_breaks()
     {
-        var parts = Presentation();
+        var parts = Presentation([12], strict: true);
         const string part = "ppt/slides/slide12.xml";
         parts[part] = Slide("<p:cSld><a:p/><a:p><a:r><a:t>one</a:t><a:t/></a:r><a:br/>" +
             "<a:r><a:t><![CDATA[two]]></a:t></a:r><a:tab/><a:r><a:t>three</a:t></a:r></a:p>" +
@@ -437,7 +453,7 @@ public sealed class ArchiveOfficePackageReaderTests
     [Fact]
     public void Slide_depth_and_expanded_budget_leave_a_small_valid_sibling()
     {
-        var parts = Presentation();
+        var parts = Presentation([1, 2, 3]);
         parts["ppt/slides/slide1.xml"] = Slide("<p:cSld>" + string.Concat(Enumerable.Repeat("<p:group>", 128)) +
             Paragraph("too deep") + string.Concat(Enumerable.Repeat("</p:group>", 128)) + "</p:cSld>");
         parts["ppt/slides/slide2.xml"] = Slide("<p:cSld>" + Paragraph(new string('x', 5000)) + "</p:cSld>");
@@ -446,17 +462,18 @@ public sealed class ArchiveOfficePackageReaderTests
         long smallBytes = Encoding.UTF8.GetByteCount(parts["ppt/slides/slide3.xml"]);
         using var zip = Zip(parts);
         var sink = new ExtractionSink(ExtractionLimits.Default, default);
-        Assert.False(ArchivePresentationTextReader.Read(zip, sink, depthBytes + smallBytes));
+        long metadataBytes = PresentationMetadataBytes(parts);
+        Assert.False(ArchivePresentationTextReader.Read(zip, sink, metadataBytes + depthBytes + smallBytes));
         var segment = Assert.Single(sink.Build("fixture.pptx", "archive").Segments);
         Assert.Equal("small retained", segment.Text);
         Assert.Equal("ppt/slides/slide3.xml", segment.Position.Heading);
-        Assert.Equal(depthBytes + smallBytes, sink.ExpandedBytes);
+        Assert.Equal(metadataBytes + depthBytes + smallBytes, sink.ExpandedBytes);
     }
 
     [Fact]
     public void Slide_count_is_bounded_and_package_order_does_not_change_the_limit()
     {
-        var parts = Presentation();
+        var parts = Presentation(Enumerable.Range(1, 257));
         for (int slide = 257; slide >= 1; slide--)
             parts.Add($"ppt/slides/slide{slide}.xml", Slide("<p:cSld>" + Paragraph("example") + "</p:cSld>"));
         using var zip = Zip(parts);
@@ -466,5 +483,43 @@ public sealed class ArchiveOfficePackageReaderTests
         Assert.Equal(256, segments.Count);
         Assert.Equal("ppt/slides/slide1.xml", segments[0].Position.Heading);
         Assert.Equal("ppt/slides/slide256.xml", segments[^1].Position.Heading);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("false")]
+    public void Live_hidden_slides_and_unlisted_slides_are_not_searchable(string hide)
+    {
+        var parts = Presentation([3, 2, 1]);
+        const string visibleFirst = "ppt/slides/slide3.xml", hidden = "ppt/slides/slide2.xml";
+        const string visibleSecond = "ppt/slides/slide1.xml", unlisted = "ppt/slides/slide4.xml";
+        parts[visibleSecond] = Slide("<p:cSld>" + Paragraph("visible later") + "</p:cSld>");
+        parts[unlisted] = Slide("<p:cSld>" + Paragraph("deleted draft notes") + "</p:cSld>");
+        parts[hidden] = Slide("<p:cSld>" + Paragraph("hidden meeting notes") + "</p:cSld>")
+            .Replace("<p:sld ", $"<p:sld show='{hide}' ", StringComparison.Ordinal);
+        parts[visibleFirst] = Slide("<p:cSld>" + Paragraph("visible first") + "</p:cSld>")
+            .Replace("<p:sld ", "<p:sld show='true' ", StringComparison.Ordinal);
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.True(ArchivePresentationTextReader.Read(zip, sink, 1_000_000));
+        var result = sink.Build("fixture.pptx", "archive");
+        Assert.Collection(result.Segments,
+            first => { Assert.Equal("visible first", first.Text); Assert.Equal(visibleFirst, first.Position.Heading); },
+            second => { Assert.Equal("visible later", second.Text); Assert.Equal(visibleSecond, second.Position.Heading); });
+        Assert.DoesNotContain("hidden meeting notes", result.FullText);
+        Assert.DoesNotContain("deleted draft notes", result.FullText);
+        Assert.Equal(PresentationMetadataBytes(parts) + new[] { visibleFirst, hidden, visibleSecond }
+            .Sum(name => (long)Encoding.UTF8.GetByteCount(parts[name])), sink.ExpandedBytes);
+    }
+
+    [Fact]
+    public void Metadata_budget_stops_before_publishing_slide_text()
+    {
+        var parts = Presentation([1]);
+        parts["ppt/slides/slide1.xml"] = Slide("<p:cSld>" + Paragraph("visible") + "</p:cSld>");
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.False(ArchivePresentationTextReader.Read(zip, sink, PresentationMetadataBytes(parts) - 1));
+        Assert.Empty(sink.Build("fixture.pptx", "archive").Segments);
     }
 }
