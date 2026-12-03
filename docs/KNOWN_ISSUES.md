@@ -12,13 +12,12 @@ and the [release dashboard](RELEASE_READINESS.md).
   Managed Gaming exit now refuses an unconfirmed AI stop. The separate
   [native Return to AI gate](../tools/validation-runs/GAMING-RETURN-TO-AI-ACCEPTANCE.md)
   remains NOT RUN; mock stop/retry and device-wide counters do not certify it.
-- Scoped emulator restore can verify the same-game review and stage its exact before/after bytes, but
-  can revalidate them and re-open the same durable Prepared checkpoint, but
-  has no writer. A standalone native create-only fixture is prepared, not run on Windows.
+- Scoped emulator restore can verify the same-game review and stage its exact before/after bytes,
+  then revalidate them and reopen the same durable Prepared checkpoint. It has no writer. A standalone native create-only fixture is prepared, not run on Windows.
   Managed ZIP prerequisites are verified on install/restore; general disable/re-enable and real loader
   acceptance remain open.
 - Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
-  and legacy .ppt slide visibility remains incomplete; such archive members are listed by name only. Nested .pptx fresh extraction now excludes unlisted or slide-level-hidden parts. Old archive extracts remain locally stored but are withheld from search until a successful source rescan. Shape-level visibility and native Office are not certified.
+  and legacy .ppt slide visibility remains incomplete; such archive members are listed by name only. Fresh Core PPTX extraction, including supported mail and archive attachments, excludes unlisted slides and structurally hidden text owners. Older affected Core caches remain on disk but are withheld from search until a successful authorized source rescan; no rescan runs on status reads. Desktop Chat attachments, legacy PPT, native Office and on-screen rendering equivalence remain outside this evidence.
 - Windows Settings voice preview remains buffered by default. The explicit, per-visit experimental streaming option (`dd3f00df`) has portable ownership and cleanup tests only. Native Stop and audible first-audio targets
   were not measured for an incremental sink.
 - Corporate Windows storage admission and the fresh scrubbed-profile diagnostic are implemented.
