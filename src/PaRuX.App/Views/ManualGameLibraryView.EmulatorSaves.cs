@@ -1,0 +1,88 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Windows.Storage.Pickers;
+
+namespace PaRuX.Views;
+
+public sealed partial class ManualGameLibraryView
+{
+    private async Task ManageEmulatorSaveFolderAsync(ManualGameDto game)
+    {
+        if (_busy || XamlRoot is not { } root || App.MainWin is null) return;
+        SetBusy(true);
+        var client = GamingOrchestratorClient.Current;
+        try
+        {
+            var stored = await client.GetEmulatorSaveFolderAsync(game.Id);
+            if (!stored.Succeeded || stored.Value is null)
+            {
+                _status.Text = T("Could not read the save folder for this game.", "Impossibile leggere la cartella salvataggi di questo gioco.");
+                return;
+            }
+            string? current = stored.Value.Folder;
+            var choose = new ContentDialog
+            {
+                XamlRoot = root,
+                Title = T("Game save folder", "Cartella salvataggi del gioco"),
+                Content = new TextBlock
+                {
+                    Text = game.Name + "\n\n" + (current ?? T("No folder saved.", "Nessuna cartella salvata.")) + "\n\n" +
+                        T("This remembers a folder without reading or changing files. Use Save backups to create or restore a copy.",
+                            "Questo salva il percorso senza leggere o modificare file. Usa Backup dei salvataggi per creare o ripristinare una copia."),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = T("Choose folder", "Scegli cartella"),
+                SecondaryButtonText = current is null ? "" : T("Forget folder", "Rimuovi percorso"),
+                CloseButtonText = T("Close", "Chiudi"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            var decision = await choose.ShowAsync();
+            if (decision == ContentDialogResult.Secondary && current is not null)
+            {
+                var cleared = await client.ClearEmulatorSaveFolderAsync(game.Id);
+                var check = cleared.Succeeded ? await client.GetEmulatorSaveFolderAsync(game.Id) : null;
+                _status.Text = check is { Succeeded: true, Value: { Folder: null } }
+                    ? T("Folder forgotten. No files were deleted.", "Percorso rimosso. Nessun file è stato eliminato.")
+                    : T("Folder removal was not confirmed. Exit Gaming and try again.",
+                        "Rimozione del percorso non confermata. Esci dalla modalità Gaming e riprova.");
+                return;
+            }
+            if (decision != ContentDialogResult.Primary) return;
+
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+            var selection = await picker.PickSingleFolderAsync();
+            if (selection is null || string.IsNullOrWhiteSpace(selection.Path)) return;
+            var confirm = new ContentDialog
+            {
+                XamlRoot = root,
+                Title = T("Remember this folder?", "Salvare questo percorso?"),
+                Content = new TextBlock { Text = game.Name + "\n\n" + selection.Path, TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = T("Save folder", "Salva percorso"),
+                CloseButtonText = T("Cancel", "Annulla"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            var saved = await client.SaveEmulatorSaveFolderAsync(game.Id, selection.Path);
+            var readback = saved.Succeeded ? await client.GetEmulatorSaveFolderAsync(game.Id) : null;
+            bool matches = readback is { Succeeded: true, Value.Folder: string confirmedFolder } &&
+                string.Equals(Path.TrimEndingDirectorySeparator(selection.Path), Path.TrimEndingDirectorySeparator(confirmedFolder),
+                    StringComparison.OrdinalIgnoreCase);
+            _status.Text = matches
+                ? T("Save folder remembered for this game.", "Cartella salvataggi memorizzata per questo gioco.")
+                : T("The folder was not confirmed. Choose an existing local folder and keep Gaming off.",
+                    "Cartella non confermata. Scegli una cartella locale esistente e tieni disattivata la modalità Gaming.");
+        }
+        catch (Exception)
+        {
+            _status.Text = T("Could not change the save folder.", "Impossibile cambiare la cartella salvataggi.");
+        }
+        finally { SetBusy(false); }
+    }
+}

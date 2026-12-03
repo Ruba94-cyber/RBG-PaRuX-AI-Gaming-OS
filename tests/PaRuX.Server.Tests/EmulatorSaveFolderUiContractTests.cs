@@ -1,0 +1,36 @@
+using System.Text.Json;
+using PaRuX.Contracts;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class EmulatorSaveFolderUiContractTests
+{
+    [Fact]
+    public void Nullable_readback_and_explicit_save_consent_follow_the_web_contract()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var empty = JsonSerializer.Deserialize<EmulatorSaveFolderDto>("""{"folder":null}""", options);
+        Assert.NotNull(empty);
+        Assert.Null(empty.Folder);
+        var bound = JsonSerializer.Deserialize<EmulatorSaveFolderDto>("""{"folder":"C:/Games/Saves"}""", options);
+        Assert.Equal("C:/Games/Saves", bound?.Folder);
+        using var consent = JsonDocument.Parse(JsonSerializer.Serialize(new SetEmulatorSaveFolderDto("C:/Games/Saves", true), options));
+        Assert.Equal("C:/Games/Saves", consent.RootElement.GetProperty("folder").GetString());
+        Assert.True(consent.RootElement.GetProperty("confirm").GetBoolean());
+    }
+
+    [Fact]
+    public void Source_only_saves_after_confirm_and_reports_saved_or_cleared_only_after_readback()
+    {
+        DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "PaRuX.App"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        string view = File.ReadAllText(Path.Combine(dir.FullName, "src", "PaRuX.App", "Views", "ManualGameLibraryView.EmulatorSaves.cs"));
+        Assert.Contains("if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;", view, StringComparison.Ordinal);
+        Assert.Contains("saved.Succeeded ? await client.GetEmulatorSaveFolderAsync(game.Id)", view, StringComparison.Ordinal);
+        Assert.Contains("cleared.Succeeded ? await client.GetEmulatorSaveFolderAsync(game.Id)", view, StringComparison.Ordinal);
+        Assert.DoesNotContain("CreateGameSaveBackupAsync", view, StringComparison.Ordinal);
+        Assert.DoesNotContain("ExecuteGameSaveRestoreAsync", view, StringComparison.Ordinal);
+    }
+}

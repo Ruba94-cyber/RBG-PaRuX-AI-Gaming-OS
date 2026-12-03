@@ -15,7 +15,9 @@ public sealed class ManualGameLibrary
 {
     private sealed record LibraryFile(int Version, List<ManualGameDto> Games,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        Dictionary<string, EmulatorAlternateChoice>? AlternateEmulators = null);
+        Dictionary<string, EmulatorAlternateChoice>? AlternateEmulators = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        Dictionary<string, string>? EmulatorSaveFolders = null);
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly object _gate = new();
     private readonly string _path;
@@ -178,6 +180,7 @@ public sealed class ManualGameLibrary
             if (index < 0) return false;
             games.RemoveAt(index);
             file.AlternateEmulators?.Remove(id);
+            file.EmulatorSaveFolders?.Remove(id);
             Write(file);
             return true;
         }
@@ -253,6 +256,63 @@ public sealed class ManualGameLibrary
         }
     }
 
+    private static bool IsImportedEmulatorGame(ManualGameDto game, string id) =>
+        string.Equals(game.Id, id, StringComparison.Ordinal) && game.Kind == ManualEntryKinds.Game &&
+        !string.IsNullOrWhiteSpace(game.GameFilePath) && EmulatorRegistry.Find(game.EmulatorId) is not null;
+
+    internal (bool Found, string? Folder) GetEmulatorSaveFolder(string id)
+    {
+        ValidateId(id);
+        lock (_gate)
+        {
+            LibraryFile file = Read();
+            if (!file.Games.Any(game => IsImportedEmulatorGame(game, id))) return (false, null);
+            // Inventory returns the explicit selection, not an assertion that
+            // the folder still exists, is unchanged, or has been backed up.
+            return (true, file.EmulatorSaveFolders?.GetValueOrDefault(id));
+        }
+    }
+
+    internal bool SetEmulatorSaveFolder(string id, string? folder, GameSaveBackupService backup)
+    {
+        ValidateId(id);
+        ArgumentNullException.ThrowIfNull(backup);
+        RequireIdle();
+        lock (_gate)
+        {
+            RequireIdle();
+            using FileStream lease = AcquireWriteLease();
+            RequireIdle();
+            LibraryFile file = Read();
+            if (!file.Games.Any(game => IsImportedEmulatorGame(game, id))) return false;
+            if (folder is null)
+            {
+                if (file.EmulatorSaveFolders is { } existing && existing.Remove(id))
+                {
+                    RequireIdle();
+                    Write(existing.Count == 0 ? file with { EmulatorSaveFolders = null } : file);
+                }
+                return true;
+            }
+
+            // Do not guess provider paths or scan content. Reuse the same
+            // local-volume/ancestor rules as an explicit save restore.
+            string normalized = backup.ValidateEmulatorSaveFolder(folder);
+            var registered = file.EmulatorSaveFolders ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            if (string.Equals(registered.GetValueOrDefault(id), normalized, StringComparison.Ordinal)) return true;
+            registered[id] = normalized;
+            RequireIdle();
+            Write(file with { EmulatorSaveFolders = registered });
+            return true;
+        }
+
+        void RequireIdle()
+        {
+            if (backup.IsGamingForSaveFolderSelection())
+                throw new InvalidOperationException("The selected emulator save folder cannot change while Gaming.");
+        }
+    }
+
     private static void ValidateId(string id)
     {
         if (string.IsNullOrWhiteSpace(id) || id.Length > 100)
@@ -288,6 +348,7 @@ public sealed class ManualGameLibrary
         LibraryFile? file = JsonSerializer.Deserialize<LibraryFile>(File.ReadAllText(_path), JsonOptions);
         if (file is null || file.Version != 1 || file.Games is null || file.Games.Count > 10000 ||
             file.AlternateEmulators?.Count > file.Games.Count ||
+            file.EmulatorSaveFolders?.Count > file.Games.Count ||
             file.Games.Any(g => g is null || string.IsNullOrWhiteSpace(g.Id) || string.IsNullOrWhiteSpace(g.Name) || string.IsNullOrWhiteSpace(g.ExecutablePath)))
             throw new InvalidDataException("Manual game library has an unsupported or invalid format.");
         return file;

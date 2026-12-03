@@ -183,6 +183,17 @@ public sealed partial class ManualGameLibraryView
                 AutomationProperties.SetName(alternate, T("Alternate emulator for ", "Emulatore alternativo per ") + game.Name);
                 alternate.Click += async (_, _) => await ManageAlternateEmulatorAsync(game);
                 card.Children.Add(alternate);
+                var saves = new Button
+                {
+                    Content = T("Save folder", "Cartella salvataggi"),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    FontSize = _consolePresentation ? 20 : 14,
+                    MinHeight = _consolePresentation ? 56 : 32
+                };
+                AutomationProperties.SetAutomationId(saves, "GameLibrary_SaveFolder_" + game.Id);
+                AutomationProperties.SetName(saves, T("Save folder for ", "Cartella salvataggi per ") + game.Name);
+                saves.Click += async (_, _) => await ManageEmulatorSaveFolderAsync(game);
+                card.Children.Add(saves);
             }
             var remove = new Button { Content = T("Remove from list", "Rimuovi dalla lista"), HorizontalAlignment = HorizontalAlignment.Left,
                 FontSize = _consolePresentation ? 20 : 14, MinHeight = _consolePresentation ? 56 : 32 };

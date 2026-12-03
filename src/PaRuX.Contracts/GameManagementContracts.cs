@@ -40,6 +40,10 @@ public sealed record EmulatorAlternateSelectionDto(EmulatorAlternateChoiceDto? A
 
 public sealed record EmulatorAlternateLaunchDto(string EmulatorId, string ExecutablePath, string? DisplayId);
 
+public sealed record EmulatorSaveFolderDto(string? Folder);
+
+public sealed record SetEmulatorSaveFolderDto(string Folder, bool Confirm);
+
 /// <summary>Filters the displayed options; Core independently validates the file, emulator and owner.</summary>
 public static class EmulatorAlternateUiPolicy
 {

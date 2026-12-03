@@ -4,11 +4,15 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming;
 
+public sealed record SetEmulatorSaveFolderRequest(string Folder, bool Confirm = false);
+
 /// <summary>Authenticated local-only, explicitly requested save backup operations.</summary>
 public static class GameSaveBackupEndpoints
 {
     public static void MapGameSaveBackupEndpoints(this WebApplication app)
     {
+        MapEmulatorSaveFolders(app);
+
         app.MapGet("/api/v1/gaming/save-backups", (GameSaveBackupService backup) =>
         {
             try { return Results.Ok(backup.List()); }
@@ -116,4 +120,50 @@ public static class GameSaveBackupEndpoints
             { return Results.Problem("The restore could not be completed."); }
         }).RequireDesktopOwner();
     }
+    internal static void MapEmulatorSaveFolders(WebApplication app)
+    {
+        const string route = "/api/v1/gaming/emulators/library/{id}/save-folder";
+        app.MapGet(route, (string id, ManualGameLibrary library) =>
+        {
+            try
+            {
+                var current = library.GetEmulatorSaveFolder(id);
+                return current.Found ? Results.Ok(new { folder = current.Folder }) : Results.NotFound() as IResult;
+            }
+            catch (Exception ex) when (IsSaveFolderError(ex)) { return SaveFolderError(ex); }
+        }).RequireDesktopOwner();
+        app.MapPut(route, (string id, SetEmulatorSaveFolderRequest request, ManualGameLibrary library,
+            GameSaveBackupService backup) =>
+        {
+            if (!request.Confirm || string.IsNullOrWhiteSpace(request.Folder))
+                return Results.BadRequest(new { error = "Explicitly confirm the selected emulator save folder." }) as IResult;
+            try
+            {
+                return library.SetEmulatorSaveFolder(id, request.Folder, backup)
+                    ? Results.NoContent() : Results.NotFound() as IResult;
+            }
+            catch (Exception ex) when (IsSaveFolderError(ex)) { return SaveFolderError(ex); }
+        }).RequireDesktopOwner().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8_192));
+        app.MapDelete(route, (string id, ManualGameLibrary library, GameSaveBackupService backup) =>
+        {
+            // Clear metadata only; never remove a folder, save, or backup.
+            try
+            {
+                return library.SetEmulatorSaveFolder(id, null, backup)
+                    ? Results.NoContent() : Results.NotFound() as IResult;
+            }
+            catch (Exception ex) when (IsSaveFolderError(ex)) { return SaveFolderError(ex); }
+        }).RequireDesktopOwner();
+    }
+
+    private static bool IsSaveFolderError(Exception ex) =>
+        ex is ArgumentException or InvalidOperationException or InvalidDataException or IOException
+            or UnauthorizedAccessException or System.Text.Json.JsonException or System.Security.SecurityException;
+
+    private static IResult SaveFolderError(Exception ex) => ex switch
+    {
+        InvalidDataException or ArgumentException => Results.BadRequest(new { error = ex.Message }),
+        InvalidOperationException => Results.Conflict(new { error = ex.Message }),
+        _ => Results.Problem("PaRuX could not read or update the selected emulator save folder.")
+    };
 }

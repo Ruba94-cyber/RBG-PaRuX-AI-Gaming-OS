@@ -59,6 +59,16 @@ public sealed partial class GameSaveBackupService
         return full;
     }
 
+    internal bool IsGamingForSaveFolderSelection() => _gaming();
+
+    internal string ValidateEmulatorSaveFolder(string? folder)
+    {
+        string normalized = Path.TrimEndingDirectorySeparator(ValidateRestoreTarget(folder));
+        if (string.Equals(normalized, Path.GetPathRoot(normalized), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose the specific emulator save folder, not a drive root.");
+        return normalized;
+    }
+
     private static async Task<string> HashFileAsync(string path, CancellationToken ct)
     {
         await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous);
