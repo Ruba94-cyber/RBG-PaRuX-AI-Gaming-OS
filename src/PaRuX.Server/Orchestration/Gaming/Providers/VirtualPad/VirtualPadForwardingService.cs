@@ -248,16 +248,11 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         {
             _session = session;
             _monitor = monitor;
-            _source = resolved.Source;
             _mappingFingerprint = Fingerprint(resolved.Mapping!);
             _feelFingerprint = PadFeel.Fingerprint(feel);
             _rearmOffered = false;
             _phase = VirtualPadPhase.Running;
-            _message = resolved.Source == PadMappingSource.GameProfile
-                ? "Forwarding with the game profile."
-                : "Forwarding with the controller mapping.";
-            if (isolatedPath is null)
-                _message += UnhiddenWarning;
+            DescribeRunningMappingLocked(resolved.Source, isolatedPath);
         }
         return Status;
     }
@@ -394,7 +389,16 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
                 bool changed;
                 (bool feelKnown, PaRuX.Contracts.GamingControllerProfile? feel) = await ResolveFeelAsync(gameId, ct).ConfigureAwait(false);
                 // A failed lookup says nothing about the settings: keep the running ones instead of restarting without them.
-                lock (_gate) { changed = Fingerprint(resolved.Mapping) != _mappingFingerprint || (feelKnown && PadFeel.Fingerprint(feel) != _feelFingerprint); }
+                lock (_gate)
+                {
+                    if (_phase != VirtualPadPhase.Running) return Status;
+                    changed = Fingerprint(resolved.Mapping) != _mappingFingerprint ||
+                        (feelKnown && PadFeel.Fingerprint(feel) != _feelFingerprint);
+                    // The selected mapping source may change even if the
+                    // forwarded inputs do not. Don't reconnect a working pad.
+                    if (!changed && _source != resolved.Source)
+                        DescribeRunningMappingLocked(resolved.Source, path);
+                }
                 if (!changed) return Status;
                 if (await TearDownAsync(ct).ConfigureAwait(false) is { Running: true } stuck)
                 { Set(VirtualPadPhase.Failed, stuck.Message); return Status; }
@@ -406,6 +410,16 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private void DescribeRunningMappingLocked(PadMappingSource source, string? isolatedPath)
+    {
+        _source = source;
+        _message = source == PadMappingSource.GameProfile
+            ? "Forwarding with the game profile."
+            : "Forwarding with the controller mapping.";
+        if (isolatedPath is null)
+            _message += UnhiddenWarning;
+    }
 
     private bool IsActiveDevice(string deviceId)
     {

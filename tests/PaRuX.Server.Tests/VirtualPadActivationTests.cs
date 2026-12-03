@@ -598,6 +598,36 @@ public sealed class VirtualPadActivationTests : IDisposable
         await rig.Service.StopAsync();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Equivalent_game_and_device_mappings_update_profile_status_without_reconnecting(bool unhidden)
+    {
+        Assert.True(_gameStore.Save("game-1", Pad, MapTo(Xbox360Report.A), out _));
+        await using var rig = MakeRig();
+        var started = await rig.Service.StartAsync(Identity(), !unhidden, null, allowUnhidden: unhidden);
+        Assert.Equal(VirtualPadPhase.Running, started.Phase);
+        Assert.Equal(PadMappingSource.DeviceMapping, started.MappingSource);
+        await WaitUntil(() => rig.Backend.Pad.Last?.Buttons == Xbox360Report.A, "device mapping");
+        int attempts = rig.Backend.Attempts;
+
+        var active = await rig.Service.OnGameStartedAsync("game-1");
+        Assert.Equal("game-1", active.GameId);
+        Assert.Equal(PadMappingSource.GameProfile, active.MappingSource);
+        Assert.Contains("game profile", active.Message);
+        Assert.Equal(unhidden, active.Message.Contains(VirtualPadForwardingService.UnhiddenWarning));
+
+        var ended = await rig.Service.OnGameStoppedAsync();
+        Assert.Null(ended.GameId);
+        Assert.Equal(PadMappingSource.DeviceMapping, ended.MappingSource);
+        Assert.Contains("controller mapping", ended.Message);
+        Assert.Equal(unhidden, ended.Message.Contains(VirtualPadForwardingService.UnhiddenWarning));
+        Assert.Equal(attempts, rig.Backend.Attempts);
+        Assert.Equal(VirtualPadPhase.Running, ended.Phase);
+        Assert.Equal(Xbox360Report.A, rig.Backend.Pad.Last?.Buttons);
+        await rig.Service.StopAsync();
+    }
+
     [Fact]
     public async Task A_game_start_never_activates_forwarding_by_itself()
     {
