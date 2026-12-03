@@ -1325,7 +1325,7 @@ app.MapDelete("/api/v1/memory", (MemoryStore memory) => Results.Ok(new { deleted
 app.MapPost("/api/v1/memory/import", (List<MemoryEntryDto> entries, MemoryStore memory) =>
     Results.Ok(new { imported = memory.Import(entries) })).RequireDesktopOwner();
 
-app.MapGet("/api/v1/rag/sources", (RagStore rag) => Results.Ok(rag.ListSources()));
+app.MapGet("/api/v1/rag/sources", (RagStore rag) => Results.Ok(rag.ListSources(includeSearchableCounts: true)));
 
 app.MapPost("/api/v1/rag/sources", (RagAddSourceRequest request, RagStore rag) =>
 {

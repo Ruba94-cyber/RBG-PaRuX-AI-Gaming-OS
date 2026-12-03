@@ -818,6 +818,10 @@ public sealed class RagSourceDto
     public bool Enabled { get; set; } = true;
     public int DocumentCount { get; set; }
     public int ChunkCount { get; set; }
+    /// <summary>Enabled classic RAG documents with at least one read-eligible chunk; null if not evaluated.</summary>
+    public int? SearchableDocumentCount { get; set; }
+    /// <summary>Read-eligible classic RAG chunks in this enabled source; null if not evaluated.</summary>
+    public int? SearchableChunkCount { get; set; }
 }
 
 public sealed class RagAddSourceRequest

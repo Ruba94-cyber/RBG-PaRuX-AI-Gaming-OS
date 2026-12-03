@@ -79,6 +79,62 @@ public sealed class ClassicPptxRagMigrationTests
         finally { SqliteConnection.ClearAllPools(); Directory.Delete(root, recursive: true); }
     }
 
+    [Fact]
+    public async Task Source_readiness_counts_only_enabled_readable_chunks_without_changing_physical_counts()
+    {
+        string root = Directory.CreateTempSubdirectory("parux-classic-rag-readiness-").FullName;
+        try
+        {
+            string deckFolder = Directory.CreateDirectory(Path.Combine(root, "slides")).FullName;
+            string textFolder = Directory.CreateDirectory(Path.Combine(root, "text")).FullName;
+            string database = Path.Combine(root, "database");
+            string deck = Path.Combine(deckFolder, "events.pptx");
+            ClassicPptxLiveSlideTests.WriteDeck(deck);
+            File.WriteAllText(Path.Combine(textFolder, "ordinary.txt"), "readinessneighbor ordinary searchable text");
+            var store = new RagStore(new EmbeddingService(Path.Combine(root, "empty-embedding")), null, database);
+            var slides = store.AddSource(deckFolder);
+            var text = store.AddSource(textFolder);
+            await store.IndexSourceAsync(slides.Id, deckFolder, null, CancellationToken.None);
+            await store.IndexSourceAsync(text.Id, textFolder, null, CancellationToken.None);
+            (int docs, int chunks) physical = store.GetStats(slides.Id);
+            Assert.Equal(1, physical.docs);
+            Assert.True(physical.chunks > 0);
+
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(database, "rag.db"), Pooling = false
+            }.ToString());
+            db.Open();
+            string legacySha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(deck)));
+            Execute(db, "UPDATE rag_documents SET checksum=$value WHERE file_path=$path;", deck, legacySha);
+
+            var counts = store.ListSources(includeSearchableCounts: true).ToDictionary(source => source.Id);
+            Assert.Equal(((int?)0, (int?)0), (counts[slides.Id].SearchableDocumentCount, counts[slides.Id].SearchableChunkCount));
+            Assert.Equal(physical, (counts[slides.Id].DocumentCount, counts[slides.Id].ChunkCount));
+            Assert.Equal(physical, store.GetStats(slides.Id));
+            Assert.Equal(legacySha, Scalar(db, "SELECT checksum FROM rag_documents WHERE file_path=$path;", deck));
+            Assert.Equal(1, counts[text.Id].SearchableDocumentCount);
+            Assert.True(counts[text.Id].SearchableChunkCount > 0);
+            Assert.Contains(store.Retrieve("readinessneighbor"), hit => hit.FilePath == Path.Combine(textFolder, "ordinary.txt"));
+
+            store.SetSourceEnabled(text.Id, false);
+            var disabled = store.ListSources(includeSearchableCounts: true).Single(source => source.Id == text.Id);
+            Assert.False(disabled.Enabled);
+            Assert.Equal(((int?)0, (int?)0), (disabled.SearchableDocumentCount, disabled.SearchableChunkCount));
+            Assert.True(disabled.ChunkCount > 0);
+            Assert.Null(store.ListSources().Single(source => source.Id == text.Id).SearchableChunkCount);
+
+            await store.IndexSourceAsync(slides.Id, deckFolder, null, CancellationToken.None);
+            var republished = store.ListSources(includeSearchableCounts: true).Single(source => source.Id == slides.Id);
+            Assert.Equal(1, republished.SearchableDocumentCount);
+            Assert.Equal(republished.ChunkCount, republished.SearchableChunkCount);
+            Assert.True(republished.SearchableChunkCount > 0);
+            Assert.Equal("pptx-live-slides-v1:" + legacySha, Scalar(db, "SELECT checksum FROM rag_documents WHERE file_path=$path;", deck));
+            Assert.Contains(store.Retrieve("communitycalendar"), hit => hit.FilePath == deck);
+        }
+        finally { SqliteConnection.ClearAllPools(); Directory.Delete(root, recursive: true); }
+    }
+
     // Hydration is the final ANN read, exercised with a stale candidate ID without any real embedding provider.
     private static IEnumerable Hydrate(RagStore store, string method, params object[] arguments) =>
         (IEnumerable)typeof(RagStore).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(store, arguments)!;

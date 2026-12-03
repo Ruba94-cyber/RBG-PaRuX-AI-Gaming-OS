@@ -217,14 +217,21 @@ WHERE embedding IS NOT NULL
         return source;
     }
 
-    public List<RagSourceDto> ListSources()
+    public List<RagSourceDto> ListSources(bool includeSearchableCounts = false)
     {
         var results = new List<RagSourceDto>();
         lock (Gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT id, folder_path, added_utc, enabled FROM rag_sources ORDER BY added_utc DESC;";
+            command.CommandText = includeSearchableCounts
+                ? $@"SELECT s.id, s.folder_path, s.added_utc, s.enabled,
+    (SELECT COUNT(DISTINCT d.id) FROM rag_documents d JOIN rag_chunks c ON c.document_id = d.id
+     WHERE d.source_id = s.id AND s.enabled = 1 AND {ReadableDocumentSql}),
+    (SELECT COUNT(*) FROM rag_documents d JOIN rag_chunks c ON c.document_id = d.id
+     WHERE d.source_id = s.id AND s.enabled = 1 AND {ReadableDocumentSql})
+FROM rag_sources s ORDER BY s.added_utc DESC;"
+                : "SELECT id, folder_path, added_utc, enabled FROM rag_sources ORDER BY added_utc DESC;";
             using SqliteDataReader reader = command.ExecuteReader();
             while (reader.Read())
             {
@@ -233,7 +240,9 @@ WHERE embedding IS NOT NULL
                     Id = reader.GetString(0),
                     FolderPath = reader.GetString(1),
                     AddedUtc = DateTime.Parse(reader.GetString(2)).ToUniversalTime(),
-                    Enabled = reader.GetInt32(3) != 0
+                    Enabled = reader.GetInt32(3) != 0,
+                    SearchableDocumentCount = includeSearchableCounts ? reader.GetInt32(4) : null,
+                    SearchableChunkCount = includeSearchableCounts ? reader.GetInt32(5) : null
                 });
             }
         }
