@@ -7,6 +7,21 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatProxyBoundedStreamTests
 {
     [Fact]
+    public async Task Overlimit_provider_before_response_start_is_not_mislabeled_as_a_retryable_runtime_failure()
+    {
+        var context = new DefaultHttpContext();
+        await using var output = new MemoryStream();
+        context.Response.Body = output;
+
+        await ChatProxyFailureResponse.WriteExceptionAsync(context.Response, new SseLineTooLongException(), default);
+
+        Assert.Equal(StatusCodes.Status502BadGateway, context.Response.StatusCode);
+        Assert.False(context.Response.Headers.ContainsKey("Retry-After"));
+        using var body = System.Text.Json.JsonDocument.Parse(output.ToArray());
+        Assert.Equal("provider_error", body.RootElement.GetProperty("error").GetProperty("type").GetString());
+    }
+
+    [Fact]
     public async Task Handoff_to_raw_forwarding_preserves_already_buffered_frames()
     {
         using var source = new StringReader("data: prefetched\r\n\r\ndata: next\r\n\r\ndata: [DONE]\r\n\r\n");

@@ -124,6 +124,16 @@ internal static class ChatProxyFailureResponse
         Exception exception,
         CancellationToken cancellationToken)
     {
+        if (exception is SseLineTooLongException)
+        {
+            // This is a rejected provider response, not an unavailable runtime to retry.
+            response.StatusCode = StatusCodes.Status502BadGateway;
+            await response.WriteAsJsonAsync(new
+            {
+                error = new { type = "provider_error", message = "The model emitted an oversized SSE message." }
+            }, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         if (exception is PromptExceedsContextException promptTooLarge)
         {
             response.StatusCode = StatusCodes.Status413PayloadTooLarge;
