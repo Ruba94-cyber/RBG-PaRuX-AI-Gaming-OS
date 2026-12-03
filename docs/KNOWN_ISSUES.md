@@ -1,0 +1,21 @@
+# Current release-blocking issues
+
+This is an index for the current development checkpoint, not an exhaustive bug count.
+See [development status](DEVELOPMENT_STATUS.md), the [master gap register](MASTER_GAP_REGISTER.md)
+and the [release dashboard](RELEASE_READINESS.md).
+
+- [#7 Corporate low-memory recovery](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/issues/7):
+  portable fixture and recovery coverage do not replace an exact, clean non-admin 8/16 GB Windows run.
+- [#10 Playnite focus and verified launch](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/issues/10)
+  and [#11 HDR, VRR and restoration](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/issues/11):
+  still open; real native lifecycle and physical evidence are missing.
+- Scoped emulator restore can review a same-game verified archive, but has no writer;
+  general mod disable/re-enable with real loaders and transactional behavior still needs work.
+- Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
+  and legacy slide visibility remains incomplete. Portable citation tests do not validate those capabilities.
+- Windows speaker playback remains buffered in Settings. Native Stop and audible first-audio targets
+  were not measured for an incremental sink.
+- Current unsigned candidate set is incomplete: only a technical APK was built; native MSI and Corporate
+  build/lifecycle, paired device acceptance and full artifact-wide supply-chain verification remain open.
+- Final branch coverage has not reached 90% in the measured critical managed scope. No new complete
+  run or release candidate is inferred from unit/fixture tests or historic packages.

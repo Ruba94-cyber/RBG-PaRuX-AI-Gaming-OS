@@ -1,0 +1,33 @@
+# Current release validation plan
+
+The [traceability matrix](REQUIREMENTS_TRACEABILITY_MATRIX.md) owns requirements and evidence
+mapping. The [evidence ledger](release-evidence.json) stays unfrozen until all required, distinct
+checks have been mapped. A Linux or emulator pass does not replace a native or hardware check.
+
+| Lane | Run on | Required acceptance evidence |
+|---|---|---|
+| Core and critical managed logic | Authorized Linux for portable checks; Windows for the final suite | Fresh Release build, explicit selection/discovery parity, failing and skipped outcomes retained, TRX + exact source; current critical branch target is at least 90% |
+| Installed desktop UI | Interactive Windows on the candidate package | FlaUI, keyboard and focus, UI Automation, scaling 100/125/150% plus TV/touch/controller, suspend/resume and long operations; reproduce failures on matching source and scope |
+| MSI lifecycle | Separate authorized disposable Windows environments for clean and upgrade cases | Exact MSI SHA-256 and same-source reports for install, launch, upgrade, downgrade refusal, uninstall and reinstall where required; no unreviewed elevation or installed-user-data changes |
+| Corporate Portable | Clean non-admin Windows with the exact CPU-capable model-bearing archive, then 8/16 GB physical lanes | Offline boot, timeout/retry, memory reclaim, local RAG, restricted policy, disk-full recovery, relocation, Unicode/read-only access, network interrupted and no unauthorized transfer |
+| Local/runtime AI | Supported CPU and GPU configurations | Live model startup/fallback, streaming/Stop, recovery, RAG citations, native desktop voice, coding approval and user-approved automation of a disposable fixture |
+| Connected/cloud AI | Authorized test accounts and approved connections only | Trusted provider consent and revocation, real network behavior, permitted reads/writes and no cross-account disclosure; no production data |
+| Gaming and Console | Physical Windows, real Playnite and Aniki, multiple display/controller types | Desktop/Console/TV focus and return, HDR/restoration and eGPU reconnect, authorized game store/launcher behavior, exercise save/mod rollback using disposable copies |
+| Gaming performance | Reference ONEXPLAYER/RTX 5080 OCuLink and representative additional hosts | At least five matching measured in-game A/B pairs, exact artifact/source and frame scope, strict FPS loss below 2%; separately measure startup, idle CPU/RAM, VRAM, inference and soak |
+| Android | Offline Gradle for build/unit; paired physical device for acceptance | Candidate APK identity and unsigned status, installed functional sessions/restart/recovery, media and pairing against exact Core, negative reconnect tests |
+| Security and package integrity | Exact disposable source/artifact and then authorized Windows/Android | Secrets/log review, supplied dependencies and SBOM across each artifact, explicit privilege/data isolation and verified defensive behavior, no signed-release certification before signing |
+
+## Existing runners
+
+- [Main local Windows verification](../tools/validation-runs/verify-main-local.ps1) has explicit full,
+  AppContainer smoke and UI switches. The script is not a hardware or packaging acceptance proxy.
+- [Pre-signing artifact inventory](../tools/validation-runs/PRE-SIGNING-INVENTORY.md) checks the supplied
+  exact bytes and receipts; the [Windows package report collector](../tools/validation-runs/WINDOWS-PACKAGE-EVIDENCE.md) joins separate reported lifecycle lanes without running them. Neither certifies provenance or native behavior by itself.
+- [Physical acceptance procedures](validation/PHYSICAL_PC_ACCEPTANCE.md) contain the user-approved
+  fixture workflows; actions against real accounts and actual registered integrations require separate authority.
+- [Release readiness](RELEASE_READINESS.md) reports current gates; [QA evidence](QA_EVIDENCE.md) contains
+  dated reference-PC history, not proof for a subsequent revision.
+
+Record PASS, FAIL, NOT RUN, BLOCKED or reasoned NOT APPLICABLE separately, with exact source and
+artifact identity. Capture actionable warnings, use sanitized evidence, and do not loosen assertions
+to turn a failure into a pass. Anything not executed stays NOT RUN or BLOCKED.
