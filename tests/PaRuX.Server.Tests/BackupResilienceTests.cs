@@ -217,6 +217,41 @@ public sealed class BackupResilienceTests : IDisposable
     }
 
     [Fact]
+    public async Task Cancellation_when_the_safety_snapshot_is_published_does_not_enter_commit()
+    {
+        using Instance app = Start();
+        string settings = Path.Combine(ClientDir, "settings.json");
+        File.WriteAllText(settings, "{\"theme\":\"Archive\"}");
+        SaveConversation(app.Conversations, "archived", "in-archive");
+        byte[] archive = await app.Backups.ExportAsync(CancellationToken.None);
+        File.WriteAllText(settings, "{\"theme\":\"Live\"}");
+        app.Conversations.Delete("archived");
+        SaveConversation(app.Conversations, "live", "keep-existing");
+        using var cancel = new CancellationTokenSource();
+
+        string? published = null;
+        app.Backups.PreRestoreSnapshotObserver = path =>
+        {
+            published = path;
+            cancel.Cancel();
+        };
+        var commits = new List<string>();
+        app.Backups.CommitStepObserver = commits.Add;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => app.Backups.ImportAsync(new MemoryStream(archive), cancel.Token));
+
+        Assert.Empty(commits);
+        Assert.Equal("keep-existing", app.Conversations.Get("live")!.Title);
+        Assert.Null(app.Conversations.Get("archived"));
+        Assert.Equal("{\"theme\":\"Live\"}", File.ReadAllText(settings));
+        Assert.NotNull(published);
+        using ZipArchive snapshot = ZipFile.OpenRead(published);
+        using var snapshotSettings = new StreamReader(snapshot.GetEntry("settings.json")!.Open());
+        Assert.Equal("{\"theme\":\"Live\"}", await snapshotSettings.ReadToEndAsync());
+    }
+
+    [Fact]
     public async Task Cancellation_requested_after_the_commit_boundary_is_ignored_so_no_partial_restore_results()
     {
         using Instance app = Start();

@@ -761,12 +761,8 @@ public sealed class BackupService
             if (manifest.Contents.RemoteAccessSettingsIncluded)
                 remoteAccessSettings = await ReadJsonEntryOrThrow<RemoteAccessService.RemoteAccessSettingsBackup>(archive, "remote-access-settings.json", ct).ConfigureAwait(false);
 
-            // Commit boundary. Everything above only read and validated the archive; nothing live
-            // has been touched. Cancellation (e.g. the HTTP client disconnecting) is honoured up to
-            // here and refused after it: the replace steps below span many independent stores, so
-            // abandoning them midway would leave a mixture of restored and old data. A file the
-            // restore cannot write (locked by another process) must be discovered now, before the
-            // first store is replaced, so the restore fails closed with nothing changed.
+            // Preparation has only read and validated the archive. Check writability before
+            // the first replacement and publish a safety snapshot of the unchanged live stores.
             ct.ThrowIfCancellationRequested();
             ProbeClientHistoryWritableOrThrow();
             if (takeSnapshot)
@@ -774,7 +770,12 @@ public sealed class BackupService
                 (string snapshot, IReadOnlyList<string> unsnapshottable) =
                     await CreatePreRestoreSnapshotAsync(ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false);
                 snapshotCreated?.Invoke(snapshot, unsnapshottable);
+                PreRestoreSnapshotObserver?.Invoke(snapshot);
             }
+            // Commit admission: the writable probe and snapshot can both take time. Honor a
+            // cancellation received during them before replacing any store. Once admitted, all
+            // steps (including any necessary rollback) must finish independently of the client.
+            ct.ThrowIfCancellationRequested();
             CancellationToken commitCt = CancellationToken.None;
             var completedSteps = new List<string>();
 
@@ -897,6 +898,9 @@ public sealed class BackupService
 
     /// <summary>Test seam: invoked after each restore step completes (see BackupResilienceTests).</summary>
     internal Action<string>? CommitStepObserver { get; set; }
+
+    // Test seam for cancellation at the last pre-commit checkpoint, after the safety archive is published.
+    internal Action<string>? PreRestoreSnapshotObserver { get; set; }
 
     private static string DescribeCompletedSteps(IReadOnlyList<string> completed) =>
         completed.Count == 0
