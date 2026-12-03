@@ -20,6 +20,7 @@ internal static partial class Fixture
         private readonly List<(SafeFileHandle Handle, HeldIdentity Identity)> _pins = [];
         internal string AbsolutePath { get; }
         internal HeldIdentity Tail => _pins[^1].Identity;
+        internal SafeFileHandle DirectoryHandle => _pins[^1].Handle;
 
         internal HeldFixtureChain(string path)
         {
@@ -140,20 +141,24 @@ internal static partial class Fixture
         return new(path.ToString(), serial, ((ulong)info.IndexHigh << 32) | info.IndexLow);
     }
 
-    private static bool DigestMatches(SafeFileHandle handle, byte[] expected)
+    private static bool DigestMatches(SafeFileHandle handle, byte[] expected) =>
+        CryptographicOperations.FixedTimeEquals(SHA256.HashData(ReadFixtureBytes(handle)), expected);
+
+    private static byte[] ReadFixtureBytes(SafeFileHandle handle)
     {
         long size = RandomAccess.GetLength(handle);
-        if (size is < 1 or > MaxFixtureBytes) return false;
+        Check(size is > 0 and <= MaxFixtureBytes, "A retained fixture file was outside its byte limit.");
         var bytes = new byte[(int)size];
         int offset = 0;
         while (offset < bytes.Length)
         {
             int received = RandomAccess.Read(handle, bytes.AsSpan(offset), offset);
-            if (received <= 0) return false;
+            Check(received > 0, "A retained fixture file was shortened.");
             offset += received;
         }
         Span<byte> extra = stackalloc byte[1];
-        return RandomAccess.Read(handle, extra, offset) == 0 && SHA256.HashData(bytes).SequenceEqual(expected);
+        Check(RandomAccess.Read(handle, extra, offset) == 0, "A retained fixture file grew.");
+        return bytes;
     }
 
     private static void ReviewHeldLeaf(HeldFixtureChain parent, string leaf, SafeFileHandle handle,

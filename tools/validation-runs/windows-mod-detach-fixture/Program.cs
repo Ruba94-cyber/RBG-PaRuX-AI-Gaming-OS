@@ -170,11 +170,15 @@ internal static partial class Fixture
                     RequiresError(live, Read, 0, FileNotFound, "The exact held live leaf was not positively absent after disposition.");
                     CheckReopenedLeaf(recoveryChain, backupName, archiveIdentity, digest);
                     CheckReopenedLeaf(recoveryChain, receiptName, receiptIdentity, receiptDigest);
+                    steps.Add("Exact held-handle disposition removed only the live name; independent backup and receipt remained.");
+                    VerifyRestoreRoundTrip(modsChain, liveName, siblingName, archiveHandle, digest, unrelatedDigest, files, steps);
+                    CheckReopenedLeaf(recoveryChain, backupName, archiveIdentity, digest);
+                    CheckReopenedLeaf(recoveryChain, receiptName, receiptIdentity, receiptDigest);
                     Check(SHA256.HashData(File.ReadAllBytes(sibling)).SequenceEqual(unrelatedDigest), "Unrelated fixture changed.");
                     Check(SHA256.HashData(File.ReadAllBytes(twin)).SequenceEqual(digest), "Unrelated matching-bytes fixture changed.");
                 }
             }
-            steps.Add("Exact held-handle disposition removed only the original live name; backup, receipt and unrelated ZIP bytes remained.");
+            steps.Add("The complete disposable round trip left the independent backup, receipt and unrelated ZIPs unchanged.");
         }
         finally
         {

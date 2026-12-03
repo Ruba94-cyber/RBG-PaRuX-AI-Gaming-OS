@@ -30,13 +30,27 @@ reopen with their retained identities and bytes; both unrelated ZIPs must be
 unchanged. The hard-link cleanup has its own exact identity and link-count
 check and also uses only the retained alias handle.
 
+The closed round trip reads the verified bytes from the retained backup,
+writes only a create-new fixture stage in the same held destination
+directory, and attempts **handle-relative no-replace** publication using
+`FILE_RENAME_INFO`. First it proves that a distinct occupied ordinary
+fixture leaf refuses the operation, with no competing read handle held on
+that occupant during the call. Both stage and occupant must reopen with
+their expected identities and bytes. It then restores the positively
+absent original name. The restored file must reopen with the *new stage's*
+identity and original bytes, not the deleted file's identity. The stage
+name must be positively absent and the independent backup, synthetic
+receipt and unrelated files must remain unchanged. A native refusal,
+unsupported handle-relative rename, or inconclusive outcome fails the
+fixture; there is no path, overwrite, or copy-delete fallback.
+
 A PASS is evidence only for this disposable primitive on that Windows host.
 The fixture does not create a reparse point or prove behavior under actively
 raced metadata changes; the chain rejects reparse handles, but a separate
 native negative fixture would be needed to exercise that condition.
 It does not validate production path admission/ACLs, process or Gaming state,
-cross-volume archives, crash durability, loader behavior, or actual mod
-disable and rollback. There is no production route. Do not call it from a
+cross-volume archives, crash durability, loader behavior, or production mod
+disable and recovery. There is no production route. Do not call it from a
 real game directory or loosen ACLs to make it pass. Diagnostic only; Windows
 execution and assertions are **NOT RUN** as part of this source change.
 
@@ -45,5 +59,6 @@ Primary references: [CreateFileW](https://learn.microsoft.com/en-us/windows/win3
 [GetFinalPathNameByHandleW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew),
 [GetVolumeInformationByHandleW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationbyhandlew),
 [CreateHardLinkW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createhardlinkw),
-[FILE_DISPOSITION_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info), and
+[FILE_DISPOSITION_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info),
+[FILE_RENAME_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info), and
 [SetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle).
