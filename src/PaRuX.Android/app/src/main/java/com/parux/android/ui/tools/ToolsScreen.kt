@@ -4,9 +4,9 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,13 +48,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.parux.android.R
 import com.parux.android.core.network.MobileRuntimeStatusDto
 import androidx.compose.ui.unit.dp
 import com.parux.android.core.network.MemoryEntryDto
 import com.parux.android.core.network.RagSourceDto
 import com.parux.android.core.network.SkillManifest
-import java.io.IOException
 
 /**
  * Mobile control plane for Core-owned capabilities. Workstation runtime installation, raw Windows
@@ -67,7 +71,12 @@ fun ToolsScreen(viewModel: ToolsViewModel) {
     val state by viewModel.state.collectAsState()
     LaunchedEffect(Unit) { viewModel.refreshAll() }
 
-    Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_tools)) }) }) { padding ->
+    Scaffold(topBar = {
+        Column {
+            TopAppBar(title = { Text(stringResource(R.string.tab_tools)) })
+            state.errorMessage?.let { message -> ToolsErrorBanner(message, viewModel::dismissError) }
+        }
+    }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
             item { RuntimeSection(state.runtime, state.runtimeLoading, state.runtimeNotice, viewModel::loadRuntime, viewModel::unloadRuntime, viewModel::refreshRuntime) }
             item { InternetSection(state.internetEnabled, viewModel::setInternet) }
@@ -166,17 +175,20 @@ fun ToolsScreen(viewModel: ToolsViewModel) {
                     onViewNeighborhood = viewModel::viewContextNeighborhood
                 )
             }
+        }
+    }
+}
 
-            state.errorMessage?.let { message ->
-                item {
-                    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(message, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
-                            TextButton(onClick = viewModel::dismissError) { Text(stringResource(R.string.common_dismiss)) }
-                        }
-                    }
-                }
-            }
+@Composable
+private fun ToolsErrorBanner(message: String, onDismiss: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                message,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }
+            )
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_dismiss)) }
         }
     }
 }
@@ -191,9 +203,14 @@ private fun SectionCard(title: String, caption: String? = null, initiallyExpande
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
                 IconButton(onClick = { expanded = !expanded }) {
-                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+                    Icon(
+                        if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = stringResource(
+                            if (expanded) R.string.tools_collapse_section else R.string.tools_expand_section, title
+                        )
+                    )
                 }
             }
             caption?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -203,11 +220,34 @@ private fun SectionCard(title: String, caption: String? = null, initiallyExpande
 }
 
 @Composable
+private fun ToolsNotice(@StringRes label: Int, isError: Boolean = false) {
+    Text(
+        stringResource(label),
+        style = MaterialTheme.typography.bodySmall,
+        color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }
+    )
+}
+
+@Composable
+private fun ToolsBusy(@StringRes label: Int) {
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(20.dp))
+        Text(
+            stringResource(label), style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(start = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }
+        )
+    }
+}
+
+@Composable
 private fun InternetSection(enabled: Boolean, onToggle: (Boolean) -> Unit) {
     SectionCard(stringResource(R.string.tools_internet), stringResource(R.string.tools_internet_hint)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (enabled) "On" else stringResource(R.string.settings_off))
-            Switch(checked = enabled, onCheckedChange = onToggle)
+            Text(stringResource(if (enabled) R.string.tools_internet_on else R.string.settings_off))
+            val label = stringResource(R.string.tools_internet_control)
+            Switch(checked = enabled, onCheckedChange = onToggle,
+                modifier = Modifier.semantics { contentDescription = label })
         }
     }
 }
@@ -220,6 +260,7 @@ private fun MemorySection(memory: List<MemoryEntryDto>, onAdd: (String) -> Unit,
             OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.weight(1f), placeholder = { Text(stringResource(R.string.tools_add_memory)) })
             TextButton(onClick = { onAdd(text); text = "" }, enabled = text.isNotBlank()) { Text(stringResource(R.string.common_add)) }
         }
+        if (memory.isEmpty()) ToolsNotice(R.string.tools_memory_empty)
         memory.forEach { entry ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(entry.content, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -240,7 +281,8 @@ private fun RuntimeSection(
 ) {
     SectionCard(stringResource(R.string.runtime_title), initiallyExpanded = true) {
         if (runtime == null) {
-            Text(stringResource(R.string.settings_checking), style = MaterialTheme.typography.bodySmall)
+            if (loading) ToolsBusy(R.string.settings_checking)
+            else ToolsNotice(R.string.tools_runtime_no_status)
         } else {
             val headline = when {
                 runtime.gamingActive || runtime.textUnloadedForGaming -> R.string.runtime_gaming
@@ -384,7 +426,9 @@ private fun SkillsSection(
             OutlinedTextField(value = slash, onValueChange = { slash = it }, label = { Text(stringResource(R.string.tools_slash)) }, modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.tools_requires_internet))
-                Switch(checked = internetRequired, onCheckedChange = { internetRequired = it })
+                val label = stringResource(R.string.tools_requires_internet)
+                Switch(checked = internetRequired, onCheckedChange = { internetRequired = it },
+                    modifier = Modifier.semantics { contentDescription = label })
             }
             Text(stringResource(R.string.tools_skill_privileged_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = {
@@ -392,6 +436,7 @@ private fun SkillsSection(
                 showCreate = false; name = ""; description = ""; slash = ""; internetRequired = false
             }, enabled = name.isNotBlank()) { Text(stringResource(R.string.common_create)) }
         }
+        if (skills.isEmpty()) ToolsNotice(R.string.tools_skills_empty)
         skills.sortedBy { it.displayName }.forEach { skill ->
             var expanded by remember(skill.id) { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -400,7 +445,9 @@ private fun SkillsSection(
                         Text(skill.displayName + if (skill.slashCommand.isNotEmpty()) "  ${skill.slashCommand}" else "", style = MaterialTheme.typography.bodyMedium)
                         Text(skill.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = skill.enabled, onCheckedChange = { onSetEnabled(skill.id, it) })
+                    val label = stringResource(R.string.tools_skill_toggle, skill.displayName)
+                    Switch(checked = skill.enabled, onCheckedChange = { onSetEnabled(skill.id, it) },
+                        modifier = Modifier.semantics { contentDescription = label })
                 }
                 Row {
                     TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) stringResource(R.string.tools_hide) else stringResource(R.string.tools_details)) }
@@ -425,24 +472,37 @@ private fun SkillsSection(
     }
 }
 
+// Labels follow the phone locale; wire IDs remain exactly what the paired Core expects.
+internal enum class ToolsResearchMode(val wireId: String, @StringRes val label: Int) {
+    Fast("fast", R.string.tools_research_fast),
+    Balanced("balanced", R.string.tools_research_balanced),
+    Deep("deep", R.string.tools_research_deep),
+}
+
+internal enum class ToolsAutopilotMode(val wireId: String, @StringRes val label: Int) {
+    Supervised("supervised", R.string.tools_autopilot_supervised),
+    Balanced("balanced", R.string.tools_autopilot_balanced),
+    Autonomous("autonomous", R.string.tools_autopilot_autonomous),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ResearchSection(loading: Boolean, result: com.parux.android.core.network.ResearchResult?, internetEnabled: Boolean, onAsk: (String, String) -> Unit) {
     var question by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf("balanced") }
+    var mode by remember { mutableStateOf(ToolsResearchMode.Balanced) }
     var modeMenu by remember { mutableStateOf(false) }
     SectionCard(stringResource(R.string.tools_research), stringResource(R.string.tools_research_caption) + if (!internetEnabled) stringResource(R.string.tools_research_enable) else "") {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { modeMenu = true }) { Text(stringResource(R.string.tools_mode, mode)) }
+            TextButton(onClick = { modeMenu = true }) { Text(stringResource(R.string.tools_mode, stringResource(mode.label))) }
             DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                listOf("fast", "balanced", "deep").forEach { m ->
-                    DropdownMenuItem(text = { Text(m) }, onClick = { mode = m; modeMenu = false })
+                ToolsResearchMode.entries.forEach { choice ->
+                    DropdownMenuItem(text = { Text(stringResource(choice.label)) }, onClick = { mode = choice; modeMenu = false })
                 }
             }
         }
         OutlinedTextField(value = question, onValueChange = { question = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.tools_ask_hint)) })
-        Button(onClick = { onAsk(question, mode) }, enabled = internetEnabled && question.isNotBlank() && !loading) { Text(stringResource(R.string.tools_ask)) }
-        if (loading) CircularProgressIndicator(Modifier.padding(top = 8.dp))
+        Button(onClick = { onAsk(question, mode.wireId) }, enabled = internetEnabled && question.isNotBlank() && !loading) { Text(stringResource(R.string.tools_ask)) }
+        if (loading) ToolsBusy(R.string.tools_research_busy)
         result?.let { r ->
             Text(r.answer, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
             r.sources.forEach { source -> Text("• ${source.title} (${source.domain})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
@@ -458,7 +518,7 @@ private fun PresentationSection(loading: Boolean, result: com.parux.android.core
         OutlinedTextField(value = topic, onValueChange = { topic = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.tools_topic)) })
         OutlinedTextField(value = slideCount, onValueChange = { slideCount = it.filter(Char::isDigit) }, label = { Text(stringResource(R.string.tools_slides)) })
         Button(onClick = { onGenerate(topic, slideCount.toIntOrNull() ?: 6) }, enabled = topic.isNotBlank() && !loading) { Text(stringResource(R.string.jobs_generate)) }
-        if (loading) CircularProgressIndicator(Modifier.padding(top = 8.dp))
+        if (loading) ToolsBusy(R.string.tools_presentation_busy)
         result?.let { r ->
             Text(stringResource(R.string.tools_pres_result, r.fileName, r.slides.size), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
             r.slides.forEach { slide ->
@@ -481,8 +541,13 @@ private fun SpeechSection(
 ) {
     var text by remember { mutableStateOf("") }
     val context = LocalContext.current
+    var audioPickFailed by remember { mutableStateOf(false) }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) uriToBase64(context.contentResolver, uri)?.let { (base64, name) -> onTranscribe(base64, name) }
+        if (uri != null) {
+            val audio = uriToBase64(context.contentResolver, uri)
+            audioPickFailed = audio == null
+            audio?.let { (base64, name) -> onTranscribe(base64, name) }
+        }
     }
     LaunchedEffect(ttsAudioBase64) {
         val base64 = ttsAudioBase64 ?: return@LaunchedEffect
@@ -506,7 +571,8 @@ private fun SpeechSection(
 
         Text(stringResource(R.string.tools_stt), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
         Button(onClick = { audioPicker.launch("audio/*") }, enabled = !sttLoading) { Text(stringResource(R.string.tools_stt_pick)) }
-        if (sttLoading) CircularProgressIndicator(Modifier.padding(top = 8.dp))
+        if (sttLoading) ToolsBusy(R.string.tools_transcription_busy)
+        if (audioPickFailed) ToolsNotice(R.string.tools_audio_file_unreadable, isError = true)
         sttResult?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium) }
     }
 }
@@ -527,7 +593,8 @@ private fun ModelManagerSection(
             OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), placeholder = { Text(stringResource(R.string.tools_models_search)) })
             TextButton(onClick = { onSearch(query) }, enabled = query.isNotBlank() && !loading) { Text(stringResource(R.string.common_search)) }
         }
-        if (loading) CircularProgressIndicator(Modifier.padding(top = 8.dp))
+        if (loading) ToolsBusy(R.string.tools_model_search_busy)
+        if (!loading && results.isEmpty()) ToolsNotice(R.string.tools_model_results_empty)
         results.forEach { repo ->
             Text(repo.repoId, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
             repo.ggufFiles.forEach { file ->
@@ -572,7 +639,7 @@ private fun AvatarSection(status: com.parux.android.core.network.AvatarProviderS
     ) {
         OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.tools_avatar_hint)) }, enabled = status.configured)
         Button(onClick = { onGenerate(text) }, enabled = status.configured && text.isNotBlank() && !loading) { Text(stringResource(R.string.jobs_generate)) }
-        if (loading) CircularProgressIndicator(Modifier.padding(top = 8.dp))
+        if (loading) ToolsBusy(R.string.tools_avatar_busy)
     }
 }
 
@@ -599,8 +666,8 @@ private fun ComputerUseSection(
         Row(Modifier.padding(top = 8.dp)) {
             if (running) Button(onClick = onStop) { Text(stringResource(R.string.tools_cancel_task)) }
             else Button(onClick = { onRun(goal) }, enabled = goal.isNotBlank()) { Text(stringResource(R.string.tools_request_pc)) }
-            if (running) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp))
         }
+        if (running) ToolsBusy(R.string.tools_cu_running)
         summary?.let {
             Text(it, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
         }
@@ -619,11 +686,17 @@ private fun ThreedSection(
     onGenerate: (String, String) -> Unit
 ) {
     val context = LocalContext.current
+    var fileNotice by remember { mutableStateOf<Int?>(null) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) uriToBase64(context.contentResolver, uri)?.let { (base64, _) -> onGenerate(base64, "source.png") }
+        if (uri != null) {
+            val image = uriToBase64(context.contentResolver, uri)
+            fileNotice = if (image == null) R.string.tools_image_file_unreadable else null
+            image?.let { (base64, _) -> onGenerate(base64, "source.png") }
+        }
     }
     val saveModel = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("model/gltf-binary")) { uri: Uri? ->
-        if (uri != null && resultBase64 != null) saveGlb(context, uri, resultBase64)
+        if (uri != null && resultBase64 != null) fileNotice =
+            if (saveGlb(context, uri, resultBase64)) R.string.tools_3d_saved else R.string.tools_3d_save_failed_safe
     }
     SectionCard(
         stringResource(R.string.tools_3d),
@@ -635,10 +708,8 @@ private fun ThreedSection(
             Text(stringResource(R.string.tools_3d_install), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Button(onClick = { imagePicker.launch("image/*") }, enabled = !generating) { Text(stringResource(R.string.tools_3d_pick)) }
-            if (generating) {
-                CircularProgressIndicator(Modifier.padding(top = 8.dp))
-                Text(stringResource(R.string.tools_3d_busy), style = MaterialTheme.typography.bodySmall)
-            }
+            if (generating) ToolsBusy(R.string.tools_3d_busy)
+            fileNotice?.let { ToolsNotice(it, isError = it != R.string.tools_3d_saved) }
             resultInfo?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall) }
             resultBase64?.let {
                 Text(stringResource(R.string.tools_3d_done), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
@@ -666,7 +737,7 @@ private fun AgentsSection(
     onResumeAutomations: () -> Unit
 ) {
     var autopilotGoal by remember { mutableStateOf("") }
-    var permissionMode by remember { mutableStateOf("supervised") }
+    var permissionMode by remember { mutableStateOf(ToolsAutopilotMode.Supervised) }
     var runIdInput by remember { mutableStateOf("") }
     var modeMenuExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { onRefreshTasks() }
@@ -679,11 +750,12 @@ private fun AgentsSection(
             Text(stringResource(R.string.tools_tasks_count, tasks.size), style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = onRefreshTasks) { Text(stringResource(R.string.common_refresh)) }
         }
+        if (tasks.isEmpty()) ToolsNotice(R.string.tools_tasks_empty)
         tasks.take(8).forEach { task ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(task.goal, style = MaterialTheme.typography.bodySmall, maxLines = 2)
-                    Text((task.role ?: stringResource(R.string.tools_no_role)) + " · " + task.status.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text((task.role ?: stringResource(R.string.tools_no_role)) + " · " + task.status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (task.status !in listOf("completed", "failed", "cancelled")) TextButton(onClick = { onCancelTask(task.id) }) { Text(stringResource(R.string.common_cancel)) }
             }
@@ -693,14 +765,14 @@ private fun AgentsSection(
         OutlinedTextField(value = autopilotGoal, onValueChange = { autopilotGoal = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.tools_autopilot_goal)) })
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
-                TextButton(onClick = { modeMenuExpanded = true }) { Text(stringResource(R.string.tools_mode, permissionMode)) }
+                TextButton(onClick = { modeMenuExpanded = true }) { Text(stringResource(R.string.tools_mode, stringResource(permissionMode.label))) }
                 DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
-                    listOf("supervised", "balanced", "autonomous").forEach { mode ->
-                        DropdownMenuItem(text = { Text(mode) }, onClick = { permissionMode = mode; modeMenuExpanded = false })
+                    ToolsAutopilotMode.entries.forEach { choice ->
+                        DropdownMenuItem(text = { Text(stringResource(choice.label)) }, onClick = { permissionMode = choice; modeMenuExpanded = false })
                     }
                 }
             }
-            Button(onClick = { onStartAutopilotRun(autopilotGoal, permissionMode) }, enabled = autopilotGoal.isNotBlank(), modifier = Modifier.padding(start = 8.dp)) { Text(stringResource(R.string.tools_start_run)) }
+            Button(onClick = { onStartAutopilotRun(autopilotGoal, permissionMode.wireId) }, enabled = autopilotGoal.isNotBlank(), modifier = Modifier.padding(start = 8.dp)) { Text(stringResource(R.string.tools_start_run)) }
         }
         OutlinedTextField(value = runIdInput, onValueChange = { runIdInput = it }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), placeholder = { Text(stringResource(R.string.tools_run_id)) })
         Row(Modifier.padding(top = 4.dp)) {
@@ -739,13 +811,16 @@ private fun AutomationsSection(
             Text(stringResource(R.string.tools_automations_count, automations.size), style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = onRefresh) { Text(stringResource(R.string.common_refresh)) }
         }
+        if (automations.isEmpty()) ToolsNotice(R.string.tools_automations_empty)
         automations.forEach { automation ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(automation.name, style = MaterialTheme.typography.bodySmall)
                     Text(automation.triggerType + " → " + automation.actionType + (automation.lastResult?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 }
-                Switch(checked = automation.enabled, onCheckedChange = { onSetEnabled(automation.id, it) })
+                val label = stringResource(R.string.tools_automation_toggle, automation.name)
+                Switch(checked = automation.enabled, onCheckedChange = { onSetEnabled(automation.id, it) },
+                    modifier = Modifier.semantics { contentDescription = label })
                 TextButton(onClick = { onDelete(automation.id) }) { Text(stringResource(R.string.chat_delete)) }
             }
         }
@@ -767,6 +842,7 @@ private fun ContextGraphSection(
             TextButton(onClick = { onRefresh(typeFilter.ifBlank { null }) }, modifier = Modifier.padding(start = 8.dp)) { Text(stringResource(R.string.common_refresh)) }
         }
         Text(stringResource(R.string.tools_graph_count, entities.size), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+        if (entities.isEmpty()) ToolsNotice(R.string.tools_graph_empty)
         entities.take(15).forEach { entity ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -785,16 +861,16 @@ private fun ContextGraphSection(
     }
 }
 
-private fun saveGlb(context: Context, uri: Uri, glbBase64: String) {
-    try {
-        val bytes = Base64.decode(glbBase64, Base64.NO_WRAP)
-        val output = context.contentResolver.openOutputStream(uri)
-            ?: throw IOException(context.getString(R.string.tools_dest_failed))
+private fun saveGlb(context: Context, uri: Uri, glbBase64: String): Boolean = try {
+    val bytes = Base64.decode(glbBase64, Base64.NO_WRAP)
+    val output = context.contentResolver.openOutputStream(uri)
+    if (output == null) false
+    else {
         output.use { it.write(bytes) }
-        Toast.makeText(context, context.getString(R.string.tools_3d_saved), Toast.LENGTH_SHORT).show()
-    } catch (e: Exception) {
-        Toast.makeText(context, context.getString(R.string.tools_save_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
+        true
     }
+} catch (_: Exception) {
+    false
 }
 
 private fun uriToBase64(resolver: ContentResolver, uri: Uri): Pair<String, String>? = try {
