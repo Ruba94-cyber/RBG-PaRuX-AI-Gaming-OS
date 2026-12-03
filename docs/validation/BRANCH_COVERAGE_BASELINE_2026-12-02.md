@@ -223,3 +223,18 @@ moved from 317/422 to 343/422 and the main ANN reader/index class moved from
 105/156 to 113/156. The tests validate portable admission, pause and
 fallback semantics and actual disposable SQLite; they are not evidence of
 DPAPI restart, native hardware, real model performance or WinUI execution.
+
+## 3 December: workbook citation boundaries and portable staging cleanup
+
+At exact public `faf81b5051bed7ae10dbea868891975751237dcc`, the managed Release
+source matched all tracked paths and had no additional source files under
+`src`, `tests`, `scripts`, or `tools`. The same five Coverlet type patterns
+produced **1,834 PASS, 0 FAIL, 2 explicit SKIP**, and **2,875/3,552 (80.94%)**
+covered branches. That is 17 more covered branches on the same denominator
+and still below 90%. The workbook reader moved from 258/298 to 268/298; the
+portable-install async body moved from 45/70 to 47/70. Other gains may come
+from intervening matched fixture/source changes; this is not a one-test
+attribution. The Windows device probe, separately opted-in large PDF run
+and separately documented Playnite Windows lock remain outside this result's
+PASS count. The test assembly was restored after instrumentation. This is
+not Windows, packages, physical hardware or full-candidate coverage.
