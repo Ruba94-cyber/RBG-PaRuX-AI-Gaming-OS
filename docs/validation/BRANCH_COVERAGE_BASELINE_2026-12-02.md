@@ -320,3 +320,32 @@ pattern, in addition to the preceding five. Exact Cobertura counters:
 3,107/3,846 five-pattern diagnostic cannot be compared as a fixed denominator.
 The output is not full mandatory, all-shard, Windows, Android or physical
 hardware acceptance.
+
+## 3 December clean exact-source diagnostic
+
+`d196a5562b7b6cdc75d0d8ec967c054ed3f9847c` built in a separate clean
+detached Linux checkout with .NET SDK 10.0.302 and Coverlet console 10.1.0.
+The retained six type patterns and checked-in test filter did not change.
+The 90% validator returned **FAIL**: **3,236 / 4,030 branches (80.30%)**.
+The independently parsed TRX recorded **1,989 PASS / 1 FAIL / 5 explicit
+SKIP** (1,995). The failed capped mod case expected unknown despite a
+real installed blocker whose observation depended on enumeration order.
+`8fceaa2b6` isolates the cap while retaining the separate definite-blocker
+assertion; the later 191 scoped passes are not a replacement for this red
+receipt.
+
+Git source and clean status were verified before and after the run. Both
+instrumented assemblies and filter were rechecked by SHA-256 after restoration:
+
+| Evidence | SHA-256 |
+|---|---|
+| Tests DLL | `d21399e3f839de5a9459ab581b926ea66f96393e0b4b9bfdcc7e50698b1f7b8f` |
+| Core DLL | `3d11b8ed254c702176f7ae478ae702a2f6f6acf9a6935082c119b142d82fd342` |
+| Retained test filter | `10a90159ad9d80c5ba9e37d160040419288ee30fda1fe5041480474a10f40dc7` |
+| Cobertura | `cfb3f3caf29138c2c200ba1402c236f9ea5716f35c6f8b077b85cb09d934fa64` |
+| TRX | `ea07f309eb75c96778bebfe9c9b74684b774860197ceed5cb9dca4d7ca8bd503` |
+
+This scope is diagnostic only. At the same measured denominator it needs
+391 more covered branches to reach 90%. The complete mandatory scope,
+paired native/device results, clean-package acceptance, and release
+candidate coverage remain unverified.
