@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming;
@@ -106,37 +108,202 @@ public sealed partial class GameSaveBackupService
         RequireIdle();
         if (!Directory.Exists(_root)) return null;
         CheckLocalDirectory(_root);
-        Manifest? selected = ReadManifest(id);
+        Manifest? selected = await ReadScopedReviewManifestAsync(id, ct);
+        RequireIdle();
         if (selected is null || !string.Equals(selected.ImportedGameId, gameId, StringComparison.Ordinal))
             return null;
         if (!string.Equals(selected.Backup.ArchiveSha256, reviewedSha, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The archive checksum has changed. Review the backup list again.");
         // Keep one receipt snapshot for identity, verification, and planning.
-        var verdict = await VerifyManifestAsync(id, selected, ct, gameRunning);
+        if (selected.Items.Count > ScopedReviewFiles || selected.Backup.Bytes > ScopedReviewBytes)
+            return new(id, false, "This archive exceeds the scoped review limit. Nothing was changed.", []);
+        var verdict = await VerifyManifestAsync(id, selected, ct, gameRunning, ScopedReviewZipBytes);
         RequireIdle();
         if (!verdict.Valid)
-            return new(id, false, "The same-game archive could not be verified; nothing was changed.", []);
+            return new(id, false, "The same-game archive could not be verified within the preview limit; nothing was changed.", []);
         string target = ValidateEmulatorSaveFolder(admittedFolder);
-        var plan = await BuildRestorePlanAsync(id, target, selected, ct, RequireIdle);
-        RequireIdle();
-        return plan;
+        try
+        {
+            var plan = await BuildScopedReviewAsync(gameId, id, target, selected, RequireIdle, ct);
+            RequireIdle();
+            ValidateEmulatorSaveFolder(target);
+            return plan;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return new(id, false, "The destination changed, is unsafe, or exceeds the scoped read limit; nothing was changed.", []);
+        }
+    }
+
+    internal const long ScopedReviewBytes = 64L * 1024 * 1024;
+    private const long ScopedReviewZipBytes = ScopedReviewBytes + 1024 * 1024;
+    private const int ScopedReviewFiles = 128;
+
+    private static async Task<GameSaveRestorePlanDto> BuildScopedReviewAsync(string gameId, string id, string target,
+        Manifest manifest, Action requireIdle, CancellationToken ct)
+    {
+        var changes = new List<ScopedEmulatorRestoreReviewedPlan.FileChange>();
+        var items = new List<GameSaveRestoreItemDto>();
+        var remaining = ScopedReviewBytes;
+        foreach (Item item in manifest.Items.OrderBy(i => i.Name, StringComparer.Ordinal))
+        {
+            requireIdle();
+            if (!TryResolveInside(target, item.Name, out var destination) ||
+                item.Name.Split('/').Any(IsDeviceName))
+                throw new InvalidDataException("Unsafe destination name.");
+            ScopedEmulatorRestoreReviewedPlan.Content? before = null;
+            if (GetScopedDestinationLength(target, destination) is { } length)
+            {
+                if (length > remaining) throw new InvalidDataException("Scoped destination limit exceeded.");
+                DateTime lastWrite = File.GetLastWriteTimeUtc(destination);
+                await using var file = OpenScopedRegularFile(destination);
+                string digest = await HashBoundedExactAsync(file, length, remaining, requireIdle, ct);
+                if (GetScopedDestinationLength(target, destination) != length ||
+                    File.GetLastWriteTimeUtc(destination) != lastWrite)
+                    throw new InvalidDataException("Destination changed while hashing.");
+                remaining -= length;
+                before = new(length, digest);
+            }
+            var after = new ScopedEmulatorRestoreReviewedPlan.Content(item.Bytes, item.Sha256);
+            changes.Add(new(item.Name, before, after));
+            string action = before is null ? "create" : before.Bytes == after.Bytes &&
+                string.Equals(before.Sha256, after.Sha256, StringComparison.OrdinalIgnoreCase) ? "unchanged" : "overwrite";
+            items.Add(new(item.Name, item.Bytes, action));
+        }
+        var reviewed = ScopedEmulatorRestoreReviewedPlan.Build(gameId, id, manifest.Backup.ArchiveSha256, target, changes);
+        int count = items.Count(i => i.Action != "unchanged");
+        return new(id, true, count == 0 ? "The target already matches this backup."
+            : count + " file(s) would be written in a restore. Preview only; nothing was changed.", items)
+            { ReviewedFingerprint = reviewed.Fingerprint };
+    }
+
+    private static bool IsDeviceName(string part)
+    {
+        string stem = part.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
+            (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) ||
+             stem.StartsWith("LPT", StringComparison.Ordinal)) && "0123456789¹²³".Contains(stem[3]));
+    }
+
+    private static long? GetScopedDestinationLength(string target, string destination)
+    {
+        var components = Path.GetRelativePath(target, destination).Split(Path.DirectorySeparatorChar);
+        string current = target;
+        for (int i = 0; i < components.Length; i++)
+        {
+            current = Path.Combine(current, components[i]);
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(current); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+            bool last = i == components.Length - 1;
+            if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0 ||
+                ((attributes & FileAttributes.Directory) == 0) != last)
+                throw new InvalidDataException("The scoped destination is not a plain file path.");
+        }
+        if (OperatingSystem.IsLinux()) LinuxRequireRegular(-100, destination, 0x100);
+        return new FileInfo(destination).Length;
+    }
+
+    private static FileStream OpenScopedRegularFile(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                throw new InvalidDataException("Only plain scoped files are supported.");
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
+            throw new InvalidDataException("The scoped reader cannot verify regular files on this platform.");
+        LinuxRequireRegular(-100, path, 0x100); // AT_FDCWD, AT_SYMLINK_NOFOLLOW
+        try
+        {
+            int fd = LinuxOpen(path, 0x800 | 0x20000 | 0x80000); // NONBLOCK, NOFOLLOW, CLOEXEC (x64/arm64)
+            if (fd < 0) throw new IOException("The scoped file could not be opened safely.");
+            var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+            try
+            {
+                LinuxRequireRegular(fd, string.Empty, 0x1000); // AT_EMPTY_PATH: verify the opened inode.
+                return new FileStream(handle, FileAccess.Read, 64 * 1024, isAsync: false);
+            }
+            catch
+            {
+                handle.Dispose();
+                throw;
+            }
+        }
+        catch (EntryPointNotFoundException)
+        {
+            throw new InvalidDataException("Regular-file verification is unavailable.");
+        }
+    }
+
+    // Linux UAPI statx has a fixed 256-byte layout; statx mask and mode are
+    // read at the offsets from <linux/stat.h>. Nothing reads unchecked bytes.
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    private struct LinuxFileStat
+    {
+        [FieldOffset(0)] public uint Mask;
+        [FieldOffset(28)] public ushort Mode;
+    }
+
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int LinuxOpen([MarshalAs(UnmanagedType.LPUTF8Str)] string pathname, int flags);
+
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int LinuxStat(int dirfd, [MarshalAs(UnmanagedType.LPUTF8Str)] string pathname,
+        int flags, uint mask, out LinuxFileStat stat);
+
+    private static void LinuxRequireRegular(int fd, string pathname, int flags)
+    {
+        try
+        {
+            if (LinuxStat(fd, pathname, flags, 1, out var stat) != 0 ||
+                (stat.Mask & 1) == 0 || (stat.Mode & 0xf000) != 0x8000)
+                throw new InvalidDataException("Only verified regular local scoped files are supported.");
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+        {
+            throw new InvalidDataException("Regular-file verification is unavailable.", ex);
+        }
+    }
+
+    internal static async Task<string> HashBoundedExactAsync(Stream stream, long expected, long budget,
+        Action requireIdle, CancellationToken ct)
+    {
+        if (expected < 0 || expected > budget || stream.Length != expected)
+            throw new InvalidDataException("The measured byte count is out of bounds.");
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[64 * 1024];
+        long remaining = expected;
+        while (remaining > 0)
+        {
+            requireIdle();
+            int count = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct);
+            if (count == 0) throw new InvalidDataException("The measured file shrank.");
+            hash.AppendData(buffer, 0, count);
+            remaining -= count;
+        }
+        requireIdle();
+        // Probe for EOF without hashing or permitting one byte beyond the approved bound.
+        if (stream.Length != expected || await stream.ReadAsync(buffer.AsMemory(0, 1), ct) != 0)
+            throw new InvalidDataException("The measured file grew.");
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 
     private static async Task<GameSaveRestorePlanDto> BuildRestorePlanAsync(string id, string target, Manifest manifest,
-        CancellationToken ct, Action? scopedGuard = null)
+        CancellationToken ct)
     {
         var items = new List<GameSaveRestoreItemDto>();
         foreach (Item item in manifest.Items.OrderBy(i => i.Name, StringComparer.Ordinal))
         {
             ct.ThrowIfCancellationRequested();
-            scopedGuard?.Invoke();
             if (!TryResolveInside(target, item.Name, out string dest))
                 return new(id, false, "The backup contains a file name that cannot be restored safely; nothing was changed.", Array.Empty<GameSaveRestoreItemDto>());
             string? blocked = FirstLinkBelow(target, dest);
             if (blocked is not null)
                 return new(id, false, "A linked folder or file lies inside the target; nothing was changed.", Array.Empty<GameSaveRestoreItemDto>());
-            if (scopedGuard is not null && HasDestinationTypeConflict(target, dest))
-                return new(id, false, "A destination file or folder has the wrong type; nothing was changed.", []);
             string action;
             if (!File.Exists(dest)) action = "create";
             else if (new FileInfo(dest).Length == item.Bytes &&
@@ -147,17 +314,7 @@ public sealed partial class GameSaveBackupService
         }
         int changes = items.Count(i => i.Action != "unchanged");
         return new(id, true, changes == 0 ? "The target already matches this backup." :
-            changes + (scopedGuard is null ? " file(s) would be written; a backup of the target is made first."
-                : " file(s) would be written in a restore. Preview only; nothing was changed."), items);
-    }
-
-    private static bool HasDestinationTypeConflict(string target, string dest)
-    {
-        if (Directory.Exists(dest)) return true;
-        for (string? parent = Path.GetDirectoryName(dest);
-             parent is not null && parent.Length > target.Length; parent = Path.GetDirectoryName(parent))
-            if (File.Exists(parent)) return true;
-        return false;
+            changes + " file(s) would be written; a backup of the target is made first.", items);
     }
 
     /// <summary>The first existing link (reparse point) at or below <paramref name="target"/> on the way to <paramref name="dest"/>, or null.</summary>

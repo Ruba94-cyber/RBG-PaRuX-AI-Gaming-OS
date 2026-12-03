@@ -262,6 +262,27 @@ public sealed partial class GameSaveBackupService
 
     private Manifest? ReadManifest(string id) => ReadManifestIn(_root, id);
 
+    private const int MaxManifestBytes = 256 * 1024;
+
+    private async Task<Manifest?> ReadScopedReviewManifestAsync(string id, CancellationToken ct)
+    {
+        string path = Path.Combine(_root, "save-" + id + ".json");
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            await using var file = OpenScopedRegularFile(path);
+            long length = file.Length;
+            if (length is <= 0 or > MaxManifestBytes) return null;
+            byte[] bytes = new byte[(int)length];
+            await file.ReadExactlyAsync(bytes, ct);
+            if (file.Length != length || await file.ReadAsync(new byte[1], ct) != 0) return null;
+            ct.ThrowIfCancellationRequested();
+            return ValidateManifest(JsonSerializer.Deserialize<Manifest>(bytes), id);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException)
+        { return null; }
+    }
+
     /// <summary>Reads and validates one backup manifest from a directory (the managed folder or the mirror).</summary>
     private Manifest? ReadManifestIn(string directory, string id)
     {
@@ -269,12 +290,18 @@ public sealed partial class GameSaveBackupService
         string path = Path.Combine(directory, "save-" + id + ".json");
         if (!File.Exists(path)) return null;
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
-            new FileInfo(path).Length is <= 0 or > 256 * 1024)
+            new FileInfo(path).Length is <= 0 or > MaxManifestBytes)
             return null;
         try
         {
-            Manifest? manifest = JsonSerializer.Deserialize<Manifest>(File.ReadAllText(path));
-            if (manifest is null || manifest.Version != 1 || manifest.Backup is null ||
+            return ValidateManifest(JsonSerializer.Deserialize<Manifest>(File.ReadAllText(path)), id);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static Manifest? ValidateManifest(Manifest? manifest, string id)
+    {
+        if (manifest is null || manifest.Version != 1 || manifest.Backup is null ||
                 manifest.Backup.Id != id || (manifest.ImportedGameId is not null && !ValidId(manifest.ImportedGameId)) ||
                 manifest.Items is null ||
                 manifest.Items.Count is <= 0 or > MaxFiles ||
@@ -290,10 +317,8 @@ public sealed partial class GameSaveBackupService
                     !i.Sha256.All(Uri.IsHexDigit)) ||
                 manifest.Items.Select(i => i.Name).Distinct(StringComparer.Ordinal).Count() != manifest.Items.Count ||
                 manifest.Items.Sum(i => i.Bytes) != manifest.Backup.Bytes)
-                return null;
-            return manifest;
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return null; }
+            return null;
+        return manifest;
     }
 
     public IReadOnlyList<GameSaveBackupDto> List()
@@ -360,20 +385,25 @@ public sealed partial class GameSaveBackupService
     }
 
     private async Task<GameSaveVerificationDto> VerifyManifestAsync(string id, Manifest? manifest, CancellationToken ct,
-        Func<bool>? gameRunning)
+        Func<bool>? gameRunning, long? scopedArchiveLimit = null)
     {
         bool Active() => _gaming() || gameRunning?.Invoke() == true;
         string path = Path.Combine(_root, "save-" + id + ".zip");
         if (manifest is null || !File.Exists(path) ||
             (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
-            new FileInfo(path).Length > MaxBytes + 16L * 1024 * 1024)
+            new FileInfo(path).Length > (scopedArchiveLimit ?? MaxBytes + 16L * 1024 * 1024))
             return new(id, false, "Backup or manifest is missing or unreadable.", 0);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
         try
         {
-            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-                128 * 1024, FileOptions.Asynchronous);
-            string digest = Convert.ToHexString(await SHA256.HashDataAsync(file, linked.Token)).ToLowerInvariant();
+            await using var file = scopedArchiveLimit.HasValue ? OpenScopedRegularFile(path) :
+                new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous);
+            string digest = scopedArchiveLimit is { } max
+                ? await HashBoundedExactAsync(file, file.Length, max, () =>
+                {
+                    if (Active()) throw new OperationCanceledException("Gaming interrupted verification.");
+                }, linked.Token)
+                : Convert.ToHexString(await SHA256.HashDataAsync(file, linked.Token)).ToLowerInvariant();
             if (!string.Equals(digest, manifest.Backup.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
                 return new(id, false, "Archive SHA-256 differs from its saved manifest.", 0);
             file.Position = 0;

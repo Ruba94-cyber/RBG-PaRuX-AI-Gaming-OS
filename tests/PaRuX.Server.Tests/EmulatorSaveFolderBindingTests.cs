@@ -111,6 +111,10 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
         Assert.True(Directory.Exists(selected));
     }
 
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
+    private static extern int MakeFixturePipe(
+        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string path, uint mode);
+
     [Theory]
     [InlineData("desktop", HttpStatusCode.OK, HttpStatusCode.NoContent)]
     [InlineData("paired", HttpStatusCode.Forbidden, HttpStatusCode.Forbidden)]
@@ -250,6 +254,40 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
         var plan = Assert.IsType<GameSaveRestorePlanDto>(await proposal.Content.ReadFromJsonAsync<GameSaveRestorePlanDto>());
         Assert.True(plan.Ok);
         Assert.Equal("overwrite", Assert.Single(plan.Items).Action);
+        Assert.Equal(64, plan.ReviewedFingerprint?.Length);
+        File.WriteAllText(path, "changed inert destination bytez"); // exact same byte length
+        using var observedAgain = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact);
+        Assert.Equal(HttpStatusCode.OK, observedAgain.StatusCode);
+        var changedPlan = Assert.IsType<GameSaveRestorePlanDto>(await observedAgain.Content.ReadFromJsonAsync<GameSaveRestorePlanDto>());
+        Assert.Equal(plan.Items, changedPlan.Items);
+        Assert.Equal(64, changedPlan.ReviewedFingerprint?.Length);
+        Assert.NotEqual(plan.ReviewedFingerprint, changedPlan.ReviewedFingerprint);
+        string receiptPath = Path.Combine(BackupRoot, "save-" + archive.Id + ".json");
+        byte[] acceptedReceipt = File.ReadAllBytes(receiptPath);
+        using (var extended = File.OpenWrite(receiptPath)) extended.SetLength(256 * 1024 + 1);
+        using var oversizedReceipt = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact);
+        Assert.Equal(HttpStatusCode.NotFound, oversizedReceipt.StatusCode);
+        File.WriteAllBytes(receiptPath, acceptedReceipt);
+        using (var large = File.OpenWrite(path)) large.SetLength(GameSaveBackupService.ScopedReviewBytes + 1);
+        using var bounded = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact);
+        Assert.Equal(HttpStatusCode.Conflict, bounded.StatusCode);
+        using JsonDocument blockedBody = JsonDocument.Parse(await bounded.Content.ReadAsStringAsync());
+        Assert.False(blockedBody.RootElement.TryGetProperty("reviewedFingerprint", out _));
+        if (OperatingSystem.IsLinux())
+        {
+            File.Delete(path);
+            Assert.Equal(0, MakeFixturePipe(path, 0x180)); // 0600, inert disposable pipe
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var special = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact, deadline.Token);
+            Assert.Equal(HttpStatusCode.Conflict, special.StatusCode);
+            Assert.DoesNotContain("reviewedFingerprint", await special.Content.ReadAsStringAsync(deadline.Token), StringComparison.Ordinal);
+            File.Delete(path);
+        }
+        File.WriteAllText(path, "changed inert destination bytes");
+        var legacyPlan = await backup.PlanRestoreAsync(archive.Id, folder, default);
+        Assert.True(legacyPlan.Ok);
+        Assert.Null(legacyPlan.ReviewedFingerprint);
+        Assert.DoesNotContain("ReviewedFingerprint", JsonSerializer.Serialize(legacyPlan), StringComparison.Ordinal);
         using var staleDestination = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact with { Folder = previous });
         Assert.Equal(HttpStatusCode.Conflict, staleDestination.StatusCode);
         string staleSha = (archive.ArchiveSha256[0] == 'a' ? "b" : "a") + archive.ArchiveSha256[1..];

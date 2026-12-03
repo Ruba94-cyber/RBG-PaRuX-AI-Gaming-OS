@@ -23,7 +23,12 @@ public sealed record GameSaveRestoreRequest(string TargetFolder, bool Confirm = 
 public sealed record GameSaveRestoreItemDto(string Name, long Bytes, string Action);
 
 /// <summary>Dry run: nothing is written. Ok is false when the archive does not verify or the target is unsafe.</summary>
-public sealed record GameSaveRestorePlanDto(string Id, bool Ok, string Message, IReadOnlyList<GameSaveRestoreItemDto> Items);
+public sealed record GameSaveRestorePlanDto(string Id, bool Ok, string Message, IReadOnlyList<GameSaveRestoreItemDto> Items)
+{
+    /// <summary>Exact bounded same-game review digest, returned only for a verified scoped preview. It is not a write authorization.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReviewedFingerprint { get; init; }
+}
 
 /// <summary>Outcome of a confirmed restore. PreRestoreBackupId names the automatic backup of the target made first (null when the target held no files).</summary>
 public sealed record GameSaveRestoreResultDto(string Id, bool Success, string Message, int FilesWritten, string? PreRestoreBackupId);
