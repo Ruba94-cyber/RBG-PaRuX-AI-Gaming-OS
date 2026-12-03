@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using PaRuX.Contracts;
 using PaRuX.Services;
+using Page = PaRuX.Contracts.PlayniteLauncherPage;
 
 namespace PaRuX.Views
 {
@@ -24,8 +25,6 @@ namespace PaRuX.Views
     /// </summary>
     public sealed class PlayniteLauncherSurface
     {
-        private enum Page { Home, Settings, Shortcuts }
-
         private static string T(string en, string it) => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it" ? it : en;
         private const string Id = "PlayniteLauncher";
 
@@ -43,7 +42,7 @@ namespace PaRuX.Views
         private readonly StackPanel _settingsPage = new() { Spacing = 10, Visibility = Visibility.Collapsed };
         private readonly StackPanel _shortcutsPage = new() { Spacing = 10, Visibility = Visibility.Collapsed };
         private Button _console = null!, _desktop = null!, _streaming = null!, _settingsButton = null!, _switch = null!, _stopStreaming = null!;
-        private Button _skip = null!, _installConfirm = null!;
+        private Button _skip = null!, _installConfirm = null!, _shortcutsEntry = null!;
         private TextBox _path = null!;
         private TextBlock _installText = null!;
         private ToggleSwitch _yield = null!, _onlyTv = null!, _return = null!, _startup = null!;
@@ -60,6 +59,7 @@ namespace PaRuX.Views
         private string _streamingState = string.Empty;
         private string _tvState = string.Empty;
         private int _tick;
+        private int _focusEpoch;
         private bool _busy, _applying, _disposed, _settingsOnly;
         private Page _page = Page.Home;
         private readonly CancellationTokenSource _lifetime = new();
@@ -233,7 +233,8 @@ namespace PaRuX.Views
             _yield = Toggle("AiYield", T("Free the graphics card and stop PaRuX AI while a Playnite game runs", "Libera la scheda video e ferma l'IA di PaRuX mentre un gioco di Playnite è in corso"));
             _settingsPage.Children.Add(Note(T("Which screen is your TV, and what the controller buttons do, are chosen in PaRuX Settings > Gaming > Console / TV and Controller buttons.",
                                               "Quale schermo è la tua TV, e cosa fanno i pulsanti del controller, si sceglie in Impostazioni PaRuX > Gaming > Console / TV e Pulsanti del controller.")));
-            _settingsPage.Children.Add(Plain("Shortcuts", T("Shortcuts and taskbar menu (optional)...", "Collegamenti e menu della barra (facoltativo)..."), () => { Show(Page.Shortcuts); return Task.CompletedTask; }));
+            _shortcutsEntry = Plain("Shortcuts", T("Shortcuts and taskbar menu (optional)...", "Collegamenti e menu della barra (facoltativo)..."), () => { Show(Page.Shortcuts); return Task.CompletedTask; });
+            _settingsPage.Children.Add(_shortcutsEntry);
         }
 
         private ToggleSwitch Toggle(string id, string header)
@@ -280,20 +281,57 @@ namespace PaRuX.Views
         // ---- pages ------------------------------------------------------------------------------------------------------------
         private void Show(Page page)
         {
+            if (_disposed) return;
+            var anchor = PlayniteLauncherFocusPolicy.ForTransition(_page, page);
             _page = page;
+            _focusEpoch++;
             _home.Visibility = page == Page.Home ? Visibility.Visible : Visibility.Collapsed;
             _settingsPage.Visibility = page == Page.Settings ? Visibility.Visible : Visibility.Collapsed;
             _shortcutsPage.Visibility = page == Page.Shortcuts ? Visibility.Visible : Visibility.Collapsed;
             _rows.Visibility = page == Page.Home ? Visibility.Visible : Visibility.Collapsed;
             _titleBack(IsOnSubPage);
             if (page == Page.Shortcuts) _ = PreviewShortcutsAsync();
-            // The pad (or keyboard) must land on something sensible on the new page.
+            QueueFocus(anchor);
+            if (page == Page.Home) _ = RefreshAsync();
+        }
+
+        private void QueueFocus(PlayniteLauncherFocusAnchor anchor, bool rescueOnly = false)
+        {
+            int epoch = _focusEpoch;
             _queue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
-                StackPanel target = page == Page.Home ? _home : page == Page.Settings ? _settingsPage : _shortcutsPage;
+                bool hasValidFocus = rescueOnly && !_disposed && epoch == _focusEpoch && IsUsableFocus(CurrentFocus());
+                if (!PlayniteLauncherFocusPolicy.ShouldApply(epoch, _focusEpoch, _disposed, rescueOnly, hasValidFocus)) return;
+
+                Control? preferred = anchor switch
+                {
+                    PlayniteLauncherFocusAnchor.SettingsTile => _settingsButton,
+                    PlayniteLauncherFocusAnchor.ShortcutsEntry => _shortcutsEntry,
+                    _ => null
+                };
+                if (preferred is not null && IsUsableFocus(preferred) && preferred.Focus(FocusState.Programmatic)) return;
+
+                StackPanel target = _page == Page.Home ? _home : _page == Page.Settings ? _settingsPage : _shortcutsPage;
                 (FocusManager.FindFirstFocusableElement(target) as Control)?.Focus(FocusState.Programmatic);
             });
-            if (page == Page.Home) _ = RefreshAsync();
+        }
+
+        private DependencyObject? CurrentFocus() => _root.XamlRoot is { } root
+            ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
+
+        private static bool IsInside(DependencyObject? element, DependencyObject ancestor)
+        {
+            for (var current = element; current is not null; current = VisualTreeHelper.GetParent(current))
+                if (ReferenceEquals(current, ancestor)) return true;
+            return false;
+        }
+
+        private static bool IsUsableFocus(DependencyObject? element)
+        {
+            if (element is not UIElement { XamlRoot: not null }) return false;
+            for (var current = element; current is not null; current = VisualTreeHelper.GetParent(current))
+                if (current is UIElement { Visibility: Visibility.Collapsed } or Control { IsEnabled: false }) return false;
+            return true;
         }
 
         private void SetMessage(string text) { if (!_disposed) _message.Text = text; }
@@ -387,6 +425,10 @@ namespace PaRuX.Views
             if (!string.IsNullOrEmpty(se.LastError)) Row("Error", "warn", T("Last problem", "Ultimo problema"), se.LastError);
 
             bool missing = !c.Detected || c.Skipped;
+            // The first Home focus can be in setup before detection completes. Never steal
+            // focus from another still-usable control (including the dialog Close button).
+            bool setupWillHideFocusedControl = !missing && _page == Page.Home
+                && _setup.Visibility == Visibility.Visible && IsInside(CurrentFocus(), _setup);
             _setup.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
             _skip.Content = c.Skipped ? T("Use Playnite again", "Usa di nuovo Playnite") : T("Skip Playnite", "Salta Playnite");
             _switch.Visibility = !missing && se.PaRuXLaunchedPlaynite ? Visibility.Visible : Visibility.Collapsed;
@@ -396,6 +438,8 @@ namespace PaRuX.Views
                                        "Playnite non è stato trovato. Cerca di nuovo, indica la tua copia, installa la versione ufficiale o salta.")
                                    : T("Ready. Pick Console, Desktop, Streaming or Settings.", "Pronto. Scegli Console, Desktop, Streaming o Impostazioni."));
             SetBusy(_busy);
+            if (setupWillHideFocusedControl)
+                QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true);
 
             _applying = true;
             try
