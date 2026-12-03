@@ -412,7 +412,8 @@ ON CONFLICT(alias) DO UPDATE SET
                 // Journal the paths first: from here until the manifest commit the graph and the manifest
                 // may disagree, and a crash/cancel must not let a later hash comparison hide that.
                 RecordPending(repository.Alias, graphChangedPaths);
-                _index.ReindexFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved, cancellationToken);
+                _index.ReindexVerifiedFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved,
+                    cancellationToken, path => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null);
             }
 
             synced = DateTime.UtcNow;

@@ -269,6 +269,16 @@ public sealed class RepoIndexService
         IEnumerable<string> relativePaths,
         IEnumerable<string>? removedRelativePaths = null,
         CancellationToken cancellationToken = default)
+        => ReindexFilesCore(repoRoot, relativePaths, removedRelativePaths, cancellationToken, null);
+
+    internal void ReindexVerifiedFiles(string repoRoot, IEnumerable<string> relativePaths,
+        IEnumerable<string> removedRelativePaths, CancellationToken cancellationToken,
+        Func<string, string?> expectedHash)
+        => ReindexFilesCore(repoRoot, relativePaths, removedRelativePaths, cancellationToken, expectedHash);
+
+    private void ReindexFilesCore(string repoRoot, IEnumerable<string> relativePaths,
+        IEnumerable<string>? removedRelativePaths, CancellationToken cancellationToken,
+        Func<string, string?>? expectedHash)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_indexedFileLoadCounterGate) _indexedFilePathsLoadedForTest.Clear();
@@ -334,8 +344,11 @@ public sealed class RepoIndexService
                 continue;
             }
 
-            string? currentContentHash = ComputeContentHash(root, relativePath);
-            if (currentContentHash == null || !string.Equals(storedContentHash, currentContentHash, StringComparison.Ordinal))
+            string? currentContentHash = expectedHash == null
+                ? ComputeContentHash(root, relativePath)
+                : expectedHash(relativePath) ?? throw SnapshotChanged();
+            if (currentContentHash == null || !string.Equals(storedContentHash, currentContentHash,
+                expectedHash == null ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))
                 changed.Add(relativePath);
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -366,7 +379,8 @@ public sealed class RepoIndexService
             foreach (ContextEntityDto fileEntity in historyFiles)
             {
                 string path = fileEntity.Name.Replace('\\', '/');
-                if (changed.Contains(path) || removed.Contains(path)) continue;
+                if (changed.Contains(path) || removed.Contains(path)
+                    || (expectedHash != null && expectedHash(path) == null)) continue;
                 RecordIndexedFilePathLoadedForTest(path);
                 changed.Add(path);
                 seedFileEntities[path] = fileEntity;
@@ -393,9 +407,11 @@ public sealed class RepoIndexService
         {
             cancellationToken.ThrowIfCancellationRequested();
             history.TryGetValue(relativePath, out FileHistoryEvidence? fileHistory);
-            if (IndexFileInternal(repoRoot, root, relativePath, fileHistory, out _, cancellationToken) == null)
+            string? expected = expectedHash == null ? null : expectedHash(relativePath) ?? throw SnapshotChanged();
+            if (IndexFileInternal(repoRoot, root, relativePath, fileHistory, out _, cancellationToken, expected) == null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (expected != null) throw SnapshotChanged();
                 RemoveFileIndex(repoRoot, relativePath);
             }
             AfterFileProjectedForTest?.Invoke(relativePath);
@@ -448,7 +464,7 @@ public sealed class RepoIndexService
         string relativePath,
         FileHistoryEvidence? history,
         out int symbolCount,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? expectedHash = null)
     {
         ct.ThrowIfCancellationRequested();
         symbolCount = 0;
@@ -457,11 +473,31 @@ public sealed class RepoIndexService
         string[] lines;
         try
         {
-            if (new FileInfo(fullPath).Length > MaximumIndexedFileBytes) return null;
-            content = File.ReadAllBytes(fullPath);
-            ct.ThrowIfCancellationRequested();
-            if (content.LongLength > MaximumIndexedFileBytes) return null;
-            lines = DecodeLines(content);
+            if (expectedHash == null)
+            {
+                if (new FileInfo(fullPath).Length > MaximumIndexedFileBytes) return null;
+                content = File.ReadAllBytes(fullPath);
+                ct.ThrowIfCancellationRequested();
+                if (content.LongLength > MaximumIndexedFileBytes) return null;
+            }
+            else
+            {
+                using FileStream stream = new(fullPath, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+                long length = stream.Length;
+                if (length > MaximumIndexedFileBytes) return null;
+                content = new byte[(int)length];
+                int offset = 0;
+                while (offset < content.Length)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int read = stream.Read(content.AsSpan(offset, Math.Min(64 * 1024, content.Length - offset)));
+                    if (read == 0) return null;
+                    offset += read;
+                }
+                ct.ThrowIfCancellationRequested();
+                if (stream.ReadByte() != -1) return null;
+            }
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -472,8 +508,16 @@ public sealed class RepoIndexService
             throw new IOException("Could not read repository file for indexing: " + relativePath, ex);
         }
 
+        if (expectedHash != null &&
+            !string.Equals(expectedHash, Convert.ToHexString(SHA256.HashData(content)), StringComparison.OrdinalIgnoreCase))
+            throw SnapshotChanged();
+        ct.ThrowIfCancellationRequested();
+        lines = DecodeLines(content);
         return ProjectFileContent(repoRoot, relativePath, fullPath, content, lines, history, out symbolCount, ct);
     }
+
+    private static IOException SnapshotChanged() =>
+        new("A repository file changed during indexing. Run synchronization again to refresh the snapshot.");
 
     private IndexedFile ProjectFileContent(string repoRoot, string relativePath, string fullPath, byte[] content,
         string[] lines, FileHistoryEvidence? history, out int symbolCount, CancellationToken ct = default,
