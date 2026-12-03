@@ -1,4 +1,6 @@
+using DocumentFormat.OpenXml.Packaging;
 using PaRuX.Contracts;
+using X = DocumentFormat.OpenXml.Spreadsheet;
 using PaRuX.Server.DesktopIntegration;
 using Xunit;
 
@@ -104,6 +106,53 @@ public sealed class WorkbookEditProposalTests : IDisposable
         Assert.NotEqual(results[0].Path, results[1].Path);
         Assert.All(results, r => Assert.True(File.Exists(r.Path)));
         Assert.All(results, r => Assert.True(new FileInfo(r.Path).Length > 0));
+    }
+    [Theory]
+    [InlineData("missing-id", "An edited sheet is not linked to a worksheet.")]
+    [InlineData("missing-part", "An edited sheet is not linked to a worksheet.")]
+    [InlineData("ambiguous", "An edited sheet name is ambiguous.")]
+    public async Task IncompleteWorksheetIsReportedWithoutChangingSourceOrBlockingFollowup(string issue, string message)
+    {
+        string path = Path.Combine(_dir, "incomplete.xlsx");
+        File.Copy(Path.Combine(_dir, "source.xlsx"), path);
+        using (var workbook = SpreadsheetDocument.Open(path, true))
+        {
+            var part = workbook.WorkbookPart!;
+            var sheets = part.Workbook!.Sheets!;
+            var sheet = sheets.Elements<X.Sheet>().Single();
+            if (issue == "missing-id")
+                sheet.Id = null;
+            else if (issue == "missing-part")
+                sheet.Id = "rIdRetiredWorksheet";
+            else
+                sheets.Append(new X.Sheet { Name = "sheet1", SheetId = 2, Id = sheet.Id!.Value });
+        }
+        byte[] source = File.ReadAllBytes(path);
+        var exception = Assert.Throws<InvalidDataException>(() =>
+            _proposals.Propose("chat", "incomplete.xlsx", "result.xlsx", Patch(), CancellationToken.None));
+        Assert.Equal(message, exception.Message);
+
+        var tool = new DocumentWriteTools(_documents);
+        const string args = """
+            {"sourceFileName":"incomplete.xlsx","fileName":"result.xlsx","sheets":[{"name":"Sheet1","structuredCells":[{"reference":"A1","value":"new","dataType":"string"}]}]}
+            """;
+        var failure = await tool.CallAsync(DocumentWriteTools.EditWorkbookToolName, args, CancellationToken.None, _proposals, "chat", "turn");
+        Assert.Equal("Document tool failed: " + message, failure);
+        Assert.Empty(_proposals.List("chat"));
+        Assert.False(File.Exists(Path.Combine(_dir, "result.xlsx")));
+        Assert.Equal(source, File.ReadAllBytes(path));
+
+        var followup = _proposals.Propose("chat", "source.xlsx", "result.xlsx", Patch(), CancellationToken.None);
+        Assert.Equal(followup.Id, Assert.Single(_proposals.List("chat")).Id);
+    }
+    [Fact]
+    public void MissingConversationCannotConsumeAnExistingProposal()
+    {
+        var proposal = _proposals.Propose("chat", "source.xlsx", "result.xlsx", Patch(), CancellationToken.None);
+        Assert.False(_proposals.Delete(null!, proposal.Id));
+        Assert.Throws<KeyNotFoundException>(() => _proposals.Save(null!, proposal.Id));
+        Assert.Equal(proposal.Id, Assert.Single(_proposals.List("chat")).Id);
+        Assert.False(File.Exists(Path.Combine(_dir, "result.xlsx")));
     }
     public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
 }

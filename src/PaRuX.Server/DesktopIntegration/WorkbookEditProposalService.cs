@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -19,7 +20,7 @@ public sealed class WorkbookEditProposalService
         byte[] Candidate, WorkbookEditProposal Preview, DateTime Expires, string TurnId, bool Ready);
 
     public WorkbookEditProposalService(DocumentWriteService documents) => _documents = documents;
-    public static bool ValidConversation(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 128 && !value.Any(char.IsControl);
+    public static bool ValidConversation([NotNullWhen(true)] string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 128 && !value.Any(char.IsControl);
 
     public WorkbookEditProposal Propose(string conversation, string sourceName, string outputName, WorkbookContent patch, CancellationToken ct, string? turnId = null)
     {
@@ -83,14 +84,14 @@ public sealed class WorkbookEditProposalService
     }
     public bool Delete(string conversation, string id)
     {
-        lock (_gate) { Prune(); return _pending.TryGetValue(conversation ?? "", out var p) && p.Preview.Id == id && p.Ready && _pending.Remove(conversation); }
+        lock (_gate) { Prune(); return ValidConversation(conversation) && _pending.TryGetValue(conversation, out var p) && p.Preview.Id == id && p.Ready && _pending.Remove(conversation); }
     }
     public DocumentWriteResult Save(string conversation, string id)
     {
         lock (_gate)
         {
             Prune();
-            if (!_pending.TryGetValue(conversation ?? "", out var p) || p.Preview.Id != id || !p.Ready) throw new KeyNotFoundException();
+            if (!ValidConversation(conversation) || !_pending.TryGetValue(conversation, out var p) || p.Preview.Id != id || !p.Ready) throw new KeyNotFoundException();
             if (!string.Equals(Path.GetFullPath(_documents.OutputFolder), p.Folder, PaRuXPathSafety.PathComparison)) throw new InvalidOperationException("Output folder changed; propose again.");
             RejectReparse(p.Folder); RejectReparse(p.SourcePath);
             using var sourceFile = OpenSource(p.SourcePath);
@@ -159,20 +160,26 @@ public sealed class WorkbookEditProposalService
         using var stream = new MemoryStream(bytes, writable: false);
         using var document = SpreadsheetDocument.Open(stream, false);
         var part = document.WorkbookPart ?? throw new InvalidDataException("Workbook has no workbook part.");
-        var sheets = part.Workbook.Sheets?.Elements<X.Sheet>().ToList() ?? new();
+        var workbook = part.Workbook ?? throw new InvalidDataException("Workbook has no workbook content.");
+        var sheets = workbook.Sheets?.Elements<X.Sheet>().ToList() ?? new();
         var values = new List<string>();
         var indexes = new Dictionary<string, Dictionary<string, X.Cell>>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in cells)
         {
-            var sheet = sheets.SingleOrDefault(s => string.Equals(s.Name?.Value, item.Sheet, StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidDataException("Every edited sheet must already exist.");
             if (!indexes.TryGetValue(item.Sheet, out var index))
             {
-                var ws = (WorksheetPart)part.GetPartById(sheet.Id!);
+                var matches = sheets.Where(s => string.Equals(s.Name?.Value, item.Sheet, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                if (matches.Length == 0) throw new InvalidDataException("Every edited sheet must already exist.");
+                if (matches.Length > 1) throw new InvalidDataException("An edited sheet name is ambiguous.");
+                var relationship = matches[0].Id?.Value;
+                if (string.IsNullOrWhiteSpace(relationship) || !part.TryGetPartById(relationship, out var relatedPart)
+                    || relatedPart is not WorksheetPart ws)
+                    throw new InvalidDataException("An edited sheet is not linked to a worksheet.");
+                var worksheet = ws.Worksheet ?? throw new InvalidDataException("An edited worksheet has no content.");
                 var wanted = cells.Where(c => string.Equals(c.Sheet, item.Sheet, StringComparison.OrdinalIgnoreCase))
                     .Select(c => c.Cell.Reference).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 index = new Dictionary<string, X.Cell>(StringComparer.OrdinalIgnoreCase);
-                foreach (var existing in ws.Worksheet.Descendants<X.Cell>())
+                foreach (var existing in worksheet.Descendants<X.Cell>())
                     if (existing.CellReference?.Value is string reference && wanted.Contains(reference))
                         index.TryAdd(reference, existing);
                 indexes.Add(item.Sheet, index);
