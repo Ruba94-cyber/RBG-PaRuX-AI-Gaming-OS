@@ -196,6 +196,11 @@ namespace PaRuX.Services
             SendAsync<object>(HttpMethod.Post,
                 "/api/v1/gaming/mods/drop-in/remove", request, ct);
 
+        public Task<GamingCallResult<GameModDropInReceiptDto>> RestoreGameModPackageBackupAsync(
+            GameModDropInRestoreRequest request, CancellationToken ct = default) =>
+            SendAsync<GameModDropInReceiptDto>(HttpMethod.Post,
+                "/api/v1/gaming/mods/drop-in/restore-backup", request, ct);
+
         /// <summary>Use PaRuX local image inference to generate a Minecraft Java 64x64 skin draft.</summary>
         public Task<GamingCallResult<GameSkinDraftDto>> GenerateMinecraftSkinAsync(
             GameSkinDraftRequest request, CancellationToken ct = default) =>

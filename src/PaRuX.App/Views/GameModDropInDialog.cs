@@ -264,8 +264,13 @@ internal static class GameModDropInDialog
                 : T("Remove selected ZIP safely", "Rimuovi ZIP selezionato in sicurezza");
             ask.IsPrimaryButtonEnabled = closed.IsChecked == true &&
                 GameModDropInReviewPolicy.CanRemove(item.State, item.ArchiveState);
+            bool restore = item.State == "backup-only";
+            ask.SecondaryButtonText = restore
+                ? T("Restore verified ZIP", "Ripristina ZIP verificato") : T("Make verified backup", "Crea backup verificato");
             ask.IsSecondaryButtonEnabled = closed.IsChecked == true &&
-                GameModDropInReviewPolicy.CanStageBackup(item.State, item.ArchiveState, item.InstalledSha256);
+                (restore
+                    ? GameModDropInReviewPolicy.CanRestoreBackup(item.State, item.ArchiveState, item.InstalledSha256)
+                    : GameModDropInReviewPolicy.CanStageBackup(item.State, item.ArchiveState, item.InstalledSha256));
         }
 
         select.SelectionChanged += (_, _) => RefreshActions();
@@ -278,6 +283,11 @@ internal static class GameModDropInDialog
 
         if (action == ContentDialogResult.Secondary)
         {
+            if (GameModDropInReviewPolicy.CanRestoreBackup(selected.State, selected.ArchiveState, selected.InstalledSha256))
+            {
+                await RestoreVerifiedBackupAsync(root, selected);
+                return;
+            }
             if (!GameModDropInReviewPolicy.CanStageBackup(selected.State, selected.ArchiveState, selected.InstalledSha256))
                 return;
             var backup = await Client.StageGameModPackageBackupAsync(new GameModDropInArchiveRequest(
@@ -306,6 +316,35 @@ internal static class GameModDropInDialog
                     "PaRuX ha rimosso la ricevuta. Se lo ZIP registrato era ancora presente, è stata rimossa solo la copia PaRuX rimasta invariata.")
                 : remove.Error ?? T("The ZIP or folder may have changed. No unknown file was deleted.",
                     "Lo ZIP o la cartella potrebbero essere cambiati. Nessun file sconosciuto è stato eliminato."));
+    }
+
+    private static async Task RestoreVerifiedBackupAsync(XamlRoot root, GameModDropInReceiptDto reviewed)
+    {
+        var confirm = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = T("Restore this verified ZIP?", "Ripristinare questo ZIP verificato?"),
+            Content = new TextBlock
+            {
+                Text = reviewed.GameName + Environment.NewLine + reviewed.InstalledFile + Environment.NewLine + Environment.NewLine +
+                    T("PaRuX will recreate only the missing ZIP from its verified backup. It will not replace any file or start the game. The backup remains available.",
+                        "PaRuX ricreerà solo lo ZIP assente dalla copia verificata. Non sostituirà alcun file e non avvierà il gioco. Il backup resterà disponibile."),
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = T("Restore ZIP", "Ripristina ZIP"),
+            CloseButtonText = T("Cancel", "Annulla"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+        var result = await Client.RestoreGameModPackageBackupAsync(new GameModDropInRestoreRequest(
+            reviewed.Id, reviewed.InstalledSha256, Consent: true, OfflineGameClosedConfirmed: true));
+        bool restored = result.Succeeded && GameModDropInReviewPolicy.IsConfirmedRestore(reviewed, result.Value);
+        await MessageAsync(root, restored ? T("Verified ZIP restored", "ZIP verificato ripristinato")
+            : T("Restore not confirmed", "Ripristino non confermato"),
+            restored ? T("The original ZIP path was restored and the backup kept. The game was not launched.",
+                "Lo ZIP è stato ripristinato nel percorso originale e il backup è stato conservato. Il gioco non è stato avviato.")
+            : T("Reopen the installed-mod list to check the ZIP and backup. The directory or game state may have changed.",
+                "Riapri l’elenco delle mod per controllare lo ZIP e il backup. La cartella o lo stato del gioco potrebbero essere cambiati."));
     }
 
     /// <summary>Receipt states arrive as stable English API tokens; the screen shows them in the UI language.</summary>

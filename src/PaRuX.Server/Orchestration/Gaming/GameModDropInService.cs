@@ -520,6 +520,108 @@ public sealed class GameModDropInService
         }
     }
 
+    /// <summary>
+    /// Restore the exact archived bytes for the reviewed receipt to an absent
+    /// target. Do not remove or overwrite installed files, the archive, or the
+    /// receipt. This does not disable a mod or start the game/loader.
+    /// </summary>
+    public GameModDropInReceiptDto RestoreBackup(GameModDropInRestoreRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!request.Consent || !ValidId(request.ReceiptId) || !ValidSha(request.InstalledSha256))
+            throw new ArgumentException("Choose a reviewed backup receipt and explicitly approve restoring its exact ZIP.");
+        RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+        lock (_gate)
+        {
+            Receipt receipt = ReadReceipts().SingleOrDefault(item => item.Id == request.ReceiptId)
+                ?? throw new InvalidOperationException("The selected recovery receipt is no longer available.");
+            if (!string.Equals(request.InstalledSha256, receipt.InstalledSha256, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(receipt.BundleSha256, receipt.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The selected recovery receipt does not match the reviewed ZIP.");
+            string executable = RequireStoppedGame(receipt.GameExecutablePath);
+            string target = RequireArchiveScope(receipt, executable);
+            string folder = Path.GetDirectoryName(target)!;
+            string archive = ArchivePath(receipt.Id);
+            string partial = Path.Combine(folder, ".parux-mod-" + receipt.Id + ".restore.partial");
+
+            RequireAbsentRestoreTarget(target);
+            RequireFinalArchive(archive);
+            byte[] verified = ReadArchiveBoundBytes(archive, receipt.InstalledSha256, MaxBundleBytes);
+            long remainingExpanded = OverlayScanBudget;
+            Overlay overlay = ValidateBundle(verified, ref remainingExpanded);
+            RequireClearRestoreConflicts(folder, overlay);
+            RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+            RequireStoppedGame(executable);
+            RequireArchiveScope(receipt, executable);
+            RequireAbsentRestoreTarget(target);
+
+            if (!TargetMayExist(partial))
+            {
+                // A fixed receipt-owned staging slot caps interrupted copies.
+                // Exclusive create protects any occupant; no cleanup deletes
+                // a potentially changed file on failure.
+                using var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write,
+                    FileShare.None, 64 * 1024, FileOptions.WriteThrough);
+                output.Write(verified);
+                output.Flush(flushToDisk: true);
+            }
+            // An interrupted exact copy can be resumed with a fresh consent.
+            // A mismatched or unsafe stage stays in place for manual review.
+            _ = ReadArchiveBoundBytes(partial, receipt.InstalledSha256, MaxBundleBytes);
+            RequireArchiveScope(receipt, executable);
+            RequireClearRestoreConflicts(folder, overlay);
+            RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+            RequireStoppedGame(executable);
+            RequireArchiveScope(receipt, executable);
+            RequireFinalArchive(archive);
+            _ = ReadArchiveBoundBytes(archive, receipt.InstalledSha256, MaxBundleBytes);
+            _ = ReadArchiveBoundBytes(partial, receipt.InstalledSha256, MaxBundleBytes);
+            RequireOffline(_gaming, request.OfflineGameClosedConfirmed);
+            RequireAbsentRestoreTarget(target);
+
+            try
+            {
+                // Same-directory publication, no overwrite even if a target
+                // appears after the last observation above.
+                File.Move(partial, target, overwrite: false);
+            }
+            catch (IOException) when (TargetMayExist(target))
+            {
+                throw new InvalidOperationException("The recorded ZIP path became occupied. No files were overwritten.");
+            }
+
+            long remaining = OverlayScanBudget;
+            var observed = ToDto(receipt, ObserveArchiveState(receipt, ref remaining));
+            if (observed is not { State: "installed", ArchiveState: "staged" })
+                throw new InvalidOperationException("Restore could not be verified after publication. Review the receipt and recovery files; nothing was overwritten.");
+            return observed;
+        }
+    }
+
+    private static void RequireAbsentRestoreTarget(string target)
+    {
+        if (ObserveEntry(target) != EntryObservation.Missing)
+            throw new InvalidOperationException("The recorded ZIP path is occupied or unsafe. Restore will not overwrite it.");
+    }
+
+    private static void RequireFinalArchive(string archive)
+    {
+        if (ObserveEntry(archive) != EntryObservation.File || TargetMayExist(archive + ".partial"))
+            throw new InvalidOperationException("A verified final recovery archive is required. Review any pending or unsafe copy.");
+    }
+
+    private void RequireClearRestoreConflicts(string folder, Overlay overlay)
+    {
+        switch (ScanWithoutCreatingReceiptDirectory(folder, overlay))
+        {
+            case OverlayScan.Duplicate:
+            case OverlayScan.Conflict:
+                throw new InvalidOperationException("A recorded ZIP already targets the same asset. Review installed mods before restoring.");
+            case OverlayScan.Unknown:
+                throw new InvalidOperationException("PaRuX could not verify the recorded ZIPs in this folder. Review installed mods before restoring.");
+        }
+    }
+
     private string ObserveArchiveState(Receipt receipt, ref long remaining)
     {
         string archive = ArchivePath(receipt.Id);

@@ -1,4 +1,5 @@
 using PaRuX.Services;
+using PaRuX.Contracts;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -35,6 +36,33 @@ public sealed class GameModDropInReviewPolicyTests
     public void Only_confirmed_live_or_absent_zips_without_backup_evidence_show_removal(
         string state, string? archiveState, bool expected) =>
         Assert.Equal(expected, GameModDropInReviewPolicy.CanRemove(state, archiveState));
+
+    [Theory]
+    [InlineData("backup-only", "staged", true)]
+    [InlineData("backup-only", "pending", false)]
+    [InlineData("backup-only", "unverified", false)]
+    [InlineData("installed", "staged", false)]
+    [InlineData("missing", "staged", false)]
+    [InlineData("unsafe", "staged", false)]
+    public void Only_verified_backup_and_absent_zip_can_offer_restore(string state, string archiveState, bool allowed)
+    {
+        Assert.Equal(allowed, GameModDropInReviewPolicy.CanRestoreBackup(state, archiveState, Hash));
+        Assert.False(GameModDropInReviewPolicy.CanRestoreBackup(state, archiveState, "unverified"));
+    }
+
+    [Fact]
+    public void Restore_confirmation_rechecks_exact_selected_receipt_and_original_path()
+    {
+        var reviewed = new GameModDropInReceiptDto("one", "Fixture", Folder, Path.Combine(Folder, "one.zip"),
+            Hash, Hash, DateTime.UnixEpoch, "backup-only", "") { ArchiveState = "staged" };
+        var confirmed = reviewed with { State = "installed" };
+        Assert.True(GameModDropInReviewPolicy.IsConfirmedRestore(reviewed, confirmed));
+        Assert.False(GameModDropInReviewPolicy.IsConfirmedRestore(reviewed, reviewed));
+        Assert.False(GameModDropInReviewPolicy.IsConfirmedRestore(reviewed, confirmed with { Id = "other" }));
+        Assert.False(GameModDropInReviewPolicy.IsConfirmedRestore(reviewed, confirmed with { ArchiveState = "none" }));
+        Assert.False(GameModDropInReviewPolicy.IsConfirmedRestore(reviewed, confirmed with { InstalledSha256 = new string('b', 64) }));
+        Assert.False(GameModDropInReviewPolicy.IsConfirmedRestore(reviewed, confirmed with { InstalledFile = Path.Combine(Folder, "other.zip") }));
+    }
 
     [Fact]
     public void Invalid_backup_hash_never_authorizes_a_stage() =>

@@ -49,6 +49,16 @@ public static class GameAssetModEndpoints
             { return MapArchiveFailure(ex); }
         }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(8_192));
 
+        app.MapPost("/api/v1/gaming/mods/drop-in/restore-backup", (
+            GameModDropInRestoreRequest request, GameModDropInService service) =>
+        {
+            try { return Results.Ok(service.RestoreBackup(request)) as IResult; }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or
+                UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or
+                FormatException or NotSupportedException or System.Security.SecurityException)
+            { return MapArchiveFailure(ex, restore: true); }
+        }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(8_192));
+
         app.MapPost("/api/v1/gaming/mods/drop-in/remove", (
             GameModDropInRemoveRequest request, GameModDropInService service) =>
         {
@@ -116,13 +126,17 @@ public static class GameAssetModEndpoints
         _ => Results.Problem("PaRuX could not safely read the reviewed mod export.")
     };
 
-    internal static IResult MapArchiveFailure(Exception ex) => ex switch
+    internal static IResult MapArchiveFailure(Exception ex, bool restore = false) => ex switch
     {
         ArgumentException => Results.BadRequest(new { error = ex.Message }),
         InvalidOperationException => Results.Conflict(new { error = ex.Message }),
         InvalidDataException or JsonException or KeyNotFoundException or FormatException or NotSupportedException
-            => Results.BadRequest(new { error = "PaRuX could not verify the installed ZIP package for backup." }),
-        _ => Results.Problem("PaRuX could not safely stage the backup. Check the installed mod receipt for recovery.")
+            => Results.BadRequest(new { error = restore
+                ? "PaRuX could not verify the archived ZIP package for restore."
+                : "PaRuX could not verify the installed ZIP package for backup." }),
+        _ => Results.Problem(restore
+            ? "PaRuX could not safely restore the backup. Review the installed mod receipt and recovery files."
+            : "PaRuX could not safely stage the backup. Check the installed mod receipt for recovery.")
     };
 
     /// <summary>A ZIP held open by another program is a retryable conflict, never a 500; the file stays.</summary>

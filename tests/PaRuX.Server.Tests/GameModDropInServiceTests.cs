@@ -810,6 +810,181 @@ public sealed class GameModDropInServiceTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(Mods));
     }
 
+    private (GameModDropInReceiptDto Receipt, string Backup, string Journal) NewBackupOnlyFixture()
+    {
+        var bundle = WriteBundle();
+        var service = Service();
+        var installed = service.Install(Request(bundle.Path, bundle.Sha));
+        service.StageDisable(ArchiveRequest(installed));
+        // Externally remove only the inert fixture to observe backup-only state.
+        File.Delete(installed.InstalledFile);
+        Assert.Equal("backup-only", Assert.Single(service.List()).State);
+        return (installed, Assert.Single(Directory.EnumerateFiles(Receipts, "*.inactive-backup")),
+            Assert.Single(Directory.EnumerateFiles(Receipts, "*.json")));
+    }
+
+    private static GameModDropInRestoreRequest RestoreRequest(GameModDropInReceiptDto receipt) =>
+        new(receipt.Id, receipt.InstalledSha256, Consent: true, OfflineGameClosedConfirmed: true);
+
+    [Fact]
+    public void Restore_recreates_exact_recorded_zip_from_verified_backup_without_changing_source_or_receipt()
+    {
+        var fixture = NewBackupOnlyFixture();
+        byte[] source = File.ReadAllBytes(fixture.Backup);
+        byte[] journal = File.ReadAllBytes(fixture.Journal);
+        string unrelated = Path.Combine(Mods, "user-owned.zip");
+        File.WriteAllText(unrelated, "unrelated inert fixture");
+        var restarted = Service();
+
+        var restored = restarted.RestoreBackup(RestoreRequest(fixture.Receipt));
+        Assert.Equal("installed", restored.State);
+        Assert.Equal("staged", restored.ArchiveState);
+        Assert.Equal(fixture.Receipt.Id, restored.Id);
+        Assert.Equal(fixture.Receipt.InstalledFile, restored.InstalledFile);
+        Assert.Equal(source, File.ReadAllBytes(restored.InstalledFile));
+        Assert.Equal(source, File.ReadAllBytes(fixture.Backup));
+        Assert.Equal(journal, File.ReadAllBytes(fixture.Journal));
+        Assert.Equal("unrelated inert fixture", File.ReadAllText(unrelated));
+        Assert.Empty(Directory.EnumerateFiles(Mods, "*.restore.partial"));
+        // A live target, even the same bytes, must not be overwritten.
+        Assert.Throws<InvalidOperationException>(() => restarted.RestoreBackup(RestoreRequest(fixture.Receipt)));
+    }
+
+    [Fact]
+    public void Restore_refuses_unreviewed_sha_consent_game_mode_or_process_without_staging()
+    {
+        var fixture = NewBackupOnlyFixture();
+        var restart = Service();
+        GameModDropInRestoreRequest request = RestoreRequest(fixture.Receipt);
+        Assert.Throws<ArgumentException>(() => restart.RestoreBackup(request with { Consent = false }));
+        Assert.Throws<ArgumentException>(() => restart.RestoreBackup(request with { OfflineGameClosedConfirmed = false }));
+        Assert.Throws<InvalidOperationException>(() => restart.RestoreBackup(request with { InstalledSha256 = new string('0', 64) }));
+        _gameRunning = true;
+        Assert.Throws<InvalidOperationException>(() => restart.RestoreBackup(request));
+        _gameRunning = false;
+        _gaming = true;
+        Assert.Throws<InvalidOperationException>(() => restart.RestoreBackup(request));
+        _gaming = false;
+        Assert.Empty(Directory.EnumerateFiles(Mods));
+        Assert.Equal("backup-only", Assert.Single(restart.List()).State);
+        Assert.True(File.Exists(fixture.Backup));
+        Assert.True(File.Exists(fixture.Journal));
+    }
+
+    [Fact]
+    public void Restore_rechecks_conflicts_with_a_different_recorded_overlay()
+    {
+        var fixture = NewBackupOnlyFixture();
+        var rival = WriteBundle(otherImage: true);
+        var installed = Service().Install(Request(rival.Path, rival.Sha));
+        byte[] before = File.ReadAllBytes(installed.InstalledFile);
+
+        var refused = Assert.Throws<InvalidOperationException>(() => Service().RestoreBackup(RestoreRequest(fixture.Receipt)));
+        Assert.Contains("same asset", refused.Message);
+        Assert.Equal(before, File.ReadAllBytes(installed.InstalledFile));
+        Assert.False(File.Exists(fixture.Receipt.InstalledFile));
+        Assert.Empty(Directory.EnumerateFiles(Mods, "*.restore.partial"));
+        Assert.True(File.Exists(fixture.Backup));
+        Assert.True(File.Exists(fixture.Journal));
+    }
+
+    [Fact]
+    public void Interrupted_restore_preserves_exact_pending_copy_and_requires_fresh_consent_for_retry()
+    {
+        var fixture = NewBackupOnlyFixture();
+        int checks = 0;
+        var interrupted = new GameModDropInService(() => false, Exports, Receipts, _ => ++checks >= 3);
+
+        Assert.Throws<InvalidOperationException>(() => interrupted.RestoreBackup(RestoreRequest(fixture.Receipt)));
+        Assert.False(File.Exists(fixture.Receipt.InstalledFile));
+        string pending = Assert.Single(Directory.EnumerateFiles(Mods, "*.restore.partial"));
+        Assert.Equal(File.ReadAllBytes(fixture.Backup), File.ReadAllBytes(pending));
+        Assert.Equal("backup-only", Assert.Single(Service().List()).State);
+        Assert.Throws<ArgumentException>(() => Service().RestoreBackup(RestoreRequest(fixture.Receipt) with { Consent = false }));
+        Assert.True(File.Exists(pending));
+
+        var restored = Service().RestoreBackup(RestoreRequest(fixture.Receipt));
+        Assert.Equal("installed", restored.State);
+        Assert.False(File.Exists(pending)); // same-directory publication, not cleanup/deletion of a mod
+        Assert.True(File.Exists(fixture.Backup));
+        Assert.True(File.Exists(fixture.Journal));
+    }
+
+    [Theory]
+    [InlineData("archive")]
+    [InlineData("pending")]
+    [InlineData("occupied")]
+    public void A_changed_backup_stage_or_target_is_not_overwritten_at_the_publish_boundary(string change)
+    {
+        var fixture = NewBackupOnlyFixture();
+        string? changed = null;
+        int checks = 0;
+        var racing = new GameModDropInService(() => false, Exports, Receipts, _ =>
+        {
+            if (++checks == 3)
+            {
+                changed = change switch
+                {
+                    "archive" => fixture.Backup,
+                    "pending" => Assert.Single(Directory.EnumerateFiles(Mods, "*.restore.partial")),
+                    _ => fixture.Receipt.InstalledFile
+                };
+                File.WriteAllText(changed, "changed inert fixture");
+            }
+            return false;
+        });
+
+        Assert.Throws<InvalidOperationException>(() => racing.RestoreBackup(RestoreRequest(fixture.Receipt)));
+        Assert.NotNull(changed);
+        Assert.Equal("changed inert fixture", File.ReadAllText(changed));
+        Assert.Equal(change == "occupied", File.Exists(fixture.Receipt.InstalledFile));
+        Assert.Single(Directory.EnumerateFiles(Mods, "*.restore.partial"));
+        Assert.True(File.Exists(fixture.Backup));
+        Assert.True(File.Exists(fixture.Journal));
+    }
+
+    [Theory]
+    [InlineData("desktop", HttpStatusCode.OK)]
+    [InlineData("browser", HttpStatusCode.Forbidden)]
+    [InlineData("paired", HttpStatusCode.Forbidden)]
+    public async Task Restore_route_is_owner_only_and_returns_verified_installed_and_staged_state(string role, HttpStatusCode expected)
+    {
+        const string endpoint = "/api/v1/gaming/mods/drop-in/restore-backup";
+        var fixture = NewBackupOnlyFixture();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(Service());
+        builder.Services.AddSingleton<GameAssetModService>(_ => throw new InvalidOperationException("Unused fixture"));
+        builder.Services.AddSingleton<LocalRuntimeService>(_ => throw new InvalidOperationException("Unused fixture"));
+        await using var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Items["PaRuXOwner"] = role;
+            await next(context);
+        });
+        app.MapGameAssetModEndpoints();
+        await app.StartAsync();
+
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>();
+        Assert.Equal(8_192L, Assert.Single(endpoints, route => route.RoutePattern.RawText == endpoint)
+            .Metadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize);
+        using var client = app.GetTestClient();
+        using var response = await client.PostAsJsonAsync(endpoint, RestoreRequest(fixture.Receipt));
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.OK)
+        {
+            var result = Assert.IsType<GameModDropInReceiptDto>(await response.Content.ReadFromJsonAsync<GameModDropInReceiptDto>());
+            Assert.Equal("installed", result.State);
+            Assert.Equal("staged", result.ArchiveState);
+            Assert.Equal(fixture.Receipt.InstalledSha256, result.InstalledSha256);
+            Assert.Equal(File.ReadAllBytes(fixture.Backup), File.ReadAllBytes(result.InstalledFile));
+        }
+        else Assert.Empty(Directory.EnumerateFiles(Mods));
+        Assert.True(File.Exists(fixture.Backup));
+        Assert.True(File.Exists(fixture.Journal));
+    }
+
     [Fact]
     public void Missing_mod_folder_can_clear_an_orphaned_receipt_after_consent()
     {

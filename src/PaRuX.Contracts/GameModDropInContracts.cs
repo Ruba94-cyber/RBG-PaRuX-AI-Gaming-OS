@@ -30,6 +30,10 @@ public sealed record GameModDropInRemoveRequest(
 public sealed record GameModDropInArchiveRequest(
     string ReceiptId, string InstalledSha256, bool Consent, bool OfflineGameClosedConfirmed);
 
+/// <summary>Owner-confirmed create-only restoration of a verified archive to its absent recorded ZIP path.</summary>
+public sealed record GameModDropInRestoreRequest(
+    string ReceiptId, string InstalledSha256, bool Consent, bool OfflineGameClosedConfirmed);
+
 public sealed record GameModDropInReceiptDto(
     string Id, string GameName, string ModFolder, string InstalledFile,
     string BundleSha256, string InstalledSha256, DateTime CreatedUtc,
