@@ -22,7 +22,10 @@ display-only projection, so do not infer Android UI or real Core behavior.
 An earlier combined assemble/lint attempt at 960 MiB failed due to Java
 heap exhaustion. The retry used the same exact source export, one worker,
 and 1536 MiB, with separate assemble/lint invocations. No package was
-signed, installed, launched, published or paired. This record does not
-yet assert an independent byte-identical rebuild of this revision; the
-older [pairing APK](ANDROID_PAIRING_UNSIGNED_2026-12-03.md) had a different
-source stamp, SHA-256 and separate reproducibility/advisory evidence.
+signed, installed, launched, published or paired. A separate, clean Git export of the same source emitted a byte-identical
+APK with the same SHA-256 using the same cached toolchain and no Gradle
+build cache. The first attempt in that second tree lost its Gradle daemon;
+a new invocation resumed only its own local intermediates, not outputs
+from the first tree. This is reproducibility within the available toolchain,
+not an independent environment or device. The older [pairing APK](ANDROID_PAIRING_UNSIGNED_2026-12-03.md)
+has a different source stamp, SHA-256 and separate advisory evidence.
