@@ -6,6 +6,8 @@ not a desktop, native package, real game/controller or connected-provider run.
 
 | Check | Source | Outcome |
 |---|---|---|
+| RAG visibility and workbook lifetime regression | `31416feb` | **171 PASS / 0 FAIL / 0 SKIP** in matched compiled Linux: exact/ANN/LKS/reranking, source and folder ownership, archive migration, and workbook expiry. No Windows or provider acceptance. |
+| Workbook review monotonic expiry | `31416feb` | **28 PASS / 0 FAIL / 0 SKIP** in compiled Linux including exact expiry, clock jumps, no expiry extension on turn completion and default singleton DI. Real Excel/WinUI NOT RUN. |
 | Nested archive PPTX visibility and exact cache upgrade | `d2686e8f` | **27 PASS / 0 FAIL / 0 SKIP** compiled Linux using ordinary real OpenXML and SQLite. Hidden/unlisted slide text omitted; all three old archive markers withheld, untouched raw cache for failed/canceled refresh and normal successful rescan. Real Office/native Windows and hidden shape behavior NOT RUN. |
 | Legacy nested PowerPoint listing-only | `480edcd6` | **22 PASS / 0 FAIL / 0 SKIP** in selected archive and SQLite checks. The original member is not opened, its file name may be listed, and extraction guidance is separate from searchable text. No legacy decoder or native containment. |
 | Portable packaging and evidence tooling | Scoped sources through `2c7d3285` | **56 Python PASS** across release dashboard, branch evidence, package collectors, unsigned/signed APK preflight, exact Maven advisory evidence and FPS calculation fixtures. No install, native hardware, real signing or package lifecycle claimed. |

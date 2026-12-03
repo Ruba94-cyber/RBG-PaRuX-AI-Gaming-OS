@@ -37,6 +37,15 @@ Work already integrated and validated in selected scopes:
   replaced pairing (133 JVM passes and an [unsigned technical APK](docs/validation/ANDROID_PAIRING_UNSIGNED_2026-12-03.md)
   from exact `1a2bec71`); actual paired PCs and phone still require validation.
 
+- Model Hub Start refresh no longer writes roles. Setup can explicitly choose an
+  installed Chat model and only confirms the exact assignment reported by Core.
+  The picker does not download or run verification automatically.
+- Fresh nested PPTX indexing follows declared, non-hidden slides. The
+  previous archive cache versions are withheld from search without deleting
+  source files or resetting the index; a successful authorized rescan replaces
+  old extracts. Legacy binary .ppt remains listing-only. The latest expiry
+  fix uses elapsed time for local workbook approval.
+
 Use [test results](docs/TEST_RESULTS.md) for exact counts and failures. The
 five-pattern managed coverage is **2,884/3,562 (80.96%)**, below 90%.
 The pinned Linux run at `27620511` attempted all 174 shards; 131 admitted failures
