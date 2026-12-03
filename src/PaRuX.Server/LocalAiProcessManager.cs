@@ -2003,7 +2003,7 @@ public sealed class LocalAiProcessManager
         {
             // Remember the failure so every following message does not wait for another GPU timeout.
             CorporateGpuBackendPolicy.MarkFailed(model);
-            _lastLaunchPlanExplanation = "GPU launch failed; fell back to the CPU engine.";
+            _lastLaunchPlanExplanation = "GPU launch failed; CPU fallback requires a fresh memory check.";
         }
         return (attempt, " GPU start failed (" + FirstLine(attempt.Message) + "); running on the CPU engine instead.");
     }
@@ -2149,10 +2149,9 @@ public sealed class LocalAiProcessManager
         }
         string? portRefusal = ChooseTextPortForLaunch();
         if (portRefusal != null) return new RuntimeResult(false, portRefusal);
-        int idleUnloadSeconds = CorporateCpuMemoryPlanner.IdleUnloadSeconds(memory);
         // Corporate only: try the bundled, hash-pinned Vulkan engine first when an adapter is usable and IT has not disabled
         // it. Any failure (no driver, VM without GPU, allocation error, timeout, implausible output) stops that process and
-        // continues below with the validated CPU launch, which was already admitted by the CPU memory plan above.
+        // falls back only after the same selected model is admitted by a fresh CPU memory check.
         string gpuNotice = string.Empty;
         bool fallbackReported = false;
         var launchTrace = new List<string>();
@@ -2183,8 +2182,33 @@ public sealed class LocalAiProcessManager
                 if (ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server") && !StopText())
                     return new RuntimeResult(false, gpuResult.Message
                         + " The Vulkan runtime did not stop, so the CPU fallback was not started.");
+
+                // Vulkan may have spent its full startup budget waiting for readiness. The
+                // old RAM sample is not authority to launch another process after that wait.
+                ct.ThrowIfCancellationRequested();
+                const string notStarted = "The Vulkan start failed and the CPU fallback was not started. ";
+                RuntimeResult RefuseCpu(string reason)
+                {
+                    launchTrace.Add("Corporate CPU: not started (fresh memory admission failed)");
+                    _lastTextLaunchTrace = launchTrace.ToArray();
+                    _lastLaunchPlanExplanation = notStarted + reason;
+                    return new RuntimeResult(false, _lastLaunchPlanExplanation);
+                }
+
+                ram = CorporateRamSnapshot();
+                try { memory = CorporateCpuMemoryPlanner.ForModel(model, ram, memoryCeiling); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                    or ArgumentException or NotSupportedException)
+                {
+                    return RefuseCpu("The selected model footprint could not be measured safely. No model was changed.");
+                }
+                ct.ThrowIfCancellationRequested();
+                if (!memory.Fits)
+                    return RefuseCpu(CorporateCpuMemoryPlanner.Shortfall(memory, ram, memoryCeiling));
+                _lastLaunchPlanExplanation = "GPU launch failed; the same model passed the fresh CPU memory check.";
             }
         }
+        int idleUnloadSeconds = CorporateCpuMemoryPlanner.IdleUnloadSeconds(memory);
         List<string> args = BuildCorporateCpuArguments(model, TextPort, Environment.ProcessorCount,
             memory.ContextTokens, idleUnloadSeconds);
         string exe = Path.Combine(runtime, LocalAiPaths.LlamaServerExecutable);

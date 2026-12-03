@@ -7,8 +7,8 @@ namespace PaRuX.Server.Tests;
 
 /// <summary>
 /// Corporate Lite ships the pinned Vulkan engine next to the validated CPU engine. These tests pin the contract:
-/// Vulkan only when present AND an adapter exists AND IT has not disabled it; any Vulkan failure falls back to the CPU
-/// engine, observably; the memory admission counts the GPU's shared memory against the same RAM budget; and the package
+/// Vulkan only when present AND an adapter exists AND IT has not disabled it; a failed Vulkan launch can fall back to CPU
+/// only when fresh memory admits it; GPU shared memory counts against the same RAM budget; and the package
 /// builder/verifier carry the pinned runtime. Test parallelization is disabled assembly-wide, so the process environment
 /// variables used here are restored in Dispose without racing another test.
 /// </summary>
@@ -285,6 +285,8 @@ public sealed class CorporateGpuBackendTests : IDisposable
         Assert.True(IsVulkan(launches[0]));
         Assert.False(IsVulkan(launches[1]));
         Assert.DoesNotContain("--device", launches[1].Args);
+        Assert.Equal(launches[0].Args[launches[0].Args.ToList().IndexOf("--model") + 1],
+            launches[1].Args[launches[1].Args.ToList().IndexOf("--model") + 1]);
         Assert.Equal(launches[0].Args[launches[0].Args.ToList().IndexOf("--port") + 1],
             launches[1].Args[launches[1].Args.ToList().IndexOf("--port") + 1]);
         Assert.Contains("GPU start failed", result.Message);
@@ -297,6 +299,37 @@ public sealed class CorporateGpuBackendTests : IDisposable
         var again = await manager.StartTextAsync(CancellationToken.None, intent: TextStartIntent.ForcedRestart);
         Assert.True(again.Success, again.Message);
         Assert.All(launches, l => Assert.False(IsVulkan(l)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_vulkan_start_does_not_launch_cpu_against_stale_startup_memory(bool unknownAfterVulkan)
+    {
+        bool vulkanFailed = false;
+        var (manager, launches) = Prepare(true, GpuInventoryFixtures.Inventory(GpuInventoryFixtures.Nvidia()), kind =>
+        {
+            if (kind != "vulkan") return true;
+            vulkanFailed = true;
+            return false;
+        });
+        int samplesAfterFailure = 0;
+        manager.CorporateRamSnapshot = () =>
+        {
+            if (!vulkanFailed) return SystemRamSnapshot.TryCreate(32 * GiB, 24 * GiB);
+            samplesAfterFailure++;
+            return unknownAfterVulkan ? null : SystemRamSnapshot.TryCreate(8 * GiB, GiB / 2);
+        };
+
+        var result = await manager.StartTextAsync(CancellationToken.None);
+        Assert.False(result.Success);
+        Assert.Equal(1, samplesAfterFailure);
+        Assert.True(IsVulkan(Assert.Single(launches))); // no second launch of any kind
+        Assert.Contains("CPU fallback was not started", result.Message, StringComparison.Ordinal);
+        Assert.Contains(unknownAfterVulkan ? "could not be measured safely" : "Not enough free memory",
+            result.Message, StringComparison.Ordinal);
+        Assert.Contains(manager.LastTextLaunchTrace, line => line.Contains("Vulkan0: failed", StringComparison.Ordinal));
+        Assert.Contains(manager.LastTextLaunchTrace, line => line == "Corporate CPU: not started (fresh memory admission failed)");
     }
 
     [Fact]
