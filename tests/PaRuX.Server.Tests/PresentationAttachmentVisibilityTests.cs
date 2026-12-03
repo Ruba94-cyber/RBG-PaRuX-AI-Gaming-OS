@@ -12,7 +12,7 @@ public sealed class PresentationAttachmentVisibilityTests
 {
     [Theory]
     [InlineData(false, "eml-visible-attachments-v2")]
-    [InlineData(true, "archive-visible-attachments-v6")]
+    [InlineData(true, ArchiveExtractor.CurrentName)]
     public void Ordinary_email_attachment_keeps_visible_notes_and_excludes_hidden_slide_content(
         bool nestedInArchive, string expectedExtractionVersion)
     {

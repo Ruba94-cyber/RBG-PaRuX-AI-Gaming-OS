@@ -1,5 +1,6 @@
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using SharpCompress.Archives;
 using SharpCompress.Archives.SevenZip;
 using SharpCompress.Readers;
@@ -27,7 +28,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal const string TypedMembersName = "archive-typed-members-v3";
     internal const string VisibleSlidesName = "archive-visible-presentation-v4";
     internal const string VisibleShapesName = "archive-visible-shapes-v5";
-    internal const string CurrentName = "archive-visible-attachments-v6";
+    internal const string SafeListingName = "archive-visible-attachments-v6";
+    internal const string CurrentName = "archive-visible-legacy-slides-v7";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
@@ -55,8 +57,80 @@ internal sealed class ArchiveExtractor : StreamExtractor
         return parts.Count == 0 ? null : string.Join("/", parts);
     }
 
-    public override void Read(Stream stream, string fileName, ExtractionSink sink) =>
+    // v6 is already safe. Revisit only potential newly supported root ZIPs on
+    // an ordinary owner-authorized scan without excluding old safe rows from search.
+    internal static bool HasAdditiveRefresh(string path, long length, string? storedExtractor) =>
+        storedExtractor == SafeListingName && IsSmallZipCandidate(path, length);
+
+    private static bool IsSmallZipCandidate(string path, long length) =>
+        length is > 0 and <= LegacyPptStoredZipMemberProof.MaximumZipBytes &&
+        Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase);
+
+    public override void Read(Stream stream, string fileName, ExtractionSink sink)
+    {
+        if (sink.ArchiveDepth == 0 && sink.Prefix == null && sink.ArchiveMemberPath.IsDefaultOrEmpty &&
+            stream.CanSeek && IsSmallZipCandidate(fileName, stream.Length) && TryReadLegacySlides(stream, fileName, sink))
+            return;
         ReadMembers(fileName, sink, visit => Walk(stream, fileName, sink, visit));
+    }
+
+    private static bool TryReadLegacySlides(Stream stream, string fileName, ExtractionSink sink)
+    {
+        sink.Ct.ThrowIfCancellationRequested();
+        long length = stream.Length;
+        if (length <= 0 || length > LegacyPptStoredZipMemberProof.MaximumZipBytes ||
+            length > sink.Limits.MaxStructuredFileBytes)
+            return false;
+
+        // Only this whole, owned ZIP snapshot is proved. Do not query or open
+        // a generic ZIP member: that cannot establish this STORED subset.
+        stream.Position = 0;
+        var bytes = new byte[(int)length];
+        for (int read = 0; read < bytes.Length;)
+        {
+            sink.Ct.ThrowIfCancellationRequested();
+            int copied = stream.Read(bytes, read, Math.Min(4096, bytes.Length - read));
+            if (copied == 0) return false;
+            read += copied;
+        }
+        if (stream.Length != length) return false;
+        sink.Ct.ThrowIfCancellationRequested();
+        var status = LegacyPptStoredZipTextProof.Read(bytes, LegacyPptStoredZipTextProof.MaximumSlides,
+            LegacyPptStoredZipTextProof.MaximumAggregateCharacters, out var proof, sink.Ct);
+        if (status != LegacyPptRevisionStatus.Proven || proof == null) return false;
+
+        var slides = proof.Slides.Where(slide => !string.IsNullOrWhiteSpace(slide.Text)).ToArray();
+        if (slides.Length == 0) return false;
+        long cost = slides.Sum(slide => (long)slide.Text.Length + 1) + proof.MemberName.Length + 1;
+        if (!sink.FitsWholeBatch(cost))
+        {
+            sink.Truncated = true;
+            return false;
+        }
+
+        // Include the usual filename-only listing, but never let it inherit a
+        // typed member or slide citation. A whole proven batch is published, or no body.
+        try
+        {
+            sink.Prefix = fileName + "!" + proof.MemberName;
+            sink.ArchiveMemberPath = [proof.MemberName];
+            foreach (var slide in slides)
+                sink.Block(slide.Text, slide: slide.Ordinal);
+            sink.Prefix = fileName;
+            sink.ArchiveMemberPath = [];
+            sink.Section("contents");
+            sink.Line(proof.MemberName);
+            sink.Section(null);
+            sink.Ct.ThrowIfCancellationRequested();
+            sink.ProvenSnapshotSha256 = Convert.ToHexString(SHA256.HashData(bytes));
+            return true;
+        }
+        finally
+        {
+            sink.Prefix = null;
+            sink.ArchiveMemberPath = [];
+        }
+    }
 
     internal static void ReadMembers(string fileName, ExtractionSink sink, Action<Func<Item, bool>> walk)
     {
@@ -98,8 +172,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
                 listing.Add(legacyPpt || it.Size < 0 ? safe : safe + " (" + it.Size + " bytes)");
             else sink.Truncated = true;
 
-            // Legacy slide/edit visibility is not proved by the binary reader. Classify
-            // before reader selection and before any call to the member's Open callback.
+            // The generic container walk cannot prove legacy slide visibility or
+            // STORED admission. Never call this legacy member's Open callback.
             if (legacyPpt)
             {
                 legacyPptListed++;

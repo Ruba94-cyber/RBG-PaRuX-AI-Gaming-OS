@@ -25,6 +25,7 @@ internal sealed class ExtractionSink
     /// <summary>The character budget is used up: nothing more can be added.</summary>
     public bool Exhausted { get; private set; }
     public string? Note { get; set; }
+    internal string? ProvenSnapshotSha256 { get; set; }
 
     /// <summary>Virtual path or chapter prefix put in front of every heading (archives, EPUB chapters).</summary>
     private string? _prefix;
@@ -48,6 +49,11 @@ internal sealed class ExtractionSink
     public long ExpandedBytes { get; set; }
 
     public int SegmentCount => _segments.Count;
+
+    // Block and Line reserve one trailing separator each. A proof with
+    // all-or-nothing publication must plan its full batch before the first block.
+    internal bool FitsWholeBatch(long charactersWithSeparators) =>
+        !Exhausted && charactersWithSeparators >= 0 && charactersWithSeparators <= Limits.MaxCharacters - _total;
 
     /// <summary>Appends one logical line to the open section.</summary>
     public void Line(string text)
@@ -114,7 +120,10 @@ internal sealed class ExtractionSink
     {
         Flush();
         DocumentTier tier = _segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured;
-        return new ExtractedDocument(path, tier, _segments, Truncated, Note, extractor);
+        return new ExtractedDocument(path, tier, _segments, Truncated, Note, extractor)
+        {
+            ProvenSnapshotSha256 = ProvenSnapshotSha256
+        };
     }
 
     // ---- text opening ----

@@ -104,7 +104,7 @@ public sealed class StructuredPresentationCacheEligibilityTests : IDisposable
     }
 
     [Fact]
-    public async Task Archive_v5_cache_is_refreshed_to_v6_even_for_identical_zip_bytes()
+    public async Task Archive_v5_cache_is_refreshed_to_current_even_for_identical_zip_bytes()
     {
         string source = Source("archives");
         string zipPath = Path.Combine(source, "lesson.zip");
@@ -125,7 +125,7 @@ public sealed class StructuredPresentationCacheEligibilityTests : IDisposable
         Assert.Empty(reopened.Search("orchardlesson", KnowledgeSearchMode.Lexical));
         Assert.Equal(1, (await reopened.IndexFolderAsync("archives", source)).Indexed);
         Assert.False(reopened.HasWithheldArchiveRows("archives"));
-        Assert.Equal("archive-visible-attachments-v6", ReadExtractor(Assert.Single(reopened.FindFiles("lesson.zip", ["archives"])).Id));
+        Assert.Equal(ArchiveExtractor.CurrentName, ReadExtractor(Assert.Single(reopened.FindFiles("lesson.zip", ["archives"])).Id));
         Assert.Contains(reopened.Search("orchardlesson", KnowledgeSearchMode.Lexical), h => h.FilePath == zipPath);
         Assert.Equal(bytes, File.ReadAllBytes(zipPath));
     }

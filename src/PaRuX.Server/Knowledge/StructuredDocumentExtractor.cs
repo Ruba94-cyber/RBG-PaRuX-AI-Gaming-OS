@@ -51,6 +51,9 @@ public sealed record DocumentSegment(string Text, DocumentPosition Position);
 public sealed record ExtractedDocument(
     string Path, DocumentTier Tier, IReadOnlyList<DocumentSegment> Segments, bool Truncated, string? Note, string? Extractor)
 {
+    // Internal match between a byte-proved extraction and the index hash; not citation metadata or public output.
+    internal string? ProvenSnapshotSha256 { get; init; }
+
     public string FullText => string.Join("\n", Segments.Select(s => s.Text));
 }
 

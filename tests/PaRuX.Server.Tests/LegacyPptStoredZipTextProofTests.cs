@@ -14,7 +14,7 @@ public sealed class LegacyPptStoredZipTextProofTests
             LegacyPptStoredZipTextProof.Read(zip, 1, fixture.Text.Length, out var aggregate));
         Assert.NotNull(aggregate);
         Assert.Equal("training.ppt", aggregate.MemberName);
-        Assert.Equal(new LegacyPptVisibleSlideText(0x100, fixture.Text), Assert.Single(aggregate.Slides));
+        Assert.Equal(new LegacyPptVisibleSlideText(1, 0x100, fixture.Text), Assert.Single(aggregate.Slides));
 
         Assert.Equal(LegacyPptRevisionStatus.LimitReached,
             LegacyPptStoredZipTextProof.Read(zip, 1, fixture.Text.Length - 1, out aggregate));
@@ -46,8 +46,8 @@ public sealed class LegacyPptStoredZipTextProofTests
         Assert.Equal(LegacyPptRevisionStatus.Proven, LegacyPptStoredZipTextProof.Read(zip, 3, 9, out var aggregate));
         Assert.NotNull(aggregate);
         Assert.Collection(aggregate.Slides,
-            first => Assert.Equal(new LegacyPptVisibleSlideText(0x100, "first"), first),
-            last => Assert.Equal(new LegacyPptVisibleSlideText(0x102, "last"), last));
+            first => Assert.Equal(new LegacyPptVisibleSlideText(1, 0x100, "first"), first),
+            last => Assert.Equal(new LegacyPptVisibleSlideText(3, 0x102, "last"), last));
         Assert.Equal(LegacyPptRevisionStatus.LimitReached, LegacyPptStoredZipTextProof.Read(zip, 3, 8, out aggregate));
         Assert.Null(aggregate);
         Assert.Equal(LegacyPptRevisionStatus.LimitReached, LegacyPptStoredZipTextProof.Read(zip, 2, 9, out aggregate));

@@ -420,10 +420,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                     || Path.GetExtension(file).Equals(".jpg", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".tiff", StringComparison.OrdinalIgnoreCase));
             string? withheldTarget = VisibilityRefreshTarget(existing?.extractor);
+            bool additiveArchiveRefresh = ArchiveExtractor.HasAdditiveRefresh(file, info.Length, existing?.extractor);
             // A failed decode is an observation, not a successfully reusable projection.
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
-                && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null);
+                && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveArchiveRefresh);
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !refreshParser)
             { unchanged++; continue; }
 
@@ -441,7 +442,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             long? duplicateOf = null;
             string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor);
             if (existing == null) withheldTarget = twinRefreshTarget;
-            if (twin is { failed: false } t && twinRefreshTarget == null)
+            if (twin is { failed: false } t && twinRefreshTarget == null &&
+                !ArchiveExtractor.HasAdditiveRefresh(file, info.Length, t.extractor))
             {
                 if (!File.Exists(t.path) && existing == null)
                 {
@@ -482,6 +484,33 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // A single decoder may finish after a pause; do not begin a new storage/embedding step
             // until it clears. No SQLite transaction or index lock is held while waiting.
             await Checkpoint().ConfigureAwait(false);
+            // The independent source hash and extraction can observe different bytes
+            // after an ordinary writer changes the ZIP. Admit only the exact byte proof.
+            if (doc.ProvenSnapshotSha256 is { } snapshot && !string.Equals(snapshot, hash, StringComparison.OrdinalIgnoreCase))
+            {
+                failed++;
+                AddProblem(sourceId, Rel(root, file), "changed", "Archive changed while being indexed; retry this source.");
+                // No replacement, duplicate, or rename of the prior content is published.
+                continue;
+            }
+
+            // The additive upgrade has no privacy reason to drop already safe v6
+            // passages on a failed or budget-limited scan of unchanged bytes.
+            if (additiveArchiveRefresh && existing?.hash == hash &&
+                (doc.Tier == DocumentTier.Failed || doc.Truncated))
+            {
+                if (doc.Tier == DocumentTier.Failed)
+                {
+                    failed++;
+                    AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Archive rescan failed; the prior safe index was kept.");
+                }
+                else
+                {
+                    unchanged++;
+                    AddProblem(sourceId, Rel(root, file), "truncated", "Archive rescan reached the configured limit; the prior safe index was kept.");
+                }
+                continue;
+            }
             if (doc.Tier == DocumentTier.Failed || (withheldTarget != null && doc.Extractor != withheldTarget))
             {
                 failed++;
@@ -499,7 +528,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (doc.Truncated) AddProblem(sourceId, Rel(root, file), "truncated", "Read up to the configured limit; the rest is not indexed.");
 
             Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id, ocrMode,
-                withheldTarget != null ? ct : CancellationToken.None);
+                withheldTarget != null || additiveArchiveRefresh ? ct : CancellationToken.None);
             // Duty cycle: after real work, rest for (1/duty - 1) times as long, so a light PC stays responsive.
             if (plan is { DutyCycle: > 0 and < 1 })
             {

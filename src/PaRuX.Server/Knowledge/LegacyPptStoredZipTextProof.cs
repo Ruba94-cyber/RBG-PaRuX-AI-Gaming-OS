@@ -1,9 +1,9 @@
 namespace PaRuX.Server.Knowledge;
 
-internal readonly record struct LegacyPptVisibleSlideText(uint SlideId, string Text);
+internal readonly record struct LegacyPptVisibleSlideText(int Ordinal, uint SlideId, string Text);
 internal sealed record LegacyPptStoredZipText(string MemberName, IReadOnlyList<LegacyPptVisibleSlideText> Slides);
 
-/// <summary>In-memory composition only. Not connected to archive ingestion or searchable output.</summary>
+/// <summary>All-or-nothing in-memory proof for one narrowly admitted STORED legacy presentation.</summary>
 internal static class LegacyPptStoredZipTextProof
 {
     internal const int MaximumSlides = 8;
@@ -35,9 +35,10 @@ internal static class LegacyPptStoredZipTextProof
         if (slides.Count > maxSlides) return LegacyPptRevisionStatus.LimitReached;
 
         var captured = new List<LegacyPptVisibleSlideText>(slides.Count);
-        foreach (var slide in slides)
+        for (int i = 0; i < slides.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
+            var slide = slides[i];
             switch (slide.Visibility)
             {
                 case LegacyPptSlideVisibility.Hidden: continue;
@@ -51,7 +52,7 @@ internal static class LegacyPptStoredZipTextProof
             if (status != LegacyPptRevisionStatus.Proven) return status;
             if (text is null) return LegacyPptRevisionStatus.Invalid;
             remaining -= text.Length;
-            captured.Add(new(slide.SlideId, text));
+            captured.Add(new(i + 1, slide.SlideId, text));
         }
         if (captured.Count == 0) return LegacyPptRevisionStatus.Unsupported;
         ct.ThrowIfCancellationRequested();

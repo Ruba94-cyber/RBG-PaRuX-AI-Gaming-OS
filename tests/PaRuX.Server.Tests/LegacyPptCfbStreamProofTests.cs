@@ -95,9 +95,9 @@ public sealed class LegacyPptCfbStreamProofTests
     internal static (byte[] Container, string Text) AuthoredContainer(bool hidden = false) =>
         (MakeCfb(reverse: false, hidden: hidden).Container, Authored);
 
-    internal static byte[] MixedAuthoredContainer(bool unsupportedLast = false) =>
+    internal static byte[] MixedAuthoredContainer(bool unsupportedLast = false, string firstText = "first") =>
         MakeCfb(reverse: false, ownedInput: LegacyPptDirectTextboxProofTests.MakeFixture(
-            textboxPayload: AuthoredTextbox("first"),
+            textboxPayload: AuthoredTextbox(firstText),
             extraSlides: [("hidden-slide", AuthoredTextbox("withhold")),
                 (unsupportedLast ? "other-shape-type" : null, AuthoredTextbox("last"))])).Container;
 
