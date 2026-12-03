@@ -6,11 +6,9 @@ namespace PaRuX.Server.Tests;
 
 public sealed class WindowsCodingSandboxPolicyTests
 {
-    [Fact]
+    [WindowsFact("Windows AppContainer startup preflight is Windows-only.")]
     public async Task Overlong_sandbox_state_path_fails_fast_with_an_explanation()
     {
-        if (!OperatingSystem.IsWindows()) return;
-
         string workspace = Path.Combine(Path.GetTempPath(), "parux-longstate-ws-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workspace);
         string previous = PaRuX.Contracts.PaRuXDataRoot.Path;
@@ -34,7 +32,7 @@ public sealed class WindowsCodingSandboxPolicyTests
         }
     }
 
-    [Fact]
+    [WindowsFact("WindowsApps alias filtering requires Windows host PATH and separator semantics.")]
     public void Host_interpreter_directories_are_resolved_from_path_but_never_windowsapps_aliases()
     {
         string root = Path.Combine(Path.GetTempPath(), "parux-tooldirs-" + Guid.NewGuid().ToString("N"));
@@ -75,7 +73,7 @@ public sealed class WindowsCodingSandboxPolicyTests
         finally { Directory.Delete(root, true); }
     }
 
-    [Fact]
+    [WindowsFact("Windows directory ACLs and SIDs are required.")]
     public void Existing_equivalent_ace_is_recognised_so_restart_skips_icacls_propagation()
     {
         string dir = Path.Combine(Path.GetTempPath(), "parux-ace-" + Guid.NewGuid().ToString("N"));
@@ -105,9 +103,7 @@ public sealed class WindowsCodingSandboxPolicyTests
     [InlineData("dotnet test -m:1", WindowsCodingSandbox.ToolingEcosystem.DotNet)]
     [InlineData("node --test", WindowsCodingSandbox.ToolingEcosystem.Node)]
     [InlineData("python verify.py x", WindowsCodingSandbox.ToolingEcosystem.Python)]
-    [InlineData(".\\gradlew.bat --offline test", WindowsCodingSandbox.ToolingEcosystem.Java)]
     [InlineData("cargo test && go test ./...", WindowsCodingSandbox.ToolingEcosystem.Rust | WindowsCodingSandbox.ToolingEcosystem.Go)]
-    [InlineData("\"C:\\tools\\node\\node.exe\" web/verify.mjs", WindowsCodingSandbox.ToolingEcosystem.Node)]
     [InlineData("type result.json", WindowsCodingSandbox.ToolingEcosystem.None)]
     [InlineData("make all", WindowsCodingSandbox.ToolingEcosystem.All)]
     public void Tooling_grants_follow_the_programs_a_command_starts(string command, WindowsCodingSandbox.ToolingEcosystem expected)
@@ -115,6 +111,14 @@ public sealed class WindowsCodingSandboxPolicyTests
         // Live Chat run: `npm test` granted every toolchain tree to a fresh identity (72 s).
         Assert.Equal(expected, WindowsCodingSandbox.ToolingEcosystemsFor(command));
     }
+
+    [WindowsFact("Backslash-delimited executable names require Windows path parsing.")]
+    public void Absolute_interpreter_tooling_path_requests_node() =>
+        Tooling_grants_follow_the_programs_a_command_starts("\"C:\\tools\\node\\node.exe\" web/verify.mjs", WindowsCodingSandbox.ToolingEcosystem.Node);
+
+    [WindowsFact("Backslash-delimited executable names require Windows path parsing.")]
+    public void Relative_batch_tooling_path_requests_java() =>
+        Tooling_grants_follow_the_programs_a_command_starts(".\\gradlew.bat --offline test", WindowsCodingSandbox.ToolingEcosystem.Java);
 
     [Fact]
     public void Npm_script_tooling_includes_what_the_package_script_starts()
@@ -130,13 +134,24 @@ public sealed class WindowsCodingSandboxPolicyTests
         finally { Directory.Delete(root, true); }
     }
 
-    [Fact]
+    [WindowsFact("This case requires Windows drive/UNC path qualification.")]
     public void Sandbox_path_keeps_only_absolute_entries()
     {
         // Relative/empty entries resolve against the agent-writable working directory.
         string sanitized = WindowsCodingSandbox.SanitizeSearchPath(@"C:\Windows\system32;;.;bin;.\tools;""C:\Program Files\dotnet"";\\server\share\bin;C:rel");
 
         Assert.Equal(@"C:\Windows\system32;C:\Program Files\dotnet;\\server\share\bin", sanitized);
+    }
+
+    [Fact]
+    public void Sandbox_path_filters_relative_entries_with_host_path_semantics()
+    {
+        // The sandbox uses semicolon-delimited PATH input on every host, but qualification is host-dependent.
+        string first = Path.Combine(Path.GetTempPath(), "parux-test-bin");
+        string second = Path.Combine(Path.GetTempPath(), "parux test tools");
+
+        Assert.Equal(first + ";" + second,
+            WindowsCodingSandbox.SanitizeSearchPath(first + ";;.;relative;\"" + second + "\""));
     }
 
     [Fact]
@@ -198,7 +213,7 @@ public sealed class WindowsCodingSandboxPolicyTests
             new WindowsCodingSandbox.Result(-1, "slow test", TimedOut: true, Error: "Command timed out inside AppContainer.")));
     }
 
-    [Fact]
+    [WindowsFact("WindowsCodingSandbox.RunAsync rejects non-Windows hosts before validating commands.")]
     public async Task Multi_line_command_is_a_repairable_input_error_not_sandbox_failure()
     {
         // Live parity run: a multi-line `python -c` stopped the whole task as "Coding sandbox unavailable".
@@ -395,7 +410,7 @@ public sealed class WindowsCodingSandboxPolicyTests
             "\"C:\\Users\\x\\.ssh\\node.exe\" -v", "node.exe"));
     }
 
-    [Fact]
+    [WindowsFact("Requires a real Windows directory junction created by cmd.exe mklink /J.")]
     public void Junction_into_a_credential_store_adds_no_grant_under_a_trusted_looking_name()
     {
         // SC-05: a grant on a junction reaches the folder it points to, so a junction into .gradle adds nothing, not even
@@ -418,7 +433,7 @@ public sealed class WindowsCodingSandboxPolicyTests
         finally { RemoveTestTree(root, link); }
     }
 
-    [Fact]
+    [WindowsFact("Requires a real Windows directory junction created by cmd.exe mklink /J.")]
     public void Folder_reached_through_a_link_into_a_credential_store_is_not_granted()
     {
         // A grant on "...\Tools\mid\keys" is applied through the junction "mid". Its lexical path names no credential store.
@@ -441,7 +456,7 @@ public sealed class WindowsCodingSandboxPolicyTests
         finally { RemoveTestTree(root, link); }
     }
 
-    [Fact]
+    [WindowsFact("Requires a real Windows directory junction created by cmd.exe mklink /J.")]
     public void Junction_to_an_ordinary_folder_is_still_granted_at_its_link_and_its_target()
     {
         // Control for the two tests above: the credential check must not refuse an ordinary tooling junction.
