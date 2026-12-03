@@ -51,9 +51,9 @@
   {
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
-    "review_commit": "b9e7cd721c24886dda601c73ead4c4b83c1682d6",
-    "evidence": "Nested 7z, text PDF, DOCX main body, conventional PPTX, literal XLSX, Unicode Outlook MSG and strict Word 97 DOC main stories use bounded in-memory parsing and virtual citations. Linux production Release build and all 40 extractor tests against the fresh assembly passed. MSG attachment/HTML/RTF and Word field/secondary content are not opened or emitted. Archived XLSX now admits only visible explicitly referenced worksheets; the next successful source scan refreshes legacy archives even with identical bytes or a rename. A selected Linux run passed 147/147. Before refresh, outdated archives are excluded from direct or ranked passage access and reembedding; originals/cache remain intact and ordinary rescan refreshes them. 252 selected Linux tests passed.",
-    "next_action": "Verify native scheduling, source and citation refresh; complete legacy formats and independently bounded RAR/7z decoding."
+    "review_commit": "ccbcd5b50b24ef4e8ac4cec78db05cb38a28e4d3",
+    "evidence": "Earlier focused Linux runs verified supported nested formats and blocked outdated archived workbook passages pending refresh. The index now retains bounded typed names for one or two archive members; safe older records are refreshed on the next scan. An actual ZIP and SQLite reload regression detects distinct members that render the same caption. Selected Linux run passed 223/223.",
+    "next_action": "Verify native scheduling and citation display; complete separately hard-bounded RAR/7z and legacy visibility acceptance. Typed identity does not contain the native decoder."
   },
   {
     "id": "AUD-20261201-f776967798346999",
@@ -99,10 +99,10 @@
   },
   {
     "id": "AUD-20261201-9848df6df0ec6d7b",
-    "status": "OPEN",
-    "review_commit": "1f11cfbca993e77c707779ea978171a0efbfdc3b",
-    "evidence": "ControllerLiveModel and PadMappingPresets preserve raw input and supply a label set for the confirmed Stadia layout. 58 selected Linux tests passed in the documented Controller task.",
-    "next_action": "Validate native controller UI and add measured layouts for supported devices without guessing raw indexes."
+    "status": "SOURCE VERIFIED",
+    "review_commit": "771d2dac8edd91b2ad0113522ad5e74d3a5acc56",
+    "evidence": "Live diagnostics retain real raw indexes and the exact known Stadia layout. Other labels are read once from the same opened Windows controller with RawGameController.GetButtonLabel, localized when supported, and left numeric for unknowns or metadata failure; no device mapping changes. The combined Linux run passed 104/104 with eight new label fixture cases; Roslyn verified desktop C# syntax only.",
+    "next_action": "Exercise actual Windows input/UI Automation, Xbox/PS/Nintendo-style drivers when they report labels, Stadia precedence, reconnect and numeric fallback; never infer mapping for a mismatched layout."
   },
   {
     "id": "AUD-20261201-dbb41120767ece22",
@@ -247,9 +247,9 @@
   {
     "id": "AUD-20261201-24e231632ca7c36c",
     "status": "OPEN",
-    "review_commit": "23ee4e6fd5544e4a981219b8f6e84698f82f01c4",
-    "evidence": "Saved alternate per imported game and independent confirmed launch are wired. Exact choice, owner authorization, no fallback and unchanged default tested; 168 scoped Linux tests passed. Broader run reproduced nine earlier Windows-path Linux failures. Native library also remembers one explicit owner-selected save folder with restart-safe metadata and readback; 63 scoped Linux checks. Explicit selection-bound backup saves an ordinary verified local archive, without reading files on registration or starting an emulator. 104 combined Linux checks passed.",
-    "next_action": "Verify native WinUI, emulator, controller, actual save backup and restore; complete archive-to-game identity and separate controller/graphics profiles."
+    "review_commit": "bc6f2c0c073e2b5736e0c448e578f98ccb821540",
+    "evidence": "Saved alternate per imported game and its independently approved launch were previously wired and Linux verified. A separately approved remembered save folder backup is now bound to that exact game; only verified same-game archives appear in the scoped list. The matching archive and current folder can be previewed read-only; combined Linux run passed 104/104 including owner HTTP rejection, no file writes and stale checksum/folder checks.",
+    "next_action": "Implement failure-safe scoped restore; verify real Windows game, controller/graphics profiles, WinUI and physical save lifecycle."
   },
   {
     "id": "AUD-20261201-9a4d1cb5417048e1",
@@ -278,5 +278,61 @@
     "review_commit": "3f5dfd65b42021b85fb1cc74a28a6c67bc1f6634",
     "evidence": "One owner-scoped fixed destination Drive folder metadata reader passes 24 actual fixture tests. No provider auth, live calls, listings, content or writes.",
     "next_action": "Integrate trusted OAuth account and owner confirmation following authorization for restricted scope; separately implement and validate remaining Google services."
+  },
+  {
+    "id": "AUD-20261201-edf8d4fbf3e59d3d",
+    "status": "OPEN",
+    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
+    "evidence": "The current no-sign Windows producer binds output to an exact clean source and includes a separate matching MSI evidence gate. Four PowerShell source checks and inert receipt checks passed on Linux. No official installer, WiX consent, or native package lifecycle was exercised.",
+    "next_action": "On authorized clean Windows, build the candidate, verify hash-bound install and upgrade/downgrade lifecycles including uninstall, then keep final signing and signed verification distinct."
+  },
+  {
+    "id": "AUD-20261201-5175edd43a4973da",
+    "status": "OPEN",
+    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
+    "evidence": "The current no-sign Windows producer binds output to an exact clean source and includes a separate matching MSI evidence gate. Four PowerShell source checks and inert receipt checks passed on Linux. No official installer, WiX consent, or native package lifecycle was exercised.",
+    "next_action": "On authorized clean Windows, build the candidate, verify hash-bound install and upgrade/downgrade lifecycles including uninstall, then keep final signing and signed verification distinct."
+  },
+  {
+    "id": "AUD-20261201-c26f8c80b30be949",
+    "status": "OPEN",
+    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
+    "evidence": "The current no-sign Windows producer binds output to an exact clean source and includes a separate matching MSI evidence gate. Four PowerShell source checks and inert receipt checks passed on Linux. No official installer, WiX consent, or native package lifecycle was exercised.",
+    "next_action": "On authorized clean Windows, build the candidate, verify hash-bound install and upgrade/downgrade lifecycles including uninstall, then keep final signing and signed verification distinct."
+  },
+  {
+    "id": "AUD-20261201-4b65ed744344f520",
+    "status": "OPEN",
+    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
+    "evidence": "Read-only Linux prerequisite inventory reports native acceptance BLOCKED. The current unsigned Windows producer and artifact-bound checks are prepared only. Older version observations do not validate current main or replace required host, resource, network or perimeter conditions.",
+    "next_action": "Run the exact current packages on authorized clean Windows, retaining the separate physical, Corporate/offline, accessibility, storage and prerequisite lanes this audit row calls for."
+  },
+  {
+    "id": "AUD-20261201-bcd88ecdc9fe93c5",
+    "status": "OPEN",
+    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
+    "evidence": "Read-only Linux prerequisite inventory reports native acceptance BLOCKED. The current unsigned Windows producer and artifact-bound checks are prepared only. Older version observations do not validate current main or replace required host, resource, network or perimeter conditions.",
+    "next_action": "Run the exact current packages on authorized clean Windows, retaining the separate physical, Corporate/offline, accessibility, storage and prerequisite lanes this audit row calls for."
+  },
+  {
+    "id": "AUD-20261201-e3cda31a79773dc5",
+    "status": "OPEN",
+    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
+    "evidence": "Read-only Linux prerequisite inventory reports native acceptance BLOCKED. The current unsigned Windows producer and artifact-bound checks are prepared only. Older version observations do not validate current main or replace required host, resource, network or perimeter conditions.",
+    "next_action": "Run the exact current packages on authorized clean Windows, retaining the separate physical, Corporate/offline, accessibility, storage and prerequisite lanes this audit row calls for."
+  },
+  {
+    "id": "AUD-20261201-2e8be08a38748bb7",
+    "status": "OPEN",
+    "review_commit": "0095fd636812f32ee5db9efa429fb5ff32e74bf2",
+    "evidence": "Read-only Linux prerequisite inventory reports native acceptance BLOCKED. The current unsigned Windows producer and artifact-bound checks are prepared only. Older version observations do not validate current main or replace required host, resource, network or perimeter conditions.",
+    "next_action": "Run the exact current packages on authorized clean Windows, retaining the separate physical, Corporate/offline, accessibility, storage and prerequisite lanes this audit row calls for."
+  },
+  {
+    "id": "AUD-20261201-dd6d495fb2179434",
+    "status": "OPEN",
+    "review_commit": "878ce334aa652595f082380245001faed600baf1",
+    "evidence": "Rebuilt an actual unsigned Android artifact from exact source; 103/103 offline Gradle unit tests passed and the source marker/hash were verified. Windows MSI elevation and physical Android pairing are not exercised. This is not WACK or signing evidence.",
+    "next_action": "Run current clean Windows installer lifecycle and, only for an in-scope distribution, certification, then independently verify the actual Android app on a paired physical phone."
   }
 ]
