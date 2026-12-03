@@ -13,7 +13,7 @@ plan records the later signed 4.10.0 release, which does not certify subsequent 
 | Native Windows, Corporate clean PC and Gaming hardware | Not verified on current source; Corporate archive-bound results and a host prerequisite inventory are available |
 | Android companion | Gradle unit tests 103/103; unsigned technical APK rebuilt and source embedded in the APK at `878ce334`. Paired-device acceptance, including persistence after restart, has not run |
 | UX, security audit and performance | No current release-wide sign-off. The .NET Core dependency audit reported no vulnerable NuGet dependencies for the tested package graph; it does not cover WinUI, Android, native assets or product behavior |
-| Artifacts and signing handoff | Technical APK: 4,541,326 bytes; SHA-256 `2499f8fdf5a310b0fad84dc3d13d21a2d0eeb736704addfce5cbfb35973085c3`. Android version metadata is technical, not an official new release version. No current complete candidate set or signing handoff |
+| Artifacts and signing handoff | Technical APK: 4,541,326 bytes; SHA-256 `2499f8fdf5a310b0fad84dc3d13d21a2d0eeb736704addfce5cbfb35973085c3`. Android version metadata is technical, not an official new release version. The [pre-signing inventory](../tools/validation-runs/PRE-SIGNING-INVENTORY.md) matched the exact supplied Android receipt and is blocked on missing MSI/Corporate artifacts; no complete candidate set or signing handoff |
 
 ## Candidate evidence dashboard
 

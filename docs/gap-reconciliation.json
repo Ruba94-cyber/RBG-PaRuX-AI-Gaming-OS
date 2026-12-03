@@ -247,9 +247,9 @@
   {
     "id": "AUD-20261201-24e231632ca7c36c",
     "status": "OPEN",
-    "review_commit": "52b60fecbcd220ebaa60a95e1adb763c0e6f5508",
-    "evidence": "Saved alternate per imported game and independent confirmed launch are wired. Exact choice, owner authorization, no fallback and unchanged default tested; 168 scoped Linux tests passed. Broader run reproduced nine earlier Windows-path Linux failures. Native library also remembers one explicit owner-selected save folder with restart-safe metadata and readback; 63 scoped Linux checks.",
-    "next_action": "Verify native emulator, WinUI and controller, real save backup and restore; complete per-game archive identity and separate controller/graphics profiles."
+    "review_commit": "23ee4e6fd5544e4a981219b8f6e84698f82f01c4",
+    "evidence": "Saved alternate per imported game and independent confirmed launch are wired. Exact choice, owner authorization, no fallback and unchanged default tested; 168 scoped Linux tests passed. Broader run reproduced nine earlier Windows-path Linux failures. Native library also remembers one explicit owner-selected save folder with restart-safe metadata and readback; 63 scoped Linux checks. Explicit selection-bound backup saves an ordinary verified local archive, without reading files on registration or starting an emulator. 104 combined Linux checks passed.",
+    "next_action": "Verify native WinUI, emulator, controller, actual save backup and restore; complete archive-to-game identity and separate controller/graphics profiles."
   },
   {
     "id": "AUD-20261201-9a4d1cb5417048e1",
@@ -271,5 +271,12 @@
     "review_commit": "22b87d7ba910f1a364c39c1aaba419b8b3706aa6",
     "evidence": "Offline comparator validates hashes, declared scenario/build/preset and useful frame intervals for five or more matched game captures, and checks strict <2% for each pair. 12 synthetic tests only, no hardware captures.",
     "next_action": "Run matched captures on a physical game workload, keep candidate provenance and raw data; validate TTFT, OOM, VRAM and CPU-only separately."
+  },
+  {
+    "id": "AUD-20261201-191dfb83309b0afd",
+    "status": "OPEN",
+    "review_commit": "3f5dfd65b42021b85fb1cc74a28a6c67bc1f6634",
+    "evidence": "One owner-scoped fixed destination Drive folder metadata reader passes 24 actual fixture tests. No provider auth, live calls, listings, content or writes.",
+    "next_action": "Integrate trusted OAuth account and owner confirmation following authorization for restricted scope; separately implement and validate remaining Google services."
   }
 ]

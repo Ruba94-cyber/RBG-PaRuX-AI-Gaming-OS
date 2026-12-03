@@ -4,6 +4,15 @@ Date: 2026-11-09 (original read-only pass); remediation status and scanner resul
 Reviewer: Claude (security-reviewer role), read-only pass
 Repository state: branch `main`, HEAD `f420f347` plus uncommitted UI/test edits (not security relevant)
 
+## 3 December continuation (scoped, not a security sign-off)
+
+The local public-safety Range guard passed for `4e255875..bf6bb3ed` (built-in
+patterns and file types); its nine synthetic self-tests also passed. This does
+not replace a vulnerability assessment. Windows execution/ACL, full dependency
+scope and real MCP/Google provider flows remain unverified. Download history
+now retains only the remote host as HTTP source, not intermediate paths or
+queries; active restart recovery and explicit artifact labels are separate.
+
 ## Scope
 
 In scope: the local ASP.NET Core "Core" server (`src/PaRuX.Server`), the WinUI desktop app services that execute
