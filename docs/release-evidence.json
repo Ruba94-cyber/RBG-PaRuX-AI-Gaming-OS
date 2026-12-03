@@ -1,6 +1,7 @@
 {
   "candidateCommit": null,
   "scopeFrozen": false,
+  "criticalBranchCoverage": null,
   "checks": [
     {"id": "requirements-reconciliation", "gate": "requirements", "status": "NOT RUN"},
     {"id": "gap-reconciliation", "gate": "gap_closure", "status": "NOT RUN"},

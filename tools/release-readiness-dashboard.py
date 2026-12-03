@@ -12,6 +12,7 @@ GATES = (
 )
 STATES = {"PASS", "FAIL", "NOT RUN", "BLOCKED", "NOT APPLICABLE"}
 SHA = re.compile(r"[0-9a-f]{40}")
+MINIMUM_CRITICAL_BRANCH_PERCENT = 90
 
 
 def percentage(passed, total):
@@ -23,6 +24,31 @@ def percentage(passed, total):
     # Reserve that display value for actual complete execution or success.
     return min(round(100 * passed / total, 2), 99.99)
 
+
+
+def critical_coverage(record, candidate):
+    """Treat the numeric floor as its own evidence requirement, not a counted test."""
+    if record is None:
+        return {"status": "NOT RUN", "minimumPercent": MINIMUM_CRITICAL_BRANCH_PERCENT}
+    if not isinstance(record, dict):
+        raise ValueError("criticalBranchCoverage must be an object or null")
+    covered, total = record.get("covered"), record.get("total")
+    if type(covered) is not int or type(total) is not int or not 0 <= covered <= total or total == 0:
+        raise ValueError("criticalBranchCoverage requires valid integer branch counts")
+    evidence = record.get("evidence")
+    if candidate is None or record.get("commit") != candidate or not isinstance(evidence, str) or not evidence.strip():
+        raise ValueError("criticalBranchCoverage requires evidence for the candidate commit")
+    # Decide from exact counts, never from a rounded display percentage.
+    passed = 100 * covered >= MINIMUM_CRITICAL_BRANCH_PERCENT * total
+    return {
+        "status": "PASS" if passed else "FAIL",
+        "minimumPercent": MINIMUM_CRITICAL_BRANCH_PERCENT,
+        "covered": covered,
+        "total": total,
+        "percent": (percentage(covered, total) if passed
+                    else min(percentage(covered, total), MINIMUM_CRITICAL_BRANCH_PERCENT - 0.01)),
+        "evidence": evidence,
+    }
 
 def evaluate(ledger):
     if not isinstance(ledger, dict):
@@ -75,6 +101,8 @@ def evaluate(ledger):
     for gate, row in gates.items():
         row["verified"] = frozen and row["eligible"] > 0 and row["eligible"] == row["passed"]
     mandatory = gates["mandatory_tests"]
+    coverage = critical_coverage(ledger.get("criticalBranchCoverage"), candidate)
+    mandatory["verified"] = mandatory["verified"] and coverage["status"] == "PASS"
     # A pass rate among executed tests is not the fraction of all required tests executed.
     mandatory["executionPercent"] = percentage(mandatory["executed"], mandatory["eligible"]) if frozen else None
     mandatory["passRateAmongExecutedPercent"] = percentage(mandatory["passed"], mandatory["executed"])
@@ -89,6 +117,7 @@ def evaluate(ledger):
         "releaseReadiness": "VERIFIED — READY FOR SIGNING" if ready else "NOT READY",
         "releaseReadinessPercent": readiness,
         "unverifiedGates": unverified,
+        "criticalBranchCoverage": coverage,
         "gates": gates,
     }
 

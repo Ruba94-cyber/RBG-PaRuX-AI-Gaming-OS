@@ -13,6 +13,7 @@ def complete():
     return {
         "scopeFrozen": True,
         "candidateCommit": SHA,
+        "criticalBranchCoverage": {"commit": SHA, "covered": 9, "total": 10, "evidence": "coverage report"},
         "checks": [
             {"id": gate, "gate": gate, "status": "PASS", "commit": SHA, "evidence": "test report"}
             for gate in GATES
@@ -21,6 +22,39 @@ def complete():
 
 
 class ReadinessDashboardTests(unittest.TestCase):
+    def test_all_passing_checks_cannot_replace_critical_branch_evidence(self):
+        ledger = complete()
+        del ledger["criticalBranchCoverage"]
+        result = evaluate(ledger)
+        self.assertEqual(result["criticalBranchCoverage"]["status"], "NOT RUN")
+        self.assertEqual(result["unverifiedGates"], ["mandatory_tests"])
+        self.assertEqual(result["releaseReadiness"], "NOT READY")
+        self.assertEqual(result["gates"]["mandatory_tests"]["executionPercent"], 100)
+
+    def test_rounded_up_percentage_does_not_pass_below_ninety(self):
+        ledger = complete()
+        ledger["criticalBranchCoverage"].update(covered=89996, total=100000)
+        result = evaluate(ledger)
+        self.assertEqual(result["criticalBranchCoverage"]["percent"], 89.99)
+        self.assertEqual(result["criticalBranchCoverage"]["status"], "FAIL")
+        self.assertEqual(result["releaseReadiness"], "NOT READY")
+        ledger["criticalBranchCoverage"]["covered"] = 90000
+        self.assertEqual(evaluate(ledger)["criticalBranchCoverage"]["status"], "PASS")
+        self.assertIn("READY FOR SIGNING", evaluate(ledger)["releaseReadiness"])
+
+    def test_critical_branch_evidence_requires_same_candidate_and_valid_counts(self):
+        ledger = complete()
+        record = ledger["criticalBranchCoverage"]
+        record["commit"] = "2" * 40
+        with self.assertRaisesRegex(ValueError, "evidence for the candidate"):
+            evaluate(ledger)
+        record["commit"] = SHA
+        for covered, total in [(True, 1), (-1, 10), (11, 10), (0, 0), (9, False)]:
+            with self.subTest(covered=covered, total=total):
+                record.update(covered=covered, total=total)
+                with self.assertRaisesRegex(ValueError, "integer branch counts"):
+                    evaluate(ledger)
+
     def test_candidate_cannot_be_ready_with_mandatory_tests_unexecuted(self):
         ledger = complete()
         ledger["checks"].append({"id": "native-only", "gate": "mandatory_tests", "status": "BLOCKED"})

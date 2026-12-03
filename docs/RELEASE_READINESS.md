@@ -31,7 +31,13 @@ percentages. For a frozen, identified candidate, overall readiness is the
 share of the 12 mandatory gate categories fully verified. An unresolved
 category cannot be outweighed by extra passing tests in another. The dashboard
 lists unverified categories and distinguishes pass rate among executed tests
-from mandatory test execution. Exit code 1 means `NOT READY`; the tool does not run tests, sign
+from mandatory test execution. Even if every listed test passed, the mandatory-test
+gate still requires `criticalBranchCoverage`: exact branch counts (`covered`, `total`),
+the candidate's full `commit`, and an inspectable `evidence` reference for the reviewed
+critical scope. Missing evidence or an exact ratio below 90% blocks readiness; rounding cannot pass it.
+The dashboard checks the ledger's fields and arithmetic, not the authenticity of the report
+or the completeness of its declared scope. Review both before recording coverage.
+Exit code 1 means `NOT READY`; the tool does not run tests, sign
 packages, or publish anything.
 
 > **2026-11-25:** the Standard Portable distribution is discontinued; the portable rows and paragraphs below are historical. Distributions: MSI, Corporate Lite (portable), APK.
