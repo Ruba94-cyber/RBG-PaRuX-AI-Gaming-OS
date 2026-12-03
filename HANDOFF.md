@@ -9,6 +9,11 @@ No definitive tag, signing, or publication was performed.
 
 Work already integrated and validated in selected scopes:
 
+- A narrow top-level STORED ZIP subset now indexes provable visible legacy
+  PowerPoint slides with typed citations (`183bbcbf`). Concurrent same-length
+  changes cannot pair a stored digest with a different parsed snapshot.
+  Other legacy archive forms remain filename-only.
+
 - A planned new save no longer overwrites a file created after restore
   planning. `24ae3894` passed 27 scoped Linux tests. The combined managed
   follow-up recorded 208 passes, no failures and four explicit skips; it is
