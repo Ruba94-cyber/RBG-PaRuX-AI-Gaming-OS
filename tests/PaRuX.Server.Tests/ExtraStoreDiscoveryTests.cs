@@ -31,6 +31,10 @@ public sealed class ExtraStoreDiscoveryTests
         public bool IsSafeDirectory(string path) => Dirs.Contains(path);
     }
 
+    // These are only keys in FakeFiles, never folders accessed on the host.
+    private static string FixturePath(params string[] parts) =>
+        Path.Combine(new[] { Path.GetTempPath(), "parux-extra-store-fixture" }.Concat(parts).ToArray());
+
     // ---- EA app ----
 
     private const string EaRoot = @"SOFTWARE\EA Games";
@@ -38,10 +42,11 @@ public sealed class ExtraStoreDiscoveryTests
     [Fact]
     public void Ea_reads_install_dir_and_offer_id_from_installerdata()
     {
-        var reg = new FakeRegistry().Add(EaRoot, "Test Racer", ("Install Dir", @"C:\Games\EA\Test Racer"));
+        string install = FixturePath("EA", "Test Racer");
+        var reg = new FakeRegistry().Add(EaRoot, "Test Racer", ("Install Dir", install));
         var files = new FakeFiles();
-        files.Dirs.Add(@"C:\Games\EA\Test Racer");
-        files.Text[@"C:\Games\EA\Test Racer\__Installer\installerdata.xml"] =
+        files.Dirs.Add(install);
+        files.Text[Path.Combine(install, "__Installer", "installerdata.xml")] =
             "<game><contentIDs><contentID>Origin.OFR.50.0001234</contentID></contentIDs></game>";
 
         var game = Assert.Single(new EaAppGameDiscoveryProvider(reg, files).Discover(CancellationToken.None));
@@ -128,12 +133,13 @@ public sealed class ExtraStoreDiscoveryTests
     [Fact]
     public void Ubisoft_lists_numeric_installs_named_after_their_folder_and_builds_uplay_uri()
     {
+        string install = FixturePath("Ubisoft", "Test Quest") + Path.DirectorySeparatorChar;
         var reg = new FakeRegistry()
-            .Add(Installs, "720", ("InstallDir", @"C:\Games\Ubisoft\Test Quest\"))
-            .Add(Installs, "not-numeric", ("InstallDir", @"C:\Games\Bad"))
-            .Add(Installs, "721", ("InstallDir", @"C:\Games\Missing"));
+            .Add(Installs, "720", ("InstallDir", install))
+            .Add(Installs, "not-numeric", ("InstallDir", FixturePath("Bad")))
+            .Add(Installs, "721", ("InstallDir", FixturePath("Missing")));
         var files = new FakeFiles();
-        files.Dirs.Add(@"C:\Games\Ubisoft\Test Quest\");
+        files.Dirs.Add(install);
         var provider = new UbisoftConnectGameDiscoveryProvider(reg, files);
 
         var game = Assert.Single(provider.Discover(CancellationToken.None));
@@ -155,17 +161,22 @@ public sealed class ExtraStoreDiscoveryTests
         "<Applications><Application Id=\"Game\" Executable=\"game.exe\"/></Applications></Package>";
 
     [Fact]
-    public void Xbox_lists_xboxgames_packages_with_activation_id_and_uses_the_shell_appsfolder_moniker()
+    public void Xbox_lists_packages_with_game_config_and_uses_the_shell_appsfolder_moniker()
     {
-        string root = @"D:\XboxGames\Test Adventure\Content";
+        // A custom library path: portable coverage should use the MicrosoftGame.Config
+        // signal, not simulate the separate Windows XboxGames folder-name heuristic.
+        string root = FixturePath("Custom Game Library", "Test Adventure", "Content");
+        string ordinaryStoreApp = FixturePath("WindowsApps", "Some.StoreApp");
         var reg = new FakeRegistry()
             .Add(Packages, "Contoso.TestAdventure_1.0.0.0_x64__abcdefghijklm", ("PackageRootFolder", root))
-            .Add(Packages, "Some.StoreApp_1.0.0.0_x64__abcdefghijklm", ("PackageRootFolder", @"C:\Program Files\WindowsApps\Some.StoreApp"))
+            .Add(Packages, "Some.StoreApp_1.0.0.0_x64__abcdefghijklm", ("PackageRootFolder", ordinaryStoreApp))
             .Add(Packages, "Broken_name", ("PackageRootFolder", root));
         var files = new FakeFiles();
         files.Dirs.Add(root);
-        files.Text[root + @"\AppxManifest.xml"] = Manifest;
-        files.Text[root + @"\MicrosoftGame.Config"] =
+        files.Dirs.Add(ordinaryStoreApp);
+        files.Text[Path.Combine(root, "AppxManifest.xml")] = Manifest;
+        files.Text[Path.Combine(ordinaryStoreApp, "AppxManifest.xml")] = Manifest;
+        files.Text[Path.Combine(root, "MicrosoftGame.Config")] =
             "<Game><ShellVisuals DefaultDisplayName=\"Test Adventure\"/></Game>";
         var provider = new XboxGameDiscoveryProvider(reg, files);
 
@@ -178,6 +189,18 @@ public sealed class ExtraStoreDiscoveryTests
     }
 
     [Fact]
+    public void Xbox_game_config_without_a_manifest_has_no_verified_activation_id()
+    {
+        string root = FixturePath("Custom Game Library", "Missing Manifest", "Content");
+        var reg = new FakeRegistry().Add(Packages, "Contoso.Fb_1.0.0.0_x64__abcdefghijklm", ("PackageRootFolder", root));
+        var files = new FakeFiles();
+        files.Dirs.Add(root);
+        files.Text[Path.Combine(root, "MicrosoftGame.Config")] =
+            "<Game><ShellVisuals DefaultDisplayName=\"Missing Manifest\"/></Game>";
+        Assert.Empty(new XboxGameDiscoveryProvider(reg, files).Discover(CancellationToken.None));
+    }
+
+    [WindowsFact("The XboxGames fallback requires real Windows path and separator semantics; the registry and store files remain fake.")]
     public void Xbox_without_readable_manifest_is_not_listed_and_name_falls_back_to_the_folder()
     {
         string root = @"D:\XboxGames\Fallback Name\Content";
