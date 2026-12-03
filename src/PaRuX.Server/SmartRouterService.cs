@@ -868,8 +868,7 @@ public sealed class SmartRouterService : IRoleRouter
         if (reason is not ("compatibility" or "resource" or "reliability"))
             throw new ArgumentOutOfRangeException(nameof(reason), "Unsupported capability preference fallback reason.");
 
-        string? fallbackModel = Path.GetFileName(automaticDecision.ModelPath ?? fallbackModelPath ?? string.Empty);
-        if (string.IsNullOrWhiteSpace(fallbackModel)) fallbackModel = null;
+        string? fallbackModel = ModelFileDisplayName.GetLeaf(automaticDecision.ModelPath ?? fallbackModelPath);
         automaticDecision.PreferenceFallbackReason = reason;
         automaticDecision.PreferenceFallbackModel = fallbackModel;
         automaticDecision.SelectionReason = "scoped_preference_fallback_" + reason

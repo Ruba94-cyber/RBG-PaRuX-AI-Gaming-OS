@@ -464,6 +464,41 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
             SmartRouterService.ApplyCapabilityPreferenceFallback(fallback, "safety", fallback.ModelPath));
     }
 
+    [Theory]
+    [InlineData(@"D:\private-models\fallback.gguf", "evidence.gguf", "resource", "fallback.gguf")]
+    [InlineData("/private-models/fallback.gguf", "evidence.gguf", "compatibility", "fallback.gguf")]
+    [InlineData(null, @"\\private-host\private-share\evidence.gguf", "reliability", "evidence.gguf")]
+    [InlineData(@"\\private-host\private-share", "evidence.gguf", "resource", null)]
+    [InlineData("/private-models/", "evidence.gguf", "resource", null)]
+    [InlineData("/private-models/bad:name.gguf", null, "resource", null)]
+    [InlineData("/private-models/..", null, "resource", null)]
+    [InlineData(null, null, "resource", null)]
+    public void Prefer_fallback_displays_only_a_safe_model_leaf_without_changing_the_route(
+        string? routePath, string? evidencePath, string reason, string? expectedLeaf)
+    {
+        const string originalMessage = "Automatic route completed.";
+        var fallback = new RouteDecisionDto
+        {
+            Mode = RouteMode.Auto, ResolvedRole = "coding", FellBackToStandard = false,
+            Success = true, Swapped = true, ModelPath = routePath,
+            Message = originalMessage, DurationMs = 5, DecidedUtc = DateTime.UtcNow
+        };
+
+        SmartRouterService.ApplyCapabilityPreferenceFallback(fallback, reason, evidencePath);
+
+        Assert.Equal(routePath, fallback.ModelPath);
+        Assert.Equal(RouteMode.Auto, fallback.Mode);
+        Assert.Equal("coding", fallback.ResolvedRole);
+        Assert.True(fallback.Success);
+        Assert.True(fallback.Swapped);
+        Assert.Equal(reason, fallback.PreferenceFallbackReason);
+        Assert.Equal(expectedLeaf, fallback.PreferenceFallbackModel);
+        Assert.Equal("scoped_preference_fallback_" + reason
+            + (expectedLeaf is null ? string.Empty : "_to_" + expectedLeaf), fallback.SelectionReason);
+        Assert.Equal("Preferred candidate was unavailable for " + reason + "; automatic fallback selected "
+            + (expectedLeaf ?? "no model") + ". " + originalMessage, fallback.Message);
+    }
+
     [Fact]
     public void Automatic_row_keeps_the_capability_eligible_for_recommendation_routing()
     {
