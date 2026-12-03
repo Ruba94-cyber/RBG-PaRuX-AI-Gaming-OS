@@ -16,11 +16,17 @@ namespace PaRuX.Server.Tests;
 /// the OpenAI-compatible provider seam. The provider response is deterministic; no model process
 /// or network dependency is involved.
 /// </summary>
-public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecurityTests.PaRuXFactory>
+public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecurityTests.PaRuXFactory>,
+    IClassFixture<OllamaCompatibilityIntegrationTests.RejectedRequestsFixture>
 {
     private readonly ApiSecurityTests.PaRuXFactory _factory;
+    private readonly RejectedRequestsFixture _rejected;
 
-    public OllamaCompatibilityIntegrationTests(ApiSecurityTests.PaRuXFactory factory) => _factory = factory;
+    public OllamaCompatibilityIntegrationTests(ApiSecurityTests.PaRuXFactory factory, RejectedRequestsFixture rejected)
+    {
+        _factory = factory;
+        _rejected = rejected;
+    }
 
     [Fact]
     public async Task Ps_endpoint_returns_ok_and_models_array_over_http()
@@ -89,15 +95,11 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [InlineData("/api/embeddings", "null")]
     public async Task Malformed_request_bodies_are_rejected_with_400_never_500(string route, string body)
     {
-        using var provider = new RecordingProviderHandler("{}", "application/json");
-        using var providerHttp = new HttpClient(provider);
-        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
-        using HttpClient client = CreateAuthenticatedClient(appFactory);
-
-        using HttpResponseMessage response = await client.PostAsync(route, JsonBody(body));
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync(route, body);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Null(provider.LastRequestBody);
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
     }
 
     [Fact]
@@ -199,17 +201,13 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [InlineData("/v1/messages", "{\"model\":\"parux-main\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"future_field\":true}")]
     public async Task Compatibility_routes_reject_unmapped_fields_before_calling_provider(string path, string body)
     {
-        using var provider = new RecordingProviderHandler("{}", "application/json");
-        using var providerHttp = new HttpClient(provider);
-        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
-        using HttpClient client = CreateAuthenticatedClient(appFactory);
-
-        using HttpResponseMessage response = await client.PostAsync(path, JsonBody(body));
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync(path, body);
         string payload = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("future_field", payload, StringComparison.OrdinalIgnoreCase);
-        Assert.Null(provider.LastRequestBody);
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
     }
 
     [Fact]
@@ -499,17 +497,13 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [InlineData("{not-json", "invalid request body")]
     public async Task Unsupported_or_malformed_requests_fail_explicitly_without_calling_provider(string body, string expected)
     {
-        using var provider = new RecordingProviderHandler("{}", "application/json");
-        using var providerHttp = new HttpClient(provider);
-        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
-        using HttpClient client = CreateAuthenticatedClient(appFactory);
-
-        using HttpResponseMessage response = await client.PostAsync("/api/chat", JsonBody(body));
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync("/api/chat", body);
         string payload = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains(expected, payload, StringComparison.OrdinalIgnoreCase);
-        Assert.Null(provider.LastRequestBody);
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
     }
 
     private const string ChatMsg = "\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]";
@@ -542,12 +536,8 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     public async Task Ollama_surfaces_reject_each_unhonoured_field_with_an_ollama_shaped_400(
         string route, string body, string expected)
     {
-        using var provider = new RecordingProviderHandler("{}", "application/json");
-        using var providerHttp = new HttpClient(provider);
-        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
-        using HttpClient client = CreateAuthenticatedClient(appFactory);
-
-        using HttpResponseMessage response = await client.PostAsync(route, JsonBody(body));
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync(route, body);
         string payload = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -555,7 +545,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         // Ollama error shape: {"error": "<string>"}.
         Assert.Equal(JsonValueKind.String, error.RootElement.GetProperty("error").ValueKind);
         Assert.Contains(expected, payload, StringComparison.OrdinalIgnoreCase);
-        Assert.Null(provider.LastRequestBody);
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
     }
 
     [Theory]
@@ -733,7 +723,11 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     private WebApplicationFactory<global::Program> CreateConfiguredFactory(FakeRoleRouter router, HttpClient providerHttp) =>
-        _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        CreateConfiguredFactory(_factory, router, providerHttp);
+
+    private static WebApplicationFactory<global::Program> CreateConfiguredFactory(
+        ApiSecurityTests.PaRuXFactory root, FakeRoleRouter router, HttpClient providerHttp) =>
+        root.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.RemoveAll<IRoleRouter>();
             services.AddSingleton<IRoleRouter>(router);
@@ -753,6 +747,54 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     private static StringContent JsonBody(string body) => new(body, Encoding.UTF8, "application/json");
+
+    // These serial theories all assert refusal before provider work, with identical DI.
+    // Reuse only their authenticated host, never the independent stream, timeout, or continuation cases.
+    public sealed class RejectedRequestsFixture : IDisposable
+    {
+        private readonly ApiSecurityTests.PaRuXFactory _root = new();
+        private readonly UnexpectedProviderHandler _handler = new();
+        private readonly HttpClient _provider;
+        private readonly WebApplicationFactory<global::Program> _app;
+        private readonly Lazy<HttpClient> _client;
+
+        public RejectedRequestsFixture()
+        {
+            _provider = new HttpClient(_handler);
+            _app = CreateConfiguredFactory(_root, new FakeRoleRouter { Succeed = true }, _provider);
+            _client = new(() => CreateAuthenticatedClient(_app));
+        }
+
+        internal int ProviderCalls => Volatile.Read(ref _handler.Calls);
+
+        internal async Task<HttpResponseMessage> PostAsync(string route, string body)
+        {
+            using StringContent content = JsonBody(body);
+            return await _client.Value.PostAsync(route, content);
+        }
+
+        public void Dispose()
+        {
+            if (_client.IsValueCreated) _client.Value.Dispose();
+            _app.Dispose();
+            _root.Dispose();
+            _provider.Dispose();
+        }
+
+        private sealed class UnexpectedProviderHandler : HttpMessageHandler
+        {
+            internal int Calls;
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                Interlocked.Increment(ref Calls);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonBody("{}")
+                });
+            }
+        }
+    }
 
     private sealed class RecordingProviderHandler : HttpMessageHandler
     {
