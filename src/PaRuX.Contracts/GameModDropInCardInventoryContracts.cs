@@ -10,4 +10,11 @@ public sealed record GameModDropInCardInventoryDto(
 
 /// <summary>Path-free point-in-time observation, not approval or a modification credential.</summary>
 public sealed record GameModDropInCardReceiptDto(
-    string ReceiptId, DateTime CreatedUtc, string State, string ArchiveState);
+    string ReceiptId, DateTime CreatedUtc, string State, string ArchiveState)
+{
+    /// <summary>
+    /// Direct prerequisites only: none, verified, not-satisfied, or unknown.
+    /// Null from older Core versions means the check is unavailable, not that no prerequisite is recorded.
+    /// </summary>
+    public string? DependencyState { get; init; }
+}

@@ -23,8 +23,9 @@ public sealed partial class GameModDropInService
         if (matches.Length != 1 || CardExecutable(matches[0], games) is not { } executable)
             return CardInventory("unknown");
 
-        var items = new List<GameModDropInCardReceiptDto>();
-        bool incomplete = false;
+        var observations = new List<(Receipt Record, GameModDropInCardReceiptDto Row)>();
+        bool scanIncomplete = false, incomplete = false;
+        GameModDropInCardReceiptDto[] items;
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
@@ -39,13 +40,13 @@ public sealed partial class GameModDropInService
             {
                 if (!ManualGameLibrary.IsSafeDirectory(_receiptRoot)) return CardInventory("unknown");
                 long remaining = OverlayScanBudget, archiveRemaining = OverlayScanBudget;
-                foreach (Receipt receipt in ReadReceipts(_ => incomplete = true, () => incomplete = true, ct))
+                foreach (Receipt receipt in ReadReceipts(_ => scanIncomplete = true, () => scanIncomplete = true, ct))
                 {
                     if (_gaming()) return CardInventory("gaming");
                     if (!TryCardCanonicalPath(receipt.GameExecutablePath, out string? recordedExe))
                     {
                         // A legacy/unreadable binding cannot be assigned to this or any other card.
-                        incomplete = true;
+                        scanIncomplete = true;
                         continue;
                     }
                     if (!string.Equals(recordedExe, executable, PaRuXPathSafety.PathComparison)) continue;
@@ -55,16 +56,31 @@ public sealed partial class GameModDropInService
                             PaRuXPathSafety.PathComparison))
                     {
                         incomplete = true;
-                        items.Add(new(receipt.Id, receipt.CreatedUtc, "unverified", "unverified"));
+                        observations.Add((receipt, new(receipt.Id, receipt.CreatedUtc, "unverified", "unverified")));
                         continue;
                     }
 
                     string archival = ObserveArchiveState(receipt, ref archiveRemaining);
                     var observation = ToDto(receipt, archival, ref remaining);
                     incomplete |= observation.State is "unverified" or "unsafe" || archival == "unverified";
-                    items.Add(new(receipt.Id, receipt.CreatedUtc, observation.State, archival));
+                    observations.Add((receipt, new(receipt.Id, receipt.CreatedUtc, observation.State, archival)));
                 }
                 if (!ManualGameLibrary.IsSafeDirectory(_receiptRoot)) return CardInventory("unknown");
+            }
+
+            // Reuse only the validated observations for this game: no additional filesystem
+            // paths, restore checks, hash reads, or receipt scans for dependency edges.
+            var byId = observations.ToLookup(item => item.Record.Id, StringComparer.OrdinalIgnoreCase);
+            items = new GameModDropInCardReceiptDto[observations.Count];
+            for (int i = 0; i < observations.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_gaming()) return CardInventory("gaming");
+                var observed = observations[i];
+                items[i] = observed.Row with
+                {
+                    DependencyState = CardDependencyState(observed.Record, observed.Row, byId, scanIncomplete)
+                };
             }
         }
 
@@ -81,8 +97,42 @@ public sealed partial class GameModDropInService
 
         ct.ThrowIfCancellationRequested();
         return _gaming() ? CardInventory("gaming") :
-            new GameModDropInCardInventoryDto(incomplete ? "unknown" : items.Count == 0 ? "verified-empty" : "available",
+            new GameModDropInCardInventoryDto(incomplete || scanIncomplete ? "unknown" : items.Length == 0 ? "verified-empty" : "available",
                 items.OrderByDescending(item => item.CreatedUtc).ThenBy(item => item.ReceiptId, StringComparer.Ordinal).ToArray());
+    }
+
+    private static string CardDependencyState(Receipt dependent, GameModDropInCardReceiptDto dependentRow,
+        ILookup<string, (Receipt Record, GameModDropInCardReceiptDto Row)> sameGame, bool scanIncomplete)
+    {
+        if (dependent.RequiredMods is not { Length: > 0 }) return "none";
+        if (scanIncomplete || dependentRow.State is "unsafe" or "unverified" ||
+            sameGame[dependent.Id].Take(2).Count() != 1 ||
+            !TryCardCanonicalPath(dependent.ModFolder, out _))
+            return "unknown";
+
+        bool notSatisfied = false;
+        foreach (var edge in dependent.RequiredMods)
+        {
+            if (string.Equals(edge.ReceiptId, dependent.Id, StringComparison.OrdinalIgnoreCase)) return "unknown";
+            var matches = sameGame[edge.ReceiptId].Take(2).ToArray();
+            if (matches.Length > 1) return "unknown";
+            if (matches.Length == 0)
+            {
+                notSatisfied = true;
+                continue;
+            }
+
+            var (prerequisite, row) = matches[0];
+            if (row.State is "unsafe" or "unverified" || row.ArchiveState is not ("none" or "staged") ||
+                !TryCardCanonicalPath(prerequisite.ModFolder, out _))
+                return "unknown";
+            notSatisfied |= !SameDependencyPath(prerequisite.ModFolder, dependent.ModFolder) ||
+                !string.Equals(prerequisite.InstalledSha256, edge.InstalledSha256, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(prerequisite.InstalledSha256, prerequisite.BundleSha256, StringComparison.OrdinalIgnoreCase) ||
+                row.State != "installed";
+        }
+
+        return notSatisfied ? "not-satisfied" : "verified";
     }
 
     private static GameModDropInCardInventoryDto CardInventory(string state) => new(state, []);

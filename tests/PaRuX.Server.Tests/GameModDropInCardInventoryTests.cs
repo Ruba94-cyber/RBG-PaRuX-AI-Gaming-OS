@@ -45,7 +45,7 @@ public sealed class GameModDropInCardInventoryTests : IDisposable
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(firstResult));
         Assert.Equal(new[] { "Items", "State" }, json.RootElement.EnumerateObject()
             .Select(p => p.Name).Order(StringComparer.Ordinal));
-        Assert.Equal(new[] { "ArchiveState", "CreatedUtc", "ReceiptId", "State" },
+        Assert.Equal(new[] { "ArchiveState", "CreatedUtc", "DependencyState", "ReceiptId", "State" },
             json.RootElement.GetProperty("Items")[0].EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Null(service.ObserveGameCard(first.Name, Library, default));
         Assert.Equal(originalFiles, Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal));
@@ -154,6 +154,82 @@ public sealed class GameModDropInCardInventoryTests : IDisposable
         Assert.Empty(result.Items);
     }
 
+    [Theory]
+    [InlineData("exact", "verified")]
+    [InlineData("staged", "verified")]
+    [InlineData("changed", "not-satisfied")]
+    [InlineData("absent", "not-satisfied")]
+    [InlineData("backup-only", "not-satisfied")]
+    [InlineData("different-game", "not-satisfied")]
+    [InlineData("different-folder", "not-satisfied")]
+    [InlineData("wrong-reviewed-sha", "not-satisfied")]
+    [InlineData("pending", "unknown")]
+    [InlineData("corrupt", "unknown")]
+    public void Reports_only_exact_direct_prerequisites_from_the_same_game_observation(
+        string variant, string expected)
+    {
+        var game = AddGame("first", "Same name");
+        var prerequisiteGame = variant == "different-game" ? AddGame("second", "Same name") : game;
+        string prerequisiteFolder = variant == "different-folder" ? "other-mods" : "mods";
+        bool backupOnly = variant == "backup-only";
+        string prerequisite = WriteReceipt(prerequisiteGame, withBackup: backupOnly, folderName: prerequisiteFolder);
+        string installed = InstalledPath(prerequisiteGame, prerequisite, prerequisiteFolder);
+        string backup = Path.Combine(Receipts, "parux-mod-" + prerequisite + ".inactive-backup");
+        string sha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(backupOnly ? backup : installed)));
+
+        string dependent = WriteReceipt(game, requiredMods: new[]
+        {
+            new GameModDropInDependency(prerequisite, variant == "wrong-reviewed-sha" ? new string('f', 64) : sha)
+        });
+        switch (variant)
+        {
+            case "changed": File.WriteAllText(installed, "updated inert test bytes"); break;
+            case "absent": File.Delete(installed); File.Delete(ReceiptPath(prerequisite)); break;
+            case "staged": File.Copy(installed, backup); break;
+            case "pending": File.Copy(installed, backup + ".partial"); break;
+            case "corrupt": File.WriteAllText(ReceiptPath(prerequisite), "incomplete fixture receipt"); break;
+        }
+
+        string[] before = Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
+        var inventory = NewService().ObserveGameCard(game.Id, Library, default)!;
+        var row = Assert.Single(inventory.Items, r => r.ReceiptId == dependent);
+        Assert.Equal("installed", row.State);
+        Assert.Equal(expected, row.DependencyState);
+        if (variant == "different-game")
+            Assert.DoesNotContain(inventory.Items, r => r.ReceiptId == prerequisite);
+        if (inventory.Items.SingleOrDefault(r => r.ReceiptId == prerequisite) is { } direct)
+            Assert.Equal("none", direct.DependencyState);
+        string json = JsonSerializer.Serialize(inventory);
+        Assert.DoesNotContain(sha, json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("InstalledFile", json);
+        Assert.DoesNotContain("RequiredMods", json);
+        Assert.Equal(before, Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Direct_match_does_not_attest_the_prerequisites_own_dependencies()
+    {
+        var game = AddGame("first", "A game");
+        string middle = WriteReceipt(game, requiredMods: new[]
+        {
+            new GameModDropInDependency(Guid.NewGuid().ToString("N"), new string('a', 64))
+        });
+        string middleSha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(InstalledPath(game, middle, "mods"))));
+        string top = WriteReceipt(game, requiredMods: new[] { new GameModDropInDependency(middle, middleSha) });
+        var inventory = NewService().ObserveGameCard(game.Id, Library, default)!;
+        Assert.Equal("verified", Assert.Single(inventory.Items, row => row.ReceiptId == top).DependencyState);
+        Assert.Equal("not-satisfied", Assert.Single(inventory.Items, row => row.ReceiptId == middle).DependencyState);
+    }
+
+    [Fact]
+    public void Old_card_payload_without_the_property_is_not_a_no_prerequisites_result()
+    {
+        var older = JsonSerializer.Deserialize<GameModDropInCardReceiptDto>(
+            """{"ReceiptId":"11111111111111111111111111111111","CreatedUtc":"2024-01-01T00:00:00Z","State":"installed","ArchiveState":"none"}""");
+        Assert.NotNull(older);
+        Assert.Null(older.DependencyState);
+    }
+
     private ManualGameDto AddGame(string folder, string name)
     {
         string gameFolder = Directory.CreateDirectory(Path.Combine(_root, folder)).FullName;
@@ -168,10 +244,14 @@ public sealed class GameModDropInCardInventoryTests : IDisposable
 
     private string ReceiptPath(string id) => Path.Combine(Receipts, "parux-mod-" + id + ".json");
 
-    private string WriteReceipt(ManualGameDto game, bool withBackup = false, bool withoutExecutable = false)
+    private static string InstalledPath(ManualGameDto game, string id, string folderName) =>
+        Path.Combine(Path.GetDirectoryName(game.ExecutablePath)!, folderName, "parux-mod-" + id + ".zip");
+
+    private string WriteReceipt(ManualGameDto game, bool withBackup = false, bool withoutExecutable = false,
+        GameModDropInDependency[]? requiredMods = null, string folderName = "mods")
     {
         Directory.CreateDirectory(Receipts);
-        string folder = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(game.ExecutablePath)!, "mods")).FullName;
+        string folder = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(game.ExecutablePath)!, folderName)).FullName;
         string id = Guid.NewGuid().ToString("N");
         string installed = Path.Combine(folder, "parux-mod-" + id + ".zip");
         string target = withBackup ? Path.Combine(Receipts, "parux-mod-" + id + ".inactive-backup") : installed;
@@ -183,7 +263,7 @@ public sealed class GameModDropInCardInventoryTests : IDisposable
         {
             Id = id, GameName = game.Name, ModFolder = folder, InstalledFile = installed,
             BundleSha256 = sha, InstalledSha256 = sha, CreatedUtc = DateTime.UnixEpoch,
-            GameExecutablePath = withoutExecutable ? null : game.ExecutablePath
+            GameExecutablePath = withoutExecutable ? null : game.ExecutablePath, RequiredMods = requiredMods
         }));
         return id;
     }

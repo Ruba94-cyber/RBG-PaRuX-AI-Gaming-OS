@@ -146,13 +146,21 @@ public sealed partial class ManualGameLibraryView
                 "unverified" => T(" · Backup not verified", " · Backup non verificato"),
                 _ => string.Empty
             };
+            string dependencies = row.DependencyState switch
+            {
+                "none" => T(" · No direct prerequisites recorded", " · Nessun prerequisito diretto registrato"),
+                "verified" => T(" · Recorded direct prerequisite ZIPs match", " · Gli ZIP dei prerequisiti diretti registrati corrispondono"),
+                "not-satisfied" => T(" · Not all recorded direct prerequisite ZIPs match this game",
+                    " · Non tutti gli ZIP dei prerequisiti diretti registrati corrispondono a questo gioco"),
+                _ => T(" · Direct prerequisites not verified", " · Prerequisiti diretti non verificati")
+            };
             string shortReceipt = row.ReceiptId[..8];
             string displayDate = row.CreatedUtc != default && row.CreatedUtc.Kind == DateTimeKind.Utc
                 ? " · " + row.CreatedUtc.ToLocalTime().ToString("g")
                 : string.Empty;
             records.Children.Add(new TextBlock
             {
-                Text = shortReceipt + displayDate + " · " + installed + archive,
+                Text = shortReceipt + displayDate + " · " + installed + archive + dependencies,
                 TextWrapping = TextWrapping.Wrap
             });
         }
