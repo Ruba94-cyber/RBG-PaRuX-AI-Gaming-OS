@@ -73,7 +73,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         public bool Covers(string id) => SourceId == null || StringComparer.Ordinal.Equals(SourceId, id);
     }
     private volatile DeletionReservation? _indexDeletion;
-    private int _allSourcesEpoch;
+    private int _sourceRegistrationEpoch;
     internal TimeSpan DeletionStopTimeout { get; set; } = TimeSpan.FromSeconds(10);
     private readonly ConcurrentDictionary<string, KnowledgeJobStatus> _status = new();
 
@@ -219,27 +219,33 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     public bool Start(string sourceId)
     {
-        if (_disposed || _indexDeletion?.Covers(sourceId) == true) return false;
-        int sourceEpoch = Volatile.Read(ref _allSourcesEpoch);
-        RagSourceDto? source = _sources.ListSources().Find(s => s.Id == sourceId);
-        if (source == null) return false;
-        bool blocked = SensitivePathPolicy.EvaluateFolder(source.FolderPath).Verdict == SensitiveVerdict.Blocked;
-
-        lock (_folderJobGate)
+        while (true)
         {
-            if (_disposed || _indexDeletion?.Covers(sourceId) == true || sourceEpoch != _allSourcesEpoch) return false;
-            if (_jobs.ContainsKey(sourceId)) return true;
-            if (blocked)
-            {
-                _status[sourceId] = new KnowledgeJobStatus(sourceId, "failed", null, "blocked_sensitive_path", DateTime.UtcNow);
-                return false;   // a folder added before the policy existed is still refused
-            }
+            if (_disposed || IsDeleting(sourceId)) return false;
+            int sourceEpoch = Volatile.Read(ref _sourceRegistrationEpoch);
+            RagSourceDto? source = _sources.ListSources().Find(s => s.Id == sourceId);
+            if (source == null) return false;
+            bool blocked = SensitivePathPolicy.EvaluateFolder(source.FolderPath).Verdict == SensitiveVerdict.Blocked;
 
-            var job = new FolderJob(() => GamingActive());
-            _jobs[sourceId] = job;
-            _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow);
-            job.Task = Task.Run(() => RunFolderJobAsync(sourceId, source.FolderPath, job));
-            return true;
+            lock (_folderJobGate)
+            {
+                if (_disposed || IsDeleting(sourceId)) return false;
+                // Reload only if a registry mutation raced the snapshot. Never admit a stale
+                // folder after unregister, while still allowing different sources to start.
+                if (sourceEpoch != _sourceRegistrationEpoch) continue;
+                if (_jobs.ContainsKey(sourceId)) return true;
+                if (blocked)
+                {
+                    _status[sourceId] = new KnowledgeJobStatus(sourceId, "failed", null, "blocked_sensitive_path", DateTime.UtcNow);
+                    return false;
+                }
+
+                var job = new FolderJob(() => GamingActive());
+                _jobs[sourceId] = job;
+                _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow);
+                job.Task = Task.Run(() => RunFolderJobAsync(sourceId, source.FolderPath, job));
+                return true;
+            }
         }
     }
 
@@ -456,12 +462,15 @@ public sealed partial class KnowledgeJobService : IDisposable
     /// <summary>Removes one folder's indexed data only after its worker is confirmed stopped.</summary>
     public SecureDeletionResult Remove(string sourceId) => DeleteWhenQuiescent(sourceId);
 
+    /// <summary>Scrubs the indexed source and unregisters its folder under one deletion reservation.</summary>
+    internal void UnregisterSource(string sourceId) => DeleteWhenQuiescent(sourceId, unregister: true);
+
     /// <summary>Removes all indexed data and registrations only after all index writers are confirmed stopped.</summary>
     public SecureDeletionResult DeleteEverything() => DeleteWhenQuiescent(null);
 
     internal bool IsDeleting(string sourceId) => _indexDeletion?.Covers(sourceId) == true;
 
-    private SecureDeletionResult DeleteWhenQuiescent(string? sourceId)
+    private SecureDeletionResult DeleteWhenQuiescent(string? sourceId, bool unregister = false)
     {
         var reservation = new DeletionReservation(sourceId);
         var pending = new List<Task>();
@@ -500,8 +509,21 @@ public sealed partial class KnowledgeJobService : IDisposable
 
             if (sourceId != null)
             {
-                SecureDeletionResult result = Index.RemoveSource(sourceId);
+                SecureDeletionResult result;
+                try { result = Index.RemoveSource(sourceId); }
+                catch (Exception ex) when (unregister && IsStorageFailure(ex))
+                {
+                    throw new KnowledgeSourceRemovalIncompleteException(indexScrubbed: false, ex);
+                }
                 _status.TryRemove(sourceId, out _);
+                if (unregister)
+                {
+                    try { _sources.RemoveSource(sourceId); }
+                    catch (Exception ex) when (IsStorageFailure(ex))
+                    {
+                        throw new KnowledgeSourceRemovalIncompleteException(indexScrubbed: true, ex);
+                    }
+                }
                 return result;
             }
             SecureDeletionResult all = Index.DeleteEverything();
@@ -513,19 +535,47 @@ public sealed partial class KnowledgeJobService : IDisposable
         {
             lock (_folderJobGate)
             {
-                // Invalidate any Start that read the source list before a global delete finished.
-                if (sourceId == null) unchecked { _allSourcesEpoch++; }
+                // A source snapshot captured before a registry-changing delete must be reloaded.
+                if (sourceId == null || unregister) unchecked { _sourceRegistrationEpoch++; }
                 _indexDeletion = null;
                 reservation.Completion.SetResult();
             }
         }
     }
+
+    private static bool IsStorageFailure(Exception ex) =>
+        ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException;
 }
 
 internal sealed class KnowledgeIndexBusyException : InvalidOperationException
 {
     internal const string UserMessage = "The knowledge index is busy. Try again after the current work finishes.";
     public KnowledgeIndexBusyException() : base(UserMessage) { }
+}
+
+internal sealed class KnowledgeSourceRemovalIncompleteException(bool indexScrubbed, Exception inner)
+    : IOException(indexScrubbed
+        ? "The index was removed, but source unregistration could not be confirmed. Retry to finish removal."
+        : "Indexed source removal could not be confirmed. The source registration was retained; retry to finish removal.", inner)
+{
+    internal string Code => indexScrubbed ? "knowledge_source_unregister_incomplete" : "knowledge_source_index_scrub_incomplete";
+}
+
+internal static class KnowledgeSourceRemovalResponses
+{
+    internal static IResult Run(Func<IResult> remove)
+    {
+        try { return remove(); }
+        catch (KnowledgeIndexBusyException)
+        {
+            return Results.Conflict(new { error = KnowledgeIndexBusyException.UserMessage, code = "knowledge_index_busy" });
+        }
+        catch (KnowledgeSourceRemovalIncompleteException ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("Knowledge source removal incomplete: " + ex.Code);
+            return Results.Json(new { error = ex.Message, code = ex.Code }, statusCode: StatusCodes.Status500InternalServerError);
+        }
+    }
 }
 
 public sealed record KnowledgeReembedStatus(string State, int Processed, int Updated, int Failed, int Total, int Remaining, string? Error,

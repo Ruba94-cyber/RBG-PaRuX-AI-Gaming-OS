@@ -64,6 +64,8 @@ public static class KnowledgeWebWatchEndpoints
         app.MapPost("/api/v1/knowledge/web-sources/{id}/resync", (string id, WebKnowledgeSources web) =>
         {
             try { return web.Resync(id) is { } info ? Results.Accepted(value: info) : Results.NotFound(new { error = "Web source not found." }); }
+            catch (KnowledgeIndexBusyException)
+            { return Results.Conflict(new { error = KnowledgeIndexBusyException.UserMessage, code = "knowledge_index_busy" }); }
             catch (InternetDisabledException ex) { return Results.Json(new { error = ex.Message, code = "internet_off" }, statusCode: StatusCodes.Status403Forbidden); }
             catch (OfflineBlockedException ex) { return Results.Json(new { error = ex.Message, code = "offline_blocked" }, statusCode: StatusCodes.Status403Forbidden); }
             catch (UnavailableDuringGamingException ex) { return GamingHardOff.Conflict(ex); }
@@ -71,9 +73,13 @@ public static class KnowledgeWebWatchEndpoints
 
         app.MapDelete("/api/v1/knowledge/web-sources/{id}", (string id, WebKnowledgeSources web, KnowledgeFolderWatcher watcher, WatchedFolderStore watched) =>
         {
-            watcher.Unwatch(id);
-            watched.Set(id, false);
-            return web.Remove(id) ? Results.NoContent() : Results.NotFound(new { error = "Web source not found." });
+            return KnowledgeSourceRemovalResponses.Run(() =>
+            {
+                if (!web.Remove(id)) return Results.NotFound(new { error = "Web source not found." });
+                watcher.Unwatch(id);
+                watched.Set(id, false);
+                return Results.NoContent();
+            });
         }).RequireDesktopOwner();
 
         app.MapGet("/api/v1/knowledge/watched", (WatchedFolderStore watched) => Results.Ok(watched.Get().OrderBy(i => i, StringComparer.Ordinal))).RequireDesktopOwner();

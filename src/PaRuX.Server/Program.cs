@@ -196,7 +196,7 @@ builder.Services.AddSingleton<PaRuX.Server.Knowledge.WebKnowledgeSources>(sp =>
         PaRuXDataRoot.Combine("knowledge", "web-sources"),
         PaRuX.Server.Knowledge.WebKnowledgeSources.DefaultContentRoot(),
         folder => ragStore.AddSource(folder).Id,
-        id => { ragStore.RemoveSource(id); knowledgeJobs.Remove(id); },
+        knowledgeJobs.UnregisterSource,
         id => knowledgeJobs.Start(id),
         offlineBlocked: () => PaRuX.Server.Knowledge.OfflinePolicy.IsBlocked(knowledgeJobs.Settings),
         secrets: new PaRuX.Server.Knowledge.ConnectorSecretStore(ServerState.StateDirectory),
@@ -248,7 +248,7 @@ builder.Services.AddSingleton<PaRuX.Server.Meetings.MeetingAssistantService>(sp 
             knowledgeJobs.Start(id);
             return id;
         },
-        unregisterKnowledge: id => { ragStore.RemoveSource(id); knowledgeJobs.Remove(id); });
+        unregisterKnowledge: knowledgeJobs.UnregisterSource);
     svc.LoadExisting();
     return svc;
 });
@@ -1348,16 +1348,16 @@ PaRuX.Server.Knowledge.KnowledgeWebWatchEndpoints.RestoreWatchers(app.Services.G
 PaRuX.Server.Knowledge.KnowledgeContextProvider.Current = app.Services.GetRequiredService<PaRuX.Server.Knowledge.KnowledgeJobService>();
 PaRuX.Server.Knowledge.KnowledgeContextProvider.Current.StartAutoRecovery();
 
-app.MapDelete("/api/v1/rag/sources/{id}", (string id, RagStore rag) =>
+app.MapDelete("/api/v1/rag/sources/{id}", (string id, PaRuX.Server.Knowledge.KnowledgeJobService knowledgeJobs,
+    PaRuX.Server.Knowledge.WebKnowledgeSources web, PaRuX.Server.Knowledge.KnowledgeFolderWatcher watcher,
+    PaRuX.Server.Knowledge.WatchedFolderStore watched) => PaRuX.Server.Knowledge.KnowledgeSourceRemovalResponses.Run(() =>
 {
-    app.Services.GetRequiredService<PaRuX.Server.Knowledge.KnowledgeFolderWatcher>().Unwatch(id);
-    app.Services.GetRequiredService<PaRuX.Server.Knowledge.WatchedFolderStore>().Set(id, false);
-    // A website source also owns the text files PaRuX saved for it: they are removed with it (edited copies are kept).
-    if (app.Services.GetRequiredService<PaRuX.Server.Knowledge.WebKnowledgeSources>().Remove(id)) return Results.NoContent();
-    rag.RemoveSource(id);
-    app.Services.GetRequiredService<PaRuX.Server.Knowledge.KnowledgeJobService>().Remove(id);
+    // A website source also owns the text files PaRuX saved for it: edited copies are kept.
+    if (!web.Remove(id)) knowledgeJobs.UnregisterSource(id);
+    watcher.Unwatch(id);
+    watched.Set(id, false);
     return Results.NoContent();
-}).RequireDesktopOwner();
+})).RequireDesktopOwner();
 
 app.MapGet("/api/v1/backup/export", async (BackupService backups, HttpContext context, CancellationToken ct) =>
 {

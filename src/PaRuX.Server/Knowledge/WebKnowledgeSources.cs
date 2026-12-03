@@ -41,6 +41,7 @@ public sealed class WebKnowledgeSources
     private readonly Func<CancellationToken>? _internetOffToken;
     private readonly ConcurrentDictionary<string, Job> _jobs = new();
     private readonly object _gate = new();
+    private readonly HashSet<string> _removing = new(StringComparer.Ordinal);
 
     private sealed class Job
     {
@@ -112,8 +113,11 @@ public sealed class WebKnowledgeSources
         {
             Id = id, Url = WebUrl.Normalize(uri), Mode = crawl ? "crawl" : "page", MaxPages = pages, MaxDepth = depth, Folder = folder
         };
-        Save(manifest);
-        Launch(manifest);
+        lock (_gate)
+        {
+            Save(manifest);
+            Launch(manifest);
+        }
         return Describe(manifest);
     }
 
@@ -148,23 +152,27 @@ public sealed class WebKnowledgeSources
             ConnectorChildren = includeChildren
         };
         if (!string.IsNullOrEmpty(token)) _secrets!.Set(id, token);
-        Save(manifest);
-        Launch(manifest);
+        lock (_gate)
+        {
+            Save(manifest);
+            Launch(manifest);
+        }
         return Describe(manifest);
     }
 
     /// <summary>Fetches the source again. Unchanged pages cost one conditional request; edited copies are kept.</summary>
     public WebSourceInfo? Resync(string id)
     {
-        WebSourceManifest? manifest = Load(id);
-        EnsureAllowed(connector: manifest != null && manifest.Connector.Length > 0);
-        if (manifest == null) return null;
         lock (_gate)
         {
+            if (_removing.Contains(id)) throw new KnowledgeIndexBusyException();
+            WebSourceManifest? manifest = Load(id);
+            EnsureAllowed(connector: manifest != null && manifest.Connector.Length > 0);
+            if (manifest == null || !string.Equals(manifest.Id, id, StringComparison.Ordinal)) return null;
             if (_jobs.TryGetValue(id, out Job? running) && !running.Task.IsCompleted) return Describe(manifest);
             Launch(manifest);
+            return Describe(manifest);
         }
-        return Describe(manifest);
     }
 
     public IReadOnlyList<WebSourceInfo> List() =>
@@ -175,29 +183,43 @@ public sealed class WebKnowledgeSources
     /// <summary>Test seam and shutdown helper: waits for a source's running fetch.</summary>
     public Task WaitAsync(string id) => _jobs.TryGetValue(id, out Job? job) ? job.Task : Task.CompletedTask;
 
-    /// <summary>Stops the fetch, removes the Local Knowledge source and deletes only the files PaRuX wrote (not edited copies).</summary>
+    /// <summary>Removes an idle local source and only the files PaRuX wrote (not edited copies).</summary>
     public bool Remove(string id)
     {
-        WebSourceManifest? manifest = Load(id);
-        if (manifest == null) return false;
-        if (_jobs.TryRemove(id, out Job? job))
+        WebSourceManifest? manifest;
+        lock (_gate)
         {
-            try { job.Cts.Cancel(); job.Task.Wait(TimeSpan.FromSeconds(10)); } catch (Exception) { }
+            if (_removing.Contains(id)) throw new KnowledgeIndexBusyException();
+            manifest = Load(id);
+            if (manifest == null || !string.Equals(manifest.Id, id, StringComparison.Ordinal)) return false;
+            // A running fetch can still write pages and save its manifest in finally.
+            // Reject without cancelling or mutating it instead of guessing it has stopped.
+            if (_jobs.TryGetValue(id, out Job? job) && !job.Task.IsCompleted) throw new KnowledgeIndexBusyException();
+            _removing.Add(id);
         }
-        _unregister(id);
-        try { _secrets?.Forget(id); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        foreach (WebPageRecord record in manifest.Pages.Values)
+
+        try
         {
-            string? path = WebKnowledgeCrawler.SafePath(manifest.Folder, record.FileName);
-            try
+            _unregister(id);
+            try { _secrets?.Forget(id); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            foreach (WebPageRecord record in manifest.Pages.Values)
             {
-                if (path != null && File.Exists(path) && Sha(File.ReadAllBytes(path)) == record.WrittenSha256) File.Delete(path);
+                string? path = WebKnowledgeCrawler.SafePath(manifest.Folder, record.FileName);
+                try
+                {
+                    if (path != null && File.Exists(path) && Sha(File.ReadAllBytes(path)) == record.WrittenSha256) File.Delete(path);
+                }
+                catch (IOException) { }
             }
-            catch (IOException) { }
+            TryDeleteEmpty(manifest.Folder);
+            try { File.Delete(ManifestPath(id)); } catch (IOException) { }
+            _jobs.TryRemove(id, out _);
+            return true;
         }
-        TryDeleteEmpty(manifest.Folder);
-        try { File.Delete(ManifestPath(id)); } catch (IOException) { }
-        return true;
+        finally
+        {
+            lock (_gate) _removing.Remove(id);
+        }
     }
 
     /// <summary>The page address a saved file came from, for showing the URL next to a citation.</summary>

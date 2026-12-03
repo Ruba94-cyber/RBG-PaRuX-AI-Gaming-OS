@@ -87,9 +87,12 @@ public static class MeetingEndpoints
 
         app.MapDelete("/api/v1/meetings/{id}", (string id, MeetingAssistantService svc) =>
         {
-            bool removed = svc.Delete(id);
-            if (removed) AuditLogService.TryRecord("meeting_assistant", "deleted");
-            return removed ? Results.NoContent() : Results.NotFound(new { error = "Meeting not found." });
+            return PaRuX.Server.Knowledge.KnowledgeSourceRemovalResponses.Run(() =>
+            {
+                bool removed = svc.Delete(id);
+                if (removed) AuditLogService.TryRecord("meeting_assistant", "deleted");
+                return removed ? Results.NoContent() : Results.NotFound(new { error = "Meeting not found." });
+            });
         }).RequireDesktopOwner();
     }
 }

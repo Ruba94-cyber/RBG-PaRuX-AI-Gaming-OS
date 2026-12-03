@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
+using PaRuX.Server.Knowledge;
 using PaRuX.Server.Orchestration;
 
 namespace PaRuX.Server.Meetings;
@@ -237,11 +238,21 @@ public sealed class MeetingAssistantService
         Session? s;
         lock (_gate) _sessions.TryGetValue(id, out s);
         if (s == null) return false;
-        if (s.State == "recording") Cancel(id);
-        if (s.KnowledgeSourceId != null) _unregisterKnowledge?.Invoke(s.KnowledgeSourceId);
-        TryDeleteFolder(id);
-        lock (_gate) _sessions.Remove(id);
-        return true;
+        if (!s.Busy.Wait(0)) throw new KnowledgeIndexBusyException();
+        try
+        {
+            lock (_gate)
+                if (!ReferenceEquals(_sessions.GetValueOrDefault(id), s)) return false;
+            if (s.KnowledgeSourceId != null) _unregisterKnowledge?.Invoke(s.KnowledgeSourceId);
+            if (s.State == "recording") Cancel(id);
+            else
+            {
+                TryDeleteFolder(id);
+                lock (_gate) _sessions.Remove(id);
+            }
+            return true;
+        }
+        finally { s.Busy.Release(); }
     }
 
     public IReadOnlyList<MeetingInfo> List()
