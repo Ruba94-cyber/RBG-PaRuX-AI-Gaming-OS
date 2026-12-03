@@ -1,5 +1,22 @@
 ## Current scoped dependency evidence (3 December 2026)
 
+The current unsigned [Android pairing APK](validation/ANDROID_PAIRING_UNSIGNED_2026-12-03.md)
+rebuilt byte-identically in a separate clean export. On its exact resolved
+Release Maven graph, a fresh OSV response reported no package-version matches
+across 119 coordinates. Cached POM evidence has 114 direct declarations and
+five without a direct declaration; this is not license clearance or a complete
+binary audit.
+
+The local .NET 10 SDK also rechecked the current resolved `PaRuX.Server`
+`net10.0` NuGet graph against nuget.org without restoring. Separate inventory
+records 14 direct and 23 transitive packages. No vulnerable packages were
+reported in that scoped result; Windows/WinUI, native runtimes and actual
+product behavior are not covered. The inventory and advisory-response JSON
+SHA-256 values are `6a504102c94ac95c1907660a83842f94e8cc13c0d13bda36a957362f26dc0c4b`
+and `a62b4ec39be947d867834d660688870e3701931f79be557ec5966b07f4139a9c`.
+
+### Earlier dependency checks
+
 On exact `7dd7bbb496c851948bf6d5c6bacb76e19700ed44`, the local .NET SDK
 reported no vulnerable NuGet packages for the resolved `PaRuX.Server` graph
 (37 packages including transitive dependencies, configured nuget.org source).
