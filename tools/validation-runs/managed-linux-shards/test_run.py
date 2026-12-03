@@ -110,6 +110,33 @@ class ShardEvidence(unittest.TestCase):
         self.assertEqual(result["missing"], [row])
         self.assertEqual(result["unexpected"], [B + ".Second"])
 
+    def test_supplementary_case_display_never_aliases_literal_escape_spelling(self):
+        scalar = M + '(reply: "4 😀")'
+        escaped = M + r'(reply: "4 \ud83d\ude00")'
+        expected = shards.discovery(listing(scalar, escaped))
+        trx(self.file, [(escaped, "Passed"), (escaped, "Passed")])
+        result = shards.inspect_trx(self.file, expected, ASM)
+        self.assertEqual(result["missing"], [scalar])
+        self.assertEqual(result["unexpected"], [escaped])
+
+        trx(self.file, [(scalar, "Passed"), (escaped, "Passed")])
+        result = shards.inspect_trx(self.file, expected, ASM)
+        self.assertEqual(result["missing"], [])
+        self.assertEqual(result["unexpected"], [])
+        self.assertFalse(result["abort"])
+
+    def test_test_result_display_cannot_disagree_with_its_definition_escape_spelling(self):
+        scalar = M + '(reply: "4 😀")'
+        escaped = M + r'(reply: "4 \ud83d\ude00")'
+        trx(self.file, [(scalar, "Passed")])
+        proof = ET.parse(self.file)
+        row = proof.find("t:Results/t:UnitTestResult", shards.NS)
+        self.assertIsNotNone(row)
+        row.set("testName", escaped)
+        proof.write(self.file, encoding="utf-8")
+        with self.assertRaises(ValueError):
+            shards.inspect_trx(self.file, shards.discovery(listing(scalar)), ASM)
+
     def test_failed_case_is_not_pass_and_skipped_counts_do_not_hide_it(self):
         trx(self.file, [(M, "Failed"), (S, "NotExecuted")], summary="Failed")
         result = shards.inspect_trx(self.file, shards.discovery(listing(S, M)), ASM)

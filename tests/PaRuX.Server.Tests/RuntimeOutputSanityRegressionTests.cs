@@ -9,10 +9,15 @@ namespace PaRuX.Server.Tests;
 /// </summary>
 public sealed class RuntimeOutputSanityRegressionTests
 {
-    [Theory]
-    [InlineData("Sure 🙂 4")]
-    [InlineData("4 😀")]
-    public void A_reply_with_an_assigned_emoji_pair_is_plausible(string reply)
+    // Keep the xUnit display IDs ASCII: discovery and the TRX adapter render non-BMP arguments differently.
+    // The model text still contains exactly the original supplementary Unicode scalars.
+    [Fact]
+    public void A_reply_with_a_smiling_emoji_pair_is_plausible() => AssertPlausible("Sure 🙂 4");
+
+    [Fact]
+    public void A_reply_with_a_grinning_emoji_pair_is_plausible() => AssertPlausible("4 😀");
+
+    private static void AssertPlausible(string reply)
     {
         RuntimeOutputSanity.Verdict verdict = RuntimeOutputSanity.Evaluate(reply);
 
