@@ -862,56 +862,69 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             !StoreEditionPolicy.AllowsTorrent) return;
         try
         {
-            foreach (HttpDownloadRecoveryStore.Entry saved in _httpRecovery.Load())
-            {
-                if (_entries.Count(x => !GameDownloadStates.IsTerminal(x.State)) >= 200) break;
-                try
-                {
-                    if (saved.Id is not { Length: 32 } || !saved.Id.All(Uri.IsHexDigit) ||
-                        saved.FileName is null || !string.Equals(SafeFileName(saved.FileName), saved.FileName, StringComparison.Ordinal) ||
-                        _entries.Any(x => x.Id == saved.Id) ||
-                        (saved.ExpectedSha256 is not null && !string.Equals(NormalizeSha(saved.ExpectedSha256),
-                            saved.ExpectedSha256, StringComparison.Ordinal)))
-                        continue;
-                    Uri url = ValidateUrl(saved.Target);
-                    string directory = ValidateDirectory(saved.Directory);
-                    if (_entries.Any(x => !GameDownloadStates.IsTerminal(x.State) &&
-                        string.Equals(x.PartPath, Path.Combine(directory, saved.FileName + PartExtension),
-                            StringComparison.OrdinalIgnoreCase))) continue;
-                    var job = new GameDownloadJob
-                    {
-                        Id = saved.Id, Kind = GameDownloadKinds.Http, Url = url,
-                        Target = url.AbsoluteUri, Source = url.Host,
-                        Directory = directory, FileName = saved.FileName,
-                        ExpectedSha256 = saved.ExpectedSha256, Priority = Math.Clamp(saved.Priority, -10, 10),
-                        CreatedUtc = saved.CreatedUtc, State = GameDownloadStates.Paused, UserPause = true,
-                        Reason = "Recovered after PaRuX restart. Click Resume; portable auto-install is off.",
-                        AutoInstallPortable = false, PostInstallState = GamePostInstallStates.None
-                    };
-                    EnsureSafeDownloadPaths(job);
-                    if (File.Exists(job.PartPath))
-                    {
-                        // Never adopt or delete a partial owned by another source.
-                        long length = new FileInfo(job.PartPath).Length;
-                        if (length > _maxFileBytes || !ResumeIdentityMatches(job)) continue;
-                        job.BytesDone = length;
-                    }
-                    else if (File.Exists(job.FinalPath))
-                    {
-                        // Conservatively skip the ambiguous crash window after
-                        // publication but before the recovery manifest was saved.
-                        continue;
-                    }
-                    _entries.Add(job);
-                }
-                catch (Exception ex) when (ex is GameDownloadException or IOException or
-                    UnauthorizedAccessException or ArgumentException or NotSupportedException)
-                { /* An unsafe or unavailable destination is not recovered. */ }
-            }
+            _entries.AddRange(AdmitHttpRecoveryRecords(_httpRecovery.Load(), _entries, _maxFileBytes));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             InvalidDataException or ArgumentException or CryptographicException)
         { /* No network or plaintext fallback for corrupt or foreign-user state. */ }
+    }
+
+    /// <summary>Admits typed recovery records already decoded by the owned store. This only
+    /// inspects candidate destinations; it cannot start transfers or persist those records.</summary>
+    internal static IReadOnlyList<GameDownloadJob> AdmitHttpRecoveryRecords(
+        IReadOnlyList<HttpDownloadRecoveryStore.Entry> savedRecords, IReadOnlyCollection<GameDownloadJob> existing,
+        long maxFileBytes)
+    {
+        var admitted = new List<GameDownloadJob>();
+        int activeCount = existing.Count(job => !GameDownloadStates.IsTerminal(job.State));
+        var known = existing.Concat(admitted);
+        foreach (HttpDownloadRecoveryStore.Entry saved in savedRecords)
+        {
+            if (activeCount + admitted.Count >= 200) break;
+            try
+            {
+                if (saved.Id is not { Length: 32 } || !saved.Id.All(Uri.IsHexDigit) ||
+                    saved.FileName is null || !string.Equals(SafeFileName(saved.FileName), saved.FileName, StringComparison.Ordinal) ||
+                    known.Any(x => x.Id == saved.Id) ||
+                    (saved.ExpectedSha256 is not null && !string.Equals(NormalizeSha(saved.ExpectedSha256),
+                        saved.ExpectedSha256, StringComparison.Ordinal)))
+                    continue;
+                Uri url = ValidateUrl(saved.Target);
+                string directory = ValidateDirectory(saved.Directory);
+                if (known.Any(x => !GameDownloadStates.IsTerminal(x.State) &&
+                    string.Equals(x.PartPath, Path.Combine(directory, saved.FileName + PartExtension),
+                        StringComparison.OrdinalIgnoreCase))) continue;
+                var job = new GameDownloadJob
+                {
+                    Id = saved.Id, Kind = GameDownloadKinds.Http, Url = url,
+                    Target = url.AbsoluteUri, Source = url.Host,
+                    Directory = directory, FileName = saved.FileName,
+                    ExpectedSha256 = saved.ExpectedSha256, Priority = Math.Clamp(saved.Priority, -10, 10),
+                    CreatedUtc = saved.CreatedUtc, State = GameDownloadStates.Paused, UserPause = true,
+                    Reason = "Recovered after PaRuX restart. Click Resume; portable auto-install is off.",
+                    AutoInstallPortable = false, PostInstallState = GamePostInstallStates.None
+                };
+                EnsureSafeDownloadPaths(job);
+                if (File.Exists(job.PartPath))
+                {
+                    // Never adopt or delete a partial owned by another source.
+                    long length = new FileInfo(job.PartPath).Length;
+                    if (length > maxFileBytes || !ResumeIdentityMatches(job)) continue;
+                    job.BytesDone = length;
+                }
+                else if (File.Exists(job.FinalPath))
+                {
+                    // Conservatively skip the ambiguous crash window after
+                    // publication but before the recovery manifest was saved.
+                    continue;
+                }
+                admitted.Add(job);
+            }
+            catch (Exception ex) when (ex is GameDownloadException or IOException or
+                UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { /* An unsafe or unavailable destination is not recovered. */ }
+        }
+        return admitted;
     }
 
     private void SaveHttpRecovery()
