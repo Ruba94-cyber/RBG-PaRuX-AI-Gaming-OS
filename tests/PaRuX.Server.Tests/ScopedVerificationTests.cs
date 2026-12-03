@@ -183,8 +183,9 @@ public sealed class ScopedVerificationTests : IDisposable
         Assert.True(Hijacked("dotnet test", "dotnet.js"));
         File.Delete(Path.Combine(_root, "dotnet.js"));
         // An explicit wrapper path must be unchanged.
-        Assert.False(Hijacked(@".\gradlew.bat test"));
-        Assert.True(Hijacked(@".\gradlew.bat test", "gradlew.bat"));
+        string explicitWrapper = Path.Combine(".", "gradlew.bat") + " test";
+        Assert.False(Hijacked(explicitWrapper));
+        Assert.True(Hijacked(explicitWrapper, "gradlew.bat"));
         // An explicit path into an ignored dependency folder is not git-visible and stays accepted.
         Assert.False(Hijacked(@"vendor\bin\phpunit.bat"));
     }
