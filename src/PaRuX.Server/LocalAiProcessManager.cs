@@ -1121,10 +1121,12 @@ public sealed class LocalAiProcessManager
         int? textPort = string.Equals(pidFile, LocalAiPaths.TextPidFile, StringComparison.OrdinalIgnoreCase)
             ? LocalAiPaths.TextPort
             : null;
-        bool recorded = TryWriteIdentity(pidFile, new ManagedProcessRecord(process.Id, startTicks, TryGetImagePath(process), textPort));
-        if (recorded && startTicks != 0) return true;
+        string? image = TryGetImagePath(process);
+        bool recorded = TryWriteIdentity(pidFile, new ManagedProcessRecord(process.Id, startTicks, image, textPort));
+        if (recorded && startTicks != 0 && (OperatingSystem.IsWindows() || image is not null)) return true;
 
-        // Without a start time, or without a record, PaRuX cannot prove later that this PID is still its runtime.
+        // Without a start time or a usable record (including the image on non-Windows),
+        // PaRuX cannot prove later that this PID is still its runtime.
         if (TryTerminate(process, TimeSpan.FromSeconds(15))) ForgetManagedProcess(pidFile);
         return false;
     }
@@ -1186,10 +1188,9 @@ public sealed class LocalAiProcessManager
 
     /// <summary>
     /// Classifies a live process against its PID file. Verified: PaRuX launched it, shown by the same PID, start time
-    /// and image as its record, or, with no record, by running from PaRuX's own runtime root. Unverifiable: PaRuX
-    /// recorded it, but the identity cannot be proven now (no start time was recorded, or the live start time or image
-    /// cannot be read). Foreign: the PID now names something else, or a record-less process outside the runtime root,
-    /// which PaRuX never stops, so a user's own llama-server or python is left alone.
+    /// and image as its record. Windows retains legacy compatibility with start-only records and its runtime-root
+    /// fallback. Unverifiable: a required record, start time, or live image cannot be read. Foreign: the PID now
+    /// names something else, which PaRuX never stops, so a user's own llama-server or python is left alone.
     /// </summary>
     private static ManagedIdentity ClassifyManagedIdentity(string pidFile, Process process)
     {
@@ -1199,6 +1200,9 @@ public sealed class LocalAiProcessManager
             ManagedProcessRecord? record = ReadManagedProcessRecord(pidFile);
             if (record is null)
             {
+                // Only Windows keeps historical record-less compatibility. Linux has no
+                // equivalent approved runtime-root or in-memory Windows identity proof.
+                if (!OperatingSystem.IsWindows()) return ManagedIdentity.Unverifiable;
                 // The launch identity this Core session recorded (PID, start time, image) is stronger proof than the
                 // runtime-root fallback, so a runtime PaRuX launched from elsewhere is still stopped by its own stop.
                 if (string.Equals(pidFile, LocalAiPaths.TextPidFile, StringComparison.OrdinalIgnoreCase)
@@ -1218,11 +1222,13 @@ public sealed class LocalAiProcessManager
             if (liveStartTicks != record.StartTimeUtcTicks) return ManagedIdentity.Foreign;
             if (record.ImagePath == null)
             {
+                if (!OperatingSystem.IsWindows()) return ManagedIdentity.Unverifiable;
                 RestoreManagedTextPort(pidFile, record);
                 return ManagedIdentity.Verified;
             }
             if (image == null) return ManagedIdentity.Unverifiable;
-            if (!string.Equals(Path.GetFullPath(image), Path.GetFullPath(record.ImagePath), StringComparison.OrdinalIgnoreCase))
+            var imageComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!string.Equals(Path.GetFullPath(image), Path.GetFullPath(record.ImagePath), imageComparison))
                 return ManagedIdentity.Foreign;
             RestoreManagedTextPort(pidFile, record);
             return ManagedIdentity.Verified;
@@ -1300,21 +1306,31 @@ public sealed class LocalAiProcessManager
     private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder exeName, ref uint size);
 
     /// <summary>
-    /// Executable path of a live process. Asked of the kernel directly: Process.MainModule enumerates modules
-    /// and can come back null for a process that has only just started, which would make a genuine PaRuX
-    /// runtime look unverifiable.
+    /// Executable path of a live process. On Windows use the existing kernel query rather than module enumeration.
+    /// On Linux use only the procfs link for the same Process, never a name, argument or guessed executable.
+    /// Inaccessible and unlinked executables remain unverifiable.
     /// </summary>
     private static string? TryGetImagePath(Process process)
     {
         try
         {
+            if (OperatingSystem.IsLinux())
+            {
+                string? image = new FileInfo($"/proc/{process.Id}/exe").LinkTarget;
+                return image is { Length: > 0 and <= 4096 } && Path.IsPathFullyQualified(image) &&
+                       !image.EndsWith(" (deleted)", StringComparison.Ordinal) && !process.HasExited
+                    ? image
+                    : null;
+            }
+            if (!OperatingSystem.IsWindows()) return null;
             var buffer = new StringBuilder(32768);
             uint size = (uint)buffer.Capacity;
             return QueryFullProcessImageNameW(process.Handle, 0, buffer, ref size) && size > 0
                 ? buffer.ToString(0, (int)size)
                 : null;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException
+            || OperatingSystem.IsLinux() && (ex is IOException or UnauthorizedAccessException))
         {
             return null;
         }

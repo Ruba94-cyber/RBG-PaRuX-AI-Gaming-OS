@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using PaRuX.Server;
 using Xunit;
 
@@ -42,6 +43,57 @@ public sealed class RuntimeOutputSanityLaunchTests : IDisposable
         foreach (string source in Directory.EnumerateFiles(staged, "llama-server*"))
             File.Copy(source, Path.Combine(folder, Path.GetFileName(source)), overwrite: true);
         return Path.Combine(folder, LocalAiPaths.LlamaServerExecutable);
+    }
+
+    [Fact]
+    public void Own_child_is_recorded_with_its_exact_image_and_a_changed_image_never_authorizes_stop()
+    {
+        string executable = StageStubRuntime();
+        using Process child = Process.Start(new ProcessStartInfo(executable) { UseShellExecute = false })!;
+        string pidFile = LocalAiPaths.TextPidFile;
+        string identityFile = pidFile + ".identity.json";
+        var manager = new LocalAiProcessManager(0);
+        try
+        {
+            Assert.True(LocalAiProcessManager.RecordManagedProcess(pidFile, child));
+            var receipt = Assert.IsType<LocalAiProcessManager.ManagedProcessRecord>(
+                JsonSerializer.Deserialize<LocalAiProcessManager.ManagedProcessRecord>(File.ReadAllText(identityFile)));
+            Assert.Equal(executable, receipt.ImagePath, ignoreCase: OperatingSystem.IsWindows());
+            Assert.Equal(child.Id, manager.GetTextProcessId());
+
+            if (OperatingSystem.IsLinux())
+            {
+                File.WriteAllText(identityFile, JsonSerializer.Serialize(receipt with { ImagePath = null }));
+                Assert.False(manager.StopText());
+                Assert.True(File.Exists(identityFile));
+                Assert.False(child.HasExited);
+                File.Delete(identityFile);
+                Assert.False(manager.StopText());
+                Assert.True(File.Exists(pidFile));
+                Assert.False(child.HasExited);
+            }
+
+            string mismatch = OperatingSystem.IsLinux()
+                ? Path.Combine(Path.GetDirectoryName(executable)!, "LLAMA-SERVER")
+                : Path.Combine(Path.GetDirectoryName(executable)!, "different-image.exe");
+            File.WriteAllText(identityFile, JsonSerializer.Serialize(receipt with { ImagePath = mismatch }));
+            Assert.Null(manager.GetTextProcessId());
+            Assert.False(child.HasExited);
+
+            Assert.True(LocalAiProcessManager.RecordManagedProcess(pidFile, child));
+            Assert.True(manager.StopText());
+            Assert.True(child.WaitForExit(5000));
+        }
+        finally
+        {
+            // The test owns this specific Process handle, even if deliberately mismatched
+            // test metadata makes it ineligible for a manager stop.
+            if (!child.HasExited)
+            {
+                child.Kill(entireProcessTree: true);
+                Assert.True(child.WaitForExit(5000));
+            }
+        }
     }
 
     [Fact]
