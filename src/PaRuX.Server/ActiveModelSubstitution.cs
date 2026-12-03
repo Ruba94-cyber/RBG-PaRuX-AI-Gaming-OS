@@ -65,7 +65,32 @@ public static class ActiveModelSubstitution
 
     private static string SafeFileName(string path)
     {
-        try { return Path.GetFileName(path) is { Length: > 0 } name ? name : path; }
-        catch { return path; }
+        const string unknownName = "an unnamed model";
+        // Model observations can carry paths from another host. Treat both separators
+        // as structural here, independent of the platform used for path identity.
+        string normalized = path.Replace('\\', '/');
+        const string extendedUnc = "//?/UNC/";
+        if (normalized.StartsWith(extendedUnc, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!HasUncFilePath(normalized.AsSpan(extendedUnc.Length))) return unknownName;
+        }
+        else if (normalized.Length > 2 && normalized.StartsWith("//", StringComparison.Ordinal)
+            && normalized[2] is not ('/' or '?' or '.'))
+        {
+            if (!HasUncFilePath(normalized.AsSpan(2))) return unknownName;
+        }
+
+        int lastSeparator = normalized.LastIndexOf('/');
+        string name = normalized[(lastSeparator + 1)..];
+        if (lastSeparator < 0 && PaRuXPathSafety.LooksLikeWindowsDrive(name)) name = name[2..];
+        return PaRuXPathSafety.IsSimpleFileName(name) ? name : unknownName;
+    }
+
+    private static bool HasUncFilePath(ReadOnlySpan<char> serverAndSharePath)
+    {
+        int serverEnd = serverAndSharePath.IndexOf('/');
+        if (serverEnd <= 0) return false;
+        int shareEnd = serverAndSharePath[(serverEnd + 1)..].IndexOf('/');
+        return shareEnd > 0;
     }
 }

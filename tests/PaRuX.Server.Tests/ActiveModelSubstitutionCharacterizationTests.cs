@@ -60,6 +60,37 @@ public sealed class ActiveModelSubstitutionCharacterizationTests
         Assert.DoesNotContain(@"C:\LocalAI\models", result.Note!);
     }
 
+    [Theory]
+    [InlineData(@"Q:\fixture-private\primary.gguf", "/fixture-private/secondary.gguf")]
+    [InlineData(@"\\fixture-private\share\primary.gguf", @"Q:/fixture-private\secondary.gguf")]
+    [InlineData(@"\\?\UNC\fixture-private\share\primary.gguf", @"Q:secondary.gguf")]
+    [InlineData("primary.gguf", @"\\?\Q:\fixture-private\secondary.gguf")]
+    public void It_displays_only_cross_platform_leaf_names(string assigned, string active)
+    {
+        ActiveModelSubstitution.Result result =
+            ActiveModelSubstitution.Evaluate(assigned, active, false, false, gpuDetected: true);
+
+        Assert.Equal("This role is assigned primary.gguf, but the runtime is currently serving secondary.gguf.",
+            result.Note);
+    }
+
+    [Theory]
+    [InlineData(@"Q:\fixture-private\")]
+    [InlineData("/fixture-private/")]
+    [InlineData(@"\\fixture-private\share")]
+    [InlineData(@"\\?\UNC\fixture-private\share")]
+    [InlineData(@"Q:")]
+    [InlineData("/fixture-private/..")]
+    [InlineData("/fixture-private/unsafe\nleaf.gguf")]
+    public void An_unsafe_or_missing_leaf_never_falls_back_to_the_input_path(string invalid)
+    {
+        ActiveModelSubstitution.Result result =
+            ActiveModelSubstitution.Evaluate(invalid, "secondary.gguf", false, false, gpuDetected: true);
+
+        Assert.Equal("This role is assigned an unnamed model, but the runtime is currently serving secondary.gguf.",
+            result.Note);
+    }
+
     [Fact]
     public void The_note_explains_the_fallback_only_when_no_capable_gpu_was_detected()
     {
