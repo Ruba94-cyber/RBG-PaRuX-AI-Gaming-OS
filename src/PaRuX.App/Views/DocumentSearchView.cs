@@ -83,6 +83,14 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap, Opacity = 0.82
             });
 
+            var workbookPrivacy = new TextBlock
+            {
+                Text = T("Excel files added directly can include hidden worksheets in search. Choose a folder you’re authorized to index, and use a separate copy with any sensitive sheets and data removed.",
+                    "La ricerca può includere i fogli nascosti dei file Excel aggiunti direttamente. Scegli una cartella che sei autorizzato a indicizzare e usa una copia separata da cui hai rimosso fogli e dati riservati."),
+                TextWrapping = TextWrapping.Wrap, Opacity = 0.82
+            };
+            AutomationProperties.SetAutomationId(workbookPrivacy, "DocSearch_WorkbookPrivacy_Text");
+            root.Children.Add(workbookPrivacy);
             root.Children.Add(GuidanceUi.Intro(WorkspaceGuideIds.Knowledge));
             root.Children.Add(GuidanceUi.TemplateRow("DocSearch_Template", WorkspaceTemplateCatalog.For(TemplateWorkspaces.Knowledge), t => { _query.Text = t.Prompt.Pick(); _query.Focus(FocusState.Programmatic); }));
             root.Children.Add(new TextBlock { Text = T("FOLDERS", "CARTELLE"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.72 });

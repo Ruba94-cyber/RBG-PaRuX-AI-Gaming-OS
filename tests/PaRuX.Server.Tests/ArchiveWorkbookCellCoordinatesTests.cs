@@ -40,6 +40,33 @@ public sealed class ArchiveWorkbookCellCoordinatesTests : IDisposable
     }
 
     [Fact]
+    public void Direct_workbooks_include_hidden_sheets_but_the_archived_reader_only_reads_visible_sheets()
+    {
+        byte[] book = Workbook(
+            (SheetXml.SheetStateValues.Visible, [Row(1, Inline("A1", "Visible pencil fixture"))]),
+            (SheetXml.SheetStateValues.Hidden, [Row(1, Inline("A1", "Hidden ruler fixture"))]),
+            (SheetXml.SheetStateValues.VeryHidden, [Row(1, Inline("A1", "Very hidden eraser fixture"))]));
+
+        string direct = Path.Combine(_root, "stationery.xlsx");
+        File.WriteAllBytes(direct, book);
+        string structured = StructuredDocumentExtractor.Extract(direct).FullText;
+        string classic = PaRuX.Server.DocumentTextExtractor.Extract(direct, default);
+        foreach (string text in new[] { structured, classic })
+        {
+            Assert.Contains("Visible pencil fixture", text, StringComparison.Ordinal);
+            Assert.Contains("Hidden ruler fixture", text, StringComparison.Ordinal);
+            Assert.Contains("Very hidden eraser fixture", text, StringComparison.Ordinal);
+        }
+
+        string archivePath = Path.Combine(_root, "stationery.zip");
+        File.WriteAllBytes(archivePath, Zip(("documents/stationery.xlsx", book)));
+        string archived = StructuredDocumentExtractor.Extract(archivePath).FullText;
+        Assert.Contains("Visible pencil fixture", archived, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hidden ruler fixture", archived, StringComparison.Ordinal);
+        Assert.DoesNotContain("Very hidden eraser fixture", archived, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Conflicting_or_unanchored_coordinates_never_create_a_guessed_citation()
     {
         byte[] book = Workbook((SheetXml.SheetStateValues.Visible,

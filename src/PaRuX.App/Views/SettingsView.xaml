@@ -1616,6 +1616,10 @@
                             <Button x:Name="InstallEmbeddingEngineButton" Grid.Column="1" Content="Install (~90 MB)" loc:Loc.ItContent="Installa (~90 MB)" Click="InstallEmbeddingEngine_Click" />
                         </Grid>
 
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}"
+                            AutomationProperties.AutomationId="Settings_Rag_WorkbookPrivacy_Text"
+                            Text="Excel files added directly can include hidden worksheets in search. Choose a folder you’re authorized to index, and use a separate copy with any sensitive sheets and data removed."
+                            loc:Loc.ItText="La ricerca può includere i fogli nascosti dei file Excel aggiunti direttamente. Scegli una cartella che sei autorizzato a indicizzare e usa una copia separata da cui hai rimosso fogli e dati riservati." />
                         <Grid ColumnSpacing="{StaticResource PaRuXSpaceL}">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="Indexed folders" loc:Loc.ItText="Cartelle indicizzate" Style="{StaticResource PaRuXBodyStrongTextStyle}" VerticalAlignment="Center" />
