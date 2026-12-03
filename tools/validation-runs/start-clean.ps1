@@ -1,30 +1,187 @@
 param(
   [Parameter(Mandatory)][string]$AppDir,
-  [string]$ProfileDir = (Join-Path $env:TEMP "parux-clean-profile"),
-  [int]$TimeoutSeconds = 180
+  [string]$ProfileDir,
+  [ValidateRange(1, 900)][int]$TimeoutSeconds = 180
 )
-# Starts the packaged app with a scrubbed environment: no DOTNET_*, no developer PATH, empty user profile folders.
-New-Item -ItemType Directory -Force "$ProfileDir\Local", "$ProfileDir\Roaming", "$ProfileDir\Temp" | Out-Null
-$psi = New-Object System.Diagnostics.ProcessStartInfo
-$psi.FileName = Join-Path $AppDir "PaRuX.exe"
-$psi.WorkingDirectory = $AppDir
-$psi.UseShellExecute = $false
-$psi.EnvironmentVariables.Clear()
-$sys = $env:SystemRoot
-$vars = @{
-  SystemRoot = $sys; windir = $sys; SystemDrive = $env:SystemDrive; ComSpec = "$sys\System32\cmd.exe"
-  PATH = "$sys\System32;$sys"; PATHEXT = ".COM;.EXE;.BAT;.CMD"
-  USERNAME = $env:USERNAME; COMPUTERNAME = $env:COMPUTERNAME; USERPROFILE = $ProfileDir
-  LOCALAPPDATA = "$ProfileDir\Local"; APPDATA = "$ProfileDir\Roaming"; TEMP = "$ProfileDir\Temp"; TMP = "$ProfileDir\Temp"
-  ProgramFiles = $env:ProgramFiles; "ProgramFiles(x86)" = ${env:ProgramFiles(x86)}; ProgramData = $env:ProgramData
-  NUMBER_OF_PROCESSORS = $env:NUMBER_OF_PROCESSORS; PROCESSOR_ARCHITECTURE = $env:PROCESSOR_ARCHITECTURE
-  PARUX_CORPORATE = "1"; PARUX_CORPORATE_MODEL_DOWNLOADS = "0"
-  PARUX_DATA_ROOT = (Join-Path $AppDir "PaRuXData"); PARUX_LOCALAI_STATE_DIR = (Join-Path $AppDir "PaRuXData")
+
+$ErrorActionPreference = 'Stop'
+
+function New-CleanStartEvidence([string]$Status, [string]$Reason, [double]$Seconds = 0) {
+    [ordered]@{
+        schemaVersion = 1
+        scope = 'scrubbed-profile fresh Corporate bootstrap observation'
+        status = $Status
+        reason = $Reason
+        elapsedSeconds = [Math]::Round($Seconds, 3)
+        cleanWindowsHost = 'NOT VERIFIED'
+        coreHealth = 'NOT VERIFIED'
+        packageIdentity = 'NOT VERIFIED'
+    }
 }
-foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { $psi.EnvironmentVariables[$k] = [string]$vars[$k] } }
-$sw = [Diagnostics.Stopwatch]::StartNew()
-$p = [Diagnostics.Process]::Start($psi)
-$boot = Join-Path $vars.PARUX_DATA_ROOT "server\bootstrap.json"
-while ($sw.Elapsed.TotalSeconds -lt $TimeoutSeconds -and -not (Test-Path $boot)) { if ($p.HasExited) { Write-Output "EXITED early code=$($p.ExitCode)"; exit 2 }; Start-Sleep -Milliseconds 250 }
-if (-not (Test-Path $boot)) { Write-Output "NO bootstrap after $TimeoutSeconds s"; exit 3 }
-Write-Output ("bootstrap after {0:N1} s; app pid {1}" -f $sw.Elapsed.TotalSeconds, $p.Id)
+
+function Assert-CleanLocalPath([string]$Path) {
+    # Walk from the root so a redirected ancestor is refused before inspecting children.
+    $parts = [Collections.Generic.Stack[string]]::new()
+    for ($current = $Path; $current; $current = [IO.Path]::GetDirectoryName($current)) { $parts.Push($current) }
+    foreach ($part in $parts) {
+        $item = Get-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline))) {
+            throw 'unsafe-local-path'
+        }
+    }
+}
+
+function Assert-CorporatePackageLayout([string]$Package) {
+    # Edition/layout check only, not package authenticity. The acceptance runner binds archive provenance.
+    $launcher = Join-Path $Package 'PaRuX.exe'
+    $app = Join-Path $Package 'app'
+    $marker = Join-Path $app 'parux.corporate'
+    foreach ($path in @($launcher, $marker, (Join-Path $app 'PaRuX.exe'))) {
+        Assert-CleanLocalPath $path
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'corporate-layout-unavailable' }
+    }
+    return $launcher
+}
+
+function Assert-CleanStartInputs([string]$Profile, [string]$Bootstrap) {
+    Assert-CleanLocalPath $Bootstrap
+    if (Get-Item -LiteralPath $Bootstrap -Force -ErrorAction SilentlyContinue) { throw 'preexisting-bootstrap' }
+
+    Assert-CleanLocalPath $Profile
+    $existing = Get-Item -LiteralPath $Profile -Force -ErrorAction SilentlyContinue
+    if ($existing -and (-not $existing.PSIsContainer -or
+        (Get-ChildItem -LiteralPath $Profile -Force | Select-Object -First 1))) {
+        throw 'profile-not-empty'
+    }
+}
+
+function Read-CleanBootstrap([string]$Bootstrap, [DateTimeOffset]$AttemptStartedUtc, [scriptblock]$ObservedUtc) {
+    $stream = $null
+    try {
+        Assert-CleanLocalPath $Bootstrap
+        $item = Get-Item -LiteralPath $Bootstrap -Force -ErrorAction SilentlyContinue
+        if (-not $item) { return 'missing' }
+        if ($item.PSIsContainer -or $item.Length -le 0 -or $item.Length -gt 16384) { return 'invalid-bootstrap' }
+        $stream = [IO.File]::Open($Bootstrap, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $buffer = [byte[]]::new(16385)
+        $count = 0
+        while ($count -lt $buffer.Length) {
+            $read = $stream.Read($buffer, $count, $buffer.Length - $count)
+            if ($read -eq 0) { break }
+            $count += $read
+        }
+        if ($count -le 0 -or $count -gt 16384) { return 'invalid-bootstrap' }
+        $text = [Text.UTF8Encoding]::new($false, $true).GetString($buffer, 0, $count).TrimStart([char]0xfeff).TrimStart()
+        if (-not $text.StartsWith('{', [StringComparison]::Ordinal)) { return 'invalid-bootstrap' }
+        $data = ConvertFrom-Json -InputObject $text -ErrorAction Stop
+        $endpoint = $null
+        if (($data.processId -isnot [int] -and $data.processId -isnot [long]) -or $data.processId -lt 1 -or
+            $data.processId -gt [int]::MaxValue -or $data.endpoint -isnot [string] -or
+            -not [Uri]::TryCreate($data.endpoint, [UriKind]::Absolute, [ref]$endpoint) -or
+            -not $endpoint.IsLoopback -or $endpoint.Scheme -notin @('http', 'https') -or
+            $endpoint.UserInfo -or $endpoint.Query -or $endpoint.Fragment) { return 'invalid-bootstrap' }
+
+        $started = [DateTimeOffset]::MinValue
+        if ($data.startedUtc -is [DateTime] -or $data.startedUtc -is [DateTimeOffset]) {
+            $started = [DateTimeOffset]$data.startedUtc
+        } elseif ($data.startedUtc -isnot [string] -or
+            -not [DateTimeOffset]::TryParse($data.startedUtc, [Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$started)) { return 'invalid-bootstrap' }
+        if ($started -lt $AttemptStartedUtc -or $started -gt (& $ObservedUtc)) { return 'stale-bootstrap' }
+        return 'fresh-bootstrap'
+    } catch { return 'invalid-bootstrap' } # No credentials or raw exception/body in output.
+    finally { if ($null -ne $stream) { $stream.Dispose() } }
+}
+
+function Wait-CleanBootstrap([int]$Timeout, [scriptblock]$Elapsed, [scriptblock]$HasExited, [scriptblock]$Observe, [scriptblock]$Pause) {
+    while ((& $Elapsed) -lt $Timeout) {
+        if (& $HasExited) { return 'launcher-exited' }
+        $observed = & $Observe
+        if ($observed -ne 'missing') {
+            if (& $HasExited) { return 'launcher-exited' }
+            return $observed
+        }
+        & $Pause
+    }
+    return 'bootstrap-timeout'
+}
+
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    New-CleanStartEvidence 'NOT RUN' 'requires-windows' | ConvertTo-Json
+    exit 4
+}
+$sw = [Diagnostics.Stopwatch]::new()
+$process = $null
+try {
+    if (-not $ProfileDir) {
+        $ProfileDir = Join-Path ([IO.Path]::GetTempPath()) ('parux-clean-profile-' + [Guid]::NewGuid().ToString('N'))
+    }
+    $AppDir = [IO.Path]::GetFullPath($AppDir)
+    $ProfileDir = [IO.Path]::GetFullPath($ProfileDir)
+    foreach ($path in @($AppDir, $ProfileDir)) {
+        if ($path.StartsWith([string][char]92, [StringComparison]::Ordinal) -or
+            [IO.DriveInfo]::new([IO.Path]::GetPathRoot($path)).DriveType -notin @('Fixed', 'Removable')) {
+            throw 'unsafe-local-path'
+        }
+    }
+    $appPrefix = $AppDir.TrimEnd([char]92, [char]47) + [IO.Path]::DirectorySeparatorChar
+    $profilePrefix = $ProfileDir.TrimEnd([char]92, [char]47) + [IO.Path]::DirectorySeparatorChar
+    if ($profilePrefix.StartsWith($appPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+        $appPrefix.StartsWith($profilePrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'profile-overlaps-package' }
+
+    $launcher = Assert-CorporatePackageLayout $AppDir
+    $dataRoot = Join-Path $AppDir 'PaRuXData'
+    $boot = Join-Path (Join-Path $dataRoot 'server') 'bootstrap.json'
+    Assert-CleanStartInputs $ProfileDir $boot
+
+    $local = Join-Path $ProfileDir 'Local'; $roaming = Join-Path $ProfileDir 'Roaming'; $temp = Join-Path $ProfileDir 'Temp'
+    foreach ($path in @($local, $roaming, $temp)) {
+        if (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue) { throw 'profile-not-empty' }
+        $null = [IO.Directory]::CreateDirectory($path)
+    }
+
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $launcher
+    $psi.WorkingDirectory = $AppDir
+    $psi.UseShellExecute = $false
+    $psi.EnvironmentVariables.Clear()
+    $sys = $env:SystemRoot
+    $vars = @{
+        SystemRoot = $sys; windir = $sys; SystemDrive = $env:SystemDrive; ComSpec = "$sys\System32\cmd.exe"
+        PATH = "$sys\System32;$sys"; PATHEXT = '.COM;.EXE;.BAT;.CMD'
+        USERNAME = $env:USERNAME; COMPUTERNAME = $env:COMPUTERNAME; USERPROFILE = $ProfileDir
+        LOCALAPPDATA = $local; APPDATA = $roaming; TEMP = $temp; TMP = $temp
+        ProgramFiles = $env:ProgramFiles; 'ProgramFiles(x86)' = ${env:ProgramFiles(x86)}; ProgramData = $env:ProgramData
+        NUMBER_OF_PROCESSORS = $env:NUMBER_OF_PROCESSORS; PROCESSOR_ARCHITECTURE = $env:PROCESSOR_ARCHITECTURE
+        PARUX_CORPORATE = '1'; PARUX_CORPORATE_MODEL_DOWNLOADS = '0'
+        PARUX_DATA_ROOT = $dataRoot; PARUX_LOCALAI_STATE_DIR = $dataRoot
+    }
+    foreach ($key in $vars.Keys) { if ($null -ne $vars[$key]) { $psi.EnvironmentVariables[$key] = [string]$vars[$key] } }
+    Assert-CleanLocalPath $boot
+    if (Get-Item -LiteralPath $boot -Force -ErrorAction SilentlyContinue) { throw 'preexisting-bootstrap' }
+    $attempt = [DateTimeOffset]::UtcNow
+    $sw.Start()
+    $process = [Diagnostics.Process]::Start($psi)
+    if (-not $process) { throw 'launcher-unavailable' }
+    $result = Wait-CleanBootstrap $TimeoutSeconds { $sw.Elapsed.TotalSeconds } { $process.HasExited } `
+        { Read-CleanBootstrap $boot $attempt { [DateTimeOffset]::UtcNow } } { Start-Sleep -Milliseconds 250 }
+    if ($result -eq 'fresh-bootstrap') {
+        New-CleanStartEvidence 'PASS' $result $sw.Elapsed.TotalSeconds | ConvertTo-Json
+        exit 0
+    }
+
+    New-CleanStartEvidence 'FAIL' $result $sw.Elapsed.TotalSeconds | ConvertTo-Json
+    if ($result -eq 'launcher-exited') { exit 2 }
+    if ($result -eq 'bootstrap-timeout') { exit 3 }
+    exit 1
+} catch {
+    $reason = $_.Exception.Message
+    if ($reason -cnotin @('unsafe-local-path', 'preexisting-bootstrap', 'profile-not-empty', 'profile-overlaps-package', 'launcher-unavailable', 'corporate-layout-unavailable')) {
+        $reason = 'startup-evidence-error'
+    }
+    New-CleanStartEvidence 'FAIL' $reason $sw.Elapsed.TotalSeconds | ConvertTo-Json
+    exit 1
+} finally {
+    # Disposing the handle does not stop the package; the operator can exit it normally.
+    if ($null -ne $process) { $process.Dispose() }
+}
