@@ -787,30 +787,32 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     // A changed signed link starts afresh instead of silently stitching bytes.
     internal static string ResumeIdentityPath(GameDownloadJob e) => e.PartPath + ".identity";
 
-    private static string ExpectedResumeIdentity(GameDownloadJob e)
+    private static string ExpectedResumeIdentity(Uri url, string? expectedSha256)
     {
-        string material = e.Url.AbsoluteUri + "\n" + (e.ExpectedSha256 ?? "");
+        string material = url.AbsoluteUri + "\n" + (expectedSha256 ?? "");
         return "v1:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material))).ToLowerInvariant();
     }
 
     internal static bool ResumeIdentityMatches(GameDownloadJob e)
     {
+        if (e.Url is not { } url) return false;
         try
         {
             string path = ResumeIdentityPath(e);
             if (!File.Exists(path) || new FileInfo(path).Length is < 67 or > 70) return false;
-            return string.Equals(File.ReadAllText(path).Trim(), ExpectedResumeIdentity(e), StringComparison.Ordinal);
+            return string.Equals(File.ReadAllText(path).Trim(), ExpectedResumeIdentity(url, e.ExpectedSha256), StringComparison.Ordinal);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     internal static void WriteResumeIdentity(GameDownloadJob e)
     {
+        Uri url = e.Url ?? throw new GameDownloadException("Enter a valid web address.");
         string path = ResumeIdentityPath(e);
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, ExpectedResumeIdentity(e));
+            File.WriteAllText(temporary, ExpectedResumeIdentity(url, e.ExpectedSha256));
             File.Move(temporary, path, overwrite: true);
         }
         finally
