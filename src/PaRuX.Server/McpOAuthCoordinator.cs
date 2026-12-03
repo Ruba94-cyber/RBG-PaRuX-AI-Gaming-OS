@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Primitives;
 using ModelContextProtocol.Authentication;
 
 namespace PaRuX.Server;
@@ -8,8 +10,8 @@ namespace PaRuX.Server;
 /// <summary>
 /// Runs the browser half of the MCP OAuth 2.1 authorization-code flow for PaRuX Core.
 ///
-/// The SDK asks a client to hand the user an authorization URL and give back the code that the
-/// authorization server redirects to. The usual implementation of that is "launch a browser" -
+/// The SDK asks a client to hand the user an authorization URL and give back the authorization
+/// response so the SDK can validate the returned state and issuer before exchanging the code. The usual implementation of that is "launch a browser" -
 /// which is wrong for PaRuX Core, because Core is a background process and, once it runs headless
 /// on a Linux box, there may be no browser and no one sitting at the machine at all.
 ///
@@ -53,78 +55,128 @@ internal sealed class McpOAuthCoordinator
 
     internal void Forget(string serverId) => _pending.TryRemove(serverId, out _);
 
-    /// <summary>
-    /// The delegate the SDK calls when a server demands authorization. Returns the authorization
-    /// code, or null if nobody completed the flow in time - null makes the SDK fail the connection
-    /// with an authorization error, which is the honest outcome for "the user never approved it".
-    /// </summary>
-    internal AuthorizationRedirectDelegate CreateRedirectHandler(string serverId) =>
-        async (authorizationUrl, redirectUri, cancellationToken) =>
+    private const int MaximumQueryCharacters = 16_384;
+
+    /// <summary>Captures the loopback response, but never attests that a code has been exchanged.</summary>
+    internal Func<AuthorizationCallbackContext, CancellationToken, Task<AuthorizationResult?>> CreateCallbackHandler(string serverId) =>
+        async (context, cancellationToken) =>
         {
-            _pending[serverId] = authorizationUrl.ToString();
+            string? expectedState = ExpectedState(context.AuthorizationUri);
+            if (expectedState is null || cancellationToken.IsCancellationRequested || !IsLoopbackRedirect(context.RedirectUri))
+                return null;
+            string authorizationUrl = context.AuthorizationUri.AbsoluteUri;
+            _pending[serverId] = authorizationUrl;
             try
             {
-                return await WaitForCodeAsync(redirectUri, ExpectedState(authorizationUrl), cancellationToken).ConfigureAwait(false);
+                return await WaitForAuthorizationAsync(context.RedirectUri, expectedState, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
-                _pending.TryRemove(serverId, out _);
+                _pending.TryRemove(new KeyValuePair<string, string>(serverId, authorizationUrl));
             }
         };
 
-    /// <summary>The OAuth <c>state</c> the authorization server will echo back, or null when the URL carries none.</summary>
+    /// <summary>The singleton OAuth state emitted by the SDK, never guessed or regenerated from the response.</summary>
     internal static string? ExpectedState(Uri authorizationUrl)
     {
-        foreach (string pair in authorizationUrl.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            int equals = pair.IndexOf('=');
-            if (equals > 0 && pair[..equals] == "state") return Uri.UnescapeDataString(pair[(equals + 1)..].Replace('+', ' '));
-        }
-        return null;
+        if (!authorizationUrl.IsAbsoluteUri || !TryFields(authorizationUrl.Query, out var fields)
+            || !TryField(fields, "state", out string? state)) return null;
+        return state;
     }
 
-    /// <summary>
-    /// Waits for the redirect on the one-shot loopback listener. Only a GET to the exact callback path whose <c>state</c> equals the
-    /// one PaRuX sent is accepted; any other request (a stray local process, a web page probing loopback ports) gets a 400 and the
-    /// wait continues until the timeout, so it can neither inject a code nor end the flow early.
-    /// </summary>
-    internal static async Task<string?> WaitForCodeAsync(Uri redirectUri, string? expectedState, CancellationToken cancellationToken,
-        TimeSpan? timeoutOverride = null)
+    /// <summary>Parse the actual response values; a valid provider refusal is terminal but supplies no code.</summary>
+    internal static bool TryReadAuthorizationResponse(string query, string expectedState, out AuthorizationResult? authorization)
     {
-        string prefix = redirectUri.GetLeftPart(UriPartial.Path);
-        if (!prefix.EndsWith('/')) prefix += "/";
+        authorization = null;
+        if (!ValidValue(expectedState) || !TryFields(query, out var fields)
+            || !TryField(fields, "state", out string? actualState) || actualState is null
+            || !FixedTimeEquals(actualState, expectedState)
+            || !TryField(fields, "code", out string? code)
+            || !TryField(fields, "iss", out string? issuer)
+            || !TryField(fields, "error", out string? error)
+            || (code is null) == (error is null))
+            return false;
+
+        if (code is not null)
+        {
+            // The SDK independently verifies state and checks the issuer according to server metadata.
+            authorization = new AuthorizationResult { Code = code, State = actualState, Iss = issuer };
+        }
+        return true;
+    }
+
+    private static bool TryFields(string query, out Dictionary<string, StringValues> fields)
+    {
+        fields = new Dictionary<string, StringValues>(StringComparer.Ordinal);
+        if (query.Length > MaximumQueryCharacters) return false;
+        foreach (var field in QueryHelpers.ParseQuery(query))
+        {
+            // ParseQuery combines duplicate keys (including casing aliases). Require canonical OAuth parameter names
+            // and validate that protocol fields contain only one value before consuming the loopback response.
+            if (field.Key.Equals("state", StringComparison.OrdinalIgnoreCase) ||
+                field.Key.Equals("code", StringComparison.OrdinalIgnoreCase) ||
+                field.Key.Equals("iss", StringComparison.OrdinalIgnoreCase) ||
+                field.Key.Equals("error", StringComparison.OrdinalIgnoreCase))
+            {
+                if (field.Key is not ("state" or "code" or "iss" or "error") || field.Value.Count != 1) return false;
+                fields.Add(field.Key, field.Value);
+            }
+        }
+        return true;
+    }
+
+    private static bool TryField(Dictionary<string, StringValues> fields, string name, out string? value)
+    {
+        value = null;
+        if (!fields.TryGetValue(name, out StringValues entries)) return true;
+        value = entries[0];
+        return ValidValue(value);
+    }
+
+    private static bool ValidValue(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= MaximumQueryCharacters && !value.Any(char.IsControl);
+
+    private static bool IsLoopbackRedirect(Uri uri) =>
+        uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttp && uri.Host == "127.0.0.1" &&
+        uri.AbsolutePath == "/parux-mcp-callback/" && uri.Query.Length == 0 &&
+        uri.Fragment.Length == 0 && uri.UserInfo.Length == 0;
+
+    /// <summary>
+    /// Waits on the one-shot loopback listener. Only a GET to the exact callback path with the expected
+    /// state and one well-formed response can finish the wait. Malformed requests get a generic error.
+    /// </summary>
+    internal static async Task<AuthorizationResult?> WaitForAuthorizationAsync(Uri redirectUri, string? expectedState,
+        CancellationToken cancellationToken, TimeSpan? timeoutOverride = null)
+    {
+        if (expectedState is null || !ValidValue(expectedState) || !IsLoopbackRedirect(redirectUri)
+            || cancellationToken.IsCancellationRequested)
+            return null;
 
         using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
+        listener.Prefixes.Add(redirectUri.GetLeftPart(UriPartial.Path));
         try { listener.Start(); }
         catch (HttpListenerException) { return null; }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(timeoutOverride ?? AuthorizationTimeout);
-
         try
         {
             while (true)
             {
                 HttpListenerContext context = await listener.GetContextAsync().WaitAsync(timeout.Token).ConfigureAwait(false);
-                string? state = context.Request.QueryString["state"];
-                bool genuine = context.Request.HttpMethod == "GET"
-                    && string.Equals(context.Request.Url?.AbsolutePath, new Uri(prefix).AbsolutePath, StringComparison.Ordinal)
-                    && (expectedState is null || (state is not null && FixedTimeEquals(state, expectedState)));
-                if (!genuine)
+                HttpListenerRequest request = context.Request;
+                if (!request.IsLocal || request.HttpMethod != "GET" || request.Url is not { } url
+                    || !string.Equals(url.AbsolutePath, redirectUri.AbsolutePath, StringComparison.Ordinal)
+                    || !TryReadAuthorizationResponse(url.Query, expectedState, out AuthorizationResult? authorization))
                 {
-                    await RespondAsync(context, "This request was not the expected authorization response.", 400).ConfigureAwait(false);
+                    await RespondAsync(context, "This request was not the expected authorization response.", 400, timeout.Token).ConfigureAwait(false);
                     continue;
                 }
-                string? code = context.Request.QueryString["code"];
-                string? error = context.Request.QueryString["error"];
 
-                await RespondAsync(context, code != null
-                    ? "PaRuX is connected to this MCP server. You can close this tab."
-                    : "Authorization failed" + (error == null ? "." : ": " + error) + " You can close this tab.")
-                    .ConfigureAwait(false);
-
-                return code;
+                await RespondAsync(context, authorization is not null
+                    ? "PaRuX received the authorization response and will verify it. You can close this tab."
+                    : "Authorization was not completed. You can close this tab.", 200, timeout.Token).ConfigureAwait(false);
+                return timeout.IsCancellationRequested ? null : authorization;
             }
         }
         catch (OperationCanceledException) { return null; }
@@ -139,7 +191,7 @@ internal sealed class McpOAuthCoordinator
         System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
             System.Text.Encoding.UTF8.GetBytes(a), System.Text.Encoding.UTF8.GetBytes(b));
 
-    private static async Task RespondAsync(HttpListenerContext context, string message, int status = 200)
+    private static async Task RespondAsync(HttpListenerContext context, string message, int status, CancellationToken ct)
     {
         try
         {
@@ -150,7 +202,9 @@ internal sealed class McpOAuthCoordinator
             context.Response.StatusCode = status;
             context.Response.ContentType = "text/html; charset=utf-8";
             context.Response.ContentLength64 = body.Length;
-            await context.Response.OutputStream.WriteAsync(body).ConfigureAwait(false);
+            context.Response.Headers["Cache-Control"] = "no-store";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            await context.Response.OutputStream.WriteAsync(body, ct).ConfigureAwait(false);
             context.Response.Close();
         }
         catch { /* the browser closing first is not a failure of the flow */ }

@@ -1,70 +1,135 @@
 using System.Net;
+using ModelContextProtocol.Authentication;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
 
-/// <summary>Security review follow-up: the loopback OAuth callback only accepts the response that carries PaRuX's own state.</summary>
+/// <summary>Exercises the exact pinned SDK callback type using only synthetic values and an optional local listener.</summary>
 public sealed class McpOAuthCallbackStateTests
 {
     [Theory]
     [InlineData("https://auth.example/authorize?response_type=code&state=abc123&x=1", "abc123")]
     [InlineData("https://auth.example/authorize?state=a%20b%2Bc", "a b+c")]
     [InlineData("https://auth.example/authorize?response_type=code", null)]
-    [InlineData("https://auth.example/authorize?mystate=zzz", null)]
-    public void The_expected_state_is_read_from_the_authorization_url(string url, string? expected) =>
+    [InlineData("https://auth.example/authorize?mystate=fixture", null)]
+    [InlineData("https://auth.example/authorize?state=", null)]
+    [InlineData("https://auth.example/authorize?state=one&state=two", null)]
+    [InlineData("https://auth.example/authorize?state=one&State=two", null)]
+    public void Expected_state_is_a_single_nonempty_authorization_value(string url, string? expected) =>
         Assert.Equal(expected, McpOAuthCoordinator.ExpectedState(new Uri(url)));
 
-    private static async Task<HttpStatusCode> Get(Uri uri, string pathAndQuery)
+    [Theory]
+    [InlineData("?code=fixture-code")]
+    [InlineData("?state=&code=fixture-code")]
+    [InlineData("?state=second-state&code=fixture-code")]
+    [InlineData("?state=fixture-state&state=fixture-state&code=fixture-code")]
+    [InlineData("?state=fixture-state&state&code=fixture-code")]
+    [InlineData("?State=fixture-state&code=fixture-code")]
+    [InlineData("?state=fixture-state")]
+    [InlineData("?state=fixture-state&code=")]
+    [InlineData("?state=fixture-state&code=one&code=two")]
+    [InlineData("?state=fixture-state&code=fixture-code&error=access_denied")]
+    [InlineData("?state=fixture-state&code=fixture-code&iss=")]
+    [InlineData("?state=fixture-state&code=fixture-code&iss=https%3A%2F%2Fauth.example&iss=https%3A%2F%2Fauth.example")]
+    [InlineData("?state=fixture-state&error=access_denied&error=access_denied")]
+    public void Incomplete_or_ambiguous_response_is_rejected_by_the_pure_parser(string query)
     {
-        using var http = new HttpClient();
-        using HttpResponseMessage response = await http.GetAsync(new Uri(uri, pathAndQuery));
-        return response.StatusCode;
+        Assert.False(McpOAuthCoordinator.TryReadAuthorizationResponse(query, "fixture-state", out var result));
+        Assert.Null(result);
     }
 
     [Fact]
-    public async Task A_request_without_the_expected_state_cannot_inject_a_code_or_end_the_flow()
+    public void The_actual_callback_state_and_issuer_are_passed_through_without_normalization()
     {
-        Uri redirect = McpOAuthCoordinator.AllocateLoopbackRedirect();
-        Task<string?> wait = McpOAuthCoordinator.WaitForCodeAsync(redirect, "real-state", CancellationToken.None, TimeSpan.FromSeconds(20));
-        await Task.Delay(300);
-
-        // A stray local process or a web page probing loopback: wrong state, no state, wrong path.
-        Assert.Equal(HttpStatusCode.BadRequest, await Get(redirect, "?code=attacker&state=guess"));
-        Assert.Equal(HttpStatusCode.BadRequest, await Get(redirect, "?code=attacker"));
-        Assert.False(wait.IsCompleted);
-
-        // The genuine redirect still completes the flow afterwards.
-        Assert.Equal(HttpStatusCode.OK, await Get(redirect, "?code=genuine&state=real-state"));
-        Assert.Equal("genuine", await wait.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(McpOAuthCoordinator.TryReadAuthorizationResponse(
+            "?state=fixture+state%2B&code=fixture%2Bcode&iss=https%3A%2F%2Fauth.example%2Ftenant%2F",
+            "fixture state+", out var result));
+        Assert.NotNull(result);
+        Assert.Equal("fixture state+", result.State);
+        Assert.Equal("fixture+code", result.Code);
+        Assert.Equal("https://auth.example/tenant/", result.Iss);
     }
 
     [Fact]
-    public async Task A_genuine_error_redirect_ends_the_flow_without_a_code()
+    public void A_provider_without_issuer_metadata_can_return_an_issuerless_response_to_the_sdk()
     {
-        Uri redirect = McpOAuthCoordinator.AllocateLoopbackRedirect();
-        Task<string?> wait = McpOAuthCoordinator.WaitForCodeAsync(redirect, "s1", CancellationToken.None, TimeSpan.FromSeconds(20));
-        await Task.Delay(300);
-        Assert.Equal(HttpStatusCode.OK, await Get(redirect, "?error=access_denied&state=s1"));
-        Assert.Null(await wait.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(McpOAuthCoordinator.TryReadAuthorizationResponse(
+            "?state=fixture-state&code=fixture-code", "fixture-state", out var result));
+        Assert.NotNull(result);
+        Assert.Null(result.Iss); // the SDK decides from provider metadata whether this is permitted
     }
 
     [Fact]
-    public async Task Without_any_genuine_redirect_the_wait_times_out_with_no_code()
+    public async Task Sdk_callback_returns_typed_loopback_values_without_claiming_authentication()
     {
+        var coordinator = new McpOAuthCoordinator();
         Uri redirect = McpOAuthCoordinator.AllocateLoopbackRedirect();
-        Task<string?> wait = McpOAuthCoordinator.WaitForCodeAsync(redirect, "s2", CancellationToken.None, TimeSpan.FromMilliseconds(600));
-        await Task.Delay(200);
-        Assert.Equal(HttpStatusCode.BadRequest, await Get(redirect, "?code=x&state=nope"));
-        Assert.Null(await wait.WaitAsync(TimeSpan.FromSeconds(10)));
+        var options = new ClientOAuthOptions
+        {
+            RedirectUri = redirect,
+            AuthorizationCallbackHandler = coordinator.CreateCallbackHandler("fixture")
+        };
+        Uri auth = new("https://auth.example/authorize?state=fixture-state");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task<AuthorizationResult?> pending = options.AuthorizationCallbackHandler(
+            new AuthorizationCallbackContext { AuthorizationUri = auth, RedirectUri = redirect }, timeout.Token);
+
+        Assert.Equal(auth.AbsoluteUri, coordinator.PendingAuthorizationUrl("fixture"));
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+        using HttpResponseMessage response = await http.GetAsync(
+            new Uri(redirect, "?code=fixture-code&state=fixture-state&iss=https%3A%2F%2Fauth.example"), timeout.Token);
+        string body = await response.Content.ReadAsStringAsync(timeout.Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Contains("will verify", body);
+        Assert.DoesNotContain("fixture-code", body);
+        Assert.DoesNotContain("fixture-state", body);
+
+        AuthorizationResult? result = await pending.WaitAsync(timeout.Token);
+        Assert.NotNull(result);
+        Assert.Equal("fixture-code", result.Code);
+        Assert.Equal("fixture-state", result.State);
+        Assert.Equal("https://auth.example", result.Iss);
+        Assert.Null(coordinator.PendingAuthorizationUrl("fixture"));
     }
 
     [Fact]
-    public async Task An_authorization_url_without_state_still_accepts_the_redirect_for_servers_that_send_none()
+    public async Task A_provider_refusal_returns_no_code_or_callback_details()
     {
         Uri redirect = McpOAuthCoordinator.AllocateLoopbackRedirect();
-        Task<string?> wait = McpOAuthCoordinator.WaitForCodeAsync(redirect, null, CancellationToken.None, TimeSpan.FromSeconds(20));
-        await Task.Delay(300);
-        Assert.Equal(HttpStatusCode.OK, await Get(redirect, "?code=c1"));
-        Assert.Equal("c1", await wait.WaitAsync(TimeSpan.FromSeconds(10)));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task<AuthorizationResult?> pending = McpOAuthCoordinator.WaitForAuthorizationAsync(redirect, "fixture-state", timeout.Token);
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+        using HttpResponseMessage response = await http.GetAsync(
+            new Uri(redirect, "?error=access_denied&error_description=fixture-note&state=fixture-state"), timeout.Token);
+        string body = await response.Content.ReadAsStringAsync(timeout.Token);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Authorization was not completed", body);
+        Assert.DoesNotContain("access_denied", body);
+        Assert.DoesNotContain("fixture-note", body);
+        Assert.Null(await pending.WaitAsync(timeout.Token));
+    }
+
+    [Fact]
+    public async Task Without_callback_the_local_wait_times_out_without_a_result()
+    {
+        Uri redirect = McpOAuthCoordinator.AllocateLoopbackRedirect();
+        Assert.Null(await McpOAuthCoordinator.WaitForAuthorizationAsync(
+            redirect, "fixture-state", CancellationToken.None, TimeSpan.FromMilliseconds(120)).WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task The_handler_does_not_publish_or_wait_without_a_valid_expected_state()
+    {
+        var coordinator = new McpOAuthCoordinator();
+        Uri redirect = McpOAuthCoordinator.AllocateLoopbackRedirect();
+        var handler = coordinator.CreateCallbackHandler("fixture");
+        Assert.Null(await handler(new AuthorizationCallbackContext
+        {
+            AuthorizationUri = new Uri("https://auth.example/authorize?response_type=code"),
+            RedirectUri = redirect
+        }, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.Null(coordinator.PendingAuthorizationUrl("fixture"));
     }
 }

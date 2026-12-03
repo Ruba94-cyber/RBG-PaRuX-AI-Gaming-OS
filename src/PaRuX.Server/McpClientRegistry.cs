@@ -949,7 +949,7 @@ public sealed class McpClientRegistry : IAsyncDisposable
                 // Tokens are cached encrypted, so approving a server in a browser is something the
                 // user does once rather than after every restart of Core.
                 TokenCache = new McpProtectedTokenCache(_credentials, config.Id),
-                AuthorizationRedirectDelegate = _oauth.CreateRedirectHandler(config.Id),
+                AuthorizationCallbackHandler = _oauth.CreateCallbackHandler(config.Id),
                 // With no pre-registered client id, ask the authorization server to register one.
                 // This is what the MCP spec expects of a client that ships to many users and cannot
                 // hold a per-user registration.
