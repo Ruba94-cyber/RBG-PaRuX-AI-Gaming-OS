@@ -39,6 +39,11 @@ passes verify earlier failed document reprocessing and exact controller status.
 The keyboard Help focus fix was API type-checked and its FlaUI fixture
 cross-compiled; full desktop XAML compilation and UI runtime remain native gates.
 
+The clean expanded `de450cfc` selection then recorded **2,013 PASS,
+0 FAIL, 5 explicit SKIP**, with **3,269/4,034 branches (81.04%)**, still below
+the 90% gate. Later managed Playnite restoration and Corporate starter selection
+fixes passed a separate 100-test selection. Those are not native acceptance.
+
 Test counts above represent overlapping selections at different revisions; do not add them.
 Known Linux platform and fixture boundaries are retained in the evidence; they are not Windows passes.
 See the [test plan](TEST_PLAN.md) and [known issues](KNOWN_ISSUES.md).

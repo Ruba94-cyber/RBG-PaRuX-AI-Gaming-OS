@@ -349,3 +349,24 @@ This scope is diagnostic only. At the same measured denominator it needs
 391 more covered branches to reach 90%. The complete mandatory scope,
 paired native/device results, clean-package acceptance, and release
 candidate coverage remain unverified.
+
+## 3 December current extended managed diagnostic
+
+Clean `de450cfcb16078ed358551f2499e144331f3f274` built under .NET
+10.0.302, with Coverlet 10.1.0 and the previous six instrumented type
+patterns. The expanded filter includes the new failed-document recovery
+and portable admission classes. Exact TRX parsing independently recorded
+**2,013 PASS / 0 FAIL / 5 explicit SKIP**, 2,018 total. At **3,269/4,034**
+(81.04%) the numeric gate returned **FAIL**; 362 additional branches are
+needed at that denominator. This run covers 33 more branches than
+`d196a556`; the denominator grew by four, so it is not a like-for-like
+ratio or a replacement for that historical red receipt. No native
+acceptance, unselected mandatory tests, or full candidate claim.
+
+| Evidence | SHA-256 |
+|---|---|
+| Tests DLL (checked unchanged after instrumentation) | `38b909f4b555dee212ac970c8d9f8839414ae2969dc49b52e59ace00515a8e56` |
+| Core DLL (checked unchanged after instrumentation) | `8cd4938e0e65cacfaf9184c625095c1520465653ddfe1b3947d7cd96c20e1842` |
+| Expanded test filter | `98a78832dc2a81f92fb238ee15d71bf1a6c2928f117820f3cf333ebffb6ac781` |
+| Cobertura | `a7f6fb212800d45e929ab9e9e30593da0e776b96180fac854c6fe0217aebef74` |
+| TRX | `ec13c1fe1eed29c8c225457ccbdce129a9f1cbd5f994e1d3c17da15c425dd109` |
