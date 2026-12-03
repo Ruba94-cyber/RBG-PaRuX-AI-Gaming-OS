@@ -29,7 +29,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal const string VisibleSlidesName = "archive-visible-presentation-v4";
     internal const string VisibleShapesName = "archive-visible-shapes-v5";
     internal const string SafeListingName = "archive-visible-attachments-v6";
-    internal const string CurrentName = "archive-visible-legacy-slides-v7";
+    internal const string SafeMiniLegacySlidesName = "archive-visible-legacy-slides-v7";
+    internal const string CurrentName = "archive-visible-legacy-regular-v8";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
@@ -57,10 +58,10 @@ internal sealed class ArchiveExtractor : StreamExtractor
         return parts.Count == 0 ? null : string.Join("/", parts);
     }
 
-    // v6 is already safe. Revisit only potential newly supported root ZIPs on
+    // v6 and v7 are already safe. Revisit only newly eligible small root ZIPs on
     // an ordinary owner-authorized scan without excluding old safe rows from search.
     internal static bool HasAdditiveRefresh(string path, long length, string? storedExtractor) =>
-        storedExtractor == SafeListingName && IsSmallZipCandidate(path, length);
+        (storedExtractor is SafeListingName or SafeMiniLegacySlidesName) && IsSmallZipCandidate(path, length);
 
     private static bool IsSmallZipCandidate(string path, long length) =>
         length is > 0 and <= LegacyPptStoredZipMemberProof.MaximumZipBytes &&

@@ -7,7 +7,7 @@ internal readonly record struct LegacyPptCfbStreams(
 
 /// <summary>
 /// A narrow MS-CFB v3 byte-only proof, not a generic compound-file reader or archive admission.
-/// Exactly one FAT, directory and MiniFAT sector, two root mini streams, and a private copy
+/// Exactly one FAT, directory and MiniFAT sector, two root streams, and a private copy
 /// of each selected stream only after independent, disjoint allocation is proved.
 /// </summary>
 internal static class LegacyPptCfbStreamProof
@@ -53,7 +53,7 @@ internal static class LegacyPptCfbStreamProof
         var root = directory[..128];
         if (!DirectoryName(root, "Root Entry", ignoreCase: false) || root[66] != 5 || root[67] != 1 ||
             U32(root, 68) != Free || U32(root, 72) != Free || !Zero(root.Slice(80, 36)) ||
-            !Zero(directory[384..]))
+            !IsUnusedDirectoryEntry(directory[384..]))
             return LegacyPptRevisionStatus.Unsupported;
 
         var first = directory.Slice(128, 128);
@@ -69,33 +69,51 @@ internal static class LegacyPptCfbStreamProof
             return LegacyPptRevisionStatus.Invalid;
 
         ulong currentSize = U64(current, 120), documentSize = U64(document, 120), rootSize = U64(root, 120);
-        if (currentSize > MaximumCurrentUserBytes || documentSize >= MiniCutoff)
+        if (currentSize > MaximumCurrentUserBytes || documentSize > MaximumCompoundBytes)
             return LegacyPptRevisionStatus.LimitReached;
         if (currentSize == 0 || documentSize == 0) return LegacyPptRevisionStatus.Invalid;
+
+        // MS-CFB 2.6.3: the cutoff is inclusive for the regular FAT. Current
+        // User is always small; neither regular stream may claim a sector held
+        // by the other or by the allocation tables or directory.
+        bool documentUsesFat = documentSize >= MiniCutoff;
         int currentCount = Ceiling((int)currentSize, MiniSectorBytes);
-        int documentCount = Ceiling((int)documentSize, MiniSectorBytes);
-        int usedMini = currentCount + documentCount;
+        int documentMiniCount = documentUsesFat ? 0 : Ceiling((int)documentSize, MiniSectorBytes);
+        int usedMini = currentCount + documentMiniCount;
         if (rootSize != (ulong)usedMini * MiniSectorBytes) return LegacyPptRevisionStatus.Unsupported;
         int rootRegularCount = Ceiling((int)rootSize, SectorBytes);
-        if (!TryClaimChain(fat, U32(root, 116), rootRegularCount, sectorCount, regular, ct, out var rootMap)
-            || regular.Count != sectorCount)
+        if (!TryClaimChain(fat, U32(root, 116), rootRegularCount, sectorCount, regular, ct, out var rootMap))
             return LegacyPptRevisionStatus.Invalid;
 
         var mini = new HashSet<uint>();
         ReadOnlySpan<byte> miniFat = Sector(cfb, miniFatId);
-        if (!TryClaimChain(miniFat, U32(current, 116), currentCount, usedMini, mini, ct, out var currentMap) ||
-            !TryClaimChain(miniFat, U32(document, 116), documentCount, usedMini, mini, ct, out var documentMap) ||
-            mini.Count != usedMini)
+        if (!TryClaimChain(miniFat, U32(current, 116), currentCount, usedMini, mini, ct, out var currentMap))
+            return LegacyPptRevisionStatus.Invalid;
+
+        uint[] documentMap;
+        uint documentStart = U32(document, 116);
+        bool documentClaimed = documentUsesFat
+            ? TryClaimChain(fat, documentStart, Ceiling((int)documentSize, SectorBytes), sectorCount, regular, ct, out documentMap)
+            : TryClaimChain(miniFat, documentStart, documentMiniCount, usedMini, mini, ct, out documentMap);
+        if (!documentClaimed || regular.Count != sectorCount || mini.Count != usedMini)
             return LegacyPptRevisionStatus.Invalid;
         for (int i = usedMini; i < SectorBytes / sizeof(uint); i++)
             if (Link(miniFat, (uint)i) != Free) return LegacyPptRevisionStatus.Invalid;
 
         var userBytes = CopyMiniStream(cfb, rootMap, currentMap, (int)currentSize, ct);
-        var documentBytes = CopyMiniStream(cfb, rootMap, documentMap, (int)documentSize, ct);
+        var documentBytes = documentUsesFat
+            ? CopyRegularStream(cfb, documentMap, (int)documentSize, ct)
+            : CopyMiniStream(cfb, rootMap, documentMap, (int)documentSize, ct);
         ct.ThrowIfCancellationRequested();
         streams = new(userBytes, documentBytes);
         return LegacyPptRevisionStatus.Proven;
     }
+
+    // Keep the previously admitted zero slot and the exact MS-CFB 2.6.3 unused
+    // entry, whose three directory links are NOSTREAM and other bytes are zero.
+    private static bool IsUnusedDirectoryEntry(ReadOnlySpan<byte> entry) =>
+        Zero(entry) || (Zero(entry[..68]) && U32(entry, 68) == Free &&
+            U32(entry, 72) == Free && U32(entry, 76) == Free && Zero(entry[80..]));
 
     private static bool ValidStreamEntry(ReadOnlySpan<byte> entry) =>
         entry[66] == 2 && U32(entry, 76) == Free && Zero(entry.Slice(80, 36));
@@ -152,6 +170,20 @@ internal static class LegacyPptCfbStreamProof
             int offset = (int)miniId * MiniSectorBytes;
             int take = Math.Min(MiniSectorBytes, length - copied);
             Sector(cfb, root[offset / SectorBytes]).Slice(offset % SectorBytes, take).CopyTo(result.AsSpan(copied));
+            copied += take;
+        }
+        return result;
+    }
+
+    private static byte[] CopyRegularStream(ReadOnlySpan<byte> cfb, uint[] chain, int length, CancellationToken ct)
+    {
+        byte[] result = new byte[length];
+        int copied = 0;
+        foreach (uint sectorId in chain)
+        {
+            ct.ThrowIfCancellationRequested();
+            int take = Math.Min(SectorBytes, length - copied);
+            Sector(cfb, sectorId)[..take].CopyTo(result.AsSpan(copied));
             copied += take;
         }
         return result;

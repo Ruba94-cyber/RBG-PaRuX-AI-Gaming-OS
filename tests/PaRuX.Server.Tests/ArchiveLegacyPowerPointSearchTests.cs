@@ -74,11 +74,18 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Existing_safe_v6_listing_keeps_visibility_then_explicit_scan_publishes_verified_typed_bodies(bool moved)
+    [InlineData(false, ArchiveExtractor.SafeListingName)]
+    [InlineData(true, ArchiveExtractor.SafeListingName)]
+    [InlineData(false, ArchiveExtractor.SafeMiniLegacySlidesName)]
+    [InlineData(true, ArchiveExtractor.SafeMiniLegacySlidesName)]
+    public async Task Existing_safe_listing_keeps_visibility_then_explicit_scan_publishes_verified_typed_bodies(
+        bool moved, string safeVersion)
     {
-        byte[] bytes = OrdinaryZip();
+        // v7 could see the one ordinary member but could not prove its
+        // regular FAT document. v8 must refresh that exact safe listing.
+        byte[] bytes = safeVersion == ArchiveExtractor.SafeMiniLegacySlidesName
+            ? LegacyPptStoredZipMemberProofTests.WriteZip(Member, LegacyPptCfbStreamProofTests.RegularAuthoredContainer())
+            : OrdinaryZip();
         string path = CreateArchive(bytes);
         string folder = Path.GetDirectoryName(path)!;
         long id;
@@ -88,7 +95,7 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
             Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
             id = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
         }
-        MarkAsSafeListingV6(id);
+        MarkAsSafeListing(id, safeVersion);
 
         using (var limited = new KnowledgeIndex(Database, limitedOptions))
         {
@@ -101,7 +108,7 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
                 IndexProgress deferred = await limited.IndexFolderAsync("chosen", folder);
                 Assert.Equal(1, deferred.Unchanged);
                 Assert.Equal(0, deferred.Indexed);
-                Assert.Equal(ArchiveExtractor.SafeListingName, ReadVersion(id));
+                Assert.Equal(safeVersion, ReadVersion(id));
                 Assert.Contains(limited.GetPassages(id), hit => hit.Text.Contains(Member, StringComparison.Ordinal));
             }
         }
@@ -124,6 +131,7 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
         Assert.Equal(3, last.Position.Slide);
         Assert.Empty(refreshed.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["other"]));
         Assert.Empty(refreshed.Search("withhold", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+        Assert.Empty(refreshed.Search("shown", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
         Assert.Equal(ArchiveExtractor.CurrentName,
             ReadVersion(Assert.Single(refreshed.FindFiles(Path.GetFileName(path), ["chosen"])).Id));
         Assert.Equal(1, (await refreshed.IndexFolderAsync("chosen", folder)).Unchanged);
@@ -149,7 +157,7 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
                 new KnowledgeIndexOptions { Limits = new ExtractionLimits(MaxCharacters: 17) });
             Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
             priorId = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
-            MarkAsSafeListingV6(priorId.Value);
+            MarkAsSafeListing(priorId.Value, ArchiveExtractor.SafeListingName);
         }
 
         using var index = new KnowledgeIndex(Database);
@@ -229,12 +237,12 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
         return path;
     }
 
-    private void MarkAsSafeListingV6(long id)
+    private void MarkAsSafeListing(long id, string version)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = "UPDATE kn_files SET extractor=$name WHERE id=$id;";
-        command.Parameters.AddWithValue("$name", ArchiveExtractor.SafeListingName);
+        command.Parameters.AddWithValue("$name", version);
         command.Parameters.AddWithValue("$id", id);
         Assert.Equal(1, command.ExecuteNonQuery());
     }

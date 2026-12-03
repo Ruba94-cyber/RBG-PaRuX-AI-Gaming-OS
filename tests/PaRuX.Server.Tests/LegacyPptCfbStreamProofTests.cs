@@ -42,10 +42,63 @@ public sealed class LegacyPptCfbStreamProofTests
     }
 
     [Theory]
+    [InlineData(4095, false)]
+    [InlineData(4096, false)]
+    [InlineData(4097, true)]
+    public void Document_bytes_round_trip_across_the_exact_mini_and_regular_FAT_cutoff(int length, bool reverse)
+    {
+        var input = LegacyPptDirectTextboxProofTests.MakeFixture(textboxPayload: AuthoredTextbox("example"));
+        // This case exercises only CFB byte transport. The authored PPT/ZIP test below
+        // separately verifies genuine nested structured content.
+        byte[] document = Enumerable.Range(0, length).Select(index => (byte)(index % 97)).ToArray();
+        var fixture = MakeCfb(reverse, ownedInput: (input.Current, document, input.ShapeOffset, input.TextboxOffset));
+        Assert.Equal(Mini + (length < 4096 ? Ceiling(length, Mini) * Mini : 0), fixture.RootBytes);
+        Assert.Equal(LegacyPptRevisionStatus.Proven, LegacyPptCfbStreamProof.Read(fixture.Container, out var streams));
+        Assert.Equal(input.Current, streams.CurrentUser.ToArray());
+        Assert.Equal(document, streams.PowerPointDocument.ToArray());
+        Array.Clear(fixture.Container);
+        Assert.Equal(input.Current, streams.CurrentUser.ToArray());
+        Assert.Equal(document, streams.PowerPointDocument.ToArray());
+    }
+
+    [Fact]
+    public void Proven_regular_FAT_stream_reaches_the_visible_ZIP_slide_proof()
+    {
+        byte[] zip = LegacyPptStoredZipMemberProofTests.WriteZip("training.ppt", RegularAuthoredContainer());
+
+        Assert.Equal(LegacyPptRevisionStatus.Proven,
+            LegacyPptStoredZipTextProof.Read(zip, 3, 30, out var aggregate));
+        Assert.NotNull(aggregate);
+        Assert.Collection(aggregate.Slides,
+            first => Assert.Equal(new LegacyPptVisibleSlideText(1, 0x100, "first visible"), first),
+            last => Assert.Equal(new LegacyPptVisibleSlideText(3, 0x102, "last visible"), last));
+    }
+
+    [Fact]
+    public void A_regular_document_can_use_the_standard_unused_directory_entry()
+    {
+        byte[] container = RegularAuthoredContainer();
+        int unused = 2 * Sector + 384;
+        W32(container, unused + 68, Free);
+        W32(container, unused + 72, Free);
+        W32(container, unused + 76, Free);
+
+        byte[] zip = LegacyPptStoredZipMemberProofTests.WriteZip("training.ppt", container);
+        Assert.Equal(LegacyPptRevisionStatus.Proven,
+            LegacyPptStoredZipTextProof.Read(zip, 3, 30, out var aggregate));
+        Assert.NotNull(aggregate);
+        Assert.Collection(aggregate.Slides,
+            first => Assert.Equal(new LegacyPptVisibleSlideText(1, 0x100, "first visible"), first),
+            last => Assert.Equal(new LegacyPptVisibleSlideText(3, 0x102, "last visible"), last));
+    }
+
+    [Theory]
     [InlineData("missing-role", (int)LegacyPptRevisionStatus.Unsupported)]
     [InlineData("duplicate-role", (int)LegacyPptRevisionStatus.Unsupported)]
     [InlineData("wrong-type", (int)LegacyPptRevisionStatus.Invalid)]
     [InlineData("unrelated-entry", (int)LegacyPptRevisionStatus.Unsupported)]
+    [InlineData("partially-unused-entry", (int)LegacyPptRevisionStatus.Unsupported)]
+    [InlineData("unused-entry-with-data", (int)LegacyPptRevisionStatus.Unsupported)]
     [InlineData("unbound-role", (int)LegacyPptRevisionStatus.Invalid)]
     [InlineData("shared-mini-sector", (int)LegacyPptRevisionStatus.Invalid)]
     [InlineData("mini-chain-not-exact", (int)LegacyPptRevisionStatus.Invalid)]
@@ -63,6 +116,15 @@ public sealed class LegacyPptCfbStreamProofTests
             case "duplicate-role": WriteName(cfb, doc, "Current User"); break;
             case "wrong-type": cfb[doc + 66] = 1; break;
             case "unrelated-entry": WriteName(cfb, 2 * Sector + 384, "Other Stream"); break;
+            case "partially-unused-entry":
+                W32(cfb, 2 * Sector + 384 + 68, Free);
+                break;
+            case "unused-entry-with-data":
+                W32(cfb, 2 * Sector + 384 + 68, Free);
+                W32(cfb, 2 * Sector + 384 + 72, Free);
+                W32(cfb, 2 * Sector + 384 + 76, Free);
+                cfb[2 * Sector + 384 + 120] = 1;
+                break;
             case "unbound-role": W32(cfb, current + 72, Free); break;
             case "shared-mini-sector": W32(cfb, doc + 116, 0); break;
             case "mini-chain-not-exact": W32(cfb, 3 * Sector, Free); break;
@@ -101,6 +163,16 @@ public sealed class LegacyPptCfbStreamProofTests
             extraSlides: [("hidden-slide", AuthoredTextbox("withhold")),
                 (unsupportedLast ? "other-shape-type" : null, AuthoredTextbox("last"))])).Container;
 
+    internal static byte[] RegularAuthoredContainer()
+    {
+        var input = LegacyPptDirectTextboxProofTests.MakeFixture(
+            textboxPayload: AuthoredTextbox("first visible"),
+            extraSlides: [("hidden-slide", AuthoredTextbox("not shown " + new string('x', 2200))),
+                (null, AuthoredTextbox("last visible"))]);
+        Assert.True(input.Document.Length >= 4096);
+        return MakeCfb(reverse: true, ownedInput: input).Container;
+    }
+
     private static byte[] AuthoredTextbox(string text) => Atom(0x0F9F, [4, 0, 0, 0])
         .Concat(Atom(0x0FA0, Encoding.Unicode.GetBytes(text))).ToArray();
 
@@ -109,14 +181,19 @@ public sealed class LegacyPptCfbStreamProofTests
     {
         var input = ownedInput ?? LegacyPptDirectTextboxProofTests.MakeFixture(
             hidden ? "hidden-slide" : null, textboxPayload: AuthoredTextbox(Authored));
-        int currentCount = Ceiling(input.Current.Length, Mini), documentCount = Ceiling(input.Document.Length, Mini);
+        bool documentUsesFat = input.Document.Length >= 4096;
+        int currentCount = Ceiling(input.Current.Length, Mini);
+        int documentCount = documentUsesFat ? 0 : Ceiling(input.Document.Length, Mini);
         int rootBytes = (currentCount + documentCount) * Mini, regularCount = Ceiling(rootBytes, Sector);
         uint[] rootMap = Enumerable.Range(3, regularCount).Select(n => (uint)n).ToArray();
         if (reverse) Array.Reverse(rootMap);
         uint currentFirst = reverse ? (uint)documentCount : 0U;
-        uint documentFirst = reverse ? 0U : (uint)currentCount;
+        uint[] documentFatMap = Enumerable.Range(3 + regularCount,
+            documentUsesFat ? Ceiling(input.Document.Length, Sector) : 0).Select(n => (uint)n).ToArray();
+        if (reverse) Array.Reverse(documentFatMap);
+        uint documentFirst = documentUsesFat ? documentFatMap[0] : reverse ? 0U : (uint)currentCount;
 
-        byte[] cfb = new byte[(4 + regularCount) * Sector];
+        byte[] cfb = new byte[(4 + regularCount + documentFatMap.Length) * Sector];
         byte[] signature = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
         signature.CopyTo(cfb, 0);
         W16(cfb, 24, 0x003E); W16(cfb, 26, 3); W16(cfb, 28, 0xFFFE);
@@ -131,6 +208,15 @@ public sealed class LegacyPptCfbStreamProofTests
         for (int i = 0; i < rootMap.Length; i++)
             W32(cfb, Sector + (int)rootMap[i] * 4, i == rootMap.Length - 1 ? End : rootMap[i + 1]);
 
+        for (int i = 0; i < documentFatMap.Length; i++)
+        {
+            uint id = documentFatMap[i];
+            W32(cfb, Sector + (int)id * 4, i == documentFatMap.Length - 1 ? End : documentFatMap[i + 1]);
+            int offset = i * Sector;
+            input.Document.AsSpan(offset, Math.Min(Sector, input.Document.Length - offset))
+                .CopyTo(cfb.AsSpan(((int)id + 1) * Sector));
+        }
+
         uint currentSid = reverse ? 2U : 1U, docSid = reverse ? 1U : 2U;
         int directory = 2 * Sector;
         WriteEntry(cfb, directory, "Root Entry", 5, 1, Free, Free, reverse ? docSid : currentSid, rootMap[0], rootBytes);
@@ -141,7 +227,7 @@ public sealed class LegacyPptCfbStreamProofTests
 
         cfb.AsSpan(3 * Sector, Sector).Fill(0xFF);
         PlaceMiniStream(input.Current, currentFirst, currentCount);
-        PlaceMiniStream(input.Document, documentFirst, documentCount);
+        if (!documentUsesFat) PlaceMiniStream(input.Document, documentFirst, documentCount);
         return new(cfb, input.Current, input.Document, rootBytes, ToPhysical((int)currentFirst * Mini));
 
         void PlaceMiniStream(byte[] bytes, uint first, int count)

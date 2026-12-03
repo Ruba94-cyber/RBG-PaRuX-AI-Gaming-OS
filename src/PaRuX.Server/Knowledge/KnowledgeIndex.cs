@@ -494,7 +494,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 continue;
             }
 
-            // The additive upgrade has no privacy reason to drop already safe v6
+            // The additive upgrade has no privacy reason to drop already safe v6/v7
             // passages on a failed or budget-limited scan of unchanged bytes.
             if (additiveArchiveRefresh && existing?.hash == hash &&
                 (doc.Tier == DocumentTier.Failed || doc.Truncated))
