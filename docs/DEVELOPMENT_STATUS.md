@@ -24,6 +24,12 @@ review. Inputs overlap and include non-requirements; they are not a completion d
 | Build warnings | Clean managed `cfda95ee` Release: 612 emissions at 592 distinct file/span/ID sites (251 production, 341 tests); 352 are Windows API compatibility sites. Clean `514b9d8c` repeats the build at 609 emissions and zero errors following the three unsuppressed Candidate proof fixes (`c9b90466`) | Resolve or justify remaining warnings with current whole-build evidence; do not infer WinUI/native results or suppress the platform warning group |
 | Security / performance | [Historical security review](SECURITY_REVIEW.md); [performance evidence and acceptance](PERFORMANCE_REPORT.md); matched FPS evaluator tested with synthetic data only | Current artifact-wide audit and actual repeatable Windows performance results |
 
+A newer instrumented diagnostic at `73cb7ca1` is **FAIL**: 1,892 passes,
+18 failures, two explicit skips, and 3,036/3,842 branches (79.02%) within five
+selected Core patterns. The earlier passing cohort is not the latest
+diagnostic. See [test results](TEST_RESULTS.md) for the failing fixture and
+watcher categories. The 90% critical-coverage target remains open.
+
 Test counts above represent overlapping selections at different revisions; do not add them.
 Known Linux platform and fixture boundaries are retained in the evidence; they are not Windows passes.
 See the [test plan](TEST_PLAN.md) and [known issues](KNOWN_ISSUES.md).

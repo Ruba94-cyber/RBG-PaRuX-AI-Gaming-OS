@@ -108,6 +108,12 @@ Work already integrated and validated in selected scopes:
   old extracts. Legacy binary .ppt remains listing-only. The latest expiry
   fix uses elapsed time for local workbook approval.
 
+The latest five-pattern instrumented diagnostic at `73cb7ca1` observed
+1,892 passes, 18 failures and two explicit skips. Read the exact failure
+categories before reporting coverage or acceptance. The paused initial
+file-digest change has its own 52-pass scoped run; neither counts as whole
+mandatory or native acceptance.
+
 Use [test results](docs/TEST_RESULTS.md) for exact counts and failures. An
 isolated managed run at `3d7808e4` recorded 492 passes in 50 classes, zero
 failures and one native Windows held-file case not run. Its exact selection

@@ -250,3 +250,23 @@ remains separately recorded. The managed test assembly's checksum matched
 before and after instrumenting it. The measured Cobertura counters were
 **2,884 / 3,562 branches (80.96%)**. The 90% gate remains unmet.
 This is neither a frozen release-wide denominator nor native validation.
+
+## Later 3 December diagnostic after Gaming and retrieval changes
+
+A pre-run comparison using an index populated from exact public
+`73cb7ca1623993c285f888fac8d27918e38fe56d` matched all tracked source,
+tests, tools, scripts and docs, with no additional untracked files in
+those scopes. The same five selected Core type patterns ran the retained
+coverage filter on that exact compiled tree. The TRX records **1,892 PASS,
+18 FAIL and 2 explicit SKIP (1,912 total)**. Sixteen route cases used a
+test server without the full `ManualGameLibrary` registration, one Android
+source guard expected obsolete Jobs wiring, and one watcher burst fixture
+observed two reindexes. The underlying watcher callback race was separately
+identified in source; the wall-clock fixture alone cannot isolate it.
+
+Exact counters: **3,036 of 3,842 (79.02%)**. The new denominator differs
+from the previous run; this is a failed diagnostic rather than a
+release-coverage or same-source performance comparison. Both the test
+and Core assembly hashes matched before and after instrumentation.
+No changes to test selection were used to conceal the result. Native
+device and separately opt-in large PDF results are not counted as passes.
