@@ -59,14 +59,14 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         bool useUint32Indices = false)
     {
         using var binMs = new MemoryStream();
+        Span<byte> scratch = stackalloc byte[12];
         int posOffset = 0;
         foreach (Vector3 p in positions)
         {
-            Span<byte> buf = stackalloc byte[12];
-            BinaryPrimitives.WriteSingleLittleEndian(buf[0..4], p.X);
-            BinaryPrimitives.WriteSingleLittleEndian(buf[4..8], p.Y);
-            BinaryPrimitives.WriteSingleLittleEndian(buf[8..12], p.Z);
-            binMs.Write(buf);
+            BinaryPrimitives.WriteSingleLittleEndian(scratch[0..4], p.X);
+            BinaryPrimitives.WriteSingleLittleEndian(scratch[4..8], p.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(scratch[8..12], p.Z);
+            binMs.Write(scratch);
         }
         int posLength = (int)binMs.Position - posOffset;
 
@@ -77,11 +77,10 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
             normOffset = (int)binMs.Position;
             foreach (Vector3 n in normals)
             {
-                Span<byte> buf = stackalloc byte[12];
-                BinaryPrimitives.WriteSingleLittleEndian(buf[0..4], n.X);
-                BinaryPrimitives.WriteSingleLittleEndian(buf[4..8], n.Y);
-                BinaryPrimitives.WriteSingleLittleEndian(buf[8..12], n.Z);
-                binMs.Write(buf);
+                BinaryPrimitives.WriteSingleLittleEndian(scratch[0..4], n.X);
+                BinaryPrimitives.WriteSingleLittleEndian(scratch[4..8], n.Y);
+                BinaryPrimitives.WriteSingleLittleEndian(scratch[8..12], n.Z);
+                binMs.Write(scratch);
             }
             normLength = (int)binMs.Position - normOffset;
         }
@@ -91,15 +90,13 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         {
             if (useUint32Indices)
             {
-                Span<byte> buf = stackalloc byte[4];
-                BinaryPrimitives.WriteUInt32LittleEndian(buf, (uint)idx);
-                binMs.Write(buf);
+                BinaryPrimitives.WriteUInt32LittleEndian(scratch, (uint)idx);
+                binMs.Write(scratch[..4]);
             }
             else
             {
-                Span<byte> buf = stackalloc byte[2];
-                BinaryPrimitives.WriteUInt16LittleEndian(buf, (ushort)idx);
-                binMs.Write(buf);
+                BinaryPrimitives.WriteUInt16LittleEndian(scratch, (ushort)idx);
+                binMs.Write(scratch[..2]);
             }
         }
         int idxLength = (int)binMs.Position - idxOffset;
