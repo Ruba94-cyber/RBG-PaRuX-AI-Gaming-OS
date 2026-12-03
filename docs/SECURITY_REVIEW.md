@@ -64,6 +64,12 @@ distributed Windows, Corporate and Android artifact set. The current dependency
 scope, resources and native runtime policy must each be verified on the matching
 candidate artifact.
 
+- Structured Knowledge now requires bounded stateless visibility proof for
+  direct legacy PowerPoint. Previous extraction versions that could also
+  carry that content through stored mail attachments are not searchable
+  until the source is indexed normally again. Original files and previously
+  generated chat history are not modified by this measure. Real Office
+  rendering and broad format support remain outside this verification.
 - The admitted MCP turn stays attached to its original endpoint and provider
   mode. An ordinary route change is terminal instead of sending the existing
   prompt or tool result to another route, and there is no automatic replay.

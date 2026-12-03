@@ -58,3 +58,33 @@ the safe previous listing moved and was rescanned.
 Ordinary Microsoft Office-authored files, interactive rendering,
 external objects, compressed or nested legacy PPT, and general Office
 support are not verified. The original bounded ZIP and CFB limits remain.
+
+## Direct legacy and affected older mail/archive caches
+
+Commit 3f024a6509575e7e2151f1e98cfd8fd3a320f8d4 replaces the permissive
+standalone legacy reader with a bounded, stateless current visible proof.
+Current supported standalone files return typed one-based slide positions;
+others can remain findable by name without unproven text. The exact snapshot
+is bound to the digest admitted by the Structured Knowledge index. Direct
+reads do not stage file content.
+
+The earlier additive treatment of archive v6–v8 covered the direct archive
+member path. Older generic mail attachment readers could also index a
+standalone legacy PowerPoint inside EML or MSG and inside nested mail in
+archives. The current migration conservatively withholds older potentially
+affected direct, mail and archive rows from search until normal authorized
+reindex. Withholding does not delete cached rows or change or remove source
+files; previous chat history is not rewritten. The existing desktop source
+status gives the reindex notice. Classic RAG does not gain standalone .ppt
+support in this change.
+
+- Integrated managed Linux selection: **232 PASS, 0 FAIL, 0 SKIP**;
+  independent exact scope: **146 PASS, 0 FAIL, 2 optional corpus SKIP**.
+  These are separate overlapping selections. Linux used inert locally
+  authored sources and real SQLite, not Office rendering.
+- Integrated TRX SHA-256:
+  71e707b746c18c5eb2c2689c2fc012d7e5f6b087db126d2c75762a7e4abb266e.
+  Separate selected TRX SHA-256:
+  078d0a1e69d4d4eeb5c04f3dba097baad5d984bf427f80f03fa159c110ae8a7d.
+- Native Microsoft Office and broader formats, attachment depth and native
+  archive containment acceptance remain open.

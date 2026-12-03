@@ -23,7 +23,11 @@ and the [release dashboard](RELEASE_READINESS.md).
 - Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
   and general legacy .ppt slide visibility remains incomplete. Except for the
   [proven small root STORED ZIP subset](validation/LEGACY_PPT_STORED_ZIP_2026-12-03.md),
-  unverified legacy archive members are listed by name only. Fresh Core PPTX extraction, including supported mail and archive attachments, excludes unlisted slides and structurally hidden text owners. Older affected Core caches remain on disk but are withheld from search until a successful authorized source rescan; no rescan runs on status reads. Desktop Chat now uses the same managed visibility rules as classic Core and omits notes. Desktop WinUI/real chat delivery, legacy PPT, native Office and on-screen rendering equivalence remain unverified.
+  unverified legacy archive members are listed by name only. Direct legacy
+  files now use bounded visible proof or remain metadata-only. Older direct
+  PowerPoint, mail and archive indexes affected by the previous legacy
+  attachment reader are withheld until normal source reindexing; original
+  files are not changed. Fresh Core PPTX extraction, including supported mail and archive attachments, excludes unlisted slides and structurally hidden text owners. Older affected Core caches remain on disk but are withheld from search until a successful authorized source rescan; no rescan runs on status reads. Desktop Chat now uses the same managed visibility rules as classic Core and omits notes. Desktop WinUI/real chat delivery, legacy PPT, native Office and on-screen rendering equivalence remain unverified.
 - Windows Settings voice preview remains buffered by default. The explicit, per-visit experimental streaming option (`dd3f00df`) has portable ownership and cleanup tests only. Native Stop and audible first-audio targets
   were not measured for an incremental sink.
 - Corporate Windows storage admission and the fresh scrubbed-profile diagnostic are implemented.
