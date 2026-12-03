@@ -16,3 +16,17 @@ assemblies returned to their original digests after the run.
 Use this evidence to target missed branches, not to replace the separate
 [five-pattern critical diagnostic](BRANCH_COVERAGE_BASELINE_2026-12-02.md),
 to combine overlapping tests, or to freeze the release denominator.
+
+## After the additional workbook workflow tests
+
+At matching compiled source `70a8578261bf5bde2124201aeb042a6b73b316eb`,
+the same four instrumented components measured **335/394 branches (85.02%)**.
+Workbook coverage moved from 145/206 to **162/206**; all other counters stayed
+unchanged. The instrumented selection added 12 workbook cases and includes
+two newer installed-model presentation cases: **107 PASS / 0 FAIL /
+0 explicit SKIP**. The cases use actual inert OpenXML workbooks and cover
+turn admission, caller ownership, changed destination, cancellation,
+shared strings and ordinary input correction. Test, Server and Contracts
+assembly checksums matched after instrumentation. This directly comparable
+narrower scope remains below 90%; the separate five-pattern scope and all
+required native behavior still need evidence.
