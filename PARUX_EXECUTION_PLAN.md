@@ -6,8 +6,10 @@ repair Gaming pauses, mod restore inventory, and the cross-compiled
 after-sign-in FlaUI fixture. Keep unresolved requirements in the
 [gap register](docs/MASTER_GAP_REGISTER.md) and
 [traceability matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The latest retained scoped branch diagnostic is 80.30% (3,236/4,030,
-`718071d3`); this was not the complete release scope and does not meet 90%.
+The latest clean scoped branch diagnostic is 81.04% (3,269/4,034 at
+`de450cfc` with 2,013 PASS, 0 FAIL and 5 explicit SKIP), not the
+complete release scope or a passing 90% gate. A separately recorded earlier
+80.30% rerun at `d196a556` also had one failed test.
 The release dashboard blocks the test gate unless exact branch counts for
 the same, reviewed candidate meet the 90% threshold. Historic scoped runs
 and current-source verification remain separate.
