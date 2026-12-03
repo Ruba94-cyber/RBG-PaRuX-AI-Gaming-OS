@@ -12,6 +12,7 @@ internal static class ArchiveWorkbookTextReader
 {
     private const int MaxParts = 1024, MaxSheets = 256, MaxXmlDepth = 128, MaxXmlNodes = 100_000;
     private const int MaxPartXmlBytes = 4 * 1024 * 1024;
+    private const int MaxWorksheetColumn = 16_384, MaxWorksheetRow = 1_048_576;
     private const string SheetPrefix = "xl/worksheets/";
     private const string PackageRelations = "http://schemas.openxmlformats.org/package/2006/relationships";
     private const string TransitionalRelations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -177,16 +178,47 @@ internal static class ArchiveWorkbookTextReader
     {
         int maxRowCharacters = Math.Clamp(sink.Limits.SegmentCharacters, 1, 32 * 1024);
         var text = new StringBuilder();
-        int expectedRow = 0, lowColumn = int.MaxValue, highColumn = 0;
+        string? declaredIndex = (string?)row.Attribute("r");
+        int declaredRow = 0;
+        if (declaredIndex != null &&
+            (!int.TryParse(declaredIndex, NumberStyles.None, CultureInfo.InvariantCulture, out declaredRow) ||
+             declaredRow is < 1 or > MaxWorksheetRow))
+        {
+            AppendNote(sink, "Archive workbook omitted ambiguous cell coordinates.");
+            return true;
+        }
+
+        var cells = row.Elements(ns + "c");
+        // SpreadsheetML allows the cell's r attribute to be omitted. Adopt
+        // its sequential column only when this row is explicitly anchored
+        // and the entire row's explicit references agree with that layout.
+        bool hasImplicit = cells.Any(cell => cell.Attribute("r") == null);
+        bool resolveImplicit = hasImplicit && declaredRow > 0 && CanResolveImplicitColumns(cells, declaredRow, sink.Ct);
+        if (hasImplicit && !resolveImplicit)
+            AppendNote(sink, "Archive workbook omitted ambiguous cell coordinates.");
+
+        int expectedRow = declaredRow, currentColumn = 0, lowColumn = int.MaxValue, highColumn = 0;
         string? low = null, high = null;
         bool withinLimit = true;
-        foreach (XElement cell in row.Elements(ns + "c"))
+        foreach (XElement cell in cells)
         {
             sink.Ct.ThrowIfCancellationRequested();
             string? reference = (string?)cell.Attribute("r");
-            if (reference == null || !TryCellReference(reference, out int column, out int rowIndex) ||
-                (expectedRow != 0 && rowIndex != expectedRow) || cell.Element(ns + "f") != null)
-                continue;
+            int column, rowIndex;
+            if (reference is null)
+            {
+                if (!resolveImplicit) continue;
+                column = currentColumn + 1;
+                rowIndex = declaredRow;
+                reference = FormatCellReference(column, rowIndex);
+            }
+            else if (!TryCellReference(reference, out column, out rowIndex) ||
+                     (expectedRow != 0 && rowIndex != expectedRow)) continue;
+
+            // Empty, unresolved, and formula-only cells still occupy their
+            // positions; formulas and their cached values remain excluded.
+            currentColumn = column;
+            if (cell.Element(ns + "f") != null) continue;
 
             string? value = LeafText(cell.Element(ns + "v"));
             string? kind = (string?)cell.Attribute("t");
@@ -225,6 +257,40 @@ internal static class ArchiveWorkbookTextReader
         if (low != null)
             sink.Block(text.ToString(), sheet: sheetPart, cellRange: low == high ? low : low + ":" + high);
         return withinLimit;
+    }
+
+    private static bool CanResolveImplicitColumns(IEnumerable<XElement> cells, int row, CancellationToken ct)
+    {
+        int previous = 0;
+        foreach (XElement cell in cells)
+        {
+            ct.ThrowIfCancellationRequested();
+            string? reference = (string?)cell.Attribute("r");
+            if (reference == null)
+            {
+                if (++previous > MaxWorksheetColumn) return false;
+            }
+            else
+            {
+                if (!TryCellReference(reference, out int column, out int referenceRow) ||
+                    referenceRow != row || column <= previous) return false;
+                previous = column;
+            }
+        }
+        return true;
+    }
+
+    private static string FormatCellReference(int column, int row)
+    {
+        Span<char> letters = stackalloc char[3];
+        int start = letters.Length;
+        while (column > 0)
+        {
+            column--;
+            letters[--start] = (char)('A' + column % 26);
+            column /= 26;
+        }
+        return string.Concat(letters[start..], row.ToString(CultureInfo.InvariantCulture).AsSpan());
     }
 
     private static Dictionary<string, XElement> ReadRelationships(XElement root)
@@ -276,13 +342,13 @@ internal static class ArchiveWorkbookTextReader
             if (split == 3) return false;
             column = column * 26 + reference[split++] - 'A' + 1;
         }
-        if (split == 0 || column > 16_384 || split == reference.Length || reference[split] == '0') return false;
+        if (split == 0 || column > MaxWorksheetColumn || split == reference.Length || reference[split] == '0') return false;
         foreach (char digit in reference.AsSpan(split))
         {
             if (digit is < '0' or > '9') return false;
             row = row * 10 + digit - '0';
         }
-        return row is > 0 and <= 1_048_576;
+        return row is > 0 and <= MaxWorksheetRow;
     }
 
     private static void AppendNote(ExtractionSink sink, string note)
