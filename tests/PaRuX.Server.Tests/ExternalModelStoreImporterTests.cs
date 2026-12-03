@@ -96,7 +96,7 @@ public sealed class ExternalModelStoreImporterTests : IDisposable
         Assert.True(candidate.AlreadyImported);
     }
 
-    [Fact]
+    [WindowsFact("Requires the real Windows CreateHardLinkW implementation.")]
     public void Import_hard_links_the_model_into_the_library_without_needing_free_space()
     {
         byte[] weights = Gguf(512);
@@ -232,7 +232,7 @@ public sealed class ExternalModelStoreImporterTests : IDisposable
             ExternalModelStoreImporter.Import(stray, copyConsent: true, Roots(), LibraryRoot));
     }
 
-    [Fact]
+    [WindowsFact("Requires the real Windows CreateHardLinkW implementation.")]
     public void Import_of_an_lm_studio_model_brings_its_projector_along()
     {
         WriteLmStudioFile("publisher/repo/Qwen3-VL-8B-Q4_K_M.gguf", Gguf(300));
@@ -244,6 +244,31 @@ public sealed class ExternalModelStoreImporterTests : IDisposable
         Assert.Equal("mmproj-Qwen3-VL-8B-F16.gguf", model.ProjectorFileName);
         Assert.True(File.Exists(Path.Combine(LibraryRoot, "Qwen3-VL-8B-Q4_K_M.gguf")));
         Assert.True(File.Exists(Path.Combine(LibraryRoot, "mmproj-Qwen3-VL-8B-F16.gguf")));
+    }
+
+    [Fact]
+    public void Consented_copy_of_an_lm_studio_model_copies_its_projector_and_preserves_both_sources()
+    {
+        const string modelName = "Qwen3-VL-8B-Q4_K_M.gguf";
+        const string projectorName = "mmproj-Qwen3-VL-8B-F16.gguf";
+        byte[] weights = Gguf(300);
+        byte[] projector = Gguf(40);
+        WriteLmStudioFile("publisher/repo/" + modelName, weights);
+        WriteLmStudioFile("publisher/repo/" + projectorName, projector);
+        ExternalModelCandidate candidate = Assert.Single(Discover(), c => c.Source == ExternalModelStoreImporter.LmStudioSource);
+        string projectorSource = Assert.IsType<string>(candidate.ProjectorSourcePath);
+        string[] before = Snapshot();
+
+        ManagedModelInfo model = ExternalModelStoreImporter.Import(candidate.SourcePath, copyConsent: true,
+            Roots(), LibraryRoot, hardLink: (_, _) => false, freeSpace: _ => long.MaxValue);
+
+        Assert.Equal(modelName, model.FileName);
+        Assert.Equal(projectorName, model.ProjectorFileName);
+        Assert.Equal(weights, File.ReadAllBytes(Path.Combine(LibraryRoot, modelName)));
+        Assert.Equal(projector, File.ReadAllBytes(Path.Combine(LibraryRoot, projectorName)));
+        Assert.Equal(weights, File.ReadAllBytes(candidate.SourcePath));
+        Assert.Equal(projector, File.ReadAllBytes(projectorSource));
+        Assert.Equal(before, Snapshot());
     }
 
     [Fact]
