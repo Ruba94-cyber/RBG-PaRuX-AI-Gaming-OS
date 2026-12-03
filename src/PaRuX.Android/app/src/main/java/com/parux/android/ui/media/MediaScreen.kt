@@ -126,12 +126,15 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
 private fun MediaTile(job: MediaJobStatus, transport: OwnedMediaTransport, onClick: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.padding(4.dp).aspectRatio(1f)) {
         Box(Modifier.fillMaxSize()) {
-            if (job.type == "image") {
-                AuthenticatedAsyncImage(url = transport.url(job.id), okHttp = transport.http)
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val format = GalleryMediaFormat.fromType(job.asset?.mediaType)
+            when {
+                format == null -> Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.media_preview_unsupported), style = MaterialTheme.typography.bodySmall)
+                }
+                format.isVideo -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.media_video), modifier = Modifier.padding(24.dp))
                 }
+                else -> AuthenticatedAsyncImage(url = transport.url(job.id), okHttp = transport.http)
             }
         }
     }
@@ -167,16 +170,24 @@ private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTranspor
 
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Box(Modifier.fillMaxSize()) {
-            if (job.type == "video") VideoPlayer(url = mediaUrl, okHttp = okHttp)
-            else AuthenticatedAsyncImage(url = mediaUrl, okHttp = okHttp)
+            val format = GalleryMediaFormat.fromType(job.asset?.mediaType)
+            when {
+                format == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.media_preview_unsupported))
+                }
+                format.isVideo -> VideoPlayer(url = mediaUrl, mediaType = format.mime, okHttp = okHttp)
+                else -> AuthenticatedAsyncImage(url = mediaUrl, okHttp = okHttp)
+            }
 
             Column(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_close)) }
-                IconButton(onClick = { scope.launch { saveToGallery(context, job, transport) } }) {
-                    Icon(Icons.Default.Download, contentDescription = stringResource(R.string.common_save))
-                }
-                IconButton(onClick = { scope.launch { shareMedia(context, job, transport) } }) {
-                    Icon(Icons.Default.Share, contentDescription = stringResource(R.string.common_share))
+                if (format != null) {
+                    IconButton(onClick = { scope.launch { saveToGallery(context, job, transport) } }) {
+                        Icon(Icons.Default.Download, contentDescription = stringResource(R.string.common_save))
+                    }
+                    IconButton(onClick = { scope.launch { shareMedia(context, job, transport) } }) {
+                        Icon(Icons.Default.Share, contentDescription = stringResource(R.string.common_share))
+                    }
                 }
             }
         }
@@ -185,15 +196,15 @@ private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTranspor
 
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun VideoPlayer(url: String, okHttp: okhttp3.OkHttpClient) {
+private fun VideoPlayer(url: String, mediaType: String, okHttp: okhttp3.OkHttpClient) {
     val context = LocalContext.current
-    val exoPlayer = remember(url, okHttp) {
+    val exoPlayer = remember(url, mediaType, okHttp) {
         val dataSourceFactory = OkHttpDataSource.Factory(okHttp)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
             .apply {
-                setMediaItem(MediaItem.fromUri(url))
+                setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mediaType).build())
                 prepare()
                 playWhenReady = true
             }
@@ -215,12 +226,12 @@ private suspend fun saveToGallery(context: Context, job: MediaJobStatus, transpo
                 if (!response.isSuccessful) throw MediaTransferFailure(R.string.media_transfer_http, response.code)
                 val body = response.body ?: throw MediaTransferFailure(R.string.media_transfer_empty)
                 rejectOversizedDownload(body.contentLength())
-                val isVideo = job.type == "video"
-                val mediaType = response.header("Content-Type")?.substringBefore(';')
-                    ?.takeIf { it.isNotBlank() } ?: asset.mediaType
+                val format = GalleryMediaFormat.forDownload(asset.mediaType, response.headers.values("Content-Type"))
+                    ?: throw MediaTransferFailure(R.string.media_transfer_type_mismatch)
+                val isVideo = format.isVideo
                 val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, safeMediaName(asset.fileName, job.id))
-                    put(MediaStore.MediaColumns.MIME_TYPE, mediaType)
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, format.matchingName(safeMediaName(asset.fileName, job.id)))
+                    put(MediaStore.MediaColumns.MIME_TYPE, format.mime)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         put(MediaStore.MediaColumns.RELATIVE_PATH, if (isVideo) "Movies/PaRuX" else "Pictures/PaRuX")
                         put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -273,30 +284,38 @@ private suspend fun shareMedia(context: Context, job: MediaJobStatus, transport:
     try {
         withContext(Dispatchers.IO) {
             transport.requireCurrent()
-            val shareRoot = File(context.cacheDir, "shared-media")
-            if (!shareRoot.isDirectory && !shareRoot.mkdirs() && !shareRoot.isDirectory)
-                throw MediaTransferFailure(R.string.media_save_destination_create)
-            val transferDir = java.nio.file.Files.createTempDirectory(shareRoot.toPath(), "asset-").toFile()
-            val cacheFile = File(transferDir, safeMediaName(asset.fileName, job.id))
+            val request = Request.Builder().url(transport.url(job.id)).get().build()
+            var transferDir: File? = null
+            var cacheFile: File? = null
             var handedOff = false
             try {
-                val request = Request.Builder().url(transport.url(job.id)).get().build()
-                val mediaType = transport.http.newCall(request).execute().use { response ->
+                val format = transport.http.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw MediaTransferFailure(R.string.media_transfer_http, response.code)
                     val body = response.body ?: throw MediaTransferFailure(R.string.media_transfer_empty)
                     rejectOversizedDownload(body.contentLength())
-                    cacheFile.outputStream().use { output ->
+                    val verified = GalleryMediaFormat.forDownload(asset.mediaType, response.headers.values("Content-Type"))
+                        ?: throw MediaTransferFailure(R.string.media_transfer_type_mismatch)
+                    currentCoroutineContext().ensureActive()
+                    transport.requireCurrent()
+                    val shareRoot = File(context.cacheDir, "shared-media")
+                    if (!shareRoot.isDirectory && !shareRoot.mkdirs() && !shareRoot.isDirectory)
+                        throw MediaTransferFailure(R.string.media_save_destination_create)
+                    val directory = java.nio.file.Files.createTempDirectory(shareRoot.toPath(), "asset-").toFile()
+                    transferDir = directory
+                    val file = File(directory, verified.matchingName(safeMediaName(asset.fileName, job.id)))
+                    cacheFile = file
+                    file.outputStream().use { output ->
                         body.byteStream().use { input -> copyBounded(input, output, transport) }
                     }
-                    response.header("Content-Type")?.substringBefore(';')
-                        ?.takeIf { it.isNotBlank() } ?: asset.mediaType
+                    verified
                 }
+                val file = checkNotNull(cacheFile)
                 withContext(Dispatchers.Main.immediate) {
                     currentCoroutineContext().ensureActive()
                     transport.requireCurrent()
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                     val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = mediaType
+                        type = format.mime
                         putExtra(android.content.Intent.EXTRA_STREAM, uri)
                         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
@@ -305,8 +324,8 @@ private suspend fun shareMedia(context: Context, job: MediaJobStatus, transport:
                 }
             } finally {
                 if (!handedOff) {
-                    cacheFile.delete()
-                    transferDir.delete()
+                    cacheFile?.delete()
+                    transferDir?.delete()
                 }
             }
         }

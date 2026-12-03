@@ -151,6 +151,8 @@
     <string name="media_title">Media</string>
     <string name="media_empty">Nothing generated yet</string>
     <string name="media_empty_hint">Images and videos you generate or receive show up here.</string>
+    <string name="media_preview_unsupported">This media format cannot be opened here.</string>
+    <string name="media_transfer_type_mismatch">The media type returned by the PC does not match the saved result.</string>
     <string name="media_save_success">Saved to your gallery.</string>
     <string name="media_save_failed">Could not save this media.</string>
     <string name="media_save_failed_detail">Could not save this media: %1$s</string>

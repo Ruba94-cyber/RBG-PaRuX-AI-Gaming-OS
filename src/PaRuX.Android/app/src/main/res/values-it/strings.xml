@@ -147,6 +147,8 @@
     <string name="media_title">Media</string>
     <string name="media_empty">Ancora nulla di generato</string>
     <string name="media_empty_hint">Qui trovi le immagini e i video che generi o ricevi.</string>
+    <string name="media_preview_unsupported">Questo formato multimediale non può essere aperto qui.</string>
+    <string name="media_transfer_type_mismatch">Il formato restituito dal PC non corrisponde al risultato salvato.</string>
     <string name="media_save_success">Salvataggio nella galleria completato.</string>
     <string name="media_save_failed">Impossibile salvare questo contenuto multimediale.</string>
     <string name="media_save_failed_detail">Impossibile salvare questo contenuto multimediale: %1$s</string>

@@ -32,6 +32,13 @@ class JobsQueueSource internal constructor(
     internal fun isFor(candidate: PaRuXHttpClient.AuthenticatedClient?): Boolean = client === candidate
     internal fun isFor(candidate: PaRuXHttpClient.AuthenticatedClient?, candidateRoute: EndpointRouter.Route?): Boolean =
         isFor(candidate) && route == candidateRoute
+
+    internal companion object {
+        // Same-owner polls update rows, not the owner key used by the Gallery viewer.
+        fun forSnapshot(existing: JobsQueueSource?, client: PaRuXHttpClient.AuthenticatedClient,
+                        route: EndpointRouter.Route?): JobsQueueSource =
+            existing?.takeIf { it.isFor(client, route) } ?: JobsQueueSource(client, route)
+    }
 }
 
 class JobsSubmissionSource internal constructor(
@@ -157,7 +164,9 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
             val unique = jobs.groupBy { it.id }.values.mapNotNull { it.singleOrNull() }
             cancelOwner.observeFreshRows(read.client, route, read.client, route, unique.map { it.id to it.status })
             val completed = completionNotifications.newlyCompleted(unique)
-            _state.value = _state.value.copy(jobs = unique, queueSource = JobsQueueSource(read.client, route),
+            val previous = _state.value
+            _state.value = previous.copy(jobs = unique,
+                queueSource = JobsQueueSource.forSnapshot(previous.queueSource, read.client, route),
                 isLoading = false, errorMessage = null, cancellation = cancelOwner.snapshot(),
                 cancellationAtLimit = !cancelOwner.hasCapacity())
             completed.forEach { notifyCompleted(appContext, it) }
