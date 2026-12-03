@@ -19,6 +19,9 @@ public sealed class ChatProxyService
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const int ReplyReserveTokens = 1024;
     private const int MaxExactPromptReplans = 4;
+    internal const int MaxPendingRefusalLines = 512;
+    internal const int MaxPendingRefusalCharacters = 1024 * 1024;
+    private const int MaxCompareResponseCharacters = 2 * 1024 * 1024;
 
     // Keep the refusal probe bounded without turning ordinary streaming replies into a blank
     // 600-ms prelude. Refusal markers appear in the first few dozen characters; 100 ms is enough
@@ -88,6 +91,10 @@ public sealed class ChatProxyService
         ChatPhaseTrace? trace = ChatPhaseTrace.Start();
         if (trace != null) downstream.HttpContext.Items[nameof(ChatPhaseTrace)] = trace;
         try { await ProxyCoreAsync(request, downstream, trace, cancellationToken).ConfigureAwait(false); }
+        catch (SseLineTooLongException oversized)
+        {
+            if (!await TryReportStartedStreamFailureAsync(downstream, oversized, cancellationToken).ConfigureAwait(false)) throw;
+        }
         finally { trace?.Flush(); }
     }
 
@@ -1178,10 +1185,21 @@ public sealed class ChatProxyService
         var pending = new List<string>();
         var plainText = new StringBuilder();
         long firstDeltaTimestamp = 0;
+        int pendingCharacters = 0;
+        var bounded = new BoundedSseLineReader(reader);
 
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        while (await bounded.ReadLineAsync(cancellationToken) is { } line)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (pending.Count == MaxPendingRefusalLines || line.Length + 1 > MaxPendingRefusalCharacters - pendingCharacters)
+            {
+                // Uninformative prelude traffic must not pin unbounded memory before the first token.
+                // Give up the optional heuristic, not the ordered provider stream.
+                await FlushPendingAsync(pending, downstream, cancellationToken);
+                await ForwardRawLineAsync(line, downstream, cancellationToken);
+                await PumpRawAsync(bounded, downstream, cancellationToken);
+                return;
+            }
             bool done = false;
             bool textChanged = false;
             if (line.StartsWith("data:", StringComparison.Ordinal))
@@ -1195,7 +1213,7 @@ public sealed class ChatProxyService
                     {
                         pending.Add(line);
                         await FlushPendingAsync(pending, downstream, cancellationToken);
-                        await PumpRawAsync(reader, downstream, cancellationToken);
+                        await PumpRawAsync(bounded, downstream, cancellationToken);
                         return;
                     }
                     if (isReasoning)
@@ -1215,6 +1233,7 @@ public sealed class ChatProxyService
                 else pending.Add(line);
             }
             else pending.Add(line);
+            pendingCharacters += line.Length + 1;
 
             bool windowElapsed = firstDeltaTimestamp != 0
                 && Stopwatch.GetElapsedTime(firstDeltaTimestamp) >= FallbackDecisionWindow;
@@ -1228,7 +1247,7 @@ public sealed class ChatProxyService
                 if (verdict == RefusalHold.Verdict.Escalate
                     && await TryEscalateAndRestartAsync(request, downstream, cancellationToken)) return;
                 await FlushPendingAsync(pending, downstream, cancellationToken);
-                await PumpRawAsync(reader, downstream, cancellationToken);
+                await PumpRawAsync(bounded, downstream, cancellationToken);
                 return;
             }
         }
@@ -1272,7 +1291,8 @@ public sealed class ChatProxyService
         await using Stream stream = await upstream.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var text = new StringBuilder();
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        var bounded = new BoundedSseLineReader(reader);
+        while (await bounded.ReadLineAsync(cancellationToken) is { } line)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
@@ -1281,7 +1301,12 @@ public sealed class ChatProxyService
             if (data.Length == 0) continue;
             (string? fragment, bool isError, bool isReasoning) = TryExtractDelta(data);
             if (isError) throw new InvalidOperationException("The model provider returned an error while generating.");
-            if (!isReasoning && !string.IsNullOrEmpty(fragment)) text.Append(fragment);
+            if (!isReasoning && !string.IsNullOrEmpty(fragment))
+            {
+                if (fragment.Length > MaxCompareResponseCharacters - text.Length)
+                    throw new InvalidDataException("The comparison response exceeded its text budget.");
+                text.Append(fragment);
+            }
         }
         return text.ToString();
     }
@@ -1577,19 +1602,23 @@ public sealed class ChatProxyService
         pending.Clear();
     }
 
-    private static async Task PumpRawAsync(StreamReader reader, HttpResponse downstream, CancellationToken cancellationToken)
+    internal static Task PumpRawAsync(TextReader reader, HttpResponse downstream, CancellationToken cancellationToken) =>
+        PumpRawAsync(new BoundedSseLineReader(reader), downstream, cancellationToken);
+
+    internal static async Task PumpRawAsync(BoundedSseLineReader reader, HttpResponse downstream, CancellationToken cancellationToken)
     {
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (ChatPhaseTrace.Enabled) (downstream.HttpContext.Items[nameof(ChatPhaseTrace)] as ChatPhaseTrace)?.MarkOnce("first_frame");
-            await downstream.WriteAsync(line + "\n", cancellationToken);
-            if (line.Length == 0)
-            {
-                await downstream.Body.FlushAsync(cancellationToken);
-                if (ChatPhaseTrace.Enabled) (downstream.HttpContext.Items[nameof(ChatPhaseTrace)] as ChatPhaseTrace)?.MarkOnce("first_flushed");
-            }
-        }
+            await ForwardRawLineAsync(line, downstream, cancellationToken);
+    }
+
+    private static async Task ForwardRawLineAsync(string line, HttpResponse downstream, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (ChatPhaseTrace.Enabled) (downstream.HttpContext.Items[nameof(ChatPhaseTrace)] as ChatPhaseTrace)?.MarkOnce("first_frame");
+        await downstream.WriteAsync(line + "\n", cancellationToken);
+        if (line.Length != 0) return;
+        await downstream.Body.FlushAsync(cancellationToken);
+        if (ChatPhaseTrace.Enabled) (downstream.HttpContext.Items[nameof(ChatPhaseTrace)] as ChatPhaseTrace)?.MarkOnce("first_flushed");
     }
 
     private static (string? fragment, bool isError, bool isReasoning) TryExtractDelta(string dataJson)
