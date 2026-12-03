@@ -1,8 +1,7 @@
 using System;
 using System.Buffers.Binary;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using PaRuX.Server.Orchestration.Gaming;
@@ -15,13 +14,63 @@ public sealed class GameModFileValidatorTests
 {
     internal static byte[] Png(int w, int h, int shade)
     {
-        using var bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-                bitmap.SetPixel(x, y, Color.FromArgb(255, shade, (x * 7) % 255, (y * 5) % 255));
-        using var stream = new MemoryStream();
-        bitmap.Save(stream, ImageFormat.Png);
-        return stream.ToArray();
+        if (w is < 1 or > 64 || h is < 1 or > 64 || (uint)shade > byte.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(w), "Expected a small fixture image.");
+        using var output = new MemoryStream();
+        output.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, w);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), h);
+        header[8] = 8; // 8-bit RGBA, no interlace.
+        header[9] = 6;
+        WritePngChunk(output, "IHDR"u8, header);
+
+        using var compressed = new MemoryStream();
+        using (var zlib = new ZLibStream(compressed, CompressionLevel.SmallestSize, leaveOpen: true))
+        {
+            var row = new byte[1 + w * 4]; // Filter byte 0: no prediction.
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int pixel = 1 + x * 4;
+                    row[pixel] = (byte)shade;
+                    row[pixel + 1] = (byte)((x * 7) % 255);
+                    row[pixel + 2] = (byte)((y * 5) % 255);
+                    row[pixel + 3] = 255;
+                }
+                zlib.Write(row);
+            }
+        }
+        WritePngChunk(output, "IDAT"u8, compressed.ToArray());
+        WritePngChunk(output, "IEND"u8, ReadOnlySpan<byte>.Empty);
+        return output.ToArray();
+    }
+
+    private static void WritePngChunk(Stream output, ReadOnlySpan<byte> kind, ReadOnlySpan<byte> payload)
+    {
+        Span<byte> word = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(word, payload.Length);
+        output.Write(word);
+        output.Write(kind);
+        output.Write(payload);
+
+        // Independently compute fixture CRC rather than generating it with the validator under test.
+        uint crc = uint.MaxValue;
+        Accumulate(kind, ref crc);
+        Accumulate(payload, ref crc);
+        BinaryPrimitives.WriteUInt32BigEndian(word, ~crc);
+        output.Write(word);
+
+        static void Accumulate(ReadOnlySpan<byte> data, ref uint value)
+        {
+            foreach (byte b in data)
+            {
+                value ^= b;
+                for (int bit = 0; bit < 8; bit++)
+                    value = (value & 1) == 0 ? value >> 1 : (value >> 1) ^ 0xEDB88320u;
+            }
+        }
     }
 
     [Theory]
@@ -190,12 +239,26 @@ public sealed class GameModFileValidatorTests
         Assert.Throws<ArgumentException>(() => GameModFileValidator.ValidatePng(Png(64, 64, 1), (32, 32)));
         Assert.Throws<ArgumentException>(() => GameModFileValidator.ValidatePng(original.Concat(new byte[] { 1, 2, 3 }).ToArray(), null));
         byte[] corrupt = (byte[])original.Clone();
-        corrupt[corrupt.Length / 2] ^= 0xFF;
+        corrupt[41] ^= 0xFF; // First IDAT payload byte after the signature and fixed IHDR.
         Assert.Throws<ArgumentException>(() => GameModFileValidator.ValidatePng(corrupt, null));
         Assert.Throws<ArgumentException>(() => GameModFileValidator.ValidatePng(original[..^12], null));
         Assert.Throws<InvalidDataException>(() => GameModFileValidator.ValidatePng(Encoding.ASCII.GetBytes("MZ not a png at all, just an executable header......"), null));
         Assert.Throws<ArgumentException>(() => GameModFileValidator.ValidatePng(Png(8, 8, 1), null));
         Assert.Throws<ArgumentException>(() => GameModFileValidator.ValidatePng(new byte[5 * 1024 * 1024], null));
+    }
+
+    [Fact]
+    public void Png_fixture_contains_real_zlib_rgba_rows()
+    {
+        byte[] png = Png(2, 2, 37);
+        int payloadLength = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(33, 4));
+        Assert.Equal("IDAT", Encoding.ASCII.GetString(png.AsSpan(37, 4)));
+        using var data = new MemoryStream(png, 41, payloadLength);
+        using var zlib = new ZLibStream(data, CompressionMode.Decompress);
+        using var rows = new MemoryStream();
+        zlib.CopyTo(rows);
+        Assert.Equal(new byte[] { 0, 37, 0, 0, 255, 37, 7, 0, 255,
+                                  0, 37, 0, 5, 255, 37, 7, 5, 255 }, rows.ToArray());
     }
 
     [Fact]
