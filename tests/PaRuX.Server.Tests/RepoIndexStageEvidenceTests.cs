@@ -46,6 +46,111 @@ public sealed class RepoIndexStageEvidenceTests
     }
 
     [Fact]
+    public void Prepared_projection_detaches_verified_rows_without_adopting_same_source_live_rows()
+    {
+        DirectoryInfo host = Directory.CreateTempSubdirectory("parux-detached-stage-");
+        try
+        {
+            string repo = Path.Combine(host.FullName, "selected");
+            var live = SeededLive(Path.Combine(host.FullName, "live"), repo);
+            string unchanged = Snapshot(live);
+            var files = Files();
+            byte[] mutable = files[0].Content.ToArray();
+            files[0] = new(files[0].RelativePath, mutable);
+            string fileHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(mutable));
+            var admitted = RepoIndexStageEvidence.Build(repo, files, default);
+            string? stageDirectory = null;
+            var prepared = RepoIndexStageEvidence.PreparedRepoProjection.PrepareForTests(repo, files,
+                admitted.SnapshotSha256, default, (path, _) =>
+                {
+                    stageDirectory = path;
+                    Array.Fill(mutable, (byte)' ');
+                });
+            Assert.NotNull(stageDirectory);
+            Assert.False(Directory.Exists(stageDirectory));
+            Assert.False(Directory.Exists(repo));
+            Assert.Equal(unchanged, Snapshot(live));
+            Assert.Equal(admitted, prepared.Evidence);
+            Assert.Equal(2, prepared.Sources.Count);
+            Assert.Equal(fileHash, Assert.Single(prepared.Sources, f => f.RelativePath == "code/catalog.ts").Sha256);
+            Assert.Equal(admitted.Files + admitted.Symbols, prepared.Entities.Count);
+            Assert.DoesNotContain(prepared.Entities, e => e.Name == "Owned by the user");
+            Assert.Contains(prepared.Entities, e => e.Name == "BuildCatalog");
+            Assert.Equal(2, prepared.Edges.Count(e => e.Kind == RepoIndexStageEvidence.EdgeKind.Contains));
+            Assert.Single(prepared.Edges, e => e.Kind == RepoIndexStageEvidence.EdgeKind.Tests);
+            Assert.Single(prepared.Edges, e => e.Kind == RepoIndexStageEvidence.EdgeKind.DependsOn);
+            Assert.Single(prepared.Edges, e => e.Kind == RepoIndexStageEvidence.EdgeKind.Calls);
+            var entityIds = prepared.Entities.Select(e => e.StageId).ToHashSet(StringComparer.Ordinal);
+            Assert.All(prepared.Edges, edge =>
+            {
+                Assert.Contains(edge.FromStageId, entityIds);
+                Assert.Contains(edge.ToStageId, entityIds);
+            });
+            Assert.Equal(2, prepared.Topology.Count);
+            Assert.Contains(prepared.Topology, row => row.CallsJson.Contains("BuildCatalog", StringComparison.Ordinal));
+            Assert.All(prepared.Topology, row => Assert.Contains(row.FileStageId, entityIds));
+            Assert.Throws<NotSupportedException>(() =>
+                ((IList<RepoIndexStageEvidence.PreparedEntity>)prepared.Entities).Clear());
+            Assert.Throws<NotSupportedException>(() =>
+                ((IList<RepoIndexStageEvidence.PreparedEdge>)prepared.Edges).RemoveAt(0));
+            Assert.Throws<NotSupportedException>(() =>
+                ((IList<RepoIndexStageEvidence.PreparedTopology>)prepared.Topology).RemoveAt(0));
+            Assert.Throws<NotSupportedException>(() =>
+                ((IList<RepoIndexStageEvidence.SourceFile>)prepared.Sources).RemoveAt(0));
+        }
+        finally { CleanLiveFixture(host); }
+    }
+
+    [Theory]
+    [InlineData("wrong-revision")]
+    [InlineData("extra-member")]
+    [InlineData("missing-member")]
+    [InlineData("file-hash")]
+    public void Unproved_stage_rows_never_mint_a_detached_projection(string inconsistency)
+    {
+        string repo = Path.Combine(Path.GetTempPath(), "parux-stage-mismatch-" + Guid.NewGuid().ToString("N"));
+        var files = Files();
+        string admitted = RepoIndexStageEvidence.Build(repo, files, default).SnapshotSha256;
+        string? stageDirectory = null;
+        Assert.Throws<InvalidDataException>(() => RepoIndexStageEvidence.PreparedRepoProjection.PrepareForTests(repo,
+            files, admitted, default, (path, count) =>
+            {
+                if (count != 1) return;
+                stageDirectory = path;
+                using var c = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.Combine(path, "context-graph.db"),
+                    Mode = SqliteOpenMode.ReadWrite,
+                    Pooling = false
+                }.ToString());
+                c.Open();
+                using var command = c.CreateCommand();
+                command.CommandText = inconsistency switch
+                {
+                    "wrong-revision" => "UPDATE stage_repo_membership SET revision='different' WHERE kind='file';",
+                    "extra-member" => "INSERT INTO stage_repo_membership(kind,member_id,source,scope,revision) SELECT kind,'unproved',source,scope,revision FROM stage_repo_membership WHERE kind='file';",
+                    "missing-member" => "DELETE FROM stage_repo_membership WHERE kind='CONTAINS';",
+                    _ => "UPDATE context_entities SET metadata_json=json_set(metadata_json,'$.contentHash','DIFFERENT') WHERE entity_type='file';"
+                };
+                Assert.True(command.ExecuteNonQuery() > 0);
+            }));
+        Assert.NotNull(stageDirectory);
+        Assert.False(Directory.Exists(stageDirectory));
+        Assert.False(Directory.Exists(repo));
+    }
+
+    [Fact]
+    public void A_mismatched_admitted_digest_refuses_before_staging_any_file()
+    {
+        string repo = Path.Combine(Path.GetTempPath(), "parux-stage-digest-" + Guid.NewGuid().ToString("N"));
+        var files = Files();
+        string admitted = RepoIndexStageEvidence.Build(repo, files, default).SnapshotSha256;
+        files[0] = new(files[0].RelativePath, "export function BuildCatalog() { return 8; }"u8.ToArray());
+        Assert.Throws<InvalidDataException>(() => RepoIndexStageEvidence.PreparedRepoProjection.PrepareForTests(repo,
+            files, admitted, default, (_, _) => throw new InvalidOperationException("No stage should be initialized.")));
+    }
+
+    [Fact]
     public void Cancel_after_first_staged_sqlite_commit_cleans_only_the_stage()
     {
         DirectoryInfo host = Directory.CreateTempSubdirectory("parux-stage-cancel-");

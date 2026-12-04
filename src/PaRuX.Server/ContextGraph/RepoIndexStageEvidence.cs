@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server.Knowledge;
 
@@ -15,12 +16,128 @@ internal static class RepoIndexStageEvidence
     internal sealed record Result(string RepositoryRoot, string SnapshotSha256, int Files, int Symbols,
         int Containment, int TestRelations, int DependencyRelations, int CallRelations, int TopologyInputs);
 
+    internal enum EntityKind { File, Symbol }
+    internal enum EdgeKind { Contains, Tests, DependsOn, Calls }
+    internal sealed record SourceFile(string RelativePath, int LengthBytes, string Sha256);
+    internal sealed record PreparedEntity(EntityKind Kind, string StageId, string Source, string Name, string? MetadataJson);
+    internal sealed record PreparedEdge(EdgeKind Kind, string StageId, string Source,
+        string FromStageId, string ToStageId, string? MetadataJson);
+    internal sealed record PreparedTopology(string Source, string FileStageId, string ImportsJson, string CallsJson);
+
+    // Nonconstructible by consumers. The stage IDs are only references within this payload,
+    // not live graph IDs or evidence of ownership of any existing live row.
+    internal sealed class PreparedRepoProjection
+    {
+        private PreparedRepoProjection(VerifiedStage verified, CancellationToken ct)
+        {
+            Evidence = verified.Counts;
+            Sources = Array.AsReadOnly(verified.Files.Select(file =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return new SourceFile(file.Path, file.Bytes.Length, Convert.ToHexString(SHA256.HashData(file.Bytes)));
+            }).ToArray());
+
+            long bytes = 0;
+            void Charge(params string?[] fields)
+            {
+                ct.ThrowIfCancellationRequested();
+                foreach (string? field in fields)
+                {
+                    if (field == null) continue;
+                    bytes += Utf8.GetByteCount(field);
+                    if (bytes > 16L * 1024 * 1024)
+                        throw new InvalidDataException("Repository projection payload exceeds its byte limit.");
+                }
+            }
+
+            string scope = RepoIndexService.RepoScope(Evidence.RepositoryRoot);
+            var sources = Sources.ToDictionary(file => scope + file.RelativePath, StringComparer.Ordinal);
+            Entities = Array.AsReadOnly(verified.Entities.Select(row =>
+            {
+                Charge(row.Id, row.Source, row.Name, row.MetadataJson);
+                if (row.EntityType == "file" &&
+                    (!sources.TryGetValue(row.Source!, out var file) || !MatchesSource(row, file)))
+                    throw new InvalidDataException("Repository projection file does not match the admitted source.");
+                return new PreparedEntity(row.EntityType switch
+                {
+                    "file" => EntityKind.File,
+                    "symbol" => EntityKind.Symbol,
+                    _ => throw new InvalidDataException("Unexpected repository entity kind.")
+                }, row.Id, row.Source!, row.Name, row.MetadataJson);
+            }).ToArray());
+            Edges = Array.AsReadOnly(verified.Edges.Select(row =>
+            {
+                Charge(row.Id, row.Source, row.FromEntityId, row.ToEntityId, row.MetadataJson);
+                return new PreparedEdge(row.RelationType switch
+                {
+                    "CONTAINS" => EdgeKind.Contains,
+                    "TESTS" => EdgeKind.Tests,
+                    "DEPENDS_ON" => EdgeKind.DependsOn,
+                    "CALLS" => EdgeKind.Calls,
+                    _ => throw new InvalidDataException("Unexpected repository edge kind.")
+                }, row.Id, row.Source!, row.FromEntityId, row.ToEntityId, row.MetadataJson);
+            }).ToArray());
+            Topology = Array.AsReadOnly(verified.Topology.Select(row =>
+            {
+                Charge(row.Source, row.EntityId, row.ImportsJson, row.CallsJson);
+                return new PreparedTopology(row.Source, row.EntityId, row.ImportsJson, row.CallsJson);
+            }).ToArray());
+        }
+
+        private static bool MatchesSource(ContextEntityDto row, SourceFile file)
+        {
+            if (row.Name != file.RelativePath || row.MetadataJson is not { Length: > 0 and <= 4096 } metadata)
+                return false;
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(metadata);
+                var root = doc.RootElement;
+                return root.ValueKind == JsonValueKind.Object &&
+                    root.TryGetProperty("relativePath", out var path) && path.ValueKind == JsonValueKind.String &&
+                    path.GetString() == file.RelativePath &&
+                    root.TryGetProperty("contentHash", out var hash) && hash.ValueKind == JsonValueKind.String &&
+                    string.Equals(hash.GetString(), file.Sha256, StringComparison.Ordinal);
+            }
+            catch (JsonException) { return false; }
+        }
+
+        internal Result Evidence { get; }
+        internal IReadOnlyList<SourceFile> Sources { get; }
+        internal IReadOnlyList<PreparedEntity> Entities { get; }
+        internal IReadOnlyList<PreparedEdge> Edges { get; }
+        internal IReadOnlyList<PreparedTopology> Topology { get; }
+
+        internal static PreparedRepoProjection Prepare(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+            string expectedSnapshotSha256, CancellationToken ct) =>
+            PrepareCore(canonicalLocalRoot, snapshot, expectedSnapshotSha256, ct, null);
+
+        internal static PreparedRepoProjection PrepareForTests(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+            string expectedSnapshotSha256, CancellationToken ct, Action<string, int> afterFileForTest) =>
+            PrepareCore(canonicalLocalRoot, snapshot, expectedSnapshotSha256, ct, afterFileForTest);
+
+        private static PreparedRepoProjection PrepareCore(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+            string expectedSnapshotSha256, CancellationToken ct, Action<string, int>? afterFileForTest)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(expectedSnapshotSha256);
+            return RunProof(canonicalLocalRoot, snapshot, expectedSnapshotSha256, ct, afterFileForTest,
+                (verified, token) => new PreparedRepoProjection(verified, token));
+        }
+    }
+
+    private sealed record VerifiedStage(Result Counts, List<CapturedFile> Files, List<ContextEntityDto> Entities,
+        List<ContextRelationDto> Edges, List<ContextGraphStore.TopologyInputRow> Topology);
+
     internal const int MaxFiles = 32, MaxFileBytes = 128 * 1024, MaxSymbolsPerFile = 512;
     private const int MaxTotalBytes = 2 * 1024 * 1024, MaxPath = 256, MaxFileLines = 512, MaxLineCharacters = 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     internal static Result Build(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
-        CancellationToken ct, Action<string, int>? afterFileForTest = null)
+        CancellationToken ct, Action<string, int>? afterFileForTest = null) =>
+        RunProof(canonicalLocalRoot, snapshot, null, ct, afterFileForTest, (verified, _) => verified.Counts);
+
+    private static T RunProof<T>(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+        string? expectedDigest, CancellationToken ct, Action<string, int>? afterFileForTest,
+        Func<VerifiedStage, CancellationToken, T> finish)
     {
         ct.ThrowIfCancellationRequested();
         string root = ValidateRoot(canonicalLocalRoot);
@@ -30,10 +147,12 @@ internal static class RepoIndexStageEvidence
         var token = deadline.Token;
         var files = Capture(snapshot, token);
         string digest = Fingerprint(root, files, token);
+        if (expectedDigest != null && !string.Equals(digest, expectedDigest, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Repository projection snapshot does not match its admitted identity.");
         EnsureLocalTempRoot();
         token.ThrowIfCancellationRequested();
         DirectoryInfo directory = Directory.CreateTempSubdirectory("parux-private-repo-stage-");
-        Result evidence;
+        T evidence;
         try
         {
             if (!LocalFileProtection.RestrictToCurrentUser(directory.FullName))
@@ -42,7 +161,7 @@ internal static class RepoIndexStageEvidence
             RepoIndexResult projection = RepoIndexService.ProjectSnapshotForStage(stage, root, files, token,
                 afterFileForTest == null ? null : count => afterFileForTest(directory.FullName, count));
             token.ThrowIfCancellationRequested();
-            evidence = ReadEvidence(stage, root, digest, files, projection, token);
+            evidence = finish(ReadEvidence(stage, root, digest, files, projection, token), token);
         }
         finally
         {
@@ -154,7 +273,7 @@ internal static class RepoIndexStageEvidence
         }
     }
 
-    private static Result ReadEvidence(ContextGraphStore store, string root, string digest,
+    private static VerifiedStage ReadEvidence(ContextGraphStore store, string root, string digest,
         List<CapturedFile> files, RepoIndexResult projection, CancellationToken ct)
     {
         string scope = RepoIndexService.RepoScope(root);
@@ -177,7 +296,7 @@ internal static class RepoIndexStageEvidence
             throw new InvalidDataException("Repository stage contains an unexpected entity.");
         }
 
-        int inputCount = 0;
+        var topology = new List<ContextGraphStore.TopologyInputRow>();
         var inputSources = new HashSet<string>(StringComparer.Ordinal);
         foreach (var input in store.EnumerateTopologyInputs(scope))
         {
@@ -186,7 +305,7 @@ internal static class RepoIndexStageEvidence
                 owner.Source != input.Source || !inputSources.Add(input.Source))
                 throw new InvalidDataException("Repository stage contains unowned topology inputs.");
             expectedMembership.Add(new("topology", input.EntityId, input.Source));
-            inputCount++;
+            topology.Add(input);
         }
 
         int contains = 0, tests = 0, deps = 0, calls = 0;
@@ -232,6 +351,7 @@ internal static class RepoIndexStageEvidence
             tests != projection.TestRelationsFound || deps != projection.DependencyRelationsFound || calls != projection.CallRelationsFound)
             throw new InvalidDataException("Repository stage is incomplete.");
         ct.ThrowIfCancellationRequested();
-        return new(root, digest, sources.Count, symbols, contains, tests, deps, calls, inputCount);
+        return new(new(root, digest, sources.Count, symbols, contains, tests, deps, calls, topology.Count),
+            files, graph.Entities, graph.Relations, topology);
     }
 }
