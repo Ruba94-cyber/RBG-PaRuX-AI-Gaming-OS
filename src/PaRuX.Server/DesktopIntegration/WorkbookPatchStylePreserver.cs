@@ -36,20 +36,24 @@ internal static class WorkbookPatchStylePreserver
             if (sourceWorkbook == null || outputWorkbook == null)
                 throw new InvalidDataException("Workbook edit cannot preserve styles because the workbook part is missing.");
 
+            X.Sheets sourceSheets = StructuredWorkbookWriter.RequireSheetList(sourceWorkbook);
+            X.Sheets outputSheets = StructuredWorkbookWriter.RequireSheetList(outputWorkbook);
             uint sheetNumber = 1;
             foreach (WorkbookSheet requested in patch.Sheets ?? new List<WorkbookSheet>())
             {
                 string requestedName = OfficeDocumentWriter.SafeSheetName(requested.Name, sheetNumber++);
-                WorksheetPart? sourceSheet = FindSheet(sourceWorkbook, requestedName);
-                WorksheetPart? outputSheet = FindSheet(outputWorkbook, requestedName);
+                WorksheetPart? sourceSheet = FindSheet(sourceWorkbook, sourceSheets, requestedName);
+                WorksheetPart? outputSheet = FindSheet(outputWorkbook, outputSheets, requestedName);
                 if (sourceSheet == null || outputSheet == null) continue;
 
+                X.Worksheet sourceRoot = StructuredWorkbookWriter.RequireWorksheet(sourceSheet);
+                X.Worksheet outputRoot = StructuredWorkbookWriter.RequireWorksheet(outputSheet);
                 uint rowIndex = 1;
                 foreach (WorkbookRow row in requested.Rows ?? new List<WorkbookRow>())
                 {
                     int columnIndex = 0;
                     foreach (string _ in row.Cells ?? new List<string>())
-                        PreserveCellStyle(sourceSheet, outputSheet, OfficeDocumentWriter.ColumnName(columnIndex++) + rowIndex);
+                        PreserveCellStyle(sourceRoot, outputRoot, OfficeDocumentWriter.ColumnName(columnIndex++) + rowIndex);
                     rowIndex++;
                 }
 
@@ -57,10 +61,10 @@ internal static class WorkbookPatchStylePreserver
                 {
                     if (cell.Style != null) continue;
                     string reference = WorkbookFormulaEvaluator.NormalizeCellReference(cell.Reference);
-                    PreserveCellStyle(sourceSheet, outputSheet, reference);
+                    PreserveCellStyle(sourceRoot, outputRoot, reference);
                 }
 
-                outputSheet.Worksheet.Save();
+                outputRoot.Save();
             }
         }
 
@@ -82,21 +86,21 @@ internal static class WorkbookPatchStylePreserver
         };
     }
 
-    private static WorksheetPart? FindSheet(WorkbookPart workbook, string name)
+    private static WorksheetPart? FindSheet(WorkbookPart workbook, X.Sheets sheets, string name)
     {
-        X.Sheet? sheet = workbook.Workbook.Sheets?.Elements<X.Sheet>().FirstOrDefault(item =>
+        X.Sheet? sheet = sheets.Elements<X.Sheet>().FirstOrDefault(item =>
             string.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase));
         if (sheet?.Id?.Value is not string relationshipId) return null;
         return workbook.GetPartById(relationshipId) as WorksheetPart;
     }
 
-    private static void PreserveCellStyle(WorksheetPart source, WorksheetPart output, string reference)
+    private static void PreserveCellStyle(X.Worksheet source, X.Worksheet output, string reference)
     {
-        X.Cell? sourceCell = source.Worksheet.Descendants<X.Cell>().FirstOrDefault(cell =>
+        X.Cell? sourceCell = source.Descendants<X.Cell>().FirstOrDefault(cell =>
             string.Equals(cell.CellReference?.Value, reference, StringComparison.OrdinalIgnoreCase));
         if (sourceCell?.StyleIndex?.Value is not uint styleIndex) return;
 
-        X.Cell? outputCell = output.Worksheet.Descendants<X.Cell>().FirstOrDefault(cell =>
+        X.Cell? outputCell = output.Descendants<X.Cell>().FirstOrDefault(cell =>
             string.Equals(cell.CellReference?.Value, reference, StringComparison.OrdinalIgnoreCase));
         if (outputCell == null) return;
         outputCell.StyleIndex = styleIndex;

@@ -33,6 +33,40 @@ public sealed class WorkbookNativeV2Tests : IDisposable
         return service;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Incomplete_workbook_is_refused_without_publishing_or_altering_the_source(bool missingSheetData)
+    {
+        string sourcePath = Path.Combine(_output, "Incomplete.xlsx");
+        using (SpreadsheetDocument document = SpreadsheetDocument.Create(sourcePath,
+                   DocumentFormat.OpenXml.SpreadsheetDocumentType.Workbook))
+        {
+            WorkbookPart workbook = document.AddWorkbookPart();
+            workbook.Workbook = new X.Workbook();
+            if (missingSheetData)
+            {
+                WorksheetPart worksheet = workbook.AddNewPart<WorksheetPart>();
+                worksheet.Worksheet = new X.Worksheet(new X.SheetFormatProperties { DefaultRowHeight = 15 });
+                workbook.Workbook.Sheets = new X.Sheets(new X.Sheet
+                    { Name = "S", SheetId = 1U, Id = workbook.GetIdOfPart(worksheet) });
+            }
+        }
+        byte[] before = File.ReadAllBytes(sourcePath);
+
+        InvalidDataException refused = Assert.Throws<InvalidDataException>(() =>
+            Service().EditWorkbook("Incomplete.xlsx", "ShouldNotPublish", new WorkbookContent
+            {
+                Sheets = [new WorkbookSheet { Name = "S", StructuredCells =
+                    [new WorkbookCell { Reference = "A1", Value = "edited" }] }]
+            }));
+
+        Assert.Equal(missingSheetData ? "Existing worksheet has no sheet data." : "Existing workbook has no sheet list.",
+            refused.Message);
+        Assert.Equal(before, File.ReadAllBytes(sourcePath));
+        Assert.Equal(sourcePath, Assert.Single(Directory.GetFiles(_output)));
+    }
+
     [Fact]
     public void Cross_sheet_formula_is_real_and_cached_from_independent_local_evaluation()
     {

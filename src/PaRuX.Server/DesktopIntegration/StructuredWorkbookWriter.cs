@@ -56,18 +56,30 @@ internal static class StructuredWorkbookWriter
                 throw new InvalidDataException("PaRuX will not edit a macro-enabled workbook through the native XLSX tool.");
             if (workbookPart.GetPartsOfType<ExternalWorkbookPart>().Any())
                 throw new InvalidDataException("PaRuX will not edit a workbook containing external workbook links through the native tool.");
-            workbookPart.Workbook ??= new X.Workbook(new X.Sheets());
-            workbookPart.Workbook.Sheets ??= new X.Sheets();
-            evaluationBase = ReadFormulaEvaluationContext(workbookPart);
+            X.Sheets sheets = RequireSheetList(workbookPart);
+            evaluationBase = ReadFormulaEvaluationContext(workbookPart, sheets);
             Apply(document, content, patchExisting: true, evaluationBase);
         }
         return Validate(stream.ToArray(), content, evaluationBase);
     }
 
-    private static WorkbookContent ReadFormulaEvaluationContext(WorkbookPart workbookPart)
+    internal static X.Sheets RequireSheetList(WorkbookPart workbookPart)
+    {
+        X.Workbook workbook = workbookPart.Workbook
+            ?? throw new InvalidDataException("Existing workbook has no workbook root.");
+        return workbook.Sheets ?? throw new InvalidDataException("Existing workbook has no sheet list.");
+    }
+
+    internal static X.Worksheet RequireWorksheet(WorksheetPart part) =>
+        part.Worksheet ?? throw new InvalidDataException("Existing worksheet has no worksheet root.");
+
+    private static X.SheetData RequireSheetData(X.Worksheet sheet) =>
+        sheet.GetFirstChild<X.SheetData>() ?? throw new InvalidDataException("Existing worksheet has no sheet data.");
+
+    private static WorkbookContent ReadFormulaEvaluationContext(WorkbookPart workbookPart, X.Sheets sheetList)
     {
         var sheets = new List<WorkbookSheet>();
-        foreach (X.Sheet sheet in workbookPart.Workbook.Sheets?.Elements<X.Sheet>() ?? Enumerable.Empty<X.Sheet>())
+        foreach (X.Sheet sheet in sheetList.Elements<X.Sheet>())
         {
             string name = sheet.Name?.Value
                 ?? throw new InvalidDataException("Existing workbook contains a sheet without a name.");
@@ -82,7 +94,7 @@ internal static class StructuredWorkbookWriter
                 continue;
             }
             var cells = new List<WorkbookCell>();
-            foreach (X.Cell cell in worksheetPart.Worksheet?.Descendants<X.Cell>() ?? Enumerable.Empty<X.Cell>())
+            foreach (X.Cell cell in RequireSheetData(RequireWorksheet(worksheetPart)).Descendants<X.Cell>())
             {
                 string? reference = cell.CellReference?.Value;
                 if (string.IsNullOrWhiteSpace(reference)) continue;
@@ -122,9 +134,11 @@ internal static class StructuredWorkbookWriter
         bool patchExisting,
         WorkbookContent? evaluationBase = null)
     {
-        WorkbookPart workbookPart = document.WorkbookPart!;
-        X.Sheets sheets = workbookPart.Workbook.Sheets as X.Sheets
-            ?? workbookPart.Workbook.AppendChild(new X.Sheets());
+        WorkbookPart workbookPart = document.WorkbookPart
+            ?? throw new InvalidDataException("Existing workbook has no WorkbookPart.");
+        X.Workbook workbook = workbookPart.Workbook
+            ?? throw new InvalidDataException("Existing workbook has no workbook root.");
+        X.Sheets sheets = workbook.Sheets ?? throw new InvalidDataException("Existing workbook has no sheet list.");
         var styles = new WorkbookStyleRegistry(workbookPart);
         var evaluator = new WorkbookFormulaEvaluator(content, evaluationBase);
         IReadOnlyList<WorkbookFormulaResult> formulaResults = evaluator.EvaluateAll();
@@ -165,28 +179,26 @@ internal static class StructuredWorkbookWriter
             {
                 actualName = sheet.Name?.Value ?? requestedName;
                 worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
-                worksheetPart.Worksheet ??= new X.Worksheet(new X.SheetData());
-                if (worksheetPart.Worksheet.GetFirstChild<X.SheetData>() == null)
-                    worksheetPart.Worksheet.Append(new X.SheetData());
+                _ = RequireSheetData(RequireWorksheet(worksheetPart));
             }
 
             ApplyLegacyRows(worksheetPart, requested, actualName, evaluator, styles);
             ApplyStructuredCells(worksheetPart, requested, actualName, evaluator, styles);
             ApplyCharts(worksheetPart, requested, actualName);
-            worksheetPart.Worksheet.Save();
+            RequireWorksheet(worksheetPart).Save();
         }
 
         if (content.RecalculateOnOpen || formulaResults.Count > 0)
         {
-            X.CalculationProperties properties = workbookPart.Workbook.CalculationProperties
-                ?? workbookPart.Workbook.AppendChild(new X.CalculationProperties());
+            X.CalculationProperties properties = workbook.CalculationProperties
+                ?? workbook.AppendChild(new X.CalculationProperties());
             properties.CalculationMode = X.CalculateModeValues.Auto;
             properties.FullCalculationOnLoad = true;
             properties.ForceFullCalculation = true;
         }
 
         styles.Save();
-        workbookPart.Workbook.Save();
+        workbook.Save();
     }
 
     private static void ApplyLegacyRows(
@@ -316,7 +328,7 @@ internal static class StructuredWorkbookWriter
         string reference = newCell.CellReference?.Value
             ?? throw new InvalidDataException("Workbook cell has no reference.");
         (int column, uint rowIndex) = ParseReference(reference);
-        X.SheetData sheetData = worksheetPart.Worksheet.GetFirstChild<X.SheetData>()!;
+        X.SheetData sheetData = RequireSheetData(RequireWorksheet(worksheetPart));
         X.Row? row = sheetData.Elements<X.Row>().FirstOrDefault(item => item.RowIndex?.Value == rowIndex);
         if (row == null)
         {
@@ -350,7 +362,7 @@ internal static class StructuredWorkbookWriter
         {
             drawingsPart = worksheetPart.AddNewPart<DrawingsPart>();
             drawingsPart.WorksheetDrawing = new Xdr.WorksheetDrawing();
-            worksheetPart.Worksheet.Append(new X.Drawing { Id = worksheetPart.GetIdOfPart(drawingsPart) });
+            RequireWorksheet(worksheetPart).Append(new X.Drawing { Id = worksheetPart.GetIdOfPart(drawingsPart) });
         }
         drawingsPart.WorksheetDrawing ??= new Xdr.WorksheetDrawing();
 
@@ -707,7 +719,7 @@ internal static class StructuredWorkbookWriter
             _stylesheet.CellFormats!.Count = (uint)_stylesheet.CellFormats.ChildElements.Count;
             if (_stylesheet.NumberingFormats != null)
                 _stylesheet.NumberingFormats.Count = (uint)_stylesheet.NumberingFormats.ChildElements.Count;
-            _part.Stylesheet.Save();
+            _stylesheet.Save();
         }
 
         private uint AddFont(bool bold, string color)
