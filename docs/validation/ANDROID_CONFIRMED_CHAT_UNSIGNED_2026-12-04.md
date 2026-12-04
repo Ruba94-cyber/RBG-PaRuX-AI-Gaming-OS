@@ -51,3 +51,11 @@ complete Windows/Corporate SBOM are claimed.
 | Resolved runtime graph | `5ff61830b29d7a14a34cf660769e2a3f3a3e5d452cd09b3366385a21648ff003` |
 | Scoped CycloneDX receipt | `2db1153af378a23b719db46223d3cc0ba16d62f843e88680a8255c31456bf5d9` |
 | Cached direct POM declarations | `b77f0a016d7294cf953882baa0c7709e14d9494b5ebce0331f5ae5a70d50a71d` |
+
+### Exact graph online advisory refresh
+
+The [scoped 4 December security receipt](../SECURITY_REVIEW.md#current-scoped-dependency-evidence-4-december-2026)
+covers the same exact 121-coordinate resolved Maven graph described above.
+OSV returned a complete response with no reported package/version matches.
+This was not an installation, native binary audit, reachability analysis,
+or a security decision for any final signed package.

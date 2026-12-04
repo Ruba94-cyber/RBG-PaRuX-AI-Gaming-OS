@@ -27,3 +27,14 @@ must not be reused as measurements for these versions or for the current candida
 Steam Big Picture, GOG Galaxy, the handheld device suites, and the workspace/RAG
 reference clients remain separate comparison work. No competitor performance
 ranking or product-scope expansion is implied here.
+
+### Rerun safety status after this review
+
+The Desktop idle harness now reports its exact launched Desktop process only.
+It does not measure or control Core, refuses package layouts that could override
+its isolated data root, and discards measurements if the exact Desktop exit
+cannot be confirmed. The historical Core runner is now an inert preflight
+(BLOCKED / exit 2): the current workflow cannot both prove ownership of the
+Core process tree and ensure complete safe cleanup. It does not read a bearer
+token, start a runtime or produce throughput numbers. Historical results are
+not retroactively changed.

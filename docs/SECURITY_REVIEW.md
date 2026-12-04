@@ -1,4 +1,28 @@
-## Current scoped dependency evidence (3 December 2026)
+## Current scoped dependency evidence (4 December 2026)
+
+A fresh [OSV querybatch](https://google.github.io/osv.dev/post-v1-querybatch/)
+for the exact `05da06c1` unsigned development APK's resolved graph
+completed over HTTPS with 121 public Maven package/version coordinates,
+one ordered result per query, no pagination and **no reported matches**.
+No source contents, paths, credentials or artifact bytes were submitted.
+BOM/request/response SHA-256:
+`2db1153af378a23b719db46223d3cc0ba16d62f843e88680a8255c31456bf5d9`,
+`18fb2aeafd795669e90c8d72dc0e8f5a8d01d4c2d88ef672a4a3660272684417`,
+`1d5a677dadf1933cfc2a35c28fbc203f25b7a638ac614dc9cd3c4432a9865f25`.
+
+The .NET 10.0.302 SDK separately rechecked its already resolved
+`PaRuX.Server` `net10.0` graph against the official NuGet feed
+without a restore: 14 direct plus 23 transitive packages and no reported
+vulnerable package. The first attempt could not write the default audit cache;
+the completed check used a separate writable cache. Resolved assets,
+inventory, and advisory output SHA-256:
+`eb027e9c3f2a953709384088a81d3d67077b1f9d9d7bbe52a7c613a10a468c04`,
+`c10a5caefb3b97544d375fb8504bade7d5a7c5b4b11884680fd460767d16fc4f`,
+`adb6452801cd7d8626e0b1d298bdb15d27d23b4cf39b07a591b6ec0019c15ddb`.
+No native Windows package, runtime binary, source vulnerability, license
+or reachability sign-off is inferred from either query.
+
+### Prior scoped dependency receipts (3 December 2026)
 
 The [exact CameraX-fix Android APK](validation/ANDROID_CAMERA_16K_UNSIGNED_2026-12-03.md)
 has a separate complete OSV response with no matches for its 121 resolved
@@ -35,8 +59,7 @@ contacted and no deployed package retention or legal compliance inferred.
 The [exact unsigned confirmed-chat APK](validation/ANDROID_CONFIRMED_CHAT_UNSIGNED_2026-12-04.md#exact-apk-bound-offline-dependency-declarations)
 has a separately hash-bound offline runtime receipt. Its 121 resolved public
 coordinates match the set in the earlier artifact, and 116 cached POMs contain
-direct declarations (5 missing). This is not a newer online scan or legal or
-binary sign-off, and does not replace a check on the final distributed set.
+direct declarations (5 missing). Those offline license declarations are not the independently refreshed advisory response above, or legal or binary sign-off. The final distributed set needs its own checks.
 
 ### Earlier dependency checks
 
