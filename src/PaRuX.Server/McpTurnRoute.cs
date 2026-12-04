@@ -8,7 +8,13 @@ internal sealed class McpRouteChangedException : InvalidOperationException
         : base("The chat runtime changed before the MCP prompt could be sent. Retry the request.") { }
 }
 
-internal readonly record struct McpRouteSnapshot(string Endpoint, bool UsesExternalProvider, bool ConfiguredChatSelected);
+internal readonly record struct McpRouteSnapshot(string Endpoint, bool UsesExternalProvider, bool ConfiguredChatSelected,
+    ExpectedPeerIdentity? RecordedManagedLaunch = null)
+{
+    public bool Matches(McpRouteSnapshot current) =>
+        this with { RecordedManagedLaunch = null } == current with { RecordedManagedLaunch = null }
+        && (UsesExternalProvider || RecordedManagedLaunch is null || RecordedManagedLaunch == current.RecordedManagedLaunch);
+}
 
 /// <summary>An admitted MCP turn never adopts a different route, including after a tool result.</summary>
 internal sealed class McpTurnRoute(McpRouteSnapshot admitted, Func<McpRouteSnapshot> readCurrent)
@@ -20,7 +26,7 @@ internal sealed class McpTurnRoute(McpRouteSnapshot admitted, Func<McpRouteSnaps
     public bool IsCurrent()
     {
         if (Volatile.Read(ref _changed) != 0) return false;
-        if (readCurrent() != admitted) Interlocked.Exchange(ref _changed, 1);
+        if (!admitted.Matches(readCurrent())) Interlocked.Exchange(ref _changed, 1);
         return Volatile.Read(ref _changed) == 0;
     }
 

@@ -19,10 +19,16 @@ public sealed class McpTurnRouteTests : IDisposable
     [InlineData("before-tool-endpoint", 0, 1)]
     [InlineData("after-tool-external-preference", 1, 1)]
     [InlineData("after-tool-lane", 1, 1)]
+    [InlineData("before-tool-launch-cleared", 0, 1)]
+    [InlineData("after-tool-same-endpoint-launch-replaced", 1, 1)]
+    [InlineData("unknown-launch-remains-endpoint-only", 1, 2)]
     public async Task Admitted_turn_only_invokes_tools_and_dispatches_rounds_on_its_exact_route(
         string change, int expectedToolCalls, int expectedSends)
     {
-        McpRouteSnapshot current = Local;
+        var owned = new ExpectedPeerIdentity(48, 10_000, "fixture-runtime");
+        var admitted = change == "unknown-launch-remains-endpoint-only"
+            ? Local : Local with { RecordedManagedLaunch = owned };
+        McpRouteSnapshot current = admitted;
         var provider = new OpenAiCompatibleProviderService(_profile.FullName);
         // Real local owner preference, never a probe or an HTTP client.
         provider.Save(new OpenAiCompatibleProviderRequest
@@ -30,7 +36,7 @@ public sealed class McpTurnRouteTests : IDisposable
             BaseUrl = "http://127.0.0.1:18120",
             UseForChat = false
         });
-        var route = new McpTurnRoute(Local, () => current with { ConfiguredChatSelected = provider.IsActiveForChat() });
+        var route = new McpTurnRoute(admitted, () => current with { ConfiguredChatSelected = provider.IsActiveForChat() });
         var frames = new List<string>();
         var payload = new JsonObject { ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "Read my maintenance note." }) };
         JsonArray tools = [new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "lookup" } }];
@@ -45,6 +51,10 @@ public sealed class McpTurnRouteTests : IDisposable
                         route.RequireCurrent(token);
                         Assert.Equal(Local.Endpoint, route.Endpoint);
                         counts++;
+                        // The first recorded identity was already observed at the post-tool fence.
+                        // An unknown-at-admission turn must not promote it to mandatory later.
+                        if (change == "unknown-launch-remains-endpoint-only" && counts == 2)
+                            current = current with { RecordedManagedLaunch = owned with { StartTimeUtcTicks = 20_000 } };
                         return Task.FromResult<int?>(200);
                     },
                     (candidate, token) =>
@@ -70,6 +80,10 @@ public sealed class McpTurnRouteTests : IDisposable
                         UseForChat = true
                     });
                 if (change == "after-tool-lane") current = current with { UsesExternalProvider = true };
+                if (change == "after-tool-same-endpoint-launch-replaced")
+                    current = current with { RecordedManagedLaunch = owned with { StartTimeUtcTicks = 20_000 } };
+                if (change == "unknown-launch-remains-endpoint-only")
+                    current = current with { RecordedManagedLaunch = owned };
                 return Task.FromResult("Inspected the gasket.");
             }, ct),
             (frame, _) => { frames.Add(frame); return Task.CompletedTask; },
@@ -78,13 +92,15 @@ public sealed class McpTurnRouteTests : IDisposable
         using HttpResponseMessage? first = await loop.OpenFirstAsync(default);
         Assert.NotNull(first);
         if (change == "before-tool-endpoint") current = current with { Endpoint = "new-local" };
-        Assert.Equal(change == "unchanged", await loop.RunAsync(first, default));
+        if (change == "before-tool-launch-cleared") current = current with { RecordedManagedLaunch = null };
+        bool successful = change is "unchanged" or "unknown-launch-remains-endpoint-only";
+        Assert.Equal(successful, await loop.RunAsync(first, default));
         Assert.Equal(expectedToolCalls, calls);
         Assert.Equal(expectedSends, sends);
         Assert.Equal(expectedSends, counts);
         Assert.Single(frames, frame => frame == "data: [DONE]\n\n");
         Assert.Equal("data: [DONE]\n\n", frames[^1]);
-        if (change != "unchanged")
+        if (!successful)
         {
             var failure = Assert.Single(frames, frame =>
                 frame.Contains(McpRouteChangedException.ErrorCode, StringComparison.Ordinal));

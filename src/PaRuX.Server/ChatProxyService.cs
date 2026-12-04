@@ -326,9 +326,18 @@ public sealed class ChatProxyService
         // Model routing itself may choose a new managed port. Pin it now, after
         // that decision but before retrieving/projecting an eventual MCP prompt.
         McpTurnRoute? mcpRoute = null;
-        McpTurnRoute RouteCandidate() => new(
-            new(_runtime.ProviderEndpoint, _runtime.UsesExternalProvider, ConfiguredChatSelected: false),
-            () => new(_runtime.ProviderEndpoint, _runtime.UsesExternalProvider, ConfiguredChatSelected()));
+        McpRouteSnapshot ReadMcpRoute(bool configuredChatSelected)
+        {
+            string endpoint = _runtime.ProviderEndpoint;
+            bool external = _runtime.UsesExternalProvider;
+            // Observe only the identity already published by Core at launch, without a process or
+            // listener probe. A route that started without this evidence keeps endpoint-only fencing.
+            ExpectedPeerIdentity? launch = !external && LocalAiProcessManager.TryGetTextLaunchIdentity(out var recorded)
+                ? recorded : null;
+            return new(endpoint, external, configuredChatSelected, launch);
+        }
+        McpTurnRoute RouteCandidate() => new(ReadMcpRoute(configuredChatSelected: false),
+            () => ReadMcpRoute(ConfiguredChatSelected()));
         List<string> sources;
         JsonArray mcpTools;
         int? capturedWindow = null;
