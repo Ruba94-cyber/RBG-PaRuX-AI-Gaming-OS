@@ -1,6 +1,6 @@
 # Current test results
 
-The [latest broad Linux receipt](validation/MANAGED_LINUX_BROAD_2026-12-03.md) at `0ae54277` accounts for all 19,100 discovered rows: 18,946 PASS, 11 FAIL and 143 explicit SKIP. Focused newer checks and the independently passing instrumented subset are separate evidence.
+The [latest broad Linux receipt](validation/MANAGED_LINUX_BROAD_2026-12-03.md) at `6fdf4592` accounts for all 19,172 discovered rows: 19,016 PASS, 1 FAIL and 155 explicit SKIP. Focused newer checks and the independently passing instrumented subset are separate evidence.
 **Not a release acceptance pass.** This is standard Release Core compilation and xUnit,
 not a desktop, native package, real game/controller or connected-provider run.
 

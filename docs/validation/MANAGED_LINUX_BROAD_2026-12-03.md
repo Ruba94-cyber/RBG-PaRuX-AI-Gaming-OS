@@ -80,3 +80,35 @@ actual Windows sandbox, real games/hardware, connected providers and Android
 device acceptance are not certified. Rerun the full plan on a newer immutable
 revision after reviewing the remaining failed fixture group. Do not merge its
 results into this earlier report.
+
+## Third exact run: `6fdf4592`, completed 4 December
+
+**Result: FAIL.** All 19,172 discovered rows were accounted for on clean
+source `6fdf4592750420cc4b3cab1019c3423b1082e98c`. Managed Release build:
+0 errors, 582 warning emissions. All 178 shards ran in isolated profiles
+with a 180-second per-shard cap and no aborts, spanning 1,482 classes.
+
+| Outcome | Shards | Test rows |
+|---|---:|---:|
+| PASS | 129 | Included below |
+| PASS with explicit skips | 48 | Included below |
+| FAIL | 1 | Included below |
+| ABORT | 0 | 0 unaccounted |
+| Admitted result | 178 | 19,016 PASS, 1 FAIL, 155 explicit SKIP |
+
+The sole failure is shard 153: retained source assertion for the original
+incremental repository call. Later `85a95106` changes the assertion to
+require the verified incremental batch and hash argument, without removing
+the old intentional full-rebuild path. It passed on the later combined
+focused run and in the exact `9ad65891` critical instrumented selection.
+Those later results do not change this exact diagnostic, and 155 skipped
+cases do not count as passes or native acceptance.
+
+| Evidence | SHA-256 |
+|---|---|
+| Source-bound test assembly | `4b3735e53bf99fb697f7a422999090ca3459c20748f7c1ac85d247736470138e` |
+| MVC manifest | `b1c4a0de446f0d6d6a2b76f97d3bd494fae719bb1352aa11f90e3c0d14c926fa` |
+| Discovery | `3febcce1e741cea62829ced6bc33f155823f961ddc34958fe38a6e8752eac087` |
+| Shard plan ID | `1d27d9b9a64a0740a5e3f700822be7fcda2f0559ea417efc2ad0983d681fba21` |
+| Failed shard 153 TRX | `a6c43a6d2c33063f2f524597edbd5ec59dbbf2bba426bb6fe0bfdfb8e1f02375` |
+| Final private runner summary | `46ed312c22b469c062e5b3c95fd0eafe3330e13302ead6fea0bf703bd30810ec` |
