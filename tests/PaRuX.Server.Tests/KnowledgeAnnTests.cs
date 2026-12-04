@@ -15,7 +15,7 @@ public sealed class KnowledgeAnnTests : IDisposable
     private sealed class FakeEmbedder : IRetrievalEmbeddingProvider
     {
         public RetrievalEmbeddingIdentity Identity { get; set; } = new("test", "vectors", "1", 2);
-        public bool IsAvailable => true;
+        public bool IsAvailable { get; set; } = true;
         public float RelevanceThreshold => -1f;
         public Action? OnEmbed { get; set; }
         public float[] TryEmbed(string text)
@@ -81,6 +81,36 @@ VALUES($s,$p,$p,1,1,'hash','text','2026-01-01'); SELECT last_insert_rowid();";
     }
 
     private static readonly string[] Queries = { "q40", "q80", "q120", "q160", "q200" };
+
+    [Theory]
+    [InlineData("gaming")]
+    [InlineData("unavailable")]
+    [InlineData("empty-scope")]
+    public void Refused_comparison_does_not_initialize_a_cold_database(string refusal)
+    {
+        _gaming = refusal == "gaming";
+        _embedder.IsAvailable = refusal != "unavailable";
+        _embedder.OnEmbed = () => throw new InvalidOperationException("An ineligible comparison must not embed anything.");
+        using var index = new KnowledgeIndex(Db, embedder: _embedder);
+        index.GamingActive = () => _gaming;
+
+        Assert.False(File.Exists(Db));
+        KnowledgeAnnStatus status = index.CompareAnn(Queries, 10, refusal == "empty-scope" ? [] : ["allowed"]);
+        Assert.False(status.Active);
+        Assert.Equal("Gaming active, no embedder, or empty source scope.", status.Reason);
+        Assert.False(File.Exists(Db));
+
+        _gaming = false;
+        _embedder.IsAvailable = true;
+        status = index.CompareAnn(Queries, 10, ["allowed"]);
+        Assert.False(status.Active);
+        Assert.Equal("Corpus too small for ANN promotion.", status.Reason);
+        Assert.True(File.Exists(Db));
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM kn_vector_revision;";
+        Assert.Equal(1L, command.ExecuteScalar());
+    }
 
     // Synthetic timing is injected only into the internal test seam. This is a
     // policy/invalidation test, not evidence that ANN is faster on a real PC.

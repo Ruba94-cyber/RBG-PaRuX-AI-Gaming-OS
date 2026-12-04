@@ -126,11 +126,22 @@ CREATE TRIGGER IF NOT EXISTS kn_ann_file_scope AFTER UPDATE OF source_id ON kn_f
             // Stop that wins admission must not initialize the database or
             // discard a still-valid previous calibration.
             ct.ThrowIfCancellationRequested();
+            KnowledgeAnnStatus RefuseComparison()
+            {
+                DropAnn("ANN comparison not completed.");
+                return new(false, 0, topK, null, null, "Gaming active, no embedder, or empty source scope.");
+            }
+
+            if (GamingActive() || sources is { Count: 0 } || _embedder is not { IsAvailable: true })
+                return RefuseComparison();
+
             EnsureSchema();
             ct.ThrowIfCancellationRequested();
+            // Schema initialization may have taken time; recheck before reading vectors
+            // or preparing a provider probe.
+            if (GamingActive() || sources is { Count: 0 } || _embedder is not { IsAvailable: true })
+                return RefuseComparison();
             DropAnn("ANN comparison not completed.");
-            if (GamingActive() || _embedder is not { IsAvailable: true } || sources is { Count: 0 })
-                return new(false, 0, topK, null, null, "Gaming active, no embedder, or empty source scope.");
             var provider = _embedder is SwitchableEmbedder sw ? sw.Inner : _embedder;
             var identity = provider.Identity;
             int dims = identity.Dimensions;
