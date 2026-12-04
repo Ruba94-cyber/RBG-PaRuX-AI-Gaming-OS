@@ -339,3 +339,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 
 - `600a17ce0f6748be2713e91554852a3dd2533b67`: two inert managed worker fixtures reproduced a blocked send after definitive worker failure; after the fix, 21 source-linked no-egress assertions passed. No native worker process or decoder ran; the production isolated decoder is not activated.
 - `2a49ab4c62c146f327da8dbf56e0ba63d59c8c52`: nine Windows-only declarations no longer return success immediately on Linux. Exact diff reversal confirmed no change to the Windows assertions; a Linux reflection probe of the production discovery attribute reported all nine explicit skip reasons. No xUnit job or native test ran, and historical counts are not recomputed.
+
+### Desktop hands-free Voice continuation (2026-12-04)
+
+- On baseline `0696f36be99cd680f25b3ccee938eaf5e38096bd`, the source-linked Voice controller ran 26 cases successfully and failed nine new cases: late STT/Chat after Stop or Gaming, pre-dispatch cancellation, STT deadline, terminal re-entry and a failing startup callback.
+- On the corrected production controller and recording state source, **35 / 35 policy cases passed in each of three isolated Linux runs**. Release probe build: 0 warnings, 0 errors. In-process clock, microphone, transcription, chat and speaker fixtures prove managed sequencing, rejection of late results and run ownership; no external provider or audio device was used.
+- Standard xUnit host, WinUI/FlaUI, native microphone/playback and live speech-engine acceptance **NOT RUN**.

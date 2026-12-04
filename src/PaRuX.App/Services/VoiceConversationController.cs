@@ -171,19 +171,32 @@ namespace PaRuX.Services
                 _notice = string.Empty;
             }
             CancellationToken ct = mode.Token;
-            Set(VoiceConversationState.Starting, "Starting voice conversation…");
-            VoiceConversationEnd end;
-            try { end = await LoopAsync(ct); }
-            catch (OperationCanceledException) { end = new VoiceConversationEnd(VoiceConversationEndReason.UserStopped, VoiceConversationMessages.Stopped()); }
-            catch (Exception ex) { end = new VoiceConversationEnd(VoiceConversationEndReason.Error, VoiceConversationMessages.Unexpected(ex.Message)); }
+            try
+            {
+                VoiceConversationEnd end;
+                try
+                {
+                    Set(VoiceConversationState.Starting, "Starting voice conversation…");
+                    end = await LoopAsync(ct);
+                }
+                catch (OperationCanceledException) { end = new VoiceConversationEnd(VoiceConversationEndReason.UserStopped, VoiceConversationMessages.Stopped()); }
+                catch (Exception ex) { end = new VoiceConversationEnd(VoiceConversationEndReason.Error, VoiceConversationMessages.Unexpected(ex.Message)); }
+                finally
+                {
+                    try { _tts.Stop(); } catch { }
+                    lock (_gate) { _speak = null; _resume = null; }
+                }
+
+                // Keep this run's lease through the terminal notification. Re-entrant
+                // listeners must not admit another run while the old one is publishing Off.
+                Set(VoiceConversationState.Off, end.Message);
+                return end;
+            }
             finally
             {
-                try { _tts.Stop(); } catch { }
-                lock (_gate) { _mode = null; _speak = null; _resume = null; }
+                lock (_gate) _mode = null;
                 mode.Dispose();
             }
-            Set(VoiceConversationState.Off, end.Message);
-            return end;
         }
 
         /// <summary>Leaves the mode (Stop button or Esc). Safe at any time.</summary>
@@ -217,8 +230,7 @@ namespace PaRuX.Services
 
         private async Task<VoiceConversationEnd> LoopAsync(CancellationToken ct)
         {
-            string? gaming = _env.GamingRefusal();
-            if (gaming != null) return new VoiceConversationEnd(VoiceConversationEndReason.GamingMode, gaming);
+            if (CheckAdmission(ct) is { } initialRefusal) return initialRefusal;
             try
             {
                 string? engines = await _env.CheckEnginesAsync(ct);
@@ -232,15 +244,15 @@ namespace PaRuX.Services
 
             while (true)
             {
-                ct.ThrowIfCancellationRequested();
-                gaming = _env.GamingRefusal();
-                if (gaming != null) return new VoiceConversationEnd(VoiceConversationEndReason.GamingMode, gaming);
+                if (CheckAdmission(ct) is { } listenRefusal) return listenRefusal;
                 if (_failures >= _o.MaxConsecutiveFailures)
                     return new VoiceConversationEnd(VoiceConversationEndReason.RepeatedFailures, VoiceConversationMessages.RepeatedFailures(_failures, _notice));
 
                 Set(VoiceConversationState.Listening, VoiceConversationMessages.Listening(_notice));
                 _notice = string.Empty;
+                if (CheckAdmission(ct) is { } captureRefusal) return captureRefusal;
                 ListenResult heard = await ListenAsync(ct);
+                if (CheckAdmission(ct) is { } afterCaptureRefusal) return afterCaptureRefusal;
                 if (heard.End != null) return heard.End;
                 if (heard.Wav == null)
                 {
@@ -250,19 +262,24 @@ namespace PaRuX.Services
 
                 // Transcribe
                 Set(VoiceConversationState.Transcribing, VoiceConversationMessages.Transcribing());
+                if (CheckAdmission(ct) is { } sttRefusal) return sttRefusal;
                 string text;
                 try
                 {
                     using CancellationTokenSource t = Linked(ct, _o.TranscribeTimeout);
-                    text = (await _stt.TranscribeAsync(heard.Wav, t.Token) ?? string.Empty).Trim();
+                    string? recognized = await _stt.TranscribeAsync(heard.Wav, t.Token);
+                    t.Token.ThrowIfCancellationRequested();
+                    text = (recognized ?? string.Empty).Trim();
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (OperationCanceledException) { Fail(VoiceConversationMessages.TranscribeTimedOut((int)_o.TranscribeTimeout.TotalSeconds)); continue; }
                 catch (Exception ex) { Fail(VoiceConversationMessages.TranscribeFailed(ex.Message)); continue; }
+                if (CheckAdmission(ct) is { } afterSttRefusal) return afterSttRefusal;
                 if (text.Length == 0) { Fail(VoiceConversationMessages.NothingRecognized()); continue; }
 
                 // Chat turn
                 Set(VoiceConversationState.Thinking, VoiceConversationMessages.Thinking());
+                if (CheckAdmission(ct) is { } chatRefusal) return chatRefusal;
                 VoiceReply reply;
                 try
                 {
@@ -282,6 +299,7 @@ namespace PaRuX.Services
                 }
                 catch (Exception ex) { Fail(VoiceConversationMessages.ReplyFailed(ex.Message)); continue; }
 
+                if (CheckAdmission(ct) is { } afterChatRefusal) return afterChatRefusal;
                 if (reply.Outcome == VoiceReplyOutcome.Failed) { Fail(VoiceConversationMessages.ReplyFailed(reply.Error ?? "unknown error")); continue; }
                 if (reply.Outcome == VoiceReplyOutcome.Interrupted) { _notice = VoiceConversationMessages.ReplyInterrupted(); continue; }
                 _failures = 0;
@@ -290,8 +308,12 @@ namespace PaRuX.Services
                 // Speak (user can barge in)
                 CancellationTokenSource s = Linked(ct, _o.SpeakTimeout);
                 lock (_gate) { _speak = s; _bargedIn = false; }
-                Set(VoiceConversationState.Speaking, VoiceConversationMessages.Speaking());
-                try { await _tts.SpeakAsync(reply.Text, s.Token); }
+                try
+                {
+                    Set(VoiceConversationState.Speaking, VoiceConversationMessages.Speaking());
+                    if (CheckAdmission(ct) is { } speakRefusal) return speakRefusal;
+                    await _tts.SpeakAsync(reply.Text, s.Token);
+                }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (OperationCanceledException)
                 {
@@ -308,6 +330,14 @@ namespace PaRuX.Services
                     s.Dispose();
                 }
             }
+        }
+
+        /// <summary>Cancellation is cooperative; a late adapter result never authorizes another stage.</summary>
+        private VoiceConversationEnd? CheckAdmission(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            string? gaming = _env.GamingRefusal();
+            return gaming is null ? null : new VoiceConversationEnd(VoiceConversationEndReason.GamingMode, gaming);
         }
 
         private sealed class ListenResult

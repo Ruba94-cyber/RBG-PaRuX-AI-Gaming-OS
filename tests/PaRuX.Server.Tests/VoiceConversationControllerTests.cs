@@ -299,8 +299,14 @@ public class VoiceConversationControllerTests
     {
         var r = new Rig();
         CancellationToken seen = default;
-        r.Stt.Handler = async (_, ct) => { seen = ct; await Task.Delay(Timeout.Infinite, ct); return ""; };
-        r.C.Changed += (s, _) => { if (s == VoiceConversationState.Transcribing) r.C.Stop(); };
+        r.Stt.Handler = async (_, ct) =>
+        {
+            seen = ct;
+            Task wait = Task.Delay(Timeout.Infinite, ct);
+            r.C.Stop();
+            await wait;
+            return "";
+        };
 
         VoiceConversationEnd end = await r.Run();
 
@@ -338,8 +344,13 @@ public class VoiceConversationControllerTests
     public async Task Stop_while_thinking_stops_the_reply_generation()
     {
         var r = new Rig();
-        r.Chat.Handler = async (_, _, ct) => { await Task.Delay(Timeout.Infinite, ct); return null!; };
-        r.C.Changed += (s, _) => { if (s == VoiceConversationState.Thinking) r.C.Stop(); };
+        r.Chat.Handler = async (_, _, ct) =>
+        {
+            Task wait = Task.Delay(Timeout.Infinite, ct);
+            r.C.Stop();
+            await wait;
+            return null!;
+        };
 
         VoiceConversationEnd end = await r.Run();
 
@@ -352,10 +363,15 @@ public class VoiceConversationControllerTests
     public async Task Stop_while_speaking_stops_playback()
     {
         var r = new Rig();
-        r.Tts.Handler = async (_, _, ct) => await Task.Delay(Timeout.Infinite, ct);
-        r.C.Changed += (s, _) => { if (s == VoiceConversationState.Speaking) r.C.Stop(); };
+        r.Tts.Handler = async (_, _, ct) =>
+        {
+            Task wait = Task.Delay(Timeout.Infinite, ct);
+            r.C.Stop();
+            await wait;
+        };
         VoiceConversationEnd end = await r.Run();
         Assert.Equal(VoiceConversationEndReason.UserStopped, end.Reason);
+        Assert.Single(r.Tts.Spoken);
         Assert.True(r.Tts.StopCalls >= 1);
     }
 
@@ -451,6 +467,124 @@ public class VoiceConversationControllerTests
         VoiceConversationEnd end = await r.Run();
         Assert.Equal(VoiceConversationEndReason.EnginesUnavailable, end.Reason);
         Assert.Equal(0, r.Mic.Opens);
+    }
+
+    [Theory]
+    [InlineData(false, VoiceConversationEndReason.UserStopped)]
+    [InlineData(true, VoiceConversationEndReason.GamingMode)]
+    public async Task Stale_transcription_is_not_submitted_after_stop_or_Gaming(
+        bool gaming, VoiceConversationEndReason expected)
+    {
+        var r = new Rig();
+        r.Stt.Handler = (_, _) =>
+        {
+            if (gaming) r.Env.Gaming = "Gaming Mode is active.";
+            else r.C.Stop();
+            return Task.FromResult("late transcript");
+        };
+        r.Mic.OnOpen = n => { if (n > 1) r.C.Stop(); };
+
+        var end = await r.Run();
+
+        Assert.Equal(expected, end.Reason);
+        Assert.Empty(r.Chat.Sent);
+        Assert.Empty(r.Tts.Spoken);
+        Assert.Equal(1, r.Mic.Opens);
+    }
+
+    [Theory]
+    [InlineData(false, VoiceConversationEndReason.UserStopped)]
+    [InlineData(true, VoiceConversationEndReason.GamingMode)]
+    public async Task Stale_chat_reply_does_not_start_playback_after_stop_or_Gaming(
+        bool gaming, VoiceConversationEndReason expected)
+    {
+        var r = new Rig();
+        r.Chat.Handler = (_, _, _) =>
+        {
+            if (gaming) r.Env.Gaming = "Gaming Mode is active.";
+            else r.C.Stop();
+            return Task.FromResult(new VoiceReply(VoiceReplyOutcome.Completed, "late reply"));
+        };
+        r.Mic.OnOpen = n => { if (n > 1) r.C.Stop(); };
+
+        var end = await r.Run();
+
+        Assert.Equal(expected, end.Reason);
+        Assert.Single(r.Chat.Sent);
+        Assert.Empty(r.Tts.Spoken);
+        Assert.Equal(1, r.Mic.Opens);
+    }
+
+    [Fact]
+    public async Task Terminal_notification_finishes_before_a_new_run_can_claim_the_controller()
+    {
+        var r = new Rig();
+        r.Env.Engines = "Unavailable.";
+        Task<VoiceConversationEnd>? overlapping = null;
+        bool attempted = false;
+        r.C.Changed += (state, _) =>
+        {
+            if (state != VoiceConversationState.Off || attempted) return;
+            attempted = true;
+            overlapping = r.C.RunAsync();
+        };
+        Assert.Equal(VoiceConversationEndReason.EnginesUnavailable, (await r.Run()).Reason);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => overlapping!);
+        Assert.Equal(VoiceConversationEndReason.EnginesUnavailable, (await r.Run()).Reason);
+    }
+
+    [Theory]
+    [InlineData(VoiceConversationState.Thinking)]
+    [InlineData(VoiceConversationState.Speaking)]
+    public async Task State_notification_can_revoke_admission_before_dispatch(VoiceConversationState stopAt)
+    {
+        var r = new Rig();
+        r.C.Changed += (state, _) => { if (state == stopAt) r.C.Stop(); };
+
+        Assert.Equal(VoiceConversationEndReason.UserStopped, (await r.Run()).Reason);
+        Assert.Equal(stopAt == VoiceConversationState.Thinking ? 0 : 1, r.Chat.Sent.Count);
+        Assert.Empty(r.Tts.Spoken);
+        Assert.Equal(1, r.Mic.Opens);
+    }
+
+    [Fact]
+    public async Task Transcription_returned_after_its_own_deadline_is_not_sent()
+    {
+        var r = new Rig(new VoiceConversationOptions
+        {
+            TranscribeTimeout = TimeSpan.FromMilliseconds(20),
+            MaxConsecutiveFailures = 1
+        });
+        r.Stt.Handler = async (_, ct) =>
+        {
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            catch (OperationCanceledException) { }
+            return "late transcript";
+        };
+        r.Mic.OnOpen = n => { if (n > 1) r.C.Stop(); };
+
+        var end = await r.Run();
+
+        Assert.Equal(VoiceConversationEndReason.RepeatedFailures, end.Reason);
+        Assert.Contains("did not finish", end.Message);
+        Assert.Empty(r.Chat.Sent);
+    }
+
+    [Fact]
+    public async Task Failing_start_notification_does_not_leak_the_controller_lease()
+    {
+        var r = new Rig();
+        r.Env.Engines = "Unavailable.";
+        Action<VoiceConversationState, string> failing = (state, _) =>
+        {
+            if (state == VoiceConversationState.Starting) throw new InvalidOperationException("test listener unavailable");
+        };
+        r.C.Changed += failing;
+
+        Assert.Equal(VoiceConversationEndReason.Error, (await r.Run()).Reason);
+        Assert.Equal(VoiceConversationState.Off, r.C.State);
+        r.C.Changed -= failing;
+        Assert.Equal(VoiceConversationEndReason.EnginesUnavailable, (await r.Run()).Reason);
     }
 
     [Fact]
