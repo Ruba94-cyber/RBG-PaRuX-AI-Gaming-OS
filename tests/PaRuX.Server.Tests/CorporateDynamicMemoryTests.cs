@@ -52,9 +52,9 @@ public sealed class CorporateDynamicMemoryTests
         string message = CorporateCpuMemoryPlanner.Shortfall(plan, ram, 86);
         Assert.Contains("needs about", message);
         Assert.Contains("PaRuX can use about", message);
-        Assert.Contains("Windows reports 2.4 GB free", message);
-        Assert.Contains("kept free for Windows and your other programs", message);
-        Assert.Matches(@"Free about \d+\.\d GB more", message);
+        Assert.Contains("Windows reports 2.4 GB available", message);
+        Assert.DoesNotContain("is kept free", message);
+        Assert.Matches(@"The estimated shortfall is \d+\.\d GB", message);
         Assert.Contains("did not close any program", message);
     }
 
@@ -64,7 +64,9 @@ public sealed class CorporateDynamicMemoryTests
         var ram = new SystemRamSnapshot(16 * GiB, (ulong)(5.6 * GiB));          // 65% in use
         var plan = CorporateCpuMemoryPlanner.Select(ram, 70, 0, Estimate);       // IT chose a 70% ceiling
         Assert.False(plan.Fits);
-        Assert.Contains("caps total system RAM use at 70%", CorporateCpuMemoryPlanner.Shortfall(plan, ram, 70));
+        string message = CorporateCpuMemoryPlanner.Shortfall(plan, ram, 70);
+        Assert.Contains("caps total system RAM use at 70%", message);
+        Assert.DoesNotContain("is kept free", message);
     }
 
     [Fact]

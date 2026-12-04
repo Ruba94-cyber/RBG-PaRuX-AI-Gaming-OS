@@ -66,6 +66,11 @@ public sealed class CorporateCommitAdmissionTests
         Assert.Contains("Memoria insufficiente", message);           // Italian
         Assert.Contains("PaRuX did not close any program", message); // next action stays honest
         Assert.Contains("Close a heavy program", message);
+        Assert.Contains("0.6 GB of commit capacity left", message);
+        Assert.Contains("private allocations", message);
+        Assert.Contains("safety margin", message);
+        Assert.DoesNotContain("GB file", message);
+        Assert.DoesNotContain("has run out", message);
     }
 
     [Fact]

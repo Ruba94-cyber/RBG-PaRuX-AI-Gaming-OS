@@ -56,7 +56,16 @@ public sealed class CorporateCpuMemoryPlannerTests
         Assert.Contains("2048-token context", message);
         Assert.Contains("No", message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("did not close any program", message);
-        Assert.Contains("Free about", message);
+        Assert.Contains("The estimated shortfall is", message);
+    }
+
+    [Fact]
+    public void Generic_footprint_message_does_not_claim_a_context_was_tested()
+    {
+        var ram = new SystemRamSnapshot(16 * GiB, 2 * GiB);
+        string message = CorporateCpuMemoryPlanner.DescribeShortfall(4200, 1000, ram, 86);
+        Assert.DoesNotContain("2048-token context", message);
+        Assert.Contains("GB under the current memory policy", message);
     }
 
     [Fact]

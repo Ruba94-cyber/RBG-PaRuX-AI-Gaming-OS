@@ -97,29 +97,32 @@ internal static class CorporateCpuMemoryPlanner
             return "Corporate CPU memory availability could not be measured safely, or the model footprint is unknown. "
                 + "Retry in Runtime Manager; no other application was stopped.";
         if (plan.Refusal == RuntimeMemoryBudget.CorporateAdmissionOutcome.RefuseCommit)
-            return CorporateMemoryMessages.CommitExhausted(plan.NeededMib, ram);
-        return DescribeShortfall(plan.NeededMib, plan.AvailableMib, ram, maxSystemRamPercent);
+            return CorporateMemoryMessages.InsufficientCommit(ram);
+        return DescribeShortfall(plan.NeededMib, plan.AvailableMib, ram, maxSystemRamPercent,
+            plan.ContextTokens);
     }
 
     /// <summary>
-    /// The refusal in plain numbers: what the model needs, what PaRuX may use right now, what Windows reports free, what
-    /// stays reserved for Windows and the user's other programs, and how much more must be freed. Shared by every
-    /// Corporate memory refusal so the user always knows what to do.
+    /// Explain the estimated footprint and the budget the caller actually evaluated.
+    /// The non-adaptive caller need not assert a tested context size.
     /// </summary>
-    internal static string DescribeShortfall(double neededMib, double availableMib, SystemRamSnapshot ram, double maxSystemRamPercent)
+    internal static string DescribeShortfall(double neededMib, double availableMib, SystemRamSnapshot ram,
+        double maxSystemRamPercent, int? contextTokens = null)
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
-        double windowsFreeGiB = ram.AvailableBytes / 1073741824d;
-        double reserveGiB = RuntimeMemoryBudget.CorporateReserveBytes(ram) / 1073741824d;
+        double windowsAvailableGiB = ram.AvailableBytes / 1073741824d;
         double missingGiB = Math.Max(0.1, Math.Ceiling(Math.Max(0, neededMib - availableMib) / 1024d * 10d) / 10d);
-        string limitNote = maxSystemRamPercent < RuntimeMemoryBudget.CorporateDynamicFromPercent
-            ? " The PaRuX profile also caps total system RAM use at " + maxSystemRamPercent.ToString("0.#", inv) + "%."
+        string contextNote = contextTokens is int tokens
+            ? " (at the " + tokens.ToString(inv) + "-token context)"
             : string.Empty;
-        return "Not enough free memory to start the local model. It needs about " + (neededMib / 1024d).ToString("0.0", inv)
-            + " GB (at the smallest 2048-token context); PaRuX can use about " + (availableMib / 1024d).ToString("0.0", inv)
-            + " GB right now. Windows reports " + windowsFreeGiB.ToString("0.0", inv) + " GB free, and " + reserveGiB.ToString("0.0", inv)
-            + " GB is kept free for Windows and your other programs." + limitNote
-            + " Free about " + missingGiB.ToString("0.0", inv) + " GB more (for example close a heavy application or browser tabs you do not need) and try again."
+        string limitNote = maxSystemRamPercent < RuntimeMemoryBudget.CorporateDynamicFromPercent
+            ? " The PaRuX profile caps total system RAM use at " + maxSystemRamPercent.ToString("0.#", inv) + "%."
+            : string.Empty;
+        return "Not enough available memory to start the local model. It needs about " + (neededMib / 1024d).ToString("0.0", inv)
+            + " GB" + contextNote + "; PaRuX can use about " + (availableMib / 1024d).ToString("0.0", inv)
+            + " GB under the current memory policy. Windows reports " + windowsAvailableGiB.ToString("0.0", inv) + " GB available."
+            + limitNote + " The estimated shortfall is " + missingGiB.ToString("0.0", inv)
+            + " GB. Close an application or browser tabs you do not need, then try again."
             + " PaRuX did not close any program and did not change the model.";
     }
 }
@@ -134,19 +137,19 @@ internal static class CorporateMemoryMessages
 
     internal static string Busy => BusyItalian + " / " + BusyEnglish;
 
-    /// <summary>The commit limit (RAM plus page file) is used up: the one case where starting would really fail.</summary>
-    internal static string CommitExhausted(double neededMib, SystemRamSnapshot ram)
+    /// <summary>The estimated private allocations plus the safety margin do not fit in the commit budget.</summary>
+    internal static string InsufficientCommit(SystemRamSnapshot ram)
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         double freeGiB = (ram.CommitAvailableBytes ?? 0UL) / 1073741824d;
-        string need = (neededMib / 1024d).ToString("0.0", inv);
         string free = freeGiB.ToString("0.0", inv);
-        return "Not enough free memory to start the local model: Windows has run out of memory it can promise to new programs "
-            + "(about " + free + " GB left, the model needs private memory on top of its " + need + " GB file). "
-            + "Close a heavy program or some browser tabs, or ask IT to enlarge the Windows page file, then try again. "
+        return "Not enough free memory to start the local model. Windows reports about " + free
+            + " GB of commit capacity left (RAM and page file together), which does not leave enough room for the model's private allocations and PaRuX's safety margin. "
+            + "Close a heavy program or some browser tabs, or ask IT to check the Windows page file, then try again. "
             + "PaRuX did not close any program. / "
-            + "Memoria insufficiente per avviare il modello locale: Windows non può più garantire memoria ai nuovi programmi "
-            + "(restano circa " + free + " GB). Chiudi un programma pesante o alcune schede del browser, oppure chiedi all'IT "
-            + "di aumentare il file di paging di Windows, poi riprova. PaRuX non ha chiuso alcun programma.";
+            + "Memoria insufficiente per avviare il modello locale. Windows segnala circa " + free
+            + " GB di capacità residua (RAM e file di paging): non bastano per la memoria privata del modello e il margine di sicurezza di PaRuX. "
+            + "Chiudi un programma pesante o alcune schede del browser, oppure chiedi all'IT di verificare il file di paging di Windows, poi riprova. "
+            + "PaRuX non ha chiuso alcun programma.";
     }
 }

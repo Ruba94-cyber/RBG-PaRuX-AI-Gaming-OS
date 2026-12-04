@@ -322,3 +322,9 @@ or by a passing test selection; the warning gate remains open.
 
 See the [test plan](TEST_PLAN.md), [current gate verdict](RELEASE_READINESS.md)
 and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
+
+### Corporate CPU launch refusal diagnostics (2026-12-04)
+
+- Baseline: `600a17ce0f6748be2713e91554852a3dd2533b67`. Five focused assertions failed on the baseline: the commit refusal overstated exhaustion and quoted the total footprint as the file size; strict and physical refusals misstated the reserve; a generic estimate was labelled as a 2K adaptive decision.
+- Corrected sources: dependency-free Release build of the production planner and memory budget with zero compiler warnings/errors, then **33 passed / 0 failed** assertions in an isolated Linux network namespace. The actual admission decisions, operating system settings and choice of model are unchanged. Checked strict versus dynamic profiles, unavailable commit telemetry, mapped versus private estimates and message consistency.
+- Added matching xUnit coverage; the standard xUnit runner and native Windows/Corporate acceptance were **NOT RUN**. This does not refresh the critical coverage, package, or Windows validation gates.
