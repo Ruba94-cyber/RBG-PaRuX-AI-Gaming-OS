@@ -11,10 +11,9 @@ namespace PaRuX.Server.Tests;
 /// <summary>No peers or torrent network activity; DPAPI fixture runs on Windows.</summary>
 public sealed class NativeTorrentRecoveryStoreTests
 {
-    [Fact]
+    [WindowsFact("Requires Windows DPAPI for the encrypted resume manifest.")]
     public void Windows_resume_manifest_is_encrypted_and_requires_explicit_owner_resume()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string dir = Directory.CreateTempSubdirectory("parux-torrent-dpapi-").FullName;
         string path = Path.Combine(dir, "recovery.dpapi");
         try
@@ -40,10 +39,9 @@ public sealed class NativeTorrentRecoveryStoreTests
         finally { try { Directory.Delete(dir, recursive: true); } catch { } }
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows DPAPI for native recovery state.")]
     public void Native_job_restores_paused_without_network_and_redacts_private_tracker()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string dir = Directory.CreateTempSubdirectory("parux-torrent-resume-").FullName;
         try
         {
@@ -77,10 +75,9 @@ public sealed class NativeTorrentRecoveryStoreTests
         finally { try { Directory.Delete(dir, recursive: true); } catch { } }
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows DPAPI to reject tampered native recovery state.")]
     public void Tampered_encrypted_state_cannot_be_loaded_as_a_source()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string dir = Directory.CreateTempSubdirectory("parux-torrent-corrupt-").FullName;
         string path = Path.Combine(dir, "recovery.dpapi");
         try

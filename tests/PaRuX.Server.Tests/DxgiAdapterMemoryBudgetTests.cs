@@ -139,10 +139,9 @@ public sealed class DxgiAdapterMemoryBudgetTests
         Assert.Null(await provider.GetLatestForResourceGuardAsync(CancellationToken.None));
     }
 
-    [Fact]
+    [WindowsFact("Requires the native Windows DXGI adapter sampler; this test does not require an adapter sample.")]
     public void Real_dxgi_sampler_never_throws_and_reports_sane_values_when_present()
     {
-        if (!OperatingSystem.IsWindows()) return;
         foreach (GpuAdapterMemorySample s in new DxgiGpuMemorySampler().Sample())
         {
             Assert.True(s.BudgetBytes >= 0);

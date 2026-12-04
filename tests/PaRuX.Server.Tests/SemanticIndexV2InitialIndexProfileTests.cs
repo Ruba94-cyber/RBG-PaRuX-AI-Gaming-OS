@@ -23,10 +23,9 @@ public sealed class SemanticIndexV2InitialIndexProfileTests
 
     public SemanticIndexV2InitialIndexProfileTests(ITestOutputHelper output) => _output = output;
 
-    [Fact]
+    [BenchmarkOptInFact("PARUX_BENCH_5K")]
     public void Initial_index_of_5k_files_phase_profile()
     {
-        if (!string.Equals(Environment.GetEnvironmentVariable("PARUX_BENCH_5K"), "1", StringComparison.Ordinal)) return;
         (string digest, long ms, Dictionary<string, double> phases) = BuildAndDigest(5_000);
         _output.WriteLine($"PROFILE5K totalMs={ms} digest={digest}");
         // Recorded before the quadratic topology-row lookup was removed; the optimisation must not change the graph.

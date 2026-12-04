@@ -28,10 +28,9 @@ public sealed class ManagedListenerConnectedPeerTests
         Assert.False(ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy(1234, 50000, 0, (_, _, _) => Owners(0)));
     }
 
-    [Fact]
+    [WindowsFact("Requires the Windows native TCP owner table for the accepting process.")]
     public async Task Real_loopback_connection_resolves_to_the_accepting_process_on_windows()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         try

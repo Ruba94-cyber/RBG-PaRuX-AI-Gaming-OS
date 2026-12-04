@@ -18,10 +18,9 @@ public sealed class AppLocalNativeRuntimeTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows app-local native runtime PATH behavior.")]
     public void Core_folder_with_the_runtime_is_put_first_on_the_engine_path()
     {
-        if (!OperatingSystem.IsWindows()) return;
         File.WriteAllText(Path.Combine(_dir, "vcruntime140.dll"), "x");
         var psi = new ProcessStartInfo("llama-server.exe");
         psi.Environment["PATH"] = @"C:\Windows\System32;C:\Tools";
@@ -31,10 +30,9 @@ public sealed class AppLocalNativeRuntimeTests : IDisposable
         Assert.Equal(_dir + @";C:\Windows\System32;C:\Tools", psi.Environment["PATH"]);
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows app-local native runtime PATH behavior.")]
     public void Applying_twice_does_not_duplicate_the_entry()
     {
-        if (!OperatingSystem.IsWindows()) return;
         File.WriteAllText(Path.Combine(_dir, "vcruntime140.dll"), "x");
         var psi = new ProcessStartInfo("llama-server.exe");
         psi.Environment["PATH"] = @"C:\Windows\System32";
@@ -45,10 +43,9 @@ public sealed class AppLocalNativeRuntimeTests : IDisposable
         Assert.Equal(_dir + @";C:\Windows\System32", psi.Environment["PATH"]);
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows app-local native runtime PATH behavior.")]
     public void Installed_editions_without_an_app_local_runtime_keep_their_path()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var psi = new ProcessStartInfo("llama-server.exe");
         psi.Environment["PATH"] = @"C:\Windows\System32";
 
