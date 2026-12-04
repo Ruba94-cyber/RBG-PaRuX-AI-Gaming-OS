@@ -30,7 +30,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     // removal, until the worker has stopped touching the partial and sidecars.
     private readonly HashSet<GameDownloadJob> _transferWorkers = new();
     private readonly Dictionary<GameDownloadJob, HttpRetryEvidence> _httpRetryPaused = new();
-    private sealed record HttpRetryEvidence(long Length, DateTime LastWriteUtc, string Validator);
+    private sealed record HttpRetryEvidence(long Length, DateTime LastWriteUtc, string Validator, string PrefixDigest);
     private const string HttpRetryStageChanged = "The saved partial changed. PaRuX kept it untouched and did not resume.";
     private readonly HttpClient _http;
     private readonly Dictionary<string, IGameDownloadTransport> _transports = new(StringComparer.Ordinal);
@@ -309,7 +309,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         }
     }
 
-    /// <summary>Cancels a job and deletes its partial file, or removes a finished job from the history.</summary>
+    /// <summary>Cancels a job (retaining guarded retry staging) or removes a finished job from the history.</summary>
     public bool CancelOrRemove(string id)
     {
         lock (_gate)
@@ -462,7 +462,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             }
             else if (e.State == GameDownloadStates.Completed)
             {
-                _httpRetryPaused.Remove(e);
+                ForgetHttpRetryEvidence(e);
                 // Once the verified package has been published, a deployment
                 // failure must not erase or relabel that completed transfer.
                 if (e.AutoInstallPortable && e.InstallerRun is null &&
@@ -485,7 +485,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             }
             else if (failure is not null)
             {
-                _httpRetryPaused.Remove(e);
+                ForgetHttpRetryEvidence(e);
                 e.State = GameDownloadStates.Failed;
                 e.Reason = failure;
                 e.FinishedUtc = DateTime.UtcNow;
@@ -507,9 +507,17 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             }
             else
             {
-                // Interrupted: by the user, or because a game started. Either way the partial file is kept.
+                // Interrupted: by the user, or because a game started. A
+                // strict retry stays manual even when Gaming interrupted its proof.
                 e.State = GameDownloadStates.Paused;
-                e.Reason = e.UserPause ? "Paused by you." : "Paused while a game is running.";
+                if (directHttpResume && !e.UserPause)
+                {
+                    if (!_httpRetryPaused.ContainsKey(e) && ReadHttpRetryEvidence(e) is { } interrupted)
+                        _httpRetryPaused[e] = interrupted;
+                    e.UserPause = true;
+                    e.Reason = "Paused while a game is running. Click Resume afterwards to continue.";
+                }
+                else e.Reason = e.UserPause ? "Paused by you." : "Paused while a game is running.";
             }
             _transferWorkers.Remove(e);
             SaveHistory();
@@ -650,9 +658,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             if (!part.Exists || part.Length is <= 0 || part.Length > maximum ||
                 part.Length != e.BytesDone || (e.TotalBytes is long total && part.Length >= total) ||
                 !ResumeIdentityMatches(e) || ResumeValidator.Read(e.PartPath) is not { } tag ||
-                !transport.HasDirectValidator(e, tag))
+                !transport.TryGetOwnedPrefixDigest(e, tag, part.Length, out string? digest))
                 return null;
-            return new HttpRetryEvidence(part.Length, part.LastWriteTimeUtc, tag.Tag);
+            return new HttpRetryEvidence(part.Length, part.LastWriteTimeUtc, tag.Tag, digest!);
         }
         catch (Exception ex) when (ex is GameDownloadException or IOException or UnauthorizedAccessException)
         { return null; }
@@ -663,10 +671,20 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
 
     private void CleanCancellationStage(GameDownloadJob e)
     {
-        // If a saved retry slot changed hands, cancellation still removes the job but
-        // does not delete another file that appeared at its staging name.
-        if (RetryPausedStageStillMatches(e)) CleanPartial(e);
+        // Cancellation does not take a disk read lease under the queue lock.
+        // A guarded paused part might have received local edits without a metadata change.
+        if (_httpRetryPaused.ContainsKey(e))
+            e.Reason = "Cancelled by you. The saved partial was kept.";
+        else
+            CleanPartial(e);
+        ForgetHttpRetryEvidence(e);
+    }
+
+    private void ForgetHttpRetryEvidence(GameDownloadJob e)
+    {
         _httpRetryPaused.Remove(e);
+        if (e.Kind == GameDownloadKinds.Http && _transports.GetValueOrDefault(e.Kind) is HttpGameDownloadTransport transport)
+            transport.ForgetOwnedPrefix(e);
     }
 
     // ------------------------------------------------------------------ transfer
@@ -716,8 +734,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                     throw new GameDownloadPausedException(HttpRetryStageChanged);
             }
         }
+        string? directDigest = null;
         if (directHttpResume && transport is HttpGameDownloadTransport http)
-            await http.FetchAsync(context, directResume: true, ct).ConfigureAwait(false);
+            directDigest = await http.FetchAsync(context, directResume: true, ct).ConfigureAwait(false);
         else
             await transport.FetchAsync(context, ct).ConfigureAwait(false);
 
@@ -725,6 +744,8 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         if (new FileInfo(e.PartPath).Length > maxBytes)
             throw new GameDownloadException("The file is larger than the allowed maximum.");
         string sha = await HashFileAsync(e.PartPath, _gamingActive, ct).ConfigureAwait(false);
+        if (directHttpResume && !string.Equals(sha, directDigest, StringComparison.Ordinal))
+            throw new GameDownloadException("The resumed file changed before publication. PaRuX kept the file without publishing it.");
         if (e.ExpectedSha256 is not null && !string.Equals(sha, e.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
             throw new GameDownloadException("The file's SHA-256 does not match the expected value; it was deleted.");
 

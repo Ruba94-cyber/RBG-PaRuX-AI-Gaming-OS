@@ -240,6 +240,102 @@ public sealed class GameDownloadHttpRetryResumeTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_folder, "inert.bin")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_edited_prefix_with_the_same_length_and_timestamp_is_not_appended_or_removed(bool editInFlight)
+    {
+        byte[] replacement = Enumerable.Repeat((byte)42, PrefixSize).ToArray();
+        DateTime savedWriteTime = default;
+        void EditPrefix()
+        {
+            File.WriteAllBytes(Part, replacement);
+            File.SetLastWriteTimeUtc(Part, savedWriteTime);
+            Assert.Equal(savedWriteTime, File.GetLastWriteTimeUtc(Part));
+        }
+        using var handler = new Attempts((_, attempt) =>
+        {
+            if (attempt == 1) return FirstResponse();
+            if (attempt < 4) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            if (editInFlight) EditPrefix();
+            return RemainingResponse();
+        });
+        using var manager = Make(handler);
+        // No expected checksum: the new prefix ownership proof is what must refuse continuation.
+        var job = manager.Enqueue(new(Address, _folder));
+        Assert.Equal(GameDownloadStates.Paused, (await FinishedAttempt(manager)).State);
+        savedWriteTime = File.GetLastWriteTimeUtc(Part);
+        var sidecars = new[] { Part + ".identity", Part + ".validator" }.ToDictionary(path => path, File.ReadAllBytes);
+        if (!editInFlight) EditPrefix();
+
+        Assert.True(manager.Resume(job.Id));
+        var held = await FinishedAttempt(manager);
+        Assert.Equal(GameDownloadStates.Paused, held.State);
+        Assert.Contains("changed", held.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(replacement, await File.ReadAllBytesAsync(Part));
+        foreach (var (path, bytes) in sidecars) Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+        Assert.False(File.Exists(Path.Combine(_folder, "inert.bin")));
+        Assert.Equal(0, await manager.ResumeGamingPausedAsync(default));
+        Assert.True(manager.CancelOrRemove(job.Id));
+        Assert.Equal(replacement, await File.ReadAllBytesAsync(Part));
+        foreach (var (path, bytes) in sidecars) Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task Gaming_during_explicit_resume_preserves_the_prefix_without_automatic_restart()
+    {
+        bool gaming = false;
+        using var handler = new Attempts((_, attempt) =>
+        {
+            if (attempt == 1) return FirstResponse();
+            if (attempt < 4) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            gaming = true;
+            return RemainingResponse();
+        });
+        using var manager = Make(handler, () => gaming);
+        var job = manager.Enqueue(new(Address, _folder));
+        Assert.Equal(GameDownloadStates.Paused, (await FinishedAttempt(manager)).State);
+        Assert.True(manager.Resume(job.Id));
+        var held = await FinishedAttempt(manager);
+        Assert.Equal(GameDownloadStates.Paused, held.State);
+        Assert.Contains("Click Resume", held.Reason, StringComparison.Ordinal);
+        Assert.Equal(_payload[..PrefixSize], await File.ReadAllBytesAsync(Part));
+        Assert.False(File.Exists(Path.Combine(_folder, "inert.bin")));
+        gaming = false;
+        Assert.Equal(0, await manager.ResumeGamingPausedAsync(default));
+        Assert.Equal(4, handler.Count);
+    }
+
+    [Fact]
+    public async Task A_resumed_legacy_prefix_does_not_acquire_in_process_byte_proof()
+    {
+        var preexisting = new GameDownloadJob
+        {
+            Id = Guid.NewGuid().ToString("N"), Url = new Uri(Address), Directory = _folder, FileName = "inert.bin"
+        };
+        await File.WriteAllBytesAsync(Part, _payload[..PrefixSize]);
+        GameDownloadManager.WriteResumeIdentity(preexisting);
+        await File.WriteAllTextAsync(Part + ".validator", Tag);
+        const int Additional = 1024;
+        using var handler = new Attempts((request, attempt) =>
+        {
+            if (attempt != 1) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            Assert.Equal($"bytes={PrefixSize}-", request.Headers.Range?.ToString());
+            var content = new StreamContent(new EndedBody(_payload[PrefixSize..(PrefixSize + Additional)]));
+            content.Headers.ContentRange = new ContentRangeHeaderValue(PrefixSize, _payload.Length - 1, _payload.Length);
+            var partial = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+            partial.Headers.ETag = new EntityTagHeaderValue(Tag);
+            return partial;
+        });
+        using var manager = Make(handler);
+        var job = manager.Enqueue(new(Address, _folder));
+        var failed = await FinishedAttempt(manager);
+        Assert.Equal(GameDownloadStates.Failed, failed.State);
+        Assert.Equal(PrefixSize + Additional, failed.BytesDone);
+        Assert.Equal(_payload[..(PrefixSize + Additional)], await File.ReadAllBytesAsync(Part));
+        Assert.False(manager.Resume(job.Id));
+    }
+
     private HttpResponseMessage FirstResponse(string mode = "owned")
     {
         // Deliberately short but otherwise ordinary content: exact known prefix is produced by

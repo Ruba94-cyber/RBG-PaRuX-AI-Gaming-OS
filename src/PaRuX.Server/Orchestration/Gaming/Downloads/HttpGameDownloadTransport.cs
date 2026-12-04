@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming.Downloads;
@@ -10,15 +11,47 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
 {
     private const int MaxRedirects = 5;
     private readonly HttpClient _http;
-    private readonly ConditionalWeakTable<GameDownloadJob, EntityTagHeaderValue> _directValidators = new();
+    private readonly ConditionalWeakTable<GameDownloadJob, OwnedPrefix> _ownedPrefixes = new();
+
+    // Only the transfer worker mutates a job's proof. Resumability does not confer ownership
+    // on preexisting files or on bytes a failed write might have partially staged.
+    private sealed class OwnedPrefix(EntityTagHeaderValue tag) : IDisposable
+    {
+        private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        internal EntityTagHeaderValue Tag { get; } = tag;
+        internal long Length { get; private set; }
+
+        internal void RecordWritten(ReadOnlySpan<byte> bytes)
+        {
+            _hash.AppendData(bytes);
+            Length += bytes.Length;
+        }
+
+        internal byte[] Digest() => _hash.GetCurrentHash();
+        public void Dispose() => _hash.Dispose();
+    }
 
     // Still participates in the ordinary bounded retry loop. Only the real HTTP transport
     // marks network/status failures; local staging, hashing and publication I/O stay terminal.
     internal sealed class TransientFailure(Exception? inner = null, HttpStatusCode? status = null)
         : HttpRequestException("The HTTP transfer was interrupted.", inner, status);
 
-    internal bool HasDirectValidator(GameDownloadJob job, EntityTagHeaderValue tag) =>
-        _directValidators.TryGetValue(job, out var known) && known.Equals(tag);
+    internal bool TryGetOwnedPrefixDigest(GameDownloadJob job, EntityTagHeaderValue tag, long length, out string? digest)
+    {
+        var prefix = KnownPrefix(job, tag, length);
+        digest = prefix is null ? null : Convert.ToHexStringLower(prefix.Digest());
+        return digest is not null;
+    }
+
+    private OwnedPrefix? KnownPrefix(GameDownloadJob job, EntityTagHeaderValue? tag, long length) =>
+        _ownedPrefixes.TryGetValue(job, out var prefix) && prefix.Length == length && prefix.Tag.Equals(tag)
+            ? prefix : null;
+
+    internal void ForgetOwnedPrefix(GameDownloadJob job)
+    {
+        if (_ownedPrefixes.TryGetValue(job, out var prefix) && _ownedPrefixes.Remove(job))
+            prefix.Dispose();
+    }
 
     public HttpGameDownloadTransport(HttpClient http) => _http = http;
 
@@ -27,7 +60,7 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
     public Task FetchAsync(GameDownloadTransferContext context, CancellationToken ct) =>
         FetchAsync(context, directResume: false, ct);
 
-    internal async Task FetchAsync(GameDownloadTransferContext context, bool directResume, CancellationToken ct)
+    internal async Task<string?> FetchAsync(GameDownloadTransferContext context, bool directResume, CancellationToken ct)
     {
         GameDownloadJob e = context.Job;
         Uri url = e.Url ?? throw new GameDownloadException("Enter a valid web address.");
@@ -42,7 +75,7 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
         // different URL or checksum, even when its server happens to accept Range.
         bool sourceMatches = existing > 0 && GameDownloadManager.ResumeIdentityMatches(e);
         if (directResume && (!sourceMatches || ResumeValidator.Read(e.PartPath) is not { } savedTag ||
-            !HasDirectValidator(e, savedTag)))
+            KnownPrefix(e, savedTag, existing) is null))
             throw new GameDownloadPausedException("The saved partial changed. PaRuX kept it untouched and did not resume.");
         if (existing > 0 && !sourceMatches)
         {
@@ -51,7 +84,7 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
         }
         if (existing == 0)
         {
-            _directValidators.Remove(e);
+            ForgetOwnedPrefix(e);
             GameDownloadManager.WriteResumeIdentity(e);
         }
         GameDownloadManager.EnsureSafeDownloadPaths(e);
@@ -109,10 +142,8 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
         }
         if (!resumed)
         {
-            _directValidators.Remove(e);
+            ForgetOwnedPrefix(e);
             ResumeValidator.Write(e.PartPath, response.Headers.ETag);
-            if (!redirected && response.Headers.ETag is { IsWeak: false } tag)
-                _directValidators.Add(e, tag);
         }
 
         long? total = resumed
@@ -121,29 +152,85 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
         if (total is > 0 && total > context.MaxFileBytes) throw new GameDownloadException("The file is larger than the allowed maximum.");
         long needed = (total ?? 0) - existing;
         if (needed > 0 && context.FreeBytes(e.Directory) < needed + GameDownloadManager.FreeSpaceMarginBytes) throw new GameDownloadException("Not enough free disk space.");
+        GameDownloadManager.EnsureSafeDownloadPaths(e);
+        OwnedPrefix? proof = resumed && !redirected ? KnownPrefix(e, validator, existing) : null;
+        if (directResume && proof is null)
+            throw new GameDownloadPausedException("The saved partial's ownership could not be verified. No bytes were changed.");
+
+        // Open for read/write only when validating our own prefix; the same handle is
+        // used for both verification and append. Existing ordinary unproven resumes still
+        // work, but cannot be promoted to the stricter manual retry lane.
+        await using var target = proof is not null
+            ? new FileStream(e.PartPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 1 << 16, useAsync: true)
+            : new FileStream(e.PartPath, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, useAsync: true);
+        if (proof is not null)
+        {
+            bool verified = await VerifyPrefixAsync(target, proof, context.GamingActive, ct).ConfigureAwait(false);
+            if (!verified)
+            {
+                if (directResume)
+                    throw new GameDownloadPausedException("The saved partial's bytes changed. PaRuX kept the file untouched and did not resume.");
+                ForgetOwnedPrefix(e); // Preserve ordinary behavior but never claim ownership of different bytes.
+                proof = null;
+            }
+            target.Seek(0, SeekOrigin.End);
+        }
+        else if (!resumed && !redirected && response.Headers.ETag is { IsWeak: false } tag)
+        {
+            proof = new OwnedPrefix(tag);
+            _ownedPrefixes.Add(e, proof);
+        }
+        else ForgetOwnedPrefix(e);
+        ThrowIfInterrupted(context.GamingActive, ct);
         context.Report(existing, total);
 
-        GameDownloadManager.EnsureSafeDownloadPaths(e);
-        await using (var target = new FileStream(e.PartPath, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, useAsync: true))
-        await using (Stream source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+        await using Stream source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var buffer = new byte[1 << 16];
+        long written = existing;
+        int read;
+        while ((read = await ReadNetworkBodyAsync(source, buffer, redirected, ct).ConfigureAwait(false)) > 0)
         {
-            var buffer = new byte[1 << 16];
-            long written = existing;
-            int read;
-            while ((read = await ReadNetworkBodyAsync(source, buffer, redirected, ct).ConfigureAwait(false)) > 0)
-            {
-                if (context.GamingActive()) throw new OperationCanceledException(); // no transfer competes with a game
-                written += read;
-                if (written > context.MaxFileBytes) throw new GameDownloadException("The file is larger than the allowed maximum.");
-                await context.Throttle(read, ct).ConfigureAwait(false);
-                await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                context.Report(written, null);
-            }
-            await target.FlushAsync(ct).ConfigureAwait(false);
-            if (total is not null && written != total)
-                throw !redirected && written < total ? new TransientFailure()
-                    : new HttpRequestException("The received file did not match its expected length.");
+            ThrowIfInterrupted(context.GamingActive, ct);
+            written += read;
+            if (written > context.MaxFileBytes) throw new GameDownloadException("The file is larger than the allowed maximum.");
+            await context.Throttle(read, ct).ConfigureAwait(false);
+            ThrowIfInterrupted(context.GamingActive, ct);
+            await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            proof?.RecordWritten(buffer.AsSpan(0, read));
+            context.Report(written, null);
         }
+        await target.FlushAsync(ct).ConfigureAwait(false);
+        if (total is not null && written != total)
+            throw !redirected && written < total ? new TransientFailure()
+                : new HttpRequestException("The received file did not match its expected length.");
+        return directResume && proof is not null ? Convert.ToHexStringLower(proof.Digest()) : null;
+    }
+
+    private static async Task<bool> VerifyPrefixAsync(FileStream target, OwnedPrefix proof, Func<bool> gamingActive, CancellationToken ct)
+    {
+        ThrowIfInterrupted(gamingActive, ct);
+        if (target.Length != proof.Length) return false;
+        using var verifier = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        // Fixed memory and read at most the byte count accepted under the job limit.
+        var buffer = new byte[1 << 16];
+        long remaining = proof.Length;
+        while (remaining > 0)
+        {
+            ThrowIfInterrupted(gamingActive, ct);
+            int read = await target.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), ct).ConfigureAwait(false);
+            if (read == 0) return false;
+            verifier.AppendData(buffer.AsSpan(0, read));
+            remaining -= read;
+        }
+        ThrowIfInterrupted(gamingActive, ct);
+        return target.Length == proof.Length &&
+            CryptographicOperations.FixedTimeEquals(verifier.GetHashAndReset(), proof.Digest());
+    }
+
+    private static void ThrowIfInterrupted(Func<bool> gamingActive, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (gamingActive()) throw new OperationCanceledException(); // no transfer competes with a game
     }
 
     private static bool HasExactResumeRange(HttpContentHeaders headers, long existing, long? expectedTotal) =>
@@ -185,7 +272,7 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
                 response.Dispose();
                 if (directResume)
                     throw new GameDownloadPausedException("The server redirected the transfer. The saved partial was kept; the download did not continue.");
-                _directValidators.Remove(job); // do not attribute redirected content to the original URL
+                ForgetOwnedPrefix(job); // do not attribute redirected content to the original URL
                 Uri next = location.IsAbsoluteUri ? location : new Uri(current, location);
                 GameDownloadManager.ValidateUrl(next.ToString()); // every hop obeys the same rules: no downgrade, no credentials
                 current = next;
