@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -46,6 +47,125 @@ FINISH_LOG = re.compile(r"^(Passed!|Failed!) +-[ ]+Failed: +([0-9]+), Passed: +(
 def require(flag, message):
     if not flag:
         raise ValueError(message)
+
+
+# This observation is deliberately strict. It neither creates nor owns a network namespace.
+OFFLINE_PROC = {
+    "devices": Path("/proc/net/dev"),
+    "ipv4": Path("/proc/net/route"),
+    "ipv6": Path("/proc/net/ipv6_route"),
+    "fib": Path("/proc/net/fib_trie"),
+    "loopback_flags": Path("/sys/class/net/lo/flags"),
+}
+MAX_OFFLINE_OBSERVATION = 64 * 1024
+OFFLINE_READY = "OBSERVED_LOOPBACK_ONLY"
+
+
+def read_kernel_observation(path):
+    # procfs file size is commonly reported as zero: bound the actual read, not stat().
+    with path.open("rb") as stream:
+        return stream.read(MAX_OFFLINE_OBSERVATION + 1)
+
+
+def offline_preflight(read=read_kernel_observation, platform=None):
+    """Observe bounded local kernel text only; never bind, connect, resolve or launch a tool."""
+    if (sys.platform if platform is None else platform) != "linux":
+        return {"status": "BLOCKED", "reason": "Linux kernel network state is unavailable"}
+
+    def evidence(key):
+        try:
+            raw = read(OFFLINE_PROC[key])
+            require(bool(raw) and len(raw) <= MAX_OFFLINE_OBSERVATION and
+                    re.fullmatch(rb"[\t\n\r -~]+", raw) is not None, "malformed or over-budget data")
+            return raw.decode("ascii")
+        except (OSError, ValueError):
+            raise ValueError(f"{key} observation unavailable, malformed or over budget") from None
+
+    try:
+        devices = evidence("devices").splitlines()
+        require(len(devices) >= 3 and [field.strip() for field in devices[0].split("|")] ==
+                ["Inter-", "Receive", "Transmit"] and devices[1].split() ==
+                ("face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs "
+                 "drop fifo colls carrier compressed").split(), "unrecognized interface table")
+        names = []
+        for line in devices[2:]:
+            name, colon, counters = line.strip().partition(":")
+            fields = counters.split()
+            require(colon == ":" and bool(name) and len(fields) == 16 and
+                    all(re.fullmatch(r"[0-9]{1,20}", field) for field in fields), "unrecognized interface record")
+            names.append(name)
+        require(names == ["lo"], "expected exactly one interface: lo")
+
+        routes4 = evidence("ipv4").splitlines()
+        require(routes4[0].split() == "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT".split(),
+                "unrecognized IPv4 route table")
+        for line in routes4[1:]:
+            fields = line.split()
+            require(len(fields) == 11 and all(re.fullmatch(r"[0-9A-Fa-f]{8}", fields[i]) for i in (1, 2, 7))
+                    and re.fullmatch(r"[0-9A-Fa-f]{1,8}", fields[3]) and
+                    all(re.fullmatch(r"[0-9]{1,20}", fields[i]) for i in (4, 5, 6, 8, 9, 10)),
+                    "unrecognized IPv4 route")
+            require(fields[0] == "lo" and int(fields[2], 16) == 0, "external interface or gateway in IPv4 routes")
+            address = int(fields[1], 16).to_bytes(4, "little")
+            mask = int(fields[7], 16).to_bytes(4, "little")
+            try:
+                network = ipaddress.IPv4Network((str(ipaddress.IPv4Address(address)), str(ipaddress.IPv4Address(mask))))
+            except ValueError:
+                raise ValueError("unrecognized IPv4 route prefix") from None
+            require(network.subnet_of(ipaddress.IPv4Network("127.0.0.0/8")), "default or non-loopback IPv4 route")
+
+        routes6 = evidence("ipv6").splitlines()
+        for line in routes6:
+            fields = line.split()
+            require(len(fields) == 10 and all(re.fullmatch(r"[0-9a-f]{32}", fields[i]) for i in (0, 2, 4))
+                    and all(re.fullmatch(r"[0-9a-f]{2}", fields[i]) for i in (1, 3)) and
+                    all(re.fullmatch(r"[0-9a-f]{8}", fields[i]) for i in (5, 6, 7, 8)),
+                    "unrecognized IPv6 route")
+            require(fields[9] == "lo" and all(int(fields[i], 16) == 0 for i in (2, 3, 4)),
+                    "external interface, source prefix or gateway in IPv6 routes")
+            dest, prefix, metric, flags = (int(fields[i], 16) for i in (0, 1, 5, 8))
+            # Linux emits a reject/nonexthop sentinel for ::/0 even in an empty namespace.
+            # Only this exact non-routing placeholder is acceptable; an active default is not.
+            if (dest, prefix, metric, flags) == (0, 0, 0xffffffff, 0x00200200):
+                continue
+            require(dest == 1 and prefix == 128, "default or non-loopback IPv6 route")
+
+        table = None
+        leaf = None
+        ipv4_local_address = False
+        for line in evidence("fib").splitlines():
+            if line in {"Main:", "Local:"}:
+                table, leaf = line, None
+                continue
+            require(table is not None, "unrecognized IPv4 forwarding table")
+            route_node = re.fullmatch(r"\s*[+|]-- ([0-9.]+)(?:/([0-9]{1,2}) [0-9]+ [0-9]+ [0-9]+)?", line)
+            if route_node is not None:
+                try:
+                    network = ipaddress.IPv4Network((route_node[1], int(route_node[2] or 32)))
+                except ValueError:
+                    raise ValueError("unrecognized IPv4 forwarding prefix") from None
+                require(network.subnet_of(ipaddress.IPv4Network("127.0.0.0/8")), "non-loopback IPv4 forwarding prefix")
+                leaf = route_node[1] if route_node[2] is None else None
+                continue
+            require(leaf is not None and
+                    re.fullmatch(r"\s*/(?:[0-9]|[12][0-9]|3[0-2]) (?:host LOCAL|link BROADCAST|host UNICAST)", line),
+                    "unrecognized IPv4 forwarding leaf")
+            if table == "Local:" and leaf == "127.0.0.1" and line.strip() == "/32 host LOCAL":
+                ipv4_local_address = True
+        require(ipv4_local_address, "no local IPv4 loopback address in forwarding evidence")
+
+        flags = evidence("loopback_flags").strip()
+        require(re.fullmatch(r"0x[0-9a-fA-F]{1,8}", flags) is not None, "unrecognized loopback flags")
+        require(int(flags, 16) & 0x9 == 0x9, "lo is not both up and identified as a loopback interface")
+    except ValueError as error:
+        return {"status": "BLOCKED", "reason": str(error)}
+    return {"status": OFFLINE_READY, "reason": "only active IPv4 loopback and no external network route observed"}
+
+
+def require_offline_observation():
+    result = offline_preflight()
+    require(result["status"] == OFFLINE_READY, "offline preflight BLOCKED: " + result["reason"])
+    return result
 
 
 def display_method(display):
@@ -469,6 +589,9 @@ def merge_batches(paths, repo, commit, assembly_sha256, mvc_manifest_sha256, row
 
 def run(args):
     require(sys.platform == "linux", "this harness supports Linux only")
+    # Existing evidence can be merged without starting any test process. Discovery itself
+    # loads assemblies, so even the dry plan must pass this observation before tool execution.
+    offline = None if args.merge_evidence else require_offline_observation()
     os.umask(0o077)
     repo = args.checkout.resolve(strict=True)
     pwsh_profile = requested_pwsh(args.pwsh, args.pwsh_sha256)
@@ -511,7 +634,7 @@ def run(args):
                "suite_result": "ABORT", "discovery_complete": False, "all_discovered_rows_accounted": False,
                "successful_suite_complete": False, "schema": BATCH_SCHEMA,
                "environment_profile": ENVIRONMENT_PROFILE, "batch_id": uuid.uuid4().hex,
-               "checkout": str(repo), "start_shard": args.start_shard, "rows_per_shard": args.rows_per_shard,
+               "offline_preflight": offline, "checkout": str(repo), "start_shard": args.start_shard, "rows_per_shard": args.rows_per_shard,
                "selection": "class" if args.only_class else "plan", "shards": []}
     def save():
         summary_path.write_text(json.dumps(overall, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -521,6 +644,7 @@ def run(args):
         list_phase = work / "discover"
         list_phase.mkdir(mode=0o700)
         common = [str(dotnet), "test", str(repo / PROJECT), "-c", "Release", "--no-build", "--no-restore"]
+        require_offline_observation()
         result = process([*common, "--list-tests"], list_phase, harness_env(dotnet, list_phase, repo, pwsh_profile),
                          list_phase / "run.log", min(args.timeout, 120))
         overall["discovery_process"] = result
@@ -562,6 +686,7 @@ def run(args):
                         "status": "ABORT"}
                 overall["shards"].append(item)
                 save()
+                require_offline_observation()
                 timing = process([*common, "--filter", expression, "--logger", "trx;LogFileName=result.trx",
                                   "--results-directory", str(phase)], phase, harness_env(dotnet, phase, repo, pwsh_profile),
                                  phase / "run.log", min(args.timeout, max(0.001, time_limit - time.monotonic())))
@@ -594,13 +719,16 @@ def run(args):
         return 1
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkout", type=Path, required=True)
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--offline-preflight", action="store_true",
+                        help="read Linux interface, route and loopback evidence only; never starts tools")
+    parser.add_argument("--checkout", type=Path)
     parser.add_argument("--dotnet", type=Path)
-    parser.add_argument("--commit", required=True)
-    parser.add_argument("--assembly-sha256", required=True)
-    parser.add_argument("--mvc-manifest-sha256", required=True)
+    parser.add_argument("--commit")
+    parser.add_argument("--assembly-sha256")
+    parser.add_argument("--mvc-manifest-sha256")
     parser.add_argument("--pwsh", type=Path)
     parser.add_argument("--pwsh-sha256")
     parser.add_argument("--run", action="store_true")
@@ -612,8 +740,18 @@ def main():
     parser.add_argument("--timeout", type=int, default=240)
     parser.add_argument("--wall-time", type=int, default=1800)
     parser.add_argument("--evidence-mib", type=int, default=384)
+    args = parser.parse_args(argv)
+    if args.offline_preflight:
+        if argv != ["--offline-preflight"]:
+            parser.error("--offline-preflight is standalone and takes no other arguments")
+        result = offline_preflight()
+        print(json.dumps(result, sort_keys=True))
+        return 0 if result["status"] == OFFLINE_READY else 1
+    for name in ("checkout", "commit", "assembly_sha256", "mvc_manifest_sha256"):
+        if getattr(args, name) is None:
+            parser.error("--" + name.replace("_", "-") + " is required outside --offline-preflight")
     try:
-        return run(parser.parse_args())
+        return run(args)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"ABORT: {error}", file=sys.stderr)
         return 1

@@ -477,5 +477,81 @@ class ShardEvidence(unittest.TestCase):
         self.assertTrue((root / "sleep.log").is_file())
 
 
+class OfflinePreflightTests(unittest.TestCase):
+    # Pure local-kernel snapshots; no subprocess, socket, or live procfs fixture needed.
+    DEVICE_HEAD = (b"Inter-| Receive | Transmit\n"
+                   b" face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n")
+    ZERO = b"00000000000000000000000000000000"
+    V4_HEAD = b"Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\n"
+
+    def snapshot(self):
+        return {
+            "devices": self.DEVICE_HEAD + b" lo:" + b" 0" * 16 + b"\n",
+            "ipv4": self.V4_HEAD,
+            "ipv6": self.ZERO + b" 00 " + self.ZERO + b" 00 " + self.ZERO +
+                    b" ffffffff 00000001 00000000 00200200 lo\n" +
+                    self.ZERO[:-1] + b"1 80 " + self.ZERO + b" 00 " + self.ZERO +
+                    b" 00000000 00000002 00000000 80200001 lo\n",
+            "fib": b"Main:\n  +-- 127.0.0.0/8 2 0 2\n     |-- 127.0.0.1\n        /32 host LOCAL\n"
+                   b"Local:\n  +-- 127.0.0.0/8 2 0 2\n     |-- 127.0.0.1\n        /32 host LOCAL\n",
+            "loopback_flags": b"0x9\n",
+        }
+
+    def observe(self, snapshots, platform="linux"):
+        def read(path):
+            label = next(key for key, candidate in shards.OFFLINE_PROC.items() if candidate == path)
+            if label not in snapshots:
+                raise PermissionError("fixture unreadable")
+            return snapshots[label]
+        return shards.offline_preflight(read, platform)
+
+    def test_explicitly_up_loopback_only_and_rejected_ipv6_placeholder_is_an_observation(self):
+        self.assertEqual(shards.OFFLINE_READY, self.observe(self.snapshot())["status"])
+
+    def test_any_other_interface_blocks_even_without_routes_or_traffic(self):
+        snapshot = self.snapshot()
+        snapshot["devices"] += b" eth0:" + b" 0" * 16 + b"\n"
+        self.assertEqual("BLOCKED", self.observe(snapshot)["status"])
+
+    def test_ipv4_default_or_other_route_and_active_ipv6_default_are_blocked(self):
+        clean = self.snapshot()
+        examples = (
+            ("ipv4", clean["ipv4"] + b"lo 00000000 00000000 0001 0 0 0 00000000 0 0 0\n"),
+            ("ipv4", clean["ipv4"] + b"lo 0000000A 00000000 0001 0 0 0 000000FF 0 0 0\n"),
+            ("ipv4", clean["ipv4"] + b"eth0 0000007F 00000000 0001 0 0 0 000000FF 0 0 0\n"),
+            ("ipv6", clean["ipv6"].replace(b"00200200 lo", b"00000001 lo")),
+            ("ipv6", clean["ipv6"].replace(b"80200001 lo", b"80200001 tun0")),
+            ("fib", clean["fib"].replace(b"127.0.0.0/8", b"0.0.0.0/0")),
+        )
+        for field, hostile in examples:
+            with self.subTest(field=field):
+                self.assertEqual("BLOCKED", self.observe({**clean, field: hostile})["status"])
+
+    def test_missing_down_unreadable_or_unrecognized_observations_fail_closed(self):
+        clean = self.snapshot()
+        for field in clean:
+            with self.subTest(field=field):
+                self.assertEqual("BLOCKED", self.observe({k: v for k, v in clean.items() if k != field})["status"])
+        for sample in (b"0x8\n", b"0x1\n", b"not flags", b"0x9\n" + b" " * shards.MAX_OFFLINE_OBSERVATION):
+            self.assertEqual("BLOCKED", self.observe({**clean, "loopback_flags": sample})["status"])
+        for fib in (clean["fib"].replace(b"127.0.0.1", b"127.0.0.2"), b"Kernel changed shape\n"):
+            self.assertEqual("BLOCKED", self.observe({**clean, "fib": fib})["status"])
+        self.assertEqual("BLOCKED", self.observe(clean, "win32")["status"])
+
+    def test_standalone_preflight_dispatch_never_enters_discovery_or_merge(self):
+        for status, exit_code in ((shards.OFFLINE_READY, 0), ("BLOCKED", 1)):
+            with self.subTest(status=status), patch.object(shards, "offline_preflight",
+                    return_value={"status": status, "reason": "synthetic"}), \
+                    patch.object(shards, "run", side_effect=AssertionError("must not dispatch")), \
+                    patch("builtins.print") as output:
+                self.assertEqual(exit_code, shards.main(["--offline-preflight"]))
+                self.assertEqual(status, json.loads(output.call_args.args[0])["status"])
+        with patch.object(shards, "offline_preflight", side_effect=AssertionError("must reject mixed mode")), \
+                patch.object(shards, "run", side_effect=AssertionError("must not dispatch")), \
+                patch("sys.stderr"), self.assertRaises(SystemExit) as result:
+            shards.main(["--offline-preflight", "--run"])
+        self.assertEqual(2, result.exception.code)
+
+
 if __name__ == "__main__":
     unittest.main()

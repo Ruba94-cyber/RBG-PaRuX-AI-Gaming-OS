@@ -11,6 +11,33 @@ The script requires both `PaRuX.Server.Tests.dll` and
 `MvcTestingAppManifest.json` under
 `tests/PaRuX.Server.Tests/bin/Release/net10.0/`.
 
+## Read-only offline prerequisite
+
+```bash
+python3 tools/validation-runs/managed-linux-shards/run.py --offline-preflight
+```
+
+This standalone flag needs no checkout, .NET binary, assembly hash, or PowerShell.
+It reads bounded Linux kernel text for the interface table (`/proc/net/dev`),
+IPv4/IPv6 routes, the IPv4 forwarding table, and loopback flags
+(`/sys/class/net/lo/flags`). It does **not** create a socket, bind to loopback,
+resolve a hostname, launch any process, or write an evidence file. It prints a
+small JSON result: **`OBSERVED_LOOPBACK_ONLY`** (exit 0) means only an active
+IPv4 loopback and no external route was observed; **`BLOCKED`** (exit 1) means
+the host could not establish that prerequisite. A second interface, a default
+route or gateway, missing/unreadable/over-budget data, and no known usable
+loopback all fail closed. The exact Linux IPv6 rejected-default placeholder
+on `lo` is not an active route and is not by itself a blocker.
+
+Discovery and test execution are gated by this observation before tool launch,
+including each shard; there is no bypass flag. **Evidence merging** does not
+launch tests and is not gated by live network state. The observation cannot
+guarantee that network state remains unchanged, that kernel interfaces are
+honest in an untrusted mount setup, that a socket can actually bind, or that
+other mechanisms cannot communicate. This is not a network sandbox, proof
+against all egress, Windows acceptance, or authorization to retry a rejected
+run. Only use execution modes in an independently approved, isolated host.
+
 ```bash
 python3 tools/validation-runs/managed-linux-shards/run.py \
   --checkout /path/to/clean/parux \
@@ -55,7 +82,7 @@ and [VSTest's telemetry opt-in](https://github.com/microsoft/vstest/blob/main/sr
 These settings are defense in depth, not proof of denied egress anywhere in
 the process tree.
 
-Use this tool on an approved offline execution host: these checks protect
+Use this tool on an approved isolated execution host: these checks protect
 the MVC source-content binding, not a general filesystem or network sandbox
 for arbitrary test code. They do not certify unrelated dependencies or
 prevent test code from making its own explicit path choices. No OS policy,
