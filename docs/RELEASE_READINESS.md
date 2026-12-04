@@ -22,6 +22,11 @@ plan records the later signed 4.10.0 release, which does not certify subsequent 
 python3 tools/release-readiness-dashboard.py docs/release-evidence.json
 ```
 
+Exit 0 means verified on the supplied ledger, 1 means valid but incomplete,
+and 2 means invalid evidence. The CLI refuses ambiguous duplicate JSON keys,
+invalid Unicode, non-finite numbers and inputs beyond the size or nesting
+bounds, without producing a dashboard for invalid input.
+
 The current ledger links additional [canonical mandatory gates](REQUIREMENTS_TRACEABILITY_MATRIX.md#canonical-candidate-gates-best-in-class-tranche), but is not a counted baseline. Before marking
 it frozen, reconcile the complete mandatory list against the canonical plan
 and scope decisions. Use one check per requirement, gap or test, mark

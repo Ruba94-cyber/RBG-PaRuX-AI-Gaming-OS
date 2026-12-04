@@ -1,4 +1,8 @@
 from pathlib import Path
+import json
+import subprocess
+import sys
+import tempfile
 import runpy
 import unittest
 
@@ -22,6 +26,56 @@ def complete():
 
 
 class ReadinessDashboardTests(unittest.TestCase):
+    def run_ledger_cli(self, content):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ledger.json"
+            path.write_text(content, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "release-readiness-dashboard.py"), str(path)],
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_cli_rejects_shadowed_top_level_scope_and_nested_verdict(self):
+        raw = json.dumps(complete())
+        shadowed_scope = raw.replace('"scopeFrozen": true', '"scopeFrozen": false, "scopeFrozen": true', 1)
+        shadowed_verdict = raw.replace('"status": "PASS"', '"status": "FAIL", "status": "PASS"', 1)
+        for text in (shadowed_scope, shadowed_verdict):
+            with self.subTest(text=text):
+                result = self.run_ledger_cli(text)
+                self.assertEqual(2, result.returncode)
+                self.assertEqual("", result.stdout)
+                self.assertIn("duplicate JSON property", result.stderr)
+
+    def test_cli_rejects_nonfinite_values_and_unusable_text(self):
+        raw = json.dumps(complete())
+        for malformed, message in (
+            (raw[:-1] + ', "extra": NaN}', "non-finite JSON number"),
+            (raw.replace("coverage report", r"\udc00"), "Unicode"),
+            (raw[:-1] + ', "extra": 1e999}', "non-finite JSON number"),
+            ("[" * 70 + "null" + "]" * 70, "JSON nesting"),
+        ):
+            with self.subTest(message=message):
+                result = self.run_ledger_cli(malformed)
+                self.assertEqual(2, result.returncode)
+                self.assertEqual("", result.stdout)
+                self.assertIn(message, result.stderr)
+
+    def test_cli_bounds_byte_count_and_ignores_braces_inside_valid_strings(self):
+        ledger = complete()
+        ledger["checks"][0]["evidence"] = 'quoted " slash \\ ' + '{[' * 70
+        self.assertEqual(0, self.run_ledger_cli(json.dumps(ledger)).returncode)
+        result = self.run_ledger_cli(json.dumps(ledger) + " " * TOOL["MAX_LEDGER_BYTES"])
+        self.assertEqual(2, result.returncode)
+        self.assertIn("byte limit", result.stderr)
+
+    def test_cli_keeps_incomplete_distinct_from_invalid_and_ready(self):
+        for frozen, expected in ((True, 0), (False, 1)):
+            ledger = complete()
+            ledger["scopeFrozen"] = frozen
+            result = self.run_ledger_cli(json.dumps(ledger))
+            self.assertEqual(expected, result.returncode)
+            self.assertEqual(frozen, json.loads(result.stdout)["scopeFrozen"])
+
     def test_all_passing_checks_cannot_replace_critical_branch_evidence(self):
         ledger = complete()
         del ledger["criticalBranchCoverage"]

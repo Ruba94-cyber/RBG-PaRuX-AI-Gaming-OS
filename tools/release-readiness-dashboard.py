@@ -3,8 +3,10 @@
 import argparse
 from collections import Counter
 import json
+import math
 from pathlib import Path
 import re
+import sys
 
 GATES = (
     "requirements", "gap_closure", "mandatory_tests", "ai", "gaming", "corporate",
@@ -13,6 +15,79 @@ GATES = (
 STATES = {"PASS", "FAIL", "NOT RUN", "BLOCKED", "NOT APPLICABLE"}
 SHA = re.compile(r"[0-9a-f]{40}")
 MINIMUM_CRITICAL_BRANCH_PERCENT = 90
+MAX_LEDGER_BYTES = 16 * 1024 * 1024
+MAX_LEDGER_DEPTH = 64
+
+
+def strict_json_object(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("duplicate JSON property")
+        result[key] = value
+    return result
+
+
+def reject_nonfinite(_token):
+    raise ValueError("non-finite JSON number")
+
+
+def bound_json_depth(data):
+    # Check before handing the input to the recursive JSON decoder. Structural
+    # bytes inside strings (including escaped quotes) are not members.
+    depth, quoted, escaped = 0, False, False
+    for byte in data:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif byte == 92:
+                escaped = True
+            elif byte == 34:
+                quoted = False
+        elif byte == 34:
+            quoted = True
+        elif byte in (91, 123):
+            depth += 1
+            if depth > MAX_LEDGER_DEPTH:
+                raise ValueError("JSON nesting exceeds the ledger limit")
+        elif byte in (93, 125):
+            depth -= 1
+            if depth < 0:
+                raise ValueError("invalid JSON structure")
+
+
+def read_ledger(path):
+    with path.open("rb") as file:
+        data = file.read(MAX_LEDGER_BYTES + 1)
+    if len(data) > MAX_LEDGER_BYTES:
+        raise ValueError("ledger exceeds byte limit")
+    bound_json_depth(data)
+    try:
+        ledger = json.loads(
+            data.decode("utf-8"), object_pairs_hook=strict_json_object,
+            parse_constant=reject_nonfinite,
+        )
+        # The decoder accepts isolated escaped UTF-16 surrogates. Refuse them
+        # anywhere in the ledger, including fields not printed by the dashboard.
+        def validate(value):
+            if isinstance(value, str):
+                value.encode("utf-8")
+            elif isinstance(value, dict):
+                for key, child in value.items():
+                    key.encode("utf-8")
+                    validate(child)
+            elif isinstance(value, list):
+                for child in value:
+                    validate(child)
+            elif isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("non-finite JSON number")
+
+        validate(ledger)
+    except UnicodeError as error:
+        raise ValueError("invalid Unicode in evidence JSON") from error
+    except RecursionError as error:
+        raise ValueError("JSON nesting exceeds the parser limit") from error
+    return ledger
 
 
 def percentage(passed, total):
@@ -167,8 +242,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ledger", type=Path, help="Candidate evidence JSON")
     args = parser.parse_args()
-    with args.ledger.open(encoding="utf-8") as file:
-        dashboard = evaluate(json.load(file))
+    try:
+        dashboard = evaluate(read_ledger(args.ledger))
+    except OSError:
+        print("Invalid evidence ledger: input could not be read.", file=sys.stderr)
+        return 2
+    except ValueError as error:
+        print(f"Invalid evidence ledger: {error}", file=sys.stderr)
+        return 2
     print(json.dumps(dashboard, indent=2, ensure_ascii=False))
     return 0 if dashboard["releaseReadiness"].startswith("VERIFIED") else 1
 
