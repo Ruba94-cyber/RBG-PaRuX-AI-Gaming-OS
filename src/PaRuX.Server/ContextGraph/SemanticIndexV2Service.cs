@@ -324,6 +324,7 @@ ON CONFLICT(alias) DO UPDATE SET
         {
             snapshot.RequireCurrent();
             using SqliteConnection connection = Open();
+            RefuseLegacySyncForFreshIntent(connection, repository.Alias, root, cancellationToken);
             previous = ReadManifest(connection, repository.Alias);
             pending = ReadPending(connection, repository.Alias);
             // A snapshot may be captured during an earlier publication. Read its final marker
@@ -397,6 +398,10 @@ ON CONFLICT(alias) DO UPDATE SET
             lock (Gate)
             {
                 snapshot.RequireCurrent();
+                using SqliteConnection connection = Open();
+                // Reservation takes the same alias lease. Recheck after the unlocked scan
+                // and before touching either the semantic journal or the graph.
+                RefuseLegacySyncForFreshIntent(connection, repository.Alias, root, cancellationToken);
                 // Capture/validation reads the same revision under Gate. Invalidate other prepared
                 // publishers before touching their shared pending journal, even if our work fails.
                 snapshot.Lease.Scope.Revision++;
