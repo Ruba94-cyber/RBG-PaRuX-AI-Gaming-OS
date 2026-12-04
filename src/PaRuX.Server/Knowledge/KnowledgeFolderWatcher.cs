@@ -40,6 +40,8 @@ public sealed class WatchedFolderStore
     }
 }
 
+internal enum WatchedFolderStart { Started, Busy, Rejected }
+
 /// <summary>
 /// Keeps chosen folder sources up to date: after files in a watched folder change and stay quiet for a moment, the source
 /// is re-indexed (incrementally: unchanged files are skipped by the index). The person turns it on per folder and can turn it
@@ -54,7 +56,8 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         public ITimer? Debounce;
         public object? Pending;
         public long LastChange;
-        public long? DeferredForGaming;
+        public long? Deferred;
+        public bool Admitting;
         public void Dispose()
         {
             try { Watcher.Dispose(); }
@@ -62,7 +65,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         }
     }
 
-    private readonly Action<string> _reindex;
+    private readonly Func<string, WatchedFolderStart> _reindex;
     private readonly Func<bool> _gamingActive;
     private readonly TimeSpan _quiet;
     private readonly TimeSpan _gamingRetry;
@@ -77,6 +80,13 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         : this(reindex, gamingActive, quiet, gamingRetry, dataRoot, TimeProvider.System) { }
 
     internal KnowledgeFolderWatcher(Action<string> reindex, Func<bool>? gamingActive, TimeSpan? quiet,
+        TimeSpan? gamingRetry, string? dataRoot, TimeProvider clock)
+        : this(id => { reindex(id); return WatchedFolderStart.Started; }, gamingActive, quiet, gamingRetry, dataRoot, clock) { }
+
+    internal static KnowledgeFolderWatcher ForJobs(Func<string, WatchedFolderStart> tryStart) =>
+        new(tryStart, null, null, null, null, TimeProvider.System);
+
+    internal KnowledgeFolderWatcher(Func<string, WatchedFolderStart> reindex, Func<bool>? gamingActive, TimeSpan? quiet,
         TimeSpan? gamingRetry, string? dataRoot, TimeProvider clock)
     {
         _time = clock;
@@ -199,7 +209,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     {
         long now = _time.GetTimestamp();
         var quiet = _quiet - _time.GetElapsedTime(entry.LastChange, now);
-        if (entry.DeferredForGaming is not { } deferred) return quiet;
+        if (entry.Deferred is not { } deferred) return quiet;
         var retry = _gamingRetry - _time.GetElapsedTime(deferred, now);
         return retry > quiet ? retry : quiet;
     }
@@ -219,7 +229,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         object burst;
         lock (_gate)
         {
-            if (!IsCurrent(sourceId, entry) || entry.Pending is not { } pending) return;
+            if (!IsCurrent(sourceId, entry) || entry.Admitting || entry.Pending is not { } pending) return;
             var remaining = Remaining(entry);
             if (remaining > TimeSpan.Zero) { Arm(entry, remaining); return; }
             burst = pending;
@@ -230,20 +240,37 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         catch (Exception) { gaming = true; } // A failed probe may defer work; it must not kill the timer thread.
         lock (_gate)
         {
-            if (!IsCurrent(sourceId, entry) || !ReferenceEquals(entry.Pending, burst)) return;
+            if (!IsCurrent(sourceId, entry) || entry.Admitting || !ReferenceEquals(entry.Pending, burst)) return;
             var remaining = Remaining(entry);
             if (remaining > TimeSpan.Zero) { Arm(entry, remaining); return; }
             if (gaming)
             {
-                entry.DeferredForGaming = _time.GetTimestamp();
+                entry.Deferred = _time.GetTimestamp();
                 Arm(entry, Remaining(entry));
                 return;
             }
-            entry.Pending = null; // Claim exactly once before invoking owner work outside the gate.
-            entry.DeferredForGaming = null;
+            entry.Admitting = true; // One admission probe per registration; execution stays outside the gate.
+            entry.Deferred = null;
         }
-        try { _reindex(sourceId); }
+        WatchedFolderStart outcome = WatchedFolderStart.Rejected;
+        try { outcome = _reindex(sourceId); }
         catch (Exception) { /* the next change retries; a failed start must never kill the timer thread */ }
+
+        lock (_gate)
+        {
+            if (!IsCurrent(sourceId, entry)) return;
+            entry.Admitting = false;
+            if (outcome == WatchedFolderStart.Busy)
+            {
+                // A running scan may already have passed the changed file.
+                // Keep the burst until a fresh scan is admitted.
+                entry.Deferred = _time.GetTimestamp();
+            }
+            else if (ReferenceEquals(entry.Pending, burst)) entry.Pending = null;
+            // Do not erase an event delivered while the admission ran, and
+            // restore its timer if a queued callback found us still admitting.
+            if (entry.Pending != null) Arm(entry, Remaining(entry));
+        }
     }
 
     public void Dispose()

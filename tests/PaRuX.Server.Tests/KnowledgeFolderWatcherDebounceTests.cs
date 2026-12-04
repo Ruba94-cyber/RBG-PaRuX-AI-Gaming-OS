@@ -139,6 +139,113 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
     }
 
     [Fact]
+    public void A_busy_source_keeps_the_change_pending_until_a_follow_up_scan_is_admitted()
+    {
+        bool busy = true;
+        int attempts = 0;
+        using var watcher = NewAcknowledgedWatcher(id =>
+        {
+            attempts++;
+            if (busy) return WatchedFolderStart.Busy;
+            _calls.Add(id);
+            return WatchedFolderStart.Started;
+        });
+        var (change, timer) = Watch(watcher);
+        change("actually-changed.txt");
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        timer.DeliverQueued();
+        Assert.Equal(1, attempts);
+        Assert.Empty(_calls);
+        Assert.Equal(TimeSpan.FromMilliseconds(300), timer.DueIn);
+
+        busy = false;
+        _clock.Advance(300);
+        timer.DeliverQueued();
+        timer.DeliverQueued();
+        Assert.Equal(2, attempts);
+        Assert.Single(_calls);
+    }
+
+    [Fact]
+    public void Busy_replies_cannot_restart_a_replaced_or_unwatched_registration()
+    {
+        int attempts = 0;
+        Action? watcherAction = null;
+        using var watcher = NewAcknowledgedWatcher(_ =>
+        {
+            attempts++;
+            watcherAction?.Invoke();
+            return WatchedFolderStart.Busy;
+        });
+        var (change, timer) = Watch(watcher);
+        watcherAction = () => watcher.Unwatch("source");
+        change("changed.txt");
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        Assert.True(timer.WasDisposed);
+        timer.DeliverQueued();
+        Assert.Equal(1, attempts);
+
+        var (freshChange, freshTimer) = Watch(watcher);
+        watcherAction = null;
+        _clock.Advance(300);
+        freshTimer.DeliverQueued();
+        Assert.Equal(1, attempts);
+        freshChange("later.txt");
+        _clock.Advance(100);
+        freshTimer.DeliverQueued();
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public void A_new_event_during_admission_keeps_its_own_follow_up()
+    {
+        Action? duringAdmission = null;
+        int callsBeforeFirstAdmissionReturned = 0;
+        using var watcher = NewAcknowledgedWatcher(id =>
+        {
+            _calls.Add(id);
+            var changeNow = duringAdmission;
+            duringAdmission = null;
+            changeNow?.Invoke();
+            return WatchedFolderStart.Started;
+        });
+        var (change, timer) = Watch(watcher);
+        duringAdmission = () =>
+        {
+            change("new-while-starting.txt");
+            _clock.Advance(100);
+            timer.DeliverQueued();
+            callsBeforeFirstAdmissionReturned = _calls.Count;
+        };
+        change("first.txt");
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        timer.DeliverQueued();
+        Assert.Equal(1, callsBeforeFirstAdmissionReturned);
+        Assert.Equal(new[] { "source", "source" }, _calls);
+    }
+
+    [Fact]
+    public void A_permanent_refusal_does_not_poll_until_another_change()
+    {
+        int attempts = 0;
+        using var watcher = NewAcknowledgedWatcher(_ => { attempts++; return WatchedFolderStart.Rejected; });
+        var (change, timer) = Watch(watcher);
+        change("changed.txt");
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        _clock.Advance(1000);
+        timer.DeliverQueued();
+        Assert.Equal(1, attempts);
+    }
+
+    private KnowledgeFolderWatcher NewAcknowledgedWatcher(Func<string, WatchedFolderStart> start) =>
+        new(start, () => false, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300),
+            Path.Combine(_root.FullName, "app-data"), _clock);
+
+    [Fact]
     public void Failure_during_setup_never_leaves_a_live_registration()
     {
         using var watcher = NewWatcher();

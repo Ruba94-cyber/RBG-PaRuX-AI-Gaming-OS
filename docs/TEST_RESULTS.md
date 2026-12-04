@@ -1,5 +1,12 @@
 # Current test results
 
+## 2026-12-04: retry watched-folder changes after a busy scan
+
+- .NET 10 Release Linux, isolated network namespace: **11 PASS, 0 FAIL** in each of three runs of the actual watcher with a deterministic timer and explicit job admission results. Focused incremental compile: zero errors and warnings; Windows ACL CA1416 diagnostics in initial Linux Contracts compile were pre-existing.
+- Baseline shape adapter discarded the callback result as the old production registration did: **9 PASS, 2 FAIL**. The fallback scan was not scheduled for a busy reply and a nested timer could overlap admission. New cases also cover unwatch and permanent refusal.
+- Production registration now passes the actual job admission outcome, not the public idempotent Start boolean. Full Server build, filesystem notification delivery to SQLite, shutdown races outside the fixture, and native Windows are **NOT RUN**.
+
+
 ## 2026-12-04: Playnite watcher observation gaps
 
 - .NET 10 Release Linux in an isolated network namespace: **61 PASS, 0 FAIL** per run, three runs. Compiled actual Playnite watcher/tracker and both test suites, driving their process and AI transition inputs with deterministic fakes. The old implementation passed 58 and failed three: unavailable input at start/exit was not handled and an unreadable launcher hit a DateTime underflow.

@@ -236,34 +236,38 @@ public sealed partial class KnowledgeJobService : IDisposable
         public void Report(T value) => report(value);
     }
 
-    public bool Start(string sourceId)
+    // Manual Start remains idempotent. A watcher needs to know whether a fresh
+    // scan was actually admitted, rather than counting a running scan as new.
+    public bool Start(string sourceId) => TryStartWatchedFolder(sourceId) != WatchedFolderStart.Rejected;
+
+    internal WatchedFolderStart TryStartWatchedFolder(string sourceId)
     {
         while (true)
         {
-            if (_disposed || IsDeleting(sourceId)) return false;
+            if (_disposed || IsDeleting(sourceId)) return WatchedFolderStart.Rejected;
             int sourceEpoch = Volatile.Read(ref _sourceRegistrationEpoch);
             RagSourceDto? source = _sources.ListSources().Find(s => s.Id == sourceId);
-            if (source == null) return false;
+            if (source == null) return WatchedFolderStart.Rejected;
             bool blocked = SensitivePathPolicy.EvaluateFolder(source.FolderPath).Verdict == SensitiveVerdict.Blocked;
 
             lock (_folderJobGate)
             {
-                if (_disposed || IsDeleting(sourceId)) return false;
+                if (_disposed || IsDeleting(sourceId)) return WatchedFolderStart.Rejected;
                 // Reload only if a registry mutation raced the snapshot. Never admit a stale
                 // folder after unregister, while still allowing different sources to start.
                 if (sourceEpoch != _sourceRegistrationEpoch) continue;
-                if (_jobs.ContainsKey(sourceId)) return true;
+                if (_jobs.ContainsKey(sourceId)) return WatchedFolderStart.Busy;
                 if (blocked)
                 {
                     _status[sourceId] = new KnowledgeJobStatus(sourceId, "failed", null, "blocked_sensitive_path", DateTime.UtcNow);
-                    return false;
+                    return WatchedFolderStart.Rejected;
                 }
 
                 var job = new FolderJob(() => GamingActive());
                 _jobs[sourceId] = job;
                 _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow);
                 job.Task = Task.Run(() => RunFolderJobAsync(sourceId, source.FolderPath, job));
-                return true;
+                return WatchedFolderStart.Started;
             }
         }
     }
