@@ -1,5 +1,11 @@
 # Current test results
 
+## 2026-12-04: distinguish absent and unusable Corporate starter marker
+
+- **22 PASS, 0 FAIL** in five isolated .NET 10 Release Linux runs with the actual Contracts implementation and exact Core wrapper. The prior source passed 18 and incorrectly selected another local model in four new disposable file cases (empty, oversized, invalid name and directory). The fix also preserves strict Unicode decoding and all six supported marker formats.
+- An unusable existing marker leaves automatic starter selection unset and preserves explicit local selection and approved package recovery. The legacy fallback still works without a marker. File-only status does not establish model integrity or runtime readiness.
+- Compile: zero errors; pre-existing Windows ACL platform diagnostics in the Linux Contracts build. Standard xUnit host, the broader Corporate suite, Windows package, real model loading, native permissions and filesystem behavior **NOT RUN**.
+
 ## 2026-12-04: revalidate Playnite game process identity between snapshots
 
 - **66 PASS, 0 FAIL** in each of five scoped .NET 10 Release Linux runs with controlled process observations. Exact old tracker and watcher sources with the new cases: 61 PASS, 5 FAIL. Covered same-name PID turnover, new start debounce, a store launcher's reused child, and unreadable process detail without new ancestry or an AI-yield retry.

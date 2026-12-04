@@ -64,8 +64,39 @@ public sealed class CorporateBundledStarterTests : IDisposable
         byte[] corrupt = [.. "z-unicode-"u8, 0xFF, .. ".gguf"u8];
         File.WriteAllBytes(Path.Combine(Models, ".corporate-default-model"), corrupt);
 
+        Assert.Equal(((string?)null, true), CorporateOfflineReadiness.FindChatModelCandidate(Models));
+        Assert.True(CorporateOfflineReadiness.Inspect(_root).PinnedChatModelUnavailable);
+        Assert.Null(CorporateOfflineReadiness.Inspect(_root).StarterModelName);
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("oversized")]
+    [InlineData("invalid-name")]
+    [InlineData("directory")]
+    public void Existing_unusable_marker_requires_explicit_choice_without_disabling_legacy_no_marker(string defect)
+    {
+        Directory.CreateDirectory(Models);
+        var alternate = Path.Combine(Models, "local.gguf");
+        WriteGgufHeader(alternate);
+        string marker = Path.Combine(Models, ".corporate-default-model");
+        if (defect == "directory") Directory.CreateDirectory(marker);
+        else File.WriteAllText(marker, defect switch
+        {
+            "oversized" => new string('x', 4097),
+            "invalid-name" => "not-a-model.txt",
+            _ => string.Empty
+        });
+
+        Assert.Equal(((string?)null, true), CorporateOfflineReadiness.FindChatModelCandidate(Models));
+        var readiness = CorporateOfflineReadiness.Inspect(_root);
+        Assert.True(readiness.PinnedChatModelUnavailable);
+        Assert.False(readiness.ChatModelPresent);
+        Assert.Null(LocalAiPaths.FindBundledCorporateModel(Models));
+
+        if (defect == "directory") Directory.Delete(marker);
+        else File.Delete(marker);
         Assert.Equal((alternate, false), CorporateOfflineReadiness.FindChatModelCandidate(Models));
-        Assert.Equal("a-legacy.gguf", CorporateOfflineReadiness.Inspect(_root).StarterModelName);
     }
 
     [Theory]

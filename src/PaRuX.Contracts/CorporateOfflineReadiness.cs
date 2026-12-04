@@ -132,9 +132,10 @@ public sealed record CorporateOfflineReadiness(
         try
         {
             string marker = Path.Combine(modelsDirectory, ".corporate-default-model");
-            string? name = ReadStarterMarker(marker);
-            if (SafeGgufName(name))
+            var (present, name) = ReadStarterMarker(marker);
+            if (present)
             {
+                if (!SafeGgufName(name)) return (null, true);
                 string pinned = Path.Combine(modelsDirectory, name!);
                 return PlausibleGguf(pinned) ? (pinned, false) : (null, true);
             }
@@ -151,29 +152,36 @@ public sealed record CorporateOfflineReadiness(
         }
     }
 
-    private static string? ReadStarterMarker(string marker)
+    private static (bool Present, string? Name) ReadStarterMarker(string marker)
     {
         try
         {
             const int MaxMarkerBytes = 4096;
-            if (!File.Exists(marker)) return null;
+            // Only a missing marker permits discovery. A bad marker cannot turn an
+            // explicitly pinned package into an unpinned legacy installation.
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(marker); }
+            catch (FileNotFoundException) { return (false, null); }
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                return (true, null);
+
             using var stream = File.OpenRead(marker);
             byte[] buffer = new byte[MaxMarkerBytes + 1];
             int length = stream.ReadAtLeast(buffer, buffer.Length, false);
-            if (length > MaxMarkerBytes) return null;
+            if (length > MaxMarkerBytes) return (true, null);
             ReadOnlySpan<byte> bytes = buffer.AsSpan(0, length);
             // Do not decode corrupted bytes into a different filename. Keep the
             // established BOM formats; UTF-32 must win over the UTF-16 prefix.
             foreach (Encoding encoding in StarterMarkerBomEncodings)
             {
                 if (bytes.StartsWith(encoding.Preamble))
-                    return NormalizeStarterMarker(encoding.GetString(bytes[encoding.Preamble.Length..]));
+                    return (true, NormalizeStarterMarker(encoding.GetString(bytes[encoding.Preamble.Length..])));
             }
-            return NormalizeStarterMarker(StarterMarkerUtf8.GetString(bytes));
+            return (true, NormalizeStarterMarker(StarterMarkerUtf8.GetString(bytes)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
         {
-            return null;
+            return (true, null);
         }
     }
 

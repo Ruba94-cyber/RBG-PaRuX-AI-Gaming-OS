@@ -129,6 +129,8 @@ public sealed class CorporateLiteCoreTests : IDisposable
         File.WriteAllText(Path.Combine(models, ".corporate-default-model"), "z-original.gguf");
         Assert.Equal(fallback, LocalAiPaths.FindBundledCorporateModel(models));
         File.WriteAllText(Path.Combine(models, ".corporate-default-model"), "../outside.gguf");
+        Assert.Null(LocalAiPaths.FindBundledCorporateModel(models));
+        File.Delete(Path.Combine(models, ".corporate-default-model"));
         Assert.Equal(Path.Combine(models, "a-new.gguf"), LocalAiPaths.FindBundledCorporateModel(models));
     }
 
