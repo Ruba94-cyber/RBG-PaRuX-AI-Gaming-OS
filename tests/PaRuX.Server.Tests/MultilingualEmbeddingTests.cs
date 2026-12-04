@@ -105,28 +105,98 @@ public sealed class MultilingualEmbeddingTests : IDisposable
     }
 
     // ---- real files (skipped when absent) -------------------------------------------------------------------------------------
-    private static string? RealTokenizerJson()
+    private const string E5Variable = "PARUX_E5_DIR";
+    private const string GoldenVariable = "PARUX_TOKENIZER_GOLDEN";
+    private const string RerankVariable = "PARUX_RERANK_DIR";
+    private const string DefaultE5 = @"C:\Users\DTS\Desktop\Parux\models\e5";
+    private const string DefaultGolden = @"C:\Users\DTS\Desktop\Parux\retrieval-eval\tokenizer-golden.json";
+    private const string DefaultRerank = @"C:\Users\DTS\Desktop\Parux\models\rerank";
+
+    private enum RealFixture { Tokenizer, Reranker, Embedding }
+
+    private sealed class MultilingualRealFixtureFactAttribute : FactAttribute
     {
-        string f = Path.Combine(Environment.GetEnvironmentVariable("PARUX_E5_DIR") ?? @"C:\Users\DTS\Desktop\Parux\models\e5", "tokenizer.json");
-        return File.Exists(f) && new FileInfo(f).Length > 1_000_000 ? f : null;
+        public MultilingualRealFixtureFactAttribute(RealFixture fixture)
+        {
+            // Mark configured fixtures runnable without opening their paths at discovery, even if they
+            // are misconfigured. Historical implicit defaults are checked only at their local Windows path.
+            if (!FixtureWasConfigured(fixture) && !HasHistoricalFixture(fixture) && !OptionalPrerequisite.IsRequired())
+                Skip = "The requested real multilingual fixture is not installed or configured. See the PARUX_E5_DIR, PARUX_RERANK_DIR, and PARUX_TOKENIZER_GOLDEN options.";
+        }
     }
 
-    [Fact]
+    private static bool FixtureWasConfigured(RealFixture fixture) => fixture switch
+    {
+        RealFixture.Tokenizer => Environment.GetEnvironmentVariable(E5Variable) is not null ||
+            Environment.GetEnvironmentVariable(GoldenVariable) is not null,
+        RealFixture.Reranker => Environment.GetEnvironmentVariable(RerankVariable) is not null,
+        _ => Environment.GetEnvironmentVariable(E5Variable) is not null
+    };
+
+    private static bool HasHistoricalFixture(RealFixture fixture)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        return fixture switch
+        {
+            RealFixture.Tokenizer => File.Exists(Path.Combine(DefaultE5, "tokenizer.json")) && File.Exists(DefaultGolden),
+            RealFixture.Reranker => HasModelFiles(DefaultRerank),
+            _ => HasModelFiles(DefaultE5)
+        };
+    }
+
+    private static bool HasModelFiles(string root) =>
+        File.Exists(Path.Combine(root, "model.onnx")) && File.Exists(Path.Combine(root, "tokenizer.json"));
+
+    private static string FixturePath(string variable, string historicalDefault)
+    {
+        string? configured = Environment.GetEnvironmentVariable(variable);
+        string? path = configured ?? (OperatingSystem.IsWindows() ? historicalDefault : null);
+        Assert.False(string.IsNullOrWhiteSpace(path), $"Configure the optional fixture with {variable}.");
+        try { return Path.GetFullPath(path!); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException)
+        { throw new InvalidOperationException($"The path configured for {variable} is invalid or inaccessible."); }
+    }
+
+    [MultilingualRealFixtureFact(RealFixture.Tokenizer)]
     public void The_tokenizer_matches_the_reference_implementation_on_italian_and_english_text()
     {
-        string? tok = RealTokenizerJson();
-        string golden = Environment.GetEnvironmentVariable("PARUX_TOKENIZER_GOLDEN") ?? @"C:\Users\DTS\Desktop\Parux\retrieval-eval\tokenizer-golden.json";
-        if (tok == null || !File.Exists(golden)) return;
-        UnigramTokenizer t = UnigramTokenizer.Load(tok);
-        var cases = JsonSerializer.Deserialize<List<GoldenCase>>(File.ReadAllText(golden))!;
-        var mismatches = new List<string>();
-        foreach (GoldenCase c in cases)
+        string tok = Path.Combine(FixturePath(E5Variable, DefaultE5), "tokenizer.json");
+        string golden = FixturePath(GoldenVariable, DefaultGolden);
+        Assert.True(File.Exists(tok), "The configured E5 fixture does not contain tokenizer.json.");
+        Assert.True(File.Exists(golden), "The tokenizer golden fixture is missing or inaccessible.");
+        UnigramTokenizer t;
+        List<GoldenCase>? cases;
+        try
         {
+            Assert.True(new FileInfo(tok).Length > 1_000_000, "The configured tokenizer is not the expected real E5 fixture.");
+            t = UnigramTokenizer.Load(tok);
+            cases = JsonSerializer.Deserialize<List<GoldenCase>>(File.ReadAllText(golden));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
+            InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException)
+        { throw new InvalidOperationException("The configured tokenizer or golden fixture could not be read as valid data."); }
+        Assert.NotNull(cases);
+        Assert.NotEmpty(cases!);
+        var mismatches = new List<string>();
+        for (int i = 0; i < cases!.Count; i++)
+        {
+            GoldenCase c = cases[i];
+            Assert.True(c is { text: not null, ids.Length: > 0 }, "A tokenizer golden case has no text or token IDs.");
             int[] mine = t.Encode(c.text, 100000);
-            if (!mine.SequenceEqual(c.ids)) mismatches.Add($"[{c.text[..Math.Min(60, c.text.Length)].Replace("\n", " ")}] mine={string.Join(',', mine.Take(12))} ref={string.Join(',', c.ids.Take(12))}");
+            if (!mine.SequenceEqual(c.ids))
+                mismatches.Add($"case {i + 1}: actual token count {mine.Length}, expected {c.ids.Length}; token sequences differ");
         }
         string outDir = Environment.GetEnvironmentVariable("PARUX_CAN_PROBE_OUT") ?? "";
-        if (outDir.Length > 0) { Directory.CreateDirectory(outDir); File.WriteAllText(Path.Combine(outDir, "tokenizer-mismatches.txt"), string.Join("\n", mismatches)); }
+        if (outDir.Length > 0)
+        {
+            try
+            {
+                Directory.CreateDirectory(outDir);
+                File.WriteAllText(Path.Combine(outDir, "tokenizer-mismatches.txt"), string.Join("\n", mismatches));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { throw new InvalidOperationException("Could not write the optional tokenizer mismatch report."); }
+        }
         // Italian, English, technical strings, hex dumps, compatibility characters and CJK all match the reference exactly.
         Assert.True(mismatches.Count == 0, $"{mismatches.Count} of {cases.Count} differ: " + string.Join(" | ", mismatches.Take(3)));
     }
@@ -143,11 +213,11 @@ public sealed class MultilingualEmbeddingTests : IDisposable
         Assert.Equal(40, PinnedModelManifest.MultilingualRerankerInt8.Revision.Length);
     }
 
-    [Fact]
+    [MultilingualRealFixtureFact(RealFixture.Reranker)]
     public void The_real_multilingual_reranker_prefers_the_passage_that_answers_an_italian_question_over_english_evidence()
     {
-        string root = Environment.GetEnvironmentVariable("PARUX_RERANK_DIR") ?? @"C:\Users\DTS\Desktop\Parux\models\rerank";
-        if (!File.Exists(Path.Combine(root, "model.onnx")) || !File.Exists(Path.Combine(root, "tokenizer.json"))) return;
+        string root = FixturePath(RerankVariable, DefaultRerank);
+        Assert.True(HasModelFiles(root), "The configured reranker fixture must contain model.onnx and tokenizer.json.");
         using var provider = new MultilingualRerankerProvider(root);
         var scores = provider.TryScoreBatch("Qual e' il periodo di invio del messaggio?", new[]
         {
@@ -159,11 +229,11 @@ public sealed class MultilingualEmbeddingTests : IDisposable
         Assert.True(scores[0] > scores[1] && scores[0] > scores[2]);
     }
 
-    [Fact]
+    [MultilingualRealFixtureFact(RealFixture.Embedding)]
     public void The_real_model_places_an_italian_question_closer_to_its_english_passage_than_to_unrelated_text()
     {
-        string root = Path.Combine(Environment.GetEnvironmentVariable("PARUX_E5_DIR") ?? @"C:\Users\DTS\Desktop\Parux\models\e5", "");
-        if (!File.Exists(Path.Combine(root, "model.onnx")) || !File.Exists(Path.Combine(root, "tokenizer.json"))) return;
+        string root = FixturePath(E5Variable, DefaultE5);
+        Assert.True(HasModelFiles(root), "The configured E5 fixture must contain model.onnx and tokenizer.json.");
         using var p = new MultilingualE5EmbeddingProvider(root);
         float[]? q = p.TryEmbed("Chi e' il mittente del messaggio?");
         var docs = p.TryEmbedBatch(new[] { "From: Travis Ferguson. The sender of this e-mail message is Travis.", "The coolant temperature sensor circuit reports a plausible value.", "Penalty of 2.5 percent for each week of delay." });

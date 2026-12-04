@@ -10,8 +10,8 @@ namespace PaRuX.Server.Tests;
 /// <summary>
 /// Opt-in real-runtime check for BIC-11. It runs only when PARUX_BIC11_LLAMA_ENDPOINT points at a
 /// llama.cpp server that is already serving a model (it never starts or stops anything), and
-/// otherwise returns immediately without asserting anything - the regular suite therefore does
-/// not claim live evidence it did not gather. PARUX_BIC11_LOG optionally receives one JSON line
+/// otherwise reports an explicit discovery-time skip. Discovery only checks whether it was configured;
+/// it never calls the endpoint. PARUX_BIC11_LOG optionally receives one JSON line
 /// of measurements.
 ///
 /// It compares the per-text pricing the chat path uses (tokenizer count + template allowance) with
@@ -75,13 +75,29 @@ public sealed class LiveTokenizerBudgetTests
         return payload;
     }
 
-    [Fact]
+    private const string LiveEndpointVariable = "PARUX_BIC11_LLAMA_ENDPOINT";
+
+    private sealed class LiveTokenizerFactAttribute : FactAttribute
+    {
+        public LiveTokenizerFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable(LiveEndpointVariable) is null && !OptionalPrerequisite.IsRequired())
+                Skip = "The BIC-11 live tokenizer fixture was not configured. Set PARUX_BIC11_LLAMA_ENDPOINT to run it.";
+        }
+    }
+
+    [LiveTokenizerFact]
     public async Task Per_text_pricing_never_undercounts_the_runtimes_rendered_prompt()
     {
-        string? endpoint = Environment.GetEnvironmentVariable("PARUX_BIC11_LLAMA_ENDPOINT");
-        if (string.IsNullOrWhiteSpace(endpoint)) return;
+        string? configured = Environment.GetEnvironmentVariable(LiveEndpointVariable);
+        Assert.True(Uri.TryCreate(configured, UriKind.Absolute, out Uri? address) &&
+            (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps) &&
+            address.Host.Length != 0 && address.UserInfo.Length == 0 &&
+            address.Query.Length == 0 && address.Fragment.Length == 0,
+            "Configure a valid HTTP(S) base address, without credentials, query, or fragment, in PARUX_BIC11_LLAMA_ENDPOINT.");
+        string endpoint = address!.AbsoluteUri;
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(60) };
         var counter = new RuntimeTokenCounter(http);
         const string identity = "live-test-identity";
 
@@ -152,7 +168,7 @@ public sealed class LiveTokenizerBudgetTests
         string? log = Environment.GetEnvironmentVariable("PARUX_BIC11_LOG");
         if (!string.IsNullOrWhiteSpace(log))
         {
-            File.AppendAllText(log, JsonSerializer.Serialize(new
+            string measurement = JsonSerializer.Serialize(new
             {
                 at = DateTimeOffset.UtcNow,
                 window,
@@ -169,7 +185,10 @@ public sealed class LiveTokenizerBudgetTests
                 finalRendered = finalRendered.Value,
                 keptTurns = plan.KeptTurns,
                 compactedTurns = plan.CompactedTurns
-            }) + Environment.NewLine, Encoding.UTF8);
+            }) + Environment.NewLine;
+            try { File.AppendAllText(log, measurement, Encoding.UTF8); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { throw new InvalidOperationException("Could not write the optional BIC-11 measurement log."); }
         }
 
         // The rendered tool block is the schema plus the template's own tool-use preamble, so the
@@ -180,7 +199,16 @@ public sealed class LiveTokenizerBudgetTests
 
     private static async Task<int> ReadContextAsync(HttpClient http, string endpoint)
     {
-        using JsonDocument props = JsonDocument.Parse(await http.GetStringAsync(endpoint.TrimEnd('/') + "/props"));
-        return props.RootElement.GetProperty("default_generation_settings").GetProperty("n_ctx").GetInt32();
+        try
+        {
+            using JsonDocument props = JsonDocument.Parse(await http.GetStringAsync(endpoint.TrimEnd('/') + "/props"));
+            return props.RootElement.GetProperty("default_generation_settings").GetProperty("n_ctx").GetInt32();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or
+            InvalidOperationException or KeyNotFoundException or FormatException or IOException)
+        {
+            // HTTP and JSON diagnostics can contain the configured endpoint or returned content.
+            throw new InvalidOperationException("The configured BIC-11 runtime did not provide a readable context size.");
+        }
     }
 }

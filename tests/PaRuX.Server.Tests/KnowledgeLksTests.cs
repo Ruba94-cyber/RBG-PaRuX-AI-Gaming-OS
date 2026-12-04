@@ -131,13 +131,28 @@ public sealed class KnowledgeLksTests : IDisposable
         Assert.Contains("3 were beyond the OCR page limit", doc.Note);
     }
 
-    [Fact]
+    private const string RealOcrSwitch = "PARUX_TEST_WINDOWS_OCR";
+
+    private sealed class WindowsOcrFixtureFactAttribute : FactAttribute
+    {
+        public WindowsOcrFixtureFactAttribute()
+        {
+            // The product availability probe launches Windows PowerShell; do not invoke it at discovery.
+            if (Environment.GetEnvironmentVariable(RealOcrSwitch) is null && !OptionalPrerequisite.IsRequired())
+                Skip = "The native Windows OCR fixture was not requested. Set PARUX_TEST_WINDOWS_OCR=1 to run it.";
+        }
+    }
+
+    [WindowsOcrFixtureFact]
     public void Windows_ocr_reads_a_real_rendered_image_and_a_real_pdf_page()
     {
+        string? configured = Environment.GetEnvironmentVariable(RealOcrSwitch);
+        Assert.True(configured == "1" || (configured is null && OptionalPrerequisite.IsRequired()),
+            "Set PARUX_TEST_WINDOWS_OCR=1 to request the native OCR fixture.");
+        Assert.True(OperatingSystem.IsWindows(), "The native OCR fixture requires Windows.");
         var engine = new WindowsOcrEngine();
         OcrAvailability availability = engine.CheckAvailability();
-        _output.WriteLine("Windows OCR available: " + availability.Available + " " + availability.Reason + " [" + string.Join(",", availability.Languages) + "]");
-        if (!availability.Available) return;   // not Windows / no language pack: the fallback path is covered above
+        Assert.True(availability.Available, "The native OCR fixture requires installed Windows PowerShell and Windows OCR language support.");
 
         string png = Path.Combine(_docs, "text.png");
         var psi = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"))
