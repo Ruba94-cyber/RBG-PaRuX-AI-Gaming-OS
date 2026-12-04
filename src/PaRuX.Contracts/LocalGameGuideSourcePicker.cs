@@ -20,6 +20,29 @@ public static class LocalGameGuideSourcePicker
     public const int MaximumSelected = 64;
     public const int MaximumVisible = 64;
 
+    /// <summary>
+    /// Keep a stable consent snapshot of the displayed folder identities. Identical repeats
+    /// collapse; an ID associated with two different paths cannot name either selectable folder.
+    /// </summary>
+    public static IReadOnlyList<LocalGameGuideSourceOption> Capture(
+        IEnumerable<LocalGameGuideSourceOption>? available)
+    {
+        var ordered = new List<LocalGameGuideSourceOption>();
+        var paths = new Dictionary<string, string>(StringComparer.Ordinal);
+        var ambiguous = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var option in available ?? Enumerable.Empty<LocalGameGuideSourceOption>())
+        {
+            if (option is null || !SelectableId(option.Id) || string.IsNullOrWhiteSpace(option.FolderPath))
+                continue;
+            if (paths.TryAdd(option.Id, option.FolderPath))
+                ordered.Add(option);
+            else if (!string.Equals(paths[option.Id], option.FolderPath, StringComparison.Ordinal))
+                ambiguous.Add(option.Id);
+        }
+        return ordered.Where(option => !ambiguous.Contains(option.Id)).ToArray();
+    }
+
+    /// <summary>Show a window into the captured list without narrowing the owner's selection.</summary>
     public static LocalGameGuideSourcePage Filter(
         IEnumerable<LocalGameGuideSourceOption>? available, string? search)
     {
@@ -29,7 +52,7 @@ public static class LocalGameGuideSourcePicker
         foreach (LocalGameGuideSourceOption option in available
                      ?? Enumerable.Empty<LocalGameGuideSourceOption>())
         {
-            if (option is null || string.IsNullOrWhiteSpace(option.Id) ||
+            if (option is null || !SelectableId(option.Id) ||
                 string.IsNullOrWhiteSpace(option.FolderPath))
                 continue;
             if (query.Length > 0 &&
@@ -50,13 +73,35 @@ public static class LocalGameGuideSourcePicker
     public static bool TrySetSelected(ISet<string> selected, string? id, bool checkedState)
     {
         ArgumentNullException.ThrowIfNull(selected);
-        if (string.IsNullOrWhiteSpace(id) || id.Length > 200 || id.Any(char.IsControl))
-            return false;
+        if (!SelectableId(id)) return false;
         if (!checkedState)
         {
-            selected.Remove(id);
+            selected.Remove(id!);
             return true;
         }
-        return selected.Contains(id) || selected.Count < MaximumSelected && selected.Add(id);
+        return selected.Contains(id!) || selected.Count < MaximumSelected && selected.Add(id!);
     }
+
+    /// <summary>Never prefill Chat with more, fewer or different folders than the exact explicit selection.</summary>
+    public static bool MatchesApprovedScope(IReadOnlyCollection<string>? approved, ChatDocumentScope? returned)
+    {
+        if (approved is not { Count: > 0 and <= MaximumSelected } ||
+            returned is not { Enabled: true, SourceIds: { } sourceIds } ||
+            sourceIds.Count != approved.Count)
+            return false;
+
+        var remaining = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string id in approved)
+            if (!SelectableId(id) || !remaining.Add(id))
+                return false;
+
+        foreach (string id in sourceIds)
+            if (!SelectableId(id) || !remaining.Remove(id))
+                return false;
+        return remaining.Count == 0;
+    }
+
+    private static bool SelectableId(string? id) =>
+        !string.IsNullOrWhiteSpace(id) && id.Length <= 200 &&
+        string.Equals(id, id.Trim(), StringComparison.Ordinal) && !id.Any(char.IsControl);
 }

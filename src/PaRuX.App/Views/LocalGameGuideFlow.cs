@@ -76,9 +76,8 @@ internal static class LocalGameGuideFlow
             TextWrapping = TextWrapping.Wrap
         };
         AutomationProperties.SetAutomationId(question, "GameHome_LocalGuide_Question");
-        var allGuideSources = sources
-            .Select(s => new LocalGameGuideSourceOption(s.Id, s.FolderPath))
-            .ToArray();
+        var allGuideSources = LocalGameGuideSourcePicker.Capture(sources
+            .Select(s => new LocalGameGuideSourceOption(s.Id, s.FolderPath)));
         var selectedGuideIds = new HashSet<string>(StringComparer.Ordinal);
         var sourceFilter = new TextBox
         {
@@ -174,7 +173,7 @@ internal static class LocalGameGuideFlow
             Content = chosenSources, MaxHeight = 190,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         });
-        if (games.Count == 0 || sources.Count == 0)
+        if (games.Count == 0 || allGuideSources.Count == 0)
             panel.Children.Add(new TextBlock
             {
                 Text = T("Add a local game and index a guide folder before using this feature.",
@@ -185,7 +184,7 @@ internal static class LocalGameGuideFlow
         {
             XamlRoot = root, Title = T("Local game guide", "Guida giochi locale"),
             Content = panel,
-            PrimaryButtonText = games.Count > 0 && sources.Count > 0
+            PrimaryButtonText = games.Count > 0 && allGuideSources.Count > 0
                 ? T("Prepare in Chat", "Prepara in Chat") : string.Empty,
             CloseButtonText = T("Cancel", "Annulla"),
             DefaultButton = ContentDialogButton.Close
@@ -205,15 +204,20 @@ internal static class LocalGameGuideFlow
         GamingCallResult<LocalGameGuidePreparationDto> result =
             await GamingLibraryClient.Current.PrepareLocalGameGuideAsync(
                 new LocalGameGuideRequest(selectedGame.Id, question.Text, chosen, true));
-        if (!result.Succeeded || result.Value is not { } prepared ||
-            !prepared.Documents.Enabled || prepared.Documents.SourceIds.Count == 0)
+        if (!result.Succeeded || result.Value is not { } prepared)
         {
             status(T("Guide preparation was blocked: verify the index and leave Gaming first.",
                 "Preparazione guida bloccata: verifica l'indice e termina prima Gaming."));
             return;
         }
+        if (!LocalGameGuideSourcePicker.MatchesApprovedScope(chosen, prepared.Documents))
+        {
+            status(T("The prepared guide did not confirm the selected folders. Choose them again. No question was prepared in Chat.",
+                "La guida non ha confermato le cartelle selezionate. Selezionale di nuovo. Nessuna domanda è stata preparata in Chat."));
+            return;
+        }
         bool accepted = chatRequested?.Invoke(
-            prepared.QuestionForChat, prepared.Documents.SourceIds) == true;
+            prepared.QuestionForChat, chosen) == true;
         status(accepted
             ? T("Guide question prepared in Chat. Review it and press Send.",
                 "Domanda preparata in Chat. Controllala e premi Invia.")
