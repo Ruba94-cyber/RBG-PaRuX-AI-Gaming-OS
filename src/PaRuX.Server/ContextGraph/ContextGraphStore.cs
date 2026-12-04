@@ -428,13 +428,18 @@ VALUES ($kind, $id, $source, $scope, $revision, $from, $to);";
         command.Parameters.AddWithValue("$hi", sourcePrefix + "\U0010FFFF\U0010FFFF");
     }
 
-    internal void DeleteSourcePrefix(string sourcePrefix)
+    internal enum PrefixDeletionOutcome { NoRows, Removed, Protected }
+
+    internal PrefixDeletionOutcome DeleteSourcePrefix(string sourcePrefix)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
         lock (_gate)
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
+            if (OverlapsFreshPublication(connection, transaction, sourcePrefix))
+                return PrefixDeletionOutcome.Protected;
+            int removed = 0;
             using (SqliteCommand deleteRelations = connection.CreateCommand())
             {
                 deleteRelations.Transaction = transaction;
@@ -445,7 +450,7 @@ WHERE from_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN (
 DELETE FROM context_relations
 WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('file','symbol') AND " + ScopeRangeSql + ");";
                 AddScopeRange(deleteRelations, sourcePrefix);
-                deleteRelations.ExecuteNonQuery();
+                removed += deleteRelations.ExecuteNonQuery();
             }
 
             using (SqliteCommand deleteInputs = connection.CreateCommand())
@@ -453,7 +458,7 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
                 deleteInputs.Transaction = transaction;
                 deleteInputs.CommandText = "DELETE FROM repo_topology_inputs WHERE " + ScopeRangeSql + ";";
                 AddScopeRange(deleteInputs, sourcePrefix);
-                deleteInputs.ExecuteNonQuery();
+                removed += deleteInputs.ExecuteNonQuery();
             }
 
             using (SqliteCommand deleteEntities = connection.CreateCommand())
@@ -461,10 +466,11 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
                 deleteEntities.Transaction = transaction;
                 deleteEntities.CommandText = "DELETE FROM context_entities WHERE +entity_type IN ('file','symbol') AND " + ScopeRangeSql + ";";
                 AddScopeRange(deleteEntities, sourcePrefix);
-                deleteEntities.ExecuteNonQuery();
+                removed += deleteEntities.ExecuteNonQuery();
             }
 
             transaction.Commit();
+            return removed > 0 ? PrefixDeletionOutcome.Removed : PrefixDeletionOutcome.NoRows;
         }
     }
 

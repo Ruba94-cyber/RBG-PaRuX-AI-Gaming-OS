@@ -230,8 +230,8 @@ public sealed class RepoIndexService
                 if (!OperatingSystem.IsWindows() &&
                     (!_usage.TryGetValue(key, out RepoUsage observed) || !observed.ObservedDirectory))
                     continue;
-                _graph.DeleteSourcePrefix(scope);
-                removed++;
+                if (_graph.DeleteSourcePrefix(scope) == ContextGraphStore.PrefixDeletionOutcome.Removed)
+                    removed++;
                 continue;
             }
             if (key.Contains(@"\.parux-agents\", StringComparison.OrdinalIgnoreCase)
@@ -251,8 +251,8 @@ public sealed class RepoIndexService
         }
         foreach ((string scope, _, _) in agentScopes.OrderByDescending(item => item.LastUsedUtc).Skip(KeptAgentWorktreeScopes))
         {
-            _graph.DeleteSourcePrefix(scope);
-            removed++;
+            if (_graph.DeleteSourcePrefix(scope) == ContextGraphStore.PrefixDeletionOutcome.Removed)
+                removed++;
         }
         return removed;
     }
@@ -458,8 +458,12 @@ public sealed class RepoIndexService
     public void RemoveRepositoryIndex(string repoRoot)
     {
         string prefix = RepoScope(repoRoot);
-        _graph.DeleteSourcePrefix(prefix);
+        if (_graph.DeleteSourcePrefix(prefix) == ContextGraphStore.PrefixDeletionOutcome.Protected)
+            throw new ProtectedRepoProjectionException();
     }
+
+    internal sealed class ProtectedRepoProjectionException()
+        : IOException("Legacy repository deletion cannot remove a reserved repository projection.");
 
     private IndexedFile? IndexFileInternal(
         string repoRoot,
