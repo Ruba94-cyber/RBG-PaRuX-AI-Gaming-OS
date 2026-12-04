@@ -33,6 +33,15 @@ net range `9ccb5253..cd829118` now returns OK under the bundled built-in
 checks. No private denylist was read or applied. This was not a full history
 scan or a history rewrite, and older committed copies are not erased.
 
+The follow-up removes known maintainer-profile path literals from the current
+source tree: 86 local review links became seven exact repository-relative
+links and 79 plain references; privacy expectations use synthetic path
+examples; real CAN and Office samples require explicit local opt-in. The
+built-in range check on `9ccb5253..b3505642` completed in isolation after
+removing one remaining absolute path from a sandbox comment. The targeted
+known-profile scan found zero matches in the committed code-and-fixture tree
+at `5c607bf6`. Neither check is a full secret scan or a history rewrite.
+
 ### Prior scoped dependency receipts (3 December 2026)
 
 The [exact CameraX-fix Android APK](validation/ANDROID_CAMERA_16K_UNSIGNED_2026-12-03.md)
