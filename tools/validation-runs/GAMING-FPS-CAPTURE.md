@@ -35,3 +35,13 @@ scenario, then pass their declared conditions and exact file hashes to
 [`evaluate-gaming-fps.py`](evaluate-gaming-fps.py). The capture helper does not
 measure displayed frames or attest the driver, settings, source, thermal
 conditions, device, or the benchmark target.
+
+### Evaluator evidence stability
+
+The paired evaluator (`feff8925`) keeps the strict less-than-two-percent
+decision independent of ambient decimal precision and rejects a capture
+whose observed file identity or metadata changes while reading. The
+existing digest, matching-context and unique-capture conditions remain.
+Fourteen local protocol and numeric fixtures passed, including the two
+former failure cases. This does not authenticate the hardware, attest
+capture provenance, or measure an actual FPS regression.

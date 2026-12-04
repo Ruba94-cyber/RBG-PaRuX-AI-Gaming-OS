@@ -191,3 +191,10 @@ on Linux. `f3cc838d` now declares these unavailable cases as skipped by
 default. The later network-isolated metadata proof found **19 explicit
 skip declarations** across the documented native, benchmark and provider
 cases; it did not activate any of them.
+
+The current runner (`4cd8ffb6`) now requires a positive loopback-only
+preflight observation before discovery or run. Its 33 pure tooling fixtures
+passed, and the actual standalone preflight returned BLOCKED on the cloud
+namespace without launching any test process. This is a conservative prerequisite,
+not a replacement for enforced egress controls. It does not authorize rerunning
+the interrupted coverage attempt.
