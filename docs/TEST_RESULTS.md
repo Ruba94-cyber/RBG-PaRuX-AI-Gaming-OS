@@ -1,5 +1,12 @@
 # Current test results
 
+## 2026-12-04: cooperative Stop during compressed TAR scans
+
+- .NET 10 Release Linux, isolated network namespace: **5 PASS, 0 FAIL** in each of three runs. Ran the actual bounded stream and all five new test methods in a small standalone harness using the platform GZipStream, TarWriter and TarReader, without NuGet feeds or VSTest. Build: no warnings or errors in that harness.
+- Negative control: previous read behavior (constructor shape adapted only) failed three cases: cancellation during a normal skipped TAR member, cancellation before extra-byte probe, and empty reads at the boundary. Ordinary continuation and exact EOF passed in both versions.
+- Full Server build, UI/Windows and cancellation of an already-blocked underlying synchronous read: **NOT RUN**. This is cooperative between reads, not native decoder isolation, and does not change 7z acceptance.
+
+
 The [latest broad Linux receipt](validation/MANAGED_LINUX_BROAD_2026-12-03.md) at `9ccb5253` accounts for all 19,253 discovered rows: 19,094 PASS, 0 FAIL and 159 explicit SKIP. The runner classifies this as incomplete due to explicit skips. Focused newer checks and the independently passing instrumented subset are separate evidence.
 **Not a release acceptance pass.** This is standard Release Core compilation and xUnit,
 not a desktop, native package, real game/controller or connected-provider run.

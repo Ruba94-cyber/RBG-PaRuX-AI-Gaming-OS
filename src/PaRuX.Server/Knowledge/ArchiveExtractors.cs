@@ -421,7 +421,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
         else if (lower.EndsWith(".tgz") || lower.EndsWith(".tar.gz") || lower.EndsWith(".gz"))
         {
             long budget = Math.Clamp(sink.Limits.MaxCharacters * 8, 4L << 20, 2048L << 20);
-            using var gz = new BoundedReadStream(new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true), budget);
+            using var gz = new BoundedReadStream(new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true),
+                budget, cancellationToken: sink.Ct);
             if (lower.EndsWith(".gz") && !lower.EndsWith(".tar.gz"))
             {
                 string inner = name[..^3];

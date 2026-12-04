@@ -208,39 +208,6 @@ internal sealed class HeadingStack
     public string? Path => _items.Count == 0 ? null : string.Join(" > ", _items.Select(i => i.Text));
 }
 
-/// <summary>Throws instead of returning more than <c>limit</c> bytes: a decompression-bomb guard for streamed XML/JSON.</summary>
-internal sealed class BoundedReadStream : Stream
-{
-    private readonly Stream _inner;
-    private readonly bool _leaveOpen;
-    private long _remaining;
-
-    public BoundedReadStream(Stream inner, long limit, bool leaveOpen = false) { _inner = inner; _remaining = limit; _leaveOpen = leaveOpen; }
-
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        if (_remaining <= 0)
-        {
-            if (_inner.ReadByte() >= 0) throw new InvalidDataException("Expansion limit exceeded.");
-            return 0;
-        }
-        int n = _inner.Read(buffer, offset, (int)Math.Min(count, _remaining));
-        _remaining -= n;
-        return n;
-    }
-
-    protected override void Dispose(bool disposing) { if (disposing && !_leaveOpen) _inner.Dispose(); base.Dispose(disposing); }
-    public override bool CanRead => true;
-    public override bool CanSeek => false;
-    public override bool CanWrite => false;
-    public override long Length => throw new NotSupportedException();
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-    public override void Flush() { }
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-    public override void SetLength(long value) => throw new NotSupportedException();
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-}
-
 /// <summary>An extractor that works on a seekable stream, so the same code reads files and archive entries held in memory.</summary>
 internal abstract class StreamExtractor : IDocumentExtractor
 {
