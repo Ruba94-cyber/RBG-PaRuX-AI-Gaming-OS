@@ -1383,7 +1383,13 @@ PaRuX.Server.Knowledge.KnowledgeWebWatchEndpoints.MapKnowledgeWebWatchEndpoints(
 PaRuX.Server.Automation.AgentFlowEndpoints.MapAgentFlowEndpoints(app);
 PaRuX.Server.Meetings.MeetingEndpoints.MapMeetingEndpoints(app);
 PaRuX.Server.Knowledge.WebKnowledgeSources.Shared = app.Services.GetRequiredService<PaRuX.Server.Knowledge.WebKnowledgeSources>();
-PaRuX.Server.Knowledge.KnowledgeWebWatchEndpoints.RestoreWatchers(app.Services.GetRequiredService<RagStore>(), app.Services.GetRequiredService<PaRuX.Server.Knowledge.KnowledgeFolderWatcher>(), app.Services.GetRequiredService<PaRuX.Server.Knowledge.WatchedFolderStore>());
+var (restoredFolderWatches, unavailableFolderWatches) = PaRuX.Server.Knowledge.KnowledgeWebWatchEndpoints.RestoreWatchers(
+    app.Services.GetRequiredService<RagStore>(),
+    app.Services.GetRequiredService<PaRuX.Server.Knowledge.KnowledgeFolderWatcher>(),
+    app.Services.GetRequiredService<PaRuX.Server.Knowledge.WatchedFolderStore>());
+if (unavailableFolderWatches != 0)
+    app.Logger.LogWarning("Document folder monitoring: {RestoredCount} restored, {UnavailableCount} unavailable. Saved choices were kept.",
+        restoredFolderWatches, unavailableFolderWatches);
 PaRuX.Server.Knowledge.KnowledgeContextProvider.Current = app.Services.GetRequiredService<PaRuX.Server.Knowledge.KnowledgeJobService>();
 PaRuX.Server.Knowledge.KnowledgeContextProvider.Current.StartAutoRecovery();
 

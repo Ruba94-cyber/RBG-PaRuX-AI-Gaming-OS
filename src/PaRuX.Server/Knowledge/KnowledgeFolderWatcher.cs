@@ -154,6 +154,27 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         }
     }
 
+    internal (int restored, int unavailable) RestoreConfigured(IEnumerable<RagSourceDto> sources, IReadOnlySet<string> ids)
+    {
+        int restored = 0, unavailable = 0;
+        foreach (var source in sources)
+        {
+            if (!ids.Contains(source.Id)) continue;
+            try
+            {
+                if (Watch(source.Id, source.FolderPath, consentBroad: true)) restored++;
+                else unavailable++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A drive can disappear or deny access between discovery and native watcher activation.
+                // Preserve the saved choice and continue restoring independent folders.
+                unavailable++;
+            }
+        }
+        return (restored, unavailable);
+    }
+
     public void Unwatch(string sourceId)
     {
         lock (_gate)

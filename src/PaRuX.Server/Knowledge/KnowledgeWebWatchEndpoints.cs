@@ -109,11 +109,9 @@ public static class KnowledgeWebWatchEndpoints
     }
 
     /// <summary>Re-creates the watchers the person turned on, once at start.</summary>
-    public static void RestoreWatchers(RagStore rag, KnowledgeFolderWatcher watcher, WatchedFolderStore watched)
+    public static (int restored, int unavailable) RestoreWatchers(RagStore rag, KnowledgeFolderWatcher watcher, WatchedFolderStore watched)
     {
         IReadOnlySet<string> ids = watched.Get();
-        if (ids.Count == 0) return;
-        foreach (PaRuX.Contracts.RagSourceDto source in rag.ListSources())
-            if (ids.Contains(source.Id)) watcher.Watch(source.Id, source.FolderPath, consentBroad: true);   // consent was given when it was turned on
+        return ids.Count == 0 ? (0, 0) : watcher.RestoreConfigured(rag.ListSources(), ids);
     }
 }

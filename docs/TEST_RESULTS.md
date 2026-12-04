@@ -459,3 +459,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `0f251b27ae004a73cbe9c7cc9dc7e8d94a3c4d40`, three cases failed with destination-only filtering: an indexed name renamed to an ignored Office-lock name, moving a tracked name into the application's data folder, and actual local filesystem delivery for the first case.
 - A rename now requests one quiet-window reconciliation if either endpoint is relevant. Renames wholly inside PaRuX data or between ignored editor names still do not request work. The scheduler does not open either path or change source permissions.
 - **14 / 14** source-linked Linux watcher cases passed in five no-egress runs, including an actual filesystem rename. The incremental build reported zero warnings or errors; the clean Contracts dependency build retained existing Windows ACL warnings. Standard xUnit, the full watcher-to-SQLite path and native Windows remain **NOT RUN**.
+
+### Watched-folder startup: unavailable directory isolation (2026-12-04)
+
+- On `96754219ecea9bf017f7459806eb50b7ad2c14ce`, a source-linked reproduction of the existing restore loop showed that an I/O failure during watcher setup escaped before the next configured source.
+- Startup restore now handles setup I/O and access failures per configured source. It leaves saved choices intact, registers other available sources, and logs only the restored/unavailable counts. Missing/refused folders stay inactive, and unexpected programming exceptions are not hidden.
+- **17 / 17** source-linked Linux watcher cases passed in five no-egress runs. The incremental build reported zero warnings or errors. Roslyn verified the actual startup/endpoint wiring for the restore and count-only warning. The activation failure was injected; a Windows machine, an actual policy-blocked volume, the full Core startup and standard xUnit were **NOT RUN**.

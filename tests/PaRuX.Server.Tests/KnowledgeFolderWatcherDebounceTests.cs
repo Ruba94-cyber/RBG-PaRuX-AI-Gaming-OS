@@ -292,6 +292,54 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Assert.Equal("source", await started.Task.WaitAsync(TimeSpan.FromSeconds(4)));
     }
 
+    [Fact]
+    public void An_unavailable_watcher_at_startup_does_not_stop_later_configured_sources()
+    {
+        using var watcher = NewWatcher();
+        string folder = _root.CreateSubdirectory("restored-folder").FullName;
+        var preferences = new WatchedFolderStore(Path.Combine(_root.FullName, "watched.json"));
+        preferences.Set("unavailable", true);
+        preferences.Set("healthy", true);
+        var ids = preferences.Get();
+        _clock.NextTimerFailure = new IOException("fixture backend unavailable");
+        var result = watcher.RestoreConfigured(
+            [new() { Id = "unavailable", FolderPath = folder },
+             new() { Id = "healthy", FolderPath = folder },
+             new() { Id = "never-authorized", FolderPath = folder }], ids);
+
+        Assert.Equal((1, 1), result);
+        Assert.False(watcher.IsWatching("unavailable"));
+        Assert.False(watcher.IsWatching("never-authorized"));
+        Assert.True(watcher.IsWatching("healthy"));
+        Assert.Equal(new[] { "healthy", "unavailable" }, preferences.Get().OrderBy(id => id));
+    }
+
+    [Fact]
+    public void A_missing_folder_during_restore_does_not_register_an_unrelated_folder()
+    {
+        using var watcher = NewWatcher();
+        string present = _root.CreateSubdirectory("present").FullName;
+        var ids = new HashSet<string>(StringComparer.Ordinal) { "missing" };
+        var result = watcher.RestoreConfigured(
+            [new() { Id = "missing", FolderPath = Path.Combine(_root.FullName, "not-present") },
+             new() { Id = "other", FolderPath = present }], ids);
+        Assert.Equal((0, 1), result);
+        Assert.False(watcher.IsWatching("missing"));
+        Assert.False(watcher.IsWatching("other"));
+    }
+
+    [Fact]
+    public void Restore_does_not_hide_unexpected_programming_failures()
+    {
+        using var watcher = NewWatcher();
+        string folder = _root.CreateSubdirectory("present").FullName;
+        _clock.NextTimerFailure = new InvalidOperationException("fixture non-filesystem failure");
+        var ids = new HashSet<string>(StringComparer.Ordinal) { "configured" };
+        Assert.Throws<InvalidOperationException>(() =>
+            watcher.RestoreConfigured([new() { Id = "configured", FolderPath = folder }], ids));
+        Assert.False(watcher.IsWatching("configured"));
+    }
+
     private KnowledgeFolderWatcher NewAcknowledgedWatcher(Func<string, WatchedFolderStart> start) =>
         new(start, () => false, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300),
             Path.Combine(_root.FullName, "app-data"), _clock);
@@ -330,12 +378,18 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         private long _ticks;
         public List<ManualTimer> Timers { get; } = [];
         public bool FailNewTimer;
+        public Exception? NextTimerFailure;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => _ticks;
         public void Advance(int milliseconds) => _ticks += TimeSpan.FromMilliseconds(milliseconds).Ticks;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
+            if (NextTimerFailure is { } failure)
+            {
+                NextTimerFailure = null;
+                throw failure;
+            }
             if (FailNewTimer) throw new InvalidOperationException("fixture timer setup failed");
             var timer = new ManualTimer(callback, state);
             Timers.Add(timer);
