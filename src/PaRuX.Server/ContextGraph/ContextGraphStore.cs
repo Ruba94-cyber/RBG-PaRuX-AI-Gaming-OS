@@ -308,7 +308,11 @@ VALUES ($id, $type, $name, $metadata, $source, $created, $updated);";
                 if (Convert.ToInt64(existing.ExecuteScalar()) != 0)
                     throw new InvalidDataException("The private repository stage cannot replace an existing source.");
             }
-            else DeleteSourceEntitiesInternal(connection, transaction, source);
+            else
+            {
+                RefuseWitnessedLegacyFileMutation(connection, transaction, source, ct);
+                DeleteSourceEntitiesInternal(connection, transaction, source);
+            }
 
             for (int i = 0; i < entities.Count; i++)
             {
@@ -408,6 +412,8 @@ VALUES ($kind, $id, $source, $scope, $revision, $from, $to);";
             ct.ThrowIfCancellationRequested();
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
+            if (!IsIsolatedRepoStage)
+                RefuseWitnessedLegacyFileMutation(connection, transaction, source, ct);
             DeleteSourceEntitiesInternal(connection, transaction, source);
             BeforeFileDeletionCommitForTests?.Invoke(source);
             ct.ThrowIfCancellationRequested();
