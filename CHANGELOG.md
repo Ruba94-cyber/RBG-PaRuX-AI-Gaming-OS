@@ -2,6 +2,14 @@
 
 Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
 
+
+- Direct HTTP Resume checks that the saved partial contains the bytes PaRuX actually received before appending. If that cannot be proved, the file is kept and the transfer is not published.
+- Retrying an interrupted image-to-video chain requires its original retained image. PaRuX no longer substitutes another reference image or silently restarts as text-to-video.
+- Supported small root ZIP archives keep exact legacy PowerPoint member names, including bounded Western Latin accents, in visible-slide citations. Selective refresh keeps earlier safe results available until replacement is proved.
+- A missing named Corporate starter GGUF is reported as missing; it does not cause PaRuX to substitute an unrelated imported model.
+- Playnite prerequisite inventory distinguishes a complete same-folder observation from Desktop and Fullscreen files found in separate locations. This is not a launch or controller test.
+- Optional model, corpus and native tests now explicitly record skips when their prerequisites are unavailable. An interrupted audit is not a coverage result.
+
 - Download workers release their queue slot after a transfer component returns an unexpected state or format error. A published package stays intact even if its separate installation does not finish.
 - Incremental code indexing leaves a file's prior index intact when stopped before that file commits or when its content changes after scanning. Retry is explicit; this is not whole-repository rollback.
 - Structured Knowledge uses bounded current visibility proof for supported legacy PowerPoint. Affected older extraction results are withheld until normal reindexing; originals are not modified.

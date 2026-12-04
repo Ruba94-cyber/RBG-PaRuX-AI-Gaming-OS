@@ -1,4 +1,25 @@
-## 2026-12-03 — Active handoff (current, not a release candidate)
+## 2026-12-04 — Active handoff (not a release candidate)
+
+- Latest completed [raw managed Linux shard accounting](docs/validation/MANAGED_LINUX_BROAD_2026-12-03.md)
+  is exact `9ccb5253`: 19,094 reported pass, zero fail and 159 explicit
+  skip; the documented early-return cases do not prove native or benchmark
+  work. Exact `0f3ab808` compiled, but coverage was interrupted by a blocked
+  unexpected request. There is no new broad or coverage result from that
+  attempt. See the same report for safe isolated local validation.
+- Repositories with durable fresh intent now retain their exact reservation
+  and refuse older sync, rebind and unregister operations. Named offline
+  SQLite cases verify restore and no-intent compatibility. Production fresh
+  sync, unchecked legacy paths and Git/embedding parity stay open.
+- Public changes with scoped verification include exact HTTP partial resume
+  (`dbb59f4b`), retained image-to-video retry (`58f5ff31`), bounded accented
+  root ZIP support and safe reindex (`a819a39b`, `83c09ffe`), and the
+  missing named Corporate starter (`55efa2ad`).
+- Exact Android development APK `05da06c1` remains unsigned. Fresh scoped
+  [dependency checks](docs/SECURITY_REVIEW.md) do not replace installed native
+  and full-distribution validation. No matching Windows MSI or Corporate
+  Portable set is available. No definitive tag, signing or publication.
+
+## 2026-12-03 — Earlier handoff (historical evidence, not a release candidate)
 
 Continue from the [canonical plan](PARUX_EXECUTION_PLAN.md), the
 [active gap register](docs/MASTER_GAP_REGISTER.md) and
