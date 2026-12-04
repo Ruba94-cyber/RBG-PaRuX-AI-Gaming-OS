@@ -7,6 +7,12 @@ namespace PaRuX.Server.Knowledge;
 internal enum LegacyPptStoredZipStatus { Proven, Invalid, Unsupported, LimitReached }
 internal readonly record struct LegacyPptStoredZipMember(string Name, ReadOnlyMemory<byte> Bytes);
 
+internal readonly record struct LegacyPptRootZipHeaders(bool Deflated, bool NewRootName)
+{
+    // v9 also predates method 8. v10 misses only the newly admitted spelling variants.
+    internal bool IsAdditiveCandidate(bool previousWasV9) => NewRootName || (previousWasV9 && Deflated);
+}
+
 /// <summary>In-memory admission for a single ordinary root .ppt in a classic STORED or exact DEFLATED ZIP. No path access.</summary>
 internal static class LegacyPptStoredZipMemberProof
 {
@@ -28,7 +34,7 @@ internal static class LegacyPptStoredZipMemberProof
         var status = LocateCentral(source[endOffset..], endOffset, out int centralOffset);
         if (status != LegacyPptStoredZipStatus.Proven) return status;
         var central = source[centralOffset..endOffset];
-        status = AdmitCentral(central, out ushort method, out int nameLength);
+        status = AdmitCentral(central, out ushort method, out int nameLength, out _);
         if (status != LegacyPptStoredZipStatus.Proven) return status;
         int headerLength = LocalSize + nameLength;
         if (centralOffset < headerLength || !LocalMatches(source[..headerLength], central, centralOffset))
@@ -43,29 +49,33 @@ internal static class LegacyPptStoredZipMemberProof
         return LegacyPptStoredZipStatus.Proven;
     }
 
+    internal static bool HasDeflatedRootMemberHeaders(Stream stream, long expectedLength, CancellationToken ct) =>
+        ReadRootMemberHeaders(stream, expectedLength, ct) is { Deflated: true };
+
     // Scan hint only: read at most the EOCD and two headers (338 bytes). Never inflate,
     // inspect CFB, or infer content; normal extraction independently revalidates the snapshot.
-    internal static bool HasDeflatedRootMemberHeaders(Stream stream, long expectedLength, CancellationToken ct)
+    internal static LegacyPptRootZipHeaders? ReadRootMemberHeaders(Stream stream, long expectedLength, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!SupportsDeflateRuntime || !stream.CanSeek || expectedLength < LocalSize + CentralSize + EndSize ||
-            expectedLength > MaximumZipBytes || stream.Length != expectedLength) return false;
+        if (!stream.CanSeek || expectedLength < LocalSize + CentralSize + EndSize ||
+            expectedLength > MaximumZipBytes || stream.Length != expectedLength) return null;
         int endOffset = (int)expectedLength - EndSize;
         Span<byte> end = stackalloc byte[EndSize];
         stream.Position = endOffset;
         stream.ReadExactly(end);
         if (LocateCentral(end, endOffset, out int centralOffset) != LegacyPptStoredZipStatus.Proven ||
-            endOffset - centralOffset > CentralSize + MaxName) return false;
+            endOffset - centralOffset > CentralSize + MaxName) return null;
         Span<byte> central = stackalloc byte[endOffset - centralOffset];
         stream.Position = centralOffset;
         stream.ReadExactly(central);
-        if (AdmitCentral(central, out ushort method, out int nameLength) != LegacyPptStoredZipStatus.Proven ||
-            method != 8 || centralOffset < LocalSize + nameLength) return false;
+        if (AdmitCentral(central, out ushort method, out int nameLength, out bool newRootName) != LegacyPptStoredZipStatus.Proven ||
+            centralOffset < LocalSize + nameLength) return null;
         Span<byte> local = stackalloc byte[LocalSize + nameLength];
         stream.Position = 0;
         stream.ReadExactly(local);
         ct.ThrowIfCancellationRequested();
-        return stream.Length == expectedLength && LocalMatches(local, central, centralOffset);
+        return stream.Length == expectedLength && LocalMatches(local, central, centralOffset)
+            ? new(method == 8, newRootName) : null;
     }
 
     private static LegacyPptStoredZipStatus LocateCentral(ReadOnlySpan<byte> end, int endOffset, out int centralOffset)
@@ -81,10 +91,12 @@ internal static class LegacyPptStoredZipMemberProof
         return LegacyPptStoredZipStatus.Proven;
     }
 
-    private static LegacyPptStoredZipStatus AdmitCentral(ReadOnlySpan<byte> central, out ushort method, out int nameLength)
+    private static LegacyPptStoredZipStatus AdmitCentral(ReadOnlySpan<byte> central, out ushort method, out int nameLength,
+        out bool newRootName)
     {
         method = 0;
         nameLength = 0;
+        newRootName = false;
         if (U32(central, 0) != 0x02014B50) return LegacyPptStoredZipStatus.Invalid;
 
         ushort creator = U16(central, 4), needed = U16(central, 6), flags = U16(central, 8);
@@ -104,7 +116,7 @@ internal static class LegacyPptStoredZipMemberProof
         if (nameLength > MaxName) return LegacyPptStoredZipStatus.LimitReached;
         if (central.Length != CentralSize + nameLength) return LegacyPptStoredZipStatus.Invalid;
         var name = central[CentralSize..];
-        if (!IsCanonicalName(name)) return LegacyPptStoredZipStatus.Unsupported;
+        if (!IsCanonicalName(name, out newRootName)) return LegacyPptStoredZipStatus.Unsupported;
 
         uint length = U32(central, 24), compressed = U32(central, 20);
         if (length > MaximumMemberBytes || compressed > MaximumMemberBytes) return LegacyPptStoredZipStatus.LimitReached;
@@ -185,15 +197,16 @@ internal static class LegacyPptStoredZipMemberProof
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    private static bool IsCanonicalName(ReadOnlySpan<byte> name)
+    private static bool IsCanonicalName(ReadOnlySpan<byte> name, out bool newRootName)
     {
+        newRootName = false;
         // Match only the ASCII extension case-insensitively. Preserve the original bytes for
         // local/central matching and citations; this is not a filesystem name normalizer.
         if (name.Length < 5 || !IsLetterOrDigit(name[0]) || name[^5] is (byte)' ' or (byte)'.'
             || name[^4] != (byte)'.' || (name[^3] | 0x20) != 'p' || (name[^2] | 0x20) != 'p'
             || (name[^1] | 0x20) != 't')
             return false;
-        bool previousDot = false;
+        bool previousDot = false, newPunctuation = false;
         foreach (byte value in name[..^4])
         {
             if (!IsLetterOrDigit(value) &&
@@ -202,7 +215,9 @@ internal static class LegacyPptStoredZipMemberProof
             // Version separators are allowed, but not empty dot-separated parts.
             if (value == (byte)'.' && previousDot) return false;
             previousDot = value == (byte)'.';
+            newPunctuation |= previousDot || value is (byte)'(' or (byte)')';
         }
+        newRootName = newPunctuation || !name[^4..].SequenceEqual(".ppt"u8);
         return true;
     }
 

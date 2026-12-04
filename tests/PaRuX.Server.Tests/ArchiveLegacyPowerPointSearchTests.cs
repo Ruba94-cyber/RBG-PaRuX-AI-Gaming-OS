@@ -198,6 +198,92 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
     }
 
     [Theory]
+    [InlineData(ArchiveExtractor.PriorSafeStoredLegacyName, false, false)]
+    [InlineData(ArchiveExtractor.PriorSafeDeflatedLegacyName, false, true)]
+    [InlineData(ArchiveExtractor.PriorSafeDeflatedLegacyName, true, false)]
+    public async Task Old_privacy_safe_listing_additively_refreshes_exactly_the_new_member_name(
+        string priorVersion, bool deflated, bool moved)
+    {
+        const string named = "Quarterly Review v1.2 (copy).PPT";
+        byte[] deck = LegacyPptCfbStreamProofTests.MixedAuthoredContainer();
+        string path = CreateArchive(deflated ? LegacyPptDeflatedZipTextProofTests.OrdinaryDeflatedZip(named, deck)
+            : LegacyPptStoredZipMemberProofTests.WriteZip(named, deck));
+        string folder = Path.GetDirectoryName(path)!;
+        long before;
+        using (var seed = new KnowledgeIndex(Database, new KnowledgeIndexOptions
+        {
+            Limits = new ExtractionLimits(MaxCharacters: named.Length + 1)
+        }))
+        {
+            Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            before = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
+        }
+        SetExtractor(before, priorVersion);
+        using var index = new KnowledgeIndex(Database);
+        Assert.False(index.HasWithheldArchiveRows("chosen"));
+        Assert.NotEmpty(index.GetPassages(before));
+        Assert.Empty(index.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+        if (moved)
+        {
+            string newPath = Path.Combine(folder, "moved.zip");
+            File.Move(path, newPath);
+            path = newPath;
+        }
+        var scan = await index.IndexFolderAsync("chosen", folder);
+        Assert.Equal(1, scan.Indexed);
+        Assert.Equal(0, scan.Removed);
+        foreach (var (term, ordinal) in new[] { ("first", 1), ("last", 3) })
+        {
+            var hit = Assert.Single(index.Search(term, KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+            Assert.Equal(path, hit.FilePath);
+            Assert.Equal(ordinal, hit.Position.Slide);
+            Assert.Equal(new[] { named }, hit.Position.ArchiveMemberPath);
+        }
+        Assert.Equal(ArchiveExtractor.CurrentName,
+            ReadVersion(Assert.Single(index.FindFiles(Path.GetFileName(path), ["chosen"])).Id));
+        Assert.Equal(1, (await index.IndexFolderAsync("chosen", folder)).Unchanged);
+    }
+
+    [Fact]
+    public async Task Supported_v10_name_skips_payload_and_refused_or_stopped_new_name_keeps_old_safe_body()
+    {
+        const string named = "Quarterly Review (copy).PPT";
+        string old = CreateArchive(OrdinaryZip(deflated: true));
+        string folder = Path.GetDirectoryName(old)!;
+        string candidate = Path.Combine(folder, "second.zip");
+        File.WriteAllBytes(candidate, LegacyPptStoredZipMemberProofTests.WriteZip(named,
+            LegacyPptCfbStreamProofTests.MixedAuthoredContainer(firstText: "distinct")));
+        long unchangedId, candidateId;
+        using (var seed = new KnowledgeIndex(Database))
+        {
+            Assert.Equal(2, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            unchangedId = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
+            candidateId = Assert.Single(seed.FindFiles("second.zip", ["chosen"])).Id;
+        }
+        SetExtractor(unchangedId, ArchiveExtractor.PriorSafeDeflatedLegacyName);
+        SetExtractor(candidateId, ArchiveExtractor.PriorSafeDeflatedLegacyName);
+        using var index = new KnowledgeIndex(Database, new KnowledgeIndexOptions
+        {
+            Limits = new ExtractionLimits(MaxCharacters: named.Length + 1)
+        });
+        int hashes = 0;
+        index.InitialHashReadForTests = _ => hashes++;
+        Assert.Equal(2, (await index.IndexFolderAsync("chosen", folder, control: new IndexControl())).Unchanged);
+        Assert.Equal(1, hashes);
+        using var stop = new CancellationTokenSource();
+        index.InitialHashReadForTests = _ => stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            index.IndexFolderAsync("chosen", folder, control: new IndexControl(), ct: stop.Token));
+        Assert.Equal(ArchiveExtractor.PriorSafeDeflatedLegacyName, ReadVersion(unchangedId));
+        Assert.Equal(ArchiveExtractor.PriorSafeDeflatedLegacyName, ReadVersion(candidateId));
+        Assert.False(index.HasWithheldArchiveRows("chosen"));
+        var hit = Assert.Single(index.Search("distinct", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+        Assert.Equal(candidate, hit.FilePath);
+        Assert.Equal(1, hit.Position.Slide);
+        Assert.Equal(new[] { named }, hit.Position.ArchiveMemberPath);
+    }
+
+    [Theory]
     [InlineData(false, ArchiveExtractor.PriorAttachmentName)]
     [InlineData(true, ArchiveExtractor.PriorAttachmentName)]
     [InlineData(false, ArchiveExtractor.PriorMiniLegacySlidesName)]

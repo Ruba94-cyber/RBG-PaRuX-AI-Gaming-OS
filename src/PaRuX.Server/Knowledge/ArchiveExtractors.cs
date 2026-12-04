@@ -31,9 +31,10 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal const string PriorAttachmentName = "archive-visible-attachments-v6";
     internal const string PriorMiniLegacySlidesName = "archive-visible-legacy-slides-v7";
     internal const string PriorRegularLegacySlidesName = "archive-visible-legacy-regular-v8";
-    // v9 is already privacy-safe and stays searchable. It is only an additive refresh source.
+    // These versions are already privacy-safe and stay searchable; additive refresh only.
     internal const string PriorSafeStoredLegacyName = "archive-visible-legacy-mail-v9";
-    internal const string CurrentName = "archive-visible-legacy-deflate-v10";
+    internal const string PriorSafeDeflatedLegacyName = "archive-visible-legacy-deflate-v10";
+    internal const string CurrentName = "archive-visible-legacy-root-names-v11";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
@@ -69,7 +70,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal static bool NeedsAdditiveLegacyRefresh(string? storedExtractor, string path, long length,
         ExtractionLimits limits, CancellationToken ct)
     {
-        if (storedExtractor != PriorSafeStoredLegacyName || !LegacyPptStoredZipMemberProof.SupportsDeflateRuntime ||
+        if (storedExtractor is not (PriorSafeStoredLegacyName or PriorSafeDeflatedLegacyName) ||
             length > limits.MaxStructuredFileBytes || !IsSmallZipCandidate(path, length)) return false;
         ct.ThrowIfCancellationRequested();
         try
@@ -77,7 +78,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
             // No streaming payload read here; only the metadata regions for the exact candidate.
             using var input = new FileStream(path, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.RandomAccess);
-            return LegacyPptStoredZipMemberProof.HasDeflatedRootMemberHeaders(input, length, ct);
+            return LegacyPptStoredZipMemberProof.ReadRootMemberHeaders(input, length, ct) is { } headers &&
+                headers.IsAdditiveCandidate(previousWasV9: storedExtractor == PriorSafeStoredLegacyName);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
