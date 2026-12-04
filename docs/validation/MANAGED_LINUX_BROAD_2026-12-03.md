@@ -172,3 +172,14 @@ the old semantic index 50k, three scale cases and pinned real corpus cases
 returned early by default. Their benchmark bodies did not execute just because
 the earlier framework had reported PASS. `e20c1903` preserves the five
 cases as individually and explicitly skippable until opted in.
+
+An independent read of the retained `9ccb5253` TRX shards found **14
+specific PASS rows whose guarded exercises did not run**: the five previous
+semantic opt-ins, the separate 5,000-file profile, and eight Windows-only
+listener, DXGI, runtime path, and DPAPI cases. This is a confirmed subset,
+not an estimate of all such cases. The historical raw TRX totals are
+unchanged; these rows cannot count as executed performance or Windows
+checks. `965a2992` converts all fourteen identified rows to explicit
+skippable declarations without removing their test bodies. A separate
+offline metadata check confirmed their fourteen skip reasons. It did not
+execute any of those native or benchmark bodies.
