@@ -1,12 +1,16 @@
 import copy
 import csv
+from decimal import localcontext
 import hashlib
 import json
+import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "tools/validation-runs/evaluate-gaming-fps.py"
@@ -83,6 +87,38 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertEqual("FAIL", result["status"])
         self.assertEqual(2.0, result["pairs"][4]["loss_percent"])
         self.assertEqual(["PASS"] * 4 + ["FAIL"], [pair["status"] for pair in result["pairs"]])
+
+    def test_paired_gate_does_not_inherit_ambient_decimal_rounding(self):
+        evaluator = runpy.run_path(str(SCRIPT))
+        role = self.data["pairs"][4]["parux"]
+        self.capture(role, duration="32.653061224", intervals=980)
+        self.manifest.write_text(json.dumps(self.data), encoding="utf-8")
+        baseline = evaluator["evaluate"](self.manifest)
+        with localcontext() as context:
+            context.prec = 5
+            actual = evaluator["evaluate"](self.manifest)
+        self.assertEqual(baseline, actual)
+
+    def test_edited_capture_during_read_is_not_accepted_as_a_snapshot(self):
+        evaluator = runpy.run_path(str(SCRIPT))
+        path = self.root / "measure.csv"
+        path.write_bytes(b"old capture")
+        real_fstat = os.fstat
+        observations = 0
+
+        def read_metadata(fd):
+            nonlocal observations
+            exact = real_fstat(fd)
+            observations += 1
+            if observations == 1:
+                path.write_bytes(b"new capture")
+                os.utime(path, ns=(exact.st_atime_ns, exact.st_mtime_ns + 1_000_000_000))
+            return exact
+
+        with patch.object(os, "fstat", side_effect=read_metadata):
+            with self.assertRaisesRegex(evaluator["InvalidEvidence"], "changed"):
+                evaluator["file_bytes"](path, 1024)
+        self.assertEqual(b"new capture", path.read_bytes())
 
     def test_multiple_chains_require_explicit_selection(self):
         role = self.data["pairs"][0]["parux"]

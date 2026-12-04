@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import argparse
 import csv
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 import hashlib
 import io
 import json
@@ -82,14 +82,32 @@ def strict_object(items):
     return result
 
 
+def plain_file(metadata):
+    return (stat.S_ISREG(metadata.st_mode)
+            and not bool(getattr(metadata, "st_file_attributes", 0) & 0x400))
+
+
+def file_stamp(metadata):
+    return (metadata.st_dev, metadata.st_ino, metadata.st_size,
+            metadata.st_mtime_ns, metadata.st_ctime_ns)
+
+
 def file_bytes(path, limit):
-    require(stat.S_ISREG(path.stat().st_mode), "not a regular input file")
-    with path.open("rb") as source:
+    before = path.lstat()
+    require(plain_file(before) and before.st_size <= limit, "linked, nonregular or oversized input file")
+    # Ask the host not to follow a final symlink or block on a replaced FIFO where supported.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    stamp = file_stamp(before)
+    with os.fdopen(os.open(path, flags), "rb") as source:
         metadata = os.fstat(source.fileno())
-        require(stat.S_ISREG(metadata.st_mode) and metadata.st_size <= limit, "invalid or oversized input file")
+        require(plain_file(metadata) and file_stamp(metadata) == stamp, "input changed while opening")
         data = source.read(limit + 1)
-    require(len(data) <= limit, "input exceeds byte limit")
-    return data, (metadata.st_dev, metadata.st_ino)
+        require(len(data) <= limit, "input exceeds byte limit")
+        require(len(data) == before.st_size and file_stamp(os.fstat(source.fileno())) == stamp,
+                "input changed while reading")
+    after = path.lstat()
+    require(plain_file(after) and file_stamp(after) == stamp, "input changed while reading")
+    return data, (before.st_dev, before.st_ino)
 
 
 def fields(obj, required, optional=()):
@@ -192,6 +210,15 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files):
 
 
 def evaluate(manifest):
+    # Each accepted interval has at most 8 integral and 9 fractional digits.
+    # Even the sum of MAX_ROWS, multiplied by its paired row count and by 100,
+    # stays under 40 significant digits. Keep these comparisons exact without
+    # inheriting a caller's rounding, precision or traps. Only summary rates divide.
+    with localcontext(Context(prec=64)):
+        return evaluate_exact(manifest)
+
+
+def evaluate_exact(manifest):
     source = manifest.resolve(strict=True)
     require(stat.S_ISREG(source.stat().st_mode), "manifest must be a regular file")
     data, _ = file_bytes(source, MAX_MANIFEST)
