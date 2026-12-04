@@ -88,6 +88,8 @@ $record.playniteComponents = [ordered]@{
     desktop = 'NOT CHECKED'
     fullscreen = 'NOT CHECKED'
     portableMarker = 'NOT CHECKED'
+    desktopAndFullscreenInSameFolder = 'NOT CHECKED'
+    fullscreenAndPortableMarkerInSameFolder = 'NOT CHECKED'
 }
 
 if ($playniteFolderSpecified) {
@@ -112,18 +114,26 @@ if ($record.playniteComponents.folder -eq 'INVALID OR UNAVAILABLE') {
     $desktop = $false
     $fullscreen = $false
     $portable = $false
+    $dualMode = $false
+    $portableFullscreen = $false
     foreach ($path in $paths) {
         $hasDesktop = Test-PlainPlayniteLeaf $path 'Playnite.DesktopApp.exe'
         $hasFullscreen = Test-PlainPlayniteLeaf $path 'Playnite.FullscreenApp.exe'
         $desktop = $desktop -or $hasDesktop
         $fullscreen = $fullscreen -or $hasFullscreen
-        if (($hasDesktop -or $hasFullscreen) -or $playniteFolderSpecified) {
-            $portable = $portable -or (Test-PlainPlayniteLeaf $path 'portable.dat')
+        $hasPortableMarker = $false
+        if ($hasDesktop -or $hasFullscreen -or $playniteFolderSpecified) {
+            $hasPortableMarker = Test-PlainPlayniteLeaf $path 'portable.dat'
         }
+        $portable = $portable -or $hasPortableMarker
+        $dualMode = $dualMode -or ($hasDesktop -and $hasFullscreen)
+        $portableFullscreen = $portableFullscreen -or ($hasFullscreen -and $hasPortableMarker)
     }
     $record.playniteComponents.desktop = if ($desktop) { 'OBSERVED' } else { 'NOT OBSERVED' }
     $record.playniteComponents.fullscreen = if ($fullscreen) { 'OBSERVED' } else { 'NOT OBSERVED' }
     $record.playniteComponents.portableMarker = if ($portable) { 'OBSERVED' } else { 'NOT OBSERVED' }
+    $record.playniteComponents.desktopAndFullscreenInSameFolder = if ($dualMode) { 'OBSERVED' } else { 'NOT OBSERVED' }
+    $record.playniteComponents.fullscreenAndPortableMarkerInSameFolder = if ($portableFullscreen) { 'OBSERVED' } else { 'NOT OBSERVED' }
     $record.playnite = if ($desktop -or $fullscreen) { 'DETECTED' }
         elseif ($playniteFolderSpecified) { 'NOT DETECTED IN EXPLICIT FOLDER' }
         else { 'NOT DETECTED IN STANDARD LOCATIONS' }

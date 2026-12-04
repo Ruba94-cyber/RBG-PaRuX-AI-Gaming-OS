@@ -28,7 +28,7 @@ function Get-CimInstance($ClassName, $ErrorAction) {
     }
 }
 $env:LOCALAPPDATA = $PSScriptRoot
-$env:APPDATA = $PSScriptRoot
+$env:APPDATA = Join-Path $PSScriptRoot 'roaming'
 $env:ProgramFiles = $PSScriptRoot
 ${env:ProgramFiles(x86)} = $PSScriptRoot
 $env:PATH = $PSScriptRoot
@@ -57,6 +57,28 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
         throw 'Standard Playnite discovery did not distinguish components.'
     }
 
+    # Independent installations must never be combined into a dual-mode candidate.
+    $other = [IO.Directory]::CreateDirectory((Join-Path $temp 'roaming/Playnite')).FullName
+    [IO.File]::WriteAllText((Join-Path $other 'Playnite.DesktopApp.exe'), 'inert')
+    [IO.File]::WriteAllText((Join-Path $other 'portable.dat'), '')
+    $split = Invoke-Projection | ConvertFrom-Json
+    if ($split.playniteComponents.desktop -cne 'OBSERVED' -or
+        $split.playniteComponents.fullscreen -cne 'OBSERVED' -or
+        $split.playniteComponents.portableMarker -cne 'OBSERVED' -or
+        $split.playniteComponents.desktopAndFullscreenInSameFolder -cne 'NOT OBSERVED' -or
+        $split.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'NOT OBSERVED') {
+        throw 'Independent Playnite folders were not distinguished.'
+    }
+    [IO.File]::WriteAllText((Join-Path $other 'Playnite.FullscreenApp.exe'), 'inert')
+    $combinedJson = Invoke-Projection -PlayniteFolder $other
+    $combined = $combinedJson | ConvertFrom-Json
+    if ($combinedJson.Contains($temp) -or
+        $combined.playniteComponents.desktopAndFullscreenInSameFolder -cne 'OBSERVED' -or
+        $combined.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'OBSERVED' -or
+        $combined.nativeTests -cne 'NOT RUN') {
+        throw 'Same-folder observations were missing, disclosed a path, or overstated prerequisites.'
+    }
+
     $custom = Join-Path $temp 'private-test-[portable]'
     [IO.Directory]::CreateDirectory($custom) | Out-Null
     [IO.File]::WriteAllText((Join-Path $custom 'Playnite.DesktopApp.exe'), 'inert, must never launch')
@@ -83,6 +105,8 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
         if ($invalid.playnite -cne 'EXPLICIT FOLDER INVALID OR UNAVAILABLE' -or
             $invalid.playniteComponents.folder -cne 'INVALID OR UNAVAILABLE' -or
             $invalid.playniteComponents.desktop -cne 'NOT CHECKED' -or
+            $invalid.playniteComponents.desktopAndFullscreenInSameFolder -cne 'NOT CHECKED' -or
+            $invalid.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'NOT CHECKED' -or
             $invalid.nativeTests -cne 'NOT RUN') { throw 'Invalid explicit folder was treated as absence or fell back.' }
     }
     if ($fake.nativeTests -cne 'NOT RUN' -or $fake.windows.ramGiB -ne 16 -or

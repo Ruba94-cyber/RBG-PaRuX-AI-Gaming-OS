@@ -55,7 +55,11 @@ powershell -File tools/validation-runs/get-acceptance-prerequisites.ps1 -Playnit
 It reports basic OS, RAM, CPU thread count, Playnite discovery and video
 adapter classes without recording host, account, device identifiers or the
 Playnite folder path. The explicit folder inventories only the presence of
-the Desktop executable, Fullscreen executable and portable marker. An invalid
+the Desktop executable, Fullscreen executable and portable marker. For both
+standard and explicit discovery, separate flags report whether Desktop and
+Fullscreen were observed in a common folder, and whether Fullscreen and the
+portable marker were observed together. Observing individual files in
+different folders does not imply either common-folder result. An invalid
 or unavailable explicit folder is reported separately and does not trigger a
 fallback to standard locations. The script does not start Playnite, validate
 themes or controller behavior, or certify a ready installation. A non-Windows
