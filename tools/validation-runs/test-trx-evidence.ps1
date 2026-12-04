@@ -5,10 +5,12 @@ $fixture = Join-Path ([System.IO.Path]::GetTempPath()) ('parux-trx-' + [Guid]::N
 function Assert-Equal($Actual, $Expected, [string]$Name) {
     if ($Actual -ne $Expected) { throw "${Name}: expected $Expected, got $Actual." }
 }
-function Write-Sample([string]$Outcome, [string]$Counters) {
+function Write-Sample([string]$Outcome, [string]$Counters, [string]$Results = '', [string]$Extra = '') {
     Set-Content -LiteralPath $fixture -Encoding UTF8 -Value @"
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  $Results
   <ResultSummary outcome="$Outcome"><Counters $Counters /></ResultSummary>
+  $Extra
 </TestRun>
 "@
 }
@@ -17,7 +19,29 @@ try {
     try { Read-PaRuXTrxEvidence -Path $fixture | Out-Null } catch { $missing = $true }
     Assert-Equal $missing $true 'missing evidence'
     $zero = 'error="0" timeout="0" aborted="0" inconclusive="0"'
-    Write-Sample 'Completed' ('total="3" executed="2" passed="2" failed="0" notExecuted="1" ' + $zero)
+    $greenCounters = 'total="3" executed="2" passed="2" failed="0" notExecuted="1" ' + $zero
+    $greenRows = '<Results><UnitTestResult outcome="Passed" testName="Example.First" /><UnitTestResult outcome="Passed" testName="Example.Second" /><UnitTestResult outcome="NotExecuted" testName="Example.Skipped" /></Results>'
+    $skippedRow = '<UnitTestResult outcome="NotExecuted" testName="Example.Skipped" />'
+    $invalidResults = [ordered]@{
+        'counter-only report' = ''
+        'missing passing row' = $greenRows.Replace('<UnitTestResult outcome="Passed" testName="Example.Second" />', '')
+        'counter claims skip without a row' = $greenRows.Replace($skippedRow, '')
+        'failed row contradicts counters' = $greenRows.Replace('outcome="Passed" testName="Example.Second"', 'outcome="Failed" testName="Example.Second"')
+        'noncanonical second Results section' = $greenRows + '<Results />'
+        'extra unaccounted result element' = $greenRows.Replace('</Results>', '<UnitTestResult outcome="Aborted" /></Results>')
+    }
+    $unexpected = @(foreach ($case in $invalidResults.GetEnumerator()) {
+        Write-Sample 'Completed' $greenCounters $case.Value
+        try {
+            if ((Read-PaRuXTrxEvidence -Path $fixture).status -eq 'PASS') { $case.Key }
+        } catch { } # Invalid structure is also a refusal.
+    })
+    Write-Sample 'Completed' $greenCounters $greenRows '<ResultSummary outcome="Failed" />'
+    try {
+        if ((Read-PaRuXTrxEvidence -Path $fixture).status -eq 'PASS') { $unexpected += 'contradictory second summary' }
+    } catch { }
+    Assert-Equal ($unexpected -join ', ') '' 'ambiguous successful counter evidence refused'
+    Write-Sample 'Completed' $greenCounters $greenRows
     $proof = Read-PaRuXTrxEvidence -Path $fixture
     Assert-Equal $proof.status 'PASS' 'real executions with explicit skip count'
     Assert-Equal $proof.notExecuted 1 'skip count'

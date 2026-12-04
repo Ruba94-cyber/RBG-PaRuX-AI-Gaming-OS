@@ -369,3 +369,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `d99d4fe80fd6b88e8464e6365735c14d21e20d2d` with a timeout-only test seam, two regressions reproduced: a Core reply arriving after observation cancellation could apply a profile, and a late end could restore the default without a fresh matching end. Six adjacent managed cases passed before correction.
 - With both regressions fixed, **8 / 8** named managed cases passed in a no-egress Linux source-linked Release harness, with zero warnings/errors. The tracker ignores expired replies, keeps a rejected admission retryable, and still accepts a later fresh exact end. This is a late-response guard, not a hard transport deadline.
 - Standard HTTP/xUnit integration, a physical Windows controller, WinUI and Playnite were **NOT RUN** in this slice. PRX-GAM-011 remains PARTIAL.
+
+### Windows validation TRX evidence consistency (2026-12-04)
+
+- On baseline `9235c3a59173239a486c80ab4e4564b085313122`, seven malformed green-summary fixture variants (counter-only, missing pass, missing skip, conflicting failed row, duplicate results, extra result and conflicting summary) received a passing verdict.
+- All seven now refuse. The portable TRX suite also retains the valid explicit-skip and VSTest skip-counter-underreport cases, rejected missing classes, rejected failed/empty runs, and blocked DTDs. Four no-egress Linux PowerShell 7.5.4 suites passed: TRX, Windows architecture, pre-signing report and MSI evidence.
+- No new real VSTest run or Windows acceptance was executed. This validates report consistency, not report authenticity or release readiness.

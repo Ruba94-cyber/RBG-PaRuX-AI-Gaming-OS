@@ -23,10 +23,12 @@ function Read-PaRuXTrxEvidence {
 
     $ns = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
     $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
-    $summary = $doc.SelectSingleNode('/trx:TestRun/trx:ResultSummary', $ns)
-    if ($null -eq $summary) { throw 'TRX result summary is missing.' }
-    $counters = $summary.SelectSingleNode('trx:Counters', $ns)
-    if ($null -eq $counters) { throw 'TRX result counters are missing.' }
+    $summaries = $doc.SelectNodes('/trx:TestRun/trx:ResultSummary', $ns)
+    if ($summaries.Count -ne 1) { throw 'TRX requires exactly one result summary.' }
+    $summary = $summaries[0]
+    $counterNodes = $summary.SelectNodes('trx:Counters', $ns)
+    if ($counterNodes.Count -ne 1) { throw 'TRX requires exactly one result counter set.' }
+    $counters = $counterNodes[0]
 
     $result = [ordered]@{}
     foreach ($field in @('total', 'executed', 'passed', 'failed', 'error', 'timeout', 'aborted', 'inconclusive', 'notExecuted')) {
@@ -41,7 +43,11 @@ function Read-PaRuXTrxEvidence {
     }
     $unexecuted = $result.total - $result.executed
     $result['reportedNotExecuted'] = $result.notExecuted
+    $resultSections = $doc.SelectNodes('/trx:TestRun/trx:Results', $ns)
+    if ($resultSections.Count -gt 1) { throw 'TRX contains multiple result sections.' }
+    $resultRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult', $ns)
     $reportedSkippedRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="NotExecuted"]', $ns).Count
+    $passRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns)
     if ($reportedSkippedRows -gt $unexecuted) {
         throw 'TRX explicitly skipped rows exceed the result counters.'
     }
@@ -49,26 +55,32 @@ function Read-PaRuXTrxEvidence {
         # Some VSTest/xUnit reports have notExecuted=0 but still provide every
         # result row, including explicit NotExecuted entries. Do not discard
         # these skips or correct any other counter mismatch by assumption.
-        $resultRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult', $ns)
-        $passingRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns).Count
         if ($result.notExecuted -ne 0 -or $reportedSkippedRows -ne $unexecuted -or
-            $resultRows.Count -ne $result.total -or $passingRows -ne $result.passed) {
+            $resultRows.Count -ne $result.total -or $passRows.Count -ne $result.passed) {
             throw 'TRX result counters are inconsistent.'
         }
         $result['notExecuted'] = $unexecuted
     }
 
     $result['outcome'] = $summary.GetAttribute('outcome')
-    $result['status'] = if ($result.passed -gt 0 -and $result.passed -eq $result.executed -and
+    $result['status'] = 'FAIL'
+    if ($result.passed -gt 0 -and $result.passed -eq $result.executed -and
         $result.failed -eq 0 -and $result.error -eq 0 -and $result.timeout -eq 0 -and
-        $result.aborted -eq 0 -and $result.inconclusive -eq 0 -and $result.outcome -eq 'Completed') {
-        'PASS'
-    } else { 'FAIL' }
+        $result.aborted -eq 0 -and $result.inconclusive -eq 0 -and $result.outcome -ceq 'Completed') {
+        # Never grant a green lane from summary counts alone. This runner uses
+        # flat xUnit result rows; a partial/contradictory or alternate tree is
+        # not usable evidence for an otherwise passing summary.
+        $allResultElements = $doc.SelectNodes('/trx:TestRun/trx:Results/*', $ns)
+        if ($resultRows.Count -ne $result.total -or $passRows.Count -ne $result.passed -or
+            $reportedSkippedRows -ne $unexecuted -or $allResultElements.Count -ne $resultRows.Count) {
+            throw 'TRX passing summary does not match the observed test result rows.'
+        }
+        $result['status'] = 'PASS'
+    }
     if ($RequiredClasses.Count -gt 0) {
         # xUnit keeps the fully qualified method prefix in TRX testName,
         # including theory rows. Match whole class segments, not substrings.
-        $passedNames = @($doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns) |
-            ForEach-Object { $_.GetAttribute('testName') })
+        $passedNames = @($passRows | ForEach-Object { $_.GetAttribute('testName') })
         $missing = @(foreach ($class in $RequiredClasses) {
             $prefix = '(^|\.)' + [regex]::Escape($class) + '\.[A-Za-z_][A-Za-z0-9_]*(\(|$)'
             if (-not ($passedNames -cmatch $prefix)) { $class }
