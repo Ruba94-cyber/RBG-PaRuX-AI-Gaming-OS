@@ -7,6 +7,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import runpy
 
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -91,11 +92,19 @@ def main():
     current = {"sha256": args.current_sha256, "sizeBytes": args.current_size_bytes}
     previous = {"sha256": args.previous_sha256, "sizeBytes": args.previous_size_bytes}
     try:
-        # Windows PowerShell can emit a UTF-8 BOM.
-        clean = json.loads(args.clean_report.read_text(encoding="utf-8-sig"))
-        upgrade = json.loads(args.upgrade_report.read_text(encoding="utf-8-sig"))
+        # Share the package collector's input bounds and strict UTF-8/BOM JSON
+        # decoder, so the standalone CLI cannot credit weaker report inputs.
+        reader = runpy.run_path(str(Path(__file__).with_name("inventory-pre-signing-candidate.py")))
+        def read_report(path):
+            _, _, identity, raw = reader["measure"](path, reader["MAX_JSON"], collect=True)
+            return identity, reader["decode_json"](raw)
+
+        clean_identity, clean = read_report(args.clean_report)
+        upgrade_identity, upgrade = read_report(args.upgrade_report)
+        if clean_identity == upgrade_identity:
+            raise ValueError("the two acceptance lanes require distinct report files")
         result = evaluate(current, previous, clean, upgrade)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))
     return 0 if result["status"] == "PASS" else 1

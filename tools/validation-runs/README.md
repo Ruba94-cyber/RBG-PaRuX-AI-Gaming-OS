@@ -107,6 +107,10 @@ candidate manifest. The filename or source checkout cannot identify the MSI.
 The harness reports the other lane as NOT RUN; neither report alone certifies
 all MSI requirements.
 
+The standalone checker uses the package collector’s strict bounded JSON
+reader. It rejects duplicate keys, linked or oversized reports, and reuse
+of the same physical summary for both MSI lanes.
+
 Use `python3 tools/validation-runs/check-msi-lifecycle-evidence.py --help` to
 compare the two reports with the expected current and previous installer hashes
 and sizes from their manifests. It rejects missing stages, same-artifact

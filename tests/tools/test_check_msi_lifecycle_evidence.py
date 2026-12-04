@@ -65,19 +65,66 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evaluate()
 
+    def run_cli(self, clean, upgrade):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--clean-report", str(clean), "--upgrade-report", str(upgrade),
+             "--current-sha256", self.current["sha256"], "--current-size-bytes", str(self.current["sizeBytes"]),
+             "--previous-sha256", self.previous["sha256"], "--previous-size-bytes", str(self.previous["sizeBytes"])],
+            capture_output=True, text=True, check=False,
+        )
+
     def test_bom_report_accepted_by_cli(self):
         with tempfile.TemporaryDirectory() as root:
             clean = Path(root) / "clean.json"
             upgrade = Path(root) / "upgrade.json"
             clean.write_text(json.dumps(self.clean), encoding="utf-8-sig")
             upgrade.write_text(json.dumps(self.upgrade), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, str(SCRIPT), "--clean-report", str(clean), "--upgrade-report", str(upgrade),
-                 "--current-sha256", self.current["sha256"], "--current-size-bytes", str(self.current["sizeBytes"]),
-                 "--previous-sha256", self.previous["sha256"], "--previous-size-bytes", str(self.previous["sizeBytes"])],
-                capture_output=True, text=True, check=True,
-            )
+            result = self.run_cli(clean, upgrade)
+        self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "PASS")
+
+    def test_cli_rejects_duplicate_verdict_and_oversized_report(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            upgrade = Path(root) / "upgrade.json"
+            upgrade.write_text(json.dumps(self.upgrade), encoding="utf-8")
+            original = json.dumps(self.clean)
+            cases = (
+                (original.replace('"status": "PASS"', '"status": "FAIL", "status": "PASS"', 1), "duplicate"),
+                (original + " " * (128 * 1024), "oversized"),
+            )
+            for payload, expected in cases:
+                with self.subTest(expected=expected):
+                    clean.write_text(payload, encoding="utf-8")
+                    result = self.run_cli(clean, upgrade)
+                    self.assertEqual(2, result.returncode)
+                    self.assertEqual("", result.stdout)
+                    self.assertIn(expected, result.stderr)
+
+    def test_cli_rejects_linked_summary(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            link = Path(root) / "linked.json"
+            upgrade = Path(root) / "upgrade.json"
+            clean.write_text(json.dumps(self.clean), encoding="utf-8")
+            upgrade.write_text(json.dumps(self.upgrade), encoding="utf-8")
+            try:
+                link.symlink_to(clean)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlink fixture not supported")
+            result = self.run_cli(link, upgrade)
+        self.assertEqual(2, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertIn("linked", result.stderr)
+
+    def test_cli_will_not_reuse_one_physical_report(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            clean.write_text(json.dumps(self.clean), encoding="utf-8")
+            result = self.run_cli(clean, clean)
+        self.assertEqual(2, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertIn("distinct report files", result.stderr)
 
 
 if __name__ == "__main__":
