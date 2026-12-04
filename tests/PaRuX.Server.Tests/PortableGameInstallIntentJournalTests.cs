@@ -81,6 +81,32 @@ public sealed class PortableGameInstallIntentJournalTests : IDisposable
         Assert.True(File.Exists(Path.Combine(installed, "bin", "Game.exe")));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Unreadable_library_path_never_implies_no_reference(bool staged)
+    {
+        var intent = Prepare(Guid.NewGuid());
+        string candidate = Path.Combine(GameRoot, staged ? intent.StagingLeaf : intent.InstalledLeaf);
+        ZipFile.ExtractToDirectory(Zip, candidate);
+        string executable = Path.Combine(candidate, "bin", "Game.exe");
+        byte[] before = File.ReadAllBytes(executable);
+
+        // A genuinely absent library remains a normal first-run state.
+        Assert.Equal(staged ? Journal.RecoveryState.StagingObservedPreserve :
+            Journal.RecoveryState.PublishedUnregisteredOrMetadataRemovedPreserve, Inspect(intent.Id));
+
+        // An ordinary directory occupying the library path is not a missing file.
+        Directory.CreateDirectory(LibraryPath);
+        string untouched = Path.Combine(LibraryPath, "keep.txt");
+        File.WriteAllText(untouched, "existing user data");
+        Assert.Equal(Journal.RecoveryState.UnknownPreserve, Inspect(intent.Id));
+        var entry = Assert.Single(Journal.Review(GameRoot, Library, CancellationToken.None).Entries);
+        Assert.Equal(nameof(Journal.RecoveryState.UnknownPreserve), entry.State);
+        Assert.Equal(before, File.ReadAllBytes(executable));
+        Assert.Equal("existing user data", File.ReadAllText(untouched));
+    }
+
     [Fact]
     public void Copied_intent_is_not_valid_in_a_different_root_and_create_never_replaces_existing_evidence()
     {

@@ -379,8 +379,14 @@ public sealed class ManualGameLibrary
 
     private LibraryFile Read()
     {
-        if (!File.Exists(_path)) return new LibraryFile(1, []);
-        LibraryFile? file = JsonSerializer.Deserialize<LibraryFile>(File.ReadAllText(_path), JsonOptions);
+        // File.Exists also returns false for unsupported or inaccessible paths.
+        // An unreadable library must not become an empty snapshot (or be replaced
+        // by a caller that assumes it is creating the first entry).
+        string json;
+        try { json = File.ReadAllText(_path); }
+        catch (FileNotFoundException) { return new LibraryFile(1, []); }
+        catch (DirectoryNotFoundException) { return new LibraryFile(1, []); }
+        LibraryFile? file = JsonSerializer.Deserialize<LibraryFile>(json, JsonOptions);
         if (file is null || file.Version != 1 || file.Games is null || file.Games.Count > 10000 ||
             file.AlternateEmulators?.Count > file.Games.Count ||
             file.EmulatorSaveFolders?.Count > file.Games.Count ||

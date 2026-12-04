@@ -387,3 +387,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `56931bf7f8cbffe9a3745b641935ff8717e273d9`, a partially restored journal retaining a completion record but not its preparation record appeared empty in the read-only review. Inspect already considered that install unverified.
 - Review now checks each canonical operation once regardless of which journal record was enumerated first. An orphan completion reports `UnknownPreserve`; a fully matched pair stays omitted, and the 256-record scan and 32-result caps remain unchanged. No ZIP, executable, library metadata or journal record is changed by review.
 - **12 / 12** source-linked Linux Release cases passed, with actual temporary ZIP/files and the real manual library and journal logic; the old journal failed the orphan case with the same expectations. A clean Contracts build still emits the existing Windows-ACL CA1416 warnings. Native Windows/NTFS, desktop interaction, power-loss and real HTTP delivery were **NOT RUN**.
+
+### Portable ZIP restart review: unavailable manual library (2026-12-04)
+
+- On `a4e4eb11dba94c213fef7c8012a328c4db273498`, a directory occupying the library file path made the store appear empty. Two Linux fixtures reproduced definite staged/published observations instead of an unverified state.
+- The library now reads directly and handles the filesystem's file/directory-not-found results as the normal first-run absence. Access/type/I/O failures propagate; ZIP review reports the existing unknown state and leaves the archive, installed or staging files and local metadata intact.
+- **21 / 21** named Release cases passed in a no-egress Linux source-linked harness: 14 journal and seven library cases, including real local concurrent writes. The two new cases failed with the earlier reader. Incremental build completed without warnings or errors. Native Windows/NTFS, HTTP and WinUI **NOT RUN**.
