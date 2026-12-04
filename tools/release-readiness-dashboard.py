@@ -2,6 +2,7 @@
 """Evaluate an explicit PaRuX candidate evidence ledger; does not execute tests."""
 import argparse
 from collections import Counter
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -14,6 +15,7 @@ GATES = (
 )
 STATES = {"PASS", "FAIL", "NOT RUN", "BLOCKED", "NOT APPLICABLE"}
 SHA = re.compile(r"[0-9a-f]{40}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 MINIMUM_CRITICAL_BRANCH_PERCENT = 90
 MAX_LEDGER_BYTES = 16 * 1024 * 1024
 MAX_LEDGER_DEPTH = 64
@@ -56,11 +58,13 @@ def bound_json_depth(data):
                 raise ValueError("invalid JSON structure")
 
 
-def read_ledger(path):
+def read_ledger(path, expected_sha256=None):
     with path.open("rb") as file:
         data = file.read(MAX_LEDGER_BYTES + 1)
     if len(data) > MAX_LEDGER_BYTES:
         raise ValueError("ledger exceeds byte limit")
+    if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+        raise ValueError("reviewed scope SHA-256 does not match the catalog")
     bound_json_depth(data)
     try:
         ledger = json.loads(
@@ -165,7 +169,25 @@ def linux_diagnostics(record):
     return result
 
 
-def evaluate(ledger):
+def reviewed_scope(catalog):
+    if (not isinstance(catalog, dict) or set(catalog) != {"scopeVersion", "checks"}
+            or type(catalog.get("scopeVersion")) is not int or catalog["scopeVersion"] != 1
+            or not isinstance(catalog.get("checks"), list)):
+        raise ValueError("reviewed scope needs a version 1 check catalog")
+    result = {}
+    for entry in catalog["checks"]:
+        if not isinstance(entry, dict) or not {"id", "gate"} <= set(entry) <= {"id", "gate", "excludedReason"}:
+            raise ValueError("invalid reviewed scope check")
+        key, gate = entry["id"], entry["gate"]
+        reason = entry.get("excludedReason")
+        if (not isinstance(key, str) or not key.strip() or key in result or gate not in GATES
+                or ("excludedReason" in entry and (not isinstance(reason, str) or not reason.strip()))):
+            raise ValueError("invalid or duplicate reviewed scope check")
+        result[key] = (gate, reason)
+    return result
+
+
+def evaluate(ledger, catalog=None):
     if not isinstance(ledger, dict):
         raise ValueError("evidence ledger must be an object")
     candidate = ledger.get("candidateCommit")
@@ -177,6 +199,9 @@ def evaluate(ledger):
     checks = ledger.get("checks")
     if not isinstance(checks, list):
         raise ValueError("checks must be an array")
+    if frozen and catalog is None:
+        raise ValueError("frozen ledger requires a separately reviewed scope catalog")
+    scope = reviewed_scope(catalog) if frozen else None
     totals = {gate: Counter() for gate in GATES}
     ids = set()
     for check in checks:
@@ -196,7 +221,13 @@ def evaluate(ledger):
             reason = check.get("reason")
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError(f"out-of-scope check {key} must have a reason")
+        if scope is not None:
+            exclusion = check.get("reason") if status == "NOT APPLICABLE" else None
+            if scope.get(key) != (gate, exclusion):
+                raise ValueError(f"check does not match reviewed scope: {key!r}")
         totals[gate][status] += 1
+    if scope is not None and ids != set(scope):
+        raise ValueError("evidence ledger omits checks from the reviewed scope")
 
     def summary(count):
         eligible = sum(count[s] for s in ("PASS", "FAIL", "NOT RUN", "BLOCKED"))
@@ -241,9 +272,19 @@ def evaluate(ledger):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ledger", type=Path, help="Candidate evidence JSON")
+    parser.add_argument("--scope-catalog", type=Path, help="Separately reviewed check catalog for frozen scope")
+    parser.add_argument("--scope-sha256", help="Approved lower-case SHA-256 of exact catalog bytes")
     args = parser.parse_args()
     try:
-        dashboard = evaluate(read_ledger(args.ledger))
+        if (args.scope_catalog is None) != (args.scope_sha256 is None):
+            raise ValueError("reviewed scope catalog and SHA-256 must be supplied together")
+        if args.scope_sha256 is not None and not SHA256.fullmatch(args.scope_sha256):
+            raise ValueError("reviewed scope SHA-256 must be 64 lower-case hexadecimal digits")
+        ledger = read_ledger(args.ledger)
+        catalog = read_ledger(args.scope_catalog, args.scope_sha256) if args.scope_catalog is not None else None
+        dashboard = evaluate(ledger, catalog)
+        if dashboard["scopeFrozen"]:
+            dashboard["reviewedScopeSha256"] = args.scope_sha256
     except OSError:
         print("Invalid evidence ledger: input could not be read.", file=sys.stderr)
         return 2

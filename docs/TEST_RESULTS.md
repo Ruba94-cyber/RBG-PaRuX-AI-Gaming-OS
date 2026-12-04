@@ -1,5 +1,11 @@
 # Current test results
 
+## 2026-12-04: bind frozen release evidence to a reviewed check catalog
+
+- **60 focused Linux tests PASS** across the readiness dashboard (19), gap-audit exporter (6), unique traceability IDs (1), MSI lifecycle evidence (12), Windows package evidence collector (12) and pre-signing inventory (10), in an isolated network namespace. The original CLI accepted a synthetic frozen ledger without an independent catalog; the new regression reproduced that false-ready outcome before the fix.
+- Frozen CLI input now requires an exact SHA-256-pinned catalog with unaltered row membership, gate assignments and approved exclusions. Changed or missing catalog evidence produces exit 2. The real draft still returns exit 1, **NOT READY**, with no candidate commit or readiness percentage.
+- System/package acceptance, approval of the real catalog and all release actions **NOT RUN**.
+
 ## 2026-12-04: read-only recovery observation for scoped emulator save restore
 
 - .NET 10 Release Linux in an isolated network namespace: **33 PASS, 0 FAIL** in five runs. The source-linked runner compiled and exercised the real managed preparation, checkpoint, saved game selection, and journal against local files. It used the real emulator registry and exact path predicate, with unrelated launch plumbing absent. Standard xUnit host and full Server build **NOT RUN**.

@@ -1,4 +1,5 @@
 from pathlib import Path
+import hashlib
 import json
 import subprocess
 import sys
@@ -8,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = runpy.run_path(str(ROOT / "tools" / "release-readiness-dashboard.py"))
-evaluate = TOOL["evaluate"]
+evaluate_raw = TOOL["evaluate"]
 GATES = TOOL["GATES"]
 SHA = "1" * 40
 
@@ -25,15 +26,64 @@ def complete():
     }
 
 
+def scope_for_fixture(ledger):
+    return {"scopeVersion": 1, "checks": [
+        {"id": row["id"], "gate": row["gate"], **(
+            {"excludedReason": row["reason"]} if row.get("status") == "NOT APPLICABLE" and row.get("reason") else {})}
+        for row in ledger["checks"]
+    ]}
+
+
+def evaluate(ledger):
+    catalog = scope_for_fixture(ledger)
+    return evaluate_raw(ledger, catalog)
+
+
 class ReadinessDashboardTests(unittest.TestCase):
-    def run_ledger_cli(self, content):
+    def run_ledger_cli(self, content, catalog=None, expected_hash=None):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "ledger.json"
             path.write_text(content, encoding="utf-8")
-            return subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "release-readiness-dashboard.py"), str(path)],
-                capture_output=True, text=True, check=False,
-            )
+            command = [sys.executable, str(ROOT / "tools" / "release-readiness-dashboard.py"), str(path)]
+            if catalog is not None:
+                scope = Path(tmp) / "scope.json"
+                raw = json.dumps(catalog).encode("utf-8")
+                scope.write_bytes(raw)
+                command.extend(["--scope-catalog", str(scope), "--scope-sha256",
+                                expected_hash or hashlib.sha256(raw).hexdigest()])
+            return subprocess.run(command, capture_output=True, text=True, check=False)
+
+    def test_frozen_ledger_cannot_certify_itself_without_catalog(self):
+        result = self.run_ledger_cli(json.dumps(complete()))
+        self.assertEqual(2, result.returncode)
+        self.assertIn("reviewed scope", result.stderr)
+
+    def test_frozen_scope_refuses_missing_reclassified_or_unapproved_excluded_checks(self):
+        ledger = complete()
+        ledger["checks"].append({"id": "native-install", "gate": "mandatory_tests", "status": "BLOCKED"})
+        catalog = scope_for_fixture(ledger)
+        self.assertEqual("NOT READY", evaluate_raw(ledger, catalog)["releaseReadiness"])
+        for changed in (
+            ledger["checks"][:-1],
+            ledger["checks"][:-1] + [{"id": "native-install", "gate": "packaging", "status": "BLOCKED"}],
+            ledger["checks"][:-1] + [{"id": "native-install", "gate": "mandatory_tests",
+                                      "status": "NOT APPLICABLE", "reason": "Not on this host"}],
+        ):
+            with self.subTest(changed=changed[-1]), self.assertRaisesRegex(ValueError, "reviewed scope"):
+                evaluate_raw({**ledger, "checks": changed}, catalog)
+
+    def test_cli_checks_exact_catalog_hash_and_reports_the_approved_digest(self):
+        ledger = complete()
+        catalog = scope_for_fixture(ledger)
+        encoded = json.dumps(ledger)
+        expected = hashlib.sha256(json.dumps(catalog).encode("utf-8")).hexdigest()
+        result = self.run_ledger_cli(encoded, catalog, expected)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(expected, json.loads(result.stdout)["reviewedScopeSha256"])
+        changed = {**catalog, "checks": list(reversed(catalog["checks"]))}
+        result = self.run_ledger_cli(encoded, changed, expected)
+        self.assertEqual(2, result.returncode)
+        self.assertIn("SHA-256 does not match", result.stderr)
 
     def test_cli_rejects_shadowed_top_level_scope_and_nested_verdict(self):
         raw = json.dumps(complete())
@@ -63,7 +113,7 @@ class ReadinessDashboardTests(unittest.TestCase):
     def test_cli_bounds_byte_count_and_ignores_braces_inside_valid_strings(self):
         ledger = complete()
         ledger["checks"][0]["evidence"] = 'quoted " slash \\ ' + '{[' * 70
-        self.assertEqual(0, self.run_ledger_cli(json.dumps(ledger)).returncode)
+        self.assertEqual(0, self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger)).returncode)
         result = self.run_ledger_cli(json.dumps(ledger) + " " * TOOL["MAX_LEDGER_BYTES"])
         self.assertEqual(2, result.returncode)
         self.assertIn("byte limit", result.stderr)
@@ -72,7 +122,7 @@ class ReadinessDashboardTests(unittest.TestCase):
         for frozen, expected in ((True, 0), (False, 1)):
             ledger = complete()
             ledger["scopeFrozen"] = frozen
-            result = self.run_ledger_cli(json.dumps(ledger))
+            result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger) if frozen else None)
             self.assertEqual(expected, result.returncode)
             self.assertEqual(frozen, json.loads(result.stdout)["scopeFrozen"])
 

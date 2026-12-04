@@ -46,10 +46,24 @@ toward candidate gates or certify a native result, even on the same SHA.
 An incomplete diagnostic stays incomplete; explicit skips never count as
 passes.
 
-The dashboard checks the ledger's fields and arithmetic, not the authenticity of the report
-or the completeness of its declared scope. Review both before recording coverage.
-Exit code 1 means `NOT READY`; the tool does not run tests, sign
-packages, or publish anything.
+For a frozen ledger, supply the independently reviewed catalog and the exact
+SHA-256 recorded at scope approval (do not derive the expected digest from an
+unreviewed or regenerated file at evaluation time):
+
+```sh
+python3 tools/release-readiness-dashboard.py candidate-evidence.json   --scope-catalog reviewed-scope.json --scope-sha256 "$APPROVED_SCOPE_SHA256"
+```
+
+The version 1 catalog has a `scopeVersion` of 1 and a `checks` array. Every entry
+has its stable `id` and `gate`; only an approved exclusion has `excludedReason`,
+which must agree with the ledger's `NOT APPLICABLE` reason. The ledger may not
+omit or add rows, move a check to another gate, or introduce an exclusion not
+approved in the catalog. Review the catalog against the full canonical scope
+before pinning it, and repeat review if the catalog changes. No such catalog
+has been approved for the current draft. The dashboard checks those bindings,
+the ledger fields and the arithmetic; it does not authenticate approval or the
+underlying reports. Exit code 1 means `NOT READY`; the tool does not run tests,
+sign packages, or publish anything.
 
 > **2026-11-25:** the Standard Portable distribution is discontinued; the portable rows and paragraphs below are historical. Distributions: MSI, Corporate Lite (portable), APK.
 
