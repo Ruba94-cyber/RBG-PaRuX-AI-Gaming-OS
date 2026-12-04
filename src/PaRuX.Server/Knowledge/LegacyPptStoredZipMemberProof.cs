@@ -77,7 +77,10 @@ internal static class LegacyPptStoredZipMemberProof
         Span<byte> central = stackalloc byte[endOffset - centralOffset];
         stream.Position = centralOffset;
         stream.ReadExactly(central);
-        if (AdmitCentral(central, out ushort method, out int nameLength, out bool newRootName, out string? utf8Name) != LegacyPptStoredZipStatus.Proven ||
+        // Standalone admission is additive for fresh indexing. Refresh policies through
+        // v12 intentionally keep their previous Unix-only candidate set.
+        if (U16(central, 4) >> 8 != 3 ||
+            AdmitCentral(central, out ushort method, out int nameLength, out bool newRootName, out string? utf8Name) != LegacyPptStoredZipStatus.Proven ||
             centralOffset < LocalSize + nameLength) return null;
         Span<byte> local = stackalloc byte[LocalSize + nameLength];
         stream.Position = 0;
@@ -111,16 +114,15 @@ internal static class LegacyPptStoredZipMemberProof
 
         ushort creator = U16(central, 4), needed = U16(central, 6), flags = U16(central, 8);
         method = U16(central, 10);
-        if ((creator >> 8) != 3 || (creator & 0xFF) is not (10 or 20) || needed is not (10 or 20) ||
+        int creatorHost = creator >> 8;
+        if (creatorHost is not (0 or 3) || (creator & 0xFF) is not (10 or 20) || needed is not (10 or 20) ||
             flags is not (0 or Utf8NameFlag) || method is not (0 or 8) ||
             (method == 8 && (needed != 20 || !SupportsDeflateRuntime)) ||
             U16(central, 30) != 0 || U16(central, 32) != 0 || U16(central, 34) != 0 || U16(central, 36) != 0 ||
             U32(central, 42) != 0)
             return LegacyPptStoredZipStatus.Unsupported;
         uint attributes = U32(central, 38);
-        // Positive Unix regular mode without special permissions; only ordinary DOS flags.
-        if ((attributes >> 16 & 0xFE00) != 0x8000 || (attributes & 0xFFFFU & ~0xA1U) != 0)
-            return LegacyPptStoredZipStatus.Unsupported;
+        if (!IsOrdinaryFileAttributes(creatorHost, attributes)) return LegacyPptStoredZipStatus.Unsupported;
 
         nameLength = U16(central, 28);
         if (nameLength > MaxName) return LegacyPptStoredZipStatus.LimitReached;
@@ -134,6 +136,19 @@ internal static class LegacyPptStoredZipMemberProof
             return LegacyPptStoredZipStatus.Invalid;
         return LegacyPptStoredZipStatus.Proven;
     }
+
+    // PKWARE APPNOTE §§4.4.2 and 4.4.15: the host byte determines how to interpret
+    // external attributes. Host 0 (MS-DOS / OS/2 FAT) uses the low DOS byte.
+    // Require an ordinary bounded subset and all remaining bits zero for host 0.
+    // https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT
+    private static bool IsOrdinaryFileAttributes(int creatorHost, uint attributes) => creatorHost switch
+    {
+        0 => attributes is 0U or 0x01U or 0x20U or 0x21U or 0x80U,
+        // Unix still requires positive regular-file mode, no special permissions
+        // and only the same previously admitted low DOS bits.
+        3 => (attributes >> 16 & 0xFE00) == 0x8000 && (attributes & 0xFFFFU & ~0xA1U) == 0,
+        _ => false
+    };
 
     private static bool LocalMatches(ReadOnlySpan<byte> local, ReadOnlySpan<byte> central, int centralOffset)
     {
