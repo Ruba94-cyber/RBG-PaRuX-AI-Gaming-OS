@@ -127,6 +127,52 @@ ON CONFLICT(alias) DO NOTHING;");
         }
     }
 
+    internal Action? BeforeFreshManifestCommitForTests { get; init; }
+
+    private void FinalizeFreshManifest(SqliteConnection db, SqliteTransaction tx, FreshIntent expected, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        // All reads and writes use the same semantic transaction that was admitted
+        // before acquiring the graph gate; do not re-open or call legacy publication.
+        if (ReadFreshRegistration(db, tx, expected.Registration.Alias) != expected.Registration ||
+            ReadFreshIntent(db, tx, expected.Registration) is not { } exact ||
+            exact.PublicationId != expected.PublicationId || exact.SnapshotSha256 != expected.SnapshotSha256 ||
+            exact.ManifestSha256 != expected.ManifestSha256 || !exact.Manifest.SequenceEqual(expected.Manifest))
+            throw new InvalidDataException("The reserved fresh repository intent is no longer current.");
+
+        using var insert = FreshCommand(db, tx, @"INSERT INTO semantic_files
+(alias,relative_path,length_bytes,last_write_ticks,sha256) VALUES ($alias,$path,$bytes,$ticks,$sha);");
+        insert.Parameters.AddWithValue("$alias", expected.Registration.Alias);
+        var path = insert.Parameters.Add("$path", SqliteType.Text);
+        var length = insert.Parameters.Add("$bytes", SqliteType.Integer);
+        var ticks = insert.Parameters.Add("$ticks", SqliteType.Integer);
+        var hash = insert.Parameters.Add("$sha", SqliteType.Text);
+        foreach (var row in exact.Manifest)
+        {
+            ct.ThrowIfCancellationRequested();
+            path.Value = row.RelativePath;
+            length.Value = row.LengthBytes;
+            ticks.Value = row.LastWriteTicks;
+            hash.Value = row.Sha256;
+            insert.ExecuteNonQuery();
+        }
+
+        using var marker = FreshCommand(db, tx, @"UPDATE semantic_repositories SET last_synced_utc=$synced
+WHERE alias=$alias COLLATE BINARY AND repository_root=$root COLLATE BINARY
+AND registered_utc=$registered COLLATE BINARY AND last_synced_utc IS NULL;");
+        marker.Parameters.AddWithValue("$synced", DateTime.UtcNow.ToString("O"));
+        marker.Parameters.AddWithValue("$alias", expected.Registration.Alias);
+        marker.Parameters.AddWithValue("$root", expected.Registration.Root);
+        marker.Parameters.AddWithValue("$registered", expected.Registration.RegisteredUtc);
+        if (marker.ExecuteNonQuery() != 1)
+            throw new InvalidDataException("The fresh repository registration changed before finalization.");
+        // Keep the journal row as evidence. A new last_synced_utc retires the captured
+        // epoch using the existing trigger, so this nonce cannot be finalized twice.
+        BeforeFreshManifestCommitForTests?.Invoke();
+        ct.ThrowIfCancellationRequested();
+        tx.Commit();
+    }
+
     private static FreshRegistration? ReadFreshRegistration(SqliteConnection db, SqliteTransaction tx, string alias)
     {
         using var read = FreshCommand(db, tx, @"SELECT r.alias,r.repository_root,r.registered_utc,e.epoch

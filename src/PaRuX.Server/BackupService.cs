@@ -452,6 +452,10 @@ public sealed class BackupService
         RepoPublicationAdmission.Run(this, ct,
             lease => _contextGraph.TryInsertReservedFreshRepoProjection(lease, intent, ct));
 
+    internal bool TryFinalizeReservedFreshManifest(SemanticIndexV2Service.FreshFinalizationAdmission intent,
+        CancellationToken ct) => RepoPublicationAdmission.Run(this, ct,
+            lease => _contextGraph.TryFinalizeReservedFreshManifest(lease, intent, ct)) != null;
+
     internal bool VerifyFreshRepoProjection(RepoIndexStageEvidence.PreparedRepoProjection prepared,
         string expectedPublicationId, CancellationToken ct) =>
         RepoPublicationAdmission.Run(this, ct,

@@ -172,6 +172,25 @@ UNION ALL SELECT 1 FROM repo_topology_call_refs WHERE " + ScopeRangeSql + @") LI
         finally { Monitor.Exit(_gate); }
     }
 
+    internal FreshRepoPublication? TryFinalizeReservedFreshManifest(BackupService.RepoPublicationAdmission admission,
+        SemanticIndexV2Service.FreshFinalizationAdmission intent, CancellationToken ct)
+    {
+        if (!admission.IsHeldFor(this) || IsIsolatedRepoStage)
+            throw new InvalidOperationException("A live graph and its backup restore exclusion are required.");
+        ct.ThrowIfCancellationRequested();
+        if (!intent.IsForStateDirectory(_databaseDirectory) || !Monitor.TryEnter(_gate)) return null;
+        try
+        {
+            // Verify's nested acquisition is reentrant. Keep the outer live gate
+            // through commit, so no in-Core CRUD or restore can invalidate this result.
+            var witness = VerifyFreshRepoProjection(admission, intent.Prepared, intent.PublicationId, ct);
+            if (witness == null) return null;
+            intent.CommitVerifiedManifest(ct);
+            return witness;
+        }
+        finally { Monitor.Exit(_gate); }
+    }
+
     internal FreshRepoPublication? VerifyFreshRepoProjection(BackupService.RepoPublicationAdmission admission,
         RepoIndexStageEvidence.PreparedRepoProjection prepared, string expectedPublicationId, CancellationToken ct)
     {
