@@ -13,7 +13,17 @@ public sealed partial class ContextGraphStore
         int Entities, int Relations, int TopologyInputs);
 
     internal FreshRepoPublication? TryInsertFreshRepoProjection(BackupService.RepoPublicationAdmission admission,
-        RepoIndexStageEvidence.PreparedRepoProjection prepared, CancellationToken ct)
+        RepoIndexStageEvidence.PreparedRepoProjection prepared, CancellationToken ct) =>
+        InsertFreshRepoProjection(admission, prepared, Guid.NewGuid().ToString("N"), ct);
+
+    internal FreshRepoPublication? TryInsertReservedFreshRepoProjection(BackupService.RepoPublicationAdmission admission,
+        SemanticIndexV2Service.FreshGraphAdmission intent, CancellationToken ct) =>
+        intent.IsForStateDirectory(_databaseDirectory)
+            ? InsertFreshRepoProjection(admission, intent.Prepared, intent.PublicationId, ct)
+            : null;
+
+    private FreshRepoPublication? InsertFreshRepoProjection(BackupService.RepoPublicationAdmission admission,
+        RepoIndexStageEvidence.PreparedRepoProjection prepared, string publicationId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(prepared);
         if (!admission.IsHeldFor(this) || IsIsolatedRepoStage)
@@ -38,10 +48,11 @@ public sealed partial class ContextGraphStore
             Execute(@"CREATE TABLE IF NOT EXISTS repo_fresh_publications (
 scope TEXT PRIMARY KEY, snapshot_sha256 TEXT NOT NULL, publication_id TEXT NOT NULL UNIQUE,
 entity_count INTEGER NOT NULL, relation_count INTEGER NOT NULL, topology_count INTEGER NOT NULL);");
-            using (var prior = Command("SELECT 1 FROM repo_fresh_publications WHERE scope IN ($scope,$legacy) LIMIT 1;"))
+            using (var prior = Command("SELECT 1 FROM repo_fresh_publications WHERE scope IN ($scope,$legacy) OR publication_id=$id LIMIT 1;"))
             {
                 prior.Parameters.AddWithValue("$scope", scope);
                 prior.Parameters.AddWithValue("$legacy", scope.ToLowerInvariant());
+                prior.Parameters.AddWithValue("$id", publicationId);
                 if (prior.ExecuteScalar() != null) return null;
             }
 
@@ -94,7 +105,7 @@ VALUES ($id,$from,$to,$kind,$metadata,$source,$now);");
                     ("$imports", row.ImportsJson), ("$calls", row.CallsJson));
             }
 
-            var witness = new FreshRepoPublication(scope, prepared.Evidence.SnapshotSha256, Guid.NewGuid().ToString("N"),
+            var witness = new FreshRepoPublication(scope, prepared.Evidence.SnapshotSha256, publicationId,
                 prepared.Entities.Count, prepared.Edges.Count, prepared.Topology.Count);
             using var receipt = Command(@"INSERT INTO repo_fresh_publications
 (scope,snapshot_sha256,publication_id,entity_count,relation_count,topology_count)

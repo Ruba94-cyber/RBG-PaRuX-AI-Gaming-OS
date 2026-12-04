@@ -447,6 +447,11 @@ public sealed class BackupService
         => RepoPublicationAdmission.Run(this, ct,
             lease => _contextGraph.TryInsertFreshRepoProjection(lease, prepared, ct));
 
+    internal ContextGraphStore.FreshRepoPublication? TryPublishReservedFreshGraph(
+        SemanticIndexV2Service.FreshGraphAdmission intent, CancellationToken ct) =>
+        RepoPublicationAdmission.Run(this, ct,
+            lease => _contextGraph.TryInsertReservedFreshRepoProjection(lease, intent, ct));
+
     internal bool VerifyFreshRepoProjection(RepoIndexStageEvidence.PreparedRepoProjection prepared,
         string expectedPublicationId, CancellationToken ct) =>
         RepoPublicationAdmission.Run(this, ct,
