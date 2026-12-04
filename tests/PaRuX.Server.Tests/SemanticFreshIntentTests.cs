@@ -72,21 +72,30 @@ public sealed class SemanticFreshIntentTests : IDisposable
         var expected = service.CaptureFreshRegistration(Alias, default)!;
         var projection = Prepare();
         var intent = service.ReserveFreshIntent(expected, projection, Manifest(projection), default)!;
-        if (delete) Assert.True(service.Unregister(Alias, removeIndex: false));
-        else
-        {
-            string other = _root.CreateSubdirectory("other").FullName;
-            service.Register(new RegisterSemanticRepositoryRequest { Alias = Alias, RepositoryRoot = other });
-        }
-        service.Register(new RegisterSemanticRepositoryRequest { Alias = Alias, RepositoryRoot = Repo });
-
-        // Force the same date if re-registered, testing epoch rather than wall-clock uniqueness.
+        // Public registration now refuses these changes. Model explicit durable
+        // identity drift in the owned fixture without weakening the ABA assertion.
         using (var connection = Open())
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "UPDATE semantic_repositories SET registered_utc=$time WHERE alias='repo';";
+            string other = _root.CreateSubdirectory("other").FullName;
+            command.Parameters.AddWithValue("$alias", Alias);
+            if (delete)
+                command.CommandText = "DELETE FROM semantic_repositories WHERE alias=$alias;";
+            else
+            {
+                command.CommandText = "UPDATE semantic_repositories SET repository_root=$other WHERE alias=$alias;";
+                command.Parameters.AddWithValue("$other", other);
+            }
+            Assert.Equal(1, command.ExecuteNonQuery());
+
+            command.Parameters.Clear();
+            command.CommandText = delete
+                ? "INSERT INTO semantic_repositories(alias,repository_root,registered_utc) VALUES ($alias,$root,$time);"
+                : "UPDATE semantic_repositories SET repository_root=$root,registered_utc=$time WHERE alias=$alias;";
+            command.Parameters.AddWithValue("$alias", Alias);
+            command.Parameters.AddWithValue("$root", Repo);
             command.Parameters.AddWithValue("$time", expected.RegisteredUtc);
-            command.ExecuteNonQuery();
+            Assert.Equal(1, command.ExecuteNonQuery());
         }
         var restarted = Service();
         var current = restarted.CaptureFreshRegistration(Alias, default)!;

@@ -176,13 +176,21 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
         lock (Gate)
         {
             using SqliteConnection connection = Open();
+            SemanticRepositoryRegistrationDto? existing = GetInternal(connection, alias);
+            if (existing != null && HasDurableFreshIntent(connection, existing.Alias, existing.RepositoryRoot))
+            {
+                // Preserve the exact registration and epoch, even if a restore removed
+                // its graph receipt. An exact repeat does not perform an upsert.
+                if (string.Equals(existing.RepositoryRoot, root, StringComparison.Ordinal)) return existing;
+                throw new FreshIntentOwnsRegistrationException();
+            }
+
             SemanticRepositoryRegistrationDto? duplicatePath = ListInternal(connection)
                 .FirstOrDefault(x => !string.Equals(x.Alias, alias, StringComparison.OrdinalIgnoreCase)
                     && PathEquals(x.RepositoryRoot, root));
             if (duplicatePath != null)
                 throw new InvalidDataException("Repository root is already registered as alias '" + duplicatePath.Alias + "'.");
 
-            SemanticRepositoryRegistrationDto? existing = GetInternal(connection, alias);
             bool changedRoot = existing != null && !PathEquals(existing.RepositoryRoot, root);
             if (existing == null || !string.Equals(existing.RepositoryRoot, root, StringComparison.Ordinal))
                 lease.Scope.Revision++;
@@ -221,6 +229,8 @@ ON CONFLICT(alias) DO UPDATE SET
             using SqliteConnection connection = Open();
             SemanticRepositoryRegistrationDto? existing = GetInternal(connection, normalized);
             if (existing == null) return false;
+            if (HasDurableFreshIntent(connection, existing.Alias, existing.RepositoryRoot))
+                throw new FreshIntentOwnsRegistrationException();
             lease.Scope.Revision++;
             if (removeIndex) _index.RemoveRepositoryIndex(existing.RepositoryRoot);
             using SqliteTransaction transaction = connection.BeginTransaction();

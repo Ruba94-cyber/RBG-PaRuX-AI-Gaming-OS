@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Server.ContextGraph;
 using Xunit;
@@ -84,8 +85,24 @@ public sealed class SemanticFreshGraphBridgeTests : IDisposable
             expected with { Manifest = changedRows }, projection, default));
         Assert.False(File.Exists(graphPath));
 
-        Assert.True(service.Unregister(Alias, removeIndex: false));
-        service.Register(new RegisterSemanticRepositoryRequest { Alias = Alias, RepositoryRoot = Repository });
+        // Deliberate persisted fixture drift: the public operations now refuse
+        // to remove this registration while its intent is retained.
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(State, "semantic-index-v2.db"), Pooling = false
+        }.ToString()))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.Parameters.AddWithValue("$alias", Alias);
+            command.CommandText = "DELETE FROM semantic_repositories WHERE alias=$alias;";
+            Assert.Equal(1, command.ExecuteNonQuery());
+
+            command.CommandText = "INSERT INTO semantic_repositories(alias,repository_root,registered_utc) VALUES ($alias,$root,$time);";
+            command.Parameters.AddWithValue("$root", Repository);
+            command.Parameters.AddWithValue("$time", expected.Registration.RegisteredUtc);
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
         Assert.Null(service.TryPublishReservedFreshGraph(app.Backups, expected, projection, default));
         Assert.False(File.Exists(graphPath));
     }
