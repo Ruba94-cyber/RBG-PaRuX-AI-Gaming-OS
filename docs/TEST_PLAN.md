@@ -69,3 +69,17 @@ to turn a failure into a pass. Anything not executed stays NOT RUN or BLOCKED.
 
 See [competitive acceptance references](validation/COMPETITIVE_ACCEPTANCE_2026-12-03.md)
 for vendor-documented comparison scenarios. These are not measured results or new release gates.
+
+### Execution truthfulness and offline environment
+
+Run broad validation only with approved, enforced egress controls. Tool
+opt-outs reduce startup networking but are not containment. If unexpected
+network activity is blocked, retain the interrupted record separately and
+do not publish coverage or suite success from that run. A targeted
+in-process assertion executed without external interfaces is a different
+result from a source-bound VSTest receipt.
+
+A benchmark gated by an absent opt-in must be explicitly reported as
+skipped or NOT RUN, never as a fast successful test. Preserve each required
+workload case in the test inventory. A missing configured fixture is a
+failure or a stated blocker, not an accepted empty path.

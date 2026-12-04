@@ -148,3 +148,27 @@ run on isolated matching binaries; its 90% gate remains failed.
 | Discovery | `00de6b5ca926dfcb2917d3c695609d3fe888567e6cf28f61dd06bc63d128d5a1` |
 | Shard plan ID | `d91f84f289693cd1455216a12254d0d608f5797cdb07d3a70e4c32631471175e` |
 | Final runner summary | `0f957305fdce0155fe1928bba67a903e0ca19133005a3325a1b245416a5e10c1` |
+
+## Subsequent exact build and interrupted coverage attempt: `0f3ab808`
+
+A separate clean managed Release build at
+`0f3ab808cebe9006ffb96a44cad3410b654553f5` completed with zero errors
+and 512 warning emissions. The follow-on coverage session was stopped by
+execution safety due to an unexpected blocked request to a Microsoft endpoint.
+The sending component and proposed payload were not independently established.
+No complete coverage or broad results exist for that revision; it does not
+supersede the earlier published counters. Do not rerun with unrestricted egress.
+
+The isolated test profiles now explicitly opt out of PowerShell update probes
+and CLI telemetry (`6eb98fc5`), verified by 28 Python fixture cases only.
+The environment flags are not a network isolation guarantee. A kernel
+network-namespace check for a separate pure SQLite/attribute assertion slice
+had no external interfaces or routes, but regular VSTest loopback transport
+could not be established there. Only named in-process assertions were run;
+there is no new VSTest or coverage claim.
+
+Older aggregate counters are raw results for their revisions. In particular,
+the old semantic index 50k, three scale cases and pinned real corpus cases
+returned early by default. Their benchmark bodies did not execute just because
+the earlier framework had reported PASS. `e20c1903` preserves the five
+cases as individually and explicitly skippable until opted in.
