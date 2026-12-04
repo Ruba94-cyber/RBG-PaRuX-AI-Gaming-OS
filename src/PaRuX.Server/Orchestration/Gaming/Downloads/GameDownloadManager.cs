@@ -29,6 +29,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     // Transfer ownership survives a terminal UI state, and even history
     // removal, until the worker has stopped touching the partial and sidecars.
     private readonly HashSet<GameDownloadJob> _transferWorkers = new();
+    private readonly Dictionary<GameDownloadJob, HttpRetryEvidence> _httpRetryPaused = new();
+    private sealed record HttpRetryEvidence(long Length, DateTime LastWriteUtc, string Validator);
+    private const string HttpRetryStageChanged = "The saved partial changed. PaRuX kept it untouched and did not resume.";
     private readonly HttpClient _http;
     private readonly Dictionary<string, IGameDownloadTransport> _transports = new(StringComparer.Ordinal);
     private readonly ExternalTorrentClientTransport? _torrent;
@@ -292,6 +295,11 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                     : "A game is running; the download will continue afterwards.";
                 return false;
             }
+            if (!RetryPausedStageStillMatches(e))
+            {
+                e.Reason = HttpRetryStageChanged;
+                return false;
+            }
             e.UserPause = false;
             e.Reason = null;
             e.State = GameDownloadStates.Queued;
@@ -332,7 +340,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             e.Reason = "Cancelled by you.";
             e.FinishedUtc = DateTime.UtcNow;
             e.Run?.Cancel();
-            if (!running) CleanPartial(e);
+            if (!running) CleanCancellationStage(e);
             IGameDownloadTransport? owner = e.ChosenTransport;
             if (owner is null) _transports.TryGetValue(e.Kind, out owner);
             if (owner is not null && (owner is EmbeddedTorrentTransport || e.ExternalId is not null))
@@ -400,6 +408,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     {
         string? failure = null;
         string? externalPause = null;
+        bool eligibleHttpInterruption = false;
+        bool directHttpResume;
+        lock (_gate) directHttpResume = _httpRetryPaused.ContainsKey(e);
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -407,7 +418,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                 throw new OperationCanceledException("Gaming started before the download worker ran.");
             for (int attempt = 0; ; attempt++)
             {
-                try { await TransferAsync(e, ct).ConfigureAwait(false); break; }
+                try { await TransferAsync(e, directHttpResume, ct).ConfigureAwait(false); break; }
                 catch (HttpRequestException) when (attempt < _retryDelays.Length && !ct.IsCancellationRequested)
                 { await Task.Delay(_retryDelays[attempt], ct).ConfigureAwait(false); }
                 catch (IOException) when (attempt < _retryDelays.Length && !ct.IsCancellationRequested && !DiskIsFull(e))
@@ -426,6 +437,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         catch (HttpRequestException) when (e.Kind != GameDownloadKinds.Http) { failure = "The torrent client could not be reached."; }
         catch (HttpRequestException ex)
         {
+            eligibleHttpInterruption = ex is HttpGameDownloadTransport.TransientFailure && !ct.IsCancellationRequested;
             failure = ex.StatusCode is { } status ? $"The server answered HTTP {(int)status}." : "The server could not be reached.";
         }
         catch (IOException) { failure = "The file could not be written."; }
@@ -441,7 +453,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         {
             e.Run?.Dispose();
             e.Run = null;
-            if (e.State == GameDownloadStates.Cancelled) { CleanPartial(e); }
+            if (e.State == GameDownloadStates.Cancelled) { CleanCancellationStage(e); }
             else if (_disposed && !GameDownloadStates.IsTerminal(e.State))
             {
                 e.State = GameDownloadStates.Paused;
@@ -450,6 +462,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             }
             else if (e.State == GameDownloadStates.Completed)
             {
+                _httpRetryPaused.Remove(e);
                 // Once the verified package has been published, a deployment
                 // failure must not erase or relabel that completed transfer.
                 if (e.AutoInstallPortable && e.InstallerRun is null &&
@@ -461,8 +474,18 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                         : "Portable installation could not finish; the verified ZIP is still available.";
                 }
             }
+            else if (eligibleHttpInterruption && !ct.IsCancellationRequested &&
+                ReadHttpRetryEvidence(e) is { } evidence &&
+                (!_httpRetryPaused.TryGetValue(e, out HttpRetryEvidence? previous) || previous == evidence))
+            {
+                _httpRetryPaused[e] = evidence;
+                e.State = GameDownloadStates.Paused;
+                e.UserPause = true; // leaving Gaming must not requeue this
+                e.Reason = $"The transfer was interrupted. Click Resume to continue from the saved partial. {failure}";
+            }
             else if (failure is not null)
             {
+                _httpRetryPaused.Remove(e);
                 e.State = GameDownloadStates.Failed;
                 e.Reason = failure;
                 e.FinishedUtc = DateTime.UtcNow;
@@ -475,7 +498,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             }
             else if (externalPause is not null)
             {
-                // Paused inside the user's own client: stays paused until the user resumes it here.
+                // Paused inside the user's own client, or a direct HTTP retry that refused an unsafe continuation.
+                if (directHttpResume && !_httpRetryPaused.ContainsKey(e) && ReadHttpRetryEvidence(e) is { } heldEvidence)
+                    _httpRetryPaused[e] = heldEvidence;
                 e.UserPause = true;
                 e.State = GameDownloadStates.Paused;
                 e.Reason = externalPause;
@@ -610,9 +635,43 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         catch (Exception) { return false; }
     }
 
+    private HttpRetryEvidence? ReadHttpRetryEvidence(GameDownloadJob e)
+    {
+        if (e.Kind != GameDownloadKinds.Http ||
+            _transports.GetValueOrDefault(e.Kind) is not HttpGameDownloadTransport transport)
+            return null;
+        try
+        {
+            EnsureSafeDownloadPaths(e);
+            long maximum = e.AutoInstallPortable
+                ? Math.Min(_maxFileBytes, PortableGameInstallService.MaxArchiveBytes)
+                : _maxFileBytes;
+            var part = new FileInfo(e.PartPath);
+            if (!part.Exists || part.Length is <= 0 || part.Length > maximum ||
+                part.Length != e.BytesDone || (e.TotalBytes is long total && part.Length >= total) ||
+                !ResumeIdentityMatches(e) || ResumeValidator.Read(e.PartPath) is not { } tag ||
+                !transport.HasDirectValidator(e, tag))
+                return null;
+            return new HttpRetryEvidence(part.Length, part.LastWriteTimeUtc, tag.Tag);
+        }
+        catch (Exception ex) when (ex is GameDownloadException or IOException or UnauthorizedAccessException)
+        { return null; }
+    }
+
+    private bool RetryPausedStageStillMatches(GameDownloadJob e) =>
+        !_httpRetryPaused.TryGetValue(e, out HttpRetryEvidence? expected) || expected == ReadHttpRetryEvidence(e);
+
+    private void CleanCancellationStage(GameDownloadJob e)
+    {
+        // If a saved retry slot changed hands, cancellation still removes the job but
+        // does not delete another file that appeared at its staging name.
+        if (RetryPausedStageStillMatches(e)) CleanPartial(e);
+        _httpRetryPaused.Remove(e);
+    }
+
     // ------------------------------------------------------------------ transfer
 
-    private async Task TransferAsync(GameDownloadJob e, CancellationToken ct)
+    private async Task TransferAsync(GameDownloadJob e, bool directHttpResume, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (_gamingActive())
@@ -632,14 +691,35 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             Job = e, GamingActive = _gamingActive, FreeBytes = _freeBytes, MaxFileBytes = maxBytes,
             Throttle = _limiter.WaitAsync,
             NetworkBytesPerSecond = () => _limiter.CurrentLimit,
-            Report = (done, total) => { lock (_gate) { e.BytesDone = done; if (total is not null) e.TotalBytes = total; } },
+            Report = (done, total) =>
+            {
+                lock (_gate)
+                {
+                    _httpRetryPaused.Remove(e); // a response was accepted and the transport now owns the staged attempt
+                    e.BytesDone = done;
+                    if (total is not null) e.TotalBytes = total;
+                }
+            },
             // Shutdown stops the attempt through its cancellation token, but it
             // does not authorize deleting resumable staging owned by the job.
             UserCancelled = () => { lock (_gate) return e.State == GameDownloadStates.Cancelled; },
         };
         // The transport only produces the finished bytes at PartPath. Hashing, the
         // expected-checksum comparison and publication below never trust it.
-        await transport.FetchAsync(context, ct).ConfigureAwait(false);
+        // Recheck at the actual worker boundary, not only when the button queues it.
+        if (directHttpResume)
+        {
+            lock (_gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!RetryPausedStageStillMatches(e))
+                    throw new GameDownloadPausedException(HttpRetryStageChanged);
+            }
+        }
+        if (directHttpResume && transport is HttpGameDownloadTransport http)
+            await http.FetchAsync(context, directResume: true, ct).ConfigureAwait(false);
+        else
+            await transport.FetchAsync(context, ct).ConfigureAwait(false);
 
         EnsureSafeDownloadPaths(e);
         if (new FileInfo(e.PartPath).Length > maxBytes)
