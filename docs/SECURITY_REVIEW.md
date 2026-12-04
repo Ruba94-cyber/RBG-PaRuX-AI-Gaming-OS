@@ -82,6 +82,7 @@ candidate artifact.
   Managed tests covered the exact local preference switch without contacting
   the configured server. Same-endpoint native model-generation replacement
   and live provider behavior remain unverified.
+- In a managed MCP turn with an exact Core-recorded launch at admission, an observed record change or removal stops tool/dispatch activity even on the same endpoint. No process or remote probe, no hot-model detection within one child, and no unknown-provider attestation. 67 focused Linux cases passed; native replacement was not run.
 - Managed PyTorch lock admission limits new builds in reviewed binary-only
   scopes (`51d71f4a`); source-capable engine lock closures and native onboarding
   are not certified.
