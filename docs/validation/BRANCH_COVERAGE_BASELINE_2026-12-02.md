@@ -516,3 +516,18 @@ to the earlier six-pattern percentages. Neither is candidate acceptance.
 | TRX | 33972eb754d02e14e563ecaf6822beb267289c21686bfca19db4f14833c1dbcf |
 | Cobertura | 846ea3aaba48bf5a0fd07ae6509bb1e001fc8ce791487e15c8bbaf3cf71295eb |
 | Numeric gate | dc02f69d0adc865e1fe01f82e86ecf8f26ca391d57a0fc1278c172fbdae05548 |
+
+## 4 December: isolated legacy slide outline regression
+
+Test-only commit `a5d0a0ece6c223ea592201029a0e47049c991436`
+passes **119 / 0 FAIL / 0 SKIP** in the compiled Linux legacy selection.
+A separate source-linked before/after diagnostic for the same production
+`LegacyPptCurrentSlideProof.cs` increased branch coverage from **48.94%
+to 60.00%**. The outline proof cluster moved from **0/28 to 18/28**:
+stale Unicode and legacy copies do not leak or charge the exact budget,
+hidden slide ordinals remain stable, and an interrupted outline never
+publishes partial results. This is not the seven-pattern measurement, a
+native Office test, or evidence of reaching 90%. Its XML SHA-256 hashes
+are `da9622b7dfbf8fae54187c1b18a31a891277dc327f130ed81f7283740147b532`
+(before) and `a87359f59cab5f8385a0bd0580909e53e913bc4b549284f7562763d5f57d6a0d`
+(after).
