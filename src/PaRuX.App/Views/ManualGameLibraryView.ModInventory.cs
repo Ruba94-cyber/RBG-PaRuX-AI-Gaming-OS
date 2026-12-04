@@ -154,13 +154,23 @@ public sealed partial class ManualGameLibraryView
                     " · Non tutti gli ZIP dei prerequisiti diretti registrati corrispondono a questo gioco"),
                 _ => T(" · Direct prerequisites not verified", " · Prerequisiti diretti non verificati")
             };
+            string prerequisiteChain = GameModCardInventoryPolicy.PrerequisiteChain(row) switch
+            {
+                GameModCardPrerequisiteChain.None => T("Prerequisite chain: no prerequisites recorded.",
+                    "Catena dei prerequisiti: nessun prerequisito registrato."),
+                GameModCardPrerequisiteChain.Verified => T("Prerequisite chain: all recorded PaRuX ZIPs match this game.",
+                    "Catena dei prerequisiti: tutti gli ZIP registrati in PaRuX corrispondono a questo gioco."),
+                GameModCardPrerequisiteChain.Unavailable => T("Prerequisite chain: check unavailable.",
+                    "Catena dei prerequisiti: verifica non disponibile."),
+                _ => T("Prerequisite chain: not verified.", "Catena dei prerequisiti: non verificata.")
+            };
             string shortReceipt = row.ReceiptId[..8];
             string displayDate = row.CreatedUtc != default && row.CreatedUtc.Kind == DateTimeKind.Utc
                 ? " · " + row.CreatedUtc.ToLocalTime().ToString("g")
                 : string.Empty;
             records.Children.Add(new TextBlock
             {
-                Text = shortReceipt + displayDate + " · " + installed + archive + dependencies,
+                Text = shortReceipt + displayDate + " · " + installed + archive + dependencies + "\n" + prerequisiteChain,
                 TextWrapping = TextWrapping.Wrap
             });
         }

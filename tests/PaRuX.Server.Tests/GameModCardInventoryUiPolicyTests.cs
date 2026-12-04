@@ -48,6 +48,25 @@ public sealed class GameModCardInventoryUiPolicyTests
         Assert.Equal(GameModCardState.Unknown, State("available", [Receipt("installed", "none") with { ReceiptId = "not-a-receipt" }]));
     }
 
+    [Theory]
+    [InlineData(null, "Unavailable")]
+    [InlineData("none", "None")]
+    [InlineData("verified", "Verified")]
+    [InlineData("unknown", "Unverified")]
+    [InlineData("future-state", "Unverified")]
+    [InlineData("", "Unverified")]
+    public void Prerequisite_chain_is_opaque_and_separate_from_direct_evidence(string? chain, string expected)
+    {
+        var row = Receipt("installed", "none") with
+        {
+            DependencyState = "verified",
+            TransitiveDependencyState = chain
+        };
+        Assert.Equal(expected, GameModCardInventoryPolicy.PrerequisiteChain(row).ToString());
+        Assert.Equal("verified", row.DependencyState);
+        Assert.Equal(GameModCardState.Ready, State("available", [row]));
+    }
+
     [Fact]
     public void Replacement_close_and_hidden_view_reject_previous_completions_without_cancelling_the_new_owner()
     {
@@ -93,6 +112,12 @@ public sealed class GameModCardInventoryUiPolicyTests
         Assert.Contains("ObserveGameModsAsync(game.Id, request.Token)", view);
         Assert.Contains("_cardModRequests.IsCurrent(request)", view);
         Assert.Contains("source.Focus(FocusState.Programmatic)", view);
+        Assert.Contains("row.DependencyState switch", view);
+        Assert.Contains("GameModCardInventoryPolicy.PrerequisiteChain(row) switch", view);
+        Assert.Contains("archive + dependencies + \"\\n\" + prerequisiteChain", view);
+        Assert.DoesNotContain("row.TransitiveDependencyState", view, StringComparison.Ordinal);
+        Assert.Contains("This check does not confirm that the game loads them.", view);
+        Assert.Contains("Il controllo non conferma che il gioco le carichi.", view);
         string client = File.ReadAllText(Path.Combine(app, "Services", "GamingLibraryClient.cs"));
         int begin = client.IndexOf("internal async Task<GameModCardRead> ObserveGameModsAsync", StringComparison.Ordinal);
         int end = client.IndexOf("public Task<GamingCallResult<List<GameTitleDto>>>", begin, StringComparison.Ordinal);

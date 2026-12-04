@@ -8,6 +8,7 @@ namespace PaRuX.Services;
 internal enum GameModCardReadKind { Result, Unknown, Offline, Error }
 internal sealed record GameModCardRead(GameModCardReadKind Kind, GameModDropInCardInventoryDto? Value = null);
 internal enum GameModCardState { Ready, Empty, Unknown, Deferred, Offline, Error }
+internal enum GameModCardPrerequisiteChain { Unavailable, None, Verified, Unverified }
 
 internal static class GameModCardInventoryPolicy
 {
@@ -38,6 +39,15 @@ internal static class GameModCardInventoryPolicy
         },
         _ => GameModCardState.Unknown
     };
+
+    internal static GameModCardPrerequisiteChain PrerequisiteChain(GameModDropInCardReceiptDto item) =>
+        item.TransitiveDependencyState switch
+        {
+            null => GameModCardPrerequisiteChain.Unavailable,
+            "none" => GameModCardPrerequisiteChain.None,
+            "verified" => GameModCardPrerequisiteChain.Verified,
+            _ => GameModCardPrerequisiteChain.Unverified
+        };
 
     internal static bool IsKnownReceipt(GameModDropInCardReceiptDto? item) =>
         item?.ReceiptId is { Length: 32 } id && id.All(Uri.IsHexDigit) &&
