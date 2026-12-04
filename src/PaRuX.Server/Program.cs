@@ -2436,7 +2436,9 @@ app.MapPost("/api/v1/repo-index", (IndexRepositoryRequest request, RepoIndexServ
     ct.ThrowIfCancellationRequested();
     if (runtime.GamingMode || gamingToken.IsCancellationRequested)
         return GamingHardOff.Conflict(new UnavailableDuringGamingException("Repository indexing is unavailable during Gaming Mode. Retry after leaving Gaming."));
-    return Results.Ok(index.IndexRepository(request.RepositoryPath));
+    try { return Results.Ok(index.IndexRepository(request.RepositoryPath)); }
+    catch (Exception ex) when (ProductV2Endpoints.RepositoryIndexConflict(ex) is { } conflict)
+    { return conflict; }
 }).RequireDesktopOwner();
 
 app.MapPost("/api/v1/repo-index/search", (RepoContextSearchRequest request, RepoIndexService index,

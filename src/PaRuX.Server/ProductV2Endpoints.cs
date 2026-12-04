@@ -295,6 +295,7 @@ public static class ProductV2Endpoints
             RegisterSemanticRepositoryRequest request, RepoIndexService index, EmbeddingService embeddings) =>
         {
             try { return Results.Ok(new SemanticIndexV2Service(index, embeddings).Register(request)); }
+            catch (Exception ex) when (RepositoryIndexConflict(ex) is { } conflict) { return conflict; }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException or DirectoryNotFoundException)
             { return Results.BadRequest(new { error = ex.Message }); }
         }).RequireDesktopOwner();
@@ -307,6 +308,7 @@ public static class ProductV2Endpoints
                 bool removed = new SemanticIndexV2Service(index, embeddings).Unregister(alias, removeIndex ?? true);
                 return removed ? Results.NoContent() : Results.NotFound();
             }
+            catch (Exception ex) when (RepositoryIndexConflict(ex) is { } conflict) { return conflict; }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
             { return Results.BadRequest(new { error = ex.Message }); }
         }).RequireDesktopOwner();
@@ -353,9 +355,32 @@ public static class ProductV2Endpoints
         catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
         catch (SemanticIndexV2Service.SyncSupersededException ex)
         { return Results.Conflict(new { error = "semantic_index_sync_superseded", message = ex.Message }); }
+        catch (Exception ex) when (RepositoryIndexConflict(ex) is { } conflict) { return conflict; }
         catch (Exception ex) when (ex is InvalidDataException or ArgumentException or DirectoryNotFoundException or IOException)
         { return Results.BadRequest(new { error = ex.Message }); }
     }
+
+    // Fixed copy only: the protection response must never echo exception data,
+    // a repository root, registration alias, or request/token content.
+    internal static IResult? RepositoryIndexConflict(Exception exception) => exception switch
+    {
+        RepoIndexService.ProtectedRepoProjectionException => Results.Conflict(new
+        {
+            code = "repository_index_projection_protected",
+            error = "This index is protected. Keep the existing index and retry only after repository recovery is complete."
+        }),
+        SemanticIndexV2Service.FreshIntentOwnsLegacySyncException => PendingRepositoryPublicationConflict(
+            SemanticIndexV2Service.FreshIntentOwnsLegacySyncException.ErrorCode),
+        SemanticIndexV2Service.FreshIntentOwnsRegistrationException => PendingRepositoryPublicationConflict(
+            SemanticIndexV2Service.FreshIntentOwnsRegistrationException.ErrorCode),
+        _ => null
+    };
+
+    private static IResult PendingRepositoryPublicationConflict(string code) => Results.Conflict(new
+    {
+        code,
+        error = "A reserved publication protects this repository. Keep its registration and retry only after recovery is complete."
+    });
 
     private static IResult SemanticIndexGamingConflict() => GamingHardOff.Conflict(
         new UnavailableDuringGamingException(
