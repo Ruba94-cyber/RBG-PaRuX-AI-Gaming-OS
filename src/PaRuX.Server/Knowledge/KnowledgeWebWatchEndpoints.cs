@@ -84,6 +84,10 @@ public static class KnowledgeWebWatchEndpoints
 
         app.MapGet("/api/v1/knowledge/watched", (WatchedFolderStore watched) => Results.Ok(watched.Get().OrderBy(i => i, StringComparer.Ordinal))).RequireDesktopOwner();
 
+        // Preserve the saved-preferences endpoint for older desktop clients.
+        app.MapGet("/api/v1/knowledge/watched/status", (WatchedFolderStore watched, KnowledgeFolderWatcher watcher) =>
+            Results.Ok(watcher.SnapshotConfiguredStatus(watched.Get()))).RequireDesktopOwner();
+
         app.MapPost("/api/v1/knowledge/sources/{id}/watch", (string id, WatchFolderRequest request, RagStore rag,
             KnowledgeFolderWatcher watcher, WatchedFolderStore watched) =>
         {
@@ -104,7 +108,7 @@ public static class KnowledgeWebWatchEndpoints
                     statusCode: StatusCodes.Status403Forbidden);
             }
             watched.Set(id, true);
-            return Results.Ok(new { watching = true });
+            return Results.Ok(new { watching = watcher.IsWatching(id) });
         }).RequireDesktopOwner();
     }
 

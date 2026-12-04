@@ -428,17 +428,28 @@ internal sealed class KnowledgeWebPanel : StackPanel
             List<RagSourceDto> sources = await RagClient.Current.ListSourcesAsync(CancellationToken.None);
             List<WebSourceView> web = await KnowledgeWebClient.Current.ListWebSourcesAsync(CancellationToken.None);
             HashSet<string> webIds = web.Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
-            HashSet<string> watched = await KnowledgeWebClient.Current.WatchedAsync(CancellationToken.None);
+            var watched = (await KnowledgeWebClient.Current.WatchedStatusAsync(CancellationToken.None))
+                .ToDictionary(status => status.Id, StringComparer.Ordinal);
             _watchList.Children.Clear();
             List<RagSourceDto> folders = sources.Where(s => !webIds.Contains(s.Id)).ToList();
-            _watchStatus.Text = folders.Count == 0 ? T("No indexed folders yet. Add one above.", "Nessuna cartella indicizzata. Aggiungine una sopra.") : string.Empty;
+            string retry = T("To retry monitoring an inactive folder, turn it off and on.", "Per riprovare il monitoraggio di una cartella inattiva, disattivalo e riattivalo.");
+            _watchStatus.Text = folders.Count == 0
+                ? T("No indexed folders yet. Add one above.", "Nessuna cartella indicizzata. Aggiungine una sopra.")
+                : folders.Any(folder => watched.GetValueOrDefault(folder.Id)?.Active == false) ? retry : string.Empty;
+            string WatchLabel(bool? active) => active switch
+            {
+                true => T("Monitoring changes", "Monitoraggio attivo"),
+                false => T("Enabled, not monitoring", "Abilitato, ma non attivo"),
+                _ => T("Enabled; status unavailable", "Abilitato; stato non disponibile")
+            };
             foreach (RagSourceDto source in folders)
             {
+                bool configured = watched.TryGetValue(source.Id, out var status);
                 var toggle = new ToggleSwitch
                 {
                     Header = source.FolderPath,
-                    IsOn = watched.Contains(source.Id),
-                    OnContent = T("Kept up to date", "Mantenuta aggiornata"),
+                    IsOn = configured,
+                    OnContent = WatchLabel(status?.Active),
                     OffContent = T("Not watched", "Non monitorata")
                 };
                 string id = source.Id;
@@ -446,39 +457,60 @@ internal sealed class KnowledgeWebPanel : StackPanel
                 bool initial = true, reverting = false;
                 toggle.Toggled += async (_, _) =>
                 {
-                    if (initial || reverting) return;
+                    if (initial || reverting || !toggle.IsEnabled) return;
+                    bool requested = toggle.IsOn;
+                    bool accepted = false;
+                    toggle.IsEnabled = false;
                     try
                     {
-                        await KnowledgeWebClient.Current.SetWatchedAsync(id, toggle.IsOn, CancellationToken.None);
-                        _watchStatus.Text = string.Empty;
-                    }
-                    catch (KnowledgeWebException ex) when (ex.Code == "consent_required" && toggle.IsOn)
-                    {
-                        // A whole drive, profile or application-data folder: only after an explicit yes.
-                        bool yes = await ConfirmBroadAsync(toggle);
+                        WatchedFolderChangeDto? result;
                         try
                         {
-                            if (!yes) throw new KnowledgeWebException(string.Empty, "declined");
-                            await KnowledgeWebClient.Current.SetWatchedAsync(id, true, CancellationToken.None, consentBroad: true);
-                            _watchStatus.Text = string.Empty;
+                            result = await KnowledgeWebClient.Current.SetWatchedAsync(id, requested, CancellationToken.None);
                         }
-                        catch (Exception)
+                        catch (KnowledgeWebException ex) when (ex.Code == "consent_required" && requested)
                         {
-                            reverting = true; toggle.IsOn = false; reverting = false;
+                            if (!await ConfirmBroadAsync(toggle)) return;
+                            result = await KnowledgeWebClient.Current.SetWatchedAsync(id, true, CancellationToken.None, consentBroad: true);
                         }
+                        accepted = true;
+                        if (requested)
+                        {
+                            toggle.OnContent = WatchLabel(result?.Watching);
+                            _watchStatus.Text = result?.Watching == false ? retry : string.Empty;
+                        }
+                        else _watchStatus.Text = string.Empty;
                     }
                     catch (KnowledgeWebException ex)
                     {
-                        reverting = true; toggle.IsOn = !toggle.IsOn; reverting = false;
                         _watchStatus.Text = ex.Code == "watch_refused"
                             ? T("This folder cannot be watched (it is missing, or holds private application data or credentials).", "Questa cartella non può essere monitorata (manca, oppure contiene dati privati di applicazioni o credenziali).")
                             : ex.Message;
+                    }
+                    catch (Exception)
+                    {
+                        _watchStatus.Text = T("The monitoring setting could not be updated.", "Impossibile aggiornare il monitoraggio.");
+                    }
+                    finally
+                    {
+                        if (!accepted)
+                        {
+                            reverting = true;
+                            toggle.IsOn = !requested;
+                            reverting = false;
+                        }
+                        toggle.IsEnabled = true;
                     }
                 };
                 _watchList.Children.Add(toggle);
                 initial = false;
             }
         }
-        catch (Exception ex) { Log.Write("KnowledgeWebPanel watch list failed: " + ex.Message); }
+        catch (Exception ex)
+        {
+            _watchList.Children.Clear();
+            _watchStatus.Text = T("The monitoring status could not be checked.", "Impossibile verificare lo stato del monitoraggio.");
+            Log.Write("KnowledgeWebPanel watch list failed: " + ex.GetType().Name);
+        }
     }
 }

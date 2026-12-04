@@ -99,6 +99,13 @@ public sealed class KnowledgeFolderWatcher : IDisposable
 
     public bool IsWatching(string sourceId) { lock (_gate) return _entries.ContainsKey(sourceId); }
 
+    internal IReadOnlyList<WatchedFolderStatusDto> SnapshotConfiguredStatus(IReadOnlySet<string> configured)
+    {
+        lock (_gate)
+            return configured.OrderBy(id => id, StringComparer.Ordinal)
+                .Select(id => new WatchedFolderStatusDto(id, _entries.ContainsKey(id))).ToArray();
+    }
+
     /// <summary>What a refused <see cref="Watch"/> was refused for, so the caller can ask for consent instead of failing.</summary>
     public SensitiveVerdict LastRefusal { get; private set; } = SensitiveVerdict.Allowed;
 

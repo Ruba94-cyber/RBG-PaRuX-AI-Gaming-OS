@@ -1,5 +1,11 @@
 # Current test results
 
+## 2026-12-04: observe actual listener status for configured document folders
+
+- **21 watcher cases and four desktop-client contract checks PASS** in five no-egress .NET 10 Release Linux runs. The production watch and preference logic retained the saved opt-in after a simulated listener failure, omitted unconfigured registrations and reported explicit re-enable as active without mutating the old snapshot.
+- The actual desktop client used inert HTTP handlers: active/inactive are distinct, older Core 404 falls back to saved opt-ins with unknown runtime status, 403 does not fall back, and the change result preserves inactive status. The owner-only route and desktop presentation wiring were parsed with Roslyn, not run as WinUI.
+- Native Windows delivery, live HTTP/role integration, WinUI/FlaUI and full product build **NOT RUN**. The first Linux Contracts compile has existing Windows ACL platform diagnostics; focused checks had zero errors.
+
 ## 2026-12-04: recover watched-folder overflow without treating it as a file event
 
 - **20 PASS, 0 FAIL** in five isolated .NET 10 Release Linux runs with the production watcher and controlled error/timer observations. Baseline 17 PASS, 3 FAIL: two ordinary approved root names suppressed overflow recovery, and a failed listener remained registered. The existing real Linux rename smoke also passed.

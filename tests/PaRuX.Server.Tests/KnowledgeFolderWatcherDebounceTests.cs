@@ -346,6 +346,34 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
     }
 
     [Fact]
+    public void Runtime_status_keeps_saved_preference_separate_from_active_registration()
+    {
+        using var watcher = NewWatcher();
+        string folder = _root.CreateSubdirectory("status-source").FullName;
+        var preferences = new WatchedFolderStore(Path.Combine(_root.FullName, "watched.json"));
+        preferences.Set("lost", true);
+        preferences.Set("active", true);
+        Assert.True(watcher.Watch("lost", folder, consentBroad: true));
+        Assert.True(watcher.Watch("active", folder, consentBroad: true));
+        Assert.True(watcher.Watch("not-configured", folder, consentBroad: true));
+        watcher.CaptureWatchErrorCallbackForTests("lost")(new IOException("inert listener unavailable"));
+
+        var statuses = watcher.SnapshotConfiguredStatus(preferences.Get());
+
+        Assert.Equal(new[]
+        {
+            new PaRuX.Contracts.WatchedFolderStatusDto("active", true),
+            new PaRuX.Contracts.WatchedFolderStatusDto("lost", false)
+        }, statuses);
+        Assert.Equal(new[] { "active", "lost" }, preferences.Get().OrderBy(id => id));
+        Assert.Empty(_calls);
+
+        Assert.True(watcher.Watch("lost", folder, consentBroad: true));
+        Assert.True(watcher.SnapshotConfiguredStatus(preferences.Get()).All(status => status.Active == true));
+        Assert.False(statuses[1].Active == true);
+    }
+
+    [Fact]
     public void An_unavailable_watcher_at_startup_does_not_stop_later_configured_sources()
     {
         using var watcher = NewWatcher();

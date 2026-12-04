@@ -23,7 +23,12 @@ namespace PaRuX.Services
     public sealed class KnowledgeWebException : Exception
     {
         public string? Code { get; }
-        public KnowledgeWebException(string message, string? code) : base(message) { Code = code; }
+        public System.Net.HttpStatusCode? StatusCode { get; }
+        public KnowledgeWebException(string message, string? code, System.Net.HttpStatusCode? statusCode = null) : base(message)
+        {
+            Code = code;
+            StatusCode = statusCode;
+        }
     }
 
     /// <summary>Client for websites and watched folders as Local Knowledge sources, and for the search method. Loopback only.</summary>
@@ -55,8 +60,23 @@ namespace PaRuX.Services
         public async Task<HashSet<string>> WatchedAsync(CancellationToken ct) =>
             (await SendAsync<List<string>>(HttpMethod.Get, "/api/v1/knowledge/watched", null, ct).ConfigureAwait(false) ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
 
-        public Task SetWatchedAsync(string id, bool enabled, CancellationToken ct, bool consentBroad = false) =>
-            SendAsync<object>(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/watch", new { enabled, consentBroad }, ct);
+        public async Task<List<WatchedFolderStatusDto>> WatchedStatusAsync(CancellationToken ct)
+        {
+            try
+            {
+                return await SendAsync<List<WatchedFolderStatusDto>>(HttpMethod.Get, "/api/v1/knowledge/watched/status", null, ct)
+                    .ConfigureAwait(false) ?? throw new KnowledgeWebException("The listener status was not returned.", null);
+            }
+            catch (KnowledgeWebException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                // Older Core knows which folders were configured, not if their listeners are live.
+                var configured = await WatchedAsync(ct).ConfigureAwait(false);
+                return configured.Select(id => new WatchedFolderStatusDto(id, null)).ToList();
+            }
+        }
+
+        public Task<WatchedFolderChangeDto?> SetWatchedAsync(string id, bool enabled, CancellationToken ct, bool consentBroad = false) =>
+            SendAsync<WatchedFolderChangeDto>(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/watch", new { enabled, consentBroad }, ct);
 
         public Task<RetrievalView?> GetRetrievalAsync(CancellationToken ct) =>
             SendAsync<RetrievalView>(HttpMethod.Get, "/api/v1/knowledge/retrieval", null, ct);
@@ -83,7 +103,7 @@ namespace PaRuX.Services
                     if (doc.RootElement.TryGetProperty("code", out JsonElement c) && c.ValueKind == JsonValueKind.String) code = c.GetString();
                 }
                 catch (JsonException) { }
-                throw new KnowledgeWebException(message, code);
+                throw new KnowledgeWebException(message, code, response.StatusCode);
             }
             if (string.IsNullOrWhiteSpace(text) || typeof(T) == typeof(object)) return null;
             return JsonSerializer.Deserialize<T>(text, Web);
