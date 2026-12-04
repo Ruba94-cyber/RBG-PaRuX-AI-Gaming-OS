@@ -23,7 +23,7 @@ public sealed class ReviewFixRegressionTests : IClassFixture<ApiSecurityTests.Pa
         public async IAsyncEnumerable<LocalInferenceChunk> StreamAsync(LocalInferenceRequest r, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken c)
         {
             await Task.Yield();
-            if (c.CanBeCanceled || true) throw new InvalidOperationException(@"secret C:\Users\someone\models\x.gguf at 192.168.1.50");
+            if (c.CanBeCanceled || true) throw new InvalidOperationException(@"secret C:\Users\example\models\x.gguf at 192.168.1.50");
             yield break;
         }
         public Task StopAsync(CancellationToken c) => Task.CompletedTask;
@@ -43,7 +43,7 @@ public sealed class ReviewFixRegressionTests : IClassFixture<ApiSecurityTests.Pa
         Assert.False(result.Completed);
         Assert.DoesNotContain("secret", sse);
         Assert.DoesNotContain("192.168", sse);
-        Assert.DoesNotContain("someone", result.Error);
+        Assert.DoesNotContain("example", result.Error);
         Assert.Contains("failed unexpectedly", sse);
     }
 

@@ -44,11 +44,11 @@ public sealed class RuntimeRecoveryGuidanceTests
     [Fact]
     public void Corporate_llama_crash_body_is_actionable_without_leaking_stderr_or_paths()
     {
-        const string body = """{"error":{"message":"llama-server.exe exited unexpectedly. C:\\Users\\private\\runtime\\llama-server.exe: srv init\n"}}""";
+        const string body = """{"error":{"message":"llama-server.exe exited unexpectedly. C:\\Users\\example\\runtime\\llama-server.exe: srv init\n"}}""";
         Assert.Equal(RuntimeRecoveryGuidance.Reason.RuntimeCrashed, RuntimeRecoveryGuidance.Classify(body));
         string italian = RuntimeRecoveryGuidance.Describe(body, italian: true);
         Assert.Contains("codice di uscita", italian);
-        Assert.DoesNotContain("private", italian);
+        Assert.DoesNotContain("example", italian);
         Assert.DoesNotContain("srv init", italian);
     }
 
@@ -75,13 +75,14 @@ public sealed class RuntimeRecoveryGuidanceTests
     [Fact]
     public void Missing_model_and_runtime_messages_do_not_expose_local_paths()
     {
-        const string model = @"File not found: C:\Users\private\models\private-model.gguf";
-        const string runtime = @"File not found: C:\Users\private\runtime\llama-server.exe";
+        const string model = @"File not found: C:\Users\example\models\private-model.gguf";
+        const string runtime = @"File not found: C:\Users\example\runtime\llama-server.exe";
 
         Assert.Contains("Model Hub", RuntimeRecoveryGuidance.Describe(model, italian: false));
         Assert.Contains("Runtime Manager", RuntimeRecoveryGuidance.Describe(runtime, italian: false));
-        Assert.DoesNotContain("private", RuntimeRecoveryGuidance.Describe(model, italian: false));
-        Assert.DoesNotContain("private", RuntimeRecoveryGuidance.Describe(runtime, italian: true));
+        Assert.DoesNotContain("example", RuntimeRecoveryGuidance.Describe(model, italian: false));
+        Assert.DoesNotContain("private-model.gguf", RuntimeRecoveryGuidance.Describe(model, italian: false));
+        Assert.DoesNotContain("example", RuntimeRecoveryGuidance.Describe(runtime, italian: true));
     }
 
     [Fact]

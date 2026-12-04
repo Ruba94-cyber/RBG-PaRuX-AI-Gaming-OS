@@ -5,14 +5,14 @@ namespace PaRuX.Server.Tests;
 
 public sealed class CodingTaskIntentTests
 {
-    private const string RealPrompt = "controlla questa applicazione \"C:\\Users\\PaRuX-Test\\Desktop\\Test App - Copia\", "
+    private const string RealPrompt = "controlla questa applicazione \"C:\\Users\\example\\Desktop\\Test App - Copia\", "
         + "correggi eventuali bug e usa compute use per testarla realmente. non toccare git.";
 
     [WindowsFact("Requires Windows absolute path semantics for the existing quoted workspace.")]
     public void Explicit_quoted_workspace_overrides_stale_configured_repository()
     {
         string? path = CodingTaskIntent.ExtractExplicitWindowsPath(RealPrompt);
-        Assert.Equal(@"C:\Users\PaRuX-Test\Desktop\Test App - Copia", path);
+        Assert.Equal(@"C:\Users\example\Desktop\Test App - Copia", path);
     }
 
     [NonWindowsExplicitPathFact]

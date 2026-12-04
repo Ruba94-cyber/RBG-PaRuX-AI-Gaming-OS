@@ -20,7 +20,7 @@ public sealed class LibraryAgentToolsTests
         };
         public List<string> Calls = new();
         public string? DownloadFailure;
-        public string LaunchMessage = @"Started C:\Users\paolo\Games\Celeste\Celeste.exe";
+        public string LaunchMessage = @"Started C:\Users\example\Games\Celeste\Celeste.exe";
         public bool Launched = true;
         public QuickResumeStatusDto QuickStatus = new(Array.Empty<QuickResumeAppDto>());
         public Task<GameModPreviewDto> ProposeSettingPatchAsync(GameModSettingPatchRequest request, CancellationToken ct)
@@ -284,11 +284,11 @@ public sealed class LibraryAgentToolsTests
     public async Task Search_filters_and_never_returns_a_path()
     {
         var (tools, b, _) = Make();
-        b.Items[1] = b.Items[1] with { Name = @"Celeste C:\Users\paolo\Secret\x.exe" };
+        b.Items[1] = b.Items[1] with { Name = @"Celeste C:\Users\example\Secret\x.exe" };
         string r = await Call(tools, "library_search", """{"query":"cel"}""");
         Assert.Contains("Celeste", r);
         Assert.DoesNotContain(@"C:\Users", r);
-        Assert.DoesNotContain("paolo", r);
+        Assert.DoesNotContain("example", r);
         string fav = await Call(tools, "library_search", """{"favorite":true}""");
         Assert.DoesNotContain("Hades", fav);
         string limited = await Call(tools, "library_search", """{"query":"hollow","limit":1}""");
@@ -397,7 +397,7 @@ public sealed class LibraryAgentToolsTests
         consent.Approve(id);
         string r = await Call(tools, "library_launch", $$"""{"title":"Celeste","confirmation_id":"{{id}}"}""");
         Assert.Contains("[path]", r);
-        Assert.DoesNotContain("paolo", r);
+        Assert.DoesNotContain("example", r);
         Assert.Contains("launch:manual:m1", b.Calls);
     }
 
@@ -434,13 +434,13 @@ public sealed class LibraryAgentToolsTests
     public async Task Download_refusals_come_from_the_manager_and_are_redacted()
     {
         var (tools, b, consent) = Make();
-        b.DownloadFailure = @"Only https addresses are accepted. See C:\Users\paolo\x";
+        b.DownloadFailure = @"Only https addresses are accepted. See C:\Users\example\x";
         string url = """{"url":"magnet:?xt=urn:btih:abc"}""";
         string id = IdFrom(await Call(tools, "library_enqueue_download", url));
         consent.Approve(id);
         string r = await Call(tools, "library_enqueue_download", """{"url":"magnet:?xt=urn:btih:abc","confirmation_id":"__ID__"}""".Replace("__ID__", id));
         Assert.StartsWith("Library tool failed:", r);
-        Assert.DoesNotContain("paolo", r);
+        Assert.DoesNotContain("example", r);
     }
 
     [Theory]
@@ -496,9 +496,9 @@ public sealed class LibraryAgentToolsTests
     }
 
     [Theory]
-    [InlineData(@"opened C:\Users\paolo\Games\a.exe now", "opened [path] now")]
+    [InlineData(@"opened C:\Users\example\Games\a.exe now", "opened [path] now")]
     [InlineData(@"share \\nas\games\x", "share [path]")]
-    [InlineData("see /home/paolo/x/y ok", "see [path] ok")]
+    [InlineData("see /home/example/x/y ok", "see [path] ok")]
     [InlineData("plain text", "plain text")]
     public void Redact_removes_absolute_paths(string input, string expected) =>
         Assert.Equal(expected, AgentLibraryTools.Redact(input));

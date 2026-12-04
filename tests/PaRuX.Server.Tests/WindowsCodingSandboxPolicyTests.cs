@@ -102,7 +102,7 @@ public sealed class WindowsCodingSandboxPolicyTests
     [Theory]
     [InlineData("dotnet test -m:1", WindowsCodingSandbox.ToolingEcosystem.DotNet)]
     [InlineData("node --test", WindowsCodingSandbox.ToolingEcosystem.Node)]
-    [InlineData("python verify.py x", WindowsCodingSandbox.ToolingEcosystem.Python)]
+    [InlineData("python verify.py user", WindowsCodingSandbox.ToolingEcosystem.Python)]
     [InlineData("cargo test && go test ./...", WindowsCodingSandbox.ToolingEcosystem.Rust | WindowsCodingSandbox.ToolingEcosystem.Go)]
     [InlineData("type result.json", WindowsCodingSandbox.ToolingEcosystem.None)]
     [InlineData("make all", WindowsCodingSandbox.ToolingEcosystem.All)]
@@ -355,10 +355,10 @@ public sealed class WindowsCodingSandboxPolicyTests
     }
 
     [Theory]
-    [InlineData(@"C:\Users\me\.ssh\keys", true)]
-    [InlineData(@"C:\Users\me\.gradle\caches", true)]
-    [InlineData(@"C:\Users\me\AppData\Roaming\Microsoft\Credentials", true)]
-    [InlineData(@"C:\Users\me\.nuget\packages", false)]
+    [InlineData(@"C:\Users\example\.ssh\keys", true)]
+    [InlineData(@"C:\Users\example\.gradle\caches", true)]
+    [InlineData(@"C:\Users\example\AppData\Roaming\Microsoft\Credentials", true)]
+    [InlineData(@"C:\Users\example\.nuget\packages", false)]
     [InlineData(@"C:\Program Files\nodejs", false)]
     public void Credential_store_folders_are_recognised_at_any_depth(string path, bool expected)
     {
@@ -407,7 +407,7 @@ public sealed class WindowsCodingSandboxPolicyTests
         Assert.Null(WindowsCodingSandbox.ResolveExplicitExecutableDirectory(
             "\"" + Path.Combine(profile, ".ssh", "python.exe") + "\" -V", "python.exe"));
         Assert.Null(WindowsCodingSandbox.ResolveExplicitExecutableDirectory(
-            "\"C:\\Users\\x\\.ssh\\node.exe\" -v", "node.exe"));
+            "\"C:\\Users\\user\\.ssh\\node.exe\" -v", "node.exe"));
     }
 
     [WindowsFact("Requires a real Windows directory junction created by cmd.exe mklink /J.")]

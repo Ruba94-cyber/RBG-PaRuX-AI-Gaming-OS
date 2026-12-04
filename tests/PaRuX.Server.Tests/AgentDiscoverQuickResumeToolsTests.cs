@@ -15,7 +15,7 @@ public sealed class AgentDiscoverQuickResumeToolsTests
         public List<string> Calls = new();
         public List<QuickResumeAppDto> Apps = new()
         {
-            new(4242, "eden", @"Eden - C:\Users\paolo\Games\mk8.nsp", EdenStart, false, true, null),
+            new(4242, "eden", @"Eden - C:\Users\example\Games\mk8.nsp", EdenStart, false, true, null),
             new(4300, "notepad", "Notes", EdenStart.AddHours(1), true, true, null),
             new(900, "explorer", "Files", EdenStart, false, false, "Windows and security components cannot be paused."),
         };

@@ -1557,7 +1557,7 @@ namespace PaRuX.Services
         /// <summary>
         /// The directory of an interpreter that the command names by a literal path. The command text comes from
         /// the model, so the path is a grant candidate only when it is a real interpreter layout inside a trusted
-        /// install root and outside every credential store. A literal such as "C:\Users\me\.ssh\python.exe" never
+        /// install root and outside every credential store. A literal such as "C:\Users\ExampleUser\.ssh\python.exe" never
         /// becomes a persistent ACE on that folder (SC-05). The string checks run before any filesystem access, so a
         /// UNC path cannot make the sandbox contact a remote host.
         /// </summary>

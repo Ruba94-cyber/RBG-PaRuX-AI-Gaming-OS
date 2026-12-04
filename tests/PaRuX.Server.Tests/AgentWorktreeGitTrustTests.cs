@@ -80,7 +80,7 @@ public sealed class AgentWorktreeGitTrustTests : IDisposable
     [Fact]
     public void Git_link_redirected_to_an_outside_directory_cannot_choose_the_sandbox_grant()
     {
-        // e.g. "gitdir: C:\Users\me\.ssh" or a sandbox-writable fake repository elsewhere.
+        // e.g. "gitdir: C:\Users\example\.ssh" or a sandbox-writable fake repository elsewhere.
         string outside = Path.Combine(_root, "secrets");
         Directory.CreateDirectory(outside);
         File.Delete(Path.Combine(_worktree, ".git"));
