@@ -105,3 +105,13 @@ python -I tools/competitor-bench/parallel.py --label x --n 3 --length gen --max-
 python -I tools/competitor-bench/summarize.py ai-<label>.json
 ```
 App start, idle and exit were scripted with `Start-Process`, `Process.TotalProcessorTime` deltas and `PaRuX.exe --exit` under `PARUX_DATA_ROOT`; the idle trace used `dotnet-trace collect --profile dotnet-sampled-thread-time`.
+
+### Current rerun safety
+
+The December engine harness (`43bd354c`) refuses an occupied port rather
+than terminating a same-name process. Supply an unused `-Port` and
+a dedicated idle host; it checks the observed listener belongs to the
+benchmark child at each phase. Do not use `.incomplete-*` captures as
+results. A successful new run places its JSON and logs under
+`<OutDir>/<Label>/` without overwriting a prior capture. The fixture
+tests do not certify Windows TCP ownership or any competitive timing.
