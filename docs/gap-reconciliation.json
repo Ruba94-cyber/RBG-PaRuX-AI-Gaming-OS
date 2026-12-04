@@ -1020,5 +1020,54 @@
     "review_commit": "9648c547d001b185ec4fc22225ba398b261d9f8d",
     "evidence": "157 compiled Linux cases include a controlled 5,000-file corpus and resumed incremental identity checks. That evidence does not establish resource budgets or retrieval precision on the required real repositories.",
     "next_action": "Measure the exact 1,000/10,000/50,000 real repository scale cases with documented corpora, recall and bounded resource measurements."
+  },
+  {
+    "id": "AUD-20261201-7ebc949f99ea0e78",
+    "status": "BLOCKED",
+    "review_commit": "0f3ab808cebe9006ffb96a44cad3410b654553f5",
+    "evidence": "No current real approved Qwen-Image, Wan or FLUX weights/native GPU runs or matched first-token dataset were available. The current unsigned APK and managed Linux fixtures do not execute those engines.",
+    "next_action": "Run exact locally authorised model versions and matched native first-token/quality cases; collect timing and memory evidence."
+  },
+  {
+    "id": "AUD-20261201-9206bb3deabd8a28",
+    "status": "OPEN",
+    "review_commit": "0f3ab808cebe9006ffb96a44cad3410b654553f5",
+    "evidence": "Official Playnite, Ollama and LM Studio control behavior was reviewed and linked in AI_GAMING_COMPETITIVE_CONTROLS_2026-12-04.md. The engine benchmark no longer stops arbitrary same-name processes; the existing numbers are historical only.",
+    "next_action": "Run the equivalent usability tasks and per-product measurements on one supported native host. Keep remaining competitors and AnythingLLM/RAG separate until measured."
+  },
+  {
+    "id": "AUD-20261201-154b2e948cda4322",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "0f3ab808cebe9006ffb96a44cad3410b654553f5",
+    "evidence": "The capture script has bounded local Windows PresentMon arguments and emits a blocked refusal without evidence writes on Linux. Its PowerShell fixture passes the exact argv, stored CSV/hash and host guard, with no game process started; paired FPS assertions are software checks only.",
+    "next_action": "Run paired actual game measurements on the same machine and verify less than 2 percent regression from the real frame-time report; retain raw capture receipts."
+  },
+  {
+    "id": "AUD-20261201-4beee9c56fe1c6b4",
+    "status": "BLOCKED",
+    "review_commit": "0f3ab808cebe9006ffb96a44cad3410b654553f5",
+    "evidence": "Same-host comparison on current Windows/physical GPU is not available. The safe engine harness has an independently tested ownership/capture contract and no local Windows performance evidence; Core comparison is deliberately BLOCKED until process-tree ownership is safe.",
+    "next_action": "Close Core runner ownership, then separately capture per-version matched cold/warm controls, throughput, resource and UX; do not claim competitive rankings beforehand."
+  },
+  {
+    "id": "AUD-20261201-0f56696a95e96bd6",
+    "status": "BLOCKED",
+    "review_commit": "0f3ab808cebe9006ffb96a44cad3410b654553f5",
+    "evidence": "Only Linux cloud execution is available in this session. It did not run physical Windows/FlaUI, RTX/eGPU, clean Corporate packaging, controller, or paired Android. Exact managed Linux and Android build evidence are separate.",
+    "next_action": "Run Windows clean install and non-admin Corporate acceptance, native launch/error/restore/driver tests, physical gaming benchmarks and actual paired phone scenarios on authorised hardware."
+  },
+  {
+    "id": "AUD-20261201-0d7525e7cb49d5c1",
+    "status": "OPEN",
+    "review_commit": "0f3ab808cebe9006ffb96a44cad3410b654553f5",
+    "evidence": "PowerShell Linux fixtures establish exact launched-engine cleanup, no other process termination and no partial published capture. Desktop idle measurement is scope-limited to its exact process; the unsafe Core runner returns explicit BLOCKED. None runs native sandbox or process-tree behavior.",
+    "next_action": "Finish native owned-process-tree containment, non-elevated AppContainer tests, and validate benchmark refusal, startup and cleanup on Windows."
+  },
+  {
+    "id": "AUD-20261201-a40298a5854a1b2d",
+    "status": "OPEN",
+    "review_commit": "0f3ab808cebe9006ffb96a44cad3410b654553f5",
+    "evidence": "Current managed Linux proofs cover exact incremental cancellation, real SQLite detached staging, and parity for five additional source extensions. The separate 50k, scale and pinned real-corpus run bodies are opt-in; regular aggregate passes do not prove they executed. Production first-sync wiring is not present.",
+    "next_action": "Run each workload with explicit opt-in and retain usable evidence; prove production route/manifest parity and native behavior separately."
   }
 ]

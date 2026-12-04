@@ -1,11 +1,11 @@
 # PaRuX development status
 
-Current checkpoint: 2026-12-03. Evidence is tied to the revision or matched changes listed below.
+Current checkpoint: 2026-12-04. Evidence is tied to the revision or matched changes listed below.
 **NOT READY.** A technical APK exists; there is no current complete, unsigned release candidate.
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
 [gap register](MASTER_GAP_REGISTER.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The historical reconciliation currently contains 669 input rows, of which 523 await current
+The historical reconciliation currently contains 669 input rows, of which 516 await current
 review. Inputs overlap and include non-requirements; they are not a completion denominator.
 
 | Area | Verified this cycle | Remaining gate |
@@ -16,7 +16,7 @@ review. Inputs overlap and include non-requirements; they are not a completion d
 | Local Chat and API | Provider replies and diagnostic paths bounded; 167 Local API and 150 combined Chat/journal tests pass | Real model/provider, native environment and performance confirmation still required |
 | Desktop voice | `e84c0bb2` + `d8e3dc6c`: correctly paired PCM transport/WinRT sink and exact-source opt-in fixture; 63 selected Linux tests and official SDK compile pass | Native interactive speaker test; Settings stays buffered by default with a per-visit experimental streaming option |
 | Pairing and deployment | `9b1f9a07`, `79ed66b2`, `65afbb76`: 56 combined Linux tests for durable pairing, archive promotion, portable install cleanup, journal and chat; independent 15-run journal contention check | Native LAN/tunnel, packaging, storage, real game lifecycle and phone NOT RUN |
-| Android | [Exact `05da06c1` technical unsigned APK](validation/ANDROID_CONFIRMED_CHAT_UNSIGNED_2026-12-04.md): 171 JVM passes, zero lint errors and 12/12 native alignment checks. Previous advisory and byte-identical results are bound to older artifacts. | Physical 16 KiB device, camera/QR, live paired Core, complete artifact audit and signing |
+| Android | [Exact `05da06c1` technical unsigned APK](validation/ANDROID_CONFIRMED_CHAT_UNSIGNED_2026-12-04.md): 171 JVM passes, zero lint errors and 12/12 native alignment checks. Fresh scoped Maven advisory scan has no matches; previous byte-identical results are bound to older artifacts. | Physical 16 KiB device, camera/QR, live paired Core, complete artifact audit and signing |
 | Windows packaging | `0095fd63`: exact source- and hash-bound unsigned build scripts verified at the source/tool level | Native MSI and Corporate package build and lifecycle, before any signing |
 | Managed post-integration checks | `3d7808e4`: 492 Linux Release PASS and one explicit Windows skip across 50 named classes; subsequent scoped results at `a4cd32a0` (Corporate PDF, model/layout recheck), `9d7d9b02` (private repository stage) and `ba417dc4` (mobile media availability) tracked separately in [test results](TEST_RESULTS.md) | No whole mandatory suite, native device acceptance or coverage claim |
 | Regression and coverage | [Exact `9ccb5253` broad run](validation/MANAGED_LINUX_BROAD_2026-12-03.md) accounted for all 19,253 rows: 19,094 PASS / 0 FAIL / 159 explicit SKIP. The separate [expanded critical subset](validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md) had 2,131 PASS / 0 FAIL / 6 explicit SKIP and 76.98% branch coverage across seven type patterns. Neither proves candidate acceptance. | Run the mandatory native and package lanes, verify newer source, and improve measured critical branch coverage to 90% |
