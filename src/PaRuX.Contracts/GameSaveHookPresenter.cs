@@ -68,6 +68,17 @@ public static class GameSaveHookPresenter
         return (italian ? $"Ripristinati {result.FilesWritten} file e verificati. " : $"Restored {result.FilesWritten} files and verified them. ") + safety;
     }
 
+    /// <summary>Without a Core receipt an admitted restore must not be reported as stopped or rolled back.</summary>
+    public static string RestoreUnconfirmedOutcome(bool requestStarted, bool italian)
+    {
+        if (!requestStarted)
+            return italian ? "Il ripristino non è stato richiesto. Nessun file di salvataggio è stato scritto."
+                           : "Restore was not requested. No save files were written.";
+        return italian
+            ? "Esito del ripristino non confermato. Controlla la cartella di destinazione e l'eventuale copia preventiva prima di riprovare."
+            : "Restore outcome unconfirmed. Check the target folder and any pre-restore backup before trying again.";
+    }
+
     /// <summary>The label a per-game backup carries, so one game's list shows only its own copies.</summary>
     public static string BackupLabel(string gameName)
     {

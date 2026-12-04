@@ -78,6 +78,19 @@ public sealed class GameSaveHookPresenterTests
         Assert.Contains(zeroWrites, GameSaveHookPresenter.RestoreOutcome(noOp with { Success = false }, italian));
     }
 
+    [Theory]
+    [InlineData(false, "No save files were written", "outcome unconfirmed", "Check the target folder")]
+    [InlineData(true, "Nessun file di salvataggio è stato scritto", "non confermato", "Controlla la cartella")]
+    public void Missing_restore_receipt_is_unknown_after_a_request_starts(bool italian,
+        string zeroWrites, string unknown, string review)
+    {
+        Assert.Contains(zeroWrites, GameSaveHookPresenter.RestoreUnconfirmedOutcome(false, italian));
+        string pending = GameSaveHookPresenter.RestoreUnconfirmedOutcome(true, italian);
+        Assert.Contains(unknown, pending);
+        Assert.Contains(review, pending);
+        Assert.DoesNotContain(zeroWrites, pending);
+    }
+
     [Fact]
     public void Per_game_backups_are_matched_by_label()
     {

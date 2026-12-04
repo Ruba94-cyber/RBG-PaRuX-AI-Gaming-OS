@@ -504,6 +504,7 @@ internal sealed class GameSaveBackupPanel : StackPanel
         _refresh.IsEnabled = false;
         _operation = new CancellationTokenSource();
         _cancel.IsEnabled = true;
+        bool requestStarted = false;
         try
         {
             _status.Text = T("Checking the backup and what a restore would change...", "Controllo del backup e delle modifiche del ripristino...");
@@ -539,17 +540,23 @@ internal sealed class GameSaveBackupPanel : StackPanel
                 return;
             }
             _status.Text = T("Restoring and verifying...", "Ripristino e verifica in corso...");
+            _operation.Token.ThrowIfCancellationRequested();
+            requestStarted = true;
             var done = await GamingOrchestratorClient.Current.RestoreGameSaveAsync(id, target, _operation.Token);
-            _status.Text = done.Succeeded && done.Value is { } result
+            _status.Text = done.Succeeded && done.Value is { } result &&
+                string.Equals(result.Id, id, StringComparison.Ordinal)
                 ? GameSaveHookPresenter.RestoreOutcome(result, Italian)
-                : T("The restore could not be completed: ", "Il ripristino non è stato completato: ") + (done.Error ?? "");
+                : GameSaveHookPresenter.RestoreUnconfirmedOutcome(requestStarted, Italian) +
+                    (string.IsNullOrWhiteSpace(done.Error) ? "" : " " + done.Error);
         }
         catch (OperationCanceledException)
         {
-            _status.Text = T("Restore interrupted. The pre-restore copy, if any, is among the backups.",
-                "Ripristino interrotto. L'eventuale copia preventiva è tra i backup.");
+            _status.Text = GameSaveHookPresenter.RestoreUnconfirmedOutcome(requestStarted, Italian);
         }
-        catch (Exception) { _status.Text = T("The restore did not complete.", "Il ripristino non è stato completato."); }
+        catch (Exception)
+        {
+            _status.Text = GameSaveHookPresenter.RestoreUnconfirmedOutcome(requestStarted, Italian);
+        }
         finally
         {
             _operation?.Dispose();
