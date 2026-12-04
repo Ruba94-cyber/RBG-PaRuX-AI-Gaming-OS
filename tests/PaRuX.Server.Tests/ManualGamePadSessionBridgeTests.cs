@@ -120,6 +120,66 @@ public sealed class ManualGamePadSessionBridgeTests
     }
 
     [Fact]
+    public async Task Active_status_received_after_deadline_does_not_change_the_profile()
+    {
+        int probes = 0, applied = 0;
+        var receipt = Receipt(1, FirstGame);
+        await using var tracker = new ManualGamePadSessionTracker(
+            async (identity, ct) =>
+            {
+                if (Interlocked.Increment(ref probes) == 1) await AwaitCancellationAsync(ct);
+                return new(identity, ManualGamePadSessionStates.Active);
+            }, () => true, _ => { applied++; return Task.CompletedTask; }, () => Task.CompletedTask,
+            PassiveWait, observationTimeout: TimeSpan.FromMilliseconds(100));
+
+        await tracker.BeginAsync(receipt).WaitAsync(Timeout);
+        Assert.Equal(0, applied);
+        // Rejecting a late response must not consume the receipt or advance the fence.
+        await tracker.BeginAsync(receipt).WaitAsync(Timeout);
+        Assert.Equal(1, applied);
+    }
+
+    [Fact]
+    public async Task End_received_after_deadline_does_not_restore_until_fresh_matching_end()
+    {
+        var next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int probes = 0;
+        await using var tracker = new ManualGamePadSessionTracker(
+            async (identity, ct) =>
+            {
+                switch (Interlocked.Increment(ref probes))
+                {
+                    case 1: return new(identity, ManualGamePadSessionStates.Active);
+                    case 2: await AwaitCancellationAsync(ct); break;
+                    default:
+                        next.TrySetResult();
+                        // Fast, immediate proof is supplied by the next poll, not by an expired poll.
+                        break;
+                }
+                return new(identity, ManualGamePadSessionStates.Ended);
+            }, () => true, _ => Task.CompletedTask,
+            () => { restored.TrySetResult(); return Task.CompletedTask; },
+            _ => Task.CompletedTask,
+            observationTimeout: TimeSpan.FromMilliseconds(100));
+
+        await tracker.BeginAsync(Receipt(1, FirstGame)).WaitAsync(Timeout);
+        // If the expired end restored the profile, the watch never asks again.
+        await restored.Task.WaitAsync(Timeout);
+        Assert.True(next.Task.IsCompletedSuccessfully);
+        Assert.Equal(3, probes);
+    }
+
+    private static Task PassiveWait(CancellationToken ct) => Task.Delay(System.Threading.Timeout.InfiniteTimeSpan, ct);
+
+    private static async Task AwaitCancellationAsync(CancellationToken ct)
+    {
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = ct.Register(() => cancelled.TrySetResult());
+        await cancelled.Task.WaitAsync(Timeout);
+    }
+
+    [Fact]
     public void Core_ledger_replies_only_for_the_exact_receipt_and_distinguishes_loss_of_observation_from_exit()
     {
         var ledger = new ManualGamePadSessionLedger();

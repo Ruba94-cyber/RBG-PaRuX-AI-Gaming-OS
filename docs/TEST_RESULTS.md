@@ -363,3 +363,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On baseline `4d9c1dc1f2961b6383bdca7e8b35959b23bcf4a2`, exercising the grid helper reproduced skipped values when moving left from an off-grid maximum and when moving from an off-grid value. A zero direction also advanced the value.
 - The corrected source-linked console policy passed **25 / 25 slider cases** on isolated Linux, with zero build warnings/errors. Tests cover adjacent steps, usable range endpoints, grid-aligned coarse steps, floating point values, invalid inputs, and monotonic sweeps in both directions. The desktop overlay derives its coarse step from the same shared policy.
 - Tests exercised the managed rules, not a physical controller, native WinUI Slider coercion, Playnite or FlaUI. Those remain **NOT RUN**.
+
+### Manual game controller mapping: expired observations (2026-12-04)
+
+- On `d99d4fe80fd6b88e8464e6365735c14d21e20d2d` with a timeout-only test seam, two regressions reproduced: a Core reply arriving after observation cancellation could apply a profile, and a late end could restore the default without a fresh matching end. Six adjacent managed cases passed before correction.
+- With both regressions fixed, **8 / 8** named managed cases passed in a no-egress Linux source-linked Release harness, with zero warnings/errors. The tracker ignores expired replies, keeps a rejected admission retryable, and still accepts a later fresh exact end. This is a late-response guard, not a hard transport deadline.
+- Standard HTTP/xUnit integration, a physical Windows controller, WinUI and Playnite were **NOT RUN** in this slice. PRX-GAM-011 remains PARTIAL.

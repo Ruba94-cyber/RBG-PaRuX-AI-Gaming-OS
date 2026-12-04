@@ -13,6 +13,7 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
     private readonly Func<ManualGamePadSessionReceipt, Task> _apply;
     private readonly Func<Task> _restoreDefault;
     private readonly Func<CancellationToken, Task> _wait;
+    private readonly TimeSpan _observationTimeout;
     private readonly SemaphoreSlim _serial = new(1, 1);
     private ManualGamePadSessionFence? _fence;
     private Guid _coreEpoch;
@@ -23,9 +24,10 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
     internal ManualGamePadSessionTracker(
         Func<ManualGamePadSessionIdentity, CancellationToken, Task<ManualGamePadSessionStatus?>> observe,
         Func<bool> armed, Func<ManualGamePadSessionReceipt, Task> apply, Func<Task> restoreDefault,
-        Func<CancellationToken, Task>? wait = null)
+        Func<CancellationToken, Task>? wait = null, TimeSpan? observationTimeout = null)
     {
         _observe = observe; _armed = armed; _apply = apply; _restoreDefault = restoreDefault;
+        _observationTimeout = observationTimeout ?? TimeSpan.FromSeconds(4);
         _wait = wait ?? (ct => Task.Delay(TimeSpan.FromSeconds(2), ct));
     }
 
@@ -99,8 +101,15 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
     private async Task<ManualGamePadSessionStatus?> ObserveAsync(ManualGamePadSessionIdentity identity, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(4));
-        try { return await _observe(identity, deadline.Token).ConfigureAwait(false); }
+        deadline.CancelAfter(_observationTimeout);
+        try
+        {
+            var status = await _observe(identity, deadline.Token).ConfigureAwait(false);
+            // Cancellation is cooperative. A late successful reply is not fresh
+            // evidence for either applying or restoring a controller mapping.
+            deadline.Token.ThrowIfCancellationRequested();
+            return status;
+        }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception) { return null; }
     }
