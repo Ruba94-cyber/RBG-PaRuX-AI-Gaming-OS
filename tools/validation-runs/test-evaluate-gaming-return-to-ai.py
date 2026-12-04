@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inert, local-only tests; no Core/Windows/driver/credential calls."""
 import contextlib
+from hashlib import sha256
 import importlib.util
 import io
 import json
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("receipt_evaluator", Path(__file__).with_name("evaluate-gaming-return-to-ai.py"))
 evaluator = importlib.util.module_from_spec(spec)
@@ -148,6 +150,50 @@ class FileTests(unittest.TestCase):
             self.assertEqual(2, code)
             self.assertEqual("not-regular-file", report["checks"]["receipt"]["code"])
             self.assertNotIn(link.name, json.dumps(report))
+
+    def test_admission_reports_digest_of_the_exact_input(self):
+        with tempfile.TemporaryDirectory() as root:
+            receipt = Path(root) / "receipt.json"
+            payload = json.dumps(fixture()).encode()
+            receipt.write_bytes(payload)
+            code, report = self.cli(receipt)
+        self.assertEqual(0, code)
+        self.assertEqual(sha256(payload).hexdigest(), report["receiptSha256"])
+
+    @unittest.skipUnless(os.name == "posix", "Fixture edits a file while its read handle is open.")
+    def test_change_during_read_rejects_even_when_captured_bytes_are_valid(self):
+        real_fdopen = os.fdopen
+        for change in ("same-file", "replace"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as root:
+                receipt = Path(root) / "receipt.json"
+                payload = json.dumps(fixture()).encode()
+                receipt.write_bytes(payload)
+
+                @contextlib.contextmanager
+                def intervening_read(fd, mode):
+                    with real_fdopen(fd, mode) as stream:
+                        class Reading:
+                            def fileno(self):
+                                return stream.fileno()
+
+                            def read(self, length):
+                                data = stream.read(length)
+                                if change == "same-file":
+                                    with receipt.open("ab") as writer:
+                                        writer.write(b" ")
+                                else:
+                                    replacement = receipt.with_suffix(".new")
+                                    replacement.write_bytes(payload)
+                                    replacement.replace(receipt)
+                                return data
+
+                        yield Reading()
+
+                with patch.object(evaluator.os, "fdopen", intervening_read):
+                    code, report = self.cli(receipt)
+                self.assertEqual(2, code)
+                self.assertEqual("receipt-changed", report["checks"]["receipt"]["code"])
+                self.assertNotIn("receiptSha256", report)
 
     def test_local_file_cli_and_sanitized_rejections(self):
         with tempfile.TemporaryDirectory() as root:

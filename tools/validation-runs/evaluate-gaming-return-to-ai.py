@@ -11,6 +11,7 @@ only. Exit 1 means insufficient/failed evidence; 2 means rejected receipt.
 """
 
 import argparse
+from hashlib import sha256
 import json
 import os
 import re
@@ -222,12 +223,19 @@ def result(status, checks, candidate=None):
             "expectedCandidate": candidate, "checks": checks}
 
 
+def stamp(metadata):
+    return (metadata.st_dev, metadata.st_ino, metadata.st_size,
+            metadata.st_mtime_ns, metadata.st_ctime_ns)
+
+
 def read_receipt(path):
     # No URL/stdin input, PATH lookup, or native telemetry. Do not consume streams.
     entered = os.lstat(path)
     reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
     require(stat.S_ISREG(entered.st_mode) and not getattr(entered, "st_file_attributes", 0) & reparse,
             "not-regular-file")
+    require(entered.st_size <= MAX_BYTES, "receipt-too-large")
+    original_stamp = stamp(entered)
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stream:
@@ -235,9 +243,17 @@ def read_receipt(path):
         require(stat.S_ISREG(metadata.st_mode) and not getattr(metadata, "st_file_attributes", 0) & reparse,
                 "not-regular-file")
         require((metadata.st_dev, metadata.st_ino) == (entered.st_dev, entered.st_ino), "receipt-identity-changed")
-        require(metadata.st_size <= MAX_BYTES, "receipt-too-large")
+        require(stamp(metadata) == original_stamp, "receipt-changed")
         data = stream.read(MAX_BYTES + 1)
-    require(len(data) <= MAX_BYTES, "receipt-too-large")
+        require(len(data) <= MAX_BYTES, "receipt-too-large")
+        require(len(data) == entered.st_size and stamp(os.fstat(stream.fileno())) == original_stamp,
+                "receipt-changed")
+    try:
+        final = os.lstat(path)
+    except FileNotFoundError:
+        raise Rejected("receipt-changed") from None
+    require(stat.S_ISREG(final.st_mode) and not getattr(final, "st_file_attributes", 0) & reparse
+            and stamp(final) == original_stamp, "receipt-changed")
 
     def unique(pairs):
         obj = dict(pairs)
@@ -248,7 +264,7 @@ def read_receipt(path):
         raise Rejected("invalid-json-number")
 
     try:
-        return json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_constant=reject_constant)
+        return json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_constant=reject_constant), sha256(data).hexdigest()
     except Rejected:
         raise
     except (ValueError, RecursionError):
@@ -265,7 +281,9 @@ def main(argv=None):
         # Refuse malformed trusted inputs without touching the receipt file.
         digest(options.expected_source_commit, 40)
         digest(options.expected_artifact_sha256, 64)
-        evaluation = evaluate(read_receipt(options.receipt), options.expected_source_commit, options.expected_artifact_sha256)
+        receipt, receipt_hash = read_receipt(options.receipt)
+        evaluation = evaluate(receipt, options.expected_source_commit, options.expected_artifact_sha256)
+        evaluation["receiptSha256"] = receipt_hash
     except Rejected as error:
         evaluation = result("REJECTED", {"receipt": check("FAIL", str(error))})
     except OSError:

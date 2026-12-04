@@ -34,5 +34,7 @@ A local JSON receipt may be preflighted with
 `python tools/validation-runs/evaluate-gaming-return-to-ai.py receipt.json --expected-source-commit <full-commit> --expected-artifact-sha256 <sha256>`.
 Independently obtain the expected identities; do not copy them from the receipt.
 The tool verifies only the shape and internal consistency of the observations.
+It refuses a receipt observed changing during the read and includes the exact
+receipt-byte SHA-256 for non-rejected results.
 Even an admissible file returns `nativeAcceptanceVerified: false`; it does
 not start a runtime, verify the real readings, or complete the release gate.
