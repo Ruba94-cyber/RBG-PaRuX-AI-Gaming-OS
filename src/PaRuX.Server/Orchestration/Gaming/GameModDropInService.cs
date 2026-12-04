@@ -412,37 +412,69 @@ public sealed partial class GameModDropInService
         GameModDropInDependency[]? dependencies, string folder, string executable, string? dependentId = null)
     {
         if (dependencies is not { Length: > 0 }) return;
-        var declared = dependencies.Select(dependency => dependency.ReceiptId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (dependentId is not null && declared.Contains(dependentId))
-            throw new InvalidOperationException("The selected receipt cannot depend on itself.");
+        const string incomplete = "PaRuX could not verify the required ZIP chain. No ZIP will be published.";
+        var records = new Dictionary<string, Receipt>(StringComparer.OrdinalIgnoreCase);
+        var ambiguous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Fresh, complete, bounded owner receipt snapshot. Only reached records that bind
+        // to the selected target below may cause archive/installed-file reads.
+        try
+        {
+            foreach (var record in ReadReceipts(onInvalid: id => ambiguous.Add(id),
+                         onCapped: () => throw new InvalidOperationException(incomplete)))
+            {
+                if (_gaming()) throw new InvalidOperationException(incomplete);
+                if (!records.TryAdd(record.Id, record)) ambiguous.Add(record.Id);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new InvalidOperationException(incomplete);
+        }
 
-        var records = ReadReceipts(onInvalid: id =>
-        {
-            if (declared.Contains(id))
-                throw new InvalidOperationException("A required PaRuX ZIP receipt cannot be verified.");
-        }).Where(candidate => declared.Contains(candidate.Id)).ToArray();
         long remaining = OverlayScanBudget;
-        foreach (GameModDropInDependency dependency in dependencies)
+        var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var verified = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var work = new Stack<(GameModDropInDependency Edge, bool Exit)>();
+        foreach (var dependency in dependencies.Reverse()) work.Push((dependency, false));
+        while (work.TryPop(out var item))
         {
-            var candidates = records.Where(item => string.Equals(item.Id, dependency.ReceiptId,
-                StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (candidates.Length != 1)
+            if (_gaming()) throw new InvalidOperationException(incomplete);
+            var dependency = item.Edge;
+            if (item.Exit)
+            {
+                visiting.Remove(dependency.ReceiptId);
+                verified.Add(dependency.ReceiptId);
+                continue;
+            }
+
+            if (string.Equals(dependentId, dependency.ReceiptId, StringComparison.OrdinalIgnoreCase) ||
+                visiting.Contains(dependency.ReceiptId))
+                throw new InvalidOperationException("A required PaRuX ZIP chain contains a circular dependency.");
+            if (ambiguous.Contains(dependency.ReceiptId) || !records.TryGetValue(dependency.ReceiptId, out var required))
                 throw new InvalidOperationException("A required PaRuX ZIP receipt is missing or ambiguous.");
-            Receipt required = candidates[0];
             if (!SameDependencyPath(required.ModFolder, folder) ||
                 !SameDependencyPath(required.GameExecutablePath, executable) ||
                 !SameDependencyPath(required.InstalledFile, Path.Combine(folder, "parux-mod-" + required.Id + ".zip")) ||
                 !string.Equals(required.InstalledSha256, dependency.InstalledSha256, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(required.InstalledSha256, required.BundleSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("A required PaRuX ZIP does not match the reviewed bytes, game, or mod folder.");
+            // A shared prerequisite is read once within this gate, but every edge above
+            // must independently agree on its expected digest and target.
+            if (verified.Contains(dependency.ReceiptId)) continue;
 
             string recovery = ObserveArchiveState(required, ref remaining);
             if (recovery is not ("none" or "staged") ||
                 TargetMayExist(RestoreStagePath(folder, required.Id)) ||
                 ObserveInstalledState(required, recovery, ref remaining, out _) != "installed")
                 throw new InvalidOperationException("A required PaRuX ZIP is not verified as installed or has unresolved recovery state.");
+
+            visiting.Add(dependency.ReceiptId);
+            work.Push((dependency, true));
+            if (required.RequiredMods is { Length: > 0 } descendants)
+                for (int i = descendants.Length - 1; i >= 0; i--)
+                    work.Push((descendants[i], false));
         }
+        if (_gaming()) throw new InvalidOperationException(incomplete);
     }
 
     private enum ReverseDependency { Clear, Blocked, Unknown }

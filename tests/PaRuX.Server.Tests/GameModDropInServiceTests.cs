@@ -313,6 +313,51 @@ public sealed class GameModDropInServiceTests : IDisposable
         Assert.True(restarted.Remove(new(required.Id, true, true)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Install_requires_the_entire_fresh_chain_before_writing(bool legacyCycle)
+    {
+        var service = Service();
+        var leafBundle = WriteBundle();
+        var middleBundle = WriteBundle("textures/chain-middle.png");
+        var topBundle = WriteBundle("textures/chain-top.png");
+        var leaf = service.Install(Request(leafBundle.Path, leafBundle.Sha));
+        var middle = service.Install(Request(middleBundle.Path, middleBundle.Sha) with
+        {
+            RequiredMods = [new(leaf.Id, leaf.InstalledSha256)]
+        });
+        var request = Request(topBundle.Path, topBundle.Sha) with
+        {
+            RequiredMods = [new(middle.Id, middle.InstalledSha256)]
+        };
+        string leafReceipt = Path.Combine(Receipts, "parux-mod-" + leaf.Id + ".json");
+        byte[] originalReceipt = File.ReadAllBytes(leafReceipt);
+        byte[] originalZip = File.ReadAllBytes(leaf.InstalledFile);
+        if (legacyCycle)
+        {
+            var metadata = System.Text.Json.Nodes.JsonNode.Parse(originalReceipt)!;
+            metadata["RequiredMods"] = JsonSerializer.SerializeToNode(
+                new[] { new GameModDropInDependency(middle.Id, middle.InstalledSha256) });
+            File.WriteAllText(leafReceipt, metadata.ToJsonString());
+        }
+        else
+            File.Delete(leaf.InstalledFile); // ordinary external removal in disposable fixture
+
+        var before = Directory.GetFiles(_root, "*", SearchOption.AllDirectories)
+            .ToDictionary(path => path, File.ReadAllBytes);
+        Assert.Throws<InvalidOperationException>(() => Service().Install(request));
+        Assert.Equal(before.Keys.Order(), Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order());
+        foreach (var (path, bytes) in before) Assert.Equal(bytes, File.ReadAllBytes(path));
+
+        if (legacyCycle) File.WriteAllBytes(leafReceipt, originalReceipt);
+        else File.WriteAllBytes(leaf.InstalledFile, originalZip);
+        var installed = Service().Install(request);
+        Assert.Equal(File.ReadAllBytes(topBundle.Path), File.ReadAllBytes(installed.InstalledFile));
+        Assert.Equal(originalZip, File.ReadAllBytes(leaf.InstalledFile));
+        Assert.Equal(File.ReadAllBytes(middleBundle.Path), File.ReadAllBytes(middle.InstalledFile));
+    }
+
     [Fact]
     public void Restore_rechecks_persisted_required_ZIP_without_modifying_backup_or_target()
     {
