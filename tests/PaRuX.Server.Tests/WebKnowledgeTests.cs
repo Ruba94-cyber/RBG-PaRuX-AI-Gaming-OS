@@ -25,7 +25,7 @@ public sealed class WebKnowledgeTests : IDisposable
         try { Directory.Delete(_root, true); } catch { }
     }
 
-    private sealed record Reply(int Status, string ContentType, string Body, Dictionary<string, string>? Headers = null, int DelayMs = 0);
+    private sealed record Reply(int Status, string ContentType, string Body, Dictionary<string, string>? Headers = null, int DelayMs = 0, bool Chunked = false, bool Truncated = false);
 
     private sealed class TestSite : IDisposable
     {
@@ -70,9 +70,11 @@ public sealed class WebKnowledgeTests : IDisposable
                 c.Response.ContentType = reply.ContentType;
                 if (reply.Headers != null) foreach (var h in reply.Headers) c.Response.Headers[h.Key] = h.Value;
                 byte[] bytes = Encoding.UTF8.GetBytes(reply.Body);
-                c.Response.ContentLength64 = bytes.Length;
+                if (reply.Chunked) c.Response.SendChunked = true;
+                else c.Response.ContentLength64 = bytes.Length + (reply.Truncated ? 100 : 0);
                 await c.Response.OutputStream.WriteAsync(bytes);
-                c.Response.Close();
+                if (reply.Truncated) c.Response.Abort();
+                else c.Response.Close();
             }
             catch { try { c.Response.Abort(); } catch { } }
         }
@@ -274,6 +276,67 @@ public sealed class WebKnowledgeTests : IDisposable
 
         Assert.Equal("robots_unavailable", Assert.Single(report.Pages).Reason);
         Assert.Equal(0, broken.Hits.GetValueOrDefault("/a.html"));
+    }
+
+    [Theory]
+    [InlineData(204)] // a complete, explicit empty policy
+    [InlineData(404)]
+    [InlineData(410)]
+    public async Task Empty_or_confirmed_absent_robots_allows_the_document(int status)
+    {
+        TestSite site = Site();
+        site.Routes["/robots.txt"] = _ => new Reply(status, "text/plain", "");
+        site.Html("/manual.html", Page("Manual", "Some text that is long enough to be kept here."));
+        (string folder, WebSourceManifest manifest) = NewFolder();
+        WebCrawlReport report = await Crawler(WebCrawlOptions.SinglePage).CrawlAsync(
+            new Uri(site.Origin + "/manual.html"), folder, manifest, default);
+        Assert.Equal(1, report.Written);
+        Assert.Equal(1, site.Hits.GetValueOrDefault("/manual.html"));
+    }
+
+    [Theory]
+    [InlineData(400)]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(429)]
+    [InlineData(451)]
+    [InlineData(206)] // unsolicited partial response
+    [InlineData(205)] // not a robots representation or an explicit 204
+    [InlineData(200, true)] // streamed oversized policy, no Content-Length
+    [InlineData(200, false, true)] // transport ends before declared length
+    public async Task An_unreadable_policy_neither_requests_documents_nor_prunes_saved_pages(
+        int status, bool oversized = false, bool truncated = false)
+    {
+        TestSite site = Site();
+        site.Html("/manual/index.html", Page("Manual", "Some text that is long enough to be kept here.", "/manual/a.html"));
+        site.Html("/manual/a.html", Page("A", "More ordinary document text that can be kept here."));
+        (string folder, WebSourceManifest manifest) = NewFolder();
+        var crawler = Crawler(WebCrawlOptions.Crawl(10, 1));
+        var address = new Uri(site.Origin + "/manual/index.html");
+
+        WebCrawlReport first = await crawler.CrawlAsync(address, folder, manifest, default);
+        Assert.Equal(2, first.Written);
+        var previous = Directory.GetFiles(folder).ToDictionary(path => path, File.ReadAllBytes);
+        site.Hits.Clear();
+
+        // If a resync were to proceed, this previous page could be pruned as gone.
+        Assert.True(site.Routes.TryRemove("/manual/a.html", out _));
+        const string beginning = "User-agent: *\nDisallow:\n";
+        site.Routes["/robots.txt"] = _ => new Reply(status, "text/plain",
+            oversized ? beginning + "#" + new string('x', 512 * 1024) : beginning,
+            status == 206 ? new() { ["Content-Range"] = $"bytes 0-{beginning.Length - 1}/512" } : null,
+            Chunked: oversized, Truncated: truncated);
+
+        WebCrawlReport held = await crawler.CrawlAsync(address, folder, manifest, default);
+
+        Assert.Equal("robots_unavailable", Assert.Single(held.Pages).Reason);
+        Assert.Equal(0, held.Written);
+        Assert.Equal(0, held.Removed);
+        Assert.Equal(1, site.TotalHits);
+        Assert.Equal(1, site.Hits.GetValueOrDefault("/robots.txt"));
+        Assert.Equal(2, manifest.Pages.Count);
+        Assert.Equal(previous.Keys.OrderBy(path => path), Directory.GetFiles(folder).OrderBy(path => path));
+        foreach ((string path, byte[] bytes) in previous) Assert.Equal(bytes, File.ReadAllBytes(path));
     }
 
     [Fact]
@@ -529,24 +592,30 @@ public sealed class WebKnowledgeTests : IDisposable
         Assert.Equal(2, manifest.Pages.Count);
     }
 
-    [Fact]
-    public async Task A_robots_redirect_or_timeout_also_counts_as_unreadable_and_prunes_nothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_robots_redirect_or_timeout_also_counts_as_unreadable_and_prunes_nothing(bool useTimeout)
     {
         TestSite site = Site();
-        string mode = "ok";
-        site.Routes["/robots.txt"] = _ => mode == "redirect"
-            ? new Reply(302, "text/plain", "", new() { ["Location"] = "/elsewhere.txt" })
-            : new Reply(404, "text/plain", "");
+        bool hold = false;
+        site.Routes["/robots.txt"] = _ => !hold ? new Reply(404, "text/plain", "")
+            : useTimeout ? new Reply(200, "text/plain", "", DelayMs: 2500)
+            : new Reply(302, "text/plain", "", new() { ["Location"] = "/elsewhere.txt" });
         site.Html("/q/index.html", Page("Index", "Index text long enough to be kept here.", "/q/a.html"));
         site.Html("/q/a.html", Page("A", "Alpha text that is long enough to be kept here."));
         (string folder, WebSourceManifest manifest) = NewFolder();
-        var crawler = Crawler(WebCrawlOptions.Crawl(10, 1));
+        var crawler = Crawler(WebCrawlOptions.Crawl(10, 1) with { RequestTimeout = TimeSpan.FromSeconds(1) });
         Uri start = new(site.Origin + "/q/index.html");
         await crawler.CrawlAsync(start, folder, manifest, default);
-        mode = "redirect";
+        site.Hits.Clear();
+        hold = true;
 
         WebCrawlReport report = await crawler.CrawlAsync(start, folder, manifest, default);
 
+        Assert.Equal("robots_unavailable", Assert.Single(report.Pages).Reason);
+        Assert.Equal(1, site.TotalHits);
+        Assert.Equal(1, site.Hits.GetValueOrDefault("/robots.txt"));
         Assert.Equal(0, report.Removed);
         Assert.Equal(2, Directory.GetFiles(folder).Length);
     }

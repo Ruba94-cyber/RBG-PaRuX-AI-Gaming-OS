@@ -448,17 +448,20 @@ public sealed class WebKnowledgeCrawler
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(_options.RequestTimeout);
             using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-            int status = (int)response.StatusCode;
-            if (response.IsSuccessStatusCode)
+            if (response.StatusCode == HttpStatusCode.OK)
             {
-                (string text, _) = await ReadBoundedAsync(response, 512 * 1024, timeout.Token).ConfigureAwait(false);
-                rules = RobotsRules.Parse(text ?? string.Empty, "paruxknowledgebot");
+                (string? text, _) = await ReadBoundedAsync(response, 512 * 1024, timeout.Token).ConfigureAwait(false);
+                rules = text is null ? RobotsRules.CouldNotRead() : RobotsRules.Parse(text, "paruxknowledgebot");
             }
-            else if (status is >= 400 and < 500) rules = RobotsRules.AllowEverything;   // no robots file: nothing is restricted
-            else rules = RobotsRules.CouldNotRead();                                       // server error or redirect: assume disallowed
+            // A complete empty policy or confirmed absence is safe to treat as unrestricted.
+            // Denials, rate limits, redirects or unsolicited partial responses cannot establish absence.
+            else if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                rules = RobotsRules.AllowEverything;
+            else rules = RobotsRules.CouldNotRead();
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { rules = RobotsRules.CouldNotRead(); }
         catch (HttpRequestException) { rules = RobotsRules.CouldNotRead(); }
+        catch (IOException) { rules = RobotsRules.CouldNotRead(); }
         cache[origin] = rules;
         return rules;
     }
