@@ -19,6 +19,8 @@ public sealed class RuntimeRecoveryGuidanceTests
     [InlineData("Corporate CPU memory availability could not be measured; model load was refused.", RuntimeRecoveryGuidance.Reason.MemoryUnavailable)]
     [InlineData("Corporate CPU memory availability could not be measured safely, or the model footprint is unknown.", RuntimeRecoveryGuidance.Reason.MemoryUnavailable)]
     [InlineData("Not enough free memory for CPU mode: this model needs about 2.9 GB but only 2.1 GB is available within the memory limit.", RuntimeRecoveryGuidance.Reason.OutOfMemory)]
+    [InlineData("Not enough available memory to start the local model. It needs about 2.9 GB (at the 2048-token context).", RuntimeRecoveryGuidance.Reason.OutOfMemory)]
+    [InlineData("Not enough free memory to start the local model. Windows reports about 0.6 GB of commit capacity left, which does not leave enough room for the model's private allocations.", RuntimeRecoveryGuidance.Reason.WindowsCommitLimit)]
     [InlineData("llama-server.exe exited unexpectedly (exit code 0x00000001).", RuntimeRecoveryGuidance.Reason.RuntimeCrashed)]
     [InlineData("unknown model architecture 'qwen99'", RuntimeRecoveryGuidance.Reason.IncompatibleModel)]
     [InlineData("listen tcp: bind: address already in use", RuntimeRecoveryGuidance.Reason.PortOccupied)]
@@ -105,6 +107,18 @@ public sealed class RuntimeRecoveryGuidanceTests
         string it = RuntimeRecoveryGuidance.Describe(mixed, italian: true);
         Assert.Contains("Gaming attivo", it);
         Assert.DoesNotContain("Modello", it, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Windows_commit_shortfall_has_specific_localized_guidance_without_raw_diagnostics()
+    {
+        const string raw = "Windows reports about 0.6 GB of commit capacity left for the model's private allocations. CoreDiagnosticMarker";
+        string en = RuntimeRecoveryGuidance.Describe(raw, italian: false);
+        string it = RuntimeRecoveryGuidance.Describe(raw, italian: true);
+        Assert.Contains("Windows page file", en);
+        Assert.Contains("file di paging", it);
+        Assert.DoesNotContain("CoreDiagnosticMarker", en);
+        Assert.DoesNotContain("CoreDiagnosticMarker", it);
     }
 
     [Fact]

@@ -399,3 +399,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `59820ac2a857676c1281b7f75bb3ba60e8889d6a`, two CPU admission scenarios with insufficient observed commit incorrectly passed when given a reclaimable working set. That working set includes mapped model weights and does not prove how much private commit would become available.
 - The planner still credits the outgoing working set for physical fit, but requires observed Windows commit headroom separately. A fresh observation after release can admit the model when sufficient commit becomes available. Strict ceilings and the fallback for an unavailable commit measurement are unchanged.
 - **19 / 19** source-linked Linux Release cases passed in three isolated runs, with zero warnings or errors. Synthetic system samples only; no native Windows counters, real model launch, Corporate package or native low-memory acceptance.
+
+### Corporate CPU preflight: distinct memory refusal reasons (2026-12-04)
+
+- On `31bbe0419e486b4042ba14c6e16c07559179fae6`, the model startup preflight discarded the planner's refusal explanation and presented both virtual-memory pressure and a strict RAM profile as generic free-memory shortages. Two baseline cases reproduced the missing detail.
+- The Core preserves the reason attached to the measured fit, including the observed commit constraint or reduced context and RAM ceiling as applicable. Desktop guidance distinguishes the Windows page-file case in English and Italian without exposing raw diagnostics. Unknown measurements still refuse, and no fit, policy or operating-system settings changed.
+- **51 / 51** source-linked Linux tests passed, with zero warnings/errors; the RuntimeManager source was parsed and both production call sites verified. Native Windows counters/low-memory, full Core HTTP execution and desktop WinUI **NOT RUN**.

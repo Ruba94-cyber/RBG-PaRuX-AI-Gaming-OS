@@ -10,7 +10,10 @@ public sealed record HardwareFitEstimate(
     double NeededMib,
     double AvailableMib,
     double? KvCacheMib = null,
-    long? AssumedContextLength = null);
+    long? AssumedContextLength = null)
+{
+    internal string? CorporatePreflightFailure { get; init; }
+}
 
 /// <summary>
 /// Authoritative role/model load boundary. A healthy already-resident text model is a lock-free
@@ -761,10 +764,7 @@ public sealed class RuntimeManagerService
             // AUTO scores the model using the same bounded 4K/3K/2K choice
             // used immediately before the real CPU launch. The caller still
             // reruns this after stopping PaRuX-owned outgoing text.
-            return adaptive.NeededMib > 0
-                ? new HardwareFitEstimate(adaptive.Fits, adaptive.NeededMib,
-                    adaptive.AvailableMib, null, adaptive.ContextTokens)
-                : null;
+            return CorporateCpuMemoryPlanner.ToPreflightEstimate(adaptive, snapshot, profileLimit);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or InvalidDataException or ArgumentException or NotSupportedException)
@@ -775,7 +775,7 @@ public sealed class RuntimeManagerService
 
     private async Task<HardwareFitEstimate?> EstimateHardwareFitForAdmissionAsync(string path, CancellationToken ct)
     {
-        // The Corporate package always launches the bundled CPU llama-server with 4K
+        // The Corporate package uses the bundled CPU llama-server with an adaptive
         // context. Never evaluate its final gate with the 32K GPU context estimator.
         // This sample occurs after the text-transition writer is acquired; the process
         // manager independently rechecks RAM after the old model has stopped.
@@ -1310,18 +1310,12 @@ public sealed class RuntimeManagerService
         if (fit?.Compatible == true) return null;
         if (CorporateMode.IsActive)
         {
-            string reason = fit is null
-                ? "Corporate CPU memory availability could not be measured; model load was refused. Check Runtime Manager and retry."
-                : "Not enough free memory for CPU mode: this model needs about "
-                    + (fit.NeededMib / 1024d).ToString("0.0", Inv)
-                    + " GB but PaRuX can use about " + (fit.AvailableMib / 1024d).ToString("0.0", Inv)
-                    + " GB on this PC right now. Close a heavy program or choose a smaller installed model, then try again. No other program was stopped.";
             return new RuntimeLoadResult
             {
                 Success = false,
                 Role = role,
                 ModelPath = path,
-                Message = reason
+                Message = CorporateMemoryMessages.PreflightFailure(fit)
             };
         }
         if (fit == null)

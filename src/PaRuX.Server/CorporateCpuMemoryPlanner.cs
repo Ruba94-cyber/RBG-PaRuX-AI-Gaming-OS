@@ -91,6 +91,14 @@ internal static class CorporateCpuMemoryPlanner
         return LocalAiProcessManager.CorporateIdleUnloadSeconds;
     }
 
+    internal static HardwareFitEstimate? ToPreflightEstimate(Plan plan, SystemRamSnapshot ram, double maxSystemRamPercent) =>
+        plan.NeededMib > 0
+            ? new HardwareFitEstimate(plan.Fits, plan.NeededMib, plan.AvailableMib, null, plan.ContextTokens)
+            {
+                CorporatePreflightFailure = plan.Fits ? null : Shortfall(plan, ram, maxSystemRamPercent)
+            }
+            : null;
+
     internal static string Shortfall(Plan plan, SystemRamSnapshot? ram, double maxSystemRamPercent)
     {
         if (ram?.IsValid != true || plan.NeededMib <= 0)
@@ -130,6 +138,18 @@ internal static class CorporateCpuMemoryPlanner
 /// <summary>Plain-language, bilingual (Italian / English) texts for the Corporate memory admission. No raw numbers jargon, always a next action.</summary>
 internal static class CorporateMemoryMessages
 {
+    internal static string PreflightFailure(HardwareFitEstimate? fit)
+    {
+        if (fit?.CorporatePreflightFailure is { } measuredReason) return measuredReason;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        return fit is null
+            ? "Corporate CPU memory availability could not be measured; model load was refused. Check Runtime Manager and retry."
+            : "Not enough free memory for CPU mode: this model needs about "
+                + (fit.NeededMib / 1024d).ToString("0.0", inv)
+                + " GB but PaRuX can use about " + (fit.AvailableMib / 1024d).ToString("0.0", inv)
+                + " GB on this PC right now. Close a heavy program or choose a smaller installed model, then try again. No other program was stopped.";
+    }
+
     internal const string BusyEnglish =
         "Your PC is busy; replies may be slower. PaRuX started the model anyway because Windows can make room by moving idle programs out of memory. No program was closed.";
     internal const string BusyItalian =

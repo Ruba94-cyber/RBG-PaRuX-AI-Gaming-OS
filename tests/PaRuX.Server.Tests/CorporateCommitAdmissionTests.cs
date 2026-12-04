@@ -198,6 +198,47 @@ public sealed class CorporateCommitAdmissionTests
     }
 
     [Fact]
+    public void CorporatePreflightExplainsCommitRefusalWithoutPresentingItAsFreeRam()
+    {
+        var ram = new SystemRamSnapshot(16 * Gib, 10 * Gib, (ulong)(0.6 * Gib), Gib);
+        var plan = CorporateCpuMemoryPlanner.Select(ram, 86, 0, _ => 3400, 2500);
+        var fit = CorporateCpuMemoryPlanner.ToPreflightEstimate(plan, ram, 86);
+        Assert.NotNull(fit);
+        Assert.False(fit!.Compatible);
+        string reason = CorporateMemoryMessages.PreflightFailure(fit);
+        Assert.Contains("0.6 GB of commit capacity left", reason);
+        Assert.Contains("private allocations", reason);
+        Assert.DoesNotContain("GB on this PC right now", reason);
+    }
+
+    [Fact]
+    public void CorporatePreflightKeepsMeasuredRamCeilingAndContextInTheReason()
+    {
+        var ram = new SystemRamSnapshot(16 * Gib, 6 * Gib, 10 * Gib, Gib);
+        var plan = CorporateCpuMemoryPlanner.Select(ram, 70, 0, _ => 3400, 2500);
+        var fit = CorporateCpuMemoryPlanner.ToPreflightEstimate(plan, ram, 70);
+        Assert.NotNull(fit);
+        Assert.False(fit!.Compatible);
+        string reason = CorporateMemoryMessages.PreflightFailure(fit);
+        Assert.Contains("2048-token context", reason);
+        Assert.Contains("caps total system RAM use at 70%", reason);
+        Assert.DoesNotContain("commit capacity", reason);
+    }
+
+    [Fact]
+    public void CorporatePreflightLeavesUnknownFitUnknownAndDoesNotAttachAFailureToSuccess()
+    {
+        var ram = new SystemRamSnapshot(16 * Gib, 10 * Gib, 10 * Gib, Gib);
+        var unknown = CorporateCpuMemoryPlanner.Select(null, 86, 0, _ => 3400, 2500);
+        Assert.Null(CorporateCpuMemoryPlanner.ToPreflightEstimate(unknown, ram, 86));
+        Assert.Contains("could not be measured", CorporateMemoryMessages.PreflightFailure(null));
+        var admitted = CorporateCpuMemoryPlanner.Select(ram, 86, 0, _ => 3400, 2500);
+        var fit = CorporateCpuMemoryPlanner.ToPreflightEstimate(admitted, ram, 86);
+        Assert.True(fit!.Compatible);
+        Assert.Null(fit.CorporatePreflightFailure);
+    }
+
+    [Fact]
     public void CpuEngineStillMemoryMapsTheWeights()
     {
         // The admission treats the GGUF as file-backed; if the launch ever pins or copies it, this must be revisited.
