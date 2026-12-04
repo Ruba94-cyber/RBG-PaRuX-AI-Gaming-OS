@@ -960,6 +960,8 @@ VALUES ($source, $entity, $imports, $calls);";
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
+            if (!IsIsolatedRepoStage)
+                RefuseWitnessedTopologyInputs(connection, transaction, rows);
             foreach ((string source, string entityId, TopologyInputs inputs) in rows)
                 UpsertTopologyInputRow(connection, transaction, source, entityId, inputs);
             transaction.Commit();
@@ -1021,6 +1023,7 @@ AND from_entity_id IN (SELECT id FROM context_entities WHERE +entity_type = 'fil
                 transaction.Commit();
                 return;
             }
+            RefuseWitnessedTopologyDelta(connection, transaction, deleteRelationIds, creates);
             using (SqliteCommand delete = connection.CreateCommand())
             {
                 delete.Transaction = transaction;
