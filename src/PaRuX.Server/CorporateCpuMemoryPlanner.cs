@@ -45,7 +45,7 @@ internal static class CorporateCpuMemoryPlanner
         long reclaimableOwnedTextBytes, Func<int, double> estimateMib, double mappedWeightsMib = 0)
     {
         if (ram?.IsValid != true || !double.IsFinite(maxSystemRamPercent) ||
-            maxSystemRamPercent is <= 0 or > 100)
+            maxSystemRamPercent is <= 0 or > 100 || !double.IsFinite(mappedWeightsMib) || mappedWeightsMib < 0)
             return new Plan(NormalContextTokens, 0, 0, false);
 
         double comfortableMib = RuntimeMemoryBudget.CalculateCorporateAvailableBytes(
@@ -56,12 +56,11 @@ internal static class CorporateCpuMemoryPlanner
         foreach (int contextTokens in CandidateContexts)
         {
             double neededMib = estimateMib(contextTokens);
-            if (!double.IsFinite(neededMib) || neededMib <= 0)
+            if (!double.IsFinite(neededMib) || neededMib <= 0 || neededMib < mappedWeightsMib)
                 return new Plan(NormalContextTokens, 0, comfortableMib, false);
             lastNeededMib = neededMib;
-            double mapped = Math.Clamp(mappedWeightsMib, 0, neededMib);
             RuntimeMemoryBudget.CorporateAdmission verdict = RuntimeMemoryBudget.EvaluateCorporate(
-                ram, maxSystemRamPercent, reclaimableOwnedTextBytes, neededMib - mapped, mapped);
+                ram, maxSystemRamPercent, reclaimableOwnedTextBytes, neededMib - mappedWeightsMib, mappedWeightsMib);
             last = verdict;
             if (verdict.Outcome == RuntimeMemoryBudget.CorporateAdmissionOutcome.Admit)
                 return new Plan(contextTokens, neededMib, verdict.AvailableMib, true);

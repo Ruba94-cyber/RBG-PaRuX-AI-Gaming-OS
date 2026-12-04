@@ -101,6 +101,40 @@ public sealed class CorporateCommitAdmissionTests
     }
 
     [Fact]
+    public void StrictCeilingDoesNotWaiveAnObservedCommitShortfall()
+    {
+        SystemRamSnapshot ram = SystemRamSnapshot.TryCreate(16 * Gib, 10 * Gib, (ulong)(0.6 * Gib), Gib)!;
+        Assert.Equal(CorporateAdmissionOutcome.RefuseCommit, EvaluateCorporate(ram, 70, 0, PrivateMib, MappedMib).Outcome);
+        var plan = CorporateCpuMemoryPlanner.Select(ram, 70, 0,
+            ctx => MappedMib + PrivateMib * ctx / 4096d, MappedMib);
+        Assert.False(plan.Fits);
+        Assert.Equal<CorporateAdmissionOutcome?>(CorporateAdmissionOutcome.RefuseCommit, plan.Refusal);
+        Assert.Equal(CorporateAdmissionOutcome.Admit,
+            EvaluateCorporate(ram with { CommitAvailableBytes = null }, 70, 0, PrivateMib, MappedMib).Outcome);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(double.NegativeInfinity)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NaN)]
+    public void PhysicallyInvalidEstimatesFailClosed(double invalid)
+    {
+        SystemRamSnapshot ram = SystemRamSnapshot.TryCreate(16 * Gib, 10 * Gib, 20 * Gib)!;
+        Assert.False(EvaluateCorporate(ram, 86, 0, invalid, MappedMib).Allowed);
+        Assert.False(EvaluateCorporate(ram, 86, 0, PrivateMib, invalid).Allowed);
+        Assert.False(CorporateCpuMemoryPlanner.Select(ram, 86, 0, _ => 3400, invalid).Fits);
+    }
+
+    [Fact]
+    public void ReportedFootprintCannotBeSmallerThanTheModelWeights()
+    {
+        SystemRamSnapshot ram = SystemRamSnapshot.TryCreate(16 * Gib, 10 * Gib, 20 * Gib)!;
+        Assert.False(CorporateCpuMemoryPlanner.Select(ram, 86, 0, _ => 900, 2500).Fits);
+        Assert.True(CorporateCpuMemoryPlanner.Select(ram, 86, 0, _ => 3400, 2500).Fits);
+    }
+
+    [Fact]
     public void MachineThatCannotHoldTheWorkingSet_IsRefusedPhysically()
     {
         // 8 GB PC at 95% used: even trimming the conservative share of other programs cannot hold 3.4 GB.

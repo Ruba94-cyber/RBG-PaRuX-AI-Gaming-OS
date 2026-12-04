@@ -153,7 +153,8 @@ internal static class RuntimeMemoryBudget
     /// buffers, runtime reserve) that is charged against the commit limit, and <paramref name="mappedMib"/> of
     /// memory-mapped weights that are file-backed (no commit charge, evictable, but read every token so they are part of the
     /// hot working set).
-    /// 1. Strict profile (ceiling below <see cref="CorporateDynamicFromPercent"/>): the classic ceiling formula decides, as before.
+    /// 1. A strict profile (ceiling below <see cref="CorporateDynamicFromPercent"/>) still caps the fit and disallows
+    ///    busy admission. Fitting under that cap does not waive the independently observed commit limit.
     /// 2. Commit: private + safety margin must fit in commit headroom (plus the resident PaRuX model being replaced),
     ///    otherwise <see cref="CorporateAdmissionOutcome.RefuseCommit"/>.
     /// 3. Physical: private + mapped within free memory minus the reserve is a plain Admit; within free + estimated
@@ -164,15 +165,17 @@ internal static class RuntimeMemoryBudget
         SystemRamSnapshot? snapshot, double maxSystemRamPercent, long reclaimableBytes,
         double privateMib, double mappedMib)
     {
-        double neededMib = Math.Max(0, privateMib) + Math.Max(0, mappedMib);
-        if (snapshot?.IsValid != true || !double.IsFinite(maxSystemRamPercent) || !double.IsFinite(neededMib))
+        double neededMib = privateMib + mappedMib;
+        if (!double.IsFinite(neededMib) || privateMib < 0 || mappedMib < 0 || neededMib <= 0)
+            return new CorporateAdmission(CorporateAdmissionOutcome.RefusePhysical, 0, 0, 0);
+        if (snapshot?.IsValid != true || !double.IsFinite(maxSystemRamPercent) ||
+            maxSystemRamPercent is <= 0 or > 100)
             return new CorporateAdmission(CorporateAdmissionOutcome.RefusePhysical, neededMib, 0, 0);
 
         double comfortableMib = CalculateCorporateAvailableBytes(snapshot, maxSystemRamPercent, reclaimableBytes) / 1048576d;
-        if (maxSystemRamPercent < CorporateDynamicFromPercent)
-            return new CorporateAdmission(
-                neededMib <= comfortableMib ? CorporateAdmissionOutcome.Admit : CorporateAdmissionOutcome.RefuseCeiling,
-                neededMib, comfortableMib, 0);
+        bool strictCeiling = maxSystemRamPercent < CorporateDynamicFromPercent;
+        if (strictCeiling && neededMib > comfortableMib)
+            return new CorporateAdmission(CorporateAdmissionOutcome.RefuseCeiling, neededMib, comfortableMib, 0);
 
         if (!snapshot.HasCommitInfo)
             return new CorporateAdmission(
@@ -183,9 +186,9 @@ internal static class RuntimeMemoryBudget
         decimal reclaimable = Math.Min(Math.Max(0, reclaimableBytes), total);
         double commitHeadroomMib = (double)Math.Max(0m,
             snapshot.CommitAvailableBytes!.Value + reclaimable - CommitMarginBytes(snapshot)) / 1048576d;
-        if (Math.Max(0, privateMib) > commitHeadroomMib)
+        if (privateMib > commitHeadroomMib)
             return new CorporateAdmission(CorporateAdmissionOutcome.RefuseCommit, neededMib,
-                commitHeadroomMib + Math.Max(0, mappedMib), commitHeadroomMib);
+                commitHeadroomMib + mappedMib, commitHeadroomMib);
 
         if (neededMib <= comfortableMib)
             return new CorporateAdmission(CorporateAdmissionOutcome.Admit, neededMib, comfortableMib, commitHeadroomMib);
@@ -200,8 +203,8 @@ internal static class RuntimeMemoryBudget
 
     /// <summary>
     /// Live RAM budget for views that only need one number (status line, context options, AUTO fit): the larger of the
-    /// comfortable headroom and what a "busy" admission would allow, limited by commit headroom (all of it treated as
-    /// private, which is conservative). Strict profiles and snapshots without commit information return the classic number.
+    /// comfortable and "busy" physical headroom estimates. The private share is unknown here, so commit is checked
+    /// separately by EvaluateCorporate. Strict profiles and missing commit data keep the non-busy estimate.
     /// </summary>
     public static long CalculateCorporateAdmissibleBytes(
         SystemRamSnapshot? snapshot, double maxSystemRamPercent, long reclaimableBytes = 0)
