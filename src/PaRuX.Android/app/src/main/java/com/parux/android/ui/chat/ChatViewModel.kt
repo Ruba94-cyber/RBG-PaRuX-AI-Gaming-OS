@@ -71,14 +71,28 @@ data class ChatUiState(
     val mediaHistoryIndex: Int = 0,
 )
 
+private fun ChatUiState.hasExactPendingTextTurn(
+    conversationId: String, incognitoAtStart: Boolean, userId: String, assistantId: String,
+): Boolean = current.id == conversationId && incognito == incognitoAtStart && isStreaming &&
+    current.messages.lastOrNull()?.let { it.id == assistantId && it.isStreaming } == true &&
+    current.messages.getOrNull(current.messages.lastIndex - 1)?.id == userId
+
+/** Publish confirmed final text only to the exact pending turn. */
+internal fun ChatUiState.confirmTextTurn(
+    conversationId: String, incognitoAtStart: Boolean, userId: String, assistantId: String, answer: String,
+): ChatUiState {
+    if (!hasExactPendingTextTurn(conversationId, incognitoAtStart, userId, assistantId)) return this
+    val messages = current.messages
+    val completed = messages.last().copy(content = answer, isStreaming = false)
+    return copy(current = current.copy(messages = messages.dropLast(1) + completed), isStreaming = false)
+}
+
 /** Complete an unfinished turn for display only, without changing a successor or privacy mode. */
 internal fun ChatUiState.retainDisplayOnlyTurn(
     conversationId: String, incognitoAtStart: Boolean, userId: String, assistantId: String,
     visibleText: String, failureNotice: String? = null,
 ): ChatUiState {
-    if (current.id != conversationId || incognito != incognitoAtStart || !isStreaming ||
-        current.messages.lastOrNull()?.let { it.id == assistantId && it.isStreaming } != true ||
-        current.messages.getOrNull(current.messages.lastIndex - 1)?.id != userId) return this
+    if (!hasExactPendingTextTurn(conversationId, incognitoAtStart, userId, assistantId)) return this
     return copy(
         current = current.retainInterruptedTurn(userId, assistantId, visibleText, isError = failureNotice != null),
         isStreaming = false,
@@ -639,9 +653,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     _state.value = _state.value.copy(voicePhase = LiveVoicePhase.Thinking, voiceLastTranscript = spokenText)
                     val answer = runChatTurn(
                         spokenText,
+                        expectedClient = client,
                         additionalSystemPrompt = "Live Voice mode is active. Answer conversationally and directly for speech playback. Prefer concise natural sentences; avoid markdown tables or long code blocks unless essential."
                     )
                     if (!_state.value.voiceModeEnabled) break
+                    if (container.client.value !== client) {
+                        failVoice(container.appContext.getString(R.string.chatvm_stream_interrupted))
+                        break
+                    }
                     if (answer.isNullOrBlank()) continue
                     _state.value = _state.value.copy(voicePhase = LiveVoicePhase.Speaking)
                     val localVoice = if (Locale.getDefault().language.equals("it", ignoreCase = true)) "if_sara" else ""
@@ -696,10 +715,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         text: String,
         image: PendingImage? = null,
         oneShotSkillId: String? = null,
-        additionalSystemPrompt: String? = null
+        additionalSystemPrompt: String? = null,
+        expectedClient: PaRuXHttpClient.AuthenticatedClient? = null,
     ): String? {
         if (text.isBlank() && image == null) return null
         val client = container.client.value ?: return null
+        if (expectedClient != null && client !== expectedClient) return null
         if (client.deviceToken != conversationDeviceToken || _state.value.isStreaming || _state.value.isMutatingHistory) return null
         if (_state.value.gamingMode) {
             _state.value = _state.value.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming_long))
@@ -732,24 +753,29 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val sc = ChatStreamClient(client.okHttp, client.endpoint)
         streamClient = sc
         val builder = StringBuilder()
-        var finalized = false
-        var interrupted = false
+        var settled = false
+        var confirmedAnswer: String? = null
 
         // A disconnected or same-owner route may retain a local draft. A replacement owner may not.
         fun stillOwnsVisibleTurn(): Boolean = conversationDeviceToken == client.deviceToken &&
             (container.client.value?.deviceToken?.let { it == client.deviceToken } ?: true)
+
+        fun keepUnconfirmedTurn(notice: String, showError: Boolean = true) {
+            if (settled) return
+            settled = true
+            if (!stillOwnsVisibleTurn()) return
+            val partial = finalAssistantText(builder.toString())
+            _state.value = _state.value.retainDisplayOnlyTurn(conversation.id, incognito,
+                userMessage.id, assistantMessage.id, partial.ifEmpty { notice }, notice.takeIf { showError })
+        }
 
         try {
             if (!selectedProjectId.isNullOrBlank()) {
                 val pack = try { client.api.getProjectKnowledge(selectedProjectId) }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
-                    if (_state.value.current.id != conversation.id) return null
                     val message = container.appContext.getString(R.string.chatvm_project_ctx) + friendlyError(e)
-                    updateAssistantMessage(assistantMessage.id, message, false, isError = true)
-                    _state.value = _state.value.copy(isStreaming = false, errorMessage = message)
-                    finishTurn(client, conversation.id, incognito)
-                    finalized = true
+                    keepUnconfirmedTurn(message)
                     return null
                 }
                 val projectContext = "You are working inside the explicitly selected PaRuX Project. Use the following Core-resolved bounded Project evidence as context. Do not invent missing Project state.\n\n" + pack.promptText
@@ -759,12 +785,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 } else wireMessages.add(0, ChatCompletionMessage(role = "system", content = projectContext))
             }
 
+            // Project preflight suspends. Do not dispatch on a route or turn that changed meanwhile.
+            if (container.client.value !== client || !_state.value.hasExactPendingTextTurn(
+                    conversation.id, incognito, userMessage.id, assistantMessage.id)) {
+                keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
+                return null
+            }
             sc.stream(
                 ChatCompletionRequest(model = "local-default", messages = wireMessages, stream = true, skillId = forcedSkillId),
                 conversationId = conversation.id,
                 projectId = selectedProjectId
             ).collect { event ->
-                if (_state.value.current.id != conversation.id) return@collect
+                if (settled || !stillOwnsVisibleTurn() || !_state.value.hasExactPendingTextTurn(
+                        conversation.id, incognito, userMessage.id, assistantMessage.id)) return@collect
                 when (event) {
                     is ChatStreamEvent.ModelRouted -> {
                         val selected = event.selectedModel ?: "configured model"
@@ -801,62 +834,44 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         }
                     }
                     ChatStreamEvent.Done -> {
-                        updateAssistantMessage(assistantMessage.id, finalAssistantText(builder.toString()), false)
-                        finishTurn(client, conversation.id, incognito)
-                        finalized = true
+                        if (container.client.value !== client) {
+                            keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
+                            return@collect
+                        }
+                        val answer = finalAssistantText(builder.toString())
+                        val before = _state.value
+                        val after = before.confirmTextTurn(conversation.id, incognito, userMessage.id, assistantMessage.id, answer)
+                        if (after === before) return@collect
+                        settled = true
+                        _state.value = after
+                        confirmedAnswer = answer.takeIf { it.isNotBlank() }
+                        persistConfirmedTextTurn(client, conversation.id, incognito)
                     }
                     ChatStreamEvent.Interrupted, ChatStreamEvent.StreamFailed -> {
                         val message = container.appContext.getString(
                             if (event == ChatStreamEvent.StreamFailed) R.string.chatvm_stream_failed
                             else R.string.chatvm_stream_interrupted
                         )
-                        if (stillOwnsVisibleTurn()) {
-                            val partial = finalAssistantText(builder.toString())
-                            _state.value = _state.value.retainDisplayOnlyTurn(conversation.id, incognito,
-                                userMessage.id, assistantMessage.id, partial.ifEmpty { message }, message)
-                        }
-                        interrupted = true
-                        finalized = true
+                        keepUnconfirmedTurn(message)
                     }
                     is ChatStreamEvent.Error -> {
                         val message = event.failure?.let { failure ->
                             ChatErrors.render(failure) { id, args -> container.appContext.getString(id, *args) }
                         } ?: event.message
-                        val partial = finalAssistantText(builder.toString())
-                        updateAssistantMessage(assistantMessage.id, if (partial.isNotEmpty()) partial else message, false, isError = partial.isEmpty())
-                        _state.value = _state.value.copy(isStreaming = false, errorMessage = message)
-                        finishTurn(client, conversation.id, incognito, persist = builder.isNotEmpty())
-                        finalized = true
+                        keepUnconfirmedTurn(message)
                     }
                 }
             }
-            return finalAssistantText(builder.toString()).takeIf { finalized && !interrupted && it.isNotBlank() }
+            return confirmedAnswer
         } catch (e: CancellationException) {
-            if (!finalized) {
-                if (stillOwnsVisibleTurn()) {
-                    val partial = finalAssistantText(builder.toString())
-                    val visible = partial.ifEmpty { container.appContext.getString(R.string.chat_media_status_cancelled) }
-                    _state.value = _state.value.retainDisplayOnlyTurn(conversation.id, incognito,
-                        userMessage.id, assistantMessage.id, visible)
-                }
-                // Do not save this turn or let generic cleanup affect a successor.
-                finalized = true
-            }
+            keepUnconfirmedTurn(container.appContext.getString(R.string.chat_media_status_cancelled), showError = false)
             throw e
         } catch (e: Exception) {
-            if (!finalized && _state.value.current.id == conversation.id) {
-                val message = friendlyError(e)
-                updateAssistantMessage(assistantMessage.id, if (builder.isNotEmpty()) finalAssistantText(builder.toString()) else message, false, isError = builder.isEmpty())
-                _state.value = _state.value.copy(isStreaming = false, errorMessage = message)
-                finishTurn(client, conversation.id, incognito, persist = builder.isNotEmpty())
-                finalized = true
-            }
+            keepUnconfirmedTurn(friendlyError(e))
             return null
         } finally {
             if (streamClient === sc) streamClient = null
-            if (!finalized && _state.value.current.id == conversation.id && _state.value.isStreaming) {
-                _state.value = _state.value.copy(isStreaming = false)
-            }
+            if (!settled) keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
         }
     }
 
@@ -897,17 +912,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(current = conversation.copy(messages = updatedMessages))
     }
 
-    private fun finishTurn(
+    private fun persistConfirmedTextTurn(
         client: PaRuXHttpClient.AuthenticatedClient,
         conversationId: String,
         incognito: Boolean,
-        persist: Boolean = true
     ) {
         val current = _state.value
-        if (current.current.id != conversationId || current.incognito != incognito) return
-        _state.value = current.copy(isStreaming = false)
+        if (container.client.value !== client || current.current.id != conversationId || current.incognito != incognito) return
         val conversation = current.current
-        if (!persist || incognito || conversation.messages.isEmpty()) return
+        if (incognito || conversation.messages.isEmpty()) return
         val title = if (conversation.title == "New chat") deriveTitle(conversation) else conversation.title
         val toSave = conversation.copy(title = title)
         viewModelScope.launch {
