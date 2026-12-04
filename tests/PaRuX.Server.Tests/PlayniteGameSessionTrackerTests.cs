@@ -9,6 +9,7 @@ internal sealed class FakeProcessWorld : IProcessSnapshotSource
     public static readonly DateTime T0 = new(2026, 11, 22, 12, 0, 0, DateTimeKind.Utc);
     private readonly Dictionary<int, (ProcEntry Entry, ProcDetail Detail)> _procs = new();
     public int IdentifyCalls;
+    public bool SnapshotUnavailable;
 
     public FakeProcessWorld Add(int pid, int parent, string name, double startSeconds = 0, bool window = true, string? path = null)
     {
@@ -18,7 +19,8 @@ internal sealed class FakeProcessWorld : IProcessSnapshotSource
     }
 
     public FakeProcessWorld Remove(params int[] pids) { foreach (int p in pids) _procs.Remove(p); return this; }
-    public IReadOnlyList<ProcEntry> Capture() => _procs.Values.Select(v => v.Entry).ToList();
+    public IReadOnlyList<ProcEntry>? Capture() => SnapshotUnavailable ? null : CapturePresent();
+    public IReadOnlyList<ProcEntry> CapturePresent() => _procs.Values.Select(v => v.Entry).ToList();
     public ProcDetail? Identify(int pid) { IdentifyCalls++; return _procs.TryGetValue(pid, out var v) ? v.Detail : null; }
 }
 
@@ -30,7 +32,7 @@ public sealed class PlayniteGameSessionTrackerTests
     private static PlayniteGameSessionTracker Tracker() => new(Self, Debounce, Grace);
 
     private static PlayniteTrackerResult At(PlayniteGameSessionTracker t, FakeProcessWorld w, double seconds, string? folder = null) =>
-        t.Sample(w.Capture(), FakeProcessWorld.T0.AddSeconds(seconds), w.Identify, folder);
+        t.Sample(w.CapturePresent(), FakeProcessWorld.T0.AddSeconds(seconds), w.Identify, folder);
 
     private static FakeProcessWorld WithPlaynite() =>
         new FakeProcessWorld().Add(100, 1, "Playnite.FullscreenApp.exe", -60, path: @"C:\P\Playnite.FullscreenApp.exe");
@@ -283,6 +285,21 @@ public sealed class PlayniteGameSessionTrackerTests
         var w = WithPlaynite().Add(300, 1, "steam.exe", -100).Add(301, 300, "bigGame.exe", 10, window: true);
         var t = Tracker();
         Assert.Equal(PlayniteTrackerEvent.Start, Run(t, w, 10, 30).Event);
+    }
+
+    [Fact]
+    public void Store_child_waits_for_readable_launcher_identity_without_aborting_the_sample()
+    {
+        var world = WithPlaynite().Add(300, 1, "steam.exe", -100)
+                                  .Add(301, 300, "bigGame.exe", 10)
+                                  .Add(302, 100, "direct.exe", 10);
+        var tracker = Tracker();
+        ProcDetail? MissingLauncher(int pid) => pid == 300 ? null : world.Identify(pid);
+        var partial = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(12), MissingLauncher);
+        Assert.Equal(302, Assert.Single(partial.Game).Pid);
+        var complete = At(tracker, world, 13);
+        Assert.Contains(complete.Game, game => game.Pid == 301);
+        Assert.Equal(2, complete.Game.Count);
     }
 
     [Fact]

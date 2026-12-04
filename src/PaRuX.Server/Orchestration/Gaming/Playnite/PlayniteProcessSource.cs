@@ -6,14 +6,15 @@ namespace PaRuX.Server.Orchestration.Gaming.Playnite;
 /// <summary>Read-only process snapshot for the session tracker. No handle with terminate/suspend rights is ever opened.</summary>
 internal interface IProcessSnapshotSource
 {
-    IReadOnlyList<ProcEntry> Capture();
+    /// <summary>A complete sample, or null when the process table could not be collected.</summary>
+    IReadOnlyList<ProcEntry>? Capture();
     ProcDetail? Identify(int pid);
 
     /// <summary>True when any process image (with or without ".exe") is one of <paramref name="baseNames"/>. The idle watcher only needs
     /// this until a Playnite process exists; the default goes through <see cref="Capture"/>, the Windows source does it without
     /// building a table.</summary>
     bool AnyProcessNamed(HashSet<string> baseNames) =>
-        Capture().Any(e => baseNames.Contains(PlayniteGameSessionTracker.BaseName(e.Name)));
+        Capture()?.Any(e => baseNames.Contains(PlayniteGameSessionTracker.BaseName(e.Name))) ?? true;
 }
 
 internal sealed class WindowsProcessSnapshotSource : IProcessSnapshotSource
@@ -126,21 +127,24 @@ internal sealed class WindowsProcessSnapshotSource : IProcessSnapshotSource
         finally { CloseHandle(snap); }
     }
 
-    public IReadOnlyList<ProcEntry> Capture()
+    public IReadOnlyList<ProcEntry>? Capture()
     {
-        var table = new List<ProcEntry>();
-        if (!OperatingSystem.IsWindows()) return table;
+        if (!OperatingSystem.IsWindows()) return null;
         IntPtr snap = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
-        if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return table;
+        if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return null;
         try
         {
             var entry = new ProcessEntry32 { dwSize = (uint)Marshal.SizeOf<ProcessEntry32>(), szExeFile = string.Empty };
-            if (!Process32FirstW(snap, ref entry)) return table;
+            if (!Process32FirstW(snap, ref entry)) return null;
+            var table = new List<ProcEntry>();
             do { table.Add(new ProcEntry((int)entry.th32ProcessID, (int)entry.th32ParentProcessID, entry.szExeFile)); }
             while (Process32NextW(snap, ref entry));
+            // An error in the middle of enumeration is not a complete (nor
+            // empty) process table, so it cannot prove the game has exited.
+            const int ErrorNoMoreFiles = 18;
+            return Marshal.GetLastWin32Error() == ErrorNoMoreFiles ? table : null;
         }
         finally { CloseHandle(snap); }
-        return table;
     }
 
     public ProcDetail? Identify(int pid)

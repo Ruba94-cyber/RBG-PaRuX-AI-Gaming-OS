@@ -135,11 +135,13 @@ internal sealed class PlayniteGameSessionTracker
 
                 ProcDetail? d = Detail(e.Pid);
                 if (d is null) continue;   // may be a transient failure; judged again on the next sample
-                DateTime parentStart = parentIsRoot ? roots[e.ParentPid]
-                    : parentTracked ? parentProc!.StartUtc
-                    : (Detail(e.ParentPid)?.StartUtc ?? DateTime.MinValue);
+                DateTime? parentStart = parentIsRoot ? roots[e.ParentPid]
+                    : parentTracked ? parentProc!.StartUtc : Detail(e.ParentPid)?.StartUtc;
+                // A launcher may be briefly unreadable. Do not invent its start
+                // time or reject the child permanently; retry on the next sample.
+                if (parentStart is not { } knownParentStart) continue;
                 // Started before its "parent": that id was reused, so this is not a child.
-                if (d.StartUtc < parentStart.AddSeconds(-2)) { _rejected.Add(e.Pid); continue; }
+                if (knownParentStart - d.StartUtc > TimeSpan.FromSeconds(2)) { _rejected.Add(e.Pid); continue; }
 
                 if (parentIsLauncher && !parentIsRoot && !parentTracked)
                 {
@@ -188,6 +190,13 @@ internal sealed class PlayniteGameSessionTracker
         }
 
         return new PlayniteTrackerResult(ev, _active, roots.Count > 0, game, game.FirstOrDefault());
+    }
+
+    /// <summary>Keep the last known session; an observation gap cannot complete either debounce.</summary>
+    internal void InterruptObservation()
+    {
+        _candidateSince = null;
+        _endingSince = null;
     }
 
     /// <summary>Forget everything (integration switched off or Playnite skipped).</summary>

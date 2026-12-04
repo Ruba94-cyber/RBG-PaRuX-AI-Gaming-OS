@@ -66,6 +66,7 @@ internal sealed class PlayniteSessionService : BackgroundService
     private PlayniteTrackerResult? _last;
     private DateTime _boostUntil = DateTime.MinValue;
     private bool _lastTickFailed;
+    private bool _snapshotUnavailable;
 
     /// <summary>How long the watcher waits before its next snapshot (see <see cref="PlayniteWatchCadence"/>).</summary>
     internal TimeSpan NextDelay => ComputeNextDelay();
@@ -121,7 +122,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 GameProcessName = _last?.Primary?.Name,
                 SessionStartedUtc = _sessionStartedUtc,
                 LastEndedUtc = _lastEndedUtc,
-                LastError = _lastError,
+                LastError = _snapshotUnavailable ? "The Playnite process snapshot is temporarily unavailable." : _lastError,
                 YieldAttempts = _attempts,
                 PaRuXLaunchedClosedCounter = _launcher.ClosedCounter
             };
@@ -161,7 +162,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 Driving: driving,
                 PaRuXLaunchedPlaynite: _launcher.PaRuXLaunched,
                 BoostActive: _clock() < _boostUntil,
-                LastTickFailed: _lastTickFailed);
+                LastTickFailed: _lastTickFailed || _snapshotUnavailable);
             return PlayniteWatchCadence.Next(signals);
         }
     }
@@ -176,7 +177,7 @@ internal sealed class PlayniteSessionService : BackgroundService
             if (!driving)
             {
                 if (_tracker.GameActive || _last is not null) _tracker.Reset();
-                lock (_gate) { _last = null; _state = "disabled"; }
+                lock (_gate) { _last = null; _state = "disabled"; _snapshotUnavailable = false; }
                 return;
             }
         }
@@ -197,8 +198,18 @@ internal sealed class PlayniteSessionService : BackgroundService
             _tracker.Reset();
             result = new PlayniteTrackerResult(PlayniteTrackerEvent.None, false, false, Array.Empty<TrackedProcess>(), null);
         }
-        else result = _tracker.Sample(_source.Capture(), now, _source.Identify, component.Folder);
-        lock (_gate) _last = result;
+        else
+        {
+            IReadOnlyList<ProcEntry>? table = _source.Capture();
+            if (table is null)
+            {
+                _tracker.InterruptObservation();
+                lock (_gate) _snapshotUnavailable = true;
+                return;
+            }
+            result = _tracker.Sample(table, now, _source.Identify, component.Folder);
+        }
+        lock (_gate) { _last = result; _snapshotUnavailable = false; }
 
         switch (result.Event)
         {

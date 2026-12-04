@@ -1,5 +1,12 @@
 # Current test results
 
+## 2026-12-04: Playnite watcher observation gaps
+
+- .NET 10 Release Linux in an isolated network namespace: **61 PASS, 0 FAIL** per run, three runs. Compiled actual Playnite watcher/tracker and both test suites, driving their process and AI transition inputs with deterministic fakes. The old implementation passed 58 and failed three: unavailable input at start/exit was not handled and an unreadable launcher hit a DateTime underflow.
+- The production source now distinguishes an unavailable snapshot from a complete process table, using the documented [Process32NextW end-of-enumeration signal](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/nf-tlhelp32-process32nextw) after the first row. No native P/Invoke or actual game was used in these test runs.
+- Native Windows Toolhelp enumeration, Playnite, Aniky, physical display/controller/GPU and full Server build **NOT RUN**. Focused build: no errors; one pre-existing unused fake-host field warning in this limited fixture set, and existing Windows ACL helper diagnostics on initial Linux Contracts compile.
+
+
 ## 2026-12-04: split release-asset discovery
 
 - PowerShell 7.5.4 Linux, isolated network namespace: **10 fixture cases PASS** on each of three runs of the actual split verification stage. Baseline silently accepted the nonexistent directory and orphan numbered part under the same test. Valid parts-only and original-plus-parts layouts remain supported; extra or changed parts are refused.

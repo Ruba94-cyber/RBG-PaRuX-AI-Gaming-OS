@@ -129,6 +129,43 @@ public sealed class PlayniteSessionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Unavailable_snapshots_do_not_end_gaming_or_count_toward_exit_grace()
+    {
+        _world.Add(200, 100, "game.exe", 10);
+        await Run(10, 30);
+        Assert.Equal(1, _target.EnterCalls);
+        _world.Remove(200);
+        await Run(31, 31); // One genuine empty observation is not the whole exit grace.
+        _world.SnapshotUnavailable = true;
+        await Run(32, 50);
+        Assert.Equal(0, _target.ExitCalls);
+        Assert.True(_service.GameRunning);
+        Assert.Contains("snapshot", _service.GetSession().LastError!);
+
+        _world.SnapshotUnavailable = false;
+        await Run(51, 58);
+        Assert.Equal(0, _target.ExitCalls);
+        await Run(59, 59);
+        Assert.Equal(1, _target.ExitCalls);
+        Assert.False(_service.GameRunning);
+        Assert.Null(_service.GetSession().LastError);
+    }
+
+    [Fact]
+    public async Task Unavailable_snapshots_do_not_count_toward_start_debounce()
+    {
+        _world.Add(200, 100, "game.exe", 10);
+        await Run(10, 11);
+        _world.SnapshotUnavailable = true;
+        await Run(12, 22);
+        _world.SnapshotUnavailable = false;
+        await Run(23, 26);
+        Assert.Equal(0, _target.EnterCalls);
+        await Run(27, 27);
+        Assert.Equal(1, _target.EnterCalls);
+    }
+
+    [Fact]
     public async Task Game_exit_restores_ai_availability()
     {
         _world.Add(200, 100, "game.exe", 10);
