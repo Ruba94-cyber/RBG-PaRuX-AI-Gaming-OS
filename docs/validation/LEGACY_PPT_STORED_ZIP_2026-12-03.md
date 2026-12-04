@@ -88,3 +88,25 @@ support in this change.
   078d0a1e69d4d4eeb5c04f3dba097baad5d984bf427f80f03fa159c110ae8a7d.
 - Native Microsoft Office and broader formats, attachment depth and native
   archive containment acceptance remain open.
+
+## 4 December: exact DEFLATE root subset
+
+Source `9ccb52532c853718f8dba2b0aabafe3cd2190495` adds a separate classic
+single-root .ppt ZIP method-8 admission. On the audited .NET 10 inflater
+path only, it requires exact local/central member headers, bounded compressed
+and expanded bytes (64 KiB each), an exact terminal frame, CRC and the same
+current-edit visible slide proof. No alternate decoder, archive recursion,
+RAR/7z enablement, or native Office rendering is implied. Unproved members,
+layouts or terminal results remain existing metadata-only candidates.
+
+Previously safe v9 content remains searchable. A normal source scan may
+recognize a small canonical method-8 v9 candidate by reading at most 338
+header bytes, not the payload. Then it can publish an exact typed v10
+projection; unsupported, failed or canceled attempts retain prior safe
+evidence where applicable. Unrelated ZIPs are not forcibly re-extracted.
+Earlier privacy-withheld archive/mail versions are still withheld.
+
+Integrated Linux Release: **126 PASS / 0 FAIL / 0 SKIP**; independent
+source-linked Linux parser **70 PASS**. Integrated TRX SHA-256:
+`c93def67a410dea6a1e1f2fa4a1ef4e46e8c9ecb714da081be56ef699740a4bb`.
+Native Office, real user archives and Windows installer behavior NOT RUN.

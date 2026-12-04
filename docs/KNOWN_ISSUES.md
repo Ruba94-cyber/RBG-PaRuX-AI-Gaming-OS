@@ -22,7 +22,7 @@ and the [release dashboard](RELEASE_READINESS.md).
   verification and real game loader acceptance remain open.
 - Archived 7z/other parser work lacks a verified hard native resource boundary; RAR remains disabled
   and general legacy .ppt slide visibility remains incomplete. Except for the
-  [proven small root STORED ZIP subset](validation/LEGACY_PPT_STORED_ZIP_2026-12-03.md),
+  [proven small root ZIP subsets](validation/LEGACY_PPT_STORED_ZIP_2026-12-03.md),
   unverified legacy archive members are listed by name only. Direct legacy
   files now use bounded visible proof or remain metadata-only. Older direct
   PowerPoint, mail and archive indexes affected by the previous legacy
