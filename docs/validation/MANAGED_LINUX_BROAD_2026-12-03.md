@@ -183,3 +183,11 @@ checks. `965a2992` converts all fourteen identified rows to explicit
 skippable declarations without removing their test bodies. A separate
 offline metadata check confirmed their fourteen skip reasons. It did not
 execute any of those native or benchmark bodies.
+
+Five further historical PASS rows had unexecuted real-fixture bodies:
+live tokenizer, three multilingual model cases, and native OCR. The old
+shards did not configure a live tokenizer/provided model fixture and ran
+on Linux. `f3cc838d` now declares these unavailable cases as skipped by
+default. The later network-isolated metadata proof found **19 explicit
+skip declarations** across the documented native, benchmark and provider
+cases; it did not activate any of them.
