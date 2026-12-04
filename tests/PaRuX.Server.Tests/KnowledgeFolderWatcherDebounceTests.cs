@@ -241,6 +241,57 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Assert.Equal(1, attempts);
     }
 
+    [Fact]
+    public void Rename_into_an_ignored_name_reconciles_the_original_document_once()
+    {
+        using var watcher = NewWatcher();
+        var (_, timer) = Watch(watcher);
+        var rename = watcher.CaptureRenameCallbackForTests("source");
+        var folder = Path.Combine(_root.FullName, "source-folder");
+        rename(Path.Combine(folder, "manual.txt"), Path.Combine(folder, "~$manual.txt"));
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        timer.DeliverQueued();
+        Assert.Single(_calls);
+    }
+
+    [Fact]
+    public void Renames_schedule_once_only_if_at_least_one_side_can_change_the_index()
+    {
+        using var watcher = NewWatcher();
+        Assert.True(watcher.Watch("source", _root.FullName, consentBroad: true));
+        var timer = _clock.Timers[^1];
+        var rename = watcher.CaptureRenameCallbackForTests("source");
+        string Root(string name) => Path.Combine(_root.FullName, name);
+        string Data(string name) => Path.Combine(_root.FullName, "app-data", name);
+        int before = timer.ScheduleCount;
+        rename(Data("old.db"), Data("new.db"));
+        rename(Root("cache.tmp"), Root("~$cache.txt"));
+        Assert.Equal(before, timer.ScheduleCount);
+        rename(Root("leaving.txt"), Data("incoming.txt"));
+        rename(Data("export.txt"), Root("arrived.txt"));
+        rename(Root("old.txt"), Root("new.txt"));
+        Assert.Equal(before + 3, timer.ScheduleCount);
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        Assert.Single(_calls);
+    }
+
+    [Fact]
+    public async Task A_real_file_rename_to_an_office_lock_name_notifies_the_watcher()
+    {
+        var folder = _root.CreateSubdirectory("live-source").FullName;
+        string original = Path.Combine(folder, "tracked.txt");
+        string ignored = Path.Combine(folder, "~$tracked.txt");
+        File.WriteAllText(original, "local fixture");
+        var started = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new KnowledgeFolderWatcher(id => { started.TrySetResult(id); },
+            () => false, TimeSpan.FromMilliseconds(20), dataRoot: Path.Combine(_root.FullName, "app-data"));
+        Assert.True(watcher.Watch("source", folder, consentBroad: true));
+        File.Move(original, ignored);
+        Assert.Equal("source", await started.Task.WaitAsync(TimeSpan.FromSeconds(4)));
+    }
+
     private KnowledgeFolderWatcher NewAcknowledgedWatcher(Func<string, WatchedFolderStart> start) =>
         new(start, () => false, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300),
             Path.Combine(_root.FullName, "app-data"), _clock);

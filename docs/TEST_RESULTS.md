@@ -453,3 +453,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `31bbe0419e486b4042ba14c6e16c07559179fae6`, the model startup preflight discarded the planner's refusal explanation and presented both virtual-memory pressure and a strict RAM profile as generic free-memory shortages. Two baseline cases reproduced the missing detail.
 - The Core preserves the reason attached to the measured fit, including the observed commit constraint or reduced context and RAM ceiling as applicable. Desktop guidance distinguishes the Windows page-file case in English and Italian without exposing raw diagnostics. Unknown measurements still refuse, and no fit, policy or operating-system settings changed.
 - **51 / 51** source-linked Linux tests passed, with zero warnings/errors; the RuntimeManager source was parsed and both production call sites verified. Native Windows counters/low-memory, full Core HTTP execution and desktop WinUI **NOT RUN**.
+
+### Watched-folder rename: an ignored new name can remove the old one (2026-12-04)
+
+- On `0f251b27ae004a73cbe9c7cc9dc7e8d94a3c4d40`, three cases failed with destination-only filtering: an indexed name renamed to an ignored Office-lock name, moving a tracked name into the application's data folder, and actual local filesystem delivery for the first case.
+- A rename now requests one quiet-window reconciliation if either endpoint is relevant. Renames wholly inside PaRuX data or between ignored editor names still do not request work. The scheduler does not open either path or change source permissions.
+- **14 / 14** source-linked Linux watcher cases passed in five no-egress runs, including an actual filesystem rename. The incremental build reported zero warnings or errors; the clean Contracts dependency build retained existing Windows ACL warnings. Standard xUnit, the full watcher-to-SQLite path and native Windows remain **NOT RUN**.

@@ -138,7 +138,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                 watcher.Changed += (s, e) => { if (!Directory.Exists(e.FullPath)) Touch(s, e); };
                 watcher.Created += Touch;
                 watcher.Deleted += Touch;
-                watcher.Renamed += (s, e) => Touch(s, e);
+                watcher.Renamed += (s, e) => Renamed(sourceId, entry, e.OldFullPath, e.FullPath);
                 // A full buffer means events were lost: one index run catches everything up.
                 watcher.Error += (s, e) => Changed(sourceId, entry, full);
                 _entries.Add(sourceId, entry);
@@ -173,14 +173,28 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return true; }
     }
 
+    private void Renamed(string sourceId, Entry entry, string oldPath, string newPath)
+    {
+        // Moving an indexed name into an ignored name is also a removal from the index.
+        // Let either side schedule one scan, without making internal-to-internal renames visible.
+        if (IsRelevant(newPath) || IsRelevant(oldPath)) ScheduleChange(sourceId, entry);
+    }
+
     private void Changed(string sourceId, Entry entry, string path)
     {
-        // Temporary and hidden files are editor noise; sensitive files are skipped by the index anyway.
-        // PaRuX's own files (the index database, logs, saved web pages' manifests) must never retrigger indexing: a watched
-        // parent of the data folder would otherwise re-index forever.
-        if (IsInsideDataRoot(path)) return;
+        if (IsRelevant(path)) ScheduleChange(sourceId, entry);
+    }
+
+    private bool IsRelevant(string path)
+    {
+        // A watched parent of the data folder would otherwise re-index on PaRuX's own writes.
+        if (IsInsideDataRoot(path)) return false;
         string name = Path.GetFileName(path);
-        if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.StartsWith("~$", StringComparison.Ordinal)) return;
+        return !name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("~$", StringComparison.Ordinal);
+    }
+
+    private void ScheduleChange(string sourceId, Entry entry)
+    {
         lock (_gate)
         {
             if (!IsCurrent(sourceId, entry)) return;
@@ -198,6 +212,15 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         {
             Entry entry = _entries[sourceId];
             return path => Changed(sourceId, entry, path);
+        }
+    }
+
+    internal Action<string, string> CaptureRenameCallbackForTests(string sourceId)
+    {
+        lock (_gate)
+        {
+            Entry entry = _entries[sourceId];
+            return (oldPath, newPath) => Renamed(sourceId, entry, oldPath, newPath);
         }
     }
 
