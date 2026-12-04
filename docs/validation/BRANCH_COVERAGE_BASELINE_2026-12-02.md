@@ -463,3 +463,27 @@ from this coverage number. Inputs and assemblies were restored and hashed.
 | TRX | 65d8fcff6d272d6ef5ebbe99753f665c2c00aef52571bcebc44da426401a6752 |
 | Cobertura | a117997eee7eba2559fbc6addc7e06ad26e46619c19c800667beb2b96383acb2 |
 | Numeric gate | fad1f2b9ebb9946d8fb95de6fdc8770339b9934be53087c4b1a356fd68e326ec |
+
+## Exact 4 December follow-up: repaired incremental contract
+
+Clean source `9ad65891e4478f82b19da3d1c3e36a483d19fa99` built Release on
+Linux with 0 errors and 525 warning emissions. The same six type patterns
+and the same test filter now yield **2,109 PASS / 0 FAIL / 6 explicit SKIP**
+of 2,115. The previous incremental-source assertion is repaired; its
+`6fdf4592` result remains a separate failure receipt.
+
+**3,371 / 4,127 branches (81.68%)**. Coverlet and the tests returned 0, but
+the independent 90% numeric gate still returned 1. Build warning emissions
+were 57 fewer than on the previous exact run; normalized marked file/line/
+column/ID sites were 505 rather than 562, with 57 fewer CA1416 locations.
+This scoped diagnostic does not certify a candidate or native runtimes.
+
+| Evidence and verified restored inputs | SHA-256 |
+|---|---|
+| Tests DLL | b0d0bd35c066e0418978d7b57dd159f3c391666c5369962b2142599688db2cc7 |
+| Core DLL | 6cd71e45bca41baa98487e4865db5d3149ab441ea6f68ab3ca27850f60f9dcfb |
+| Filter | b6348ea41127de81ea2b3dcf0fb3519b2f48d87742e2547398f461efbfbc6a3c |
+| MVC manifest | 76d701b737adf67875f80b76f89c09b3714014c429f7988c57b07f2bcf7df4b2 |
+| TRX | 8283196b4e9f87171f4f59d6035028e2b814f9436a9d63f7e91548cb0e74553f |
+| Cobertura | fa7913c14002d7bf91758d4a06e09e00dfe2a8c5e7560bb14f0c1604e881c1cf |
+| Numeric gate | fad1f2b9ebb9946d8fb95de6fdc8770339b9934be53087c4b1a356fd68e326ec |
