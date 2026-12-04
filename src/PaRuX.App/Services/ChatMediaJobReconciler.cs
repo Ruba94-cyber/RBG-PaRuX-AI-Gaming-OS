@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using PaRuX.Contracts;
 using PaRuX.Models;
 
@@ -232,6 +235,7 @@ namespace PaRuX.Services
         public bool RunImage { get; init; }
         public bool RunVideo { get; init; }
         public bool RunEdit { get; init; }
+        public bool RequiresRetainedVideoSource { get; init; }
         public string EditType { get; init; } = "edit";
         public string Prompt { get; init; } = string.Empty;
         /// <summary>Existing local image to animate/edit; null means use the image produced in this retry (chain) or none.</summary>
@@ -259,18 +263,17 @@ namespace PaRuX.Services
             string? userImage = user.Attachments?.FirstOrDefault(a => a.MediaType != null
                 && a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(a.LocalPath))?.LocalPath;
-            ChatAttachment? ownImage = reply.Attachments.FirstOrDefault(a => a.MediaType != null
-                && a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase));
-
-            // Image finished but the video step never completed: only the video is retried, the image is kept.
-            string? kind = ownImage != null && reply.MediaChainVideoPending ? "video" : reply.MediaJobKind;
+            bool needsRetainedImage = reply.MediaChainVideoPending &&
+                (reply.MediaJobKind == "video" || ChatMediaJobReconciler.HasFinishedImage(reply));
+            string? kind = needsRetainedImage ? "video" : reply.MediaJobKind;
             switch (kind)
             {
                 case "video":
                     return new ChatMediaRetryPlan
                     {
                         RunVideo = true, Prompt = user.Content,
-                        SourceImagePath = ownImage?.LocalPath ?? userImage
+                        RequiresRetainedVideoSource = needsRetainedImage,
+                        SourceImagePath = needsRetainedImage ? UniqueGeneratedImagePath(reply) : userImage
                     };
                 case "image":
                     return new ChatMediaRetryPlan
@@ -282,14 +285,48 @@ namespace PaRuX.Services
                 case "img2img":
                     return userImage == null ? null : new ChatMediaRetryPlan
                     {
-                        RunEdit = true, EditType = reply.MediaJobKind, Prompt = user.Content, SourceImagePath = userImage
+                        RunEdit = true, EditType = kind, Prompt = user.Content, SourceImagePath = userImage
                     };
                 default:
                     return null;
             }
         }
 
-        /// <summary>Marks the reply as running again without touching attachments (no duplicate artifact).</summary>
+        private static string? UniqueGeneratedImagePath(ChatMessage reply)
+        {
+            var savedImages = reply.Attachments.Where(a => a.MediaType != null &&
+                    a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                .Take(2).ToArray();
+            if (savedImages.Length != 1 || string.IsNullOrWhiteSpace(savedImages[0].LocalPath))
+                return null;
+            return savedImages[0].LocalPath;
+        }
+
+        // A chained retry is image-to-video, never an implicit text-to-video retry. Keep
+        // the bound equal to the Core recovered image budget and read one owned snapshot.
+        internal const int MaximumRetainedVideoSourceBytes = 64 * 1024 * 1024;
+        internal static async Task<string> ReadRetainedVideoSourceAsync(ChatMediaRetryPlan plan, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(plan.SourceImagePath) || !Path.IsPathFullyQualified(plan.SourceImagePath))
+                throw new InvalidDataException("The retained image is not available.");
+            var path = plan.SourceImagePath;
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                throw new InvalidDataException("The retained image is not an ordinary local file.");
+            await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            long size = input.Length;
+            if (size is <= 0 or > MaximumRetainedVideoSourceBytes)
+                throw new InvalidDataException("The retained image is outside the supported size.");
+            byte[] data = new byte[(int)size];
+            await input.ReadExactlyAsync(data, ct).ConfigureAwait(false);
+            if (input.Length != size)
+                throw new InvalidDataException("The retained image changed size during reading.");
+            ct.ThrowIfCancellationRequested();
+            return Convert.ToBase64String(data);
+        }
+
+                /// <summary>Marks the reply as running again without touching attachments (no duplicate artifact).</summary>
         public static void PrepareRetry(ChatMessage reply, string kind, bool chainVideoPending)
         {
             // Preserve the finished image summary text; the next outcome rewrites the note.

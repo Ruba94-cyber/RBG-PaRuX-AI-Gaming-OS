@@ -194,6 +194,7 @@ public sealed class ChatMediaJobReconcilerTests
         Assert.NotNull(plan);
         Assert.True(plan!.RunVideo);
         Assert.False(plan.RunImage);
+        Assert.True(plan.RequiresRetainedVideoSource);
         Assert.Equal("i.png", plan.SourceImagePath);
         Assert.Equal(user.Content, plan.Prompt);
         Assert.Equal(-1, plan.Seed);
@@ -207,6 +208,47 @@ public sealed class ChatMediaJobReconcilerTests
         Assert.Single(reply.Attachments, a => a.MediaType == "image/png");
         Assert.False(reply.MediaChainVideoPending);
         Assert.False(ChatMediaJobReconciler.Present(reply).ShowRetry);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public void Interrupted_video_with_only_generated_image_metadata_does_not_use_the_users_image(string? path)
+    {
+        var user = new ChatMessage { Role = "user", Content = "Animate the generated image" };
+        user.Attachments.Add(new ChatAttachment { MediaType = "image/png", LocalPath = "reference.png" });
+        var reply = Running(chain: true);
+        ChatMediaJobReconciler.ApplyCompleted(reply,
+            new ChatAttachment { MediaType = "image/png", LocalPath = path! }, "image-job", "Generated locally");
+        ChatMediaJobReconciler.BeginStep(reply, "video", true);
+        ChatMediaJobReconciler.ApplyFailure(reply, "Video could not finish");
+
+        var plan = Assert.IsType<ChatMediaRetryPlan>(ChatMediaRetryPlanner.Plan(new[] { user, reply }, reply));
+        Assert.True(plan.RunVideo);
+        Assert.False(plan.RunImage);
+        Assert.True(plan.RequiresRetainedVideoSource);
+        Assert.Null(plan.SourceImagePath);
+        Assert.Single(reply.Attachments);
+    }
+
+    [Fact]
+    public async Task Retained_source_uses_exact_bounded_file_and_cancellation()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "parux-retained-" + Guid.NewGuid().ToString("N") + ".png");
+        var plan = new ChatMediaRetryPlan { RunVideo = true, RequiresRetainedVideoSource = true, SourceImagePath = path };
+        try
+        {
+            await Assert.ThrowsAsync<FileNotFoundException>(() => ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, default));
+            var bytes = new byte[] { 11, 22, 33 };
+            await File.WriteAllBytesAsync(path, bytes);
+            Assert.Equal(Convert.ToBase64String(bytes), await ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, default));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, new CancellationToken(true)));
+            using (var stream = File.OpenWrite(path))
+                stream.SetLength(ChatMediaRetryPlanner.MaximumRetainedVideoSourceBytes + 1L);
+            await Assert.ThrowsAsync<InvalidDataException>(() => ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, default));
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]

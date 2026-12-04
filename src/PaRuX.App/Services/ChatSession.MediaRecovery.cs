@@ -181,10 +181,23 @@ namespace PaRuX.Services
             RaiseState();
             try
             {
+                string? sourceBase64 = null;
+                if (plan.RequiresRetainedVideoSource)
+                {
+                    try
+                    {
+                        sourceBase64 = await ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, cts.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                    {
+                        throw new LocalAiException(T("The original generated image is missing, unreadable, or no longer unambiguous. The video was not restarted.",
+                            "L'immagine originale generata manca, non è leggibile o non è più univoca. Il video non è stato riavviato."));
+                    }
+                }
+
                 AppSettings settings = SettingsStore.Current.Data;
                 await PaRuXServerController.Current.EnsureRunningAsync(new Progress<string?>(s => { Status = s; RaiseState(); }), cts.Token).ConfigureAwait(false);
                 Status = null;
-                string? sourceBase64 = null;
 
                 if (plan.RunImage)
                 {
