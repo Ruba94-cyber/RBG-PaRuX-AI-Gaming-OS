@@ -12,13 +12,29 @@ namespace PaRuX.Server.ContextGraph;
 internal static class RepoIndexStageEvidence
 {
     internal sealed record InputFile(string RelativePath, ReadOnlyMemory<byte> Content);
-    internal sealed record CapturedFile(string Path, byte[] Bytes, string[] Lines);
+    internal sealed record CapturedFile(string Path, byte[] Bytes, string[] Lines)
+    {
+        public HistoryObservation? SuppliedHistory { get; init; }
+    }
+
+    // These modes describe input provenance only; none proves a Git repository's history.
+    internal enum HistoryProvenance { LegacyUnspecified = 0, Neutral = 1, Authored = 2 }
+    internal readonly record struct HistoryObservation(int CommitCount, long LastCommitUnix);
+    internal readonly record struct HistoryEntry(string RelativePath, HistoryObservation? Observation);
+    internal sealed record SuppliedHistoryPlan(HistoryProvenance Provenance, IReadOnlyList<HistoryEntry> Entries);
     internal sealed record Result(string RepositoryRoot, string SnapshotSha256, int Files, int Symbols,
-        int Containment, int TestRelations, int DependencyRelations, int CallRelations, int TopologyInputs);
+        int Containment, int TestRelations, int DependencyRelations, int CallRelations, int TopologyInputs)
+    {
+        public HistoryProvenance History { get; init; }
+        public int FilesWithSuppliedHistory { get; init; }
+    }
 
     internal enum EntityKind { File, Symbol }
     internal enum EdgeKind { Contains, Tests, DependsOn, Calls }
-    internal sealed record SourceFile(string RelativePath, int LengthBytes, string Sha256);
+    internal sealed record SourceFile(string RelativePath, int LengthBytes, string Sha256)
+    {
+        public HistoryObservation? SuppliedHistory { get; init; }
+    }
     internal sealed record PreparedEntity(EntityKind Kind, string StageId, string Source, string Name, string? MetadataJson);
     internal sealed record PreparedEdge(EdgeKind Kind, string StageId, string Source,
         string FromStageId, string ToStageId, string? MetadataJson);
@@ -34,7 +50,10 @@ internal static class RepoIndexStageEvidence
             Sources = Array.AsReadOnly(verified.Files.Select(file =>
             {
                 ct.ThrowIfCancellationRequested();
-                return new SourceFile(file.Path, file.Bytes.Length, Convert.ToHexString(SHA256.HashData(file.Bytes)));
+                return new SourceFile(file.Path, file.Bytes.Length, Convert.ToHexString(SHA256.HashData(file.Bytes)))
+                {
+                    SuppliedHistory = file.SuppliedHistory
+                };
             }).ToArray());
 
             long bytes = 0;
@@ -119,7 +138,26 @@ internal static class RepoIndexStageEvidence
             string expectedSnapshotSha256, CancellationToken ct, Action<string, int>? afterFileForTest)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(expectedSnapshotSha256);
-            return RunProof(canonicalLocalRoot, snapshot, expectedSnapshotSha256, ct, afterFileForTest,
+            return RunProof(canonicalLocalRoot, snapshot, null, expectedSnapshotSha256, ct, afterFileForTest,
+                (verified, token) => new PreparedRepoProjection(verified, token));
+        }
+
+        internal static PreparedRepoProjection PrepareWithHistory(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+            SuppliedHistoryPlan history, string expectedSnapshotSha256, CancellationToken ct) =>
+            PrepareHistoryCore(canonicalLocalRoot, snapshot, history, expectedSnapshotSha256, ct, null);
+
+        internal static PreparedRepoProjection PrepareWithHistoryForTests(string canonicalLocalRoot,
+            IReadOnlyList<InputFile> snapshot, SuppliedHistoryPlan history, string expectedSnapshotSha256,
+            CancellationToken ct, Action<string, int> afterFileForTest) =>
+            PrepareHistoryCore(canonicalLocalRoot, snapshot, history, expectedSnapshotSha256, ct, afterFileForTest);
+
+        private static PreparedRepoProjection PrepareHistoryCore(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+            SuppliedHistoryPlan history, string expectedSnapshotSha256, CancellationToken ct,
+            Action<string, int>? afterFileForTest)
+        {
+            ArgumentNullException.ThrowIfNull(history);
+            ArgumentException.ThrowIfNullOrWhiteSpace(expectedSnapshotSha256);
+            return RunProof(canonicalLocalRoot, snapshot, history, expectedSnapshotSha256, ct, afterFileForTest,
                 (verified, token) => new PreparedRepoProjection(verified, token));
         }
     }
@@ -133,10 +171,17 @@ internal static class RepoIndexStageEvidence
 
     internal static Result Build(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
         CancellationToken ct, Action<string, int>? afterFileForTest = null) =>
-        RunProof(canonicalLocalRoot, snapshot, null, ct, afterFileForTest, (verified, _) => verified.Counts);
+        RunProof(canonicalLocalRoot, snapshot, null, null, ct, afterFileForTest, (verified, _) => verified.Counts);
+
+    internal static Result BuildWithHistory(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+        SuppliedHistoryPlan history, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        return RunProof(canonicalLocalRoot, snapshot, history, null, ct, null, (verified, _) => verified.Counts);
+    }
 
     private static T RunProof<T>(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
-        string? expectedDigest, CancellationToken ct, Action<string, int>? afterFileForTest,
+        SuppliedHistoryPlan? suppliedHistory, string? expectedDigest, CancellationToken ct, Action<string, int>? afterFileForTest,
         Func<VerifiedStage, CancellationToken, T> finish)
     {
         ct.ThrowIfCancellationRequested();
@@ -146,7 +191,8 @@ internal static class RepoIndexStageEvidence
         deadline.CancelAfter(TimeSpan.FromSeconds(10)); // Cooperative; not an OS execution/sandbox bound.
         var token = deadline.Token;
         var files = Capture(snapshot, token);
-        string digest = Fingerprint(root, files, token);
+        HistoryProvenance history = CaptureHistory(files, suppliedHistory, token);
+        string digest = Fingerprint(root, files, history, token);
         if (expectedDigest != null && !string.Equals(digest, expectedDigest, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Repository projection snapshot does not match its admitted identity.");
         EnsureLocalTempRoot();
@@ -161,7 +207,7 @@ internal static class RepoIndexStageEvidence
             RepoIndexResult projection = RepoIndexService.ProjectSnapshotForStage(stage, root, files, token,
                 afterFileForTest == null ? null : count => afterFileForTest(directory.FullName, count));
             token.ThrowIfCancellationRequested();
-            evidence = finish(ReadEvidence(stage, root, digest, files, projection, token), token);
+            evidence = finish(ReadEvidence(stage, root, digest, files, history, projection, token), token);
         }
         finally
         {
@@ -258,18 +304,81 @@ internal static class RepoIndexStageEvidence
         return captured;
     }
 
-    private static string Fingerprint(string root, List<CapturedFile> files, CancellationToken ct)
+    private static HistoryProvenance CaptureHistory(List<CapturedFile> files, SuppliedHistoryPlan? plan,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (plan == null) return HistoryProvenance.LegacyUnspecified;
+        if (plan.Entries == null)
+            throw new InvalidDataException("A bounded explicit repository history plan is required.");
+        if (plan.Provenance == HistoryProvenance.Neutral && plan.Entries.Count == 0)
+            return HistoryProvenance.Neutral;
+        if (plan.Provenance != HistoryProvenance.Authored || plan.Entries.Count != files.Count)
+            throw new InvalidDataException("Authored stage history must cover every exact admitted source.");
+
+        var byPath = new Dictionary<string, HistoryObservation?>(files.Count, StringComparer.Ordinal);
+        var admitted = files.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
+        bool hasObservation = false;
+        for (int i = 0; i < files.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            HistoryEntry entry = plan.Entries[i];
+            if (entry.RelativePath == null || !admitted.Contains(entry.RelativePath) ||
+                !byPath.TryAdd(entry.RelativePath, entry.Observation))
+                throw new InvalidDataException("Repository stage history path is unadmitted or duplicated.");
+            if (entry.Observation is not { } value) continue;
+            if (value.CommitCount is < 1 or > RepoIndexService.MaximumGitCommitsToInspect ||
+                value.LastCommitUnix <= 0 || value.LastCommitUnix > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+                throw new InvalidDataException("Repository stage history values exceed their bounds.");
+            hasObservation = true;
+        }
+        if (!hasObservation)
+            throw new InvalidDataException("Authored stage history needs an observation; use explicit neutral input otherwise.");
+
+        // Copy value entries into the already-owned snapshots. Never retain the caller's list.
+        for (int i = 0; i < files.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            files[i] = files[i] with { SuppliedHistory = byPath[files[i].Path] };
+        }
+        return HistoryProvenance.Authored;
+    }
+
+    private static string Fingerprint(string root, List<CapturedFile> files, HistoryProvenance history, CancellationToken ct)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("parux-repo-stage-v1"u8);
+        if (history == HistoryProvenance.LegacyUnspecified)
+            hash.AppendData("parux-repo-stage-v1"u8);
+        else
+        {
+            hash.AppendData("parux-repo-stage-v2"u8);
+            Span<byte> mode = stackalloc byte[1];
+            mode[0] = (byte)history;
+            Append(mode);
+        }
+
         Append(Utf8.GetBytes(root));
         foreach (var file in files)
         {
             ct.ThrowIfCancellationRequested();
             Append(Utf8.GetBytes(file.Path));
             Append(file.Bytes);
+            if (history != HistoryProvenance.LegacyUnspecified) AppendHistory(file.SuppliedHistory);
         }
         return Convert.ToHexString(hash.GetHashAndReset());
+
+        void AppendHistory(HistoryObservation? value)
+        {
+            Span<byte> data = stackalloc byte[1 + sizeof(int) + sizeof(long)];
+            data.Clear();
+            if (value is { } present)
+            {
+                data[0] = 1;
+                BinaryPrimitives.WriteInt32LittleEndian(data[1..], present.CommitCount);
+                BinaryPrimitives.WriteInt64LittleEndian(data[(1 + sizeof(int))..], present.LastCommitUnix);
+            }
+            Append(data);
+        }
 
         void Append(ReadOnlySpan<byte> bytes)
         {
@@ -280,11 +389,39 @@ internal static class RepoIndexStageEvidence
         }
     }
 
+    private static bool MatchesHistory(string? metadata, HistoryObservation? expected)
+    {
+        if (metadata is not { Length: > 0 and <= 4096 }) return false;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(metadata);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+            int commitFields = 0, timeFields = 0;
+            foreach (var field in document.RootElement.EnumerateObject())
+            {
+                if (field.NameEquals("gitCommitCount"))
+                {
+                    if (++commitFields != 1 || expected == null || field.Value.ValueKind != JsonValueKind.Number ||
+                        !field.Value.TryGetInt32(out int count) || count != expected.Value.CommitCount)
+                        return false;
+                }
+                if (field.NameEquals("gitLastCommitUnix"))
+                {
+                    if (++timeFields != 1 || expected == null || field.Value.ValueKind != JsonValueKind.Number ||
+                        !field.Value.TryGetInt64(out long time) || time != expected.Value.LastCommitUnix)
+                        return false;
+                }
+            }
+            return expected == null ? commitFields == 0 && timeFields == 0 : commitFields == 1 && timeFields == 1;
+        }
+        catch (JsonException) { return false; }
+    }
+
     private static VerifiedStage ReadEvidence(ContextGraphStore store, string root, string digest,
-        List<CapturedFile> files, RepoIndexResult projection, CancellationToken ct)
+        List<CapturedFile> files, HistoryProvenance history, RepoIndexResult projection, CancellationToken ct)
     {
         string scope = RepoIndexService.RepoScope(root);
-        var sources = files.Select(file => scope + file.Path).ToHashSet(StringComparer.Ordinal);
+        var sources = files.ToDictionary(file => scope + file.Path, StringComparer.Ordinal);
         // This is the entire bounded, private stage, not the live graph. Its export omits the
         // topology inputs, which are inspected separately below and charged to the same stage.
         var graph = store.ExportSnapshot();
@@ -295,8 +432,10 @@ internal static class RepoIndexStageEvidence
         foreach (var entity in graph.Entities)
         {
             ct.ThrowIfCancellationRequested();
-            if (entity.Source == null || !sources.Contains(entity.Source))
+            if (entity.Source == null || !sources.TryGetValue(entity.Source, out var file))
                 throw new InvalidDataException("Repository stage contains an unowned entity.");
+            if (history != HistoryProvenance.LegacyUnspecified && !MatchesHistory(entity.MetadataJson, file.SuppliedHistory))
+                throw new InvalidDataException("Repository stage entity history disagrees with its admitted source.");
             expectedMembership.Add(new(entity.EntityType, entity.Id, entity.Source));
             if (entity.EntityType == "file" && seenFiles.Add(entity.Source)) continue;
             if (entity.EntityType == "symbol") { symbols++; continue; }
@@ -353,12 +492,15 @@ internal static class RepoIndexStageEvidence
         }
         if (expectedMembership.Count != 0)
             throw new InvalidDataException("Repository stage membership is incomplete.");
-        if (!seenFiles.SetEquals(sources) || !inputSources.SetEquals(sources) ||
+        if (!seenFiles.SetEquals(sources.Keys) || !inputSources.SetEquals(sources.Keys) ||
             projection.FilesIndexed != sources.Count || symbols != projection.SymbolsIndexed || contains != symbols ||
             tests != projection.TestRelationsFound || deps != projection.DependencyRelationsFound || calls != projection.CallRelationsFound)
             throw new InvalidDataException("Repository stage is incomplete.");
         ct.ThrowIfCancellationRequested();
-        return new(new(root, digest, sources.Count, symbols, contains, tests, deps, calls, topology.Count),
-            files, graph.Entities, graph.Relations, topology);
+        return new(new Result(root, digest, sources.Count, symbols, contains, tests, deps, calls, topology.Count)
+        {
+            History = history,
+            FilesWithSuppliedHistory = files.Count(file => file.SuppliedHistory != null)
+        }, files, graph.Entities, graph.Relations, topology);
     }
 }

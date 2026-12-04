@@ -24,7 +24,7 @@ public sealed class RepoIndexService
     private const string RelationCalls = "CALLS";
     private const int MaximumCallRelationsPerFile = 96;
     private const int MaximumDependencyRelationsPerFile = 96;
-    private const int MaximumGitCommitsToInspect = 512;
+    internal const int MaximumGitCommitsToInspect = 512;
     private static readonly TimeSpan GitProbeTimeout = TimeSpan.FromSeconds(10);
 
     private static readonly string[] ExcludedDirectoryNames =
@@ -111,8 +111,10 @@ public sealed class RepoIndexService
         {
             ct.ThrowIfCancellationRequested();
             string path = Path.Combine(root, file.Path.Replace('/', Path.DirectorySeparatorChar));
+            FileHistoryEvidence? history = file.SuppliedHistory is { } supplied
+                ? new(supplied.CommitCount, supplied.LastCommitUnix) : null;
             var projection = projector.ProjectFileContent(root, file.Path, path, file.Bytes,
-                file.Lines, history: null, out int count, ct, RepoIndexStageEvidence.MaxSymbolsPerFile);
+                file.Lines, history, out int count, ct, RepoIndexStageEvidence.MaxSymbolsPerFile);
             symbols += count;
             indexed.Add(file.Path, projection);
             afterFile?.Invoke(indexed.Count);
