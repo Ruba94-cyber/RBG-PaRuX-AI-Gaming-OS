@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-04: stop save restore when Playnite observes an active game
+
+- .NET 10 Release Linux in an isolated network namespace: **31 PASS, 0 FAIL** in five runs. The source-linked runner executed the real save service against temporary directories and ZIPs, with a controlled game-session signal; this is not the standard xUnit host. The baseline with an ignored signal passed 29 and failed both new cases (before the first write and after one write). The focused compile had zero errors; the initial Linux Contracts build reported existing Windows ACL platform diagnostics.
+- The owner-only endpoint passes the current Playnite observation into the service. In the verified file-path cases, no further save was written after the signal, the result reported the actual write count, and the safety backup still verified. This is not a filesystem transaction or a game-launch lock. The full Server build, native Playnite observation, Windows filesystem behavior and the scoped emulator writer remain **NOT RUN**.
+
 ## 2026-12-04: retry watched-folder changes after a busy scan
 
 - .NET 10 Release Linux, isolated network namespace: **11 PASS, 0 FAIL** in each of three runs of the actual watcher with a deterministic timer and explicit job admission results. Focused incremental compile: zero errors and warnings; Windows ACL CA1416 diagnostics in initial Linux Contracts compile were pre-existing.

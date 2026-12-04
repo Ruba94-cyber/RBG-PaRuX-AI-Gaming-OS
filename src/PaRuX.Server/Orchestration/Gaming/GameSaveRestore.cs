@@ -343,14 +343,22 @@ public sealed partial class GameSaveBackupService
         return null;
     }
 
-    public async Task<GameSaveRestoreResultDto> RestoreAsync(string id, GameSaveRestoreRequest request, CancellationToken ct)
+    public Task<GameSaveRestoreResultDto> RestoreAsync(string id, GameSaveRestoreRequest request, CancellationToken ct) =>
+        RestoreAsync(id, request, ct, gameRunning: null);
+
+    internal async Task<GameSaveRestoreResultDto> RestoreAsync(string id, GameSaveRestoreRequest request,
+        CancellationToken ct, Func<bool>? gameRunning)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (_gaming()) return new(id, false, "Restore is unavailable during Gaming.", 0, null);
+        bool ActiveGame() => _gaming() || gameRunning?.Invoke() == true;
+        GameSaveRestoreResultDto Busy() => new(id, false,
+            "Exit Gaming and close the game before restoring saves. No save file was written.", 0, null);
+        if (ActiveGame()) return Busy();
         if (!request.Confirm) return new(id, false, "Restore needs explicit confirmation; nothing was changed.", 0, null);
         await _restoreGate.WaitAsync(ct);
         try
         {
+            if (ActiveGame()) return Busy();
             GameSaveRestorePlanDto plan = await PlanRestoreAsync(id, request.TargetFolder, ct);
             if (!plan.Ok) return new(id, false, plan.Message, 0, null);
             string target = Path.GetFullPath(request.TargetFolder);
@@ -358,6 +366,8 @@ public sealed partial class GameSaveBackupService
             var changed = plan.Items.Where(i => i.Action is "create" or "overwrite")
                 .ToDictionary(i => i.Name, i => i.Action == "overwrite", StringComparer.Ordinal);
             if (changed.Count == 0) return new(id, true, plan.Message, 0, null);
+
+            if (ActiveGame()) return Busy();
 
             // Safety copy of what is there now. Without it nothing is overwritten.
             string? preId = null;
@@ -380,7 +390,7 @@ public sealed partial class GameSaveBackupService
 
             if (changed.Any(pair => pair.Value && protectedItems?.ContainsKey(pair.Key) != true))
                 return new(id, false, "The safety backup did not include every file that would be replaced. No save file was written.", 0, preId);
-            if (_gaming()) return new(id, false, "Restore interrupted by Gaming; nothing was changed.", 0, preId);
+
             string staging = Path.Combine(target, ".parux-restore-" + Guid.NewGuid().ToString("N"));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
             int written = 0;
@@ -397,11 +407,12 @@ public sealed partial class GameSaveBackupService
             void RequireRestoreIdle()
             {
                 linked.Token.ThrowIfCancellationRequested();
-                if (_gaming()) throw new OperationCanceledException("Gaming started during restore.");
+                if (ActiveGame()) throw new OperationCanceledException("A game session started during restore.");
             }
 
             try
             {
+                RequireRestoreIdle();
                 string zipPath = Path.Combine(_root, "save-" + id + ".zip");
                 Directory.CreateDirectory(staging);
                 var staged = new List<(string Staged, string Dest, Item Item, bool Overwrite)>();
@@ -410,7 +421,7 @@ public sealed partial class GameSaveBackupService
                 {
                     foreach (Item item in manifest.Items.Where(i => changed.ContainsKey(i.Name)))
                     {
-                        linked.Token.ThrowIfCancellationRequested();
+                        RequireRestoreIdle();
                         ZipArchiveEntry? entry = zip.GetEntry(item.Name);
                         if (entry is null || entry.Length != item.Bytes || !TryResolveInside(target, item.Name, out string dest))
                             return new(id, false, "The archive does not match its manifest; nothing was changed.", 0, preId);
@@ -424,7 +435,7 @@ public sealed partial class GameSaveBackupService
                             int read;
                             while ((read = await input.ReadAsync(buffer.AsMemory(), linked.Token)) != 0)
                             {
-                                if (_gaming()) throw new OperationCanceledException("Gaming started during restore.");
+                                RequireRestoreIdle();
                                 total += read;
                                 if (total > item.Bytes) return new(id, false, "A file exceeds its recorded size; nothing was changed.", 0, preId);
                                 hash.AppendData(buffer, 0, read);
@@ -440,8 +451,7 @@ public sealed partial class GameSaveBackupService
 
                 foreach (var (stagedPath, dest, item, overwrite) in staged)
                 {
-                    linked.Token.ThrowIfCancellationRequested();
-                    if (_gaming()) throw new OperationCanceledException("Gaming started during restore.");
+                    RequireRestoreIdle();
                     string? dir = Path.GetDirectoryName(dest);
                     if (FirstLinkBelow(target, dest) is not null)
                         return Stopped("A link appeared inside the target; restore stopped.");
@@ -468,6 +478,7 @@ public sealed partial class GameSaveBackupService
                     // A planned create never authorizes replacing a new save.
                     // An overwrite's final validation is not a filesystem CAS;
                     // a writer can still race it, so close the game and sync first.
+                    RequireRestoreIdle();
                     File.Move(stagedPath, dest, overwrite);
                     written++;
                     if (!string.Equals(await HashFileAsync(dest, linked.Token), item.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -477,7 +488,7 @@ public sealed partial class GameSaveBackupService
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                return Stopped("Gaming interrupted the restore.");
+                return Stopped("Gaming or an active game interrupted the restore.");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {

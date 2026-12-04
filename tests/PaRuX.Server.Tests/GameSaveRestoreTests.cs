@@ -216,6 +216,34 @@ public sealed class GameSaveRestoreTests : IDisposable
         Assert.True((await Make().VerifyAsync(outcome.PreRestoreBackupId, default)).Valid);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Observed_game_session_stops_restore_even_when_gaming_mode_is_off(bool afterFirstWrite)
+    {
+        var backup = await BackupOfSampleAsync(Make());
+        string target = Directory.CreateDirectory(Path.Combine(_root, "PlayniteTarget")).FullName;
+        string settings = Path.Combine(target, "settings.ini");
+        string profile = Path.Combine(Directory.CreateDirectory(Path.Combine(target, "slot1")).FullName, "profile.dat");
+        await File.WriteAllTextAsync(settings, "earlier-settings");
+        await File.WriteAllTextAsync(profile, "earlier-profile");
+        var service = Make();
+        bool GameRunning() => afterFirstWrite
+            ? File.ReadAllText(settings) == "saves=true"
+            : Directory.EnumerateDirectories(target, ".parux-restore-*").Any();
+
+        var outcome = await service.RestoreAsync(backup.Id, new GameSaveRestoreRequest(target, true), default, GameRunning);
+
+        Assert.False(outcome.Success);
+        Assert.Equal(afterFirstWrite ? 1 : 0, outcome.FilesWritten);
+        Assert.Equal(afterFirstWrite ? "saves=true" : "earlier-settings", File.ReadAllText(settings));
+        Assert.Equal("earlier-profile", File.ReadAllText(profile));
+        Assert.Contains(afterFirstWrite ? "Partial restore" : "No save file was written", outcome.Message);
+        string previous = Assert.IsType<string>(outcome.PreRestoreBackupId);
+        Assert.True((await service.VerifyAsync(previous, default)).Valid);
+        Assert.Empty(Directory.GetDirectories(target, ".parux-restore-*"));
+    }
+
     [Fact]
     public async Task Tampered_archive_is_refused_and_target_untouched()
     {
