@@ -276,6 +276,67 @@ public sealed class GameSaveBackupSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Corrupt_settings_are_not_disabled_and_cannot_trigger_sync_or_clear_conflict_review()
+    {
+        var a = Pc("A");
+        string path = Path.Combine(_root, "A", "game-save-sync.json");
+        const string broken = "{malformed saved configuration";
+        File.WriteAllText(path, broken);
+        var status = a.SyncStatus();
+        Assert.True(status.ConfigurationUnavailable);
+        Assert.False(status.Configured);
+        Assert.Equal("", status.Folder);
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() => a.SyncAsync(default));
+        Assert.Contains("saved sync settings", failure.Message);
+        Assert.Throws<InvalidDataException>(() => a.SyncConflicts());
+        Assert.Equal(broken, File.ReadAllText(path));
+        Assert.False(Directory.Exists(Path.Combine(_root, "A", "backups")));
+
+        string chosen = Mirror();
+        Assert.True(a.SetSyncFolder(chosen).Configured); // explicit owner recovery
+        Assert.Equal(chosen, a.SyncStatus().Folder);
+        Assert.False(a.SyncStatus().ConfigurationUnavailable);
+    }
+
+    [Fact]
+    public void A_directory_at_the_settings_path_is_unavailable_not_disabled()
+    {
+        var a = Pc("A");
+        Directory.CreateDirectory(Path.Combine(_root, "A", "game-save-sync.json"));
+        Assert.True(a.SyncStatus().ConfigurationUnavailable);
+    }
+
+    [Fact]
+    public void Missing_settings_are_distinct_from_an_invalid_path_or_oversized_saved_settings()
+    {
+        var a = Pc("A");
+        string path = Path.Combine(_root, "A", "game-save-sync.json");
+        Assert.False(a.SyncStatus().ConfigurationUnavailable);
+        File.WriteAllText(path, """{"Folder":"relative/path"}""");
+        Assert.True(a.SyncStatus().ConfigurationUnavailable);
+
+        string chosen = Mirror();
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new { Folder = chosen }) + new string(' ', 8192));
+        Assert.True(a.SyncStatus().ConfigurationUnavailable);
+
+        a.SetSyncFolder(null); // explicit owner recovery
+        Assert.False(a.SyncStatus().Configured);
+        Assert.False(a.SyncStatus().ConfigurationUnavailable);
+    }
+
+    [Fact]
+    public void Sync_status_remains_compatible_with_older_payloads()
+    {
+        const string oldPayload = """{"Folder":"","Configured":false}""";
+        var old = System.Text.Json.JsonSerializer.Deserialize<GameSaveSyncStatusDto>(oldPayload)!;
+        Assert.False(old.ConfigurationUnavailable);
+        Assert.Equal(oldPayload, System.Text.Json.JsonSerializer.Serialize(old));
+        var unavailable = old with { ConfigurationUnavailable = true };
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<GameSaveSyncStatusDto>(
+            System.Text.Json.JsonSerializer.Serialize(unavailable))!.ConfigurationUnavailable);
+    }
+
+    [Fact]
     public void The_folder_choice_is_remembered_and_can_be_cleared()
     {
         var a = Pc("A");

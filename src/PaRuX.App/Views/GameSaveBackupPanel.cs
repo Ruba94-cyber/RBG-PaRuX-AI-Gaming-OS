@@ -32,6 +32,7 @@ internal sealed class GameSaveBackupPanel : StackPanel
     private readonly string? _steamAppId;
     private CancellationTokenSource? _operation;
     private bool _busy;
+    private bool _syncConfigured;
     private readonly string? _gameName;
     private readonly string _suffix;
 
@@ -161,7 +162,7 @@ internal sealed class GameSaveBackupPanel : StackPanel
     {
         var result = await GamingOrchestratorClient.Current.GetGameSaveSyncAsync();
         ShowSyncStatus(result.Value);
-        if (result.Value is { Configured: true }) await LoadConflictsAsync();
+        if (_syncConfigured) await LoadConflictsAsync();
     }
 
     /// <summary>Shows each game whose history forked, both sides' details side by side, and three choices. Nothing is deleted by any of them.</summary>
@@ -241,11 +242,19 @@ internal sealed class GameSaveBackupPanel : StackPanel
 
     private void ShowSyncStatus(GameSaveSyncStatusDto? status)
     {
-        bool on = status is { Configured: true };
-        _syncNow.IsEnabled = on && !_busy;
-        _syncStatus.Text = on
-            ? T("Mirroring to: ", "Copia in: ") + status!.Folder
-            : T("No sync folder chosen. Backups stay on this PC only.", "Nessuna cartella scelta. I backup restano solo su questo PC.");
+        _syncConfigured = status is { Configured: true, ConfigurationUnavailable: false };
+        _syncNow.IsEnabled = _syncConfigured && !_busy;
+        if (!_syncConfigured) _conflicts.Children.Clear();
+        _syncStatus.Text = status switch
+        {
+            null => T("Could not check the sync settings. Try reopening this panel.",
+                "Impossibile controllare le impostazioni di sincronizzazione. Prova a riaprire questo pannello."),
+            { ConfigurationUnavailable: true } => T(
+                "The saved sync settings could not be read. Choose the folder again or turn sync off.",
+                "Impossibile leggere le impostazioni salvate. Scegli di nuovo la cartella o disattiva la sincronizzazione."),
+            { Configured: true } => T("Mirroring to: ", "Copia in: ") + status.Folder,
+            _ => T("No sync folder chosen. Backups stay on this PC only.", "Nessuna cartella scelta. I backup restano solo su questo PC.")
+        };
     }
 
     private async Task ChooseSyncFolderAsync()
@@ -283,7 +292,7 @@ internal sealed class GameSaveBackupPanel : StackPanel
 
     private async Task SyncNowAsync()
     {
-        if (_busy) return;
+        if (_busy || !_syncConfigured) return;
         _busy = true;
         _syncNow.IsEnabled = false;
         _syncStatus.Text = T("Syncing…", "Sincronizzazione…");
@@ -292,8 +301,8 @@ internal sealed class GameSaveBackupPanel : StackPanel
             var result = await GamingOrchestratorClient.Current.RunGameSaveSyncAsync();
             if (!result.Succeeded || result.Value is null)
             {
-                _syncStatus.Text = T("The sync did not run (it is paused while a game is running, or the folder is missing).",
-                    "La sincronizzazione non è partita (è sospesa mentre un gioco è in esecuzione, oppure la cartella manca).");
+                _syncStatus.Text = T("Could not confirm that sync finished. Some backups may already have been copied.",
+                    "Impossibile confermare che la sincronizzazione sia terminata. Alcuni backup potrebbero essere già stati copiati.");
                 return;
             }
             var r = result.Value;
@@ -311,7 +320,7 @@ internal sealed class GameSaveBackupPanel : StackPanel
         finally
         {
             _busy = false;
-            _syncNow.IsEnabled = true;
+            _syncNow.IsEnabled = _syncConfigured;
         }
     }
 

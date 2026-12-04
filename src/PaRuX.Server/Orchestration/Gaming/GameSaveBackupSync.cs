@@ -18,22 +18,49 @@ public sealed partial class GameSaveBackupService
 
     private sealed record SyncConfig(string? Folder);
 
-    /// <summary>The folder chosen for mirroring, or empty when none is set.</summary>
+    private const int MaxSyncConfigBytes = 8192; // The stored folder is at most 1024 characters, even when JSON escaped.
+    private const string SyncConfigUnavailable = "PaRuX could not read the saved sync settings. Choose the folder again or explicitly turn sync off.";
+
+    /// <summary>Report an unavailable saved configuration separately from intentionally disabled sync.</summary>
     public GameSaveSyncStatusDto SyncStatus()
     {
-        string? folder = ReadSyncConfig();
-        return new GameSaveSyncStatusDto(folder ?? string.Empty, folder is not null);
+        try
+        {
+            string? folder = ReadSyncConfig();
+            return new GameSaveSyncStatusDto(folder ?? string.Empty, folder is not null);
+        }
+        catch (InvalidDataException)
+        {
+            return new GameSaveSyncStatusDto(string.Empty, false) { ConfigurationUnavailable = true };
+        }
     }
 
     private string? ReadSyncConfig()
     {
         try
         {
-            if (!File.Exists(SyncConfigPath)) return null;
-            var config = JsonSerializer.Deserialize<SyncConfig>(File.ReadAllText(SyncConfigPath));
-            return string.IsNullOrWhiteSpace(config?.Folder) ? null : config!.Folder;
+            string path = SyncConfigPath;
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(path); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                throw new InvalidDataException(SyncConfigUnavailable);
+            using var stream = OpenScopedRegularFile(path);
+            byte[] configBytes = new byte[MaxSyncConfigBytes + 1];
+            int length = stream.ReadAtLeast(configBytes, configBytes.Length, throwOnEndOfStream: false);
+            if (length == configBytes.Length) throw new InvalidDataException(SyncConfigUnavailable);
+
+            var config = JsonSerializer.Deserialize<SyncConfig>(configBytes.AsSpan(0, length));
+            if (config?.Folder is not { Length: > 0 and <= 1024 } folder || !Path.IsPathFullyQualified(folder) || folder.Any(char.IsControl))
+                throw new InvalidDataException(SyncConfigUnavailable);
+            return folder;
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return null; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
+        {
+            // Callers get a fixed recovery message, not parser text or a filesystem path.
+            throw new InvalidDataException(SyncConfigUnavailable);
+        }
     }
 
     /// <summary>Choose (or clear, with an empty path) the mirror folder. The folder must exist and must not overlap the managed backup directory.</summary>

@@ -34,7 +34,12 @@ public sealed record GameSaveRestorePlanDto(string Id, bool Ok, string Message, 
 public sealed record GameSaveRestoreResultDto(string Id, bool Success, string Message, int FilesWritten, string? PreRestoreBackupId);
 
 /// <summary>The folder (cloud-synced, NAS or USB) the save backups are mirrored to; empty when none is chosen.</summary>
-public sealed record GameSaveSyncStatusDto(string Folder, bool Configured);
+public sealed record GameSaveSyncStatusDto(string Folder, bool Configured)
+{
+    /// <summary>The saved configuration could not be read or validated; this is not the same as disabled.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ConfigurationUnavailable { get; init; }
+}
 
 /// <summary>Choose the mirror folder; an empty path turns mirroring off.</summary>
 public sealed record GameSaveSyncFolderRequest(string? Folder);
