@@ -1,5 +1,12 @@
 # Current test results
 
+## 2026-12-04: GPU scheduling writer identity and pre-cancelled admission
+
+- .NET 10 Release Linux, isolated network namespace: **14 PASS, 0 FAIL** in each of 23 runs. Compiled the actual MediaExecutionCoordinator with all test bodies from its three scheduling fixtures using a standalone runner with no VSTest. Focused build: no warnings or errors.
+- Baseline produced 10 PASS / 4 FAIL in the same runner. The fix preserves reader concurrency, queued writer priority, transitions from a chat reader, and maintenance admission, while refusing non-owning releases and pre-cancelled reservations.
+- These tests use actual managed scheduling and no GPU or external worker. Native GPU, full Server build, UI and Native Windows acceptance **NOT RUN**.
+
+
 ## 2026-12-04: Corporate fallback ownership and Stop
 
 - .NET 10 Release Linux, isolated network namespace: **9 PASS, 0 FAIL** in each of three runs. Compiled the exact Runtime Manager text-role orchestration and both exact fallback selector methods with deterministic test adapters. Healthy ownership kept the expected alternate; stops and three points of writer loss never dispatched. Build: 0 warnings, 0 errors in the focused harness.

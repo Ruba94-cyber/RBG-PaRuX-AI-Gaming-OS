@@ -77,7 +77,7 @@ public sealed class MediaExecutionCoordinator
     }
 
     private readonly object _gate = new();
-    private string? _activeMediaOwner;
+    private Lease? _activeMediaLease;
     private DateTime? _activeMediaSinceUtc;
     private int _waitingMedia;
     private int _activeText;
@@ -92,6 +92,7 @@ public sealed class MediaExecutionCoordinator
         int parked;
         lock (_gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             parked = ParkReader(scope);
             _waitingMedia++;
             SignalStateChangedUnderLock();
@@ -105,14 +106,16 @@ public sealed class MediaExecutionCoordinator
                 Task signal;
                 lock (_gate)
                 {
-                    if (_activeMediaOwner == null && _activeText == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (_activeMediaLease == null && _activeText == 0)
                     {
+                        var lease = new Lease(this, normalized, LeaseKind.Media, scope, parked);
                         _waitingMedia--;
-                        _activeMediaOwner = normalized;
+                        _activeMediaLease = lease;
                         _activeMediaSinceUtc = DateTime.UtcNow;
                         acquired = true;
                         SignalStateChangedUnderLock();
-                        return new Lease(this, normalized, LeaseKind.Media, scope, parked);
+                        return lease;
                     }
                     signal = _stateChanged.Task;
                 }
@@ -144,15 +147,15 @@ public sealed class MediaExecutionCoordinator
         string normalized = ValidateOwner(owner);
         lock (_gate)
         {
-            if (_activeMediaOwner != null || _activeText != 0 || _waitingMedia != 0)
+            if (_activeMediaLease != null || _activeText != 0 || _waitingMedia != 0)
             {
                 lease = null;
                 return false;
             }
 
-            _activeMediaOwner = normalized;
-            _activeMediaSinceUtc = DateTime.UtcNow;
             lease = new Lease(this, normalized, LeaseKind.Media);
+            _activeMediaLease = lease;
+            _activeMediaSinceUtc = DateTime.UtcNow;
             SignalStateChangedUnderLock();
             return true;
         }
@@ -166,7 +169,8 @@ public sealed class MediaExecutionCoordinator
             Task signal;
             lock (_gate)
             {
-                if (_activeMediaOwner == null && _waitingMedia == 0)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_activeMediaLease == null && _waitingMedia == 0)
                 {
                     _activeText++;
                     ChangeScopeReaders(CurrentScope.Value, 1);
@@ -185,7 +189,8 @@ public sealed class MediaExecutionCoordinator
         int parked;
         lock (_gate)
         {
-            if (_activeMediaOwner == null && _waitingMedia == 0) return;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_activeMediaLease == null && _waitingMedia == 0) return;
             parked = ParkReader(scope);
             SignalStateChangedUnderLock();
         }
@@ -196,7 +201,8 @@ public sealed class MediaExecutionCoordinator
                 Task signal;
                 lock (_gate)
                 {
-                    if (_activeMediaOwner == null && _waitingMedia == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (_activeMediaLease == null && _waitingMedia == 0)
                     {
                         RestoreReader(scope, parked);
                         parked = 0;
@@ -218,7 +224,7 @@ public sealed class MediaExecutionCoordinator
         lock (_gate)
         {
             return new Status(
-                _activeMediaOwner,
+                _activeMediaLease?.Name,
                 _activeMediaSinceUtc,
                 _waitingMedia,
                 _activeText);
@@ -227,24 +233,24 @@ public sealed class MediaExecutionCoordinator
 
     internal bool IsCurrentMediaWriter(Lease? lease, string ownerPrefix)
     {
-        if (lease == null
-            || !ReferenceEquals(lease.Coordinator, this)
-            || lease.Kind != LeaseKind.Media)
-            return false;
+        if (lease == null) return false;
 
+        // Owner labels are used for diagnostics, not authority. Check the exact
+        // live object and disposal state under the same gate as grant/release.
         lock (_gate)
-            return _activeMediaOwner != null
-                && string.Equals(_activeMediaOwner, lease.Name, StringComparison.Ordinal)
-                && _activeMediaOwner.StartsWith(ownerPrefix, StringComparison.Ordinal);
+            return ReferenceEquals(_activeMediaLease, lease)
+                && ReferenceEquals(lease.Coordinator, this)
+                && lease.Name.StartsWith(ownerPrefix, StringComparison.Ordinal);
     }
 
-    private void Release(LeaseKind kind, ContextScope? scope, int parked)
+    private void Release(Lease lease, ContextScope? scope, int parked)
     {
         lock (_gate)
         {
-            if (kind == LeaseKind.Media)
+            if (lease.Kind == LeaseKind.Media)
             {
-                _activeMediaOwner = null;
+                if (!ReferenceEquals(_activeMediaLease, lease)) return;
+                _activeMediaLease = null;
                 _activeMediaSinceUtc = null;
                 RestoreReader(scope, parked);
             }
@@ -306,7 +312,7 @@ public sealed class MediaExecutionCoordinator
         public void Dispose()
         {
             MediaExecutionCoordinator? owner = Interlocked.Exchange(ref _owner, null);
-            owner?.Release(_kind, _scope, _parked);
+            owner?.Release(this, _scope, _parked);
         }
 
         public ValueTask DisposeAsync()
