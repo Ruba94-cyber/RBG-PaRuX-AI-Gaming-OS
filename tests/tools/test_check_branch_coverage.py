@@ -1,3 +1,5 @@
+from decimal import localcontext
+from hashlib import sha256
 import importlib.util
 from pathlib import Path
 import unittest
@@ -22,7 +24,22 @@ class BranchCoverageEvidenceTests(unittest.TestCase):
     def test_rounded_value_is_not_a_pass(self):
         actual = CHECKER.evaluate(report(899999, 1000000))
         self.assertEqual(actual["status"], "FAIL")
-        self.assertEqual(actual["percent"], "90.00")
+        self.assertEqual(actual["percent"], "89.99")
+
+    def test_complete_value_is_reserved_for_complete_coverage(self):
+        actual = CHECKER.evaluate(report(999999, 1000000), 90)
+        self.assertEqual(actual["status"], "PASS")
+        self.assertEqual(actual["percent"], "99.99")
+        self.assertEqual(CHECKER.evaluate(report(10, 10))["percent"], "100.00")
+
+    def test_display_and_receipt_do_not_depend_on_ambient_decimal_precision(self):
+        data = report(4013, 5213)
+        with localcontext() as context:
+            context.prec = 2
+            actual = CHECKER.evaluate(data)
+        self.assertEqual("76.98", actual["percent"])
+        self.assertEqual("FAIL", actual["status"])
+        self.assertEqual(sha256(data).hexdigest(), actual["reportSha256"])
 
     def test_untrusted_display_branch_rate_does_not_override_real_counts(self):
         self.assertEqual(CHECKER.evaluate(report(45, 50), 91)["status"], "FAIL")

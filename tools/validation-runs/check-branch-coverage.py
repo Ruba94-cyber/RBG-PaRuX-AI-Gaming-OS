@@ -5,7 +5,7 @@ A coverage report does not prove which requirements were exercised. An honest
 gate also needs a passing test report and the matching source/scope.
 """
 import argparse
-from decimal import Decimal
+from hashlib import sha256
 import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -32,11 +32,15 @@ def evaluate(cobertura, minimum=90):
         raise ValueError("invalid Cobertura evidence") from error
     if not 0 < total or not 0 <= covered <= total:
         raise ValueError("invalid or empty branch denominator")
+    # Report a lower bound at two decimals; never show the threshold for a
+    # failure, or 100% for incomplete coverage. Use exact integer arithmetic.
+    hundredths = covered * 10_000 // total
     return {
+        "reportSha256": sha256(cobertura).hexdigest(),
         "scope": "numeric branch coverage only",
         "branchesCovered": covered,
         "branchesTotal": total,
-        "percent": str((Decimal(covered) * 100 / Decimal(total)).quantize(Decimal("0.01"))),
+        "percent": f"{hundredths // 100}.{hundredths % 100:02d}",
         "minimumPercent": minimum,
         "status": "PASS" if covered * 100 >= minimum * total else "FAIL",
     }

@@ -118,7 +118,9 @@ lifecycle evidence, not to the release overall.
 Generate a Cobertura report from the explicitly declared critical source
 scope with a pinned [Coverlet console](https://www.nuget.org/packages/coverlet.console/10.1.0).
 Run `python3 tools/validation-runs/check-branch-coverage.py <coverage.xml>`
-to check the default 90% branch target from covered/total counts. This check
+to check the default 90% branch target from covered/total counts. The displayed
+percentage is truncated to two decimal places, the verdict uses exact integer
+counts, and the JSON includes the SHA-256 of the input bytes. This check
 does not identify the instrumented source or certify test success: pair it with
 an exact source revision, instrumentation scope, and passing TRX evidence.
 Keep raw results local; paths and test details may be sensitive.
