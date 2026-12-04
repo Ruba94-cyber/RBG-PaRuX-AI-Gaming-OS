@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 import subprocess
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location("parux_shards", Path(__file__).with_name("run.py"))
@@ -167,6 +168,23 @@ class ShardEvidence(unittest.TestCase):
                 self.assertEqual(location.parent, root.resolve())
                 self.assertFalse(location.is_relative_to(home.parent.resolve()))
                 self.assertEqual(location.stat().st_mode & 0o777, 0o700)
+
+    def test_harness_declares_all_tool_update_and_telemetry_opt_outs(self):
+        with patch.dict(os.environ, {
+            "POWERSHELL_TELEMETRY_OPTOUT": "0",
+            "POWERSHELL_UPDATECHECK": "Default",
+            "VSTEST_TELEMETRY_OPTEDIN": "1",
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "0",
+        }):
+            environment = shards.harness_env(Path("/software/dotnet"), Path(self.temp.name), Path("/checkout"))
+        self.assertEqual({
+            "POWERSHELL_TELEMETRY_OPTOUT": "1",
+            "POWERSHELL_UPDATECHECK": "Off",
+            "VSTEST_TELEMETRY_OPTEDIN": "0",
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        }, {key: environment.get(key) for key in (
+            "POWERSHELL_TELEMETRY_OPTOUT", "POWERSHELL_UPDATECHECK",
+            "VSTEST_TELEMETRY_OPTEDIN", "DOTNET_CLI_TELEMETRY_OPTOUT")})
 
     def make_mvc_checkout(self):
         repo = Path(self.temp.name) / "mvc"

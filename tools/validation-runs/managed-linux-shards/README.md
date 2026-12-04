@@ -49,6 +49,12 @@ validating the manifest, the runner sets ASP.NET Core's explicit, per-assembly
 content-root settings from the verified checkout to prevent accidental
 content-root fallback. Inherited overrides are not used.
 
+Each isolated profile also explicitly disables .NET CLI and PowerShell
+telemetry, [PowerShell update notifications](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_update_notifications),
+and [VSTest's telemetry opt-in](https://github.com/microsoft/vstest/blob/main/src/vstest.console/TestPlatformHelpers/TestRequestManager.cs).
+These settings are defense in depth, not proof of denied egress anywhere in
+the process tree.
+
 Use this tool on an approved offline execution host: these checks protect
 the MVC source-content binding, not a general filesystem or network sandbox
 for arbitrary test code. They do not certify unrelated dependencies or

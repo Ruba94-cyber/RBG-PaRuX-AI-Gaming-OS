@@ -234,6 +234,8 @@ def harness_env(dotnet, phase, repo, pwsh_profile=None):
             "PATH": search_path, "DOTNET_ROOT": str(dotnet.parent),
             "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_PROCESSOR_COUNT": "2",
             "DOTNET_CLI_UI_LANGUAGE": "en-US", "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE": "true",
+            "POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off",
+            "VSTEST_TELEMETRY_OPTEDIN": "0",
             "DOTNET_GENERATE_ASPNET_CERTIFICATE": "0", "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "0",
             "MSBUILDDISABLENODEREUSE": "1", "LC_ALL": "C.UTF-8", "TZ": "UTC"}
 
