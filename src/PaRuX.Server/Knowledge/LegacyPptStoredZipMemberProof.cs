@@ -16,6 +16,8 @@ internal readonly record struct LegacyPptRootZipHeaders(bool Deflated, bool NewR
 /// <summary>In-memory admission for a single ordinary root .ppt in a classic STORED or exact DEFLATED ZIP. No path access.</summary>
 internal static class LegacyPptStoredZipMemberProof
 {
+    private const ushort Utf8NameFlag = 0x0800;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     internal const int MaximumMemberBytes = 64 * 1024;
     internal static bool SupportsDeflateRuntime => Environment.Version.Major == 10;
     private const int MaxName = 120, LocalSize = 30, CentralSize = 46, EndSize = 22;
@@ -34,7 +36,7 @@ internal static class LegacyPptStoredZipMemberProof
         var status = LocateCentral(source[endOffset..], endOffset, out int centralOffset);
         if (status != LegacyPptStoredZipStatus.Proven) return status;
         var central = source[centralOffset..endOffset];
-        status = AdmitCentral(central, out ushort method, out int nameLength, out _);
+        status = AdmitCentral(central, out ushort method, out int nameLength, out _, out string? utf8Name);
         if (status != LegacyPptStoredZipStatus.Proven) return status;
         int headerLength = LocalSize + nameLength;
         if (centralOffset < headerLength || !LocalMatches(source[..headerLength], central, centralOffset))
@@ -45,7 +47,7 @@ internal static class LegacyPptStoredZipMemberProof
         byte[]? owned = method == 0 ? body.ToArray() : ExpandExactFrame(body, (int)U32(central, 24), ct);
         if (owned is null || Crc32(owned, ct) != U32(central, 16)) return LegacyPptStoredZipStatus.Invalid;
         ct.ThrowIfCancellationRequested();
-        proof = new(Encoding.ASCII.GetString(central[CentralSize..]), owned);
+        proof = new(utf8Name ?? Encoding.ASCII.GetString(central[CentralSize..]), owned);
         return LegacyPptStoredZipStatus.Proven;
     }
 
@@ -68,7 +70,7 @@ internal static class LegacyPptStoredZipMemberProof
         Span<byte> central = stackalloc byte[endOffset - centralOffset];
         stream.Position = centralOffset;
         stream.ReadExactly(central);
-        if (AdmitCentral(central, out ushort method, out int nameLength, out bool newRootName) != LegacyPptStoredZipStatus.Proven ||
+        if (AdmitCentral(central, out ushort method, out int nameLength, out bool newRootName, out _) != LegacyPptStoredZipStatus.Proven ||
             centralOffset < LocalSize + nameLength) return null;
         Span<byte> local = stackalloc byte[LocalSize + nameLength];
         stream.Position = 0;
@@ -92,17 +94,18 @@ internal static class LegacyPptStoredZipMemberProof
     }
 
     private static LegacyPptStoredZipStatus AdmitCentral(ReadOnlySpan<byte> central, out ushort method, out int nameLength,
-        out bool newRootName)
+        out bool newRootName, out string? utf8Name)
     {
         method = 0;
         nameLength = 0;
         newRootName = false;
+        utf8Name = null;
         if (U32(central, 0) != 0x02014B50) return LegacyPptStoredZipStatus.Invalid;
 
         ushort creator = U16(central, 4), needed = U16(central, 6), flags = U16(central, 8);
         method = U16(central, 10);
         if ((creator >> 8) != 3 || (creator & 0xFF) is not (10 or 20) || needed is not (10 or 20) ||
-            flags is not (0 or 0x0800) || method is not (0 or 8) ||
+            flags is not (0 or Utf8NameFlag) || method is not (0 or 8) ||
             (method == 8 && (needed != 20 || !SupportsDeflateRuntime)) ||
             U16(central, 30) != 0 || U16(central, 32) != 0 || U16(central, 34) != 0 || U16(central, 36) != 0 ||
             U32(central, 42) != 0)
@@ -116,7 +119,7 @@ internal static class LegacyPptStoredZipMemberProof
         if (nameLength > MaxName) return LegacyPptStoredZipStatus.LimitReached;
         if (central.Length != CentralSize + nameLength) return LegacyPptStoredZipStatus.Invalid;
         var name = central[CentralSize..];
-        if (!IsCanonicalName(name, out newRootName)) return LegacyPptStoredZipStatus.Unsupported;
+        if (!IsCanonicalName(name, flags == Utf8NameFlag, out newRootName, out utf8Name)) return LegacyPptStoredZipStatus.Unsupported;
 
         uint length = U32(central, 24), compressed = U32(central, 20);
         if (length > MaximumMemberBytes || compressed > MaximumMemberBytes) return LegacyPptStoredZipStatus.LimitReached;
@@ -197,21 +200,27 @@ internal static class LegacyPptStoredZipMemberProof
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    private static bool IsCanonicalName(ReadOnlySpan<byte> name, out bool newRootName)
+    private static bool IsCanonicalName(ReadOnlySpan<byte> name, bool hasUtf8Flag, out bool newRootName, out string? utf8Name)
     {
         newRootName = false;
-        // Match only the ASCII extension case-insensitively. Preserve the original bytes for
-        // local/central matching and citations; this is not a filesystem name normalizer.
-        if (name.Length < 5 || !IsLetterOrDigit(name[0]) || name[^5] is (byte)' ' or (byte)'.'
+        utf8Name = null;
+        // Match only the ASCII extension case-insensitively. Preserve raw local/central
+        // name bytes and the original name for citations; never normalize a source coordinate.
+        if (name.Length < 5 || name[^5] is (byte)' ' or (byte)'.'
             || name[^4] != (byte)'.' || (name[^3] | 0x20) != 'p' || (name[^2] | 0x20) != 'p'
             || (name[^1] | 0x20) != 't')
             return false;
+        if (name[0] < 0x80 && !IsAsciiLetterOrDigit((char)name[0])) return false;
         bool previousDot = false, newPunctuation = false;
         foreach (byte value in name[..^4])
         {
-            if (!IsLetterOrDigit(value) &&
-                value is not ((byte)'_' or (byte)'-' or (byte)' ' or (byte)'.' or (byte)'(' or (byte)')'))
-                return false;
+            if (value >= 0x80)
+            {
+                if (!hasUtf8Flag || !TryReadWesternLatinName(name, out utf8Name)) return false;
+                newRootName = true;
+                return true;
+            }
+            if (!IsAsciiLetterOrDigit((char)value) && !IsNamePunctuation((char)value)) return false;
             // Version separators are allowed, but not empty dot-separated parts.
             if (value == (byte)'.' && previousDot) return false;
             previousDot = value == (byte)'.';
@@ -221,8 +230,34 @@ internal static class LegacyPptStoredZipMemberProof
         return true;
     }
 
-    private static bool IsLetterOrDigit(byte value) =>
-        value is >= (byte)'A' and <= (byte)'Z' or >= (byte)'a' and <= (byte)'z' or >= (byte)'0' and <= (byte)'9';
+    private static bool TryReadWesternLatinName(ReadOnlySpan<byte> name, out string? utf8Name)
+    {
+        utf8Name = null;
+        string exact;
+        try { exact = StrictUtf8.GetString(name); }
+        catch (DecoderFallbackException) { return false; }
+        // Byte budget already applied. Allow a small Western Latin alphabet without combining
+        // marks, controls, alternate separators or script confusables from other alphabets.
+        if (!IsAsciiLetterOrDigit(exact[0]) && !IsWesternLatinLetter(exact[0])) return false;
+        bool previousDot = false;
+        foreach (char value in exact.AsSpan(0, exact.Length - 4))
+        {
+            if (!IsAsciiLetterOrDigit(value) && !IsWesternLatinLetter(value) && !IsNamePunctuation(value)) return false;
+            if (value == '.' && previousDot) return false;
+            previousDot = value == '.';
+        }
+        if (!exact.IsNormalized(NormalizationForm.FormC)) return false;
+        utf8Name = exact;
+        return true;
+    }
+
+    private static bool IsWesternLatinLetter(char value) =>
+        value is >= 'À' and <= 'Ö' or >= 'Ø' and <= 'ö' or >= 'ø' and <= 'ÿ' or 'Œ' or 'œ' or 'Ÿ';
+
+    private static bool IsAsciiLetterOrDigit(char value) =>
+        value is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9';
+
+    private static bool IsNamePunctuation(char value) => value is '_' or '-' or ' ' or '.' or '(' or ')';
 
     private static uint Crc32(ReadOnlySpan<byte> bytes, CancellationToken ct)
     {

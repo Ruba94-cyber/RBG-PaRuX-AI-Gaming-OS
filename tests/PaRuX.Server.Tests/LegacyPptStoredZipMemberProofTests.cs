@@ -91,12 +91,13 @@ public sealed class LegacyPptStoredZipMemberProofTests
 
     internal static byte[] WriteZip(string name, byte[] payload, uint attrs = Regular, ushort creator = 0x0314,
         ushort method = 0, ushort flags = 0, string? localName = null, uint? declared = null, string? secondName = null,
-        byte[]? wire = null, uint? declaredCrc = null)
+        byte[]? wire = null, uint? declaredCrc = null, Encoding? nameEncoding = null)
     {
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
-        byte[] centralName = Encoding.ASCII.GetBytes(name), local = Encoding.ASCII.GetBytes(localName ?? name);
-        byte[] second = secondName is null ? [] : Encoding.ASCII.GetBytes(secondName);
+        nameEncoding ??= Encoding.ASCII;
+        byte[] centralName = nameEncoding.GetBytes(name), local = nameEncoding.GetBytes(localName ?? name);
+        byte[] second = secondName is null ? [] : nameEncoding.GetBytes(secondName);
         wire ??= payload;
         uint crc = declaredCrc ?? Crc(payload), size = declared ?? (uint)payload.Length;
         uint compressed = method == 0 ? size : (uint)wire.Length;
