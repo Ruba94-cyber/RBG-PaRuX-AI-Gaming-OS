@@ -26,6 +26,12 @@ product behavior are not covered. The inventory and advisory-response JSON
 SHA-256 values are `6a504102c94ac95c1907660a83842f94e8cc13c0d13bda36a957362f26dc0c4b`
 and `a62b4ec39be947d867834d660688870e3701931f79be557ec5966b07f4139a9c`.
 
+A separate [offline NuGet declaration receipt](../tools/validation-runs/DOTNET-RUNTIME-DECLARATIONS.md#optional-offline-nuget-license-declarations)
+is tied to the 36 selected managed Linux runtime declarations by exact hash.
+It reports 30 declared expressions, 5 license-file indicators, and one
+missing direct declaration. No license file was opened, no private feed
+contacted and no deployed package retention or legal compliance inferred.
+
 ### Earlier dependency checks
 
 On exact `7dd7bbb496c851948bf6d5c6bacb76e19700ed44`, the local .NET SDK

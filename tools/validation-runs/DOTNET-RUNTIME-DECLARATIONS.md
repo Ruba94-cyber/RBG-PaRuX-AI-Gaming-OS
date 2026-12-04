@@ -40,3 +40,31 @@ No Windows packages or runtime were exercised.
 | Managed host DLL | `c280b402ea9ea6f0dd66d2d995daf894ea65ff8df266da6a9fc066d27a2c0baa` |
 | Generated dependency manifest | `8d88421e4f4188b630875548a4a3fb6eb5e47f15955399654bf08febc4e09df5` |
 | Scoped declaration report | `bb3075853fe7f46c995271203c8a07def753317e85ba68c6ab18f3868a480ad2` |
+
+## Optional offline NuGet license declarations
+
+On a host supporting no-follow directory descriptor opens (verified on
+Linux), point the tool at the exact declaration report and an allowed local
+NuGet cache. The independently expected report hash is required.
+
+```sh
+python3 -B tools/validation-runs/inventory-nuget-license-declarations.py \
+  --runtime-declaration-receipt LOCAL_DOTNET_DECLARATIONS_JSON \
+  --receipt-sha256 EXPECTED_RECEIPT_SHA256 \
+  --nuget-cache PATH_TO_APPROVED_LOCAL_NUGET_CACHE > local-nuget-licenses.json
+```
+
+This reads only bounded selected `.nuspec` metadata using no-follow
+descriptor opens, with exact package coordinates and matched receipt identity.
+It reports a declared expression or that a license file was declared; it
+does not open that file or follow legacy URLs. Unsupported hosts, malformed
+documents and mismatched receipts are refused rather than silently widened.
+Package names and expressions remain local until reviewed for disclosure.
+
+For the above 36 exact Linux runtime declarations, the local fixture found
+**30 declared expressions, 5 license-file declarations, and 1 package
+without a direct declaration**. Independent runs matched byte-for-byte:
+report SHA-256 `474f516ab7d46d7f0c17fef994097a012d39d84efff5ff345198d1c26b1ee5da`.
+All 126 Python tooling tests passed (7 dedicated cases). This does not resolve
+license obligations, license-file contents, packaged payload retention,
+native binaries or the Windows and Corporate distribution inventories.
