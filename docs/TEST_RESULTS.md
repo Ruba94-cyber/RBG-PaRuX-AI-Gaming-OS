@@ -328,3 +328,14 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - Baseline: `600a17ce0f6748be2713e91554852a3dd2533b67`. Five focused assertions failed on the baseline: the commit refusal overstated exhaustion and quoted the total footprint as the file size; strict and physical refusals misstated the reserve; a generic estimate was labelled as a 2K adaptive decision.
 - Corrected sources: dependency-free Release build of the production planner and memory budget with zero compiler warnings/errors, then **33 passed / 0 failed** assertions in an isolated Linux network namespace. The actual admission decisions, operating system settings and choice of model are unchanged. Checked strict versus dynamic profiles, unavailable commit telemetry, mapped versus private estimates and message consistency.
 - Added matching xUnit coverage; the standard xUnit runner and native Windows/Corporate acceptance were **NOT RUN**. This does not refresh the critical coverage, package, or Windows validation gates.
+
+### Gaming download resume after worker cleanup (2026-12-04)
+
+- On baseline `2a49ab4c62c146f327da8dbf56e0ba63d59c8c52`, a controlled transfer reproduced the missed resume: Gaming ended and automatic resume ran while the interrupted transport still owned its worker slot, so the transfer remained paused after cleanup (3 control cases passed, 1 regression failed).
+- The source-linked Release build and isolated Linux harness, using the production queue/HTTP logic and in-process transfer fixtures, passed **15 worker-lifetime cases in each of 3 runs**. A late Gaming-only interruption retries once after release with exact output bytes; no restart occurs with auto-resume off, an owner pause, or a new active game.
+- Source-linked build: 0 errors, 1 CS0649 warning because the external torrent transport was not part of this harness. Native Windows, real torrent/external network transfers, package acceptance, and the standard xUnit host were **NOT RUN**.
+
+### Related previous changes, scoped evidence
+
+- `600a17ce0f6748be2713e91554852a3dd2533b67`: two inert managed worker fixtures reproduced a blocked send after definitive worker failure; after the fix, 21 source-linked no-egress assertions passed. No native worker process or decoder ran; the production isolated decoder is not activated.
+- `2a49ab4c62c146f327da8dbf56e0ba63d59c8c52`: nine Windows-only declarations no longer return success immediately on Linux. Exact diff reversal confirmed no change to the Windows assertions; a Linux reflection probe of the production discovery attribute reported all nine explicit skip reasons. No xUnit job or native test ran, and historical counts are not recomputed.

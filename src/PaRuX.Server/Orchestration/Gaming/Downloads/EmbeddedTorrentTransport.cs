@@ -62,7 +62,7 @@ internal sealed class EmbeddedTorrentTransport : IGameDownloadTransport, IDispos
             throw new GameDownloadException("The integrated engine accepts only magnets and local .torrent files.");
         if (_peerTransferFixture is not null && job.Kind != GameDownloadKinds.TorrentFile)
             throw new GameDownloadException("The peer fixture accepts only local torrent metadata.");
-        if (PaRuX.Contracts.CorporateMode.IsActive || _gamingActive() || context.GamingActive())
+        if (PaRuX.Contracts.CorporateMode.IsActive || context.GamingActive() || _gamingActive())
             throw new OperationCanceledException("Gaming or Corporate Lite disabled torrent transfers.");
         GameDownloadManager.EnsureSafeDownloadPaths(job);
         string staging = StagingPath(job);
@@ -129,7 +129,7 @@ internal sealed class EmbeddedTorrentTransport : IGameDownloadTransport, IDispos
             }
 
             stop.Token.ThrowIfCancellationRequested();
-            if (_gamingActive() || context.GamingActive()) throw new OperationCanceledException(stop.Token);
+            if (context.GamingActive() || _gamingActive()) throw new OperationCanceledException(stop.Token);
             if (context.FreeBytes(job.Directory) < metadata.Size + GameDownloadManager.FreeSpaceMarginBytes)
                 throw new GameDownloadException("Not enough free space for this torrent.");
 
@@ -161,7 +161,7 @@ internal sealed class EmbeddedTorrentTransport : IGameDownloadTransport, IDispos
                     }.ToSettings()).ConfigureAwait(false);
                     requestedRate = newRate;
                 }
-                if (_gamingActive() || context.GamingActive())
+                if (context.GamingActive() || _gamingActive())
                     throw new OperationCanceledException(stop.Token);
                 if (manager.State == TorrentState.Error)
                     throw new GameDownloadException("The embedded BitTorrent engine stopped because of a transfer error.");
@@ -173,7 +173,7 @@ internal sealed class EmbeddedTorrentTransport : IGameDownloadTransport, IDispos
             // Stop seeding before copying the completed file or constructing its ZIP archive.
             await manager.StopAsync(StopDeadline).ConfigureAwait(false);
             stop.Token.ThrowIfCancellationRequested();
-            if (_gamingActive() || context.GamingActive())
+            if (context.GamingActive() || _gamingActive())
                 throw new OperationCanceledException(stop.Token);
             if (metadata.Files.Count == 1)
                 await CopyVerifiedFileAsync(context, staging, metadata, stop.Token).ConfigureAwait(false);

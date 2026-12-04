@@ -47,6 +47,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
     private int _maxConcurrent = 2;
     private long _maxFileBytes = DefaultMaxFileBytes;
     private bool _disposed;
+    private object _gamingResumeSignal = new();
 
     public GameDownloadManager(LocalRuntimeService runtime, ExternalTorrentClientTransport torrent)
         : this(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(20) })
@@ -362,6 +363,9 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             // Shutdown or a new Gaming entry can race the check before the queue lock.
             // Neither admits a worker or changes the durable pause reason.
             if (_disposed || _gamingActive()) return Task.FromResult(0);
+            // The leave-Gaming call can arrive while a transport is still unwinding.
+            // Remember it without redispatching that job until its worker releases ownership.
+            _gamingResumeSignal = new object();
             var paused = _entries.Where(e => e.State == GameDownloadStates.Paused && !e.UserPause).ToList();
             foreach (GameDownloadJob e in paused) { e.State = GameDownloadStates.Queued; e.Reason = null; }
             Pump();
@@ -410,15 +414,28 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         string? externalPause = null;
         bool eligibleHttpInterruption = false;
         bool directHttpResume;
+        object? observedGamingSignal = null;
+        bool ObserveGaming()
+        {
+            if (!_gamingActive()) return false;
+            lock (_gate)
+            {
+                // Inactive reads stay lock-free during normal transfers. Bind a confirmed
+                // Gaming interruption to the current resume signal under the queue lock.
+                if (!_gamingActive()) return false;
+                observedGamingSignal = _gamingResumeSignal;
+                return true;
+            }
+        }
         lock (_gate) directHttpResume = _httpRetryPaused.ContainsKey(e);
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (_gamingActive())
+            if (ObserveGaming())
                 throw new OperationCanceledException("Gaming started before the download worker ran.");
             for (int attempt = 0; ; attempt++)
             {
-                try { await TransferAsync(e, directHttpResume, ct).ConfigureAwait(false); break; }
+                try { await TransferAsync(e, directHttpResume, ObserveGaming, ct).ConfigureAwait(false); break; }
                 catch (HttpRequestException) when (attempt < _retryDelays.Length && !ct.IsCancellationRequested)
                 { await Task.Delay(_retryDelays[attempt], ct).ConfigureAwait(false); }
                 catch (IOException) when (attempt < _retryDelays.Length && !ct.IsCancellationRequested && !DiskIsFull(e))
@@ -516,6 +533,13 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
                         _httpRetryPaused[e] = interrupted;
                     e.UserPause = true;
                     e.Reason = "Paused while a game is running. Click Resume afterwards to continue.";
+                }
+                else if (!e.UserPause && observedGamingSignal is { } blockedAt &&
+                    !ReferenceEquals(_gamingResumeSignal, blockedAt) && !_gamingActive())
+                {
+                    // The approved resume already ran, but could not yet see this job as paused.
+                    e.State = GameDownloadStates.Queued;
+                    e.Reason = null;
                 }
                 else e.Reason = e.UserPause ? "Paused by you." : "Paused while a game is running.";
             }
@@ -689,10 +713,11 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
 
     // ------------------------------------------------------------------ transfer
 
-    private async Task TransferAsync(GameDownloadJob e, bool directHttpResume, CancellationToken ct)
+    private async Task TransferAsync(GameDownloadJob e, bool directHttpResume,
+        Func<bool> observeGaming, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (_gamingActive())
+        if (observeGaming())
             throw new OperationCanceledException("Gaming disabled new download disk and network work.");
         EnsureSafeDownloadPaths(e);
         IGameDownloadTransport transport = e.ChosenTransport ??
@@ -706,7 +731,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             : _maxFileBytes;
         var context = new GameDownloadTransferContext
         {
-            Job = e, GamingActive = _gamingActive, FreeBytes = _freeBytes, MaxFileBytes = maxBytes,
+            Job = e, GamingActive = observeGaming, FreeBytes = _freeBytes, MaxFileBytes = maxBytes,
             Throttle = _limiter.WaitAsync,
             NetworkBytesPerSecond = () => _limiter.CurrentLimit,
             Report = (done, total) =>
@@ -743,7 +768,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         EnsureSafeDownloadPaths(e);
         if (new FileInfo(e.PartPath).Length > maxBytes)
             throw new GameDownloadException("The file is larger than the allowed maximum.");
-        string sha = await HashFileAsync(e.PartPath, _gamingActive, ct).ConfigureAwait(false);
+        string sha = await HashFileAsync(e.PartPath, observeGaming, ct).ConfigureAwait(false);
         if (directHttpResume && !string.Equals(sha, directDigest, StringComparison.Ordinal))
             throw new GameDownloadException("The resumed file changed before publication. PaRuX kept the file without publishing it.");
         if (e.ExpectedSha256 is not null && !string.Equals(sha, e.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
@@ -757,7 +782,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
-            if (_disposed || e.State == GameDownloadStates.Cancelled || e.UserPause || _gamingActive())
+            if (_disposed || e.State == GameDownloadStates.Cancelled || e.UserPause || observeGaming())
                 throw new OperationCanceledException("Download publication was interrupted.");
             EnsureSafeDownloadPaths(e);
             string finalPath = UniquePath(e.FinalPath);

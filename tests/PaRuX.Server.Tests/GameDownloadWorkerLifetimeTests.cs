@@ -186,6 +186,67 @@ public sealed class GameDownloadWorkerLifetimeTests : IDisposable
         Assert.Equal(DrainableHandler.Payload, await File.ReadAllBytesAsync(Path.Combine(_root, "next.bin")));
     }
 
+    [Theory]
+    [InlineData(true, false, false, GameDownloadStates.Completed)]
+    [InlineData(false, false, false, GameDownloadStates.Paused)]
+    [InlineData(true, true, false, GameDownloadStates.Paused)]
+    [InlineData(true, false, true, GameDownloadStates.Paused)]
+    public async Task Gaming_exit_during_worker_cleanup_preserves_resume_policy(
+        bool automaticResume, bool ownerPaused, bool newGame, string expectedState)
+    {
+        int gaming = 0;
+        var transport = new LateGamingTransport();
+        using var manager = new GameDownloadManager(new HttpClient(),
+            () => Volatile.Read(ref gaming) != 0, _ => long.MaxValue, historyPath: null,
+            retryDelays: [], httpTransportOverride: transport) { MaxConcurrent = 1 };
+        var job = manager.Enqueue(Request("one", "late.bin"));
+        await transport.Entered.Task.WaitAsync(Wait);
+        Volatile.Write(ref gaming, 1);
+        transport.CheckGaming.TrySetResult();
+        await transport.ObservedGaming.Task.WaitAsync(Wait);
+        if (ownerPaused) Assert.True(manager.Pause(job.Id));
+        Volatile.Write(ref gaming, 0);
+        if (automaticResume) Assert.Equal(0, await manager.ResumeGamingPausedAsync(default));
+        if (newGame) Volatile.Write(ref gaming, 1);
+        Assert.Equal(1, transport.Attempts);
+        transport.Release.TrySetResult();
+
+        Assert.True(await manager.WhenIdleAsync(Wait));
+        Assert.Equal(expectedState, manager.List().Single(x => x.Id == job.Id).State);
+        Assert.Equal(expectedState == GameDownloadStates.Completed ? 2 : 1, transport.Attempts);
+        string published = Path.Combine(_root, "late.bin");
+        if (expectedState == GameDownloadStates.Completed)
+            Assert.Equal(DrainableHandler.Payload, await File.ReadAllBytesAsync(published));
+        else
+            Assert.False(File.Exists(published));
+    }
+
+    private sealed class LateGamingTransport : IGameDownloadTransport
+    {
+        internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource CheckGaming = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource ObservedGaming = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _attempts;
+        internal int Attempts => Volatile.Read(ref _attempts);
+
+        public async Task FetchAsync(GameDownloadTransferContext context, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref _attempts) == 1)
+            {
+                Entered.TrySetResult();
+                await CheckGaming.Task.WaitAsync(Wait);
+                if (!context.GamingActive()) throw new InvalidOperationException("The test expected Gaming Mode.");
+                ObservedGaming.TrySetResult();
+                await Release.Task.WaitAsync(Wait);
+                throw new OperationCanceledException(ct);
+            }
+            await File.WriteAllBytesAsync(context.Job.PartPath, DrainableHandler.Payload, ct);
+        }
+
+        public Task AbandonAsync(GameDownloadJob job, CancellationToken ct) => Task.CompletedTask;
+    }
+
     private sealed class FailingFirstTransport(bool invalidFormat) : IGameDownloadTransport
     {
         internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
