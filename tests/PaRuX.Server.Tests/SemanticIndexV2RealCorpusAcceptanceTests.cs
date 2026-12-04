@@ -74,11 +74,11 @@ public sealed class SemanticIndexV2RealCorpusAcceptanceTests
 
     private const int TopK = 10;
 
-    [Fact]
+    [BenchmarkOptInFact("PARUX_BIC10_CORPUS_ROOT", requireValueOne: false)]
     public void Real_repository_history_incremental_equals_full_rebuild_with_measured_retrieval_quality()
     {
         string? corpusRoot = Environment.GetEnvironmentVariable("PARUX_BIC10_CORPUS_ROOT");
-        if (string.IsNullOrWhiteSpace(corpusRoot)) return;
+        Assert.False(string.IsNullOrWhiteSpace(corpusRoot), "A real pinned corpus directory is required.");
         string? evidenceDir = Environment.GetEnvironmentVariable("PARUX_BIC10_EVIDENCE");
         var results = new List<object>();
 

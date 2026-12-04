@@ -16,15 +16,19 @@ namespace PaRuX.Server.Tests;
 /// </summary>
 public sealed class SemanticIndexV2ScaleAcceptanceTests
 {
-    [Theory]
-    [InlineData(1_000)]
-    [InlineData(10_000)]
-    [InlineData(50_000)]
-    public void Incremental_churn_matches_full_rebuild_after_restart_at_scale(int fileCount)
-    {
-        if (!string.Equals(Environment.GetEnvironmentVariable("PARUX_RUN_SEMANTIC_SCALE"), "1", StringComparison.Ordinal))
-            return;
+    // Separate facts preserve one discovery and result row per workload even when all
+    // are explicitly skipped. A skipped xUnit v2 theory may collapse the three data rows.
+    [BenchmarkOptInFact("PARUX_RUN_SEMANTIC_SCALE")]
+    public void Incremental_churn_matches_full_rebuild_after_restart_at_1k() => VerifyScale(1_000);
 
+    [BenchmarkOptInFact("PARUX_RUN_SEMANTIC_SCALE")]
+    public void Incremental_churn_matches_full_rebuild_after_restart_at_10k() => VerifyScale(10_000);
+
+    [BenchmarkOptInFact("PARUX_RUN_SEMANTIC_SCALE")]
+    public void Incremental_churn_matches_full_rebuild_after_restart_at_50k() => VerifyScale(50_000);
+
+    private static void VerifyScale(int fileCount)
+    {
         string suffix = fileCount + "-" + Guid.NewGuid().ToString("N");
         string stateDir = Path.Combine(Path.GetTempPath(), "parux-semantic-scale-state-" + suffix);
         string repoDir = Path.Combine(Path.GetTempPath(), "parux-semantic-scale-repo-" + suffix);

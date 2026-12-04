@@ -9,7 +9,7 @@ namespace PaRuX.Server.Tests;
 
 /// <summary>
 /// BIC-10 opt-in benchmark: a deterministic 50,000-file synthetic repository (C#, Python, TypeScript, Go,
-/// Java in equal parts). Set PARUX_BENCH_50K=1 to run it; the default suite returns immediately.
+/// Java in equal parts). Set PARUX_BENCH_50K=1 to run it; the default suite reports it as skipped.
 /// Numbers (initial index time, incremental sync time, retrieval precision@k on planted symbols, managed
 /// memory) are written to the test output only. The test asserts correctness of counts, not speed, so it
 /// can never turn a measurement into a claim.
@@ -27,12 +27,9 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
     public SemanticIndexV2MultiLanguage50kBenchmark(ITestOutputHelper output) => _output = output;
 
-    [Fact]
+    [BenchmarkOptInFact("PARUX_BENCH_50K")]
     public void Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers()
     {
-        if (!string.Equals(Environment.GetEnvironmentVariable("PARUX_BENCH_50K"), "1", StringComparison.Ordinal))
-            return;
-
         string suffix = Guid.NewGuid().ToString("N");
         string stateDir = Path.Combine(Path.GetTempPath(), "parux-bench50k-state-" + suffix);
         string repoDir = Path.Combine(Path.GetTempPath(), "parux-bench50k-repo-" + suffix);
