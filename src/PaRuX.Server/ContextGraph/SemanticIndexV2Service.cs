@@ -11,7 +11,7 @@ namespace PaRuX.Server.ContextGraph;
 /// the repository graph. Project/config files are indexed as file evidence even when the heuristic
 /// symbol extractor has no language-specific parser for them.
 /// </summary>
-public sealed class SemanticIndexV2Service
+public sealed partial class SemanticIndexV2Service
 {
     private static readonly object Gate = new();
     // Endpoint requests construct separate services. Pin an in-process ownership entry only while
