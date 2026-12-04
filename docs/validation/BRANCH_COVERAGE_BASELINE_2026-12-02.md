@@ -487,3 +487,32 @@ This scoped diagnostic does not certify a candidate or native runtimes.
 | TRX | 8283196b4e9f87171f4f59d6035028e2b814f9436a9d63f7e91548cb0e74553f |
 | Cobertura | fa7913c14002d7bf91758d4a06e09e00dfe2a8c5e7560bb14f0c1604e881c1cf |
 | Numeric gate | fad1f2b9ebb9946d8fb95de6fdc8770339b9934be53087c4b1a356fd68e326ec |
+
+## Exact 4 December broader critical scope, including legacy slide proof
+
+Clean target `9ccb52532c853718f8dba2b0aabafe3cd2190495`. A first build
+while the separate Android lint was active ended with Roslyn exit 137;
+the serialized clean Release build then reported **0 errors and 515
+warning emissions**. The execution environment disconnected during the
+first instrumentation. After restoring the original assembly, an attempted
+rerun passed its tests uninstrumented but had no usable coverage because a
+PDB had been left behind. Neither interruption is counted as coverage.
+
+The valid run used an isolated copy of the exact binaries and matching
+original PDB, leaving the separate broad test run untouched. It retained
+six previous type patterns and added `*LegacyPpt*` plus the new DEFLATE
+fixture case class. **2,131 PASS / 0 FAIL / 6 explicit SKIP** of 2,137.
+**4,013 / 5,213 branches (76.98%)**; Coverlet exited 0, the independent
+90% check exited 1. The broadened denominator is not directly comparable
+to the earlier six-pattern percentages. Neither is candidate acceptance.
+
+| Evidence and verified restored inputs | SHA-256 |
+|---|---|
+| Tests DLL | cc275a0701d915e962339a05577b3152c33343cb2715cde60c99e0dc3e9a3926 |
+| Core DLL | e6833801781127d5003478653f07471896908368f2f42526c2cf3b45b8af9c84 |
+| Matching Core PDB | 7d8fd8a975ccd28474f7bd1920088feac44c5677a11a14ba98fdcae62ecb8591 |
+| Filter | e872329662c79c1e7fe5ff91dd1103f2c123b5ad28b8601f0b78a93642c9cdd3 |
+| MVC manifest | 88b40f9af452465ddb688dc783c710ecea7fe64cadc8e504be42885d8aa31261 |
+| TRX | 33972eb754d02e14e563ecaf6822beb267289c21686bfca19db4f14833c1dbcf |
+| Cobertura | 846ea3aaba48bf5a0fd07ae6509bb1e001fc8ce791487e15c8bbaf3cf71295eb |
+| Numeric gate | dc02f69d0adc865e1fe01f82e86ecf8f26ca391d57a0fc1278c172fbdae05548 |
