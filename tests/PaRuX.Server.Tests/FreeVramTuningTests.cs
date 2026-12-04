@@ -169,7 +169,7 @@ public sealed class FreeVramTuningTests
     }
 
     [Fact]
-    public async Task A_sample_started_before_the_transition_never_repopulates_the_cache_afterwards()
+    public async Task A_sample_started_before_the_transition_is_not_returned_to_either_caller()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -191,10 +191,10 @@ public sealed class FreeVramTuningTests
         provider.Invalidate();                       // game exits mid-sample
         freeMib = 15000;
         release.SetResult();
-        Assert.Equal(1024, (await stale)!.Devices[0].MemoryFreeMib);   // the in-flight caller keeps its own answer
+        Assert.Null(await stale);                                     // no admission may reuse a pre-transition sample
 
         GpuPerformanceTelemetrySnapshot? next = await provider.GetSnapshotAsync(CancellationToken.None);
-        Assert.Equal(15000, next!.Devices[0].MemoryFreeMib);           // but nobody else is handed it
+        Assert.Equal(15000, next!.Devices[0].MemoryFreeMib);           // next observation belongs to the new GPU state
         Assert.Equal(2, calls);
     }
 

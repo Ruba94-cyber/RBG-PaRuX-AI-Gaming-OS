@@ -45,16 +45,12 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
     /// <summary>Invalidates the process-wide sample (Gaming transitions).</summary>
     internal static void InvalidateShared() => SharedInstance.Invalidate();
 
-    private long _generation;
+    // Keep the invalidation identity and its sample in one immutable cell. A
+    // separate version check followed by a write can race with Invalidate().
+    private sealed record CacheState(GpuPerformanceTelemetrySnapshot? Snapshot);
 
     /// <inheritdoc />
-    public void Invalidate()
-    {
-        // The generation also stops a refresh that started before the transition from re-publishing
-        // its (pre-transition) sample after this call.
-        Interlocked.Increment(ref _generation);
-        Volatile.Write(ref _cached, null);
-    }
+    public void Invalidate() => Interlocked.Exchange(ref _cache, new CacheState(null));
 
     private readonly Func<CancellationToken, Task<List<GpuPerformanceTelemetryDto>>> _query;
     private readonly Func<DateTime> _utcNow;
@@ -64,7 +60,7 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
     private int _adapterFailureReported;
     private Task<IReadOnlyList<GpuAdapterMemorySample>>? _adapterSampleInFlight;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
-    private GpuPerformanceTelemetrySnapshot? _cached;
+    private CacheState _cache = new(null);
     private int _backgroundRefreshPending;
 
     internal CachedGpuPerformanceTelemetrySnapshotProvider(
@@ -83,16 +79,14 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
 
     public async Task<GpuPerformanceTelemetrySnapshot?> GetSnapshotAsync(CancellationToken ct)
     {
-        GpuPerformanceTelemetrySnapshot? cached = Volatile.Read(ref _cached);
-        if (IsCachedSampleFresh(cached, _utcNow())) return Clone(cached!);
+        ct.ThrowIfCancellationRequested();
+        if (TryReadFresh(Volatile.Read(ref _cache)) is { } cached) return cached;
 
         await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            cached = Volatile.Read(ref _cached);
-            DateTime now = _utcNow();
-            if (IsCachedSampleFresh(cached, now)) return Clone(cached!);
-            long generation = Interlocked.Read(ref _generation);
+            if (TryReadFresh(Volatile.Read(ref _cache)) is { } refreshed) return refreshed;
+            CacheState observed = Volatile.Read(ref _cache);
 
             // DXGI/PDH sampling runs in parallel with nvidia-smi and is bounded separately, so a slow
             // or hung sampler can neither age the NVIDIA sample nor block this snapshot.
@@ -120,10 +114,13 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
                 ObservedUtc: _utcNow(),
                 Devices: devices.Select(Clone).ToArray(),
                 AdapterMemory: adapterMemory);
-            // A sample taken across an Invalidate() belongs to the previous GPU state: serve it to this
-            // caller but do not let it become the cache the next decision reads.
-            if (Interlocked.Read(ref _generation) == generation) Volatile.Write(ref _cached, snapshot);
-            return Clone(snapshot);
+            ct.ThrowIfCancellationRequested();
+            // The refresh lease makes this worker the only publisher; replacing the exact
+            // observed cell atomically rules out a transition before either publication or use.
+            var updated = new CacheState(snapshot);
+            if (!ReferenceEquals(Interlocked.CompareExchange(ref _cache, updated, observed), observed))
+                return null;
+            return CopyIfCurrent(updated, snapshot);
         }
         finally
         {
@@ -182,7 +179,8 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
     public Task<GpuPerformanceTelemetrySnapshot?> GetLatestForResourceGuardAsync(CancellationToken ct)
     {
         if (ct.IsCancellationRequested) return Task.FromCanceled<GpuPerformanceTelemetrySnapshot?>(ct);
-        GpuPerformanceTelemetrySnapshot? cached = Volatile.Read(ref _cached);
+        CacheState observed = Volatile.Read(ref _cache);
+        GpuPerformanceTelemetrySnapshot? cached = observed.Snapshot;
         if (cached == null || !IsSampleWithinMaximumAge(cached, _utcNow()))
         {
             ScheduleBackgroundRefresh();
@@ -190,7 +188,9 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
         }
 
         if (!IsCachedSampleFresh(cached, _utcNow())) ScheduleBackgroundRefresh();
-        return Task.FromResult<GpuPerformanceTelemetrySnapshot?>(Clone(cached));
+        GpuPerformanceTelemetrySnapshot? copy = CopyIfCurrent(observed, cached);
+        if (copy is null) ScheduleBackgroundRefresh();
+        return Task.FromResult(copy);
     }
 
     private void ScheduleBackgroundRefresh()
@@ -204,6 +204,17 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
         try { await GetSnapshotAsync(CancellationToken.None).ConfigureAwait(false); }
         catch { }
         finally { Volatile.Write(ref _backgroundRefreshPending, 0); }
+    }
+
+    private GpuPerformanceTelemetrySnapshot? TryReadFresh(CacheState observed) =>
+        observed.Snapshot is { } sample && IsCachedSampleFresh(sample, _utcNow())
+            ? CopyIfCurrent(observed, sample)
+            : null;
+
+    private GpuPerformanceTelemetrySnapshot? CopyIfCurrent(CacheState observed, GpuPerformanceTelemetrySnapshot sample)
+    {
+        GpuPerformanceTelemetrySnapshot copy = Clone(sample);
+        return ReferenceEquals(Volatile.Read(ref _cache), observed) ? copy : null;
     }
 
     private bool IsCachedSampleFresh(GpuPerformanceTelemetrySnapshot? snapshot, DateTime now)
