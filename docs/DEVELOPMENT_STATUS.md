@@ -5,8 +5,11 @@ Current checkpoint: 2026-12-04. Evidence is tied to the revision or matched chan
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
 [gap register](MASTER_GAP_REGISTER.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The historical reconciliation currently contains 669 input rows, of which 516 await current
-review. Inputs overlap and include non-requirements; they are not a completion denominator.
+The 4 December native-acceptance reconciliation snapshot reviewed 13 more historical
+rows: 10 remain blocked and three open. Of the 669 historical inputs, 499 still
+await review. Inputs overlap and include non-requirements; this is audit review,
+not release progress or a count of missing functions. Use
+`python3 tools/export-gap-audit.py --summary` for current counts.
 
 | Area | Verified this cycle | Remaining gate |
 |---|---|---|

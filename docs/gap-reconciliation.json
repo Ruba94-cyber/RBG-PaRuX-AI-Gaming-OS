@@ -1097,5 +1097,96 @@
     "review_commit": "f737cad5d04802315166cfd663fe591ae840a358",
     "evidence": "The archived 4.3.0 receipt describes 319 synthetic files, not acceptance for the current candidate. Current PRX-COR-002 still lacks the exact package and clean native host evidence.",
     "next_action": "Run strict offline acceptance with exact current package on clean non-admin Windows, preserving model-bearing RAG, document counts, recovery and policy results as candidate evidence."
+  },
+  {
+    "id": "AUD-20261201-b04db494b14d0b56",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "StreamingDisplayChoice and PlayniteClient build the opted-in display payload with StableId and known displays. StreamingModeService and DisplayChangeJournal handle the separate streaming transaction. PRX-GAM-010 records a scoped managed run, not a physical display or Sunshine pass.",
+    "next_action": "On the authorized Gaming host, verify selected-display start/decline, reconnect, stop and restore on real multi-monitor HDR/SDR output and Sunshine."
+  },
+  {
+    "id": "AUD-20261201-3e81aa35781f75c4",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "PadActionModel and PadActionEngine include OSK, hotkey, launch and close actions; PadActionTests exist. The historic code claim does not prove that the configured mappings emit only during the correct active context on a physical pad.",
+    "next_action": "On Windows, exercise physical OSK, hotkey, explicitly chosen launch and double-press close; verify no side effects with Gaming disabled or an unintended window selected."
+  },
+  {
+    "id": "AUD-20261201-0b7a01a2ecce7098",
+    "status": "OPEN",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "The canonical plan records published signed v4.8.0 and v4.9.0. That historical asset evidence binds the old package bytes; the current evidence draft has no candidate SHA or package acceptance. This row does not certify current MSI, Corporate or Android.",
+    "next_action": "Track current MSI lifecycle, Corporate restricted host, physical Android pairing and multi-GPU as independent candidate acceptance checks; preserve prior assets only as verified prior-version input where applicable."
+  },
+  {
+    "id": "AUD-20261201-6af0ccc10a247ffc",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "The execution plan records a historical Corporate Lite and CUDA pass on the development PC, explicitly leaving warm ComfyUI eviction partial. Current Corporate package tooling requires an exact SHA and native host, and it does not certify current GPU or real sign-in from that report.",
+    "next_action": "Run exact Corporate ZIP on a restricted clean host, real ComfyUI GPU warm-state eviction during handoff, and true reboot/sign-in on an authorized disposable Windows installation."
+  },
+  {
+    "id": "AUD-20261201-8cc6a9d655d83b2f",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "This is a historical v4.6.0 non-verification summary rather than eight current code defects. Its AppLocker/EDR, physical phone/pad, multi-GPU and clean installation cases remain distinct; no evidence here makes desktop Linux/macOS supported platforms.",
+    "next_action": "Map retained checks to exact candidate and physical-host lanes. Review platform and 3D viewer applicability separately; keep unapproved scope out of the verified column."
+  },
+  {
+    "id": "AUD-20261201-4a5c9163130acd02",
+    "status": "OPEN",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "build-msix.ps1 retains a separate Store package builder with owner-provided identity. A prior local build or layout smoke is not installed package-identity first-run, WACK or user-visible Store screenshot evidence.",
+    "next_action": "Confirm whether Store delivery belongs to this release candidate or a separate release lane; for MSIX use an authorized isolated native Windows lane for first run, WACK and screenshot checks. Do not change trust or publish."
+  },
+  {
+    "id": "AUD-20261201-9c81c4b34af6aeac",
+    "status": "OPEN",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "The Store builder and the historical full-trust MSIX packaging decision do not represent accepted installed MSIX, WACK or Partner Center delivery. Current pre-signing evidence is for MSI, Corporate ZIP and APK only; it does not silently settle the Store scope.",
+    "next_action": "Preserve the MSIX packaging decision and reuse the native MSIX acceptance lane from AUD-20261201-4a5c9163130acd02. Keep formal submission separately authorized."
+  },
+  {
+    "id": "AUD-20261201-8a3400b542a6b124",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "ConsoleRawPadNavigator and ConsoleNavigationPolicy provide native Console input rules, while Playnite/Aniky remains the chosen fullscreen frontend. Existing managed navigation tests do not establish native focus, TV readability or compatibility with every physical pad.",
+    "next_action": "Verify chosen supported controllers, focus, back/confirm actions, text entry and handoff on the OLED TV with real Playnite/Aniky. Record display scaling and hardware model."
+  },
+  {
+    "id": "AUD-20261201-d48d80017862cdfa",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "The historical startup and first-token observations do not share an exact current candidate and comparable equipment. PRX-PERF-BENCH-OWNER provides owned-process capture guards, not fresh engine performance or a Playnite baseline.",
+    "next_action": "Re-run exact versions with cold-start and warm/idle definitions, identical host and owned-process cleanup; record the raw observations and keep Gaming FPS acceptance separate."
+  },
+  {
+    "id": "AUD-20261201-b6f399f78062aa79",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "The original Playnite and Locally Uncensored comparison was rejected. The scoped PowerShell fixture validates owned child cleanup and foreign listener refusal (43bd354c); it supplies no new measurement for either engine.",
+    "next_action": "Re-measure both on the same host with observed graceful exit and version, workload and sample timing recorded, or report each unmeasured."
+  },
+  {
+    "id": "AUD-20261201-4088578469be71b9",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "The current candidate draft has no native WinUI/MSI UX receipt. Package evidence helpers check installer bytes and lifecycle receipts; they do not supply UI rendering, focus or DPI verification.",
+    "next_action": "Install the exact candidate MSI in a disposable Windows lane and exercise WinUI/FlaUI at 100%, 125% and 150%, with separate 4K/TV and accessibility acceptance as applicable."
+  },
+  {
+    "id": "AUD-20261201-67ef8c74d017250a",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "scripts/test-msi.ps1 now produces version 2 independent clean and upgrade/downgrade receipts; the collector checks exact tested bytes and results. These offline tool tests provide no elevated lifecycle or live feed evidence for a current candidate.",
+    "next_action": "Use separate disposable Windows snapshots with the exact intended previous MSI; verify clean install, upgrade, downgrade refusal, uninstall/reinstall and separately exercise the authorized update feed."
+  },
+  {
+    "id": "AUD-20261201-e6a9303b19b8d06b",
+    "status": "BLOCKED",
+    "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
+    "evidence": "Historical install/uninstall is retained as historical evidence only. The current MSI runner checks observed upgrade, explicit downgrade refusal, state preservation and candidate/previous input identity; the native run remains absent.",
+    "next_action": "Use the same candidate lifecycle lane as AUD-20261201-67ef8c74d017250a and retain both native reports and their exact tested MSI hashes."
   }
 ]
