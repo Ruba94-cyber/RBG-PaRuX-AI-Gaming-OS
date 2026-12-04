@@ -444,7 +444,13 @@ public sealed class BackupService
     // snapshot and possible rollback. Not a public route or a cross-Core lock.
     internal ContextGraphStore.FreshRepoPublication? TryPublishFreshRepoProjection(
         RepoIndexStageEvidence.PreparedRepoProjection prepared, CancellationToken ct)
-        => RepoPublicationAdmission.TryPublish(this, prepared, ct);
+        => RepoPublicationAdmission.Run(this, ct,
+            lease => _contextGraph.TryInsertFreshRepoProjection(lease, prepared, ct));
+
+    internal bool VerifyFreshRepoProjection(RepoIndexStageEvidence.PreparedRepoProjection prepared,
+        string expectedPublicationId, CancellationToken ct) =>
+        RepoPublicationAdmission.Run(this, ct,
+            lease => _contextGraph.VerifyFreshRepoProjection(lease, prepared, expectedPublicationId, ct)) is not null;
 
     internal sealed class RepoPublicationAdmission
     {
@@ -455,14 +461,13 @@ public sealed class BackupService
 
         internal bool IsHeldFor(ContextGraphStore store) => _active && ReferenceEquals(_store, store);
 
-        internal static ContextGraphStore.FreshRepoPublication? TryPublish(BackupService owner,
-            RepoIndexStageEvidence.PreparedRepoProjection prepared, CancellationToken ct)
+        internal static ContextGraphStore.FreshRepoPublication? Run(BackupService owner,
+            CancellationToken ct, Func<RepoPublicationAdmission, ContextGraphStore.FreshRepoPublication?> action)
         {
-            ArgumentNullException.ThrowIfNull(prepared);
             ct.ThrowIfCancellationRequested();
             if (!owner._restoreGate.Wait(0, ct)) return null;
             var admission = new RepoPublicationAdmission(owner._contextGraph);
-            try { return owner._contextGraph.TryInsertFreshRepoProjection(admission, prepared, ct); }
+            try { return action(admission); }
             finally
             {
                 admission._active = false;
