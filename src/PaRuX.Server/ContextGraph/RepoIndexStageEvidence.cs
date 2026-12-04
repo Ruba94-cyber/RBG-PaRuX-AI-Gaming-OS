@@ -204,7 +204,8 @@ internal static class RepoIndexStageEvidence
     // This bounded allowlist is narrower than discovery. Keep additions tied to
     // stage-vs-live parser and topology parity tests, not mere filename support.
     private static bool HasVerifiedStageProjection(string extension) => extension.ToLowerInvariant() is
-        ".cs" or ".ts" or ".js" or ".py" or ".tsx" or ".jsx" or ".java" or ".kt" or ".go";
+        ".cs" or ".ts" or ".js" or ".py" or ".tsx" or ".jsx" or ".java" or ".kt" or ".go" or
+        ".rs" or ".c" or ".h" or ".cpp" or ".hpp";
 
     private static List<CapturedFile> Capture(IReadOnlyList<InputFile> source, CancellationToken ct)
     {
