@@ -46,8 +46,36 @@ public sealed class GameSaveHookPresenterTests
         Assert.DoesNotContain("Restored", GameSaveHookPresenter.RestoreOutcome(failed, false));
         Assert.Contains("Restored 3 files and verified them", GameSaveHookPresenter.RestoreOutcome(ok, false));
         Assert.Contains("copy of the previous files", GameSaveHookPresenter.RestoreOutcome(ok, false));
-        Assert.Contains("no pre-restore copy was needed", GameSaveHookPresenter.RestoreOutcome(okEmpty, false));
+        Assert.Contains("No pre-restore copy was needed", GameSaveHookPresenter.RestoreOutcome(okEmpty, false));
         Assert.Contains("Ripristinati 3 file", GameSaveHookPresenter.RestoreOutcome(ok, true));
+    }
+
+    [Theory]
+    [InlineData(false, "2 files were written", "Check the target folder", "pre-restore backup", "left as they were")]
+    [InlineData(true, "Scritti 2 file", "Controlla la cartella", "copia preventiva", "lasciati come prima")]
+    public void Restore_partial_failure_does_not_claim_rollback(bool italian, string count, string review,
+        string backup, string unsupportedClaim)
+    {
+        var result = new GameSaveRestoreResultDto("id", false, "Save changed", 2, "pre-1");
+        string text = GameSaveHookPresenter.RestoreOutcome(result, italian);
+        Assert.Contains("Save changed", text);
+        Assert.Contains(count, text);
+        Assert.Contains(review, text);
+        Assert.Contains(backup, text);
+        Assert.DoesNotContain(unsupportedClaim, text);
+        Assert.DoesNotContain(backup, GameSaveHookPresenter.RestoreOutcome(result with { PreRestoreBackupId = null }, italian));
+    }
+
+    [Theory]
+    [InlineData(false, "No save files were written", "was empty")]
+    [InlineData(true, "Nessun file di salvataggio è stato scritto", "era vuota")]
+    public void Restore_zero_write_results_do_not_claim_an_empty_folder(bool italian, string zeroWrites, string unsupportedClaim)
+    {
+        var noOp = new GameSaveRestoreResultDto("id", true, "Already matched", 0, null);
+        string text = GameSaveHookPresenter.RestoreOutcome(noOp, italian);
+        Assert.Contains(zeroWrites, text);
+        Assert.DoesNotContain(unsupportedClaim, text);
+        Assert.Contains(zeroWrites, GameSaveHookPresenter.RestoreOutcome(noOp with { Success = false }, italian));
     }
 
     [Fact]

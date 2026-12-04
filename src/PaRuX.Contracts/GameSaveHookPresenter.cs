@@ -37,12 +37,33 @@ public static class GameSaveHookPresenter
 
     public static string RestoreOutcome(GameSaveRestoreResultDto result, bool italian)
     {
+        string backupAvailable = italian
+            ? " La copia preventiva è disponibile tra i backup."
+            : " The pre-restore backup is available among your backups.";
         if (!result.Success)
-            return italian
-                ? "Ripristino non riuscito: " + result.Message + " I file originali sono stati lasciati come prima o ripristinati dalla copia automatica."
-                : "Restore failed: " + result.Message + " The original files were left as they were or put back from the automatic copy.";
+        {
+            string failure = (italian ? "Ripristino non riuscito: " : "Restore failed: ") + result.Message;
+            string detail = result.FilesWritten switch
+            {
+                > 1 => italian ? $" Scritti {result.FilesWritten} file prima dell'interruzione."
+                               : $" {result.FilesWritten} files were written before the restore stopped.",
+                1 => italian ? " Scritto 1 file prima dell'interruzione."
+                             : " 1 file was written before the restore stopped.",
+                0 => italian ? " Nessun file di salvataggio è stato scritto."
+                             : " No save files were written.",
+                _ => string.Empty,
+            };
+            string review = result.FilesWritten != 0
+                ? italian ? " Controlla la cartella di destinazione prima di riprovare."
+                          : " Check the target folder before trying again."
+                : string.Empty;
+            return failure + detail + (result.PreRestoreBackupId is not null ? backupAvailable : string.Empty) + review;
+        }
+        if (result.FilesWritten == 0)
+            return italian ? "Nessun file di salvataggio è stato scritto: la cartella coincide già con il backup."
+                           : "No save files were written: the folder already matched the backup.";
         string safety = result.PreRestoreBackupId is null
-            ? italian ? "La cartella era vuota, nessuna copia preventiva necessaria." : "The folder was empty, so no pre-restore copy was needed."
+            ? italian ? "Non è stata necessaria una copia preventiva." : "No pre-restore copy was needed."
             : italian ? "Copia dei file precedenti salvata tra i backup." : "A copy of the previous files was saved among the backups.";
         return (italian ? $"Ripristinati {result.FilesWritten} file e verificati. " : $"Restored {result.FilesWritten} files and verified them. ") + safety;
     }
