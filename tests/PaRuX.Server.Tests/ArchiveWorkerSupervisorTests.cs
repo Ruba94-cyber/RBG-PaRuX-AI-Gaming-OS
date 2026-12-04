@@ -166,6 +166,52 @@ public sealed class ArchiveWorkerSupervisorTests
         Assert.False(owned.CompletedRequest);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Definitive_worker_failure_cancels_the_blocked_request_before_owned_cleanup(bool nonzeroExit)
+    {
+        using var encoded = new MemoryStream();
+        await ArchiveWorkerProtocol.WriteAsync(encoded, nonzeroExit
+            ? new(ArchiveWorkerStatus.Complete, [new ArchiveWorkerText("inert.txt", "Ordinary fixture")])
+            : new(ArchiveWorkerStatus.Failed, []), default);
+        var supervisor = new ArchiveWorkerSupervisor();
+        InertLease? owned = null;
+        using var caller = new CancellationTokenSource();
+        var launcher = new InertLauncher((identity, handoff, work, deadline) =>
+        {
+            owned = new InertLease(identity, encoded.ToArray(), (stop, cleanup) =>
+            {
+                Assert.True(stop);
+                Assert.True(work.IsCancellationRequested);
+                Assert.Equal(deadline, cleanup);
+                return Task.CompletedTask;
+            }, finishRequest: token => Task.Delay(Timeout.InfiniteTimeSpan, token),
+                exitCode: nonzeroExit ? 7 : 0);
+            Assert.True(handoff.TryTransfer(owned));
+            return Task.FromResult(ArchiveWorkerLaunchOutcome.Transferred);
+        });
+
+        var pending = supervisor.RunAsync(launcher, Fixture, caller.Token);
+        try
+        {
+            var verdict = await pending.WaitAsync(TestDeadline);
+            Assert.Equal(ArchiveWorkerSupervisorStatus.Discarded, verdict.Status);
+            Assert.Empty(verdict.Records);
+            Assert.Equal(1, owned!.CleanupCalls);
+            Assert.False(owned.CompletedRequest);
+            var retry = new InertLauncher((_, _, _, _) => Task.FromResult(ArchiveWorkerLaunchOutcome.RefusedCleanly));
+            Assert.Equal(ArchiveWorkerSupervisorStatus.Discarded,
+                (await supervisor.RunAsync(retry, Fixture, default)).Status);
+            Assert.Equal(1, retry.Calls);
+        }
+        finally
+        {
+            caller.Cancel();
+            await pending.WaitAsync(TestDeadline);
+        }
+    }
+
     [Fact]
     public async Task Cleanup_failure_discards_even_an_exact_complete_reply_and_blocks_another_launch()
     {
@@ -220,7 +266,7 @@ public sealed class ArchiveWorkerSupervisorTests
     }
 
     private sealed class InertLease(Guid identity, byte[] reply, Func<bool, CancellationToken, Task>? clean = null,
-        Func<CancellationToken, Task>? finishRequest = null) : IArchiveWorkerDuplexLease
+        Func<CancellationToken, Task>? finishRequest = null, int exitCode = 0) : IArchiveWorkerDuplexLease
     {
         private readonly InertWritePipe _request = new();
         public Guid Identity { get; } = identity;
@@ -237,7 +283,7 @@ public sealed class ArchiveWorkerSupervisorTests
             CompletedRequest = true;
         }
 
-        public Task<int> WaitForExitAsync(CancellationToken cancellationToken) => Task.FromResult(0);
+        public Task<int> WaitForExitAsync(CancellationToken cancellationToken) => Task.FromResult(exitCode);
 
         public async Task StopAndDisposeAsync(bool stop, CancellationToken cancellationToken)
         {

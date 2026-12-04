@@ -183,6 +183,15 @@ internal sealed class ArchiveWorkerSupervisor
             // other indefinitely. A failure in either first-completed side aborts the attempt.
             Task first = await Task.WhenAny(send, receive).WaitAsync(work).ConfigureAwait(false);
             await first.WaitAsync(work).ConfigureAwait(false);
+            if (ReferenceEquals(first, receive))
+            {
+                var (output, cleanExit) = await receive.WaitAsync(work).ConfigureAwait(false);
+                // A failed terminal response or unsuccessful exit is final, even if the
+                // request writer is still blocked. Let the supervisor cancel that writer
+                // and start owned cleanup without spending the remaining work budget.
+                if (!cleanExit || output is null || output.Status == ArchiveWorkerStatus.Failed)
+                    throw new InvalidDataException("Archive worker ended without an admissible response.");
+            }
             await send.WaitAsync(work).ConfigureAwait(false);
             return await receive.WaitAsync(work).ConfigureAwait(false);
         }
