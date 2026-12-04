@@ -243,6 +243,52 @@ public sealed class ModelHubStartPresenterTests
     }
 
     [Fact]
+    public void Chat_starting_is_not_installing_and_cannot_cancel_an_engine_install()
+    {
+        StartCard card = Card(Engine(state: "chat-starting"), Model(active: "previous-model"), id: "chat");
+        Assert.Equal(StartReadiness.Installing, card.Readiness);
+        Assert.Equal("Starting chat engine…", card.StatusText);
+        Assert.Equal(StartActionKind.None, card.Primary.Kind);
+        Assert.False(card.Primary.Enabled);
+        Assert.Null(card.Progress);
+    }
+
+    [Fact]
+    public void Installed_but_unhealthy_chat_engine_does_not_count_as_ready()
+    {
+        StartCard card = Card(Engine(ready: true, state: "failed"), Model(active: "previous-model"), id: "chat");
+        Assert.Equal(StartReadiness.Problem, card.Readiness);
+        Assert.Equal(StartActionKind.OpenRuntimeSettings, card.Primary.Kind);
+        Assert.Equal(0, ModelHubStartPresenter.Summarize(new[] { card }, false).Ready);
+    }
+
+    [Theory]
+    [InlineData(true, true, true, false, false, StartReadiness.Ready)]
+    [InlineData(true, true, false, false, false, StartReadiness.Problem)]
+    [InlineData(true, true, false, true, false, StartReadiness.Installing)]
+    [InlineData(true, false, false, false, false, StartReadiness.NeedsSetup)]
+    [InlineData(false, true, true, false, false, StartReadiness.Checking)]
+    [InlineData(false, false, false, false, true, StartReadiness.Problem)]
+    [InlineData(true, true, true, false, true, StartReadiness.Problem)]
+    public void Chat_board_gate_depends_on_current_runtime_check_not_loaded_name(
+        bool known, bool installed, bool healthy, bool starting, bool gaming, StartReadiness expected)
+    {
+        StartEngineInput engine = ModelHubStartPresenter.ChatRuntime(known, installed, healthy, starting, gaming, italian: true);
+        StartCard card = Card(engine, Model(active: "previous-model"), "chat", it: true);
+        Assert.Equal(expected, card.Readiness);
+        if (expected != StartReadiness.Ready)
+        {
+            Assert.Equal(StartStepState.Unknown, card.Steps.Last().State);
+            Assert.Equal("Modello caricato non confermato", card.Steps.Last().Detail);
+        }
+        if (gaming)
+        {
+            Assert.Equal("In pausa durante il gioco", card.StatusText);
+            Assert.False(card.Primary.Enabled);
+        }
+    }
+
+    [Fact]
     public void Ready_chat_can_revisit_the_owner_role_panel()
     {
         var card = Card(Engine(ready: true), Model(active: "chat-model"), id: "chat");

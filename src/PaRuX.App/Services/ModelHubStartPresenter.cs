@@ -8,7 +8,7 @@ namespace PaRuX.Services;
 
 public enum StartReadiness { Checking, Ready, NeedsSetup, Installing, Problem }
 
-public enum StartStepState { Unknown, Done, Todo, Running, Queued, Failed, Blocked }
+public enum StartStepState { Unknown, Done, Todo, Running, Queued, Failed, Blocked, Starting }
 
 public enum StartActionKind
 {
@@ -97,6 +97,24 @@ public static class ModelHubStartPresenter
         return new StartSummary(ready, total, line);
     }
 
+    /// <summary>Desktop Chat readiness uses the current runtime check, not installation alone.</summary>
+    internal static StartEngineInput ChatRuntime(bool known, bool installed, bool healthy, bool starting,
+        bool gaming, bool italian)
+    {
+        string title = italian ? "Motore di chat (llama.cpp)" : "Chat engine (llama.cpp)";
+        if (gaming)
+            return new(title, true, false, "blocked", 0, 0, false,
+                italian ? "In pausa durante il gioco" : "Paused for Gaming mode");
+        if (!known)
+            return new(title, false, false, "unknown", 0, 0, false, null);
+        if (starting)
+            return new(title, true, false, "chat-starting", 0, 0, false, null);
+        return new(title, true, installed && healthy, installed && !healthy ? "failed" : "idle",
+            0, 0, false, installed && !healthy
+                ? (italian ? "Controlla lo stato del motore di chat" : "Check the chat engine status")
+                : null);
+    }
+
     /// <summary>A filename from observed runtime state, never from inventory or another role.</summary>
     public static string? LoadedStandardChatModelName(string? activeRole, string? activeModelPath) =>
         string.Equals(activeRole, "standard", StringComparison.OrdinalIgnoreCase)
@@ -127,8 +145,11 @@ public static class ModelHubStartPresenter
         StartEngineInput? e = c.Engine;
         StartModelInput? m = c.Model;
 
-        StartStepState engineState = EngineState(e);
+        bool isChat = c.Id == "chat";
+        StartStepState engineState = EngineState(e, isChat);
         StartStepState modelState = ModelState(m);
+        if (isChat && modelState == StartStepState.Done && engineState != StartStepState.Done)
+            modelState = StartStepState.Unknown; // Do not call a previously observed model loaded without a current engine check.
 
         var steps = new List<StartStep>();
         if (e != null) steps.Add(new StartStep(e.Title, engineState, EngineDetail(c.Id, e, engineState, it)));
@@ -136,7 +157,10 @@ public static class ModelHubStartPresenter
 
         StartStepState[] states = steps.Select(s => s.State).ToArray();
         StartReadiness readiness =
-            states.Length == 0 || states.Any(s => s == StartStepState.Unknown) ? StartReadiness.Checking
+            isChat && engineState is (StartStepState.Failed or StartStepState.Blocked) ? StartReadiness.Problem
+            : engineState == StartStepState.Starting ? StartReadiness.Installing
+            : isChat && engineState == StartStepState.Todo ? StartReadiness.NeedsSetup
+            : states.Length == 0 || states.Any(s => s == StartStepState.Unknown) ? StartReadiness.Checking
             : states.Any(s => s is StartStepState.Blocked or StartStepState.Failed) ? StartReadiness.Problem
             : states.Any(s => s is StartStepState.Running or StartStepState.Queued) ? StartReadiness.Installing
             : states.All(s => s == StartStepState.Done) ? StartReadiness.Ready
@@ -151,6 +175,8 @@ public static class ModelHubStartPresenter
         {
             StartReadiness.Ready => it ? "Pronto" : "Ready",
             StartReadiness.Checking => it ? "Controllo…" : "Checking…",
+            StartReadiness.Installing when engineState == StartStepState.Starting =>
+                it ? "Avvio del motore di chat…" : "Starting chat engine…",
             StartReadiness.Installing => engineState == StartStepState.Queued
                 ? (it ? "In coda…" : "Queued…")
                 : (modelState == StartStepState.Running && engineState != StartStepState.Running
@@ -158,7 +184,7 @@ public static class ModelHubStartPresenter
                         : (it ? "Installazione" : "Installing"))
                     + (progress.HasValue && !indeterminate ? " " + Percent(progress.Value) : "…"),
             StartReadiness.Problem => engineState == StartStepState.Blocked
-                ? (it ? "Non disponibile su questo PC" : "Not available on this PC")
+                ? ((isChat ? e?.Error : null) ?? (it ? "Non disponibile su questo PC" : "Not available on this PC"))
                 : (it ? "Serve attenzione" : "Needs attention"),
             _ => StepsLeft(steps.Count(s => s.State is StartStepState.Todo), it)
         };
@@ -167,18 +193,19 @@ public static class ModelHubStartPresenter
         return new StartCard(c.Id, title, tagline, glyph, readiness, status, steps, primary, secondary, progress, indeterminate);
     }
 
-    private static StartStepState EngineState(StartEngineInput? e)
+    private static StartStepState EngineState(StartEngineInput? e, bool isChat)
     {
         if (e == null) return StartStepState.Done;
         if (!e.Known) return StartStepState.Unknown;
-        if (e.Ready) return StartStepState.Done;
+        if (!isChat && e.Ready) return StartStepState.Done;
         return (e.State ?? string.Empty).ToLowerInvariant() switch
         {
+            "chat-starting" => StartStepState.Starting,
             "running" => StartStepState.Running,
             "queued" or "waiting" => StartStepState.Queued,
             "failed" => StartStepState.Failed,
             "blocked" => StartStepState.Blocked,
-            _ => StartStepState.Todo
+            _ => e.Ready ? StartStepState.Done : StartStepState.Todo
         };
     }
 
@@ -202,7 +229,9 @@ public static class ModelHubStartPresenter
             StartStepState.Failed => string.IsNullOrWhiteSpace(e.Error)
                 ? (it ? "Installazione interrotta" : "Setup stopped")
                 : e.Error!,
-            StartStepState.Blocked => it ? "Non disponibile su questo PC" : "Not available on this PC",
+            StartStepState.Blocked => (id == "chat" ? e.Error : null)
+                ?? (it ? "Non disponibile su questo PC" : "Not available on this PC"),
+            StartStepState.Starting => it ? "Avvio in corso…" : "Starting…",
             StartStepState.Unknown => it ? "Controllo in corso…" : "Checking…",
             _ => id == "chat"
                 ? (it ? "Non ancora configurato" : "Not set up yet")
@@ -219,6 +248,8 @@ public static class ModelHubStartPresenter
             case StartStepState.Running:
                 return (it ? "Download in corso" : "Downloading") + " · " + Percent(m.DownloadProgress);
             case StartStepState.Unknown:
+                if (id == "chat" && !string.IsNullOrWhiteSpace(m.ActiveName))
+                    return it ? "Modello caricato non confermato" : "Loaded model not confirmed";
                 return it ? "Controllo in corso…" : "Checking…";
         }
         if (id == "chat" && m.InstalledAvailable)
@@ -242,6 +273,8 @@ public static class ModelHubStartPresenter
         {
             case StartStepState.Unknown:
                 return (new StartAction(StartActionKind.None, it ? "Controllo…" : "Checking…", false), null);
+            case StartStepState.Starting:
+                return (new StartAction(StartActionKind.None, it ? "Avvio in corso…" : "Starting…", false), null);
             case StartStepState.Running:
                 return (new StartAction(StartActionKind.CancelEngine, it ? "Annulla installazione" : "Cancel installation"), null);
             case StartStepState.Queued:
@@ -254,7 +287,8 @@ public static class ModelHubStartPresenter
                     bool retry = engineState == StartStepState.Failed;
                     if (!EngineInstallsInHub(c.Id))
                         return (new StartAction(StartActionKind.OpenRuntimeSettings,
-                            it ? "Configura il motore di chat" : "Set up the chat engine"), null);
+                            retry ? (it ? "Controlla il motore di chat" : "Check the chat engine")
+                                  : (it ? "Configura il motore di chat" : "Set up the chat engine")), null);
                     string size = e != null ? FormatSize(e.PendingBytes) : string.Empty;
                     string label = retry
                         ? (it ? "Riprova" : "Try again")

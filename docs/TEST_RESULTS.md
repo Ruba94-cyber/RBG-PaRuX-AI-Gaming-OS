@@ -351,3 +351,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On the previous collector, a supplied Corporate PASS could count even when the summary's exact-artifact binding failed or was not confirmed. The report now requires both a PASS binding declaration and exact verification expressed as a JSON Boolean.
 - Optional strict Windows wrapper receipt cross-checks the candidate hash, source commit, run ID and stages against the exact summary SHA-256. A changed, reused, missing or contradictory supplied receipt cannot pass.
 - **31 offline Python tests passed** across the Windows package collector, standalone MSI evidence gate and pre-signing inventory. Inputs were inert bytes and structured fixtures. No real Windows package, installer/uninstaller, native Corporate run, signing or release gate ran.
+
+### Model Hub Desktop Chat readiness (2026-12-04)
+
+- On baseline `c666a3df54b60b4d356ccafda56bbbcf94604a1e`, two new managed card checks reproduced wrong states for an installed-but-failed engine and for a starting engine. The existing 33 policy cases passed.
+- The corrected source-linked Model Hub presenter passed **42 / 42** isolated Linux cases (0 build warnings/errors). Checked healthy, failed, starting, missing, unavailable and Gaming states, both locales, aggregate Ready count and action selection. The Desktop Start view now uses current check flags and does not retain previous positive health or inventory availability after a failed refresh. Roslyn parsed the real view and four structural checks confirmed the new inputs and refresh assignments.
+- Full WinUI build, runtime telemetry on Windows, FlaUI and live local generation **NOT RUN**.

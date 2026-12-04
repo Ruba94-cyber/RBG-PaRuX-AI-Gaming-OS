@@ -197,9 +197,10 @@ namespace PaRuX.Views
                 Task<List<ModelDownloadStatus>?> jobsTask = TryGetStartJobsAsync();
                 Task<List<ManagedModelInfo>?> modelsTask = TryGetStartModelsAsync();
                 await Task.WhenAll(runtimeTask, jobsTask, modelsTask);
-                _startRuntime = runtimeTask.Result ?? _startRuntime;
+                _startRuntime = runtimeTask.Result; // A failed observation is not fresh readiness.
                 if (jobsTask.Result is { } jobs) _downloadJobs = jobs;
-                if (modelsTask.Result is { } models) { _managedModels = models; _startModelsKnown = true; }
+                _startModelsKnown = modelsTask.Result is not null;
+                if (modelsTask.Result is { } models) _managedModels = models;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -256,9 +257,10 @@ namespace PaRuX.Views
             _startMediaOffers.Clear();
 
             // Chat: the text runtime (managed in Settings) plus a GGUF model.
-            var chatEngine = new StartEngineInput(
-                it ? "Motore di chat (llama.cpp)" : "Chat engine (llama.cpp)",
-                runtime != null, runtime?.IsInstalled == true, "idle", 0, 0, false, null);
+            StartEngineInput chatEngine = ModelHubStartPresenter.ChatRuntime(
+                known: runtime != null, installed: runtime?.IsInstalled == true, healthy: runtime?.IsHealthy == true,
+                starting: string.Equals(runtime?.HealthState, "Starting", StringComparison.Ordinal),
+                gaming: GamingManager.Current.IsActive, italian: it);
             result.Add(new StartCapabilityInput("chat", chatEngine, BuildStartTextModel(modelsKnown && _startHubLoaded)));
 
             // Media: engine status from the setup API, model facts from the catalogue.
@@ -519,7 +521,7 @@ namespace PaRuX.Views
                 {
                     StartStepState.Done => StartBrush("SystemFillColorSuccessBrush", Color.FromArgb(255, 80, 200, 120)),
                     StartStepState.Failed or StartStepState.Blocked => StartBrush("SystemFillColorCriticalBrush", Color.FromArgb(255, 240, 90, 90)),
-                    StartStepState.Running or StartStepState.Queued => StartBrush("AccentFillColorDefaultBrush", Color.FromArgb(255, 255, 120, 80)),
+                    StartStepState.Running or StartStepState.Queued or StartStepState.Starting => StartBrush("AccentFillColorDefaultBrush", Color.FromArgb(255, 255, 120, 80)),
                     _ => StartBrush("TextFillColorSecondaryBrush", Color.FromArgb(200, 255, 255, 255))
                 };
                 FrameworkElement glyph = step.State == StartStepState.Todo
@@ -530,7 +532,7 @@ namespace PaRuX.Views
                         Glyph = step.State switch
                         {
                             StartStepState.Done => "",
-                            StartStepState.Running => "",
+                            StartStepState.Running or StartStepState.Starting => "",
                             StartStepState.Queued => "",
                             StartStepState.Failed => "",
                             StartStepState.Blocked => "",
