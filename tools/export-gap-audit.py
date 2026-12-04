@@ -78,12 +78,12 @@ def apply_reconciliations(rows, decisions):
     if not isinstance(decisions, list):
         raise ValueError("Reconciliation ledger must be a list")
     by_id = {row["id"]: row for row in rows}
-    seen = set()
+    updates = {}
     for decision in decisions:
         if not isinstance(decision, dict):
             raise ValueError("Reconciliation decision must be an object")
         key = decision.get("id")
-        if not isinstance(key, str) or key not in by_id or key in seen:
+        if not isinstance(key, str) or key not in by_id or key in updates:
             raise ValueError(f"Unknown or duplicate reconciliation id: {key!r}")
         status, commit, evidence, next_action = (
             decision.get("status"), decision.get("review_commit"), decision.get("evidence"), decision.get("next_action")
@@ -93,9 +93,20 @@ def apply_reconciliations(rows, decisions):
                 not isinstance(evidence, str) or not evidence.strip() or
                 not isinstance(next_action, str) or not next_action.strip()):
             raise ValueError(f"Incomplete or invalid decision for {key}")
-        seen.add(key)
-        by_id[key].update(current_review=status, review_commit=commit, evidence=evidence, next_action=next_action)
+        updates[key] = dict(current_review=status, review_commit=commit, evidence=evidence, next_action=next_action)
+    for key, update in updates.items():
+        by_id[key].update(update)
     return rows
+
+
+def strict_reconciliation_object(pairs):
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            raise ValueError("duplicate JSON property in reconciliation ledger")
+        record[key] = value
+    return record
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -105,11 +116,18 @@ def main():
     parser.add_argument("--reconciliations", type=Path, default=default.with_name("gap-reconciliation.json"))
     parser.add_argument("--summary", action="store_true", help="Show historical counts, not readiness")
     args = parser.parse_args()
-    with args.audit.open(encoding="utf-8") as audit:
-        rows = read_audit(audit)
-    if not args.raw:
-        with args.reconciliations.open(encoding="utf-8") as ledger:
-            apply_reconciliations(rows, json.load(ledger))
+    try:
+        with args.audit.open(encoding="utf-8") as audit:
+            rows = read_audit(audit)
+        if not args.raw:
+            with args.reconciliations.open(encoding="utf-8") as ledger:
+                apply_reconciliations(rows, json.load(ledger, object_pairs_hook=strict_reconciliation_object))
+    except OSError:
+        print("Audit input could not be read.", file=sys.stderr)
+        return 2
+    except (ValueError, RecursionError) as error:
+        print(f"Invalid audit input: {error}", file=sys.stderr)
+        return 2
     if args.summary:
         print(f"Historical rows: {len(rows)} (not deduplicated requirements)")
         counts = Counter(row["audit_status"] for row in rows)
@@ -122,7 +140,8 @@ def main():
         writer = csv.DictWriter(sys.stdout, fieldnames=FIELDS, delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

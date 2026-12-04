@@ -1,10 +1,12 @@
 from collections import Counter
 import csv
+import json
 from io import StringIO
 from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +39,36 @@ class ExportGapAuditTests(unittest.TestCase):
         self.assertTrue(all(row["review_commit"] and row["next_action"] for row in checked))
         with self.assertRaisesRegex(ValueError, "Unknown or duplicate"):
             apply_reconciliations(rows, [{"id": "unknown"}])
+
+    def test_duplicate_status_key_cannot_hide_a_contradictory_decision(self):
+        decisions = json.loads((ROOT / "docs" / "gap-reconciliation.json").read_text(encoding="utf-8"))
+        record = decisions[0]
+        fake = json.dumps(record).replace('"status": ', '"status": "BLOCKED", "status": ', 1)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "ledger.json"
+            path.write_text(f"[{fake}]", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(TOOL), "--reconciliations", str(path), "--summary"],
+                capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(2, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertIn("duplicate JSON property", result.stderr)
+
+    def test_invalid_decision_leaves_all_input_rows_unchanged(self):
+        rows = read_audit([
+            "## Part 1",
+            "| plan line | item | old status | current status | evidence | remaining |",
+            "| 12 | Offline start | PARTIAL | MISSING-CODE | none | native test |",
+        ])
+        decision = {
+            "id": rows[0]["id"], "status": "OPEN", "review_commit": "1" * 40,
+            "evidence": "Known source presence", "next_action": "Verify managed behavior",
+        }
+        original = [row.copy() for row in rows]
+        with self.assertRaisesRegex(ValueError, "duplicate reconciliation id"):
+            apply_reconciliations(rows, [decision, decision])
+        self.assertEqual(original, rows)
 
     def test_summary_warns_before_reporting_counts(self):
         output = subprocess.check_output([sys.executable, str(TOOL), "--summary"], text=True)
