@@ -194,7 +194,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         if (nothingTracked && !_source.AnyProcessNamed(PlayniteGameSessionTracker.PlayniteNames))
         {
             // No Playnite process exists and nothing is tracked, so a full sample could only return "nothing": skip the process table.
-            // Reset drops any per-process cache so no stale id (Windows reuses them) survives into the next real sample.
+            // Reset any pending debounce before the next complete observation.
             _tracker.Reset();
             result = new PlayniteTrackerResult(PlayniteTrackerEvent.None, false, false, Array.Empty<TrackedProcess>(), null);
         }
@@ -294,7 +294,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 _state = "user-override";
                 version = null;
             }
-            tryEnter = _pendingYield && now >= _nextAttempt;
+            tryEnter = _pendingYield && result.Primary is not null && now >= _nextAttempt;
             tryExit = _pendingExit && now >= _nextExitAttempt;
         }
 

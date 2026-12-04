@@ -129,6 +129,26 @@ public sealed class PlayniteSessionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Yield_retry_waits_for_a_currently_confirmed_game()
+    {
+        _target.EnterFailures = 1;
+        _world.Add(200, 100, "game.exe", 10);
+        await Run(10, 14);
+        Assert.Equal(1, _target.EnterCalls);
+        _world.UnreadablePid = 200;
+
+        await Run(15, 45);
+        Assert.Equal(1, _target.EnterCalls);
+        Assert.True(_service.GameRunning);
+        Assert.Equal(0, _target.ExitCalls);
+
+        _world.UnreadablePid = null;
+        await Run(46, 46);
+        Assert.Equal(2, _target.EnterCalls);
+        Assert.Equal("yielded", _service.GetSession().State);
+    }
+
+    [Fact]
     public async Task Unavailable_snapshots_do_not_end_gaming_or_count_toward_exit_grace()
     {
         _world.Add(200, 100, "game.exe", 10);

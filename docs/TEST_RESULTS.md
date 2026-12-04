@@ -1,5 +1,11 @@
 # Current test results
 
+## 2026-12-04: revalidate Playnite game process identity between snapshots
+
+- **66 PASS, 0 FAIL** in each of five scoped .NET 10 Release Linux runs with controlled process observations. Exact old tracker and watcher sources with the new cases: 61 PASS, 5 FAIL. Covered same-name PID turnover, new start debounce, a store launcher's reused child, and unreadable process detail without new ancestry or an AI-yield retry.
+- Live detail is reused only within a sample; an unreadable tracked process preserves an existing Gaming session without becoming a verified primary or parent. Age-based store-child refusal remains tied to that observed process start. This is not a Windows process lease.
+- The source-linked runner does not launch or control processes. It reported one pre-existing unused fixture field warning, zero errors. Full Server build, native Playnite/Toolhelp identity, polling cost and the physical gaming performance gate **NOT RUN**.
+
 ## 2026-12-04: bind frozen release evidence to a reviewed check catalog
 
 - **60 focused Linux tests PASS** across the readiness dashboard (19), gap-audit exporter (6), unique traceability IDs (1), MSI lifecycle evidence (12), Windows package evidence collector (12) and pre-signing inventory (10), in an isolated network namespace. The original CLI accepted a synthetic frozen ledger without an independent catalog; the new regression reproduced that false-ready outcome before the fix.

@@ -10,6 +10,7 @@ internal sealed class FakeProcessWorld : IProcessSnapshotSource
     private readonly Dictionary<int, (ProcEntry Entry, ProcDetail Detail)> _procs = new();
     public int IdentifyCalls;
     public bool SnapshotUnavailable;
+    public int? UnreadablePid;
 
     public FakeProcessWorld Add(int pid, int parent, string name, double startSeconds = 0, bool window = true, string? path = null)
     {
@@ -21,7 +22,7 @@ internal sealed class FakeProcessWorld : IProcessSnapshotSource
     public FakeProcessWorld Remove(params int[] pids) { foreach (int p in pids) _procs.Remove(p); return this; }
     public IReadOnlyList<ProcEntry>? Capture() => SnapshotUnavailable ? null : CapturePresent();
     public IReadOnlyList<ProcEntry> CapturePresent() => _procs.Values.Select(v => v.Entry).ToList();
-    public ProcDetail? Identify(int pid) { IdentifyCalls++; return _procs.TryGetValue(pid, out var v) ? v.Detail : null; }
+    public ProcDetail? Identify(int pid) { IdentifyCalls++; return pid != UnreadablePid && _procs.TryGetValue(pid, out var v) ? v.Detail : null; }
 }
 
 public sealed class PlayniteGameSessionTrackerTests
@@ -237,6 +238,61 @@ public sealed class PlayniteGameSessionTrackerTests
         w.Remove(200).Add(200, 1, "unrelated.exe", 40);
         var r = At(t, w, 41);
         Assert.DoesNotContain(r.Game, g => g.Pid == 200);
+    }
+
+    [Fact]
+    public void Same_name_reuse_by_an_unrelated_process_does_not_keep_gaming_active()
+    {
+        var world = WithPlaynite().Add(200, 100, "game.exe", 10);
+        var tracker = Tracker();
+        Assert.Equal(PlayniteTrackerEvent.Start, Run(tracker, world, 10, 14).Event);
+        world.Add(200, 1, "game.exe", 20); // Simulation: same PID and image, but replacement start time and ancestry.
+        Assert.Empty(At(tracker, world, 20).Game);
+        Assert.Equal(PlayniteTrackerEvent.End, At(tracker, world, 28).Event);
+    }
+
+    [Fact]
+    public void Same_name_relaunch_is_readmitted_with_fresh_start_and_debounce()
+    {
+        var world = WithPlaynite().Add(200, 100, "game.exe", 10);
+        var tracker = Tracker();
+        At(tracker, world, 10);
+        world.Add(200, 100, "game.exe", 14);
+        var replacement = At(tracker, world, 14);
+        Assert.Equal(PlayniteTrackerEvent.None, replacement.Event);
+        Assert.Equal(FakeProcessWorld.T0.AddSeconds(14), replacement.Primary?.StartUtc);
+        Assert.Equal(PlayniteTrackerEvent.Start, At(tracker, world, 18).Event);
+    }
+
+    [Fact]
+    public void Aged_windowless_refusal_does_not_follow_a_reused_launcher_child_pid()
+    {
+        var world = WithPlaynite().Add(150, 1, "steam.exe", 0).Add(200, 150, "game.exe", 10, window: false);
+        var tracker = Tracker();
+        Assert.Empty(At(tracker, world, 131).Game);
+        world.Add(200, 150, "game.exe", 10, window: true);
+        Assert.Empty(At(tracker, world, 132).Game); // Existing generation was already classified as a leftover.
+        world.Add(200, 150, "game.exe", 133, window: true);
+        Assert.Equal(FakeProcessWorld.T0.AddSeconds(133), At(tracker, world, 133).Primary?.StartUtc);
+    }
+
+    [Fact]
+    public void Temporarily_unreadable_tracked_identity_is_not_a_new_ancestor_or_primary()
+    {
+        var world = WithPlaynite().Add(200, 100, "game.exe", 10);
+        var tracker = Tracker();
+        Assert.Equal(PlayniteTrackerEvent.Start, Run(tracker, world, 10, 14).Event);
+        world.Add(210, 200, "helper-game.exe", 20);
+        var gap = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(20),
+            pid => pid == 200 ? null : world.Identify(pid));
+        Assert.True(gap.GameActive);
+        Assert.Null(gap.Primary);
+        Assert.DoesNotContain(gap.Game, game => game.Pid == 210);
+
+        var restored = At(tracker, world, 21);
+        Assert.True(restored.GameActive);
+        Assert.NotNull(restored.Primary);
+        Assert.Contains(restored.Game, game => game.Pid == 210);
     }
 
     [Theory]

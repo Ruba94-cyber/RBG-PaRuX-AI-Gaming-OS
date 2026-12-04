@@ -61,8 +61,7 @@ internal sealed class PlayniteGameSessionTracker
     private readonly TimeSpan _endGrace;
     private readonly int _selfPid;
     private readonly Dictionary<int, TrackedProcess> _tracked = new();
-    private readonly Dictionary<int, ProcDetail> _detailCache = new();
-    private readonly HashSet<int> _rejected = new();
+    private readonly Dictionary<int, DateTime> _agedWindowless = new();
     private DateTime? _candidateSince;
     private DateTime? _endingSince;
     private bool _active;
@@ -88,21 +87,40 @@ internal sealed class PlayniteGameSessionTracker
         var byPid = new Dictionary<int, ProcEntry>();
         foreach (ProcEntry e in table) byPid[e.Pid] = e;
 
-        // Forget everything about processes that are gone, or whose id now belongs to a different program.
-        foreach (int pid in _tracked.Keys.ToArray())
-            if (!byPid.TryGetValue(pid, out ProcEntry? live) ||
-                !string.Equals(BaseName(live.Name), _tracked[pid].Name, StringComparison.OrdinalIgnoreCase))
-                _tracked.Remove(pid);
-        foreach (int pid in _detailCache.Keys.ToArray()) if (!byPid.ContainsKey(pid)) _detailCache.Remove(pid);
-        _rejected.RemoveWhere(pid => !byPid.ContainsKey(pid));
-
+        // A PID or name can survive between snapshots while the process does not.
+        // Cache details and PID-only refusals only within this snapshot.
+        foreach (int missing in _agedWindowless.Keys.Where(pid => !byPid.ContainsKey(pid)).ToArray())
+            _agedWindowless.Remove(missing);
+        var details = new Dictionary<int, ProcDetail?>();
+        var rejected = new HashSet<int>();
+        var confirmed = new HashSet<int>();
         ProcDetail? Detail(int pid)
         {
-            if (_detailCache.TryGetValue(pid, out ProcDetail? cached)) return cached;
-            ProcDetail? d = identify(pid);
-            if (d is not null) _detailCache[pid] = d;
-            return d;
+            if (!details.TryGetValue(pid, out ProcDetail? detail))
+                details[pid] = detail = identify(pid);
+            return detail;
         }
+
+        foreach (var (pid, old) in _tracked.ToArray())
+        {
+            if (!byPid.TryGetValue(pid, out ProcEntry? live) ||
+                !string.Equals(BaseName(live.Name), old.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                _tracked.Remove(pid);
+                continue;
+            }
+
+            var detail = Detail(pid);
+            if (detail is null) continue; // An observation gap cannot prove exit.
+            if (detail.StartUtc != old.StartUtc)
+            {
+                _tracked.Remove(pid);
+                continue;
+            }
+            confirmed.Add(pid);
+        }
+        // A new candidate cannot inherit a prior generation's elapsed debounce.
+        if (confirmed.Count == 0) _candidateSince = null;
 
         // Playnite roots (identity checked against the located installation when we know it).
         var roots = new Dictionary<int, DateTime>();
@@ -122,16 +140,16 @@ internal sealed class PlayniteGameSessionTracker
             grew = false;
             foreach (ProcEntry e in table)
             {
-                if (_tracked.ContainsKey(e.Pid) || _rejected.Contains(e.Pid) || e.Pid == _selfPid || e.Pid <= 4) continue;
+                if (_tracked.ContainsKey(e.Pid) || rejected.Contains(e.Pid) || e.Pid == _selfPid || e.Pid <= 4) continue;
                 string name = BaseName(e.Name);
                 bool parentIsRoot = roots.ContainsKey(e.ParentPid);
-                bool parentTracked = _tracked.TryGetValue(e.ParentPid, out TrackedProcess? parentProc);
+                bool parentTracked = _tracked.TryGetValue(e.ParentPid, out TrackedProcess? parentProc) && confirmed.Contains(e.ParentPid);
                 bool parentIsLauncher = byPid.TryGetValue(e.ParentPid, out ProcEntry? parentEntry) &&
                     LauncherNames.Contains(BaseName(parentEntry.Name)) && !PlayniteNames.Contains(BaseName(parentEntry.Name));
                 if (!parentIsRoot && !parentTracked && !(parentIsLauncher && roots.Count > 0)) continue;
                 if (PlayniteNames.Contains(name)) continue;   // Playnite switching its own mode is not a game
-                if (QuickResumePolicy.IsProtected(name) || name.StartsWith("PaRuX", StringComparison.OrdinalIgnoreCase)) { _rejected.Add(e.Pid); continue; }
-                if (IsHelper(name)) { _rejected.Add(e.Pid); continue; }
+                if (QuickResumePolicy.IsProtected(name) || name.StartsWith("PaRuX", StringComparison.OrdinalIgnoreCase)) { rejected.Add(e.Pid); continue; }
+                if (IsHelper(name)) { rejected.Add(e.Pid); continue; }
 
                 ProcDetail? d = Detail(e.Pid);
                 if (d is null) continue;   // may be a transient failure; judged again on the next sample
@@ -141,34 +159,44 @@ internal sealed class PlayniteGameSessionTracker
                 // time or reject the child permanently; retry on the next sample.
                 if (parentStart is not { } knownParentStart) continue;
                 // Started before its "parent": that id was reused, so this is not a child.
-                if (knownParentStart - d.StartUtc > TimeSpan.FromSeconds(2)) { _rejected.Add(e.Pid); continue; }
+                if (knownParentStart - d.StartUtc > TimeSpan.FromSeconds(2)) { rejected.Add(e.Pid); continue; }
 
                 if (parentIsLauncher && !parentIsRoot && !parentTracked)
                 {
                     // A store launcher's own children are games only when they look like one: a real window, and the game must not
                     // predate the Playnite session it is attributed to. Windowless leftovers are re-judged while young, then ignored.
                     DateTime oldestRoot = roots.Values.Min();
-                    if (d.StartUtc < oldestRoot) { _rejected.Add(e.Pid); continue; }
+                    if (d.StartUtc < oldestRoot) { rejected.Add(e.Pid); continue; }
+                    if (_agedWindowless.TryGetValue(e.Pid, out DateTime ignoredStart))
+                    {
+                        if (ignoredStart == d.StartUtc) { rejected.Add(e.Pid); continue; }
+                        _agedWindowless.Remove(e.Pid);
+                    }
                     if (!d.HasWindow)
                     {
-                        if (nowUtc - d.StartUtc > WindowlessAdoptionLimit) _rejected.Add(e.Pid);
-                        _detailCache.Remove(e.Pid);   // look again: the window usually appears a moment later
+                        if (nowUtc - d.StartUtc > WindowlessAdoptionLimit)
+                        {
+                            _agedWindowless[e.Pid] = d.StartUtc;
+                            rejected.Add(e.Pid);
+                        }
                         continue;
                     }
                 }
                 _tracked[e.Pid] = new TrackedProcess(e.Pid, d.StartUtc, name, d.Path);
+                confirmed.Add(e.Pid);
                 grew = true;
                 if (_tracked.Count >= MaxTracked) break;
             }
         }
 
         List<TrackedProcess> game = _tracked.Values.OrderBy(t => t.StartUtc).ThenBy(t => t.Pid).ToList();
+        var primary = game.FirstOrDefault(process => confirmed.Contains(process.Pid));
         bool anyGame = game.Count > 0;
         PlayniteTrackerEvent ev = PlayniteTrackerEvent.None;
 
         if (!_active)
         {
-            if (anyGame)
+            if (primary is not null)
             {
                 _candidateSince ??= nowUtc;
                 if (nowUtc - _candidateSince.Value >= _startDebounce) { _active = true; _endingSince = null; ev = PlayniteTrackerEvent.Start; }
@@ -189,7 +217,7 @@ internal sealed class PlayniteGameSessionTracker
             }
         }
 
-        return new PlayniteTrackerResult(ev, _active, roots.Count > 0, game, game.FirstOrDefault());
+        return new PlayniteTrackerResult(ev, _active, roots.Count > 0, game, primary);
     }
 
     /// <summary>Keep the last known session; an observation gap cannot complete either debounce.</summary>
@@ -202,7 +230,7 @@ internal sealed class PlayniteGameSessionTracker
     /// <summary>Forget everything (integration switched off or Playnite skipped).</summary>
     public void Reset()
     {
-        _tracked.Clear(); _detailCache.Clear(); _rejected.Clear();
+        _tracked.Clear(); _agedWindowless.Clear();
         _candidateSince = null; _endingSince = null; _active = false;
     }
 }
