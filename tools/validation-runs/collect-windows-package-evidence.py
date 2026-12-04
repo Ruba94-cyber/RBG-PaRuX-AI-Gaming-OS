@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 INVENTORY = runpy.run_path(str(HERE / "inventory-pre-signing-candidate.py"))
 MSI = runpy.run_path(str(HERE / "check-msi-lifecycle-evidence.py"))
 CORPORATE_SCENE = "synthetic-corpus offline package; clean-machine certification is separate"
+CORPORATE_WRAPPER_SCOPE = "strict Windows Corporate synthetic package only"
 CORPORATE_STAGES = (
     "portable_stage_killrecovery",
     "portable_stage_unicode",
@@ -78,6 +79,8 @@ def validate_corporate(report, candidate_zip, revision, cutoff):
     problems = []
     if report.get("status") != "PASS":
         problems.append("Corporate acceptance did not report PASS")
+    if package.get("bindingStatus") != "PASS" or package.get("exactArtifactVerified") is not True:
+        problems.append("Corporate harness did not confirm exact artifact binding")
     if type(report.get("acceptanceFailureCount")) is not int or report["acceptanceFailureCount"] != 0:
         problems.append("Corporate acceptance failures were reported or not counted")
     stages = report.get("stages")
@@ -87,7 +90,27 @@ def validate_corporate(report, candidate_zip, revision, cutoff):
     return lane("FAIL" if problems else "PASS", problems, time_evidence)
 
 
-def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None):
+def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, revision):
+    """Match the wrapper to the exact summary bytes, not a path or a reconstructed JSON object."""
+    schema = wrapper.get("schemaVersion")
+    if (type(schema) is not int or schema != 1 or wrapper.get("scope") != CORPORATE_WRAPPER_SCOPE
+            or wrapper.get("status") != "PASS" or wrapper.get("byteIdentity") != "PASS"
+            or "failure" not in wrapper or wrapper["failure"] is not None
+            or wrapper.get("expectedZipSha256") != candidate_zip["sha256"]
+            or wrapper.get("expectedSourceCommit") != revision):
+        return False
+    summary = wrapper.get("corporate")
+    if not isinstance(summary, dict) or summary.get("runId") != report["runId"]:
+        return False
+    if (summary.get("summaryFile") != f"corporate-lite-measurements-{report['runId']}.json"
+            or summary.get("summarySha256") != summary_digest):
+        return False
+    stages = summary.get("stages")
+    return isinstance(stages, dict) and all(stages.get(key) == "PASS" for key in CORPORATE_STAGES)
+
+
+def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,
+            corporate_wrapper_name=None):
     inventory = INVENTORY["inventory"](plan)
     root = plan.resolve(strict=True).parent
     eligible = {entry["distribution"]: checked_input(entry) for entry in inventory["artifacts"]}
@@ -97,14 +120,14 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
 
     def read_report(name):
         selected = INVENTORY["relative_file"](root, name, ".json")
-        _, _, identity, raw = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"], collect=True)
+        _, digest, identity, raw = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"], collect=True)
         if identity in seen:
             raise ValueError("report reused across incompatible acceptance lanes")
         seen.add(identity)
         result = INVENTORY["decode_json"](raw)
         if not isinstance(result, dict):
             raise ValueError("report is not a JSON object")
-        return result
+        return result, digest
 
     def evaluate(name, binding, check, blocker):
         if name is None:
@@ -112,19 +135,33 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         if binding is None:
             return lane("BLOCKED", [blocker])
         try:
-            return check(read_report(name))
+            return check(*read_report(name))
         except (OSError, ValueError, RuntimeError):
             return lane("FAIL", ["report is missing, unreadable, reused, or malformed"])
 
-    clean = evaluate(clean_name, current, lambda report: validate_msi(report, current, None, False),
+    clean = evaluate(clean_name, current, lambda report, _: validate_msi(report, current, None, False),
                      "candidate MSI bytes and producer receipt did not match")
-    upgrade = evaluate(upgrade_name, current, lambda report: (
+    upgrade = evaluate(upgrade_name, current, lambda report, _: (
         lane("BLOCKED", ["trusted distinct previous MSI identity is required"])
         if not MSI["valid_identity"](previous) or current["sha256"] == previous["sha256"]
         else validate_msi(report, current, previous, True)),
         "candidate MSI bytes and producer receipt did not match")
-    corporate = evaluate(corporate_name, corporate_zip,
-                         lambda report: validate_corporate(report, corporate_zip, inventory["sourceCommit"], cutoff),
+    wrapper_receipt = "NOT SUPPLIED" if corporate_wrapper_name is None else "NOT MATCHED"
+
+    def check_corporate(report, digest):
+        nonlocal wrapper_receipt
+        revision = inventory["sourceCommit"]
+        result = validate_corporate(report, corporate_zip, revision, cutoff)
+        if result["status"] != "PASS" or corporate_wrapper_name is None:
+            return result
+        wrapper, _ = read_report(corporate_wrapper_name)
+        if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
+            return lane("FAIL", ["Corporate wrapper does not match the candidate and exact summary"],
+                        result["timestampEvidence"])
+        wrapper_receipt = "MATCHED SUPPLIED RECEIPT"
+        return result
+
+    corporate = evaluate(corporate_name, corporate_zip, check_corporate,
                          "candidate Corporate ZIP bytes and producer receipt did not match")
     lanes = {"msiClean": clean, "msiUpgrade": upgrade, "corporateSyntheticPackage": corporate}
     statuses = {result["status"] for result in lanes.values()}
@@ -132,6 +169,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         "schemaVersion": 1,
         "scope": "supplied Windows package acceptance report consistency only",
         "sourceCommit": inventory["sourceCommit"],
+        "corporateWrapperReceipt": wrapper_receipt,
         "collectionStatus": "REPORTS MATCHED" if statuses == {"PASS"} else
             "INCONSISTENT" if "FAIL" in statuses else "BLOCKED",
         "lanes": lanes,
@@ -152,6 +190,7 @@ def main():
     parser.add_argument("--msi-clean", help="JSON summary relative to the candidate plan's directory")
     parser.add_argument("--msi-upgrade", help="separate upgrade JSON summary relative to candidate plan")
     parser.add_argument("--corporate", help="Corporate synthetic run summary relative to candidate plan")
+    parser.add_argument("--corporate-lane-receipt", help="optional Windows wrapper receipt relative to the candidate plan; its summary checksum must match")
     parser.add_argument("--previous-msi-sha256", help="trusted previously accepted MSI manifest digest")
     parser.add_argument("--previous-msi-size-bytes", type=int)
     parser.add_argument("--corporate-not-before-utc", help="optional cutoff: YYYY-MM-DDTHH:MM:SSZ")
@@ -168,7 +207,8 @@ def main():
         except ValueError:
             parser.error("invalid UTC cutoff")
     try:
-        result = collect(args.candidate_plan, args.msi_clean, args.msi_upgrade, args.corporate, previous, cutoff)
+        result = collect(args.candidate_plan, args.msi_clean, args.msi_upgrade, args.corporate, previous, cutoff,
+                         args.corporate_lane_receipt)
     except (OSError, ValueError, RuntimeError):
         print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
                           "reason": "candidate plan is missing, unreadable, or invalid"}))

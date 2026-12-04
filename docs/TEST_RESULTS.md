@@ -345,3 +345,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On baseline `0696f36be99cd680f25b3ccee938eaf5e38096bd`, the source-linked Voice controller ran 26 cases successfully and failed nine new cases: late STT/Chat after Stop or Gaming, pre-dispatch cancellation, STT deadline, terminal re-entry and a failing startup callback.
 - On the corrected production controller and recording state source, **35 / 35 policy cases passed in each of three isolated Linux runs**. Release probe build: 0 warnings, 0 errors. In-process clock, microphone, transcription, chat and speaker fixtures prove managed sequencing, rejection of late results and run ownership; no external provider or audio device was used.
 - Standard xUnit host, WinUI/FlaUI, native microphone/playback and live speech-engine acceptance **NOT RUN**.
+
+### Corporate Windows package evidence consistency (2026-12-04)
+
+- On the previous collector, a supplied Corporate PASS could count even when the summary's exact-artifact binding failed or was not confirmed. The report now requires both a PASS binding declaration and exact verification expressed as a JSON Boolean.
+- Optional strict Windows wrapper receipt cross-checks the candidate hash, source commit, run ID and stages against the exact summary SHA-256. A changed, reused, missing or contradictory supplied receipt cannot pass.
+- **31 offline Python tests passed** across the Windows package collector, standalone MSI evidence gate and pre-signing inventory. Inputs were inert bytes and structured fixtures. No real Windows package, installer/uninstaller, native Corporate run, signing or release gate ran.

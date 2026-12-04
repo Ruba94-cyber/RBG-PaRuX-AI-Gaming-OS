@@ -19,7 +19,18 @@ receipts referenced by the plan. It checks the two MSI lifecycle summaries
 independently and matches both to the current installer bytes. The upgrade
 summary must also match a distinct previously accepted installer identity.
 The Corporate summary must match both the candidate ZIP and source commit
-and include the observed recovery, Unicode, read-only and low-memory stages.
+explicitly confirm exact-artifact verification, and include the observed
+recovery, Unicode, read-only and low-memory stages. An unsupported or unbound
+summary cannot count as a pass.
+
+When collecting a run produced by
+[the strict Windows wrapper](CORPORATE-PACKAGE-LOCAL.md), also pass
+`--corporate-lane-receipt reports/corporate-package-lane.json`. The collector
+then requires the wrapper to identify the same ZIP, source commit, run, stage
+results and SHA-256 of the unmodified summary supplied through `--corporate`.
+Copy the summary as bytes instead of reformatting its JSON. A supplied receipt
+that fails verification blocks a pass; omitting the optional flag is recorded
+as `NOT SUPPLIED` and makes no wrapper-consistency claim.
 An optional `--corporate-not-before-utc YYYY-MM-DDTHH:MM:SSZ` rejects a
 Corporate summary whose declared run time is older than the cutoff. The
 current MSI harness does not record timestamps. This collector reports that

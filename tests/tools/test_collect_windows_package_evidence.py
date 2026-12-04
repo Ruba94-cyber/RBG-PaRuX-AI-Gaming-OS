@@ -33,7 +33,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
                                      downgradeGuard="PASS")
         self.offline = dict(schemaVersion=1, runId="20200101T120000Z-" + "f" * 32, status="PASS",
                             scope="synthetic-corpus offline package; clean-machine certification is separate",
-                            package={"sha256": self.corporate["sha256"], "manifestSourceCommit": COMMIT},
+                            package={"sha256": self.corporate["sha256"], "manifestSourceCommit": COMMIT,
+                                     "bindingStatus": "PASS", "exactArtifactVerified": True},
                             acceptanceFailureCount=0, host={"machineName": "must-not-echo"}, stages={
                                 "portable_stage_killrecovery": "PASS", "portable_stage_unicode": "PASS",
                                 "portable_stage_readonly": "PASS", "portable_stage_lowmemory": "PASS",
@@ -59,6 +60,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         if baseline:
             arguments.extend(["--previous-msi-sha256", self.previous["sha256"],
                               "--previous-msi-size-bytes", str(self.previous["sizeBytes"])])
+        if "wrapper" in changes:
+            arguments.extend(["--corporate-lane-receipt", changes["wrapper"]])
         if "cutoff" in changes:
             arguments.extend(["--corporate-not-before-utc", changes["cutoff"]])
         result = subprocess.run(arguments, capture_output=True, check=False, text=True, timeout=10)
@@ -117,6 +120,87 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         code, report = self.run_collector()
         self.assertEqual(1, code)
         self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+
+    def wrapper_receipt(self):
+        measured = (self.root / "corp.json").read_bytes()
+        return dict(schemaVersion=1, scope="strict Windows Corporate synthetic package only",
+                    status="PASS", byteIdentity="PASS", expectedZipSha256=self.corporate["sha256"],
+                    expectedSourceCommit=COMMIT, failure=None, corporate=dict(
+                        runId=self.offline["runId"],
+                        summaryFile=f"corporate-lite-measurements-{self.offline['runId']}.json",
+                        summarySha256=hashlib.sha256(measured).hexdigest(),
+                        stages=self.offline["stages"],
+                    ))
+
+    def test_corporate_pass_requires_affirmative_exact_package_binding(self):
+        for changes in ({"bindingStatus": "FAIL"}, {"bindingStatus": None},
+                        {"exactArtifactVerified": False}, {"exactArtifactVerified": "true"},
+                        {"exactArtifactVerified": 1}, {"exactArtifactVerified": None}):
+            with self.subTest(changes=changes):
+                self.emit("corp.json", self.offline | {"package": self.offline["package"] | changes})
+                code, report = self.run_collector()
+                self.assertEqual(1, code)
+                self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+
+    def test_explicit_corporate_not_run_is_never_promoted_to_pass(self):
+        self.emit("corp.json", self.offline | {"status": "NOT RUN", "package":
+                                             self.offline["package"] | {"bindingStatus": "NOT RUN",
+                                                                       "exactArtifactVerified": False}})
+        code, report = self.run_collector()
+        self.assertEqual(1, code)
+        self.assertEqual("NOT RUN", report["lanes"]["corporateSyntheticPackage"]["status"])
+
+    def test_optional_wrapper_cross_checks_exact_summary_bytes_and_candidate(self):
+        receipt = self.wrapper_receipt()
+        self.emit("wrapper.json", receipt)
+        code, report = self.run_collector(wrapper="wrapper.json")
+        self.assertEqual(0, code)
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", report["corporateWrapperReceipt"])
+        self.assertEqual("NOT VERIFIED", report["outsideScope"]["reportAuthenticity"])
+        # Parsing the same data is not the same as verifying the same run-summary bytes.
+        self.emit("corp.json", dict(reversed(list(self.offline.items()))))
+        code, report = self.run_collector(wrapper="wrapper.json")
+        self.assertEqual(1, code)
+        self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+        self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+
+    def test_wrapper_cannot_upgrade_a_failed_or_missing_native_result(self):
+        for delta in ({"status": "BLOCKED"}, {"byteIdentity": "NOT RUN"},
+                      {"expectedZipSha256": "0" * 64}, {"expectedSourceCommit": "0" * 40},
+                      {"failure": "must-not-echo"}, {"schemaVersion": True},
+                      {"corporate": {"runId": self.offline["runId"]}}):
+            with self.subTest(delta=delta):
+                self.emit("wrapper.json", self.wrapper_receipt() | delta)
+                code, report = self.run_collector(wrapper="wrapper.json")
+                self.assertEqual(1, code)
+                self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+        self.emit("wrapper.json", self.wrapper_receipt())
+        code, report = self.run_collector(wrapper="wrapper.json", corporate="absent.json")
+        self.assertEqual(1, code)
+        self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+
+    def test_wrapper_run_id_filename_and_stages_must_match(self):
+        for delta in ({"runId": self.offline["runId"][:-1] + "a"},
+                      {"summaryFile": "other-summary.json"},
+                      {"stages": self.offline["stages"] | {"portable_stage_lowmemory": "NOT RUN"}}):
+            with self.subTest(delta=delta):
+                receipt = self.wrapper_receipt()
+                receipt["corporate"] |= delta
+                self.emit("wrapper.json", receipt)
+                code, report = self.run_collector(wrapper="wrapper.json")
+                self.assertEqual(1, code)
+                self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+                self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+
+    def test_wrapper_report_cannot_reuse_summary_or_be_missing_when_requested(self):
+        for name in ("corp.json", "absent.json"):
+            with self.subTest(name=name):
+                code, report = self.run_collector(wrapper=name)
+                self.assertEqual(1, code)
+                self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+        code, report = self.run_collector()
+        self.assertEqual(0, code)
+        self.assertEqual("NOT SUPPLIED", report["corporateWrapperReceipt"])
 
     def test_missing_selected_report_and_duplicate_properties_do_not_pass_or_echo(self):
         code, report = self.run_collector(**{"msi-clean": "missing.json"})
