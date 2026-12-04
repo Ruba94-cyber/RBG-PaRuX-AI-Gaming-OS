@@ -50,10 +50,10 @@ public sealed record CorporateOfflineReadiness(
         if (PinnedChatModelUnavailable)
             chatGuidance = (CpuRuntimePresent, italian) switch
             {
-                (true, true) => " Il modello Chat del pacchetto è incompleto o illeggibile. Nel catalogo modelli scegli esplicitamente un GGUF locale oppure ripristina quello del pacchetto autorizzato.",
-                (true, false) => " The packaged Chat model is incomplete or unreadable. In Model Hub, explicitly choose a local GGUF or restore the one from the approved package.",
-                (false, true) => " Ripristina il motore CPU dal pacchetto autorizzato. Il modello Chat del pacchetto è incompleto o illeggibile: ripristinalo oppure scegli esplicitamente un GGUF locale nel catalogo modelli.",
-                _ => " Restore the CPU engine from the approved package. The packaged Chat model is incomplete or unreadable: restore it or explicitly choose a local GGUF in Model Hub."
+                (true, true) => " Il modello Chat del pacchetto è mancante, incompleto o illeggibile. Nel catalogo modelli scegli esplicitamente un GGUF locale oppure ripristina quello del pacchetto autorizzato.",
+                (true, false) => " The packaged Chat model is missing, incomplete, or unreadable. In Model Hub, explicitly choose a local GGUF or restore the one from the approved package.",
+                (false, true) => " Ripristina il motore CPU dal pacchetto autorizzato. Il modello Chat del pacchetto è mancante, incompleto o illeggibile: ripristinalo oppure scegli esplicitamente un GGUF locale nel catalogo modelli.",
+                _ => " Restore the CPU engine from the approved package. The packaged Chat model is missing, incomplete, or unreadable: restore it or explicitly choose a local GGUF in Model Hub."
             };
         string searchGuidance = italian
             ? " In Ricerca documenti, usa Esatta o Parole nelle cartelle già indicizzate: non serve un modello Chat."
@@ -122,7 +122,7 @@ public sealed record CorporateOfflineReadiness(
     }
 
     /// <summary>A bounded file plausibility check, shared by first-run guidance and Core.
-    /// A named, present but unusable package default never silently becomes another model.
+    /// A named package default that is absent or unusable never silently becomes another model.
     /// Only the established unpinned legacy search skips incomplete candidates.</summary>
     public static (string? Candidate, bool PinnedUnavailable) FindChatModelCandidate(string modelsDirectory)
     {
@@ -134,8 +134,7 @@ public sealed record CorporateOfflineReadiness(
             if (SafeGgufName(name))
             {
                 string pinned = Path.Combine(modelsDirectory, name!);
-                if (File.Exists(pinned))
-                    return PlausibleGguf(pinned) ? (pinned, false) : (null, true);
+                return PlausibleGguf(pinned) ? (pinned, false) : (null, true);
             }
 
             return (Directory.EnumerateFiles(modelsDirectory, "*.gguf", SearchOption.TopDirectoryOnly)

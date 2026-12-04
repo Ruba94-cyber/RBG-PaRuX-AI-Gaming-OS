@@ -9,23 +9,32 @@ public sealed class CorporateBundledStarterTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-corporate-starter-" + Guid.NewGuid().ToString("N"));
     private string Models => Path.Combine(_root, "models");
 
-    [Fact]
-    public void Damaged_pinned_starter_is_not_confused_with_an_automatically_selected_alternate()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Unavailable_pinned_starter_is_not_confused_with_an_automatically_selected_alternate(bool damagedFileExists)
     {
         Directory.CreateDirectory(Models);
         var alternate = Path.Combine(Models, "a-imported.gguf");
         WriteGgufHeader(alternate);
         var pinned = Path.Combine(Models, "z-pinned.gguf");
-        File.WriteAllText(pinned, "incomplete");
+        if (damagedFileExists) File.WriteAllText(pinned, "incomplete");
         File.WriteAllText(Path.Combine(Models, ".corporate-default-model"), "z-pinned.gguf");
 
         var notReady = CorporateOfflineReadiness.Inspect(_root);
         Assert.False(notReady.ChatModelPresent);
         Assert.Null(notReady.StarterModelName);
         Assert.True(notReady.PinnedChatModelUnavailable);
+        Assert.Contains("missing, incomplete, or unreadable", notReady.ToStatusText(false));
+        Assert.Contains("mancante, incompleto o illeggibile", notReady.ToStatusText(true));
         Assert.Contains("explicitly choose a local GGUF", notReady.ToStatusText(false));
         Assert.Contains("scegli esplicitamente un GGUF locale", notReady.ToStatusText(true));
-        Assert.Null(LocalAiPaths.FindBundledCorporateModel(Models));
+        string? fallback = LocalAiPaths.FindBundledCorporateModel(Models);
+        Assert.Null(fallback);
+        Assert.Equal(alternate, CorporateTextModelChoicePolicy.Resolve(null, alternate, fallback,
+            CorporateModelImportPolicy.HasGgufHeader).Path);
+        Assert.Equal(alternate, CorporateTextModelChoicePolicy.Resolve(alternate, null, fallback,
+            CorporateModelImportPolicy.HasGgufHeader).Path);
 
         WriteGgufHeader(pinned);
         Assert.Equal(pinned, LocalAiPaths.FindBundledCorporateModel(Models));
