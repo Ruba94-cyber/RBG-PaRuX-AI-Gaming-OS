@@ -426,10 +426,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                     || Path.GetExtension(file).Equals(".jpg", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".tiff", StringComparison.OrdinalIgnoreCase));
             string? withheldTarget = VisibilityRefreshTarget(existing?.extractor);
+            bool additiveExisting = existing is { failed: false } &&
+                ArchiveExtractor.NeedsAdditiveLegacyRefresh(existing?.extractor, file, info.Length, limits, ct);
             // A failed decode is an observation, not a successfully reusable projection.
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
-                && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null);
+                && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !refreshParser)
             { unchanged++; continue; }
 
@@ -447,7 +449,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             long? duplicateOf = null;
             string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor);
             if (existing == null) withheldTarget = twinRefreshTarget;
-            if (twin is { failed: false } t && twinRefreshTarget == null)
+            bool additiveTwin = existing == null && twin is { failed: false } &&
+                ArchiveExtractor.NeedsAdditiveLegacyRefresh(twin?.extractor, file, info.Length, limits, ct);
+            // Only an absent, same-source digest twin is a move; keep any live original independent.
+            var movedAdditiveTwin = additiveTwin && twin is { } move && !onDisk.Contains(move.path) && !File.Exists(move.path) ? twin : null;
+            if (twin is { failed: false } t && twinRefreshTarget == null && !additiveTwin)
             {
                 if (!File.Exists(t.path) && existing == null)
                 {
@@ -494,8 +500,27 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             {
                 failed++;
                 AddProblem(sourceId, Rel(root, file), "changed", "Document changed while being indexed; retry this source.");
-                // Retain the private retry row even if a previously withheld source moved.
-                if (existing == null && withheldTarget != null && twin is { } changedTwin) onDisk.Add(changedTwin.path);
+                // Preserve either a private retry row or a previously safe row when a digest twin moved.
+                if (existing == null && (withheldTarget != null || movedAdditiveTwin != null) && twin is { } changedTwin)
+                    onDisk.Add(changedTwin.path);
+                continue;
+            }
+
+            if ((additiveExisting || additiveTwin) && (doc.Tier == DocumentTier.Failed || doc.Extractor != ArchiveExtractor.CurrentName))
+            {
+                // An additive rescan cannot delete an older safe row when refreshing it fails.
+                failed++;
+                AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Could not refresh the archive.");
+                if (movedAdditiveTwin is { } prior) onDisk.Add(prior.path);
+                continue;
+            }
+            if (((additiveExisting && existing?.hash == hash) || movedAdditiveTwin != null)
+                && doc.ProvenSnapshotSha256 == null)
+            {
+                // Same bytes but no newly proved slide batch (unsupported member or a smaller budget).
+                // Retain the old safe projection and retry only on a later explicit scan.
+                if (movedAdditiveTwin is { } prior) onDisk.Add(prior.path);
+                unchanged++;
                 continue;
             }
 
@@ -515,8 +540,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             else { indexed++; if (doc.Note != null) AddProblem(sourceId, Rel(root, file), "partial", doc.Note); }
             if (doc.Truncated) AddProblem(sourceId, Rel(root, file), "truncated", "Read up to the configured limit; the rest is not indexed.");
 
-            Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id, ocrMode,
-                withheldTarget != null ? ct : CancellationToken.None);
+            Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id ?? movedAdditiveTwin?.id, ocrMode,
+                withheldTarget != null || additiveExisting || additiveTwin ? ct : CancellationToken.None);
             // Duty cycle: after real work, rest for (1/duty - 1) times as long, so a light PC stays responsive.
             if (plan is { DutyCycle: > 0 and < 1 })
             {

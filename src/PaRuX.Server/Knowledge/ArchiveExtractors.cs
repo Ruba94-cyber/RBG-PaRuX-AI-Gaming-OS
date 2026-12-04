@@ -31,7 +31,9 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal const string PriorAttachmentName = "archive-visible-attachments-v6";
     internal const string PriorMiniLegacySlidesName = "archive-visible-legacy-slides-v7";
     internal const string PriorRegularLegacySlidesName = "archive-visible-legacy-regular-v8";
-    internal const string CurrentName = "archive-visible-legacy-mail-v9";
+    // v9 is already privacy-safe and stays searchable. It is only an additive refresh source.
+    internal const string PriorSafeStoredLegacyName = "archive-visible-legacy-mail-v9";
+    internal const string CurrentName = "archive-visible-legacy-deflate-v10";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
@@ -64,6 +66,25 @@ internal sealed class ArchiveExtractor : StreamExtractor
         length is > 0 and <= LegacyPptStoredZipMemberProof.MaximumZipBytes &&
         Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase);
 
+    internal static bool NeedsAdditiveLegacyRefresh(string? storedExtractor, string path, long length,
+        ExtractionLimits limits, CancellationToken ct)
+    {
+        if (storedExtractor != PriorSafeStoredLegacyName || !LegacyPptStoredZipMemberProof.SupportsDeflateRuntime ||
+            length > limits.MaxStructuredFileBytes || !IsSmallZipCandidate(path, length)) return false;
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            // No streaming payload read here; only the metadata regions for the exact candidate.
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.RandomAccess);
+            return LegacyPptStoredZipMemberProof.HasDeflatedRootMemberHeaders(input, length, ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false; // A hint failure does not change any previous row or search eligibility.
+        }
+    }
+
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
     {
         if (sink.ArchiveDepth == 0 && sink.Prefix == null && sink.ArchiveMemberPath.IsDefaultOrEmpty &&
@@ -81,7 +102,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
             return false;
 
         // Only this whole, owned ZIP snapshot is proved. Do not query or open
-        // a generic ZIP member: that cannot establish this STORED subset.
+        // a generic ZIP member: that cannot establish the exact small ZIP subset.
         stream.Position = 0;
         var bytes = new byte[(int)length];
         for (int read = 0; read < bytes.Length;)

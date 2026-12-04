@@ -12,11 +12,14 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
     private string Database => Path.Combine(_root, "knowledge.db");
     private const string Member = "training.ppt";
     private const string Archive = "lesson.zip";
+    private const string SafeV9 = "archive-visible-legacy-mail-v9";
 
-    [Fact]
-    public void Proven_root_archive_emits_visible_bodies_with_typed_member_and_live_slide_ordinals()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Proven_root_archive_emits_visible_bodies_with_typed_member_and_live_slide_ordinals(bool deflated)
     {
-        string path = CreateArchive(OrdinaryZip());
+        string path = CreateArchive(OrdinaryZip(deflated));
         var document = StructuredDocumentExtractor.Extract(path);
         Assert.Equal(ArchiveExtractor.CurrentName, document.Extractor);
         Assert.False(document.Truncated);
@@ -31,10 +34,12 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
             });
     }
 
-    [Fact]
-    public void Low_character_budget_never_publishes_only_the_first_visible_slide()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Low_character_budget_never_publishes_only_the_first_visible_slide(bool deflated)
     {
-        string path = CreateArchive(OrdinaryZip());
+        string path = CreateArchive(OrdinaryZip(deflated));
         var result = StructuredDocumentExtractor.Extract(path, new ExtractionLimits(MaxCharacters: 17));
         Assert.True(result.Truncated);
         AssertListingOnly(result);
@@ -58,7 +63,7 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
 
     [Theory]
     [InlineData("unsupported-visible-drawing")]
-    [InlineData("compressed")]
+    [InlineData("compressed-unsupported-visible-drawing")]
     [InlineData("nested")]
     public void Unsupported_archive_subsets_leave_the_legacy_member_listing_only(string kind)
     {
@@ -66,11 +71,130 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
         {
             "unsupported-visible-drawing" => LegacyPptStoredZipMemberProofTests.WriteZip(Member,
                 LegacyPptCfbStreamProofTests.MixedAuthoredContainer(unsupportedLast: true)),
-            "compressed" => Package(Member, LegacyPptCfbStreamProofTests.MixedAuthoredContainer()),
-            "nested" => Package("child.zip", OrdinaryZip()),
+            "compressed-unsupported-visible-drawing" => LegacyPptDeflatedZipTextProofTests.OrdinaryDeflatedZip(
+                Member, LegacyPptCfbStreamProofTests.MixedAuthoredContainer(unsupportedLast: true)),
+            "nested" => Package("child.zip", OrdinaryZip(deflated: true)),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
         AssertListingOnly(StructuredDocumentExtractor.Extract(CreateArchive(zip)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Safe_v9_listing_remains_searchable_and_explicit_scan_publishes_exact_v10_slides(bool moved)
+    {
+        string path = CreateArchive(OrdinaryZip(deflated: true));
+        string folder = Path.GetDirectoryName(path)!;
+        long oldId;
+        using (var seed = new KnowledgeIndex(Database, new KnowledgeIndexOptions { Limits = new ExtractionLimits(MaxCharacters: 17) }))
+        {
+            Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            oldId = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
+        }
+        SetExtractor(oldId, SafeV9);
+
+        using var index = new KnowledgeIndex(Database);
+        Assert.False(index.HasWithheldArchiveRows("chosen"));
+        Assert.NotEmpty(index.GetPassages(oldId));
+        Assert.Empty(index.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+        if (moved)
+        {
+            string newPath = Path.Combine(folder, "moved.zip");
+            File.Move(path, newPath);
+            path = newPath;
+        }
+        var scan = await index.IndexFolderAsync("chosen", folder);
+        Assert.Equal(1, scan.Indexed);
+        Assert.Equal(0, scan.Renamed);
+        Assert.Equal(0, scan.Removed); // A proved move replaces its prior row transactionally.
+        foreach (var (term, ordinal) in new[] { ("first", 1), ("last", 3) })
+        {
+            var hit = Assert.Single(index.Search(term, KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+            Assert.Equal(path, hit.FilePath);
+            Assert.Equal(ordinal, hit.Position.Slide);
+            Assert.Equal(new[] { Member }, hit.Position.ArchiveMemberPath);
+        }
+        Assert.Equal(ArchiveExtractor.CurrentName,
+            ReadVersion(Assert.Single(index.FindFiles(Path.GetFileName(path), ["chosen"])).Id));
+        Assert.Equal(1, (await index.IndexFolderAsync("chosen", folder)).Unchanged);
+    }
+
+    [Fact]
+    public async Task Safe_v9_STORED_and_ordinary_small_ZIP_skip_additive_payload_work_and_stay_searchable()
+    {
+        string path = CreateArchive(OrdinaryZip());
+        string folder = Path.GetDirectoryName(path)!;
+        string generic = Path.Combine(folder, "ordinary.zip");
+        File.WriteAllBytes(generic, Package("memo.txt", "ordinary meeting notes"u8.ToArray()));
+        long storedId, genericId;
+        using (var seed = new KnowledgeIndex(Database))
+        {
+            Assert.Equal(2, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            storedId = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
+            genericId = Assert.Single(seed.FindFiles("ordinary.zip", ["chosen"])).Id;
+        }
+        SetExtractor(storedId, SafeV9);
+        SetExtractor(genericId, SafeV9);
+        using var index = new KnowledgeIndex(Database);
+        int hashes = 0;
+        index.InitialHashReadForTests = _ => hashes++;
+        var scan = await index.IndexFolderAsync("chosen", folder, control: new IndexControl());
+        Assert.Equal(2, scan.Unchanged);
+        Assert.Equal(0, hashes);
+        Assert.False(index.HasWithheldArchiveRows("chosen"));
+        Assert.Equal(SafeV9, ReadVersion(storedId));
+        Assert.Equal(SafeV9, ReadVersion(genericId));
+        Assert.Equal(1, Assert.Single(index.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"])).Position.Slide);
+        Assert.Single(index.Search("meeting", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Safe_v9_twin_remains_searchable_after_canceled_or_changed_explicit_scan(bool cancel)
+    {
+        byte[] deck = LegacyPptCfbStreamProofTests.MixedAuthoredContainer();
+        byte[] before = LegacyPptDeflatedZipTextProofTests.OrdinaryDeflatedZip(Member, deck, CompressionLevel.NoCompression);
+        byte[] after = LegacyPptDeflatedZipTextProofTests.OrdinaryDeflatedZip(Member,
+            LegacyPptCfbStreamProofTests.MixedAuthoredContainer(firstText: "fresh"), CompressionLevel.NoCompression);
+        Assert.Equal(before.Length, after.Length);
+        string path = CreateArchive(before);
+        string folder = Path.GetDirectoryName(path)!;
+        long oldId;
+        using (var seed = new KnowledgeIndex(Database, new KnowledgeIndexOptions { Limits = new ExtractionLimits(MaxCharacters: 17) }))
+        {
+            Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            oldId = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
+        }
+        SetExtractor(oldId, SafeV9);
+        string moved = Path.Combine(folder, "moved.zip");
+        File.Move(path, moved);
+
+        using var index = new KnowledgeIndex(Database);
+        using var ct = new CancellationTokenSource();
+        int reads = 0;
+        index.InitialHashReadForTests = _ =>
+        {
+            if (++reads != 1) return;
+            if (cancel) ct.Cancel();
+            else File.WriteAllBytes(moved, after);
+        };
+        if (cancel)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                index.IndexFolderAsync("chosen", folder, control: new IndexControl(), ct: ct.Token));
+        else
+        {
+            var scan = await index.IndexFolderAsync("chosen", folder, control: new IndexControl(), ct: ct.Token);
+            Assert.Equal(1, scan.Failed);
+            Assert.Equal(0, scan.Removed);
+        }
+        Assert.Equal(1, reads);
+        Assert.Equal(SafeV9, ReadVersion(oldId));
+        Assert.NotEmpty(index.GetPassages(oldId));
+        Assert.False(index.HasWithheldArchiveRows("chosen"));
+        Assert.Empty(index.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+        Assert.Empty(index.Search("fresh", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
     }
 
     [Theory]
@@ -210,8 +334,12 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
         }
     }
 
-    private static byte[] OrdinaryZip() => LegacyPptStoredZipMemberProofTests.WriteZip(Member,
-        LegacyPptCfbStreamProofTests.MixedAuthoredContainer());
+    private static byte[] OrdinaryZip(bool deflated = false)
+    {
+        byte[] deck = LegacyPptCfbStreamProofTests.MixedAuthoredContainer();
+        return deflated ? LegacyPptDeflatedZipTextProofTests.OrdinaryDeflatedZip(Member, deck)
+            : LegacyPptStoredZipMemberProofTests.WriteZip(Member, deck);
+    }
 
     private static byte[] Package(string name, byte[] payload)
     {

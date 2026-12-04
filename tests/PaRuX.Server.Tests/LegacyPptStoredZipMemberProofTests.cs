@@ -56,7 +56,7 @@ public sealed class LegacyPptStoredZipMemberProofTests
             "wrong-extension" => WriteZip("note.txt", Inert),
             "subdirectory" => WriteZip("slides/note.ppt", Inert),
             "unknown-creator" => WriteZip("note.ppt", Inert, creator: 20),
-            "method" => WriteZip("note.ppt", Inert, method: 8),
+            "method" => WriteZip("note.ppt", Inert, method: 9),
             "descriptor" => WriteZip("note.ppt", Inert, flags: 8),
             "hidden" => WriteZip("note.ppt", Inert, attrs: Regular | 2U),
             "two-entries" => WriteZip("note.ppt", Inert, secondName: "second.ppt"),
@@ -90,13 +90,16 @@ public sealed class LegacyPptStoredZipMemberProofTests
     }
 
     internal static byte[] WriteZip(string name, byte[] payload, uint attrs = Regular, ushort creator = 0x0314,
-        ushort method = 0, ushort flags = 0, string? localName = null, uint? declared = null, string? secondName = null)
+        ushort method = 0, ushort flags = 0, string? localName = null, uint? declared = null, string? secondName = null,
+        byte[]? wire = null, uint? declaredCrc = null)
     {
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
         byte[] centralName = Encoding.ASCII.GetBytes(name), local = Encoding.ASCII.GetBytes(localName ?? name);
         byte[] second = secondName is null ? [] : Encoding.ASCII.GetBytes(secondName);
-        uint crc = Crc(payload), size = declared ?? (uint)payload.Length;
+        wire ??= payload;
+        uint crc = declaredCrc ?? Crc(payload), size = declared ?? (uint)payload.Length;
+        uint compressed = method == 0 ? size : (uint)wire.Length;
         const uint dosTime = 0x5C230000;
         Local(local);
         uint secondOffset = (uint)buffer.Position;
@@ -113,16 +116,16 @@ public sealed class LegacyPptStoredZipMemberProofTests
         void Local(byte[] filename)
         {
             writer.Write(0x04034B50U); writer.Write((ushort)20); writer.Write(flags); writer.Write(method);
-            writer.Write(dosTime); writer.Write(crc); writer.Write(size); writer.Write(size);
+            writer.Write(dosTime); writer.Write(crc); writer.Write(compressed); writer.Write(size);
             writer.Write((ushort)filename.Length); writer.Write((ushort)0);
-            writer.Write(filename); writer.Write(payload);
+            writer.Write(filename); writer.Write(wire);
         }
 
         void Central(byte[] filename, uint offset)
         {
             writer.Write(0x02014B50U); writer.Write(creator); writer.Write((ushort)20);
             writer.Write(flags); writer.Write(method); writer.Write(dosTime); writer.Write(crc);
-            writer.Write(size); writer.Write(size); writer.Write((ushort)filename.Length);
+            writer.Write(compressed); writer.Write(size); writer.Write((ushort)filename.Length);
             writer.Write(0UL); writer.Write(attrs); writer.Write(offset); writer.Write(filename);
         }
     }

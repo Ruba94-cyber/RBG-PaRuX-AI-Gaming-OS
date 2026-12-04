@@ -3,7 +3,7 @@ namespace PaRuX.Server.Knowledge;
 internal readonly record struct LegacyPptVisibleSlideText(int Ordinal, uint SlideId, string Text);
 internal sealed record LegacyPptStoredZipText(string MemberName, IReadOnlyList<LegacyPptVisibleSlideText> Slides);
 
-/// <summary>All-or-nothing in-memory proof for one narrowly admitted STORED legacy presentation.</summary>
+/// <summary>All-or-nothing in-memory proof for one narrowly admitted legacy ZIP presentation.</summary>
 internal static class LegacyPptStoredZipTextProof
 {
     internal const int MaximumSlides = 8;
