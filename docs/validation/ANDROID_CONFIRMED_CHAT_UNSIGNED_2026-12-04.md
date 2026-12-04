@@ -1,0 +1,37 @@
+# Exact unsigned Android chat checkpoint, 4 December
+
+**Technical Android artifact only. Not a release candidate.**
+Source `05da06c124c464c7b28f26071d945e1490fffc60` was built in an exact
+clean detached checkout, offline with the pinned local Gradle 8.9, JDK 17
+and Android SDK/build-tools 35.0.0. The exact artifact contains the expected
+source marker. PaRuX did not sign, install, publish or pair it.
+
+| Check | Exact result |
+|---|---|
+| Package identity | `com.parux.android`, version 4.10.0 / version code 33; min API 26, target API 35 |
+| Gradle Release JVM | 171 PASS / 0 FAIL / 0 SKIP in 38 test XML suites |
+| Release lint | 0 errors, 19 warnings, 2 informational findings |
+| APK | 4,644,433 bytes, unsigned; SHA-256 `64b518e41555e5ebdba4b9279bfee3d97891acb316740a56a0eca9230e3b045e` |
+| Packaged native alignment | 12/12 ELF and stored ZIP entries pass static 16 KiB checks; SDK `zipalign -c -P 16 -v 4` also passes |
+| Device / Core / voice | NOT RUN on a paired physical Android device; no live provider or signing |
+
+The combined packaging/lint attempt and the first separate optimization
+attempt both stopped at R8 when the Gradle daemon exited. The independent
+test result was retained. Release minification succeeded on a separate
+bounded single-CPU serial-GC run; assemble and lint then succeeded in
+their own stages. No optimization, lint or required validation was
+disabled. This is a build result, not proof of the cause of the earlier
+interruption or byte-for-byte reproducibility for this revision.
+
+| Evidence | SHA-256 |
+|---|---|
+| JVM build log | `0f5f7a4a90dbedbb3cddd16e3ec29c2606e76bcd94232b87284c0b2409a7f629` |
+| Completed R8 log | `a8849b9c483308ebe8734e2f243138dcd23a55ed4528568e8260ad76e65b9574` |
+| Assemble log | `25de2499ff126a8325b19c7d70050128bbdf287b26b4d7c56afb5b9038a407d8` |
+| Lint log | `47dccf2ee30999e3343f0dca8170031dc0f45f2aee5a9647c68e48b396949d6e` |
+| Unsigned APK inspection | `3ba722c7c0cf84282f396e08593cb8e3655403f9cdc18eb5c9ae0102af5b02cf` |
+| Static native report | `a45549f4a328791bb4d4e2e19843e15551bd0c46ddfb73983832710af371507a` |
+| Full SDK zipalign log | `8ce7a11cb751479f32560d692e04ad11b58edee2d7ecbfeb2c4c6d684b274b4b` |
+
+The earlier `2daee1a2` advisory report and the `5d6915bb` independent
+byte-identical build pair remain evidence for those exact artifacts only.
