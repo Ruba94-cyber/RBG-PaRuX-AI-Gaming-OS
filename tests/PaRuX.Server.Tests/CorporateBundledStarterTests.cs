@@ -1,3 +1,4 @@
+using System.Text;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -51,6 +52,51 @@ public sealed class CorporateBundledStarterTests : IDisposable
 
         Assert.Equal(viable, LocalAiPaths.FindBundledCorporateModel(Models));
         Assert.Equal("z-viable.gguf", CorporateOfflineReadiness.Inspect(_root).StarterModelName);
+    }
+
+    [Fact]
+    public void Corrupt_marker_bytes_do_not_pin_a_different_filename_after_replacement_decoding()
+    {
+        Directory.CreateDirectory(Models);
+        var alternate = Path.Combine(Models, "a-legacy.gguf");
+        WriteGgufHeader(alternate);
+        WriteGgufHeader(Path.Combine(Models, "z-unicode-\uFFFD.gguf"));
+        byte[] corrupt = [.. "z-unicode-"u8, 0xFF, .. ".gguf"u8];
+        File.WriteAllBytes(Path.Combine(Models, ".corporate-default-model"), corrupt);
+
+        Assert.Equal((alternate, false), CorporateOfflineReadiness.FindChatModelCandidate(Models));
+        Assert.Equal("a-legacy.gguf", CorporateOfflineReadiness.Inspect(_root).StarterModelName);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void Supported_marker_encodings_preserve_valid_unicode_names(int format)
+    {
+        Directory.CreateDirectory(Models);
+        WriteGgufHeader(Path.Combine(Models, "a-legacy.gguf"));
+        const string model = "z-unicode-\uFFFD.gguf";
+        var pinned = Path.Combine(Models, model);
+        WriteGgufHeader(pinned);
+        Encoding encoding = format switch
+        {
+            0 => new UTF8Encoding(false),
+            1 => new UTF8Encoding(true),
+            2 => new UnicodeEncoding(false, true),
+            3 => new UnicodeEncoding(true, true),
+            4 => new UTF32Encoding(false, true),
+            5 => new UTF32Encoding(true, true),
+            _ => throw new ArgumentOutOfRangeException(nameof(format)),
+        };
+        File.WriteAllBytes(Path.Combine(Models, ".corporate-default-model"),
+            [.. encoding.GetPreamble(), .. encoding.GetBytes(model + "\r\n")]);
+
+        Assert.Equal((pinned, false), CorporateOfflineReadiness.FindChatModelCandidate(Models));
+        Assert.Equal(model, CorporateOfflineReadiness.Inspect(_root).StarterModelName);
     }
 
     private static void WriteGgufHeader(string path)

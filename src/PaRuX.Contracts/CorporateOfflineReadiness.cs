@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace PaRuX.Contracts;
 
 /// <summary>
@@ -159,11 +161,33 @@ public sealed record CorporateOfflineReadiness(
             byte[] buffer = new byte[MaxMarkerBytes + 1];
             int length = stream.ReadAtLeast(buffer, buffer.Length, false);
             if (length > MaxMarkerBytes) return null;
-            using var reader = new StreamReader(new MemoryStream(buffer, 0, length, writable: false));
-            return reader.ReadToEnd().Trim().Trim('\uFEFF');
+            ReadOnlySpan<byte> bytes = buffer.AsSpan(0, length);
+            // Do not decode corrupted bytes into a different filename. Keep the
+            // established BOM formats; UTF-32 must win over the UTF-16 prefix.
+            foreach (Encoding encoding in StarterMarkerBomEncodings)
+            {
+                if (bytes.StartsWith(encoding.Preamble))
+                    return NormalizeStarterMarker(encoding.GetString(bytes[encoding.Preamble.Length..]));
+            }
+            return NormalizeStarterMarker(StarterMarkerUtf8.GetString(bytes));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        {
+            return null;
+        }
     }
+
+    private static readonly Encoding StarterMarkerUtf8 = new UTF8Encoding(false, true);
+    private static readonly Encoding[] StarterMarkerBomEncodings =
+    [
+        new UTF32Encoding(false, true, true),
+        new UTF32Encoding(true, true, true),
+        new UnicodeEncoding(false, true, true),
+        new UnicodeEncoding(true, true, true),
+        new UTF8Encoding(true, true),
+    ];
+
+    private static string NormalizeStarterMarker(string name) => name.Trim().Trim('\uFEFF');
 
     private static bool SafeGgufName(string? name) =>
         CorporateModelImportPolicy.IsAcceptableModel(name, 65536)
