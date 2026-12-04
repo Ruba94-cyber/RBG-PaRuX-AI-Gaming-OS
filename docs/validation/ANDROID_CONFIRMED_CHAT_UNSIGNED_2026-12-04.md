@@ -35,3 +35,19 @@ interruption or byte-for-byte reproducibility for this revision.
 
 The earlier `2daee1a2` advisory report and the `5d6915bb` independent
 byte-identical build pair remain evidence for those exact artifacts only.
+
+## Exact APK-bound offline dependency declarations
+
+The same exact checkout exported its offline Release runtime graph and scoped
+CycloneDX 1.5 receipt, tied to the APK hash above: **121 resolved Maven
+coordinates**. This set matches the previously measured `2daee1a2`
+coordinate set, but its distinct APK hash is retained. The cached POM checks
+reported **116 direct declarations and 5 without a direct declaration**.
+No new online advisory check, inferred DEX retention, legal conclusions, or
+complete Windows/Corporate SBOM are claimed.
+
+| Evidence | SHA-256 |
+|---|---|
+| Resolved runtime graph | `5ff61830b29d7a14a34cf660769e2a3f3a3e5d452cd09b3366385a21648ff003` |
+| Scoped CycloneDX receipt | `2db1153af378a23b719db46223d3cc0ba16d62f843e88680a8255c31456bf5d9` |
+| Cached direct POM declarations | `b77f0a016d7294cf953882baa0c7709e14d9494b5ebce0331f5ae5a70d50a71d` |

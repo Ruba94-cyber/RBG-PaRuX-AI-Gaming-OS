@@ -32,6 +32,12 @@ It reports 30 declared expressions, 5 license-file indicators, and one
 missing direct declaration. No license file was opened, no private feed
 contacted and no deployed package retention or legal compliance inferred.
 
+The [exact unsigned confirmed-chat APK](validation/ANDROID_CONFIRMED_CHAT_UNSIGNED_2026-12-04.md#exact-apk-bound-offline-dependency-declarations)
+has a separately hash-bound offline runtime receipt. Its 121 resolved public
+coordinates match the set in the earlier artifact, and 116 cached POMs contain
+direct declarations (5 missing). This is not a newer online scan or legal or
+binary sign-off, and does not replace a check on the final distributed set.
+
 ### Earlier dependency checks
 
 On exact `7dd7bbb496c851948bf6d5c6bacb76e19700ed44`, the local .NET SDK
