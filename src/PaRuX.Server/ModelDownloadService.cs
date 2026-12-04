@@ -1286,8 +1286,9 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         string? requiredSha256 = null,
         bool loraLane = false)
     {
+        ArgumentNullException.ThrowIfNull(request);
         if (CorporateMode.IsActive && (!CorporateMode.ModelDownloadsAllowed
-            || loraLane || !CorporateModelDownloadPolicy.IsTextGgufFileName(request?.FileName)
+            || loraLane || !CorporateModelDownloadPolicy.IsTextGgufFileName(request.FileName)
             || !string.IsNullOrWhiteSpace(request.MediaCheckpointType)))
             throw new InvalidDataException("Corporate Lite allows only consented text GGUF downloads.");
         request = loraLane
@@ -1458,6 +1459,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
 
     private ModelDownloadRequest ResolveDownloadRequest(ModelDownloadRequest request, out Entry? resumedEntry)
     {
+        ArgumentNullException.ThrowIfNull(request);
         resumedEntry = null;
         if (!string.IsNullOrWhiteSpace(request.ResumeFromDownloadId))
         {

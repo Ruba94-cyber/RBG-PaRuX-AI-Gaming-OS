@@ -26,13 +26,6 @@ internal static class CandidateGeneralChatQualitySuite
     internal const int MinimumPassesPerCategory = CandidateEvaluationScope.GeneralChatMinimumPassesPerCategory;
     internal const int Seed = 29;
     internal const int MaxTokens = 96;
-    // v3: production request parity (see CandidateRequestParity). The frozen per-case reasoning
-    // decisions are part of this string, so any policy change re-versions the suite identity.
-    // Lazy: Cases is declared below, and static initializers run in textual order.
-    internal static string RequestConfiguration => RequestConfigurationValue.Value;
-    private static readonly Lazy<string> RequestConfigurationValue = new(() => "request-parity=" + CandidateRequestParity.Version
-        + "|sampling=launch-defaults|seed=none|answer-max-tokens=96|max-tokens=answer+thinking-budget|stream=false"
-        + "|reasoning=" + CandidateRequestParity.Describe(Cases.Select(item => item.Prompt)));
     internal const string SystemPrompt = "Answer accurately and concisely. Follow the requested format. Use only supplied context when the question is grounded in context.";
     // Bump this revision whenever Validate, NormalizeLabel or JsonEqual changes meaning. Evidence
     // from an older evaluator must not be reinterpreted under the same suite/workload identity.
@@ -93,6 +86,13 @@ internal static class CandidateGeneralChatQualitySuite
         new Case("reason-time", Category.BasicReasoning, "A meeting starts at 10:00 and lasts 90 minutes. What time does it end? Reply HH:MM only.", "11:30", false),
         new Case("reason-remainder", Category.BasicReasoning, "Divide 17 apples equally among 5 people. How many apples remain? Reply with the number only.", "2", false)
     });
+
+    // Initialize the frozen request identity after Cases and before the hashes which depend on it.
+    // A policy change must still re-version the suite identity.
+    internal static string RequestConfiguration { get; } =
+        "request-parity=" + CandidateRequestParity.Version
+        + "|sampling=launch-defaults|seed=none|answer-max-tokens=96|max-tokens=answer+thinking-budget|stream=false"
+        + "|reasoning=" + CandidateRequestParity.Describe(Cases.Select(item => item.Prompt));
 
     internal static string Sha256 { get; } = ComputeSha256(EvaluatorSemanticsRevision, EvaluatorSemanticsDescription);
 

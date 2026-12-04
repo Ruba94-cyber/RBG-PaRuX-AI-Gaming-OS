@@ -122,6 +122,19 @@ public sealed class ModelDownloadServiceTests : IDisposable
             => OnSend(request, cancellationToken);
     }
 
+    [Fact]
+    public async Task Missing_request_is_rejected_before_admitting_download_or_contacting_source()
+    {
+        var handler = new FakeHandler
+        {
+            OnSend = (_, _) => throw new InvalidOperationException("Missing input must not contact a source.")
+        };
+        using var http = new HttpClient(handler);
+        var service = new ModelDownloadService(http, http);
+        var error = await Assert.ThrowsAsync<ArgumentNullException>(() => service.CreateDownloadAsync(null!, default));
+        Assert.Equal("request", error.ParamName);
+    }
+
     private sealed class RecordingCompletionHandler : IModelDownloadCompletionHandler
     {
         public List<string> Paths { get; } = new();
