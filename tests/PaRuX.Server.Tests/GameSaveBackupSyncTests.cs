@@ -220,6 +220,62 @@ public sealed class GameSaveBackupSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task The_folder_cannot_change_until_the_admitted_sync_releases_it()
+    {
+        var a = Pc("A");
+        string mirror = Mirror();
+        string replacement = Directory.CreateDirectory(Path.Combine(_root, "replacement")).FullName;
+        a.SetSyncFolder(mirror);
+        string managed = Directory.CreateDirectory(Path.Combine(_root, "A", "backups")).FullName;
+        using var diskLease = new FileStream(Path.Combine(managed, ".backup-lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var cts = new CancellationTokenSource();
+        Task<GameSaveSyncResultDto> pending = a.SyncAsync(cts.Token);
+
+        try
+        {
+            Assert.False(pending.IsCompleted);
+            Assert.Throws<InvalidOperationException>(() => a.SetSyncFolder(replacement));
+            Assert.Throws<InvalidOperationException>(() => a.SetSyncFolder(null));
+            Assert.Equal(mirror, a.SyncStatus().Folder);
+        }
+        finally
+        {
+            cts.Cancel();
+            // The token may already be canceled when the pending disk lease wakes.
+            try { await pending; } catch (OperationCanceledException) { }
+        }
+
+        Assert.Equal(replacement, a.SetSyncFolder(replacement).Folder);
+        Assert.Equal(replacement, Pc("A").SyncStatus().Folder);
+    }
+
+    [Fact]
+    public void A_failed_clear_does_not_report_success()
+    {
+        var a = Pc("A");
+        string occupied = Directory.CreateDirectory(Path.Combine(_root, "A", "game-save-sync.json")).FullName;
+        string witness = Path.Combine(occupied, "keep.txt");
+        File.WriteAllText(witness, "not a config file");
+
+        Exception? failure = Record.Exception(() => a.SetSyncFolder(null));
+        Assert.True(failure is IOException or UnauthorizedAccessException);
+        Assert.Equal("not a config file", File.ReadAllText(witness));
+    }
+
+    [Fact]
+    public void A_failed_folder_update_does_not_leave_private_staging_files()
+    {
+        var a = Pc("A");
+        string home = Path.Combine(_root, "A");
+        string occupied = Directory.CreateDirectory(Path.Combine(home, "game-save-sync.json")).FullName;
+
+        Exception? failure = Record.Exception(() => a.SetSyncFolder(Mirror()));
+        Assert.True(failure is IOException or UnauthorizedAccessException);
+        Assert.Equal(occupied, Assert.Single(Directory.EnumerateFileSystemEntries(home)));
+    }
+
+    [Fact]
     public void The_folder_choice_is_remembered_and_can_be_cleared()
     {
         var a = Pc("A");

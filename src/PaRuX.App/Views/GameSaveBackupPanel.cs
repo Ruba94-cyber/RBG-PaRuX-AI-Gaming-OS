@@ -271,8 +271,11 @@ internal sealed class GameSaveBackupPanel : StackPanel
         var result = await GamingOrchestratorClient.Current.SetGameSaveSyncFolderAsync(folder);
         if (!result.Succeeded || result.Value is null)
         {
-            _syncStatus.Text = T("That folder cannot be used: it must exist and be separate from PaRuX's own backup folder. It is also unavailable while a game is running.",
-                "Questa cartella non è utilizzabile: deve esistere ed essere separata dai backup di PaRuX. Non è disponibile nemmeno mentre un gioco è in esecuzione.");
+            _syncStatus.Text = string.IsNullOrWhiteSpace(folder)
+                ? T("Could not disable sync. Wait for any sync or game to finish, then try again.",
+                    "Impossibile disattivare la sincronizzazione. Attendi che l'eventuale sincronizzazione o il gioco termini, poi riprova.")
+                : T("Could not save the sync folder. Wait for any sync or game to finish and choose an existing folder separate from PaRuX backups.",
+                    "Impossibile salvare la cartella di sincronizzazione. Attendi che l'eventuale sincronizzazione o il gioco termini e scegli una cartella esistente, separata dai backup di PaRuX.");
             return;
         }
         ShowSyncStatus(result.Value);

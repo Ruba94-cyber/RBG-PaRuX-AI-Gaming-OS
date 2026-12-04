@@ -11,6 +11,8 @@ namespace PaRuX.Server.Orchestration.Gaming;
 /// </summary>
 public sealed partial class GameSaveBackupService
 {
+    // One Core instance owns the configured destination from admission until its transfer unwinds.
+    private readonly SemaphoreSlim _syncConfigurationGate = new(1, 1);
     private const string SyncSubfolder = "PaRuX-save-backups";
     private string SyncConfigPath => Path.Combine(Path.GetDirectoryName(_root)!, "game-save-sync.json");
 
@@ -38,15 +40,42 @@ public sealed partial class GameSaveBackupService
     public GameSaveSyncStatusDto SetSyncFolder(string? folder)
     {
         if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
-        if (string.IsNullOrWhiteSpace(folder))
+        if (!_syncConfigurationGate.Wait(0))
+            throw new InvalidOperationException("Wait for the current save sync to finish before changing its folder.");
+        try
         {
-            try { File.Delete(SyncConfigPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            return new GameSaveSyncStatusDto(string.Empty, false);
+            RequireSyncIdle(CancellationToken.None);
+            if (string.IsNullOrWhiteSpace(folder))
+            {
+                try { File.Delete(SyncConfigPath); }
+                catch (DirectoryNotFoundException) { } // No config has been created here yet.
+                return new GameSaveSyncStatusDto(string.Empty, false);
+            }
+
+            string full = ValidateSyncFolder(folder);
+            string parent = Path.GetDirectoryName(SyncConfigPath)!;
+            Directory.CreateDirectory(parent);
+            string stage = Path.Combine(parent, ".parux-sync-config-" + Guid.NewGuid().ToString("N"));
+            bool owned = false;
+            try
+            {
+                using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    owned = true;
+                    JsonSerializer.Serialize(output, new SyncConfig(full));
+                    output.Flush(flushToDisk: true);
+                }
+                RequireSyncIdle(CancellationToken.None);
+                File.Move(stage, SyncConfigPath, overwrite: true);
+                owned = false;
+            }
+            finally
+            {
+                if (owned) DeleteOwnedSyncStaging(stage);
+            }
+            return new GameSaveSyncStatusDto(full, true);
         }
-        string full = ValidateSyncFolder(folder);
-        Directory.CreateDirectory(Path.GetDirectoryName(SyncConfigPath)!);
-        File.WriteAllText(SyncConfigPath, JsonSerializer.Serialize(new SyncConfig(full)));
-        return new GameSaveSyncStatusDto(full, true);
+        finally { _syncConfigurationGate.Release(); }
     }
 
     private string ValidateSyncFolder(string folder)
@@ -68,9 +97,17 @@ public sealed partial class GameSaveBackupService
     public async Task<GameSaveSyncResultDto> SyncAsync(CancellationToken ct)
     {
         if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
+        await _syncConfigurationGate.WaitAsync(linked.Token);
+        try { return await SyncWithConfiguredFolderAsync(linked.Token); }
+        finally { _syncConfigurationGate.Release(); }
+    }
+
+    private async Task<GameSaveSyncResultDto> SyncWithConfiguredFolderAsync(CancellationToken ct)
+    {
+        RequireSyncIdle(ct);
         string? configured = ReadSyncConfig();
         if (configured is null) throw new InvalidDataException("Choose a sync folder first.");
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
         string mirror = ValidateSyncFolder(configured);
         EnsurePlainSyncDirectory(mirror);
         string target = Path.Combine(mirror, SyncSubfolder);
@@ -83,13 +120,13 @@ public sealed partial class GameSaveBackupService
                 ancestor = Path.GetDirectoryName(ancestor)
                     ?? throw new InvalidDataException("The managed backup directory has no readable local ancestor.");
             CheckLocalDirectory(ancestor);
-            RequireSyncIdle(linked.Token);
+            RequireSyncIdle(ct);
             Directory.CreateDirectory(_root);
         }
         CheckLocalDirectory(_root);
-        RequireSyncIdle(linked.Token);
-        using var lease = await AcquireLeaseAsync(linked.Token);
-        RequireSyncIdle(linked.Token);
+        RequireSyncIdle(ct);
+        using var lease = await AcquireLeaseAsync(ct);
+        RequireSyncIdle(ct);
         Directory.CreateDirectory(target);
         EnsurePlainSyncDirectory(target);
         int pushed = 0, pulled = 0, already = 0;
@@ -103,12 +140,12 @@ public sealed partial class GameSaveBackupService
         // mirror file may only participate in a later explicit sync.
         foreach (GameSaveBackupDto backup in localSnapshot)
         {
-            linked.Token.ThrowIfCancellationRequested();
+            ct.ThrowIfCancellationRequested();
             if (_gaming()) throw new InvalidOperationException("Gaming interrupted the sync.");
             if (held.Contains(backup.Id)) continue;
             try
             {
-                if (await TransferSyncPairAsync(backup, _root, target, allowAlreadyThere: true, linked.Token))
+                if (await TransferSyncPairAsync(backup, _root, target, allowAlreadyThere: true, ct))
                     pushed++;
                 else
                     already++;
@@ -121,13 +158,13 @@ public sealed partial class GameSaveBackupService
         var local = new HashSet<string>(localSnapshot.Select(b => b.Id), StringComparer.Ordinal);
         foreach (GameSaveBackupDto backup in mirrorSnapshot)
         {
-            RequireSyncIdle(linked.Token);
+            RequireSyncIdle(ct);
             string id = backup.Id;
             if (local.Contains(id) || held.Contains(id)) continue;
             if (local.Count >= MaxArchives) { problems.Add("The local capacity of 100 backups was reached."); break; }
             try
             {
-                await TransferSyncPairAsync(backup, target, _root, allowAlreadyThere: false, linked.Token);
+                await TransferSyncPairAsync(backup, target, _root, allowAlreadyThere: false, ct);
                 local.Add(id);
                 pulled++;
             }

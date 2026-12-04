@@ -1,5 +1,12 @@
 # Current test results
 
+## 2026-12-04: save sync folder changes and failed disable
+
+- .NET 10 Release Linux, isolated network namespace: **12 PASS, 0 FAIL** on each of three runs. Ran actual save service, configuration, local backup/mirror transfer and snapshot paths through two source-linked suites. Native HTTP, Windows filesystem/desktop, NAS, cross-process integration, power-loss durability, and remote sync clients are **NOT RUN**.
+- Previous behavior: 10 PASS / 2 FAIL. The active transfer's folder could be replaced before unwind, and a failed clear reported disabled. Tests use a real local file lease and ordinary directories. The fixed path also checks restart persistence and that publishing a failed edit preserves an existing destination and leaves no private staging files in the exercised case.
+- Incremental harness build: 0 warnings, 0 errors. Initial Linux Contracts compile emitted existing CA1416 diagnostics in Windows-only ACL helper code; unchanged and not evidence of full product compilation.
+
+
 ## 2026-12-04: cooperative Stop during compressed TAR scans
 
 - .NET 10 Release Linux, isolated network namespace: **5 PASS, 0 FAIL** in each of three runs. Ran the actual bounded stream and all five new test methods in a small standalone harness using the platform GZipStream, TarWriter and TarReader, without NuGet feeds or VSTest. Build: no warnings or errors in that harness.
