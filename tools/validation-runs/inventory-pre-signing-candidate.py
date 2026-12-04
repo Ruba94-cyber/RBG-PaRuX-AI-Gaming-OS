@@ -89,7 +89,7 @@ def measure(path, limit, collect=False):
                 "input changed while reading")
     after = path.lstat()
     require(not linked(after) and fingerprint(after) == fingerprint(before), "input changed while reading")
-    return size, digest.hexdigest(), (before.st_dev, before.st_ino), data
+    return size, digest.hexdigest(), fingerprint(before), data
 
 
 def decode_json(data):
@@ -118,7 +118,7 @@ def file_binding(document, kind):
 def inventory(plan_path):
     require(not linked(plan_path.lstat()), "linked input plan is not allowed")
     path = plan_path.resolve(strict=True)
-    _, _, plan_identity, data = measure(path, MAX_JSON, collect=True)
+    _, _, plan_stamp, data = measure(path, MAX_JSON, collect=True)
     plan = decode_json(data)
     require(isinstance(plan, dict) and plan.keys() == {"schemaVersion", "sourceCommit", "artifacts"}
             and type(plan.get("schemaVersion")) is int and plan["schemaVersion"] == 1, "unsupported plan schema")
@@ -127,20 +127,23 @@ def inventory(plan_path):
     inputs = plan["artifacts"]
     require(isinstance(inputs, dict) and inputs.keys() <= KINDS.keys(), "unsupported distribution in plan")
     used_paths = set()
-    used_ids = {plan_identity}
+    used_ids = {plan_stamp[:2]}
     used_artifact_digests = set()
+    observations = []
 
-    def read(name, suffix, is_receipt):
+    def read(name, suffix, is_receipt, record):
         candidate = relative_file(path.parent, name, suffix)
         key = name.casefold()
         require(key not in used_paths, "reused input path")
-        size, digest, identity, raw = measure(candidate, MAX_JSON if is_receipt else MAX_ARTIFACT, is_receipt)
+        size, digest, stamp, raw = measure(candidate, MAX_JSON if is_receipt else MAX_ARTIFACT, is_receipt)
+        identity = stamp[:2]
         require(identity not in used_ids, "reused physical input file")
         if not is_receipt:
             require(digest not in used_artifact_digests, "reused artifact bytes")
             used_artifact_digests.add(digest)
         used_paths.add(key)
         used_ids.add(identity)
+        observations.append((record, name, suffix, stamp, is_receipt))
         return candidate, size, digest, raw
 
     entries = []
@@ -160,7 +163,7 @@ def inventory(plan_path):
             blockers.append("artifact input missing")
             continue
         try:
-            candidate, size, digest, _ = read(name, suffix, False)
+            candidate, size, digest, _ = read(name, suffix, False, record)
             record.update(path=name, sizeBytes=size, sha256=digest)
         except (OSError, InvalidInput, RuntimeError) as error:
             blockers.append(str(error) if isinstance(error, InvalidInput) else "artifact missing or unreadable")
@@ -169,7 +172,7 @@ def inventory(plan_path):
             blockers.append("receipt missing")
             continue
         try:
-            _, _, receipt_digest, raw = read(receipt, ".json", True)
+            _, _, receipt_digest, raw = read(receipt, ".json", True, record)
             record.update(receiptPath=receipt, receiptSha256=receipt_digest)
             binding = file_binding(decode_json(raw), kind)
             if binding != (candidate.name, size, digest, revision):
@@ -179,6 +182,30 @@ def inventory(plan_path):
         except (OSError, ValueError, RuntimeError) as error:
             blockers.append(str(error) if isinstance(error, InvalidInput) else "receipt missing, unreadable or malformed")
 
+    # A distribution may take minutes to hash. Recheck earlier observations
+    # after the last receipt has been read, before reporting any match. This
+    # detects observed drift, not an atomic snapshot or permission to sign.
+    for record, name, suffix, stamp, is_receipt in observations:
+        try:
+            candidate = relative_file(path.parent, name, suffix)
+            current = candidate.lstat()
+            unchanged = stat.S_ISREG(current.st_mode) and not linked(current) and fingerprint(current) == stamp
+        except (OSError, InvalidInput, RuntimeError):
+            unchanged = False
+        if not unchanged:
+            current_input = "receipt" if is_receipt else "artifact"
+            record["blockers"].append(current_input + " changed before inventory completed")
+            record["receiptBinding"] = UNVERIFIED
+            if is_receipt:
+                record.pop("receiptSha256", None)
+            else:
+                record.pop("sizeBytes", None)
+                record.pop("sha256", None)
+
+    plan_now = plan_path.lstat()
+    require(stat.S_ISREG(plan_now.st_mode) and not linked(plan_now) and
+            plan_path.resolve(strict=True) == path and fingerprint(plan_now) == plan_stamp,
+            "input plan changed before inventory completed")
     status = "BLOCKED" if any(item["blockers"] for item in entries) else "RECEIPTS MATCHED"
     return {"schemaVersion": 1, "sourceCommit": revision, "inventoryStatus": status,
             "scope": "raw checksums and supplied receipt tuple binding only; receipts and source claims are not authenticated",

@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "tools/validation-runs/inventory-pre-signing-candidate.py"
@@ -60,6 +62,51 @@ class PreSigningInventoryTests(unittest.TestCase):
         self.assertEqual("NOT VERIFIED", result["nativeAcceptance"])
         self.plan["artifacts"] = dict(reversed(list(self.artifacts.items())))
         self.assertEqual(output, self.invoke()[2])
+
+    def inventory_with_late_replacement(self, target):
+        self.plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("pre_signing_inventory", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        android_receipt = self.root / self.artifacts["android-apk"]["receipt"]
+        measure = module.measure
+
+        def measure_and_replace(path, *args, **kwargs):
+            result = measure(path, *args, **kwargs)
+            if path == android_receipt:
+                staged = target.with_name(target.name + ".new")
+                raw = target.read_bytes()
+                staged.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+                staged.replace(target)
+            return result
+
+        with patch.object(module, "measure", side_effect=measure_and_replace):
+            return module.inventory(self.plan_path)
+
+    def test_replacing_previously_hashed_artifact_revokes_the_match(self):
+        target = self.root / self.artifacts["windows-msi"]["path"]
+        result = self.inventory_with_late_replacement(target)
+        self.assertEqual("BLOCKED", result["inventoryStatus"])
+        msi, corporate, android = result["artifacts"]
+        self.assertEqual("NOT VERIFIED", msi["receiptBinding"])
+        self.assertEqual(["artifact changed before inventory completed"], msi["blockers"])
+        self.assertNotIn("sha256", msi)
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", corporate["receiptBinding"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", android["receiptBinding"])
+
+    def test_replacing_previously_read_receipt_revokes_the_match(self):
+        target = self.root / self.artifacts["corporate-portable"]["receipt"]
+        result = self.inventory_with_late_replacement(target)
+        self.assertEqual("BLOCKED", result["inventoryStatus"])
+        corporate = result["artifacts"][1]
+        self.assertEqual("NOT VERIFIED", corporate["receiptBinding"])
+        self.assertEqual(["receipt changed before inventory completed"], corporate["blockers"])
+        self.assertNotIn("receiptSha256", corporate)
+        self.assertIn("sha256", corporate)
+
+    def test_replacing_the_plan_after_acceptance_invalidates_the_entire_report(self):
+        with self.assertRaisesRegex(ValueError, "input plan changed"):
+            self.inventory_with_late_replacement(self.plan_path)
 
     def test_absent_distributions_receipts_and_files_are_blockers(self):
         del self.artifacts["windows-msi"]

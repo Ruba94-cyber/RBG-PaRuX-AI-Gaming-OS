@@ -24,6 +24,11 @@ All paths are case-exact, forward-slash relative paths under the plan directory
 using basic Latin file characters, with no symlinks, reparse points, or reused
 inputs. Do not list installer copies, split parts, or optional variants in this
 three-distribution inventory. Reports go to stdout; the script never edits inputs.
+After the final input read it rechecks the resolved paths and observed file
+metadata. An observed change blocks matching for the affected artifact or
+receipt; a changed plan makes the run invalid. These observations are not an
+atomic snapshot. Keep the directory quiescent and remeasure before signing if
+anything may have changed.
 
 The Android receipt can be the existing local
 [`inspect-unsigned-android-apk.py`](inspect-unsigned-android-apk.py) output. For
