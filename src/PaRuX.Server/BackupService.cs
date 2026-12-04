@@ -440,6 +440,37 @@ public sealed class BackupService
         }
     }
 
+    // Hold exactly the same admission boundary as ImportAsync, including its safety
+    // snapshot and possible rollback. Not a public route or a cross-Core lock.
+    internal ContextGraphStore.FreshRepoPublication? TryPublishFreshRepoProjection(
+        RepoIndexStageEvidence.PreparedRepoProjection prepared, CancellationToken ct)
+        => RepoPublicationAdmission.TryPublish(this, prepared, ct);
+
+    internal sealed class RepoPublicationAdmission
+    {
+        private readonly ContextGraphStore _store;
+        private bool _active = true;
+
+        private RepoPublicationAdmission(ContextGraphStore store) => _store = store;
+
+        internal bool IsHeldFor(ContextGraphStore store) => _active && ReferenceEquals(_store, store);
+
+        internal static ContextGraphStore.FreshRepoPublication? TryPublish(BackupService owner,
+            RepoIndexStageEvidence.PreparedRepoProjection prepared, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(prepared);
+            ct.ThrowIfCancellationRequested();
+            if (!owner._restoreGate.Wait(0, ct)) return null;
+            var admission = new RepoPublicationAdmission(owner._contextGraph);
+            try { return owner._contextGraph.TryInsertFreshRepoProjection(admission, prepared, ct); }
+            finally
+            {
+                admission._active = false;
+                owner._restoreGate.Release();
+            }
+        }
+    }
+
     private async Task<BackupImportResult> ImportGatedAsync(
         Stream zipContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot)
     {

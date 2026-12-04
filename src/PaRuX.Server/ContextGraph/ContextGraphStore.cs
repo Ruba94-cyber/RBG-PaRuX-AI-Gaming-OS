@@ -17,7 +17,7 @@ namespace PaRuX.Server.ContextGraph;
 /// multi-hop traversal are all first-class store operations; callers cannot request an unbounded
 /// whole-graph traversal through the retrieval API.
 /// </summary>
-public sealed class ContextGraphStore
+public sealed partial class ContextGraphStore
 {
     private static readonly object LiveGate = new();
     private readonly object _gate;
@@ -60,12 +60,12 @@ public sealed class ContextGraphStore
 
     private string DatabasePath => Path.Combine(_databaseDirectory, "context-graph.db");
 
-    private SqliteConnection Open()
+    private SqliteConnection Open(bool shortBusyTimeout = false)
     {
         Directory.CreateDirectory(_databaseDirectory);
         string connectionString = SqlitePoolIsolation.BuildConnectionString(
             DatabasePath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared);
-        if (IsIsolatedRepoStage)
+        if (IsIsolatedRepoStage || shortBusyTimeout)
             connectionString = new SqliteConnectionStringBuilder(connectionString) { Pooling = false, DefaultTimeout = 1 }.ToString();
         var connection = new SqliteConnection(connectionString);
         try
@@ -81,7 +81,7 @@ public sealed class ContextGraphStore
             EnsureSchema(connection);
             return connection;
         }
-        catch when (IsIsolatedRepoStage)
+        catch when (IsIsolatedRepoStage || shortBusyTimeout)
         {
             connection.Dispose();
             throw;

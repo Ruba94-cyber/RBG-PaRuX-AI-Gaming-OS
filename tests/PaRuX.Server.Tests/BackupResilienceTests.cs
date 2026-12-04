@@ -64,7 +64,7 @@ public sealed class BackupResilienceTests : IDisposable
 
     private Instance Start() => Build(ServerDir, ClientDir, ModelsDir);
 
-    internal static Instance Build(string serverDir, string clientDir, string modelsDir)
+    internal static Instance Build(string serverDir, string clientDir, string modelsDir, ContextGraphStore? contextGraph = null)
     {
         string s = serverDir;
         var embeddings = new EmbeddingService();
@@ -73,7 +73,7 @@ public sealed class BackupResilienceTests : IDisposable
         var mcp = new McpClientRegistry(s);
         var backups = new BackupService(
             conversations, memory, new RagStore(embeddings, s),
-            new TaskStore(s), new ContextGraphStore(s), new ArtifactStore(s), new AutomationStore(s),
+            new TaskStore(s), contextGraph ?? new ContextGraphStore(s), new ArtifactStore(s), new AutomationStore(s),
             new AutopilotStore(s), new EvalStore(s), new AdapterStore(s), new AutoLabStore(s),
             new WorkflowStore(s), new CapabilityProfilerStore(s), new ModelBenchmarkStore(s),
             new PersonaService(s), mcp, new InternetSettingsService(s),
@@ -83,6 +83,138 @@ public sealed class BackupResilienceTests : IDisposable
                 new LocalRuntimeService(new FakeHost(), new LocalAiProcessManager(), new ExternalTextProviderService()), s),
             clientDir, modelsDir);
         return new Instance(mcp) { Conversations = conversations, Memory = memory, Backups = backups };
+    }
+
+    private RepoIndexStageEvidence.PreparedRepoProjection PrepareRepository(string name)
+    {
+        string root = Path.Combine(_root, name);
+        RepoIndexStageEvidence.InputFile[] files =
+        [
+            new("calc.ts", "export function Totals() { return 7; }"u8.ToArray()),
+            new("calc.test.ts", "import { Totals } from './calc';\nexport function TestTotals() { return Totals(); }"u8.ToArray())
+        ];
+        string digest = RepoIndexStageEvidence.Build(root, files, default).SnapshotSha256;
+        return RepoIndexStageEvidence.PreparedRepoProjection.Prepare(root, files, digest, default);
+    }
+
+    [Fact]
+    public void Fresh_repo_publication_inserts_remapped_graph_and_witness_once_and_never_claims_existing_rows()
+    {
+        var graph = new ContextGraphStore(ServerDir);
+        using var app = Build(ServerDir, ClientDir, ModelsDir, graph);
+        var occupied = PrepareRepository("legacy");
+        var first = graph.CreateEntity(new CreateContextEntityRequest { EntityType = "project", Name = "My project" });
+        var second = graph.CreateEntity(new CreateContextEntityRequest { EntityType = "task", Name = "My notes" });
+        var userEdge = graph.CreateRelation(new CreateContextRelationRequest { RelationType = "REFERENCES",
+            FromEntityId = first.Id, ToEntityId = second.Id, Source = RepoIndexService.RepoScope(occupied.Evidence.RepositoryRoot) });
+        Assert.Null(app.Backups.TryPublishFreshRepoProjection(occupied, default));
+        var folded = PrepareRepository("OldFolded");
+        var historical = graph.CreateEntity(new CreateContextEntityRequest
+        {
+            EntityType = "file", Name = "Legacy row",
+            Source = RepoIndexService.RepoScope(folded.Evidence.RepositoryRoot).ToLowerInvariant() + "calc.ts"
+        });
+        Assert.Null(app.Backups.TryPublishFreshRepoProjection(folded, default));
+
+        var prepared = PrepareRepository("fresh");
+        var witness = Assert.IsType<ContextGraphStore.FreshRepoPublication>(
+            app.Backups.TryPublishFreshRepoProjection(prepared, default));
+        Assert.Equal(prepared.Evidence.SnapshotSha256, witness.SnapshotSha256);
+        Assert.Null(app.Backups.TryPublishFreshRepoProjection(prepared, default));
+        var snapshot = graph.ExportSnapshot();
+        Assert.Contains(snapshot.Relations, edge => edge.Id == userEdge.Id);
+        Assert.Contains(snapshot.Entities, row => row.Id == historical.Id && row.Name == historical.Name);
+        var published = snapshot.Entities.Where(row => row.Source?.StartsWith(witness.Scope, StringComparison.Ordinal) == true)
+            .ToDictionary(row => row.Id, StringComparer.Ordinal);
+        Assert.Equal(prepared.Entities.Count, published.Count);
+        Assert.All(prepared.Entities, row => Assert.False(published.ContainsKey(row.StageId)));
+        var relations = snapshot.Relations.Where(edge => published.ContainsKey(edge.FromEntityId)).ToList();
+        Assert.Equal(prepared.Edges.Count, relations.Count);
+        Assert.All(relations, edge => Assert.Contains(edge.ToEntityId, published.Keys));
+        using var connection = OpenGraphForPublicationTest();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT snapshot_sha256,publication_id,entity_count,relation_count,topology_count FROM repo_fresh_publications WHERE scope=$scope;";
+        command.Parameters.AddWithValue("$scope", witness.Scope);
+        using (var row = command.ExecuteReader())
+        {
+            Assert.True(row.Read());
+            Assert.Equal(witness.SnapshotSha256, row.GetString(0));
+            Assert.Equal(witness.PublicationId, row.GetString(1));
+            Assert.Equal(published.Count, row.GetInt32(2));
+            Assert.Equal(relations.Count, row.GetInt32(3));
+            Assert.Equal(prepared.Topology.Count, row.GetInt32(4));
+            Assert.False(row.Read());
+        }
+        var topology = graph.EnumerateTopologyInputs(witness.Scope).ToList();
+        Assert.Equal(prepared.Topology.Count, topology.Count);
+        Assert.All(topology, row => Assert.Equal("file", published[row.EntityId].EntityType));
+    }
+
+    [Fact]
+    public void Stop_before_fresh_publication_commit_leaves_no_graph_or_witness_and_a_new_attempt_can_retry()
+    {
+        using var stop = new CancellationTokenSource();
+        bool armed = true;
+        var graph = new ContextGraphStore(ServerDir)
+        {
+            BeforeFreshPublicationCommitForTests = () => { if (armed) stop.Cancel(); }
+        };
+        using var app = Build(ServerDir, ClientDir, ModelsDir, graph);
+        var prepared = PrepareRepository("canceled");
+        Assert.ThrowsAny<OperationCanceledException>(() => app.Backups.TryPublishFreshRepoProjection(prepared, stop.Token));
+        Assert.Empty(graph.ExportSnapshot().Entities);
+        Assert.Empty(graph.ExportSnapshot().Relations);
+        using (var connection = OpenGraphForPublicationTest())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name='repo_fresh_publications';";
+            Assert.Equal(0L, command.ExecuteScalar()); // Witness schema was in the same rollback.
+            command.CommandText = "SELECT COUNT(*) FROM repo_topology_inputs;";
+            Assert.Equal(0L, command.ExecuteScalar());
+        }
+        armed = false;
+        Assert.NotNull(app.Backups.TryPublishFreshRepoProjection(prepared, default));
+    }
+
+    [Fact]
+    public async Task Fresh_publication_refuses_while_this_backup_instance_holds_real_restore_admission()
+    {
+        var graph = new ContextGraphStore(ServerDir);
+        using var app = Build(ServerDir, ClientDir, ModelsDir, graph);
+        var prepared = PrepareRepository("restore-guarded");
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var blocked = new PublicationTestRestoreStream();
+        Task<BackupImportResult> restore = app.Backups.ImportAsync(blocked, cancel.Token);
+        try
+        {
+            await blocked.Entered.Task.WaitAsync(cancel.Token);
+            Assert.Null(app.Backups.TryPublishFreshRepoProjection(prepared, cancel.Token));
+            Assert.False(File.Exists(Path.Combine(ServerDir, "context-graph.db")));
+        }
+        finally { cancel.Cancel(); }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => restore);
+        Assert.NotNull(app.Backups.TryPublishFreshRepoProjection(prepared, default));
+    }
+
+    private SqliteConnection OpenGraphForPublicationTest()
+    {
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(ServerDir, "context-graph.db"), Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        connection.Open();
+        return connection;
+    }
+
+    private sealed class PublicationTestRestoreStream : MemoryStream
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
     }
 
     private static void SaveConversation(ConversationStore store, string id, string title) =>
