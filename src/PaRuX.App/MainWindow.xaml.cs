@@ -205,8 +205,7 @@ namespace PaRuX
             // so a failed handoff leaves the Games view and its notice.
             if (!ChatPage.CanAcceptGameGuideDraft()) return false;
             ShowChat();
-            if (!ChatPage.TryPrefillGameGuideDraft(question)) return false;
-            if (!ChatDocumentScopeState.TryUseExplicitSources(sources)) return false;
+            if (!ChatPage.TryPrefillGameGuideDraft(question, sources)) return false;
             ChatPage.RefreshGuideDocumentScopeVisual();
             return true;
         }

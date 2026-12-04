@@ -2907,12 +2907,14 @@ namespace PaRuX.Views
             string.IsNullOrWhiteSpace(InputBox.Text) &&
             !ChatSession.Current.IsBusy && !_isSwitchingProfile;
 
-        public bool TryPrefillGameGuideDraft(string? preparedQuestion)
+        public bool TryPrefillGameGuideDraft(string? preparedQuestion, IReadOnlyCollection<string>? approvedSources)
         {
             if (string.IsNullOrWhiteSpace(preparedQuestion) ||
                 preparedQuestion.Length > 3400 || preparedQuestion.Contains('\0') ||
                 !CanAcceptGameGuideDraft())
                 return false;
+            // Publish the exact scope before TextChanged can observe the new draft.
+            if (!ChatDocumentScopeState.TryUseExplicitSources(approvedSources)) return false;
             InputBox.Text = preparedQuestion;
             UpdateRouteLabel();
             InputBox.Focus(FocusState.Programmatic);

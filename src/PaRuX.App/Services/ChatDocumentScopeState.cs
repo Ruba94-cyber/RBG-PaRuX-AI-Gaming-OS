@@ -75,14 +75,28 @@ namespace PaRuX.Services
         /// </summary>
         public static bool TryUseExplicitSources(IReadOnlyCollection<string>? ids)
         {
-            if (ids == null || ids.Count is < 1 or > 64 ||
-                ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 200 ||
-                    id.Any(char.IsControl)))
-                return false;
+            if (ids == null) return false;
+            int declaredCount = ids.Count;
+            if (declaredCount is < 1 or > LocalGameGuideSourcePicker.MaximumSelected) return false;
+
+            // Validate and copy the same enumeration before publishing. A view
+            // backed by refreshed source state can otherwise change after validation.
+            var reviewed = new HashSet<string>(StringComparer.Ordinal);
+            int read = 0;
+            foreach (string id in ids)
+            {
+                if (++read > declaredCount || string.IsNullOrWhiteSpace(id) ||
+                    id.Length > 200 || id.Any(char.IsControl) ||
+                    !string.Equals(id, id.Trim(), StringComparison.Ordinal))
+                    return false;
+                reviewed.Add(id);
+            }
+            if (read != declaredCount) return false;
+
             lock (Gate)
             {
                 Selected.Clear();
-                foreach (string id in ids) Selected.Add(id);
+                Selected.UnionWith(reviewed);
                 Enabled = true;
             }
             return true;

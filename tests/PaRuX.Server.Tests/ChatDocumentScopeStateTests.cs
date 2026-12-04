@@ -1,3 +1,4 @@
+using System.Collections;
 using PaRuX.Services;
 using Xunit;
 
@@ -38,6 +39,29 @@ public sealed class ChatDocumentScopeStateTests
         }
         finally { ChatDocumentScopeState.SetEnabled(false); }
     }
+    [Fact]
+    public void Guide_scope_publishes_only_the_first_reviewed_snapshot()
+    {
+        try
+        {
+            var changing = new RefreshingSelection();
+            Assert.True(ChatDocumentScopeState.TryUseExplicitSources(changing));
+            Assert.Equal(1, changing.Reads);
+            Assert.Equal(new[] { "approved" }, ChatDocumentScopeState.ToRequest()!.SourceIds);
+            Assert.False(ChatDocumentScopeState.TryUseExplicitSources(new[] { " padded " }));
+            Assert.Equal(new[] { "approved" }, ChatDocumentScopeState.ToRequest()!.SourceIds);
+        }
+        finally { ChatDocumentScopeState.SetEnabled(false); }
+    }
+
+    private sealed class RefreshingSelection : IReadOnlyCollection<string>
+    {
+        public int Count => 1;
+        public int Reads { get; private set; }
+        public IEnumerator<string> GetEnumerator() { yield return ++Reads == 1 ? "approved" : "later"; }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     [Fact]
     public void Unchecking_final_explicit_folder_never_silently_expands_to_all_sources()
     {
