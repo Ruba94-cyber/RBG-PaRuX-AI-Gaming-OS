@@ -381,3 +381,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `569d7066b48f0908770f8de3ddbe315c22bbb172` with an inert reader parameter in the baseline harness, six report sets could pass without one separate passing result for each requested native Fact. The fixed reader rejects missing, prefixed, foreign, repeated, extra and skipped results and accepts the exact set.
 - The runner uses one fully qualified list for selection and verification. The three chosen Facts now explicitly skip outside Windows, rather than returning success without running. A source comparison confirmed that apart from the platform guards and declarations, their assertions did not change.
 - TRX, Windows architecture and pre-signing portable PowerShell suites passed in no-egress Linux. No new VSTest execution, Windows AppContainer, real process or native signing was tested here.
+
+### Portable ZIP restart review: unpaired completion records (2026-12-04)
+
+- On `56931bf7f8cbffe9a3745b641935ff8717e273d9`, a partially restored journal retaining a completion record but not its preparation record appeared empty in the read-only review. Inspect already considered that install unverified.
+- Review now checks each canonical operation once regardless of which journal record was enumerated first. An orphan completion reports `UnknownPreserve`; a fully matched pair stays omitted, and the 256-record scan and 32-result caps remain unchanged. No ZIP, executable, library metadata or journal record is changed by review.
+- **12 / 12** source-linked Linux Release cases passed, with actual temporary ZIP/files and the real manual library and journal logic; the old journal failed the orphan case with the same expectations. A clean Contracts build still emits the existing Windows-ACL CA1416 warnings. Native Windows/NTFS, desktop interaction, power-loss and real HTTP delivery were **NOT RUN**.

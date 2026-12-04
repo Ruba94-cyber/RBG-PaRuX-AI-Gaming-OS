@@ -60,6 +60,9 @@ public sealed class PortableGameInstallIntentJournalTests : IDisposable
         Assert.Equal(archive, File.ReadAllBytes(Zip));
         Assert.Equal(Journal.RecoveryState.UnknownPreserve, Inspect(Guid.NewGuid()));
         Assert.Equal(2, Directory.GetFiles(Path.Combine(GameRoot, JournalLeaf)).Length);
+        var review = Journal.Review(GameRoot, Library, CancellationToken.None);
+        Assert.Empty(review.Entries);
+        Assert.False(review.Truncated);
     }
 
     [Fact]
@@ -207,7 +210,9 @@ public sealed class PortableGameInstallIntentJournalTests : IDisposable
         Assert.Equal(Journal.RecoveryState.UnknownPreserve, Inspect(intent.Id));
         Assert.Throws<InvalidDataException>(() => Journal.Complete(GameRoot, intent, added.Id, CancellationToken.None));
         var review = Journal.Review(GameRoot, Library, CancellationToken.None);
-        Assert.Empty(review.Entries); // only actual prepared intents are reviewed
+        var entry = Assert.Single(review.Entries);
+        Assert.Equal(intent.Id.ToString("N"), entry.OperationId);
+        Assert.Equal(nameof(Journal.RecoveryState.UnknownPreserve), entry.State);
         Assert.False(review.Truncated);
 
         Assert.False(File.Exists(prepared));

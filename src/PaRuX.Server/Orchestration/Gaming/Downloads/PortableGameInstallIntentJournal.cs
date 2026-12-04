@@ -29,6 +29,7 @@ internal static class PortableGameInstallIntentJournal
 
     private const int MaximumRecordBytes = 4096;
     private const string JournalLeaf = ".parux-portable-intents";
+    private const string PreparedSuffix = ".prepared.json", CompletedSuffix = ".completed.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         MaxDepth = 6, AllowDuplicateProperties = false, RespectRequiredConstructorParameters = true
@@ -83,7 +84,6 @@ internal static class PortableGameInstallIntentJournal
     internal static ReviewResult Review(string managedRoot, ManualGameLibrary library, CancellationToken ct)
     {
         const int maximumScanned = 256, maximumResults = 32;
-        const string preparedSuffix = ".prepared.json";
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(library);
         // A fresh data root is normal. Denied/malformed roots are not represented as verified-empty.
@@ -92,6 +92,7 @@ internal static class PortableGameInstallIntentJournal
         string journal = Path.Combine(root, JournalLeaf);
         if (!ObserveDirectory(journal)) return new([], false);
         var entries = new List<ReviewEntry>();
+        var observed = new HashSet<Guid>();
         int scanned = 0;
         foreach (string file in Directory.EnumerateFileSystemEntries(journal))
         {
@@ -99,11 +100,15 @@ internal static class PortableGameInstallIntentJournal
             if (scanned++ >= maximumScanned || entries.Count >= maximumResults)
                 return new(entries, true);
             string name = Path.GetFileName(file);
-            if (name.Length != 32 + preparedSuffix.Length ||
-                !name.EndsWith(preparedSuffix, StringComparison.Ordinal) ||
+            if (name.Length <= 32 ||
+                (!name.AsSpan(32).SequenceEqual(PreparedSuffix) && !name.AsSpan(32).SequenceEqual(CompletedSuffix)) ||
                 !Guid.TryParseExact(name.AsSpan(0, 32), "N", out Guid id) ||
-                id == Guid.Empty || !name.AsSpan(0, 32).SequenceEqual(id.ToString("N")))
+                id == Guid.Empty || !name.AsSpan(0, 32).SequenceEqual(id.ToString("N")) ||
+                !observed.Add(id))
                 continue;
+            // An unpaired completion marker is incomplete evidence, not proof
+            // of success or an empty journal. Inspect still requires both records
+            // to validate completion and never uses their presence to modify files.
             var state = Inspect(root, id, library, ct);
             if (state != RecoveryState.CompletedPreserve)
                 entries.Add(new(id.ToString("N"), state.ToString()));
@@ -305,8 +310,8 @@ internal static class PortableGameInstallIntentJournal
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     private static bool IsDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
     private static bool IsLibraryId(string? value) => Guid.TryParseExact(value, "N", out Guid id) && id != Guid.Empty;
-    private static string PreparedPath(string journal, Guid id) => Path.Combine(journal, id.ToString("N") + ".prepared.json");
-    private static string CompletedPath(string journal, Guid id) => Path.Combine(journal, id.ToString("N") + ".completed.json");
+    private static string PreparedPath(string journal, Guid id) => Path.Combine(journal, id.ToString("N") + PreparedSuffix);
+    private static string CompletedPath(string journal, Guid id) => Path.Combine(journal, id.ToString("N") + CompletedSuffix);
     private static string StagingLeaf(Guid id) => ".parux-portable-" + id.ToString("N") + ".partial";
     private static string InstalledLeaf(Guid id) => "game-" + id.ToString("N");
     private static InvalidDataException Unknown() => new("Portable install intent is missing, changed, or cannot be safely verified.");
