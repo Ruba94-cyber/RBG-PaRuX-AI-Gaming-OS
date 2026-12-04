@@ -186,10 +186,9 @@ public sealed class CorporateCommitAdmissionTests
         Assert.Contains("--no-repack", args);
     }
 
-    [Fact]
+    [WindowsFact("Requires live Windows physical-memory and commit counters.")]
     public void WindowsSnapshot_CarriesCommitHeadroom()
     {
-        if (!OperatingSystem.IsWindows()) return;
         SystemRamSnapshot? live = ExecutionResourceGuard.TryGetSystemRamSnapshot();
         Assert.NotNull(live);
         Assert.True(live!.HasCommitInfo);

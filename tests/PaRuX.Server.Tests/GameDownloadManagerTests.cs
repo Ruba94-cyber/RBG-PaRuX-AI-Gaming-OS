@@ -560,10 +560,9 @@ public sealed class GameDownloadManagerTests : IDisposable
         Assert.True(_server.RangeRequests >= 1);
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows DPAPI for durable HTTP download recovery.")]
     public async Task Restart_restores_HTTP_job_paused_with_verified_partial_and_encrypted_source()
     {
-        if (!OperatingSystem.IsWindows()) return;
         _server.Data = Bytes(100_000);
         string history = Path.Combine(_dir, "history.json");
         string url = _server.Url() + "?download_token=restart-secret-fixture";
@@ -609,10 +608,9 @@ public sealed class GameDownloadManagerTests : IDisposable
         Assert.False(File.Exists(history + ".http.dpapi"));
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows DPAPI for durable HTTP download recovery.")]
     public async Task HTTP_enqueue_persists_owner_intent_and_cancel_removes_restart_record()
     {
-        if (!OperatingSystem.IsWindows()) return;
         _server.Data = Bytes(20_000_000);
         string history = Path.Combine(_dir, "history.json");
         string id;
@@ -635,10 +633,9 @@ public sealed class GameDownloadManagerTests : IDisposable
         Assert.Equal(GameDownloadStates.Cancelled, Assert.Single(reopened.List()).State);
     }
 
-    [Fact]
+    [WindowsFact("Requires Windows DPAPI for durable HTTP download recovery.")]
     public async Task HTTP_recovery_does_not_adopt_another_sources_partial_file()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string history = Path.Combine(_dir, "history.json");
         string id = Guid.NewGuid().ToString("N");
         string url = _server.Url();
@@ -659,10 +656,9 @@ public sealed class GameDownloadManagerTests : IDisposable
         Assert.Equal(0, _server.Requests);
     }
 
-    [Fact]
+    [WindowsFact("Requires the Windows DPAPI recovery-store path.")]
     public void HTTP_recovery_corrupt_sidecar_never_opens_a_connection()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string history = Path.Combine(_dir, "history.json");
         File.WriteAllText(history + ".http.dpapi", "not a DPAPI envelope");
         using var manager = Make(history: history);

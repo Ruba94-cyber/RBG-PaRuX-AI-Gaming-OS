@@ -217,20 +217,18 @@ public sealed class IdleCpuAdaptivePollingTests : IDisposable
 
     // ---- Windows idle probe (real OS calls, tolerant of a headless runner) ----
 
-    [Fact]
+    [WindowsFact("Requires native Windows process enumeration.")]
     public void Windows_source_capture_still_returns_real_image_names_without_per_entry_marshalling_strings()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var source = new WindowsProcessSnapshotSource();
         IReadOnlyList<ProcEntry> table = source.Capture();
         ProcEntry self = Assert.Single(table, e => e.Pid == Environment.ProcessId);
         Assert.Equal(System.Diagnostics.Process.GetCurrentProcess().ProcessName, PlayniteGameSessionTracker.BaseName(self.Name), ignoreCase: true);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows process and window enumeration.")]
     public void Windows_idle_probe_finds_a_running_image_by_full_sweep_and_by_window_sweep_and_rejects_an_absent_one()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var source = new WindowsProcessSnapshotSource();
         string me = System.Diagnostics.Process.GetCurrentProcess().ProcessName;
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { me };

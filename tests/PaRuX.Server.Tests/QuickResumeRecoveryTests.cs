@@ -282,10 +282,9 @@ public sealed class QuickResumeRecoveryTests
 
     // ---------- real throw-away processes ----------
 
-    [Fact]
+    [WindowsFact("Requires native Windows process suspension and recovery.")]
     public async Task Real_process_suspended_journalled_and_recovered_by_a_new_service_instance()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string journal = NewJournal();
         using Process victim = Process.Start(new ProcessStartInfo("powershell", "-NoProfile -Command Start-Sleep 60") { CreateNoWindow = true, UseShellExecute = false })!;
         try
@@ -309,10 +308,9 @@ public sealed class QuickResumeRecoveryTests
         finally { Kill(victim); }
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows process-tree suspension and recovery.")]
     public async Task Real_parent_and_child_tree_is_paused_together_and_resumed_together()
     {
-        if (!OperatingSystem.IsWindows()) return;
         string journal = NewJournal();
         using Process parent = Process.Start(new ProcessStartInfo("cmd", "/c ping -n 60 127.0.0.1 > nul") { CreateNoWindow = true, UseShellExecute = false })!;
         try
