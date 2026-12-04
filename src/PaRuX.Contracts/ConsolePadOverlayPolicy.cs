@@ -27,18 +27,45 @@ public static class ConsolePadOverlayPolicy
         return ConsoleDialogButton.None;
     }
 
+    /// <summary>Keep a coarse controller step on the native Slider grid while limiting wide ranges to about 100 presses.</summary>
+    public static double CoarseSliderStep(double minimum, double maximum, double nativeStep)
+    {
+        double range = Math.Abs(maximum - minimum);
+        if (!double.IsFinite(range) || range == 0) return 0;
+        double target = range / 100;
+        if (!double.IsFinite(nativeStep) || nativeStep <= 0) return target;
+        if (nativeStep >= target) return nativeStep;
+        double multiplier = Math.Ceiling(target / nativeStep);
+        double coarse = multiplier * nativeStep;
+        return double.IsFinite(coarse) && coarse > 0 ? coarse : target;
+    }
+
     /// <summary>
-    /// Next value of a slider for one D-pad step (direction +1 right, -1 left), clamped to the range and snapped to the step grid.
-    /// A zero or negative step falls back to one hundredth of the range, so a pad can always cross the whole slider in about 100 presses.
+    /// Move to the adjacent step-grid point in the requested direction, treating both endpoints as valid stops
+    /// even when the maximum is off-grid. A zero or invalid step uses one hundredth of the range.
     /// </summary>
     public static double NextSliderValue(double value, double minimum, double maximum, double step, int direction)
     {
+        if (!double.IsFinite(minimum) || !double.IsFinite(maximum)) return double.IsFinite(value) ? value : 0;
         if (maximum < minimum) (minimum, maximum) = (maximum, minimum);
+        double current = double.IsNaN(value) ? minimum : Math.Clamp(value, minimum, maximum);
         double range = maximum - minimum;
-        if (range <= 0) return minimum;
-        if (step <= 0 || double.IsNaN(step)) step = range / 100.0;
-        double next = value + (direction >= 0 ? step : -step);
-        double snapped = minimum + Math.Round((next - minimum) / step) * step;
-        return Math.Clamp(snapped, minimum, maximum);
+        if (direction == 0 || range <= 0 || !double.IsFinite(range)) return current;
+        if (!double.IsFinite(step) || step <= 0)
+            step = range / 100;
+        if (step <= 0 || step >= range) return direction > 0 ? maximum : minimum;
+
+        double index = (current - minimum) / step;
+        if (!double.IsFinite(index)) return current;
+        double nearest = Math.Round(index);
+        // For decimal steps like .1, accept an index a few representable values from an
+        // integer as already on-grid. Do not absorb a meaningful fraction of a step.
+        double tolerance = Math.Min(1e-6, 4 * (Math.BitIncrement(index) - index));
+        if (Math.Abs(nearest - index) <= tolerance) index = nearest;
+
+        double neighbor = direction > 0 ? Math.Floor(index) + 1 : Math.Ceiling(index) - 1;
+        double next = Math.Clamp(minimum + neighbor * step, minimum, maximum);
+        // Sub-resolution grids can yield an identical double; never move the opposite way.
+        return direction > 0 ? Math.Max(next, current) : Math.Min(next, current);
     }
 }

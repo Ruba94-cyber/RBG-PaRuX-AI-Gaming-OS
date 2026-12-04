@@ -85,7 +85,7 @@ public sealed partial class MainWindow
     {
         if (action is not (ConsoleNavigationAction.Left or ConsoleNavigationAction.Right)) return false;
         if (RootGrid.XamlRoot is null || FocusManager.GetFocusedElement(RootGrid.XamlRoot) is not Slider slider || !slider.IsEnabled) return false;
-        double coarse = Math.Max(slider.StepFrequency, (slider.Maximum - slider.Minimum) / 100.0);
+        double coarse = ConsolePadOverlayPolicy.CoarseSliderStep(slider.Minimum, slider.Maximum, slider.StepFrequency);
         slider.Value = ConsolePadOverlayPolicy.NextSliderValue(slider.Value, slider.Minimum, slider.Maximum, coarse,
             action == ConsoleNavigationAction.Right ? 1 : -1);
         return true;

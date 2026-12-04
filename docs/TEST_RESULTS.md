@@ -357,3 +357,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On baseline `c666a3df54b60b4d356ccafda56bbbcf94604a1e`, two new managed card checks reproduced wrong states for an installed-but-failed engine and for a starting engine. The existing 33 policy cases passed.
 - The corrected source-linked Model Hub presenter passed **42 / 42** isolated Linux cases (0 build warnings/errors). Checked healthy, failed, starting, missing, unavailable and Gaming states, both locales, aggregate Ready count and action selection. The Desktop Start view now uses current check flags and does not retain previous positive health or inventory availability after a failed refresh. Roslyn parsed the real view and four structural checks confirmed the new inputs and refresh assignments.
 - Full WinUI build, runtime telemetry on Windows, FlaUI and live local generation **NOT RUN**.
+
+### Console controller slider navigation (2026-12-04)
+
+- On baseline `4d9c1dc1f2961b6383bdca7e8b35959b23bcf4a2`, exercising the grid helper reproduced skipped values when moving left from an off-grid maximum and when moving from an off-grid value. A zero direction also advanced the value.
+- The corrected source-linked console policy passed **25 / 25 slider cases** on isolated Linux, with zero build warnings/errors. Tests cover adjacent steps, usable range endpoints, grid-aligned coarse steps, floating point values, invalid inputs, and monotonic sweeps in both directions. The desktop overlay derives its coarse step from the same shared policy.
+- Tests exercised the managed rules, not a physical controller, native WinUI Slider coercion, Playnite or FlaUI. Those remain **NOT RUN**.

@@ -82,6 +82,64 @@ public sealed class ConsolePadOverlayPolicyTests
         Assert.Equal(expected, ConsolePadOverlayPolicy.NextSliderValue(value, min, max, step, direction), 6);
     }
 
+    [Theory]
+    [InlineData(100, 0, 100, 30, -1, 90)]
+    [InlineData(74, 0, 100, 30, -1, 60)]
+    [InlineData(74, 0, 100, 30, 1, 90)]
+    [InlineData(-5, -10, 11, 3, 1, -4)]
+    [InlineData(0.3, 0, 1, 0.1, 1, 0.4)]
+    [InlineData(0.3, 0, 1, 0.1, -1, 0.2)]
+    [InlineData(67, 0, 100, 30, 0, 67)]
+    public void Direction_uses_the_adjacent_grid_point_including_a_non_grid_endpoint(
+        double value, double min, double max, double step, int direction, double expected)
+    {
+        Assert.Equal(expected, ConsolePadOverlayPolicy.NextSliderValue(value, min, max, step, direction), 6);
+    }
+
+    [Theory]
+    [InlineData(0, 105, 1, 2)]
+    [InlineData(10, 1000, 3, 12)]
+    [InlineData(0, 50, 2, 2)]
+    [InlineData(0, 200, 0, 2)]
+    [InlineData(0, 200, double.NaN, 2)]
+    public void Coarse_gamepad_steps_remain_on_the_native_step_grid(double min, double max, double step, double expected) =>
+        Assert.Equal(expected, ConsolePadOverlayPolicy.CoarseSliderStep(min, max, step), 6);
+
+    [Fact]
+    public void Invalid_slider_numbers_do_not_produce_nonfinite_ui_values()
+    {
+        Assert.Equal(42.0, ConsolePadOverlayPolicy.NextSliderValue(42, double.NaN, 100, 1, 1));
+        Assert.Equal(1.0, ConsolePadOverlayPolicy.NextSliderValue(double.NaN, 0, 100, double.PositiveInfinity, 1));
+        Assert.Equal(100.0, ConsolePadOverlayPolicy.NextSliderValue(double.PositiveInfinity, 0, 100, 1, 1));
+        Assert.Equal(0.0, ConsolePadOverlayPolicy.NextSliderValue(0, -double.MaxValue, double.MaxValue, 1, 1));
+    }
+
+    [Theory]
+    [InlineData(0, 100, 30)]
+    [InlineData(-5, 5, 3)]
+    [InlineData(0, 1, 0.1)]
+    [InlineData(3, 108, 1)]
+    [InlineData(-10, -1, 12)]
+    public void Controller_can_reach_both_ends_monotonically(double min, double max, double nativeStep)
+    {
+        double coarse = ConsolePadOverlayPolicy.CoarseSliderStep(min, max, nativeStep);
+        double value = min;
+        for (int i = 0; i < 102 && value < max; i++)
+        {
+            double next = ConsolePadOverlayPolicy.NextSliderValue(value, min, max, coarse, 1);
+            Assert.True(next > value);
+            value = next;
+        }
+        Assert.Equal(max, value);
+        for (int i = 0; i < 102 && value > min; i++)
+        {
+            double next = ConsolePadOverlayPolicy.NextSliderValue(value, min, max, coarse, -1);
+            Assert.True(next < value);
+            value = next;
+        }
+        Assert.Equal(min, value);
+    }
+
     [Fact]
     public void A_slider_can_cross_its_whole_range_in_a_bounded_number_of_presses()
     {
