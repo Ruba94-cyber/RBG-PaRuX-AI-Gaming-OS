@@ -201,6 +201,11 @@ internal static class RepoIndexStageEvidence
         return canonical;
     }
 
+    // This bounded allowlist is narrower than discovery. Keep additions tied to
+    // stage-vs-live parser and topology parity tests, not mere filename support.
+    private static bool HasVerifiedStageProjection(string extension) => extension.ToLowerInvariant() is
+        ".cs" or ".ts" or ".js" or ".py" or ".tsx" or ".jsx" or ".java" or ".kt" or ".go";
+
     private static List<CapturedFile> Capture(IReadOnlyList<InputFile> source, CancellationToken ct)
     {
         int count = source.Count;
@@ -214,7 +219,7 @@ internal static class RepoIndexStageEvidence
             InputFile entry = source[i];
             string path = entry.RelativePath;
             if (string.IsNullOrEmpty(path) || path.Length > MaxPath ||
-                Path.GetExtension(path).ToLowerInvariant() is not (".cs" or ".ts" or ".js" or ".py"))
+                !HasVerifiedStageProjection(Path.GetExtension(path)))
                 throw new InvalidDataException("Repository staging path is unsupported.");
             string[] parts = path.Split('/');
             if (parts.Length > 16 || parts.Any(part => !PortableLeafName.IsValid(part) ||
