@@ -5,72 +5,55 @@ namespace PaRuX.Server.Tests;
 
 /// <summary>
 /// Outlook .msg, Word 97-2003 .doc and PowerPoint 97-2003 .ppt. Real files come from Apache POI's public test corpus (Apache-2.0),
-/// downloaded to a local folder (PARUX_OFFICE_FIXTURES) and never committed; each test is skipped when its file is absent (CI).
+/// downloaded to a local folder (PARUX_OFFICE_FIXTURES) and never committed; each test is skipped when the corpus is not configured.
 /// Expected contents were read from the files with an independent parser (olefile), not from PaRuX.
 /// </summary>
 public sealed class LegacyOfficeExtractorTests
 {
-    private static readonly string Fixtures = Environment.GetEnvironmentVariable("PARUX_OFFICE_FIXTURES") ?? @"C:\Users\DTS\Desktop\Parux\fixtures";
+    private const string CorpusVariable = "PARUX_OFFICE_FIXTURES";
 
-    private static ExtractedDocument? Load(string relative, string extractor)
+    private static ExtractedDocument Load(string folder, string file, string extractor)
     {
-        string path = Path.Combine(Fixtures, relative);
-        if (!File.Exists(path)) return null;
-        ExtractedDocument d = StructuredDocumentExtractor.Extract(path);
+        ExtractedDocument d = ConfiguredCorpusFixture.Extract(ConfiguredCorpusFixture.RequiredFile(CorpusVariable, folder, file));
         Assert.Equal(extractor, d.Extractor);
         Assert.Equal(DocumentTier.Structured, d.Tier);
-        Assert.True(d.Segments.Count > 0, "no segments for " + relative);
-        string outDir = Environment.GetEnvironmentVariable("PARUX_CAN_PROBE_OUT") ?? "";
-        if (outDir.Length > 0)
-        {
-            Directory.CreateDirectory(outDir);
-            File.WriteAllText(Path.Combine(outDir, relative.Replace('\\', '_').Replace('/', '_') + ".index.txt"),
-                $"segments: {d.Segments.Count}; truncated: {d.Truncated}; note: {d.Note}\n\n" + string.Join("\n-----\n", d.Segments.Select(s => "[" + s.Position.Describe() + "]\n" + s.Text)));
-        }
+        Assert.True(d.Segments.Count > 0, "no segments for " + file);
+        ConfiguredCorpusFixture.WriteOptionalProbe(folder + "_" + file + ".index.txt",
+            () => $"segments: {d.Segments.Count}; truncated: {d.Truncated}; note: {d.Note}\n\n" +
+            string.Join("\n-----\n", d.Segments.Select(s => "[" + s.Position.Describe() + "]\n" + s.Text)));
         return d;
     }
 
-    [Fact]
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void Word_97_text_pages_and_fonts_description_are_read()
     {
-        ExtractedDocument? d = Load(@"doc\SampleDoc.doc", "doc97"); if (d == null) return;
+        ExtractedDocument d = Load("doc", "SampleDoc.doc", "doc97");
         Assert.Contains("I am a test document", d.FullText);
         Assert.Contains("This is page two", d.FullText);
         Assert.Contains("It’s Arial Black in 16 point", d.FullText);
     }
 
-    [Fact]
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void Word_97_with_tabs_between_cells_is_read()
     {
-        ExtractedDocument? d = Load(@"doc\cap_hello.doc", "doc97"); if (d == null) return;
+        ExtractedDocument d = Load("doc", "cap_hello.doc", "doc97");
         Assert.Contains("One paragraph is ok", d.FullText);
         Assert.Contains("Second paragraph is skipped", d.FullText);
     }
 
-    [Fact]
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void A_long_Word_97_document_is_split_into_positioned_sections()
     {
-        ExtractedDocument? d = Load(@"doc\Bug53380_3.doc", "doc97"); if (d == null) return;
+        ExtractedDocument d = Load("doc", "Bug53380_3.doc", "doc97");
         Assert.True(d.Segments.Count > 10);
         Assert.Contains("MEDICINES CONTROL AGENCY", d.FullText);
         Assert.All(d.Segments, s => Assert.Contains("section", s.Position.Heading));
     }
 
-    private sealed class LegacyPresentationFixtureFactAttribute : FactAttribute
-    {
-        public LegacyPresentationFixtureFactAttribute(string file)
-        {
-            string path = Path.Combine(Fixtures, "ppt", file);
-            Skip = OptionalPrerequisite.SkipReasonWhenAbsent(File.Exists(path), file, OptionalPrerequisite.IsRequired());
-        }
-    }
-
-    [LegacyPresentationFixtureFact("basic_test_ppt_file.ppt")]
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void Legacy_presenter_notes_do_not_enter_indexed_text_from_optional_corpus()
     {
-        string path = Path.Combine(Fixtures, "ppt", "basic_test_ppt_file.ppt");
-        OptionalPrerequisite.AssertAvailable(File.Exists(path), "basic_test_ppt_file.ppt");
-        var d = StructuredDocumentExtractor.Extract(path);
+        var d = ConfiguredCorpusFixture.Extract(ConfiguredCorpusFixture.RequiredFile(CorpusVariable, "ppt", "basic_test_ppt_file.ppt"));
         Assert.Equal(LegacyPptExtractor.CurrentName, d.Extractor);
         Assert.DoesNotContain("These are the notes for page 1", d.FullText);
         Assert.DoesNotContain("These are the notes on page two", d.FullText);
@@ -79,21 +62,19 @@ public sealed class LegacyOfficeExtractorTests
         else Assert.Equal(DocumentTier.MetadataOnly, d.Tier);
     }
 
-    [LegacyPresentationFixtureFact("ParagraphStylesShorterThanCharStyles.ppt")]
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void Larger_legacy_deck_only_exposes_proven_typed_text_or_metadata()
     {
-        string path = Path.Combine(Fixtures, "ppt", "ParagraphStylesShorterThanCharStyles.ppt");
-        OptionalPrerequisite.AssertAvailable(File.Exists(path), "ParagraphStylesShorterThanCharStyles.ppt");
-        var d = StructuredDocumentExtractor.Extract(path);
+        var d = ConfiguredCorpusFixture.Extract(ConfiguredCorpusFixture.RequiredFile(CorpusVariable, "ppt", "ParagraphStylesShorterThanCharStyles.ppt"));
         Assert.Equal(LegacyPptExtractor.CurrentName, d.Extractor);
         if (d.Tier == DocumentTier.Structured) Assert.All(d.Segments, s => Assert.NotNull(s.Position.Slide));
         else Assert.Equal(DocumentTier.MetadataOnly, d.Tier);
     }
 
-    [Fact]
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void Outlook_message_headers_and_body_are_read()
     {
-        ExtractedDocument? d = Load(@"msg\simple_test_msg.msg", "msg"); if (d == null) return;
+        ExtractedDocument d = Load("msg", "simple_test_msg.msg", "msg");
         string t = d.FullText;
         Assert.Contains("subject (oggetto): test message", t);
         Assert.Contains("From (mittente): Travis Ferguson <travis@overwrittenstack.com>", t);
@@ -102,18 +83,18 @@ public sealed class LegacyOfficeExtractorTests
         Assert.Contains("This is a test message.", t);
     }
 
-    [Fact]
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void Outlook_attachments_are_indexed_with_their_own_text_and_a_traceable_heading()
     {
-        ExtractedDocument? d = Load(@"msg\attachment_test_msg.msg", "msg"); if (d == null) return;
+        ExtractedDocument d = Load("msg", "attachment_test_msg.msg", "msg");
         Assert.Contains(d.Segments, s => s.Position.Heading!.Contains("attachment pj1.txt") && s.Text.Contains("école"));
         Assert.Contains(d.Segments, s => s.Position.Heading!.Contains("attachment test-unicode.doc") && s.Text.Contains("copyright"));
     }
 
-    [Fact]
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void Outlook_text_stored_in_a_legacy_code_page_is_decoded_with_the_codepage_the_message_declares()
     {
-        ExtractedDocument? d = Load(@"msg\chinese-traditional.msg", "msg"); if (d == null) return;
+        ExtractedDocument d = Load("msg", "chinese-traditional.msg", "msg");
         Assert.Contains("格式測試", d.FullText);
         Assert.Contains("中文測試", d.FullText);
     }
@@ -136,4 +117,63 @@ public sealed class LegacyOfficeExtractorTests
         }
         finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
+}
+
+
+// Discovery reads only the setting, never a configured path. An opted-in but incomplete
+// corpus is an actionable failure, not a pass or an optional discovery skip.
+internal sealed class ConfiguredCorpusFactAttribute : FactAttribute
+{
+    public ConfiguredCorpusFactAttribute(string variable) => Skip = ConfiguredCorpusFixture.AbsentReason(variable);
+}
+
+internal sealed class ConfiguredCorpusTheoryAttribute : TheoryAttribute
+{
+    public ConfiguredCorpusTheoryAttribute(string variable) => Skip = ConfiguredCorpusFixture.AbsentReason(variable);
+}
+
+internal static class ConfiguredCorpusFixture
+{
+    internal static string? AbsentReason(string variable) =>
+        Environment.GetEnvironmentVariable(variable) is null && !OptionalPrerequisite.IsRequired()
+            ? $"Optional corpus not configured. Set {variable} to exercise these assertions."
+            : null;
+
+    internal static string RequiredFile(string variable, params string[] pieces)
+    {
+        string? value = Environment.GetEnvironmentVariable(variable);
+        Assert.False(string.IsNullOrWhiteSpace(value), $"Configure the corpus location with {variable}.");
+        string file;
+        try
+        {
+            file = Path.Combine(new[] { Path.GetFullPath(value!) }.Concat(pieces).ToArray());
+        }
+        catch (Exception ex) when (IsInputFailure(ex))
+        { throw new InvalidOperationException($"The corpus location configured in {variable} is invalid or inaccessible."); }
+        Assert.True(File.Exists(file), $"A required corpus file ({pieces[^1]}) is missing or inaccessible in {variable}.");
+        return file;
+    }
+
+    internal static ExtractedDocument Extract(string file)
+    {
+        try { return StructuredDocumentExtractor.Extract(file); }
+        catch (Exception ex) when (IsInputFailure(ex))
+        { throw new InvalidOperationException("The selected corpus fixture could not be extracted."); }
+    }
+
+    internal static void WriteOptionalProbe(string fixtureName, Func<string> output)
+    {
+        string? folder = Environment.GetEnvironmentVariable("PARUX_CAN_PROBE_OUT");
+        if (string.IsNullOrEmpty(folder)) return;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, fixtureName), output());
+        }
+        catch (Exception ex) when (IsInputFailure(ex))
+        { throw new InvalidOperationException("The optional corpus probe output could not be written."); }
+    }
+
+    internal static bool IsInputFailure(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException;
 }

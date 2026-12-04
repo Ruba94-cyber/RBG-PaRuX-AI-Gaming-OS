@@ -234,14 +234,16 @@ public sealed class CanTraceExtractorTests : IDisposable
         Assert.Contains("numero di frame): 1", d.FullText);
     }
 
-    [Fact]
+    // Owner-supplied cases keep their distinct filenames in the explicitly configured corpus.
+    private const string CorpusVariable = "PARUX_CAN_FIXTURES";
+
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void Blf_written_by_an_independent_library_is_read_correctly_when_present()
     {
         // Produced with python-can's BLFWriter (independent of this extractor): 2000 x 0x18FE4A03, 200 x 0x123 (Tx),
         // 4 x J1939 DM1, 50 CAN FD frames and 1 error frame.
-        const string path = @"C:\Users\DTS\Desktop\Parux\can-probe\py.blf";
-        if (!File.Exists(path)) return;
-        ExtractedDocument d = StructuredDocumentExtractor.Extract(path);
+        string path = ConfiguredCorpusFixture.RequiredFile(CorpusVariable, "py.blf");
+        ExtractedDocument d = ConfiguredCorpusFixture.Extract(path);
         string t = d.FullText;
         Assert.Equal("can-blf", d.Extractor);
         Assert.Contains("numero di frame): 2254", t);
@@ -254,45 +256,34 @@ public sealed class CanTraceExtractorTests : IDisposable
     }
 
     // ---- real files supplied by the owner (skipped when absent, e.g. on CI) ----
-    [Theory]
-    [InlineData(@"C:\Users\DTS\Desktop\CAN-20260807-092922.asc")]
-    [InlineData(@"C:\Users\DTS\Desktop\CAN-20260730-123749.asc")]
-    [InlineData(@"C:\Users\DTS\Desktop\DTC DMS Can Recording.asc")]
-    public void Owner_asc_traces_are_indexed_when_present(string path)
+    [ConfiguredCorpusTheory(CorpusVariable)]
+    [InlineData("CAN-20260807-092922.asc")]
+    [InlineData("CAN-20260730-123749.asc")]
+    [InlineData("DTC DMS Can Recording.asc")]
+    public void Owner_asc_traces_are_indexed_when_present(string file)
     {
-        if (!File.Exists(path)) return;
+        string path = ConfiguredCorpusFixture.RequiredFile(CorpusVariable, file);
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        ExtractedDocument d = StructuredDocumentExtractor.Extract(path);
+        ExtractedDocument d = ConfiguredCorpusFixture.Extract(path);
         sw.Stop();
         Assert.Equal(DocumentTier.Structured, d.Tier);
         Assert.True(d.Segments.Count > 1);
         Assert.Equal("can-asc", d.Extractor);
-        string outDir = Environment.GetEnvironmentVariable("PARUX_CAN_PROBE_OUT") ?? "";
-        if (outDir.Length > 0)
-        {
-            Directory.CreateDirectory(outDir);
-            File.WriteAllText(Path.Combine(outDir, Path.GetFileName(path) + ".index.txt"),
-                $"extract ms: {sw.ElapsedMilliseconds}; segments: {d.Segments.Count}; truncated: {d.Truncated}; note: {d.Note}\n\n" +
-                string.Join("\n-----\n", d.Segments.Select(s => "[" + s.Position.Describe() + "]\n" + s.Text)));
-        }
+        ConfiguredCorpusFixture.WriteOptionalProbe(file + ".index.txt",
+            () => $"extract ms: {sw.ElapsedMilliseconds}; segments: {d.Segments.Count}; truncated: {d.Truncated}; note: {d.Note}\n\n" +
+            string.Join("\n-----\n", d.Segments.Select(s => "[" + s.Position.Describe() + "]\n" + s.Text)));
     }
 
-    [Fact]
+    [ConfiguredCorpusFact(CorpusVariable)]
     public void Owner_dbc_is_indexed_when_present()
     {
-        const string path = @"C:\Users\DTS\Desktop\DBdaily24full.dbc";
-        if (!File.Exists(path)) return;
+        string path = ConfiguredCorpusFixture.RequiredFile(CorpusVariable, "DBdaily24full.dbc");
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        ExtractedDocument d = StructuredDocumentExtractor.Extract(path);
+        ExtractedDocument d = ConfiguredCorpusFixture.Extract(path);
         sw.Stop();
         Assert.Equal("dbc", d.Extractor);
         Assert.True(d.Segments.Count > 100);
-        string outDir = Environment.GetEnvironmentVariable("PARUX_CAN_PROBE_OUT") ?? "";
-        if (outDir.Length > 0)
-        {
-            Directory.CreateDirectory(outDir);
-            File.WriteAllText(Path.Combine(outDir, "dbc.summary.txt"),
-                $"extract ms: {sw.ElapsedMilliseconds}; segments: {d.Segments.Count}; truncated: {d.Truncated}; note: {d.Note}; chars: {d.FullText.Length}");
-        }
+        ConfiguredCorpusFixture.WriteOptionalProbe("dbc.summary.txt",
+            () => $"extract ms: {sw.ElapsedMilliseconds}; segments: {d.Segments.Count}; truncated: {d.Truncated}; note: {d.Note}; chars: {d.FullText.Length}");
     }
 }
