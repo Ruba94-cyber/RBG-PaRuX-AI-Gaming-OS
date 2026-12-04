@@ -108,9 +108,6 @@ public sealed class MultilingualEmbeddingTests : IDisposable
     private const string E5Variable = "PARUX_E5_DIR";
     private const string GoldenVariable = "PARUX_TOKENIZER_GOLDEN";
     private const string RerankVariable = "PARUX_RERANK_DIR";
-    private const string DefaultE5 = @"C:\Users\DTS\Desktop\Parux\models\e5";
-    private const string DefaultGolden = @"C:\Users\DTS\Desktop\Parux\retrieval-eval\tokenizer-golden.json";
-    private const string DefaultRerank = @"C:\Users\DTS\Desktop\Parux\models\rerank";
 
     private enum RealFixture { Tokenizer, Reranker, Embedding }
 
@@ -118,9 +115,9 @@ public sealed class MultilingualEmbeddingTests : IDisposable
     {
         public MultilingualRealFixtureFactAttribute(RealFixture fixture)
         {
-            // Mark configured fixtures runnable without opening their paths at discovery, even if they
-            // are misconfigured. Historical implicit defaults are checked only at their local Windows path.
-            if (!FixtureWasConfigured(fixture) && !HasHistoricalFixture(fixture) && !OptionalPrerequisite.IsRequired())
+            // Discovery checks configuration presence only. A real fixture must be explicitly
+            // selected and is validated in the opted-in test body, never in a maintainer directory.
+            if (!FixtureWasConfigured(fixture) && !OptionalPrerequisite.IsRequired())
                 Skip = "The requested real multilingual fixture is not installed or configured. See the PARUX_E5_DIR, PARUX_RERANK_DIR, and PARUX_TOKENIZER_GOLDEN options.";
         }
     }
@@ -133,35 +130,49 @@ public sealed class MultilingualEmbeddingTests : IDisposable
         _ => Environment.GetEnvironmentVariable(E5Variable) is not null
     };
 
-    private static bool HasHistoricalFixture(RealFixture fixture)
-    {
-        if (!OperatingSystem.IsWindows()) return false;
-        return fixture switch
-        {
-            RealFixture.Tokenizer => File.Exists(Path.Combine(DefaultE5, "tokenizer.json")) && File.Exists(DefaultGolden),
-            RealFixture.Reranker => HasModelFiles(DefaultRerank),
-            _ => HasModelFiles(DefaultE5)
-        };
-    }
-
+    // Checked only after the explicitly opted-in test has begun.
     private static bool HasModelFiles(string root) =>
         File.Exists(Path.Combine(root, "model.onnx")) && File.Exists(Path.Combine(root, "tokenizer.json"));
 
-    private static string FixturePath(string variable, string historicalDefault)
+    private static string FixturePath(string variable)
     {
-        string? configured = Environment.GetEnvironmentVariable(variable);
-        string? path = configured ?? (OperatingSystem.IsWindows() ? historicalDefault : null);
-        Assert.False(string.IsNullOrWhiteSpace(path), $"Configure the optional fixture with {variable}.");
-        try { return Path.GetFullPath(path!); }
+        string? path = Environment.GetEnvironmentVariable(variable);
+        if (string.IsNullOrWhiteSpace(path))
+            throw new InvalidOperationException($"Configure the optional fixture with {variable}.");
+        try
+        {
+            if (!Path.IsPathFullyQualified(path) ||
+                path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Configure {variable} as an absolute local fixture path.");
+            return Path.GetFullPath(path);
+        }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException)
         { throw new InvalidOperationException($"The path configured for {variable} is invalid or inaccessible."); }
+    }
+
+    [Fact]
+    public void Optional_fixture_paths_are_explicit_local_and_do_not_report_the_input_value()
+    {
+        string name = "PARUX_TEST_FIXTURE_PATH_" + Guid.NewGuid().ToString("N");
+        try
+        {
+            Assert.Contains("Configure the optional fixture", Assert.Throws<InvalidOperationException>(() => FixturePath(name)).Message);
+            Environment.SetEnvironmentVariable(name, "relative-fixture");
+            Assert.DoesNotContain("relative-fixture", Assert.Throws<InvalidOperationException>(() => FixturePath(name)).Message, StringComparison.Ordinal);
+            Environment.SetEnvironmentVariable(name, "//fixture.invalid/local-model");
+            Assert.DoesNotContain("fixture.invalid", Assert.Throws<InvalidOperationException>(() => FixturePath(name)).Message, StringComparison.Ordinal);
+            string local = Path.Combine(Path.GetFullPath(Path.GetTempPath()), "fixture-not-opened");
+            Environment.SetEnvironmentVariable(name, local);
+            Assert.Equal(local, FixturePath(name));
+        }
+        finally { Environment.SetEnvironmentVariable(name, null); }
     }
 
     [MultilingualRealFixtureFact(RealFixture.Tokenizer)]
     public void The_tokenizer_matches_the_reference_implementation_on_italian_and_english_text()
     {
-        string tok = Path.Combine(FixturePath(E5Variable, DefaultE5), "tokenizer.json");
-        string golden = FixturePath(GoldenVariable, DefaultGolden);
+        string tok = Path.Combine(FixturePath(E5Variable), "tokenizer.json");
+        string golden = FixturePath(GoldenVariable);
         Assert.True(File.Exists(tok), "The configured E5 fixture does not contain tokenizer.json.");
         Assert.True(File.Exists(golden), "The tokenizer golden fixture is missing or inaccessible.");
         UnigramTokenizer t;
@@ -216,7 +227,7 @@ public sealed class MultilingualEmbeddingTests : IDisposable
     [MultilingualRealFixtureFact(RealFixture.Reranker)]
     public void The_real_multilingual_reranker_prefers_the_passage_that_answers_an_italian_question_over_english_evidence()
     {
-        string root = FixturePath(RerankVariable, DefaultRerank);
+        string root = FixturePath(RerankVariable);
         Assert.True(HasModelFiles(root), "The configured reranker fixture must contain model.onnx and tokenizer.json.");
         using var provider = new MultilingualRerankerProvider(root);
         var scores = provider.TryScoreBatch("Qual e' il periodo di invio del messaggio?", new[]
@@ -232,7 +243,7 @@ public sealed class MultilingualEmbeddingTests : IDisposable
     [MultilingualRealFixtureFact(RealFixture.Embedding)]
     public void The_real_model_places_an_italian_question_closer_to_its_english_passage_than_to_unrelated_text()
     {
-        string root = FixturePath(E5Variable, DefaultE5);
+        string root = FixturePath(E5Variable);
         Assert.True(HasModelFiles(root), "The configured E5 fixture must contain model.onnx and tokenizer.json.");
         using var p = new MultilingualE5EmbeddingProvider(root);
         float[]? q = p.TryEmbed("Chi e' il mittente del messaggio?");
