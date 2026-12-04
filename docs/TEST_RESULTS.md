@@ -393,3 +393,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `a4e4eb11dba94c213fef7c8012a328c4db273498`, a directory occupying the library file path made the store appear empty. Two Linux fixtures reproduced definite staged/published observations instead of an unverified state.
 - The library now reads directly and handles the filesystem's file/directory-not-found results as the normal first-run absence. Access/type/I/O failures propagate; ZIP review reports the existing unknown state and leaves the archive, installed or staging files and local metadata intact.
 - **21 / 21** named Release cases passed in a no-egress Linux source-linked harness: 14 journal and seven library cases, including real local concurrent writes. The two new cases failed with the earlier reader. Incremental build completed without warnings or errors. Native Windows/NTFS, HTTP and WinUI **NOT RUN**.
+
+### Corporate CPU model switch: working set is not commit headroom (2026-12-04)
+
+- On `59820ac2a857676c1281b7f75bb3ba60e8889d6a`, two CPU admission scenarios with insufficient observed commit incorrectly passed when given a reclaimable working set. That working set includes mapped model weights and does not prove how much private commit would become available.
+- The planner still credits the outgoing working set for physical fit, but requires observed Windows commit headroom separately. A fresh observation after release can admit the model when sufficient commit becomes available. Strict ceilings and the fallback for an unavailable commit measurement are unchanged.
+- **19 / 19** source-linked Linux Release cases passed in three isolated runs, with zero warnings or errors. Synthetic system samples only; no native Windows counters, real model launch, Corporate package or native low-memory acceptance.

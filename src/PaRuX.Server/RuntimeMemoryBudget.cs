@@ -155,8 +155,9 @@ internal static class RuntimeMemoryBudget
     /// hot working set).
     /// 1. A strict profile (ceiling below <see cref="CorporateDynamicFromPercent"/>) still caps the fit and disallows
     ///    busy admission. Fitting under that cap does not waive the independently observed commit limit.
-    /// 2. Commit: private + safety margin must fit in commit headroom (plus the resident PaRuX model being replaced),
-    ///    otherwise <see cref="CorporateAdmissionOutcome.RefuseCommit"/>.
+    /// 2. Commit: private + safety margin must fit in observed commit headroom, otherwise
+    ///    <see cref="CorporateAdmissionOutcome.RefuseCommit"/>. The outgoing working set only credits physical
+    ///    memory: it includes mapped weights and does not prove the amount of private commit released.
     /// 3. Physical: private + mapped within free memory minus the reserve is a plain Admit; within free + estimated
     ///    trimmable memory minus a small floor is AdmitBusy; anything else is RefusePhysical.
     /// A snapshot without commit information (Linux, failed probe) keeps the classic available-memory verdict.
@@ -185,7 +186,7 @@ internal static class RuntimeMemoryBudget
         decimal total = snapshot.TotalBytes;
         decimal reclaimable = Math.Min(Math.Max(0, reclaimableBytes), total);
         double commitHeadroomMib = (double)Math.Max(0m,
-            snapshot.CommitAvailableBytes!.Value + reclaimable - CommitMarginBytes(snapshot)) / 1048576d;
+            (decimal)snapshot.CommitAvailableBytes!.Value - CommitMarginBytes(snapshot)) / 1048576d;
         if (privateMib > commitHeadroomMib)
             return new CorporateAdmission(CorporateAdmissionOutcome.RefuseCommit, neededMib,
                 commitHeadroomMib + mappedMib, commitHeadroomMib);

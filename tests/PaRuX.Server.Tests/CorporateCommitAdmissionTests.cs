@@ -85,12 +85,34 @@ public sealed class CorporateCommitAdmissionTests
             EvaluateCorporate(ram, 86, 0, PrivateMib + MappedMib, 0).Outcome);
     }
 
-    [Fact]
-    public void ResidentPaRuXModel_CountsAsCommitHeadroomWhenItIsReplaced()
+    [Theory]
+    [InlineData(70d)]
+    [InlineData(86d)]
+    public void ReclaimableWorkingSetCannotBeUsedAsPrivateCommitCredit(double ceiling)
     {
-        SystemRamSnapshot ram = SystemRamSnapshot.TryCreate(16 * Gib, 6 * Gib, (ulong)(0.7 * Gib), Gib)!;
-        Assert.Equal(CorporateAdmissionOutcome.RefuseCommit, EvaluateCorporate(ram, 86, 0, PrivateMib, MappedMib).Outcome);
-        Assert.True(EvaluateCorporate(ram, 86, 3L * (long)Gib, PrivateMib, MappedMib).Allowed);
+        const long workingSet = 3L * (long)Gib;
+        SystemRamSnapshot ram = SystemRamSnapshot.TryCreate(16 * Gib, 9 * Gib, (ulong)(0.7 * Gib), Gib)!;
+        Assert.Equal(CorporateAdmissionOutcome.RefuseCommit, EvaluateCorporate(ram, ceiling, 0, PrivateMib, MappedMib).Outcome);
+        Assert.Equal(CorporateAdmissionOutcome.RefuseCommit,
+            EvaluateCorporate(ram, ceiling, workingSet, PrivateMib, MappedMib).Outcome);
+        var plan = CorporateCpuMemoryPlanner.Select(ram, ceiling, workingSet, _ => PrivateMib + MappedMib, MappedMib);
+        Assert.False(plan.Fits);
+        Assert.Equal<CorporateAdmissionOutcome?>(CorporateAdmissionOutcome.RefuseCommit, plan.Refusal);
+
+        // A fresh system observation after a real release can make commit sufficient.
+        var afterRelease = ram with { AvailableBytes = 12 * Gib, CommitAvailableBytes = 2 * Gib };
+        Assert.True(EvaluateCorporate(afterRelease, ceiling, 0, PrivateMib, MappedMib).Allowed);
+    }
+
+    [Fact]
+    public void ReclaimableWorkingSetStillImprovesPhysicalFitWhenCommitIsSufficient()
+    {
+        const long workingSet = 3L * (long)Gib;
+        SystemRamSnapshot ram = SystemRamSnapshot.TryCreate(16 * Gib, 6 * Gib, 4 * Gib, Gib)!;
+        var without = EvaluateCorporate(ram, 70, 0, PrivateMib, MappedMib);
+        var with = EvaluateCorporate(ram, 70, workingSet, PrivateMib, MappedMib);
+        Assert.Equal(CorporateAdmissionOutcome.RefuseCeiling, without.Outcome);
+        Assert.Equal(CorporateAdmissionOutcome.Admit, with.Outcome);
     }
 
     [Fact]
