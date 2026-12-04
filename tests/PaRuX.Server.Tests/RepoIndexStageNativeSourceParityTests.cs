@@ -89,7 +89,7 @@ public sealed class RepoIndexStageNativeSourceParityTests : IDisposable
     }
 
     [Theory]
-    [InlineData("untested.hh", false)]
+    [InlineData("unsupported.inl", false)]
     [InlineData("over-budget.cpp", true)]
     public void Native_source_stage_still_refuses_unverified_alias_and_oversized_source(string path, bool oversized)
     {

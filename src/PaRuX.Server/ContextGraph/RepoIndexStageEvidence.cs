@@ -205,7 +205,8 @@ internal static class RepoIndexStageEvidence
     // stage-vs-live parser and topology parity tests, not mere filename support.
     private static bool HasVerifiedStageProjection(string extension) => extension.ToLowerInvariant() is
         ".cs" or ".ts" or ".js" or ".py" or ".tsx" or ".jsx" or ".java" or ".kt" or ".go" or
-        ".rs" or ".c" or ".h" or ".cpp" or ".hpp";
+        ".rs" or ".c" or ".h" or ".cpp" or ".hpp" or
+        ".mjs" or ".cjs" or ".mts" or ".cts" or ".rb" or ".cc" or ".cxx" or ".hh" or ".hxx";
 
     private static List<CapturedFile> Capture(IReadOnlyList<InputFile> source, CancellationToken ct)
     {

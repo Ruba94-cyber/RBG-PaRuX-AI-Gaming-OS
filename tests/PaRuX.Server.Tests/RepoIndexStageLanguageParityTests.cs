@@ -87,7 +87,7 @@ public sealed class RepoIndexStageLanguageParityTests : IDisposable
     }
 
     [Theory]
-    [InlineData("unsupported.rb", false)]
+    [InlineData("unsupported.lua", false)]
     [InlineData("over-budget.tsx", true)]
     public void Expansion_does_not_enable_other_lexers_or_relax_capture_bounds(string path, bool oversized)
     {
