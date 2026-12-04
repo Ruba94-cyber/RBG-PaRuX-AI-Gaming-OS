@@ -103,6 +103,88 @@ public sealed class SemanticIndexV2FileCancellationTests : IDisposable
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Stop_at_removal_commit_preserves_that_projection_and_pending_until_explicit_retry(int stopAt)
+    {
+        Write(Primary, "A.cs", "DeletedA");
+        Write(Primary, "B.cs", "ExcludedB");
+        Write(Primary, "C.cs", "OriginalC");
+        Write(Sibling, "S.cs", "StableSibling");
+        using var gaming = new CancellationTokenSource();
+        using var caller = new CancellationTokenSource();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller.Token, gaming.Token);
+        var dirtySources = new List<string>();
+        bool armed = false;
+        var graph = new ContextGraphStore(State)
+        {
+            BeforeFileDeletionCommitForTests = source =>
+            {
+                if (!armed) return;
+                dirtySources.Add(source);
+                if (dirtySources.Count != stopAt) return;
+                armed = false;
+                if (stopAt == 1) gaming.Cancel();
+                else caller.Cancel();
+            }
+        };
+        var index = new RepoIndexService(graph)
+        {
+            GitHistoryEvidenceProviderForTest = _ => new Dictionary<string, (int CommitCount, long LastCommitUnix)>()
+        };
+        var service = new SemanticIndexV2Service(State, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "root", RepositoryRoot = Primary });
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "sibling", RepositoryRoot = Sibling });
+        Assert.True(Sync(service, "root").FullRebuild);
+        Assert.True(Sync(service, "sibling").FullRebuild);
+
+        string scope = RepoIndexService.RepoScope(Primary);
+        string[] removedSources = [scope + "A.cs", scope + "B.cs"];
+        string edited = scope + "C.cs";
+        string sibling = RepoIndexService.RepoScope(Sibling) + "S.cs";
+        var before = removedSources.Append(edited).Append(sibling).ToDictionary(source => source,
+            source => SnapshotSource(graph, source), StringComparer.Ordinal);
+        Assert.All(before.Values, value => Assert.NotEmpty(value));
+        const string manifestSql = "SELECT relative_path,length_bytes,last_write_ticks,sha256 FROM semantic_files WHERE alias=$value ORDER BY relative_path;";
+        const string pendingSql = "SELECT relative_path FROM semantic_pending WHERE alias=$value ORDER BY relative_path;";
+        const string markerSql = "SELECT last_synced_utc FROM semantic_repositories WHERE alias=$value;";
+        string[] manifest = ReadRows("semantic-index-v2.db", manifestSql, "root");
+        string[] marker = ReadRows("semantic-index-v2.db", markerSql, "root");
+
+        File.Delete(Path.Combine(Primary, "A.cs"));
+        string excluded = Path.Combine(Primary, "B.cs");
+        using (FileStream stream = File.OpenWrite(excluded))
+            stream.SetLength(RepoIndexService.MaximumIndexedFileBytes + 1);
+        Write(Primary, "C.cs", "EditedC");
+        armed = true;
+        Assert.ThrowsAny<OperationCanceledException>(() => Sync(service, "root", linked.Token));
+        Assert.True(linked.IsCancellationRequested);
+        Assert.Equal(stopAt, dirtySources.Count);
+        Assert.All(dirtySources, source => Assert.Contains(source, removedSources));
+        Assert.All(removedSources, source =>
+        {
+            if (stopAt == 2 && source == dirtySources[0]) Assert.Empty(SnapshotSource(graph, source));
+            else Assert.Equal(before[source], SnapshotSource(graph, source));
+        });
+        string[] committedEdit = SnapshotSource(graph, edited);
+        Assert.Contains(committedEdit, row => row.Contains("EditedC", StringComparison.Ordinal));
+        Assert.Equal(before[sibling], SnapshotSource(graph, sibling));
+        Assert.Equal(manifest, ReadRows("semantic-index-v2.db", manifestSql, "root"));
+        Assert.Equal(marker, ReadRows("semantic-index-v2.db", markerSql, "root"));
+        Assert.Equal(new[] { "A.cs", "B.cs", "C.cs" }, ReadRows("semantic-index-v2.db", pendingSql, "root"));
+
+        var retry = Sync(service, "root");
+        Assert.False(retry.FullRebuild);
+        Assert.Equal(2, retry.RemovedFiles);
+        Assert.All(removedSources, source => Assert.Empty(SnapshotSource(graph, source)));
+        Assert.True(File.Exists(excluded));
+        Assert.Equal(committedEdit, SnapshotSource(graph, edited));
+        Assert.Equal(before[sibling], SnapshotSource(graph, sibling));
+        Assert.Empty(ReadRows("semantic-index-v2.db", pendingSql, "root"));
+        Assert.StartsWith("C.cs|", Assert.Single(ReadRows("semantic-index-v2.db", manifestSql, "root")));
+    }
+
+    [Theory]
     [InlineData("same-length")]
     [InlineData("missing")]
     [InlineData("oversized")]

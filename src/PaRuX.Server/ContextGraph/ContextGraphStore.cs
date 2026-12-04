@@ -398,14 +398,19 @@ VALUES ($kind, $id, $source, $scope, $revision, $from, $to);";
         }
     }
 
-    internal void DeleteSourceEntities(string source)
+    internal Action<string>? BeforeFileDeletionCommitForTests { get; init; }
+
+    internal void DeleteSourceEntities(string source, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         lock (_gate)
         {
+            ct.ThrowIfCancellationRequested();
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
             DeleteSourceEntitiesInternal(connection, transaction, source);
+            BeforeFileDeletionCommitForTests?.Invoke(source);
+            ct.ThrowIfCancellationRequested();
             transaction.Commit();
         }
     }

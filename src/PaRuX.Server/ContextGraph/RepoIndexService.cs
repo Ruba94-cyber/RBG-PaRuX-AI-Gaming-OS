@@ -420,7 +420,7 @@ public sealed class RepoIndexService
         foreach (string relativePath in removed)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RemoveFileIndex(repoRoot, relativePath);
+            RemoveFileIndex(repoRoot, relativePath, expectedHash is null ? default : cancellationToken);
         }
 
         if (!fullTopologyFallback)
@@ -446,10 +446,13 @@ public sealed class RepoIndexService
     private static IReadOnlySet<string> SeedSources(string repoRoot, IEnumerable<string> seedPaths) =>
         seedPaths.Select(path => FileSource(repoRoot, path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    public void RemoveFileIndex(string repoRoot, string relativePath)
+    public void RemoveFileIndex(string repoRoot, string relativePath) =>
+        RemoveFileIndex(repoRoot, relativePath, default);
+
+    private void RemoveFileIndex(string repoRoot, string relativePath, CancellationToken ct)
     {
         string source = SymbolSource(repoRoot, relativePath.Replace('\\', '/'));
-        _graph.DeleteSourceEntities(source);
+        _graph.DeleteSourceEntities(source, ct);
     }
 
     public void RemoveRepositoryIndex(string repoRoot)
