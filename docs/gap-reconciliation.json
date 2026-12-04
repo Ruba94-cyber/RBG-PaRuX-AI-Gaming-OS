@@ -52,7 +52,7 @@
     "id": "AUD-20261201-6962830a5923d562",
     "status": "OPEN",
     "review_commit": "69c4d978bbfcf14fbbddb1a68872bfd44eac8626",
-    "evidence": "Earlier focused Linux runs verified supported nested formats and blocked outdated archived workbook passages pending refresh. The index now retains bounded typed names for one or two archive members; safe older records are refreshed on the next scan. An actual ZIP and SQLite reload regression detects distinct members that render the same caption. Selected Linux run passed 223/223. Narrow legacy PowerPoint STORED ZIP admission and ordered visible-slide proofs (hidden withheld, late refusal all-or-nothing) passed; legacy production still listing-only. Other open formats and native boundaries are unchanged.",
+    "evidence": "Earlier focused Linux runs verified supported nested formats and blocked outdated archived workbook passages pending refresh. The index now retains bounded typed names for one or two archive members; safe older records are refreshed on the next scan. An actual ZIP and SQLite reload regression detects distinct members that render the same caption. Selected Linux run passed 223/223. Production now admits bounded ordinary single-root STORED and DEFLATE legacy PowerPoint ZIPs only with exact current visible-slide proof; cbf41a49 adds selective v9/v10 refresh, preserving safe rows on refusal or stop. The combined 207-case Linux run does not certify native Office or unbounded or disallowed archive formats. Other open formats and native boundaries are unchanged.",
     "next_action": "Verify native scheduling and citation display; complete separately hard-bounded RAR/7z and legacy visibility acceptance. Typed identity does not contain the native decoder."
   },
   {

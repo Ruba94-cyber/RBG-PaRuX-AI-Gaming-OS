@@ -4,11 +4,11 @@
   "criticalBranchCoverage": null,
   "linuxDiagnostics": {
     "broadRun": {
-      "commit": "6fdf4592750420cc4b3cab1019c3423b1082e98c",
-      "discovered": 19172,
-      "passed": 19016,
-      "failed": 1,
-      "skipped": 155,
+      "commit": "9ccb52532c853718f8dba2b0aabafe3cd2190495",
+      "discovered": 19253,
+      "passed": 19094,
+      "failed": 0,
+      "skipped": 159,
       "evidence": "validation/MANAGED_LINUX_BROAD_2026-12-03.md"
     },
     "criticalBranchCoverage": {

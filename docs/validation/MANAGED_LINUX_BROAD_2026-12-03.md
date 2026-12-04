@@ -112,3 +112,39 @@ cases do not count as passes or native acceptance.
 | Shard plan ID | `1d27d9b9a64a0740a5e3f700822be7fcda2f0559ea417efc2ad0983d681fba21` |
 | Failed shard 153 TRX | `a6c43a6d2c33063f2f524597edbd5ec59dbbf2bba426bb6fe0bfdfb8e1f02375` |
 | Final private runner summary | `46ed312c22b469c062e5b3c95fd0eafe3330e13302ead6fea0bf703bd30810ec` |
+
+## Fourth exact run: `9ccb5253` (4 December)
+
+**All discovered rows accounted for, no failed managed tests, explicit skips
+remain.** The runner returns **INCOMPLETE**, not a complete mandatory test
+pass. Exact source `9ccb52532c853718f8dba2b0aabafe3cd2190495`,
+clean detached Release checkout, Linux and .NET SDK 10.0.302.
+The build completed with zero errors and 515 warning emissions. The checked
+in plan discovered 19,253 rows from 1,485 test classes and 12,026 methods
+and completed all 180 test shards with separate profiles.
+
+| Outcome | Count |
+|---|---:|
+| PASS rows | 19,094 |
+| FAIL rows | 0 |
+| Explicit SKIP rows | 159 |
+| Unaccounted / unexpected rows | 0 / 0 |
+| Shards without skips / with explicit skips | 130 / 50 |
+
+Among the skipped cases were Windows process/connection ownership,
+PowerShell child lifecycle, DPAPI, and shell-link COM. No native Windows,
+Corporate package, external-provider, graphics/controller, or physical
+Android certification is implied. This receipt is for the exact source
+above, not newer indexing, media or download commits. The previous exact
+failed and aborted runs remain historical. The independent seven-pattern
+[branch coverage diagnostic](BRANCH_COVERAGE_BASELINE_2026-12-02.md) was
+run on isolated matching binaries; its 90% gate remains failed.
+
+| Inputs and evidence | SHA-256 |
+|---|---|
+| Test assembly (verified unchanged after run) | `cc275a0701d915e962339a05577b3152c33343cb2715cde60c99e0dc3e9a3926` |
+| Core assembly (verified unchanged after run) | `e6833801781127d5003478653f07471896908368f2f42526c2cf3b45b8af9c84` |
+| MVC manifest | `88b40f9af452465ddb688dc783c710ecea7fe64cadc8e504be42885d8aa31261` |
+| Discovery | `00de6b5ca926dfcb2917d3c695609d3fe888567e6cf28f61dd06bc63d128d5a1` |
+| Shard plan ID | `d91f84f289693cd1455216a12254d0d608f5797cdb07d3a70e4c32631471175e` |
+| Final runner summary | `0f957305fdce0155fe1928bba67a903e0ca19133005a3325a1b245416a5e10c1` |
