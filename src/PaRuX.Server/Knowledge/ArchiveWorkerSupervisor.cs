@@ -81,6 +81,48 @@ internal sealed class ArchiveWorkerSupervisor
     private readonly TimeSpan _reserve;
     private int _state;
 
+    private sealed class WorkCancellation(CancellationToken deadline, CancellationToken caller) : IDisposable
+    {
+        private readonly CancellationTokenSource _source = CancellationTokenSource.CreateLinkedTokenSource(deadline, caller);
+        private Task? _dispatch;
+
+        internal CancellationToken Token => _source.Token;
+        internal bool IsCancellationRequested => _source.IsCancellationRequested;
+        internal void CancelAfter(TimeSpan delay) => _source.CancelAfter(delay);
+
+        internal void SignalTransportFailure()
+        {
+            // The token becomes cancelled synchronously, but pipe callbacks must
+            // not block the supervisor from starting exact-lease cleanup.
+            _dispatch = _source.CancelAsync();
+            ObserveLateFault(_dispatch);
+        }
+
+        internal async Task<bool> IsDispatchDrainedAsync(CancellationToken deadlineToken)
+        {
+            if (_dispatch is not { } dispatch) return true;
+            try { await dispatch.WaitAsync(deadlineToken).ConfigureAwait(false); }
+            catch (Exception)
+            {
+                // A throwing callback is observed. A callback still running at
+                // the absolute deadline is different: keep this gate quarantined.
+            }
+            return dispatch.IsCompleted && !deadlineToken.IsCancellationRequested;
+        }
+
+        public void Dispose()
+        {
+            // A timed-out dispatch owns the source until its callbacks unwind.
+            // Neither waiting for them here nor disposing concurrently is safe.
+            if (_dispatch is { IsCompleted: false } pending)
+            {
+                _ = pending.ContinueWith(static (_, source) => ((CancellationTokenSource)source!).Dispose(),
+                    _source, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+            else _source.Dispose();
+        }
+    }
+
     internal ArchiveWorkerSupervisor() : this(TimeSpan.FromSeconds(32), TimeSpan.FromSeconds(2)) { }
 
     internal ArchiveWorkerSupervisor(TimeSpan totalBudget, TimeSpan cleanupReserve)
@@ -105,7 +147,7 @@ internal sealed class ArchiveWorkerSupervisor
         try
         {
             using var deadline = new CancellationTokenSource(_budget);
-            using var work = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
+            using var work = new WorkCancellation(deadline.Token, cancellationToken);
             work.CancelAfter(_budget - _reserve);
             if (work.IsCancellationRequested) return Discarded;
 
@@ -131,7 +173,7 @@ internal sealed class ArchiveWorkerSupervisor
             {
                 // Transport/launcher diagnostics are not index text. Signal the other
                 // pipe operation before cleanup, which still has the original deadline.
-                try { work.Cancel(); } catch (AggregateException) { }
+                work.SignalTransportFailure();
             }
             finally
             {
@@ -144,7 +186,8 @@ internal sealed class ArchiveWorkerSupervisor
             // The closed handoff means any newly discovered lease is still launcher-owned.
             if (outcome == ArchiveWorkerLaunchOutcome.Unconfirmed)
                 outcome = await ObserveLaunchAsync(launch, deadline.Token).ConfigureAwait(false);
-            safeToRelease = !deadline.IsCancellationRequested && cleaned &&
+            bool dispatchDrained = await work.IsDispatchDrainedAsync(deadline.Token).ConfigureAwait(false);
+            safeToRelease = !deadline.IsCancellationRequested && cleaned && dispatchDrained &&
                 (owned is null ? outcome == ArchiveWorkerLaunchOutcome.RefusedCleanly
                     : outcome == ArchiveWorkerLaunchOutcome.Transferred);
             if (!safeToRelease) return Unconfirmed;

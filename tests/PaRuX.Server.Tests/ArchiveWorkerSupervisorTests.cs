@@ -212,6 +212,64 @@ public sealed class ArchiveWorkerSupervisorTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Local_transport_failure_starts_cleanup_even_when_cancellation_callback_has_not_returned(bool releaseBeforeDeadline)
+    {
+        using var encoded = new MemoryStream();
+        await ArchiveWorkerProtocol.WriteAsync(encoded, new(ArchiveWorkerStatus.Failed, []), default);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleaned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callbackExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var supervisor = new ArchiveWorkerSupervisor(TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(250));
+        var launcher = new InertLauncher((identity, handoff, work, deadline) =>
+        {
+            var lease = new InertLease(identity, encoded.ToArray(), (stop, _) =>
+            {
+                Assert.True(stop);
+                Assert.True(work.IsCancellationRequested);
+                cleaned.TrySetResult();
+                return Task.CompletedTask;
+            }, finishRequest: token =>
+            {
+                _ = token.Register(() =>
+                {
+                    started.TrySetResult();
+                    try { release.Task.GetAwaiter().GetResult(); }
+                    finally { callbackExited.TrySetResult(); }
+                });
+                return release.Task;
+            });
+            Assert.True(handoff.TryTransfer(lease));
+            return Task.FromResult(ArchiveWorkerLaunchOutcome.Transferred);
+        });
+
+        var pending = Task.Run(() => supervisor.RunAsync(launcher, Fixture, default));
+        var retry = new InertLauncher((_, _, _, _) => Task.FromResult(ArchiveWorkerLaunchOutcome.RefusedCleanly));
+        try
+        {
+            await started.Task.WaitAsync(TestDeadline);
+            await cleaned.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            if (releaseBeforeDeadline) release.TrySetResult();
+            var result = await pending.WaitAsync(TestDeadline);
+            Assert.Equal(releaseBeforeDeadline ? ArchiveWorkerSupervisorStatus.Discarded
+                : ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed, result.Status);
+            Assert.Empty(result.Records);
+            var next = await supervisor.RunAsync(retry, Fixture, default);
+            Assert.Equal(releaseBeforeDeadline ? ArchiveWorkerSupervisorStatus.Discarded
+                : ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed, next.Status);
+            Assert.Equal(releaseBeforeDeadline ? 1 : 0, retry.Calls);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await pending.WaitAsync(TestDeadline);
+            await callbackExited.Task.WaitAsync(TestDeadline);
+        }
+    }
+
     [Fact]
     public async Task Cleanup_failure_discards_even_an_exact_complete_reply_and_blocks_another_launch()
     {
