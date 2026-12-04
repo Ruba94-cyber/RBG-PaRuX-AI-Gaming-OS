@@ -1069,5 +1069,33 @@
     "review_commit": "0f3ab808cebe9006ffb96a44cad3410b654553f5",
     "evidence": "Current managed Linux proofs cover exact incremental cancellation, real SQLite detached staging, and parity for five additional source extensions. The separate 50k, scale and pinned real-corpus run bodies are opt-in; regular aggregate passes do not prove they executed. Production first-sync wiring is not present.",
     "next_action": "Run each workload with explicit opt-in and retain usable evidence; prove production route/manifest parity and native behavior separately."
+  },
+  {
+    "id": "AUD-20261201-f17f8a5559552137",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "55efa2ad4dedee43445f136e929421e27c51bd1c",
+    "evidence": "CorporateOfflineReadiness checks the packaged CPU file layout and shares bounded GGUF selection with Core. The missing-pin repair compiled and passed 25 selected Linux tests; a missing named starter no longer borrows an unrelated model. This is file/readiness and selection evidence, not proof that the CPU backend starts.",
+    "next_action": "Verify the exact CPU model-bearing Corporate ZIP on clean non-admin offline Windows and exercise an actual first Chat response and missing-starter recovery."
+  },
+  {
+    "id": "AUD-20261201-817d2584c957b0e0",
+    "status": "OPEN",
+    "review_commit": "a2d3c2bf5abbb3d5e92a70464344d65ae02fa553",
+    "evidence": "Current source includes commit-headroom and physical-floor planning tests. The retrieval lease fix protects two deterministic managed admission/unload orderings, with 88 combined Linux tests; it does not verify physical low-memory behavior, the whole 45 s grace or all recovery stages.",
+    "next_action": "Run the canonical Corporate low-memory and recovery gates on an 8 GB CPU-only non-admin Windows host, including real idle reclamation and interrupted-request recovery."
+  },
+  {
+    "id": "AUD-20261201-7294513281c0885b",
+    "status": "BLOCKED",
+    "review_commit": "f737cad5d04802315166cfd663fe591ae840a358",
+    "evidence": "The historical row explicitly says SIMULATED. Current acceptance requires an actual low-memory host and exact package (PRX-COR-002); neither was available during this review. A throttle or managed fixture is not accepted as a measurement.",
+    "next_action": "Build and supply an exact candidate Corporate ZIP and run the strict offline low-RAM sequence on clean non-admin Windows with an actual 8 GB CPU-only profile."
+  },
+  {
+    "id": "AUD-20261201-6ab71b1c3aa2cec1",
+    "status": "BLOCKED",
+    "review_commit": "f737cad5d04802315166cfd663fe591ae840a358",
+    "evidence": "The archived 4.3.0 receipt describes 319 synthetic files, not acceptance for the current candidate. Current PRX-COR-002 still lacks the exact package and clean native host evidence.",
+    "next_action": "Run strict offline acceptance with exact current package on clean non-admin Windows, preserving model-bearing RAG, document counts, recovery and policy results as candidate evidence."
   }
 ]
