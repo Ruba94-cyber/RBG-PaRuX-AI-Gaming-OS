@@ -64,17 +64,7 @@ internal sealed class ArchiveWorkerAdmission
             work.CancelAfter(_workTimeout);
             try
             {
-                work.Token.ThrowIfCancellationRequested();
-                Stream pipe = lease.Output;
-                if (!pipe.CanRead || pipe.CanWrite) return Discarded;
-
-                output = await ObserveAsync(ArchiveWorkerProtocol.ReadAsync(pipe, work.Token), work.Token)
-                    .ConfigureAwait(false);
-                // Consume output first to avoid deadlocking on a full pipe. EOF is not proof of process exit.
-                work.Token.ThrowIfCancellationRequested();
-                int exitCode = await ObserveAsync(lease.WaitForExitAsync(work.Token), work.Token).ConfigureAwait(false);
-                work.Token.ThrowIfCancellationRequested();
-                cleanExit = exitCode == 0;
+                (output, cleanExit) = await ReadAndConfirmExitAsync(lease, work.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (IsTransportFailure(ex))
             {
@@ -115,6 +105,24 @@ internal sealed class ArchiveWorkerAdmission
             // supervisor must recover/replace it after confirming the old lease is stopped.
             if (cleaned) Volatile.Write(ref _busy, 0);
         }
+    }
+
+    // Transport-only adapter: the managed supervisor owns the absolute deadline, request side
+    // and exact-lease cleanup. The standalone entrance above retains its own lease/gate contract.
+    internal static async Task<(ArchiveWorkerOutput? Output, bool CleanExit)> ReadAndConfirmExitAsync(
+        IArchiveWorkerLease lease, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Stream pipe = lease.Output;
+        if (!pipe.CanRead || pipe.CanWrite) return (null, false);
+        ArchiveWorkerOutput output = await ObserveAsync(ArchiveWorkerProtocol.ReadAsync(pipe, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+        // Consume output first; EOF alone is never proof of process exit.
+        cancellationToken.ThrowIfCancellationRequested();
+        int exitCode = await ObserveAsync(lease.WaitForExitAsync(cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return (output, exitCode == 0);
     }
 
     private static bool IsTransportFailure(Exception ex) =>
