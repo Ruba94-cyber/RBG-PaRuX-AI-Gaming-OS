@@ -74,3 +74,16 @@ build locations before rebuilding. A failure is not a valid new receipt.
 These producer receipts bind bytes to the declared clean source checkout;
 they are not authenticated and do not replace clean-Windows lifecycle,
 Corporate acceptance, licenses, signing or post-signing verification.
+
+### Actual 4 December checkpoint: Android artifact only
+
+At `05da06c124c464c7b28f26071d945e1490fffc60` the exact unsigned technical
+APK (4,644,433 bytes, SHA-256
+`64b518e41555e5ebdba4b9279bfee3d97891acb316740a56a0eca9230e3b045e`)
+matched its supplied file receipt. The overall inventory was **BLOCKED**
+(exit 1), separately identifying each missing Windows MSI and Corporate
+Portable ZIP input at that revision. Result JSON SHA-256:
+`370dd87f4c969cc50ab5c200d08d277b6055ab46f651898a283dace10a06beea`.
+This is an actual byte check for an Android development artifact,
+not a candidate inventory, signatures, device verification, or release
+readiness. No dummy artifacts were supplied for either missing distribution.
