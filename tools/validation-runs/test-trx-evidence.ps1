@@ -93,6 +93,32 @@ try {
     $inconsistent = $false
     try { Read-PaRuXTrxEvidence -Path $fixture | Out-Null } catch { $inconsistent = $true }
     Assert-Equal $inconsistent $true 'inconsistent pass rows cannot repair evidence'
+    # The native smoke lane consists of three exact Facts, not an arbitrary green subset.
+    $native = @('PaRuX.Tests.Acl.CanRun', 'PaRuX.Tests.Integration.Scrubs', 'PaRuX.Tests.Integration.NpmTest')
+    $nativeRows = foreach ($name in $native) { '<UnitTestResult outcome="Passed" testName="' + $name + '" />' }
+    $nativeCounters = 'total="3" executed="3" passed="3" failed="0" notExecuted="0" ' + $zero
+    $greenNative = '<Results>' + ($nativeRows -join '') + '</Results>'
+    Write-Sample 'Completed' $nativeCounters $greenNative
+    $proof = Read-PaRuXTrxEvidence -Path $fixture -RequiredTests $native
+    Assert-Equal $proof.status 'PASS' 'all exact native smoke cases passed'
+    $duplicateRequestRejected = $false
+    try { Read-PaRuXTrxEvidence -Path $fixture -RequiredTests @($native[0], $native[1], $native[1]) | Out-Null }
+    catch { $duplicateRequestRejected = $true }
+    Assert-Equal $duplicateRequestRejected $true 'a repeated expected name cannot conceal an extra result'
+
+    $wrongCases = [ordered]@{
+        'missing requested native smoke case' = @(('total="2" executed="2" passed="2" failed="0" notExecuted="0" ' + $zero), ('<Results>' + ($nativeRows[0..1] -join '') + '</Results>'))
+        'case with a matching prefix' = @($nativeCounters, $greenNative.Replace('Integration.NpmTest"', 'Integration.NpmTestOther"'))
+        'replacement from a different namespace' = @($nativeCounters, $greenNative.Replace('PaRuX.Tests.Integration.NpmTest', 'Other.Tests.Integration.NpmTest'))
+        'duplicate passed native case' = @($nativeCounters, $greenNative.Replace($native[2], $native[1]))
+        'extra passed native case' = @($nativeCounters.Replace('="3"', '="4"'), $greenNative.Replace('</Results>', '<UnitTestResult outcome="Passed" testName="Other.Extra" /></Results>'))
+        'required native case skipped' = @($nativeCounters.Replace('executed="3" passed="3"', 'executed="2" passed="2"').Replace('notExecuted="0"', 'notExecuted="1"'), $greenNative.Replace($nativeRows[2], $nativeRows[2].Replace('Passed', 'NotExecuted')))
+    }
+    $accepted = @(foreach ($case in $wrongCases.GetEnumerator()) {
+        Write-Sample 'Completed' $case.Value[0] $case.Value[1]
+        if ((Read-PaRuXTrxEvidence -Path $fixture -RequiredTests $native).status -eq 'PASS') { $case.Key }
+    })
+    Assert-Equal ($accepted -join ', ') '' 'only the exact native smoke result set may pass'
     Write-Host 'TRX evidence tests: PASS'
 } finally {
     Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue

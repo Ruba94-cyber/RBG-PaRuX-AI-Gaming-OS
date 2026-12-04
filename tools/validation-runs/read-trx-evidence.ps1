@@ -2,7 +2,8 @@
 function Read-PaRuXTrxEvidence {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
-        [string[]]$RequiredClasses = @()
+        [string[]]$RequiredClasses = @(),
+        [string[]]$RequiredTests = @()
     )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
@@ -77,16 +78,33 @@ function Read-PaRuXTrxEvidence {
         }
         $result['status'] = 'PASS'
     }
+    if ($RequiredClasses.Count -gt 0 -or $RequiredTests.Count -gt 0) {
+        $passedNames = @($passRows | ForEach-Object { $_.GetAttribute('testName') })
+    }
     if ($RequiredClasses.Count -gt 0) {
         # xUnit keeps the fully qualified method prefix in TRX testName,
         # including theory rows. Match whole class segments, not substrings.
-        $passedNames = @($passRows | ForEach-Object { $_.GetAttribute('testName') })
         $missing = @(foreach ($class in $RequiredClasses) {
             $prefix = '(^|\.)' + [regex]::Escape($class) + '\.[A-Za-z_][A-Za-z0-9_]*(\(|$)'
             if (-not ($passedNames -cmatch $prefix)) { $class }
         })
         $result['missingRequiredClasses'] = $missing
         if ($missing.Count -gt 0) { $result['status'] = 'FAIL' }
+    }
+    if ($RequiredTests.Count -gt 0) {
+        # This lane selects a closed list of Facts by exact fully qualified name.
+        # A partial, duplicate, skipped or extra result must not certify it.
+        $unique = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $missing = @(foreach ($test in $RequiredTests) {
+            if ([string]::IsNullOrWhiteSpace($test) -or -not $unique.Add($test)) {
+                throw 'TRX required tests must be nonempty and unique.'
+            }
+            if (@($passedNames -ceq $test).Count -ne 1) { $test }
+        })
+        $result['missingOrRepeatedRequiredTests'] = $missing
+        if ($missing.Count -gt 0 -or $result.total -ne $RequiredTests.Count) {
+            $result['status'] = 'FAIL'
+        }
     }
     [pscustomobject]$result
 }

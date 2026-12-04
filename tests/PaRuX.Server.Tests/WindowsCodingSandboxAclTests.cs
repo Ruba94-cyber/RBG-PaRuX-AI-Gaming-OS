@@ -129,11 +129,9 @@ namespace PaRuX.Server.Tests
             }
         }
 
-        [Fact]
+        [WindowsFact("Requires native Windows AppContainer.")]
         public async System.Threading.Tasks.Task RunAsync_InDirectory_CanRunEchoInsideAppContainer()
         {
-            if (!OperatingSystem.IsWindows()) return;
-
             // Keep both workspace and test-only PaRuX state under a fresh user-profile directory;
             // ACL updates against shared %TEMP%/%LOCALAPPDATA% ancestors can block for 90+ seconds.
             string tempDir = Path.Combine(

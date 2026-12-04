@@ -35,8 +35,8 @@ when every counted pass or skip has a matching result row in one results
 section; counter-only, incomplete and contradictory reports are rejected.
 The focused lane also requires a passing
 TRX result for each listed regression class, so a partially matched filter
-cannot pass silently. The AppContainer smoke requires its discovered
-tests to execute, not merely be selected. Physical peripherals, clean Corporate
+cannot pass silently. The AppContainer smoke requires one passing row for each of the three exact
+Windows-only Facts, without skips or substitute results, not just discovery. Physical peripherals, clean Corporate
 acceptance, installer lifecycle, Android device checks, and signing are not
 covered by this runner. Keep raw TRX reports private.
 

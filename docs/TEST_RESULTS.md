@@ -375,3 +375,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On baseline `9235c3a59173239a486c80ab4e4564b085313122`, seven malformed green-summary fixture variants (counter-only, missing pass, missing skip, conflicting failed row, duplicate results, extra result and conflicting summary) received a passing verdict.
 - All seven now refuse. The portable TRX suite also retains the valid explicit-skip and VSTest skip-counter-underreport cases, rejected missing classes, rejected failed/empty runs, and blocked DTDs. Four no-egress Linux PowerShell 7.5.4 suites passed: TRX, Windows architecture, pre-signing report and MSI evidence.
 - No new real VSTest run or Windows acceptance was executed. This validates report consistency, not report authenticity or release readiness.
+
+### Windows AppContainer smoke: exact result set (2026-12-04)
+
+- On `569d7066b48f0908770f8de3ddbe315c22bbb172` with an inert reader parameter in the baseline harness, six report sets could pass without one separate passing result for each requested native Fact. The fixed reader rejects missing, prefixed, foreign, repeated, extra and skipped results and accepts the exact set.
+- The runner uses one fully qualified list for selection and verification. The three chosen Facts now explicitly skip outside Windows, rather than returning success without running. A source comparison confirmed that apart from the platform guards and declarations, their assertions did not change.
+- TRX, Windows architecture and pre-signing portable PowerShell suites passed in no-egress Linux. No new VSTest execution, Windows AppContainer, real process or native signing was tested here.

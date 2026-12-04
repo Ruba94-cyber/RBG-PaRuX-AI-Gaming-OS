@@ -6,7 +6,7 @@ namespace PaRuX.Server.Tests;
 
 /// <summary>
 /// These tests deliberately become real integration tests on the Windows development/release host.
-/// They are no-ops on non-Windows hosts because AppContainer is a Windows security primitive. The
+/// The smoke Facts explicitly skip on non-Windows hosts; other legacy cases still guard their bodies. The
 /// local software-complete gate runs this project on Windows, so P/Invoke/ACL/environment failures
 /// cannot be turned into a documentation-only pass.
 /// </summary>
@@ -100,11 +100,9 @@ public sealed class WindowsCodingSandboxIntegrationTests : IDisposable
         Assert.True(second.Elapsed < TimeSpan.FromSeconds(30), "second workspace took " + second.Elapsed);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows AppContainer.")]
     public async Task Real_no_network_appcontainer_executes_in_workspace_and_scrubs_parent_secret()
     {
-        if (!OperatingSystem.IsWindows()) return;
-
         const string secretName = "PARUX_SANDBOX_TEST_SECRET_TOKEN";
         const string secretValue = "must-not-cross-appcontainer-boundary";
         string? previous = Environment.GetEnvironmentVariable(secretName);
@@ -171,11 +169,9 @@ public sealed class WindowsCodingSandboxIntegrationTests : IDisposable
         Assert.Contains("ESM-OK", result.Output, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [WindowsFact("Requires native Windows AppContainer.")]
     public async Task Npm_test_runs_the_package_script_inside_the_offline_sandbox()
     {
-        if (!OperatingSystem.IsWindows()) return;
-
         // Live UI check: `npm test` hung for 8+ minutes; the script itself must run and report its exit code.
         File.WriteAllText(Path.Combine(_root, "package.json"),
             "{\"name\":\"d\",\"private\":true,\"scripts\":{\"pretest\":\"echo PRE-RAN\",\"test\":\"echo SCRIPT-RAN %npm_lifecycle_event% && exit /b 3\"}}");

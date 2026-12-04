@@ -113,7 +113,7 @@ function Invoke-Checked([string]$Name, [string[]]$Arguments) {
     }
 }
 
-function Invoke-VerifiedSuite([string]$Name, [string]$Key, [string]$FileName, [string[]]$Arguments, [switch]$RequireAllExecuted, [string[]]$RequiredClasses = @()) {
+function Invoke-VerifiedSuite([string]$Name, [string]$Key, [string]$FileName, [string[]]$Arguments, [switch]$RequireAllExecuted, [string[]]$RequiredClasses = @(), [string[]]$RequiredTests = @()) {
     $results.suites[$Key] = [ordered]@{ status = 'FAIL'; report = $FileName; counters = $null }
     $report = Join-Path $ResultsDirectory $FileName
     try {
@@ -124,7 +124,7 @@ function Invoke-VerifiedSuite([string]$Name, [string]$Key, [string]$FileName, [s
         }
         throw
     }
-    $proof = Read-PaRuXTrxEvidence -Path $report -RequiredClasses $RequiredClasses
+    $proof = Read-PaRuXTrxEvidence -Path $report -RequiredClasses $RequiredClasses -RequiredTests $RequiredTests
     $results.suites[$Key].counters = $proof
     if ($proof.status -ne 'PASS' -or ($RequireAllExecuted -and $proof.notExecuted -ne 0)) {
         throw "$Name did not produce passing TRX evidence for the requested runs."
@@ -203,16 +203,17 @@ try {
     ) -RequiredClasses $focusedClasses
 
     if ($SandboxSmoke) {
-        Assert-DiscoveredTests 'Real Windows AppContainer smoke' @(
-            'RunAsync_InDirectory_CanRunEchoInsideAppContainer',
-            'Real_no_network_appcontainer_executes_in_workspace_and_scrubs_parent_secret',
-            'Npm_test_runs_the_package_script_inside_the_offline_sandbox'
-        ) $discovered
-        $sandboxFilter = 'FullyQualifiedName~WindowsCodingSandboxAclTests.RunAsync_InDirectory_CanRunEchoInsideAppContainer|FullyQualifiedName~WindowsCodingSandboxIntegrationTests.Real_no_network_appcontainer_executes_in_workspace_and_scrubs_parent_secret|FullyQualifiedName~WindowsCodingSandboxIntegrationTests.Npm_test_runs_the_package_script_inside_the_offline_sandbox'
+        $sandboxFacts = @(
+            'PaRuX.Server.Tests.WindowsCodingSandboxAclTests.RunAsync_InDirectory_CanRunEchoInsideAppContainer',
+            'PaRuX.Server.Tests.WindowsCodingSandboxIntegrationTests.Real_no_network_appcontainer_executes_in_workspace_and_scrubs_parent_secret',
+            'PaRuX.Server.Tests.WindowsCodingSandboxIntegrationTests.Npm_test_runs_the_package_script_inside_the_offline_sandbox'
+        )
+        Assert-DiscoveredTests 'Real Windows AppContainer smoke' $sandboxFacts $discovered
+        $sandboxFilter = ($sandboxFacts | ForEach-Object { "FullyQualifiedName=$_" }) -join '|'
         Invoke-VerifiedSuite 'Real Windows AppContainer smoke (security tests are not skipped)' 'sandbox' 'appcontainer-smoke.trx' @(
             'test', $serverTests, '-c', 'Release', '-p:Platform=x64', '--no-build', '--no-restore',
             '--filter', $sandboxFilter, '--blame-hang', '--blame-hang-timeout', '4m'
-        ) -RequireAllExecuted
+        ) -RequireAllExecuted -RequiredTests $sandboxFacts
     }
 
     if ($FullSuite) {
