@@ -1039,6 +1039,8 @@ public sealed class RuntimeManagerService
         // direct-slot drain and current-resource admission boundary as arbitrary model swaps.
         RuntimeLoadResult? incompatible = await PrepareAndCheckTextModelStartAsync(
             transition, launchPath, normalizedRole, ct).ConfigureAwait(false);
+        if (CheckTextRoleLease(transition, launchPath, normalizedRole, ct) is { } admissionLost)
+            return admissionLost;
         CorporateFallbackNotice? smallNotice = null;
         double fallbackAvailableMib = 0;
         if (incompatible != null && allowSmallFallback && normalizedRole == "standard" && !persistRoleAssignment)
@@ -1048,9 +1050,14 @@ public sealed class RuntimeManagerService
             string defaultPath = launchPath;
             IReadOnlyList<string> alternates = await CorporateSmallModelFallback.ResolveForCurrentPackageAsync(
                 defaultPath, p => File.Exists(p) && LooksLikeValidGguf(p), ct).ConfigureAwait(false);
+            if (CheckTextRoleLease(transition, defaultPath, normalizedRole, ct) is { } resolutionLost)
+                return resolutionLost;
             CorporateSmallModelFallback.Selection chosen = await CorporateSmallModelFallback.ChooseAsync(alternates,
-                async alt => await CheckHardwareCompatibilityAsync(alt, normalizedRole, ct).ConfigureAwait(false) is null, ct)
+                async alt => CheckTextRoleLease(transition, alt, normalizedRole, ct) is null &&
+                    await CheckHardwareCompatibilityAsync(alt, normalizedRole, ct).ConfigureAwait(false) is null, ct)
                 .ConfigureAwait(false);
+            if (CheckTextRoleLease(transition, defaultPath, normalizedRole, ct) is { } choiceLost)
+                return choiceLost;
             if (chosen.ModelPath is null)
             {
                 CorporateSmallModelFallback.Memory.Shared.Forget();
@@ -1070,6 +1077,8 @@ public sealed class RuntimeManagerService
             incompatible = null;
         }
         if (incompatible != null) return incompatible;
+        if (CheckTextRoleLease(transition, launchPath, normalizedRole, ct) is { } launchLost)
+            return launchLost;
         if (persistRoleAssignment)
         {
             try { LocalAiPaths.SetRoleOverride(normalizedRole, path); }
@@ -1087,6 +1096,8 @@ public sealed class RuntimeManagerService
                     Message = "The role assignment could not be saved (" + ex.GetType().Name + "); the model was not loaded and your previous assignment is unchanged." };
             }
         }
+        if (CheckTextRoleLease(transition, launchPath, normalizedRole, ct) is { } dispatchLost)
+            return dispatchLost;
         LocalAiProcessManager.RuntimeResult result = await _process.RunActionAsync(
             normalizedRole == "standard" ? "Standard" : "Uncensored",
             ct, modelPathOverride: launchPath).ConfigureAwait(false);
@@ -1103,6 +1114,21 @@ public sealed class RuntimeManagerService
                 result = new LocalAiProcessManager.RuntimeResult(true, result.Message + " " + smallNotice.Combined);
         }
         return new RuntimeLoadResult { Success = result.Success, Message = result.Message, Role = normalizedRole, ModelPath = launchPath };
+    }
+
+    private static RuntimeLoadResult? CheckTextRoleLease(MediaExecutionCoordinator.Lease transition,
+        string path, string role, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return MediaExecutionCoordinator.Current.IsCurrentMediaWriter(transition, "text-")
+            ? null
+            : new RuntimeLoadResult
+            {
+                Success = false,
+                Role = role,
+                ModelPath = path,
+                Message = "The exclusive text-runtime lease is no longer active. No model was started."
+            };
     }
 
     private async Task<RuntimeLoadResult?> PrepareAndCheckTextModelStartAsync(

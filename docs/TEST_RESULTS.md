@@ -1,5 +1,12 @@
 # Current test results
 
+## 2026-12-04: Corporate fallback ownership and Stop
+
+- .NET 10 Release Linux, isolated network namespace: **9 PASS, 0 FAIL** in each of three runs. Compiled the exact Runtime Manager text-role orchestration and both exact fallback selector methods with deterministic test adapters. Healthy ownership kept the expected alternate; stops and three points of writer loss never dispatched. Build: 0 warnings, 0 errors in the focused harness.
+- Negative control: previous source gave **1 PASS, 8 FAIL** under the same test adapters. The test adapters modeled runtime ownership changes and late callbacks. These are control-flow tests, not evidence that an actual model loaded or a native process was started.
+- Full Server build, runtime process and GPU/CPU launch, real coordinator stress, and low-memory Windows acceptance **NOT RUN**.
+
+
 ## 2026-12-04: save sync folder changes and failed disable
 
 - .NET 10 Release Linux, isolated network namespace: **12 PASS, 0 FAIL** on each of three runs. Ran actual save service, configuration, local backup/mirror transfer and snapshot paths through two source-linked suites. Native HTTP, Windows filesystem/desktop, NAS, cross-process integration, power-loss durability, and remote sync clients are **NOT RUN**.

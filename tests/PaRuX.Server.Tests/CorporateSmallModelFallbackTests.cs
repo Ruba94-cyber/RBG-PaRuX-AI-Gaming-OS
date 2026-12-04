@@ -337,6 +337,39 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
         return CorporateCpuMemoryPlanner.Select(ram, 86, 0, _ => needed).Fits;
     };
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Stop_during_candidate_assessment_never_returns_a_selection(bool fit)
+    {
+        using var syncStop = new CancellationTokenSource();
+        Assert.ThrowsAny<OperationCanceledException>(() => CorporateSmallModelFallback.Choose(
+            ["small.gguf"], _ => { syncStop.Cancel(); return fit; }, syncStop.Token));
+
+        using var asyncStop = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CorporateSmallModelFallback.ChooseAsync(
+            ["small.gguf"], async _ => { await Task.Yield(); asyncStop.Cancel(); return fit; }, asyncStop.Token));
+    }
+
+    [Fact]
+    public void Runtime_manager_rechecks_owned_text_route_before_fallback_and_dispatch()
+    {
+        string source = ProductionSource("RuntimeManagerService.cs");
+        int start = source.IndexOf("private async Task<RuntimeLoadResult> LoadTextRoleCoreAsync(", StringComparison.Ordinal);
+        int end = source.IndexOf("private async Task<RuntimeLoadResult?> PrepareAndCheckTextModelStartAsync(", start,
+            StringComparison.Ordinal);
+        string body = source[start..end];
+        int preflight = body.IndexOf("await PrepareAndCheckTextModelStartAsync(", StringComparison.Ordinal);
+        int check = body.IndexOf("is { } admissionLost", StringComparison.Ordinal);
+        int resolve = body.IndexOf("await CorporateSmallModelFallback.ResolveForCurrentPackageAsync(", StringComparison.Ordinal);
+        int planned = body.IndexOf("is { } choiceLost", StringComparison.Ordinal);
+        int dispatchCheck = body.IndexOf("is { } dispatchLost", StringComparison.Ordinal);
+        int dispatch = body.IndexOf("await _process.RunActionAsync(", StringComparison.Ordinal);
+        Assert.True(preflight >= 0 && check > preflight && resolve > check && planned > resolve &&
+            dispatchCheck > planned && dispatch > dispatchCheck);
+        Assert.Contains("IsCurrentMediaWriter(transition, "text-")", body);
+    }
+
     [Fact]
     public void Default_refused_by_the_planner_and_small_model_accepted_selects_the_small_one()
     {

@@ -273,6 +273,7 @@ internal static class CorporateSmallModelFallback
     /// <summary>First candidate the planner admits, trying at most <paramref name="maxAttempts"/>; never loops, never loads anything.</summary>
     internal static Selection Choose(IReadOnlyList<string> alternates, Func<string, bool> admits, CancellationToken ct, int maxAttempts = MaxAttempts)
     {
+        ct.ThrowIfCancellationRequested();
         var tried = new List<string>();
         foreach (string alt in alternates.Take(Math.Max(0, maxAttempts)))
         {
@@ -282,8 +283,10 @@ internal static class CorporateSmallModelFallback
             try { ok = admits(alt); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
                 or ArgumentException or NotSupportedException) { ok = false; }
+            ct.ThrowIfCancellationRequested();
             if (ok) return new Selection(alt, tried);
         }
+        ct.ThrowIfCancellationRequested();
         return new Selection(null, tried);
     }
 
@@ -291,6 +294,7 @@ internal static class CorporateSmallModelFallback
     internal static async Task<Selection> ChooseAsync(IReadOnlyList<string> alternates, Func<string, Task<bool>> admits,
         CancellationToken ct, int maxAttempts = MaxAttempts)
     {
+        ct.ThrowIfCancellationRequested();
         var tried = new List<string>();
         foreach (string alt in alternates.Take(Math.Max(0, maxAttempts)))
         {
@@ -300,8 +304,10 @@ internal static class CorporateSmallModelFallback
             try { ok = await admits(alt).ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
                 or ArgumentException or NotSupportedException) { ok = false; }
+            ct.ThrowIfCancellationRequested();
             if (ok) return new Selection(alt, tried);
         }
+        ct.ThrowIfCancellationRequested();
         return new Selection(null, tried);
     }
 
