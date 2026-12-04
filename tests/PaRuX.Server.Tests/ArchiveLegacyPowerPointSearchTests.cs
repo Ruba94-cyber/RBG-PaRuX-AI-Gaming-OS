@@ -356,6 +356,110 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task V12_selectively_upgrades_DOS_members_and_does_not_rehash_the_old_valid_UNIX_member(bool deflated, bool moved)
+    {
+        const string unixMember = "Qualité conseil.ppt";
+        const string dosMember = "Qualità v1.2.ppt";
+        const string dosFileName = "fascia-dos.zip";
+        string unixPath = CreateArchive(LegacyPptStoredZipMemberProofTests.WriteZip(unixMember,
+            LegacyPptCfbStreamProofTests.MixedAuthoredContainer(firstText: "untouched"), flags: 0x0800,
+            nameEncoding: System.Text.Encoding.UTF8));
+        string folder = Path.GetDirectoryName(unixPath)!;
+        long unixId;
+        using (var seed = new KnowledgeIndex(Database))
+        {
+            Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            unixId = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
+        }
+        string dosPath = Path.Combine(folder, dosFileName);
+        File.WriteAllBytes(dosPath, LegacyPptDosRootZipProofTests.WriteZip(dosMember, deflated, 0x20U));
+        long dosId;
+        using (var seed = new KnowledgeIndex(Database, new KnowledgeIndexOptions
+        {
+            Limits = new ExtractionLimits(MaxCharacters: dosMember.Length + 1)
+        }))
+        {
+            Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            dosId = Assert.Single(seed.FindFiles(dosFileName, ["chosen"])).Id;
+        }
+        SetExtractor(unixId, ArchiveExtractor.PriorSafeUtf8LegacyName);
+        SetExtractor(dosId, ArchiveExtractor.PriorSafeUtf8LegacyName);
+        using var index = new KnowledgeIndex(Database);
+        Assert.False(index.HasWithheldArchiveRows("chosen"));
+        Assert.NotEmpty(index.GetPassages(dosId));
+        Assert.Empty(index.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+        AssertUnixStillVisible();
+
+        if (moved)
+        {
+            string renamed = Path.Combine(folder, "dos-moved.zip");
+            File.Move(dosPath, renamed);
+            dosPath = renamed;
+        }
+        int hashes = 0;
+        index.InitialHashReadForTests = _ => hashes++;
+        var scan = await index.IndexFolderAsync("chosen", folder, control: new IndexControl());
+        Assert.Equal(1, hashes);
+        Assert.Equal(1, scan.Indexed);
+        Assert.Equal(1, scan.Unchanged);
+        Assert.Equal(0, scan.Removed);
+        Assert.Equal(0, scan.Renamed);
+        AssertUnixStillVisible();
+        foreach (var (text, ordinal) in new[] { ("first", 1), ("last", 3) })
+        {
+            var hit = Assert.Single(index.Search(text, KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]),
+                hit => hit.FilePath == dosPath);
+            Assert.Equal(ordinal, hit.Position.Slide);
+            Assert.Equal(new[] { dosMember }, hit.Position.ArchiveMemberPath);
+        }
+        Assert.Equal(ArchiveExtractor.CurrentName,
+            ReadVersion(Assert.Single(index.FindFiles(Path.GetFileName(dosPath), ["chosen"])).Id));
+
+        void AssertUnixStillVisible()
+        {
+            Assert.Equal(ArchiveExtractor.PriorSafeUtf8LegacyName, ReadVersion(unixId));
+            var hit = Assert.Single(index.Search("untouched", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+            Assert.Equal(unixPath, hit.FilePath);
+            Assert.Equal(1, hit.Position.Slide);
+            Assert.Equal(new[] { unixMember }, hit.Position.ArchiveMemberPath);
+        }
+    }
+
+    [Fact]
+    public async Task A_refused_or_canceled_DOS_refresh_retains_existing_safe_v12_text()
+    {
+        const string member = "Qualità (copia).ppt";
+        string path = CreateArchive(LegacyPptDosRootZipProofTests.WriteZip(member, deflated: false, attributes: 0x20U));
+        string folder = Path.GetDirectoryName(path)!;
+        long before;
+        using (var seed = new KnowledgeIndex(Database))
+        {
+            Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            before = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
+        }
+        SetExtractor(before, ArchiveExtractor.PriorSafeUtf8LegacyName);
+        using var index = new KnowledgeIndex(Database, new KnowledgeIndexOptions
+        {
+            Limits = new ExtractionLimits(MaxCharacters: member.Length + 1)
+        });
+        Assert.Equal(1, (await index.IndexFolderAsync("chosen", folder)).Unchanged);
+
+        using var stop = new CancellationTokenSource();
+        index.InitialHashReadForTests = _ => stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            index.IndexFolderAsync("chosen", folder, control: new IndexControl(), ct: stop.Token));
+
+        Assert.False(index.HasWithheldArchiveRows("chosen"));
+        Assert.Equal(ArchiveExtractor.PriorSafeUtf8LegacyName, ReadVersion(before));
+        var hit = Assert.Single(index.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+        Assert.Equal(path, hit.FilePath);
+        Assert.Equal(1, hit.Position.Slide);
+        Assert.Equal(new[] { member }, hit.Position.ArchiveMemberPath);
+    }
+
+    [Theory]
     [InlineData(false, ArchiveExtractor.PriorAttachmentName)]
     [InlineData(true, ArchiveExtractor.PriorAttachmentName)]
     [InlineData(false, ArchiveExtractor.PriorMiniLegacySlidesName)]

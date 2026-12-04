@@ -25,8 +25,15 @@ public sealed class LegacyPptDosRootZipProofTests
         Assert.Collection(result.Slides,
             first => Assert.Equal(new LegacyPptVisibleSlideText(1, 0x100, "first"), first),
             last => Assert.Equal(new LegacyPptVisibleSlideText(3, 0x102, "last"), last));
-        using var oldRefreshProbe = new MemoryStream(file);
-        Assert.Null(LegacyPptStoredZipMemberProof.ReadRootMemberHeaders(oldRefreshProbe, file.Length, default));
+        using var probe = new MeteredHeaderInput(file);
+        var headers = Assert.IsType<LegacyPptRootZipHeaders>(
+            LegacyPptStoredZipMemberProof.ReadRootMemberHeaders(probe, file.Length, default));
+        Assert.True(headers.DosHost);
+        Assert.True(headers.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.StoredAscii));
+        Assert.True(headers.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.DeflatedAscii));
+        Assert.True(headers.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.ExpandedAscii));
+        Assert.True(headers.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.WesternUtf8));
+        Assert.InRange(probe.BytesRead, 1, 338);
     }
 
     [Theory]
@@ -40,6 +47,9 @@ public sealed class LegacyPptDosRootZipProofTests
     public void Nonordinary_or_ambiguous_FAT_DOS_attributes_return_no_body(uint attributes)
     {
         byte[] file = WriteZip("Quarterly.ppt", deflated: false, attributes);
+        using var probe = new MeteredHeaderInput(file);
+        Assert.Null(LegacyPptStoredZipMemberProof.ReadRootMemberHeaders(probe, file.Length, default));
+        Assert.InRange(probe.BytesRead, 1, 338);
         Assert.Equal(LegacyPptRevisionStatus.Unsupported, LegacyPptStoredZipTextProof.Read(file, 3, 9, out var result));
         Assert.Null(result);
     }
@@ -56,7 +66,31 @@ public sealed class LegacyPptDosRootZipProofTests
         }
     }
 
-    private static byte[] WriteZip(string name, bool deflated, uint attributes, ushort creator = 0x0014,
+    [Fact]
+    public void A_supported_UNIX_UTF8_name_does_not_trigger_a_v12_refresh()
+    {
+        byte[] file = LegacyPptUtf8RootNameProofTests.WriteZip("Qualità v1.2.PPT", deflated: true);
+        using var probe = new MeteredHeaderInput(file);
+        var headers = Assert.IsType<LegacyPptRootZipHeaders>(
+            LegacyPptStoredZipMemberProof.ReadRootMemberHeaders(probe, file.Length, default));
+        Assert.False(headers.DosHost);
+        Assert.True(headers.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.ExpandedAscii));
+        Assert.False(headers.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.WesternUtf8));
+        Assert.InRange(probe.BytesRead, 1, 338);
+    }
+
+    private sealed class MeteredHeaderInput(byte[] file) : MemoryStream(file)
+    {
+        internal int BytesRead { get; private set; }
+        public override int Read(Span<byte> destination)
+        {
+            int count = base.Read(destination);
+            BytesRead += count;
+            return count;
+        }
+    }
+
+    internal static byte[] WriteZip(string name, bool deflated, uint attributes, ushort creator = 0x0014,
         ushort flags = 0x0800)
     {
         byte[] deck = LegacyPptCfbStreamProofTests.MixedAuthoredContainer();

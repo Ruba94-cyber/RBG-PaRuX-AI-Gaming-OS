@@ -7,15 +7,16 @@ namespace PaRuX.Server.Knowledge;
 internal enum LegacyPptStoredZipStatus { Proven, Invalid, Unsupported, LimitReached }
 internal readonly record struct LegacyPptStoredZipMember(string Name, ReadOnlyMemory<byte> Bytes);
 
-internal enum LegacyPptZipProjectionEpoch { StoredAscii, DeflatedAscii, ExpandedAscii }
+internal enum LegacyPptZipProjectionEpoch { StoredAscii, DeflatedAscii, ExpandedAscii, WesternUtf8 }
 
-internal readonly record struct LegacyPptRootZipHeaders(bool Deflated, bool ExpandedRootName, bool Utf8RootName)
+internal readonly record struct LegacyPptRootZipHeaders(bool Deflated, bool ExpandedRootName, bool Utf8RootName, bool DosHost)
 {
     internal bool IsAdditiveCandidate(LegacyPptZipProjectionEpoch epoch) => epoch switch
     {
-        LegacyPptZipProjectionEpoch.StoredAscii => Deflated || ExpandedRootName,
-        LegacyPptZipProjectionEpoch.DeflatedAscii => ExpandedRootName,
-        LegacyPptZipProjectionEpoch.ExpandedAscii => Utf8RootName,
+        LegacyPptZipProjectionEpoch.StoredAscii => Deflated || ExpandedRootName || DosHost,
+        LegacyPptZipProjectionEpoch.DeflatedAscii => ExpandedRootName || DosHost,
+        LegacyPptZipProjectionEpoch.ExpandedAscii => Utf8RootName || DosHost,
+        LegacyPptZipProjectionEpoch.WesternUtf8 => DosHost,
         _ => false
     };
 }
@@ -77,17 +78,14 @@ internal static class LegacyPptStoredZipMemberProof
         Span<byte> central = stackalloc byte[endOffset - centralOffset];
         stream.Position = centralOffset;
         stream.ReadExactly(central);
-        // Standalone admission is additive for fresh indexing. Refresh policies through
-        // v12 intentionally keep their previous Unix-only candidate set.
-        if (U16(central, 4) >> 8 != 3 ||
-            AdmitCentral(central, out ushort method, out int nameLength, out bool newRootName, out string? utf8Name) != LegacyPptStoredZipStatus.Proven ||
+        if (AdmitCentral(central, out ushort method, out int nameLength, out bool newRootName, out string? utf8Name) != LegacyPptStoredZipStatus.Proven ||
             centralOffset < LocalSize + nameLength) return null;
         Span<byte> local = stackalloc byte[LocalSize + nameLength];
         stream.Position = 0;
         stream.ReadExactly(local);
         ct.ThrowIfCancellationRequested();
         return stream.Length == expectedLength && LocalMatches(local, central, centralOffset)
-            ? new(method == 8, newRootName, utf8Name != null) : null;
+            ? new(method == 8, newRootName, utf8Name != null, (U16(central, 4) >> 8) == 0) : null;
     }
 
     private static LegacyPptStoredZipStatus LocateCentral(ReadOnlySpan<byte> end, int endOffset, out int centralOffset)

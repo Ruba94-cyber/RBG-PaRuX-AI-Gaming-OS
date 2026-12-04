@@ -35,7 +35,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal const string PriorSafeStoredLegacyName = "archive-visible-legacy-mail-v9";
     internal const string PriorSafeDeflatedLegacyName = "archive-visible-legacy-deflate-v10";
     internal const string PriorSafeExpandedLegacyName = "archive-visible-legacy-root-names-v11";
-    internal const string CurrentName = "archive-visible-legacy-utf8-root-v12";
+    internal const string PriorSafeUtf8LegacyName = "archive-visible-legacy-utf8-root-v12";
+    internal const string CurrentName = "archive-visible-legacy-dos-root-v13";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
@@ -76,6 +77,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
             PriorSafeStoredLegacyName => LegacyPptZipProjectionEpoch.StoredAscii,
             PriorSafeDeflatedLegacyName => LegacyPptZipProjectionEpoch.DeflatedAscii,
             PriorSafeExpandedLegacyName => LegacyPptZipProjectionEpoch.ExpandedAscii,
+            PriorSafeUtf8LegacyName => LegacyPptZipProjectionEpoch.WesternUtf8,
             _ => null
         };
         if (epoch is not { } previous || length > limits.MaxStructuredFileBytes ||
