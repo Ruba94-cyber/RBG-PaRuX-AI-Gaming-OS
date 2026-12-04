@@ -7,10 +7,17 @@ namespace PaRuX.Server.Knowledge;
 internal enum LegacyPptStoredZipStatus { Proven, Invalid, Unsupported, LimitReached }
 internal readonly record struct LegacyPptStoredZipMember(string Name, ReadOnlyMemory<byte> Bytes);
 
-internal readonly record struct LegacyPptRootZipHeaders(bool Deflated, bool NewRootName)
+internal enum LegacyPptZipProjectionEpoch { StoredAscii, DeflatedAscii, ExpandedAscii }
+
+internal readonly record struct LegacyPptRootZipHeaders(bool Deflated, bool ExpandedRootName, bool Utf8RootName)
 {
-    // v9 also predates method 8. v10 misses only the newly admitted spelling variants.
-    internal bool IsAdditiveCandidate(bool previousWasV9) => NewRootName || (previousWasV9 && Deflated);
+    internal bool IsAdditiveCandidate(LegacyPptZipProjectionEpoch epoch) => epoch switch
+    {
+        LegacyPptZipProjectionEpoch.StoredAscii => Deflated || ExpandedRootName,
+        LegacyPptZipProjectionEpoch.DeflatedAscii => ExpandedRootName,
+        LegacyPptZipProjectionEpoch.ExpandedAscii => Utf8RootName,
+        _ => false
+    };
 }
 
 /// <summary>In-memory admission for a single ordinary root .ppt in a classic STORED or exact DEFLATED ZIP. No path access.</summary>
@@ -70,14 +77,14 @@ internal static class LegacyPptStoredZipMemberProof
         Span<byte> central = stackalloc byte[endOffset - centralOffset];
         stream.Position = centralOffset;
         stream.ReadExactly(central);
-        if (AdmitCentral(central, out ushort method, out int nameLength, out bool newRootName, out _) != LegacyPptStoredZipStatus.Proven ||
+        if (AdmitCentral(central, out ushort method, out int nameLength, out bool newRootName, out string? utf8Name) != LegacyPptStoredZipStatus.Proven ||
             centralOffset < LocalSize + nameLength) return null;
         Span<byte> local = stackalloc byte[LocalSize + nameLength];
         stream.Position = 0;
         stream.ReadExactly(local);
         ct.ThrowIfCancellationRequested();
         return stream.Length == expectedLength && LocalMatches(local, central, centralOffset)
-            ? new(method == 8, newRootName) : null;
+            ? new(method == 8, newRootName, utf8Name != null) : null;
     }
 
     private static LegacyPptStoredZipStatus LocateCentral(ReadOnlySpan<byte> end, int endOffset, out int centralOffset)

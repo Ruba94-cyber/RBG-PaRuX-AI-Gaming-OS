@@ -284,6 +284,78 @@ public sealed class ArchiveLegacyPowerPointSearchTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task V11_selectively_upgrades_explicit_UTF8_scan_while_prior_ASCII_body_stays_searchable(
+        bool deflated, bool moved)
+    {
+        const string utf8Member = "Qualità v1.2.ppt";
+        const string asciiMember = "Qualita v1.2.ppt";
+        string asciiPath = CreateArchive(LegacyPptDeflatedZipTextProofTests.OrdinaryDeflatedZip(
+            asciiMember, LegacyPptCfbStreamProofTests.MixedAuthoredContainer(firstText: "untouched")));
+        string folder = Path.GetDirectoryName(asciiPath)!;
+        long asciiId;
+        using (var seed = new KnowledgeIndex(Database))
+        {
+            Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            asciiId = Assert.Single(seed.FindFiles(Archive, ["chosen"])).Id;
+        }
+        string utf8Path = Path.Combine(folder, "quality.zip");
+        File.WriteAllBytes(utf8Path, LegacyPptUtf8RootNameProofTests.WriteZip(utf8Member, deflated));
+        long utf8Id;
+        using (var seed = new KnowledgeIndex(Database, new KnowledgeIndexOptions
+        {
+            Limits = new ExtractionLimits(MaxCharacters: utf8Member.Length + 1)
+        }))
+        {
+            Assert.Equal(1, (await seed.IndexFolderAsync("chosen", folder)).Indexed);
+            utf8Id = Assert.Single(seed.FindFiles("quality.zip", ["chosen"])).Id;
+        }
+        SetExtractor(asciiId, ArchiveExtractor.PriorSafeExpandedLegacyName);
+        SetExtractor(utf8Id, ArchiveExtractor.PriorSafeExpandedLegacyName);
+
+        using var index = new KnowledgeIndex(Database);
+        Assert.False(index.HasWithheldArchiveRows("chosen"));
+        Assert.NotEmpty(index.GetPassages(utf8Id));
+        Assert.Empty(index.Search("first", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+        AssertAsciiBodyStillTyped();
+
+        if (moved)
+        {
+            string renamed = Path.Combine(folder, "renamed.zip");
+            File.Move(utf8Path, renamed);
+            utf8Path = renamed;
+        }
+        int hashes = 0;
+        index.InitialHashReadForTests = _ => hashes++;
+        var scan = await index.IndexFolderAsync("chosen", folder, control: new IndexControl());
+        Assert.Equal(1, hashes); // The unchanged v11 ASCII filename needed no payload read.
+        Assert.Equal(1, scan.Indexed);
+        Assert.Equal(1, scan.Unchanged);
+        Assert.Equal(0, scan.Removed);
+        Assert.Equal(0, scan.Renamed);
+        AssertAsciiBodyStillTyped();
+        foreach (var (text, ordinal) in new[] { ("first", 1), ("last", 3) })
+        {
+            var hit = Assert.Single(index.Search(text, KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]),
+                hit => hit.FilePath == utf8Path);
+            Assert.Equal(ordinal, hit.Position.Slide);
+            Assert.Equal(new[] { utf8Member }, hit.Position.ArchiveMemberPath);
+        }
+        Assert.Equal(ArchiveExtractor.CurrentName,
+            ReadVersion(Assert.Single(index.FindFiles(Path.GetFileName(utf8Path), ["chosen"])).Id));
+
+        void AssertAsciiBodyStillTyped()
+        {
+            Assert.Equal(ArchiveExtractor.PriorSafeExpandedLegacyName, ReadVersion(asciiId));
+            var untouched = Assert.Single(index.Search("untouched", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+            Assert.Equal(asciiPath, untouched.FilePath);
+            Assert.Equal(1, untouched.Position.Slide);
+            Assert.Equal(new[] { asciiMember }, untouched.Position.ArchiveMemberPath);
+        }
+    }
+
+    [Theory]
     [InlineData(false, ArchiveExtractor.PriorAttachmentName)]
     [InlineData(true, ArchiveExtractor.PriorAttachmentName)]
     [InlineData(false, ArchiveExtractor.PriorMiniLegacySlidesName)]

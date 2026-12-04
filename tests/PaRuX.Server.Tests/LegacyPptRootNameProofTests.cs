@@ -43,8 +43,9 @@ public sealed class LegacyPptRootNameProofTests
         var headers = LegacyPptStoredZipMemberProof.ReadRootMemberHeaders(measured, file.Length, default);
         Assert.True(headers.HasValue);
         Assert.Equal(deflated, headers.Value.Deflated);
-        Assert.Equal(shouldRefreshV9, headers.Value.IsAdditiveCandidate(previousWasV9: true));
-        Assert.Equal(shouldRefreshV10, headers.Value.IsAdditiveCandidate(previousWasV9: false));
+        Assert.Equal(shouldRefreshV9, headers.Value.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.StoredAscii));
+        Assert.Equal(shouldRefreshV10, headers.Value.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.DeflatedAscii));
+        Assert.False(headers.Value.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.ExpandedAscii));
         Assert.InRange(measured.BytesRead, 1, 338);
     }
 

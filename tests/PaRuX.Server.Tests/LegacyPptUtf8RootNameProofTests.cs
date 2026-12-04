@@ -18,7 +18,11 @@ public sealed class LegacyPptUtf8RootNameProofTests
         using (var archive = new ZipArchive(new MemoryStream(file), ZipArchiveMode.Read))
             Assert.Equal(name, Assert.Single(archive.Entries).FullName);
         using var headers = new MemoryStream(file);
-        Assert.True(LegacyPptStoredZipMemberProof.ReadRootMemberHeaders(headers, file.Length, default).HasValue);
+        var candidate = Assert.IsType<LegacyPptRootZipHeaders>(
+            LegacyPptStoredZipMemberProof.ReadRootMemberHeaders(headers, file.Length, default));
+        Assert.True(candidate.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.StoredAscii));
+        Assert.True(candidate.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.DeflatedAscii));
+        Assert.True(candidate.IsAdditiveCandidate(LegacyPptZipProjectionEpoch.ExpandedAscii));
         Assert.Equal(LegacyPptRevisionStatus.Proven, LegacyPptStoredZipTextProof.Read(file, 3, 9, out var result));
         Assert.NotNull(result);
         Assert.Equal(name, result.MemberName);
@@ -77,7 +81,7 @@ public sealed class LegacyPptUtf8RootNameProofTests
         Assert.Null(result);
     }
 
-    private static byte[] WriteZip(string name, bool deflated = false, ushort flags = 0x0800,
+    internal static byte[] WriteZip(string name, bool deflated = false, ushort flags = 0x0800,
         Encoding? encoding = null, string? otherLocalName = null)
     {
         byte[] deck = LegacyPptCfbStreamProofTests.MixedAuthoredContainer();
