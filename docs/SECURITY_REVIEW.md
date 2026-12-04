@@ -22,6 +22,17 @@ inventory, and advisory output SHA-256:
 No native Windows package, runtime binary, source vulnerability, license
 or reachability sign-off is inferred from either query.
 
+### Public change-range hygiene (4 December)
+
+The built-in public-safety scan found three path-pattern lines in the net
+change range after inherited local model fixtures were moved into the skip
+attribute implementation. `cd829118` removes the machine-specific defaults
+from the current source: optional real fixtures must be explicitly configured
+with absolute local paths; diagnostics do not echo those inputs. The verified
+net range `9ccb5253..cd829118` now returns OK under the bundled built-in
+checks. No private denylist was read or applied. This was not a full history
+scan or a history rewrite, and older committed copies are not erased.
+
 ### Prior scoped dependency receipts (3 December 2026)
 
 The [exact CameraX-fix Android APK](validation/ANDROID_CAMERA_16K_UNSIGNED_2026-12-03.md)
