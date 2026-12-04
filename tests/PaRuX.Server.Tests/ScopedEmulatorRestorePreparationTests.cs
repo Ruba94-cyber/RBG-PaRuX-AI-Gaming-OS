@@ -161,6 +161,76 @@ public sealed class ScopedEmulatorRestorePreparationTests : IDisposable
         CheckGameUnchanged(f);
     }
 
+    [Theory]
+    [InlineData("before")]
+    [InlineData("partial")]
+    [InlineData("after")]
+    [InlineData("conflict")]
+    public async Task Reopened_recovery_observes_live_content_without_advancing_or_writing(string state)
+    {
+        var f = await Setup();
+        var prepared = await Prepare(f);
+        var checkpoint = await Checkpoint(f, prepared);
+        string live = Path.Combine(f.Folder, "progress.dat");
+        string missing = Path.Combine(f.Folder, "missing.dat");
+        if (state is "partial" or "after") File.WriteAllText(live, "archived original");
+        if (state == "after") File.WriteAllText(missing, "archived missing");
+        if (state == "conflict") File.WriteAllText(live, "foreign bytes");
+        string ready = Path.Combine(f.Stage, prepared.OperationId.ToString("N"));
+        var reopened = new GameSaveBackupService(Path.GetDirectoryName(f.Stage)!, () => false, () => default);
+        string[] SaveSnapshot() => Directory.GetFiles(f.Folder).Order().Select(p => Sha(File.ReadAllBytes(p))).ToArray();
+        var before = SaveSnapshot();
+
+        var observed = await Observe(f with { Backup = reopened }, prepared, checkpoint);
+
+        Assert.Equal(ScopedEmulatorRestoreJournal.Phase.Prepared, observed.CheckpointPhase);
+        Assert.Equal(state switch
+        {
+            "before" => ScopedEmulatorRestoreJournal.DestinationState.Before,
+            "partial" => ScopedEmulatorRestoreJournal.DestinationState.MixedKnown,
+            "after" => ScopedEmulatorRestoreJournal.DestinationState.After,
+            _ => ScopedEmulatorRestoreJournal.DestinationState.Conflict
+        }, observed.ObservedContents);
+        Assert.Equal(before, SaveSnapshot());
+        Assert.Equal(checkpoint.CheckpointSha256,
+            ScopedEmulatorRestoreJournal.Read(ready, prepared.OperationId, default)?.FileSha256);
+        Assert.Single(Directory.GetFiles(ready, "checkpoint-*.json"));
+    }
+
+    [Fact]
+    public async Task Recovery_refuses_unapproved_or_stale_checkpoint_and_changed_selection()
+    {
+        var f = await Setup();
+        var prepared = await Prepare(f);
+        var checkpoint = await Checkpoint(f, prepared);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Observe(f, prepared, checkpoint, confirmed: false));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Observe(f, prepared, checkpoint, gameRunning: () => true));
+        string ready = Path.Combine(f.Stage, prepared.OperationId.ToString("N"));
+        // Test the journal's real revision mechanics with independently prepared fixture contents.
+        File.WriteAllText(Path.Combine(f.Folder, "progress.dat"), "archived original");
+        File.WriteAllText(Path.Combine(f.Folder, "missing.dat"), "archived missing");
+        var prior = Assert.IsType<ScopedEmulatorRestoreJournal.Checkpoint>(
+            ScopedEmulatorRestoreJournal.Read(ready, prepared.OperationId, default));
+        var advanced = ScopedEmulatorRestoreJournal.Advance(ready, prepared.OperationId, checkpoint.CheckpointSha256,
+            ScopedEmulatorRestoreJournal.Phase.Applied, prior.Review.Files.Select(item =>
+                new ScopedEmulatorRestoreJournal.Observation(item.Name, item.After)).ToArray(), default);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Observe(f, prepared, checkpoint));
+
+        var exact = checkpoint with { CheckpointSha256 = advanced.FileSha256 };
+        Assert.Equal(ScopedEmulatorRestoreJournal.Phase.Applied, (await Observe(f, prepared, exact)).CheckpointPhase);
+        string other = Directory.CreateDirectory(Path.Combine(_root, "different-save-folder")).FullName;
+        Assert.True(f.Library.SetEmulatorSaveFolder(f.Game, other, f.Backup));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Observe(f, prepared, exact));
+        Assert.Empty(Directory.GetFileSystemEntries(other));
+        Assert.Equal(advanced.FileSha256, ScopedEmulatorRestoreJournal.Read(ready, prepared.OperationId, default)?.FileSha256);
+    }
+
+    private static Task<GameSaveBackupService.ScopedRestoreRecoveryObservation> Observe(Fixture f,
+        GameSaveBackupService.ScopedRestorePreparation prepared, GameSaveBackupService.ScopedRestoreCheckpoint checkpoint,
+        bool confirmed = true, Func<bool>? gameRunning = null) =>
+        f.Backup.ObserveScopedEmulatorRecoveryAsync(f.Library, prepared, checkpoint, f.Fingerprint, confirmed,
+            gameRunning ?? (() => false), default);
+
     private static Task<GameSaveBackupService.ScopedRestoreCheckpoint> Checkpoint(Fixture f,
         GameSaveBackupService.ScopedRestorePreparation prepared, bool confirmed = true,
         string? reviewed = null, Func<bool>? gameRunning = null, CancellationToken ct = default) =>

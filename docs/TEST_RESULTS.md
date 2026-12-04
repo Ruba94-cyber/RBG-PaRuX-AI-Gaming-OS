@@ -1,5 +1,11 @@
 # Current test results
 
+## 2026-12-04: read-only recovery observation for scoped emulator save restore
+
+- .NET 10 Release Linux in an isolated network namespace: **33 PASS, 0 FAIL** in five runs. The source-linked runner compiled and exercised the real managed preparation, checkpoint, saved game selection, and journal against local files. It used the real emulator registry and exact path predicate, with unrelated launch plumbing absent. Standard xUnit host and full Server build **NOT RUN**.
+- Verified original, partially matching, fully matching and conflicting contents on reopen. A newer checkpoint invalidates the old receipt; a changed game-folder selection, missing owner confirmation or active game prevents observation. Files and receipts stayed unchanged.
+- The result records observed contents, not who wrote them. It is not a native identity proof, a consistent filesystem snapshot, a public route or permission to write or roll back. Native Windows and real emulator recovery **NOT RUN**.
+
 ## 2026-12-04: stop save restore when Playnite observes an active game
 
 - .NET 10 Release Linux in an isolated network namespace: **31 PASS, 0 FAIL** in five runs. The source-linked runner executed the real save service against temporary directories and ZIPs, with a controlled game-session signal; this is not the standard xUnit host. The baseline with an ignored signal passed 29 and failed both new cases (before the first write and after one write). The focused compile had zero errors; the initial Linux Contracts build reported existing Windows ACL platform diagnostics.
