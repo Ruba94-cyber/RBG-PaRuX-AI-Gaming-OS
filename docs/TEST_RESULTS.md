@@ -1,5 +1,11 @@
 # Current test results
 
+## 2026-12-04: split release-asset discovery
+
+- PowerShell 7.5.4 Linux, isolated network namespace: **10 fixture cases PASS** on each of three runs of the actual split verification stage. Baseline silently accepted the nonexistent directory and orphan numbered part under the same test. Valid parts-only and original-plus-parts layouts remain supported; extra or changed parts are refused.
+- The standalone fixture parses the full script but executes only the local split verification block. Production Windows MSI, real Corporate ZIP, signing keys, signer checks and release publication were **NOT RUN**.
+
+
 ## 2026-12-04: GPU scheduling writer identity and pre-cancelled admission
 
 - .NET 10 Release Linux, isolated network namespace: **14 PASS, 0 FAIL** in each of 23 runs. Compiled the actual MediaExecutionCoordinator with all test bodies from its three scheduling fixtures using a standalone runner with no VSTest. Focused build: no warnings or errors.

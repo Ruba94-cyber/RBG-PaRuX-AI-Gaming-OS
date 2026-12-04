@@ -16,7 +16,7 @@
     Split assets: GitHub release files are limited to 2 GiB, so a larger asset (for example the Corporate Lite ZIP) is
     published as <file>.part001... plus <file>.parts.sha256.txt (tools/split-release-asset.ps1). Every checksum
     list found in -InstallerDirectory (or -SplitAssetDirectory) is verified: each part's size (< 2 GiB) and SHA-256,
-    consecutive numbering, no unlisted parts, the streamed concatenation equal to the listed joined-file hash and,
+    consecutive numbering, no parts without their checksum list or unlisted parts, the streamed concatenation equal to the listed joined-file hash and,
     when the joined file is present, byte-identical to it. Nothing is relaxed for unsplit assets.
 
     Payload binding: provenance records the SHA-256 of every file that was harvested into the MSI.
@@ -369,7 +369,36 @@ if (-not [string]::IsNullOrWhiteSpace($SbomPath)) {
 if ([string]::IsNullOrWhiteSpace($SplitAssetDirectory)) { $SplitAssetDirectory = $InstallerDirectory }
 $SplitAssetDirectory = [IO.Path]::GetFullPath($SplitAssetDirectory)
 $githubAssetLimit = 2147483648
-foreach ($list in @(Get-ChildItem -LiteralPath $SplitAssetDirectory -File -Filter "*.parts.sha256.txt" -ErrorAction SilentlyContinue)) {
+if (-not (Test-Path -LiteralPath $SplitAssetDirectory -PathType Container)) {
+    throw "Split asset directory does not exist or is not readable."
+}
+$splitDirectory = Get-Item -LiteralPath $SplitAssetDirectory -Force -ErrorAction Stop
+if ($splitDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "Split asset directory must not be a linked directory."
+}
+# Discover both halves of the declaration before checking hashes. Enumerating
+# lists alone silently accepts a folder containing only orphan numbered parts.
+$splitEntries = @(Get-ChildItem -LiteralPath $SplitAssetDirectory -Force -ErrorAction Stop)
+$checksumLists = @($splitEntries | Where-Object { $_.Name -like "*.parts.sha256.txt" })
+$numberedParts = @($splitEntries | Where-Object { $_.Name -match '^.+\.part[0-9]+$' })
+$checksumNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($list in $checksumLists) {
+    if ($list -isnot [IO.FileInfo] -or ($list.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $list.Length -le 0 -or $list.Length -gt 512KB -or -not $list.Name.EndsWith('.parts.sha256.txt', [StringComparison]::Ordinal)) {
+        throw "$($list.Name): invalid or oversized split-asset checksum list."
+    }
+    [void]$checksumNames.Add($list.Name)
+}
+foreach ($part in $numberedParts) {
+    if ($part -isnot [IO.FileInfo] -or ($part.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "$($part.Name): split asset part must be a regular file."
+    }
+    $base = $part.Name -replace '\.part[0-9]+$', ''
+    if (-not $checksumNames.Contains("$base.parts.sha256.txt")) {
+        throw "$($part.Name): no matching checksum list."
+    }
+}
+foreach ($list in $checksumLists) {
     $joinedName = $list.Name.Substring(0, $list.Name.Length - ".parts.sha256.txt".Length)
     $entries = [ordered]@{}
     foreach ($line in [IO.File]::ReadAllLines($list.FullName)) {
@@ -385,8 +414,10 @@ foreach ($list in @(Get-ChildItem -LiteralPath $SplitAssetDirectory -File -Filte
         $wantName = "{0}.part{1:D3}" -f $joinedName, ($i + 1)
         if ($partNames[$i] -cne $wantName) { throw "$($list.Name): part #$($i + 1) must be $wantName, found $($partNames[$i])." }
     }
-    $unlisted = @(Get-ChildItem -LiteralPath $SplitAssetDirectory -File -Filter "$joinedName.part*" |
-        Where-Object { $_.Name.Substring($joinedName.Length) -match '^\.part\d+$' -and $partNames -cnotcontains $_.Name })
+    $unlisted = @($numberedParts | Where-Object {
+        $_.Name.StartsWith($joinedName + '.part', [StringComparison]::OrdinalIgnoreCase) -and
+            $_.Name.Substring($joinedName.Length) -match '^\.part[0-9]+$' -and $partNames -cnotcontains $_.Name
+    })
     if ($unlisted.Count -gt 0) { throw "$($list.Name): unlisted part file $($unlisted[0].Name)." }
     $concat = [Security.Cryptography.SHA256]::Create()
     $buffer = New-Object byte[] (8MB)
