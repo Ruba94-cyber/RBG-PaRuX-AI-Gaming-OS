@@ -221,6 +221,111 @@ public sealed class GameDownloadWorkerLifetimeTests : IDisposable
             Assert.False(File.Exists(published));
     }
 
+    [Fact]
+    public async Task A_late_progress_callback_does_not_change_a_verified_download()
+    {
+        var transport = new RetainedProgressTransport(retry: false);
+        using var manager = new GameDownloadManager(new HttpClient(), () => false, _ => long.MaxValue,
+            historyPath: null, retryDelays: [], httpTransportOverride: transport);
+        string checksum = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(DrainableHandler.Payload)).ToLowerInvariant();
+        manager.Enqueue(Request("one", "published.bin") with { ExpectedSha256 = checksum });
+        Assert.True(await manager.WhenIdleAsync(Wait));
+        var before = Assert.Single(manager.List());
+        Assert.Equal(GameDownloadStates.Completed, before.State);
+        Assert.True(before.IntegrityChecked);
+        transport.FirstReport!(999, 1000);
+
+        var after = Assert.Single(manager.List());
+        Assert.Equal(before.BytesDone, after.BytesDone);
+        Assert.Equal(before.TotalBytes, after.TotalBytes);
+        Assert.Equal(before.State, after.State);
+        Assert.Equal(DrainableHandler.Payload, File.ReadAllBytes(Path.Combine(_root, "published.bin")));
+    }
+
+    [Fact]
+    public async Task Only_the_current_transport_attempt_can_report_after_an_automatic_retry()
+    {
+        var transport = new RetainedProgressTransport(retry: true);
+        using var manager = new GameDownloadManager(new HttpClient(), () => false, _ => long.MaxValue,
+            historyPath: null, retryDelays: [TimeSpan.Zero], httpTransportOverride: transport);
+        manager.Enqueue(Request("one", "retried.bin"));
+        try
+        {
+            await transport.SecondStarted.Task.WaitAsync(Wait);
+            Assert.Equal(2L, Assert.Single(manager.List()).BytesDone);
+            transport.FirstReport!(999, 1000);
+            var active = Assert.Single(manager.List());
+            Assert.Equal(GameDownloadStates.Running, active.State);
+            Assert.Equal(2L, active.BytesDone);
+            Assert.Equal(4L, active.TotalBytes);
+        }
+        finally
+        {
+            transport.FinishSecond.TrySetResult();
+            Assert.True(await manager.WhenIdleAsync(Wait));
+        }
+
+        Assert.Equal(GameDownloadStates.Completed, Assert.Single(manager.List()).State);
+        Assert.Equal(DrainableHandler.Payload, File.ReadAllBytes(Path.Combine(_root, "retried.bin")));
+    }
+
+    [Fact]
+    public async Task Owner_pause_freezes_progress_even_while_the_transport_is_still_unwinding()
+    {
+        var transport = new RetainedProgressTransport(retry: true);
+        using var manager = new GameDownloadManager(new HttpClient(), () => false, _ => long.MaxValue,
+            historyPath: null, retryDelays: [TimeSpan.Zero], httpTransportOverride: transport);
+        var job = manager.Enqueue(Request("one", "paused.bin"));
+        try
+        {
+            await transport.SecondStarted.Task.WaitAsync(Wait);
+            Assert.True(manager.Pause(job.Id));
+            transport.SecondReport!(999, 1000);
+            var view = Assert.Single(manager.List());
+            Assert.Equal(2L, view.BytesDone);
+            Assert.Equal(4L, view.TotalBytes);
+            Assert.False(File.Exists(Path.Combine(_root, "paused.bin")));
+        }
+        finally
+        {
+            transport.FinishSecond.TrySetResult();
+            Assert.True(await manager.WhenIdleAsync(Wait));
+        }
+        Assert.Equal(GameDownloadStates.Paused, Assert.Single(manager.List()).State);
+    }
+
+    private sealed class RetainedProgressTransport(bool retry) : IGameDownloadTransport
+    {
+        internal readonly TaskCompletionSource SecondStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource FinishSecond = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Action<long, long?>? FirstReport, SecondReport;
+        private int _attempts;
+
+        public async Task FetchAsync(GameDownloadTransferContext context, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref _attempts) == 1)
+            {
+                FirstReport = context.Report;
+                if (retry)
+                {
+                    context.Report(1, 4);
+                    throw new HttpRequestException("fixture transport interrupted");
+                }
+            }
+            else
+            {
+                SecondReport = context.Report;
+                context.Report(2, 4);
+                SecondStarted.TrySetResult();
+                await FinishSecond.Task.WaitAsync(Wait); // hold cleanup even after owner cancellation
+            }
+            await File.WriteAllBytesAsync(context.Job.PartPath, DrainableHandler.Payload, ct);
+            context.Report(4, 4);
+        }
+
+        public Task AbandonAsync(GameDownloadJob job, CancellationToken ct) => Task.CompletedTask;
+    }
+
     private sealed class LateGamingTransport : IGameDownloadTransport
     {
         internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);

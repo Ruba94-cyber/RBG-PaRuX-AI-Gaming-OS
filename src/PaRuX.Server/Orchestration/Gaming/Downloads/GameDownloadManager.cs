@@ -729,6 +729,7 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         long maxBytes = e.AutoInstallPortable
             ? Math.Min(_maxFileBytes, PortableGameInstallService.MaxArchiveBytes)
             : _maxFileBytes;
+        bool acceptsProgress = true; // guarded by _gate, scoped to this Fetch invocation (not the job or retry loop)
         var context = new GameDownloadTransferContext
         {
             Job = e, GamingActive = observeGaming, FreeBytes = _freeBytes, MaxFileBytes = maxBytes,
@@ -738,6 +739,8 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             {
                 lock (_gate)
                 {
+                    if (!acceptsProgress || ct.IsCancellationRequested || e.State != GameDownloadStates.Running)
+                        return;
                     _httpRetryPaused.Remove(e); // a response was accepted and the transport now owns the staged attempt
                     e.BytesDone = done;
                     if (total is not null) e.TotalBytes = total;
@@ -760,10 +763,19 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
             }
         }
         string? directDigest = null;
-        if (directHttpResume && transport is HttpGameDownloadTransport http)
-            directDigest = await http.FetchAsync(context, directResume: true, ct).ConfigureAwait(false);
-        else
-            await transport.FetchAsync(context, ct).ConfigureAwait(false);
+        try
+        {
+            if (directHttpResume && transport is HttpGameDownloadTransport http)
+                directDigest = await http.FetchAsync(context, directResume: true, ct).ConfigureAwait(false);
+            else
+                await transport.FetchAsync(context, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Close this attempt even on a transient failure: a retry uses the same
+            // job and token but must not accept callbacks retained by its predecessor.
+            lock (_gate) acceptsProgress = false;
+        }
 
         EnsureSafeDownloadPaths(e);
         if (new FileInfo(e.PartPath).Length > maxBytes)
