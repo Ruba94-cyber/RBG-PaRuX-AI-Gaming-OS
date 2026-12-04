@@ -18,6 +18,12 @@ The collector reads the exact Windows candidate packages and their producer
 receipts referenced by the plan. It checks the two MSI lifecycle summaries
 independently and matches both to the current installer bytes. The upgrade
 summary must also match a distinct previously accepted installer identity.
+Use MSI evidence version 3 from the updated harness. Both runs must report
+`rebootCheck: PASS`: a [Windows Installer restart result](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes) (3010 or 1641)
+stops the lane and is not credited as completed install, upgrade, downgrade
+or uninstall. The harness does not resume a run after reboot; keep this
+evidence and investigate the restart requirement on the disposable host.
+Version 2 reports lack this check and cannot be promoted.
 The Corporate summary must match both the candidate ZIP and source commit
 explicitly confirm exact-artifact verification, and include the observed
 recovery, Unicode, read-only and low-memory stages. An unsupported or unbound

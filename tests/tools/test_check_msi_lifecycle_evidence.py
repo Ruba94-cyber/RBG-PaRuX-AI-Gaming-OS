@@ -18,8 +18,8 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         self.current = {"sha256": "a" * 64, "sizeBytes": 21}
         self.previous = {"sha256": "b" * 64, "sizeBytes": 22}
         base = {
-            "evidenceVersion": 2, "status": "PASS", "uninstall": "PASS",
-            "statePreservation": "PASS", "inputRecheck": "PASS", "currentInput": dict(self.current),
+            "evidenceVersion": 3, "status": "PASS", "uninstall": "PASS",
+            "statePreservation": "PASS", "rebootCheck": "PASS", "inputRecheck": "PASS", "currentInput": dict(self.current),
         }
         self.clean = base | {
             "scope": "clean-install-and-uninstall", "previousInput": None, "cleanInstall": "PASS",
@@ -35,6 +35,19 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
 
     def test_exact_distinct_complete_lanes(self):
         self.assertEqual(self.evaluate()["status"], "PASS")
+
+    def test_reboot_pending_or_unobserved_never_passes(self):
+        for report, lane in ((self.clean, "clean"), (self.upgrade, "upgrade")):
+            for reboot in ("FAIL", "NOT RUN", None):
+                with self.subTest(lane=lane, reboot=reboot):
+                    report["rebootCheck"] = reboot
+                    self.assertIn(f"{lane}: rebootCheck must report PASS", self.evaluate()["failures"])
+            report["rebootCheck"] = "PASS"
+
+    def test_version_two_without_reboot_gate_cannot_pass(self):
+        self.clean["evidenceVersion"] = 2
+        del self.clean["rebootCheck"]
+        self.assertIn("clean: missing or unsupported MSI evidence schema", self.evaluate()["failures"])
 
     def test_missing_downgrade_does_not_pass(self):
         self.upgrade["downgradeGuard"] = "NOT RUN"

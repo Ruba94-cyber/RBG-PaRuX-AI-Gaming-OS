@@ -23,7 +23,7 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             "windows-msi": {"path": "candidate.msi", "receipt": "windows-msi.json"},
             "corporate-portable": {"path": "candidate.zip", "receipt": "corporate-portable.json"},
         }})
-        common = dict(evidenceVersion=2, currentInput=self.current, status="PASS", uninstall="PASS",
+        common = dict(evidenceVersion=3, rebootCheck="PASS", currentInput=self.current, status="PASS", uninstall="PASS",
                       statePreservation="PASS", inputRecheck="PASS", privateDiagnostic="must-not-echo")
         self.clean = common | dict(scope="clean-install-and-uninstall", previousInput=None,
                                    cleanInstall="PASS", previousInstall="NOT RUN", upgrade="NOT RUN",
@@ -96,6 +96,16 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         code, report = self.run_collector()
         self.assertEqual(1, code)
         self.assertEqual("FAIL", report["lanes"]["msiClean"]["status"])
+
+    def test_reboot_required_or_old_schema_cannot_match(self):
+        for changed in (self.clean | {"rebootCheck": "FAIL"},
+                        {key: value for key, value in (self.clean | {"evidenceVersion": 2}).items()
+                         if key != "rebootCheck"}):
+            with self.subTest(changed=changed):
+                self.emit("clean.json", changed)
+                code, report = self.run_collector()
+                self.assertEqual(1, code)
+                self.assertEqual("FAIL", report["lanes"]["msiClean"]["status"])
 
     def test_stale_candidate_bytes_and_old_bound_msi_report_cannot_pass(self):
         (self.root / "candidate.msi").write_bytes(b"other bytes")

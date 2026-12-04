@@ -18,6 +18,7 @@ function New-MsiAcceptanceResult {
         downgradeGuard = 'NOT RUN'
         uninstall = 'NOT RUN'
         statePreservation = 'NOT RUN'
+        rebootCheck = 'NOT RUN'
     }
 }
 
@@ -125,10 +126,16 @@ function Invoke-Msi([string]$Arguments, [string]$Name, [bool]$ExpectSuccess = $t
     $fullArguments = $Arguments + " /norestart /l*v `"$log`""
     Write-Host "msiexec $fullArguments"
     $process = Start-Process -FilePath "msiexec.exe" -ArgumentList $fullArguments -Wait -PassThru
-    if ($ExpectSuccess -and $process.ExitCode -notin @(0, 3010)) {
+    # 3010 means a restart is required to complete the operation; 1641
+    # means a restart was initiated. This harness cannot verify post-boot state.
+    if ($process.ExitCode -in @(1641, 3010)) {
+        $msiResult.rebootCheck = 'FAIL'
+        throw "$Name returned MSI exit code $($process.ExitCode) indicating a restart. This lane cannot verify post-restart state. See $log"
+    }
+    if ($ExpectSuccess -and $process.ExitCode -ne 0) {
         throw "$Name failed with MSI exit code $($process.ExitCode). See $log"
     }
-    if (-not $ExpectSuccess -and $process.ExitCode -in @(0, 3010)) {
+    if (-not $ExpectSuccess -and $process.ExitCode -eq 0) {
         throw "$Name unexpectedly succeeded; the downgrade guard did not hold. See $log"
     }
     return $process.ExitCode
@@ -202,7 +209,7 @@ function Assert-Uninstalled {
 
 try {
     $msiResult.status = 'FAIL'
-    $msiResult.evidenceVersion = 2
+    $msiResult.evidenceVersion = 3
     $msiResult.scope = if ($hasPrevious) { 'upgrade-downgrade-and-uninstall' } else { 'clean-install-and-uninstall' }
     $msiResult.currentInput = $null
     $msiResult.previousInput = $null
@@ -257,6 +264,7 @@ try {
         Assert-MsiInputEvidence $PreviousMsi $msiResult.previousInput
     }
     $msiResult.inputRecheck = 'PASS'
+    $msiResult.rebootCheck = 'PASS'
     $msiResult.status = 'PASS'
     if ($hasPrevious) { Write-Host "PASS: MSI upgrade and downgrade guard." }
     else { Write-Host "PASS: clean install. Upgrade and downgrade: NOT RUN." }

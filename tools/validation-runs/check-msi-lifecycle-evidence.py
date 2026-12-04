@@ -11,11 +11,13 @@ import runpy
 
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
+EVIDENCE_VERSION = 3
 COMMON_GATES = {
     "status": "PASS",
     "uninstall": "PASS",
     "statePreservation": "PASS",
     "inputRecheck": "PASS",
+    "rebootCheck": "PASS",
 }
 CLEAN_GATES = {
     "scope": "clean-install-and-uninstall",
@@ -58,7 +60,7 @@ def evaluate(current, previous, clean, upgrade):
         ("clean", clean, CLEAN_GATES),
         ("upgrade", upgrade, UPGRADE_GATES),
     ):
-        if not isinstance(report, dict) or type(report.get("evidenceVersion")) is not int or report["evidenceVersion"] != 2:
+        if not isinstance(report, dict) or type(report.get("evidenceVersion")) is not int or report["evidenceVersion"] != EVIDENCE_VERSION:
             failures.append(f"{label}: missing or unsupported MSI evidence schema")
             continue
         for key, expected in (COMMON_GATES | specific_gates).items():

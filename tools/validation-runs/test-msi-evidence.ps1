@@ -4,7 +4,7 @@ $script = Join-Path $root 'scripts/test-msi.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "MSI harness failed the parser: $errors" }
-foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence')) {
+foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -17,6 +17,36 @@ $result = New-MsiAcceptanceResult
 if (@($result.Values | Where-Object { $_ -cne 'NOT RUN' }).Count -ne 0) {
     throw 'A fresh MSI summary cannot claim installation or upgrade.'
 }
+# Exercise the extracted production command without invoking Windows Installer.
+$logRoot = [IO.Path]::GetTempPath()
+function Start-Process {
+    param([string]$FilePath, [string]$ArgumentList, [switch]$Wait, [switch]$PassThru)
+    if ($FilePath -cne 'msiexec.exe' -or -not $Wait -or -not $PassThru -or $ArgumentList -notlike '* /norestart *') {
+        throw 'Unexpected installer invocation.'
+    }
+    [pscustomobject]@{ ExitCode = $script:simulatedExitCode }
+}
+$msiResult = New-MsiAcceptanceResult
+foreach ($expectSuccess in @($true, $false)) {
+    foreach ($script:simulatedExitCode in @(3010, 1641)) {
+        $msiResult.rebootCheck = 'NOT RUN'
+        $rejected = $false
+        try { Invoke-Msi '/shadow-fixture' 'inert' $expectSuccess | Out-Null }
+        catch { $rejected = $_.Exception.Message -like '*indicating a restart*' }
+        if (-not $rejected -or $msiResult.rebootCheck -cne 'FAIL') {
+            throw "MSI restart code $script:simulatedExitCode could advance a run."
+        }
+    }
+}
+$msiResult.rebootCheck = 'NOT RUN'
+$script:simulatedExitCode = 0
+if ((Invoke-Msi '/shadow-fixture' 'inert') -ne 0) { throw 'Zero exit code was rejected.' }
+$script:simulatedExitCode = 1603
+if ((Invoke-Msi '/shadow-fixture' 'inert' $false) -ne 1603 -or $msiResult.rebootCheck -cne 'NOT RUN') {
+    throw 'Downgrade failure must still proceed to the WiX message check.'
+}
+Remove-Item Function:Start-Process
+
 $log = Join-Path ([IO.Path]::GetTempPath()) ('parux-msi-fixture-' + [Guid]::NewGuid().ToString('N') + '.log')
 try {
     if (Test-MsiDowngradeEvidence 1603 $log) { throw 'No log incorrectly passed.' }

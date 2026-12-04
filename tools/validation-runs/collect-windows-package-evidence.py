@@ -40,7 +40,7 @@ def checked_input(artifact):
 
 def validate_msi(report, current, previous, is_upgrade):
     schema = report.get("evidenceVersion")
-    if type(schema) is not int or schema != 2:
+    if type(schema) is not int or schema != MSI["EVIDENCE_VERSION"]:
         return lane("FAIL", ["unsupported MSI evidence schema"])
     if not MSI["matches_identity"](report.get("currentInput"), current):
         return lane("FAIL", ["tested MSI bytes differ from the exact candidate"])
