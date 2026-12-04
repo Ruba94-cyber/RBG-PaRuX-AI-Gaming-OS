@@ -187,10 +187,22 @@ internal static class LegacyPptStoredZipMemberProof
 
     private static bool IsCanonicalName(ReadOnlySpan<byte> name)
     {
-        if (name.Length < 5 || !IsLetterOrDigit(name[0]) || !name[^4..].SequenceEqual(".ppt"u8) || name[^5] == ' ')
+        // Match only the ASCII extension case-insensitively. Preserve the original bytes for
+        // local/central matching and citations; this is not a filesystem name normalizer.
+        if (name.Length < 5 || !IsLetterOrDigit(name[0]) || name[^5] is (byte)' ' or (byte)'.'
+            || name[^4] != (byte)'.' || (name[^3] | 0x20) != 'p' || (name[^2] | 0x20) != 'p'
+            || (name[^1] | 0x20) != 't')
             return false;
+        bool previousDot = false;
         foreach (byte value in name[..^4])
-            if (!IsLetterOrDigit(value) && value is not ((byte)'_' or (byte)'-' or (byte)' ')) return false;
+        {
+            if (!IsLetterOrDigit(value) &&
+                value is not ((byte)'_' or (byte)'-' or (byte)' ' or (byte)'.' or (byte)'(' or (byte)')'))
+                return false;
+            // Version separators are allowed, but not empty dot-separated parts.
+            if (value == (byte)'.' && previousDot) return false;
+            previousDot = value == (byte)'.';
+        }
         return true;
     }
 
