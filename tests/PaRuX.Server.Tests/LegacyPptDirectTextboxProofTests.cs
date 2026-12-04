@@ -59,7 +59,8 @@ public sealed class LegacyPptDirectTextboxProofTests
     // These are not CFB files or presentations and no Office/parser opens them.
     internal static (byte[] Current, byte[] Document, int ShapeOffset, int TextboxOffset) MakeFixture(
         string? variation = null, byte[]? textboxPayload = null, int drawingId = 1,
-        (string? Variation, byte[] Payload)[]? extraSlides = null)
+        (string? Variation, byte[] Payload)[]? extraSlides = null,
+        (int HeaderCount, byte[] Records)[]? savedOutlines = null)
     {
         uint patriarchId = (uint)drawingId * 0x400U;
         uint shapeId = variation == "ambiguous-shape-identity" ? patriarchId : patriarchId + 1U;
@@ -133,9 +134,16 @@ public sealed class LegacyPptDirectTextboxProofTests
             w.Write(ReferenceList(1, 3, 0x80000000));
             w.Write(Record(0x0FF0, 0x0F, list =>
             {
-                list.Write(Reference(2, variation == "unlisted" ? 0x101U : 0x100U));
+                WriteListedSlide(2, variation == "unlisted" ? 0x101U : 0x100U, 0);
                 for (uint i = 0; i < additionalOffsets.Count; i++)
-                    list.Write(Reference(4U + i, 0x101U + i));
+                    WriteListedSlide(4U + i, 0x101U + i, (int)i + 1);
+
+                void WriteListedSlide(uint persist, uint id, int ordinalIndex)
+                {
+                    var outline = savedOutlines?[ordinalIndex];
+                    list.Write(Reference(persist, id, outline?.HeaderCount ?? 0));
+                    if (outline is { } saved) list.Write(saved.Records);
+                }
             }));
             w.Write(Record(0x03EA, 0, _ => {}));
         }));
@@ -169,8 +177,8 @@ public sealed class LegacyPptDirectTextboxProofTests
     private static byte[] ReferenceList(int kind, uint persist, uint id) =>
         Record(0x0FF0, (ushort)((kind << 4) | 15), w => w.Write(Reference(persist, id)));
 
-    private static byte[] Reference(uint persist, uint id) => Record(0x03F3, 0, data =>
-    { data.Write(persist); data.Write(0U); data.Write(0U); data.Write(id); data.Write(0U); });
+    private static byte[] Reference(uint persist, uint id, int outlineHeaders = 0) => Record(0x03F3, 0, data =>
+    { data.Write(persist); data.Write(0U); data.Write((uint)outlineHeaders); data.Write(id); data.Write(0U); });
 
     private static int Emit(BinaryWriter writer, byte[] record)
     {

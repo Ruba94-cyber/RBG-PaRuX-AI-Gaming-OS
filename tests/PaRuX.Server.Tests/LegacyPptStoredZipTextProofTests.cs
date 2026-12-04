@@ -55,6 +55,31 @@ public sealed class LegacyPptStoredZipTextProofTests
     }
 
     [Fact]
+    public void Unicode_and_single_byte_outline_copies_never_become_visible_text_or_change_citations()
+    {
+        byte[] zip = LegacyPptStoredZipMemberProofTests.WriteZip("training.ppt",
+            LegacyPptCfbStreamProofTests.MixedAuthoredContainerWithSavedOutline());
+
+        // The exact nine-character body budget must not count any archived outline copy.
+        Assert.Equal(LegacyPptRevisionStatus.Proven, LegacyPptStoredZipTextProof.Read(zip, 3, 9, out var result));
+        Assert.NotNull(result);
+        Assert.Equal("training.ppt", result.MemberName);
+        Assert.Collection(result.Slides,
+            first => Assert.Equal(new LegacyPptVisibleSlideText(1, 0x100, "first"), first),
+            last => Assert.Equal(new LegacyPptVisibleSlideText(3, 0x102, "last"), last));
+    }
+
+    [Fact]
+    public void An_incomplete_saved_outline_leaves_no_visible_text_even_for_the_earlier_complete_slide()
+    {
+        byte[] zip = LegacyPptStoredZipMemberProofTests.WriteZip("training.ppt",
+            LegacyPptCfbStreamProofTests.MixedAuthoredContainerWithSavedOutline(incompleteLastOutline: true));
+        Assert.Equal(LegacyPptRevisionStatus.Invalid,
+            LegacyPptStoredZipTextProof.Read(zip, 3, 512, out var result));
+        Assert.Null(result);
+    }
+
+    [Fact]
     public void Later_visible_unsupported_shape_cannot_publish_earlier_visible_text()
     {
         byte[] zip = LegacyPptStoredZipMemberProofTests.WriteZip("training.ppt", LegacyPptCfbStreamProofTests.MixedAuthoredContainer(unsupportedLast: true));

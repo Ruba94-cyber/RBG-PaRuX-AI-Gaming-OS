@@ -163,6 +163,26 @@ public sealed class LegacyPptCfbStreamProofTests
             extraSlides: [("hidden-slide", AuthoredTextbox("withhold")),
                 (unsupportedLast ? "other-shape-type" : null, AuthoredTextbox("last"))])).Container;
 
+    internal static byte[] MixedAuthoredContainerWithSavedOutline(bool incompleteLastOutline = false)
+    {
+        static byte[] SavedOutline(ushort contentType, byte[] text)
+            => Atom(0x0F9F, [0, 0, 0, 0]).Concat(Atom(contentType, text)).ToArray();
+
+        // Text in the document's outline view is separate from text authored in the slide shape.
+        // Old writers can save either Unicode or legacy single-byte outline text.
+        var input = LegacyPptDirectTextboxProofTests.MakeFixture(
+            textboxPayload: AuthoredTextbox("first"),
+            extraSlides: [("hidden-slide", AuthoredTextbox("hidden title")), (null, AuthoredTextbox("last"))],
+            savedOutlines:
+            [
+                (1, SavedOutline(0x0FA0, Encoding.Unicode.GetBytes("Older title from outline"))),
+                (1, SavedOutline(0x0FA8, "Hidden outline title"u8.ToArray())),
+                (incompleteLastOutline ? 2 : 1,
+                    SavedOutline(0x0FA8, "Unpublished outline notes for slide three"u8.ToArray()))
+            ]);
+        return MakeCfb(reverse: false, ownedInput: input).Container;
+    }
+
     internal static byte[] RegularAuthoredContainer()
     {
         var input = LegacyPptDirectTextboxProofTests.MakeFixture(
