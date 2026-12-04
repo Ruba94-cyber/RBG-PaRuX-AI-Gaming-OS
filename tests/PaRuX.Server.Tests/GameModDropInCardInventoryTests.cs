@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -45,7 +46,7 @@ public sealed class GameModDropInCardInventoryTests : IDisposable
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(firstResult));
         Assert.Equal(new[] { "Items", "State" }, json.RootElement.EnumerateObject()
             .Select(p => p.Name).Order(StringComparer.Ordinal));
-        Assert.Equal(new[] { "ArchiveState", "CreatedUtc", "DependencyState", "ReceiptId", "State" },
+        Assert.Equal(new[] { "ArchiveState", "CreatedUtc", "DependencyState", "ReceiptId", "State", "TransitiveDependencyState" },
             json.RootElement.GetProperty("Items")[0].EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Null(service.ObserveGameCard(first.Name, Library, default));
         Assert.Equal(originalFiles, Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal));
@@ -195,6 +196,7 @@ public sealed class GameModDropInCardInventoryTests : IDisposable
         var row = Assert.Single(inventory.Items, r => r.ReceiptId == dependent);
         Assert.Equal("installed", row.State);
         Assert.Equal(expected, row.DependencyState);
+        Assert.Equal(expected == "verified" ? "verified" : "unknown", row.TransitiveDependencyState);
         if (variant == "different-game")
             Assert.DoesNotContain(inventory.Items, r => r.ReceiptId == prerequisite);
         if (inventory.Items.SingleOrDefault(r => r.ReceiptId == prerequisite) is { } direct)
@@ -217,8 +219,56 @@ public sealed class GameModDropInCardInventoryTests : IDisposable
         string middleSha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(InstalledPath(game, middle, "mods"))));
         string top = WriteReceipt(game, requiredMods: new[] { new GameModDropInDependency(middle, middleSha) });
         var inventory = NewService().ObserveGameCard(game.Id, Library, default)!;
-        Assert.Equal("verified", Assert.Single(inventory.Items, row => row.ReceiptId == top).DependencyState);
-        Assert.Equal("not-satisfied", Assert.Single(inventory.Items, row => row.ReceiptId == middle).DependencyState);
+        var topRow = Assert.Single(inventory.Items, row => row.ReceiptId == top);
+        var middleRow = Assert.Single(inventory.Items, row => row.ReceiptId == middle);
+        Assert.Equal("verified", topRow.DependencyState);
+        Assert.Equal("not-satisfied", middleRow.DependencyState);
+        Assert.Equal("unknown", topRow.TransitiveDependencyState);
+        Assert.Equal("unknown", middleRow.TransitiveDependencyState);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_shared_prerequisite_is_verified_once_per_inventory_and_cycles_never_resolve(bool cycle)
+    {
+        var game = AddGame("first", "A game");
+        string baseMod = WriteReceipt(game);
+        string left = WriteReceipt(game, requiredMods: [Dependency(baseMod)]);
+        string right = WriteReceipt(game, requiredMods: [Dependency(baseMod)]);
+        string top = WriteReceipt(game, requiredMods: [Dependency(left), Dependency(right)]);
+        string independent = WriteReceipt(game);
+        if (cycle)
+        {
+            // A pair of recorded dependencies may be cyclic even when the
+            // exact ordinary installed ZIP bytes all still verify.
+            string path = ReceiptPath(baseMod);
+            var record = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            record["RequiredMods"] = JsonSerializer.SerializeToNode(new[] { Dependency(top) });
+            File.WriteAllText(path, record.ToJsonString());
+        }
+        var before = Directory.GetFiles(_root, "*", SearchOption.AllDirectories)
+            .ToDictionary(path => path, File.ReadAllBytes, StringComparer.Ordinal);
+
+        var inventory = NewService().ObserveGameCard(game.Id, Library, default)!;
+
+        Assert.Equal("available", inventory.State);
+        Assert.Equal(5, inventory.Items.Count);
+        Assert.Equal("none", Assert.Single(inventory.Items, row => row.ReceiptId == independent).TransitiveDependencyState);
+        foreach (string id in new[] { top, left, right })
+        {
+            var item = Assert.Single(inventory.Items, row => row.ReceiptId == id);
+            Assert.Equal("verified", item.DependencyState);
+            Assert.Equal(cycle ? "unknown" : "verified", item.TransitiveDependencyState);
+        }
+        Assert.Equal(cycle ? "unknown" : "none",
+            Assert.Single(inventory.Items, row => row.ReceiptId == baseMod).TransitiveDependencyState);
+        Assert.Equal(before.Keys.Order(StringComparer.Ordinal),
+            Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal));
+        Assert.All(before, pair => Assert.Equal(pair.Value, File.ReadAllBytes(pair.Key)));
+
+        GameModDropInDependency Dependency(string id) => new(id, Convert.ToHexString(
+            SHA256.HashData(File.ReadAllBytes(InstalledPath(game, id, "mods")))));
     }
 
     [Fact]
@@ -228,6 +278,7 @@ public sealed class GameModDropInCardInventoryTests : IDisposable
             """{"ReceiptId":"11111111111111111111111111111111","CreatedUtc":"2024-01-01T00:00:00Z","State":"installed","ArchiveState":"none"}""");
         Assert.NotNull(older);
         Assert.Null(older.DependencyState);
+        Assert.Null(older.TransitiveDependencyState);
     }
 
     private ManualGameDto AddGame(string folder, string name)

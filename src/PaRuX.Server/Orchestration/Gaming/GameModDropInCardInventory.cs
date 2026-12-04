@@ -82,6 +82,8 @@ public sealed partial class GameModDropInService
                     DependencyState = CardDependencyState(observed.Record, observed.Row, byId, scanIncomplete)
                 };
             }
+            if (!TryFillTransitiveCardDependencyState(observations, items, byId, incomplete || scanIncomplete, ct))
+                return CardInventory("gaming");
         }
 
         ct.ThrowIfCancellationRequested();
@@ -133,6 +135,62 @@ public sealed partial class GameModDropInService
         }
 
         return notSatisfied ? "not-satisfied" : "verified";
+    }
+
+    private bool TryFillTransitiveCardDependencyState(
+        IReadOnlyList<(Receipt Record, GameModDropInCardReceiptDto Row)> observations,
+        GameModDropInCardReceiptDto[] items,
+        ILookup<string, (Receipt Record, GameModDropInCardReceiptDto Row)> sameGame,
+        bool incomplete, CancellationToken ct)
+    {
+        // Resolve leaves before dependents. The existing receipt scan admits
+        // at most MaxReceipts x MaxRequiredMods edges; no recursive lookup,
+        // additional reads, or repeated hashing occurs. A cycle or any
+        // unsupported edge therefore leaves the affected nodes unresolved.
+        var remaining = new int[items.Length];
+        var ready = new Queue<int>();
+        var parents = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < items.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_gaming()) return false;
+            items[i] = items[i] with { TransitiveDependencyState = "unknown" };
+            if (incomplete || sameGame[observations[i].Record.Id].Take(2).Count() != 1) continue;
+
+            if (items[i].DependencyState == "none")
+            {
+                ready.Enqueue(i);
+                continue;
+            }
+            if (items[i].DependencyState != "verified" ||
+                observations[i].Record.RequiredMods is not { Length: > 0 } prerequisites) continue;
+
+            // The direct check established every exact edge, or this node
+            // would not be eligible. Require the whole graph in addition.
+            remaining[i] = prerequisites.Length;
+            foreach (var edge in prerequisites)
+            {
+                if (!parents.TryGetValue(edge.ReceiptId, out var dependents))
+                {
+                    dependents = new List<int>();
+                    parents.Add(edge.ReceiptId, dependents);
+                }
+                dependents.Add(i);
+            }
+        }
+        while (ready.TryDequeue(out int i))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_gaming()) return false;
+            items[i] = items[i] with
+            {
+                TransitiveDependencyState = items[i].DependencyState == "none" ? "none" : "verified"
+            };
+            if (!parents.TryGetValue(observations[i].Record.Id, out var dependents)) continue;
+            foreach (int parent in dependents)
+                if (--remaining[parent] == 0) ready.Enqueue(parent);
+        }
+        return true;
     }
 
     private static GameModDropInCardInventoryDto CardInventory(string state) => new(state, []);
