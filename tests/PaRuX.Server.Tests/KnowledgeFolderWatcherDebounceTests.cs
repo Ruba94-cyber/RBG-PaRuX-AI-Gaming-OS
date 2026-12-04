@@ -292,6 +292,59 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Assert.Equal("source", await started.Task.WaitAsync(TimeSpan.FromSeconds(4)));
     }
 
+    [Theory]
+    [InlineData("documents.tmp")]
+    [InlineData("~$documents")]
+    public void Buffer_overflow_recovers_even_when_the_approved_root_looks_like_an_ignored_file(string folderName)
+    {
+        bool gaming = true;
+        using var watcher = NewWatcher(() => gaming);
+        string folder = _root.CreateSubdirectory(folderName).FullName;
+        Assert.True(watcher.Watch("source", folder, consentBroad: true));
+        var error = watcher.CaptureWatchErrorCallbackForTests("source");
+        var timer = _clock.Timers[^1];
+        error(new InternalBufferOverflowException("inert overflow observation"));
+        error(new InternalBufferOverflowException("same quiet window"));
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        Assert.Empty(_calls);
+        Assert.Equal(TimeSpan.FromMilliseconds(300), timer.DueIn);
+
+        gaming = false;
+        _clock.Advance(300);
+        timer.DeliverQueued();
+        timer.DeliverQueued();
+        Assert.Single(_calls);
+        Assert.True(watcher.IsWatching("source"));
+    }
+
+    [Fact]
+    public void An_unavailable_listener_retires_only_its_registration_without_starting_a_scan()
+    {
+        using var watcher = NewWatcher();
+        var (change, timer) = Watch(watcher);
+        var preferences = new WatchedFolderStore(Path.Combine(_root.FullName, "watched.json"));
+        preferences.Set("source", true);
+        var failed = watcher.CaptureWatchErrorCallbackForTests("source");
+        change("pending.txt");
+
+        failed(new IOException("inert listener unavailable"));
+        Assert.False(watcher.IsWatching("source"));
+        Assert.True(timer.WasDisposed);
+        Assert.Contains("source", preferences.Get());
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        Assert.Empty(_calls);
+
+        var (freshChange, freshTimer) = Watch(watcher);
+        failed(new IOException("stale callback from the previous registration"));
+        Assert.True(watcher.IsWatching("source"));
+        freshChange("later.txt");
+        _clock.Advance(100);
+        freshTimer.DeliverQueued();
+        Assert.Single(_calls);
+    }
+
     [Fact]
     public void An_unavailable_watcher_at_startup_does_not_stop_later_configured_sources()
     {

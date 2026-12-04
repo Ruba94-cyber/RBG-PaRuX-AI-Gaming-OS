@@ -1,5 +1,11 @@
 # Current test results
 
+## 2026-12-04: recover watched-folder overflow without treating it as a file event
+
+- **20 PASS, 0 FAIL** in five isolated .NET 10 Release Linux runs with the production watcher and controlled error/timer observations. Baseline 17 PASS, 3 FAIL: two ordinary approved root names suppressed overflow recovery, and a failed listener remained registered. The existing real Linux rename smoke also passed.
+- A [listener overflow](https://learn.microsoft.com/en-us/dotnet/api/system.io.filesystemwatcher.error?view=net-10.0) coalesces into one reconciliation after the quiet period and Gaming deferral. Another listener error retires only that registration and discards queued admissions without altering the saved opt-in or replacing indexed data. Explicit re-enable and startup restore remain separate.
+- Focused incremental compile: zero errors and warnings. Real buffer overflow, native Windows, SQLite integration and desktop status presentation **NOT RUN**.
+
 ## 2026-12-04: distinguish absent and unusable Corporate starter marker
 
 - **22 PASS, 0 FAIL** in five isolated .NET 10 Release Linux runs with the actual Contracts implementation and exact Core wrapper. The prior source passed 18 and incorrectly selected another local model in four new disposable file cases (empty, oversized, invalid name and directory). The fix also preserves strict Unicode decoding and all six supported marker formats.

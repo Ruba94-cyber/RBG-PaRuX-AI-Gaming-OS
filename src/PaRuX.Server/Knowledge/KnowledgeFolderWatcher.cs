@@ -139,8 +139,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                 watcher.Created += Touch;
                 watcher.Deleted += Touch;
                 watcher.Renamed += (s, e) => Renamed(sourceId, entry, e.OldFullPath, e.FullPath);
-                // A full buffer means events were lost: one index run catches everything up.
-                watcher.Error += (s, e) => Changed(sourceId, entry, full);
+                watcher.Error += (s, e) => WatchError(sourceId, entry, e.GetException());
                 _entries.Add(sourceId, entry);
                 watcher.EnableRaisingEvents = true;
                 return true;
@@ -194,6 +193,28 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return true; }
     }
 
+    private void WatchError(string sourceId, Entry entry, Exception error)
+    {
+        if (error is InternalBufferOverflowException)
+        {
+            // The loss covers the registration, not a particular path. A root
+            // named like an editor scratch file still contains indexable files.
+            ScheduleChange(sourceId, entry);
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (!IsCurrent(sourceId, entry)) return;
+            _entries.Remove(sourceId);
+        }
+
+        // A listener which cannot continue is not evidence that the files changed.
+        // Leave the saved opt-in alone; normal explicit re-enable or startup can
+        // restore it. Detach first, so queued callbacks cannot affect replacements.
+        entry.Dispose();
+    }
+
     private void Renamed(string sourceId, Entry entry, string oldPath, string newPath)
     {
         // Moving an indexed name into an ignored name is also a removal from the index.
@@ -242,6 +263,15 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         {
             Entry entry = _entries[sourceId];
             return (oldPath, newPath) => Renamed(sourceId, entry, oldPath, newPath);
+        }
+    }
+
+    internal Action<Exception> CaptureWatchErrorCallbackForTests(string sourceId)
+    {
+        lock (_gate)
+        {
+            Entry entry = _entries[sourceId];
+            return error => WatchError(sourceId, entry, error);
         }
     }
 
