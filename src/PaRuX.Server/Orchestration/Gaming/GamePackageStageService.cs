@@ -13,6 +13,7 @@ public sealed class GamePackageStageService
 {
     private const long MaxBytes = 8L * 1024 * 1024 * 1024;
     private const long MaxStagedBytes = 16L * 1024 * 1024 * 1024;
+    private const int MaxStagingEntries = 256;
     private static readonly TimeSpan InterruptedPartialRetention = TimeSpan.FromHours(24);
     private readonly long _maxTotalStagedBytes;
     private readonly Func<bool> _gamingOrUnready;
@@ -100,7 +101,7 @@ public sealed class GamePackageStageService
             ct.ThrowIfCancellationRequested();
             if (_gamingOrUnready())
                 throw new InvalidOperationException("Gaming interrupted package recovery.");
-            if (++inspected > 256)
+            if (++inspected > MaxStagingEntries)
                 throw new InvalidDataException("Too many partial packages to recover safely.");
 
             string name = Path.GetFileName(path);
@@ -141,7 +142,9 @@ public sealed class GamePackageStageService
                 throw new InvalidOperationException("Gaming interrupted staging capacity checks.");
             // The persistent lease file is infrastructure: it neither consumes quota nor entry budget.
             if (string.Equals(Path.GetFileName(path), LockFileName, StringComparison.Ordinal)) continue;
-            if (++entries > 256 || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            // The transaction's new package needs one slot. Reject at
+            // capacity without making a copy the catalog could not list.
+            if (++entries >= MaxStagingEntries || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("Staging directory exceeds its safe entry limit.");
             long size = new FileInfo(path).Length;
             if (size > _maxTotalStagedBytes - used)
@@ -169,7 +172,7 @@ public sealed class GamePackageStageService
         int count = 0;
         foreach (string file in Directory.EnumerateFiles(_stagingRoot, "game-*"))
         {
-            if (++count > 256)
+            if (++count > MaxStagingEntries)
                 throw new InvalidDataException("The staging catalog exceeds its safe entry limit.");
             string name = Path.GetFileNameWithoutExtension(file);
             if (!name.StartsWith("game-", StringComparison.OrdinalIgnoreCase) ||

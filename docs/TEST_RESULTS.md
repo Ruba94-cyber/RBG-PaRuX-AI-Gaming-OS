@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-05: reserve one package catalog slot before staging
+
+- A directory with 255 entries can accept one verified package; at 256, PaRuX refuses a new copy rather than making the catalog unreadable. Removing an explicitly selected staged copy restores one slot. The lease file remains outside this count.
+- Offline Linux source-linked fixture with inert disposable local packages: baseline 13 PASS / 1 FAIL, fixed 14 PASS / 0 FAIL on each of five executions. No package was installed, unpacked or executed. Windows storage and HTTP authorization tests were not run.
+
 ## 2026-12-05: require receipt-bound FPS captures to span the requested window
 
 - PRX-PERF-002: compare each selected chain duration against the requested duration, within 5%, in addition to the pairwise duration and exclusive <2% regression checks. Legacy unbound diagnostics keep their original 30-second measured minimum.

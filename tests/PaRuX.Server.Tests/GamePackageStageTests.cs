@@ -242,6 +242,38 @@ public sealed class GamePackageStageTests
 
 
     [Fact]
+    public async Task Last_catalog_slot_can_be_used_but_a_257th_package_cannot_be_published()
+    {
+        string root = NewRoot();
+        string staged = Directory.CreateDirectory(Path.Combine(root, "staging")).FullName;
+        try
+        {
+            string input = Path.Combine(root, "fixture.zip");
+            byte[] content = "inert package contents"u8.ToArray();
+            await File.WriteAllBytesAsync(input, content);
+            var request = new GamePackageStageRequest(input, Convert.ToHexString(SHA256.HashData(content)));
+            for (int i = 0; i < 255; i++)
+                await File.WriteAllTextAsync(Path.Combine(staged, $"game-{i:x32}.zip"), "existing");
+
+            var service = new GamePackageStageService(() => false, () => CancellationToken.None, staged);
+            var last = await service.StageAsync(request, CancellationToken.None);
+            Assert.Equal(256, service.ListStaged().Count);
+            Assert.Equal(content, await File.ReadAllBytesAsync(last.StagedPath));
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => service.StageAsync(request, CancellationToken.None));
+            Assert.Equal(256, service.ListStaged().Count);
+            Assert.Equal(256, NonLockFiles(staged).Length);
+
+            Assert.True(await service.DeleteStagedAsync(Path.GetFileNameWithoutExtension(last.StagedPath)[5..],
+                CancellationToken.None));
+            var restaged = await service.StageAsync(request, CancellationToken.None);
+            Assert.Equal(256, service.ListStaged().Count);
+            Assert.Equal(content, await File.ReadAllBytesAsync(restaged.StagedPath));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Managed_catalog_removes_only_the_exact_staged_copy_with_explicit_id()
     {
         string root = NewRoot();
