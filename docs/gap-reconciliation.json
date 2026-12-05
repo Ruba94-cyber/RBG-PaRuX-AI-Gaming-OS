@@ -1286,5 +1286,75 @@
     "review_commit": "12e45a84b30a5fe5dbaa44c546a11763bbc3381a",
     "evidence": "StampedTextFileCache and StampedTextFileCacheTests confirm the original stat optimization for display. Follow-up bounded marker evidence in TEST_RESULTS records fresh reads for warm admission and a refusal of oversized or multiline values.",
     "next_action": "Measure warm-route latency and model-switch behavior on the current Windows runtime; the markers are not a native process identity proof."
+  },
+  {
+    "id": "AUD-20261201-49b2e97f08229cda",
+    "status": "SUPERSEDED",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "README and the canonical plan agree that the owner discontinued Standard Portable on 2026-11-25. Legacy marker recognition is retained for existing user data; no current package is credited.",
+    "next_action": "Keep migration guidance and validate current MSI and Corporate Lite distribution separately."
+  },
+  {
+    "id": "AUD-20261201-be726ec67c5d0fc3",
+    "status": "SUPERSEDED",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "The canonical plan explicitly preserves the prior 12/12 Standard Portable result as historical only after the 2026-11-25 owner decision.",
+    "next_action": "Do not reuse the old tally for Corporate Lite, MSI or Android acceptance."
+  },
+  {
+    "id": "AUD-20261201-c16a6c1f4eedbaad",
+    "status": "BLOCKED",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "The Corporate Lite builder and internal Corporate app shell preserve the root-launcher layout; no current exact ZIP with all assets has been verified on Windows.",
+    "next_action": "Run PRX-PKG-001 and PRX-COR-002 on the exact build and a clean restricted machine. Record AppLocker and endpoint policy results without disabling them."
+  },
+  {
+    "id": "AUD-20261201-d9d9d3c129875cd7",
+    "status": "BLOCKED",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "The build receipts and pre-signing inventory bind one source revision to actual artifact bytes. The technical unsigned APK is from older exact source; same-source MSI and Corporate ZIP are absent.",
+    "next_action": "Produce the complete unsigned set from one clean commit, verify each native lane, and prepare the authorized signing and WACK evidence separately."
+  },
+  {
+    "id": "AUD-20261201-270ee22ff0068fdc",
+    "status": "BLOCKED",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "The current release-readiness file distinguishes historic signatures, including 4.10.0, from current main. Signing and release verification scripts exist but there is no final artifact set or signature for this revision.",
+    "next_action": "Keep old provenance as history; verify unsigned artifacts before the owner signs, then confirm new signatures and hashes."
+  },
+  {
+    "id": "AUD-20261201-18b397798da53916",
+    "status": "BLOCKED",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "Signed-update and current candidate signing evidence are owner-only gates; old signed artifacts do not prove a new envelope. No key transfer, signing, or publishing was performed.",
+    "next_action": "After unsigned acceptance prepare the exact envelope for the authorized local signing process, then run post-signing verification."
+  },
+  {
+    "id": "AUD-20261201-5c23d38cb4478350",
+    "status": "BLOCKED",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "The gate combines native builds, Server evidence and FlaUI. The release readiness report distinguishes an older exact technical APK and source-linked Linux tests from candidate-wide Windows/interactive acceptance.",
+    "next_action": "Run the reviewed mandatory checks on the final source, with real WinUI/FlaUI, package lifecycle and physical Android evidence."
+  },
+  {
+    "id": "AUD-20261201-0d667dc2a9d470bc",
+    "status": "BLOCKED",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "Historical FlaUI tallies in RELEASE_READINESS.md are source-bound and include incomplete prior runs. No fresh full Windows FlaUI run exists on current main.",
+    "next_action": "Use the same candidate and retain original TRX results; count skips and failures separately. Links to the same full FlaUI gate as the combined native build row."
+  },
+  {
+    "id": "AUD-20261201-8ca07ebc1836b276",
+    "status": "BLOCKED",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "The native physical acceptance matrix and gaming FPS evidence scripts exist, but no real candidate-bound controller, HDR/display, eGPU or gaming overhead measurement was collected.",
+    "next_action": "Run physical matrix and paired FPS benchmark on supported Windows hardware. A VM can cover installer scope but not replace hardware evidence."
+  },
+  {
+    "id": "AUD-20261201-f9480c490375c7de",
+    "status": "OPEN",
+    "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
+    "evidence": "The security review records scoped current managed Core and Android findings for exact dependency graphs. It does not cover WinUI, resolved native Windows artifacts, reachability or all prior remediation items.",
+    "next_action": "Generate artifact-bound dependency/notice inventories and verify each SEC-F01 through F06 remediation against the current supported release scope."
   }
 ]

@@ -5,13 +5,14 @@ Current checkpoint: 2026-12-05. Evidence is tied to the revision or matched chan
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
 [gap register](MASTER_GAP_REGISTER.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The 5 December reconciliation reviewed 13 additional historical rows across
-controller/TV, archives, storage restore, library and dependency validation.
-Six remain blocked, six open, and one is verified at the source level only.
-Of 669 historical inputs, 486 still await review. Inputs overlap and include
+The latest 5 December reconciliation reviewed 10 historical packaging,
+validation, signing and security rows. Seven are blocked, one remains open,
+and two historical references to Standard Portable are superseded by the
+existing owner decision. No new requirement was excluded or closed.
+Of 669 historical inputs, 475 still await review. Inputs overlap and include
 non-requirements; this is audit review, not release progress or a count of
 missing functions. Use `python3 tools/export-gap-audit.py --summary` for current
-counts. No requirement was excluded or closed by this review.
+counts.
 
 | Area | Verified this cycle | Remaining gate |
 |---|---|---|
