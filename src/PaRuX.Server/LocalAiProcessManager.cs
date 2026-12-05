@@ -2016,7 +2016,7 @@ public sealed class LocalAiProcessManager
         }
 
         VulkanDeviceSelector.DeviceChoice device = await VulkanDeviceSelector.ChooseAsync(
-            inventory, (long)Math.Ceiling(plan.NeededMib), null, ct).ConfigureAwait(false);
+            inventory, (long)Math.Ceiling(plan.NeededMib), null, ct, plannedAdapter: decision.Adapter).ConfigureAwait(false);
         if (device.Device is null || device.CpuFallback || device.UsedFallback)
         {
             trace.Add("Corporate GPU: not used (" + device.Reason + ")");
@@ -2037,7 +2037,7 @@ public sealed class LocalAiProcessManager
             _lastTextLaunch = new TextLaunchSnapshot(model, vulkanExe, vulkanDir, args, profile, null);
             GamingTextMemory.Clear();
             _lastLaunchPlanExplanation = "GPU offload: " + decision.Reason + " Device " + device.Device + ".";
-            string ctxNote = plan.Reduced ? " The context was reduced to " + plan.ContextTokens + " tokens to stay within the RAM limit." : string.Empty;
+            string ctxNote = plan.Reduced ? " The context was reduced to " + plan.ContextTokens + " tokens to stay within the memory limits." : string.Empty;
             return (attempt, " GPU offload active (Vulkan, " + decision.Adapter.Name + "; shared memory counted in the RAM limit)." + ctxNote);
         }
         if (!ct.IsCancellationRequested)

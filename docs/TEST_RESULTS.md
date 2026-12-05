@@ -1,3 +1,16 @@
+## 2026-12-05 — Corporate full Vulkan offload uses the memory-checked GPU
+
+Corporate asks for a fresh Vulkan listing and only admits a uniquely matched
+adapter from the Windows inventory with sufficient reported free memory.
+An unavailable or contradictory match, duplicate GPU, or device override
+targeting a different GPU goes through the existing CPU fallback. Standard
+Vulkan ranking is unchanged. Earlier general selection disagreed with
+8 of 9 Corporate device-binding fixtures; 40/40 combined source-linked
+Linux Release cases passed in each of five executions after the fix.
+Existing Windows ACL platform warnings were emitted on the clean Linux
+dependency build. Native DXGI/Vulkan identity, runtime launch and GPU
+hotplug on Windows were not tested.
+
 ## 2026-12-05 — Exact PRXA text projection boundaries
 
 The internal archive worker producer and V2 writer now share the exact text

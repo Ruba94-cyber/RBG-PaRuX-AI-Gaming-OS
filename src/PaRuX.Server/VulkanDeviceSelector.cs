@@ -114,6 +114,34 @@ internal static partial class VulkanDeviceSelector
         return new DeviceChoice(best.Device.Id, reason, Discrete: !best.Integrated && best.DedicatedMib >= MinimumUsefulDiscreteMib);
     }
 
+    // Corporate launches all layers, so the permissive standard selector is inappropriate:
+    // it may pick a different adapter or keep one that cannot fit. A name match is not a
+    // persistent hardware ID: accept only a unique exact normalized label in both views.
+    internal static DeviceChoice SelectForPlannedAdapter(IReadOnlyList<VulkanDevice> devices,
+        GpuInventoryStatus? inventory, GpuAdapterStatus planned, long requiredMib, string? userDevice,
+        Func<VulkanDevice, bool>? isHealthy)
+    {
+        static DeviceChoice Refuse(string reason) => new(null, reason, UsedFallback: true, CpuFallback: true);
+        string name = Plain(planned.Name);
+        if (inventory is not { Available: true } || planned.IsSoftware || name.Length == 0
+            || !inventory.Adapters.Any(a => ReferenceEquals(a, planned))
+            || inventory.Adapters.Count(a => Plain(a.Name) == name) != 1)
+            return Refuse("The memory-checked GPU could not be matched uniquely in the Windows inventory.");
+
+        var matches = devices.Where(d => Plain(d.Name) == name).ToArray();
+        if (matches.Length != 1 || devices.Count(d => d.Index == matches[0].Index) != 1)
+            return Refuse("The memory-checked GPU could not be matched uniquely to a Vulkan device.");
+        VulkanDevice device = matches[0];
+        if (!string.IsNullOrWhiteSpace(userDevice) && !string.Equals(userDevice.Trim(), device.Id, StringComparison.OrdinalIgnoreCase))
+            return Refuse("The requested Vulkan device is not the memory-checked GPU.");
+        if (requiredMib <= 0 || device.FreeMib < requiredMib || device.FreeMib > device.TotalMib)
+            return Refuse("The memory-checked GPU does not report enough available Vulkan memory for full offload.");
+        if (isHealthy is not null && !isHealthy(device))
+            return Refuse("The memory-checked Vulkan device is temporarily unavailable.");
+        return new DeviceChoice(device.Id, "The memory-checked adapter matched " + device.Id + ".",
+            Discrete: planned.DedicatedVideoMemoryBytes >= IntegratedDedicatedCeilingBytes);
+    }
+
     private static long FreeOrTotal(VulkanDevice d) => d.FreeMib >= 0 ? d.FreeMib : d.TotalMib;
 
     private static List<Ranked> Rank(IReadOnlyList<VulkanDevice> devices, GpuInventoryStatus inventory)
@@ -221,10 +249,12 @@ internal static partial class VulkanDeviceSelector
     }
 
     /// <summary>The full decision with its surfaced reason. A user device (argument, else the environment variable) wins.</summary>
-    internal static async Task<DeviceChoice> ChooseAsync(GpuInventoryStatus? inventory, long requiredMib, string? userDevice, CancellationToken ct)
+    internal static async Task<DeviceChoice> ChooseAsync(GpuInventoryStatus? inventory, long requiredMib, string? userDevice,
+        CancellationToken ct, GpuAdapterStatus? plannedAdapter = null)
     {
+        ct.ThrowIfCancellationRequested();
         userDevice = string.IsNullOrWhiteSpace(userDevice) ? UserDevice() : userDevice;
-        if (!string.IsNullOrWhiteSpace(userDevice)) return Select([], inventory, requiredMib, userDevice);
+        if (plannedAdapter is null && !string.IsNullOrWhiteSpace(userDevice)) return Select([], inventory, requiredMib, userDevice);
         try
         {
             string exe = Path.Combine(LocalAiPaths.RuntimeVulkanPath, LocalAiPaths.LlamaServerExecutable);
@@ -233,7 +263,7 @@ internal static partial class VulkanDeviceSelector
             string key = RuntimeKey(exe);
             List<VulkanDevice>? devices = null;
             lock (CacheLock)
-                if (Cache.TryGetValue(key, out var cached)
+                if (plannedAdapter is null && Cache.TryGetValue(key, out var cached)
                     && DateTime.UtcNow - cached.FetchedUtc <= (cached.Devices.Count > 0 ? ListingFreshness : TimeSpan.FromMinutes(2)))
                     devices = cached.Devices;
             if (devices == null)
@@ -249,7 +279,10 @@ internal static partial class VulkanDeviceSelector
                 catch (Exception) when (!ct.IsCancellationRequested) { devices = []; }
                 lock (CacheLock) { Cache.Clear(); Cache[key] = (devices, DateTime.UtcNow); }
             }
-            return Select(devices, inventory, requiredMib, null, d => !IsMarkedFailed(d));
+            ct.ThrowIfCancellationRequested();
+            return plannedAdapter is null
+                ? Select(devices, inventory, requiredMib, null, d => !IsMarkedFailed(d))
+                : SelectForPlannedAdapter(devices, inventory, plannedAdapter, requiredMib, userDevice, d => !IsMarkedFailed(d));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { return new DeviceChoice(DefaultDevice, "Device selection failed; kept " + DefaultDevice + ".", UsedFallback: true); }
