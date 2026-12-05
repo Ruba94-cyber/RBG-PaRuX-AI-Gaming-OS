@@ -75,10 +75,12 @@ internal static class PairedDeviceEndpointPolicy
             "/api/v2/mobile/execution-profile",
             "/api/v2/mobile/observability/dashboard",
             "/api/v2/mobile/runtime",
+            Workflow.GoalResearchEndpoints.MobileSchedules,
             "/api/v2/mobile/media-models")) return true;
 
         return MatchesOneId(path, "/api/v1/conversations")
             || MatchesOneId(path, "/api/v1/jobs")
+            || MatchesOneId(path, Workflow.GoalResearchEndpoints.MobileSchedules)
             || MatchesOneId(path, "/api/v2/mobile/media-jobs")
             || (Guid.TryParseExact(ExtractOneId(path, "/api/v2/mobile/conversations", "/media-refs"), "D", out Guid conversationId)
                 && conversationId != Guid.Empty)
@@ -152,6 +154,7 @@ internal static class PairedDeviceEndpointPolicy
 
     private static bool IsAllowedPut(string path) =>
         path.Equals("/api/v2/mobile/execution-profile/quality", StringComparison.OrdinalIgnoreCase)
+        || MatchesOneId(path, Workflow.GoalResearchEndpoints.MobileSchedules)
         || MatchesOneId(path, "/api/v1/conversations");
 
     private static bool IsAllowedDelete(string path) =>

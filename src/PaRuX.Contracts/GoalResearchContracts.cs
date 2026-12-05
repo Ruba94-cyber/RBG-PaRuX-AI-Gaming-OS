@@ -40,3 +40,11 @@ public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmE
 public sealed record GoalResearchSavedCollection(Guid RunId, DateTimeOffset SavedUtc, GoalResearchBatchResult Result);
 
 public sealed record GoalResearchScheduleDetails(GoalResearchScheduleOverview Overview, GoalResearchSavedCollection? LastCollection);
+
+/// <summary>Desktop-only sharing state. A null device removes access; no credentials are returned.</summary>
+public sealed record SetGoalResearchPhoneRequest(string? DeviceId, bool ConfirmChange);
+public sealed record GoalResearchPhoneGrant(string? DeviceId);
+
+/// <summary>Projection for the one paired phone approved by Desktop for this revision.</summary>
+public sealed record MobileGoalResearchOverview(GoalResearchScheduleOverview Schedule, bool CanChangeSchedule);
+public sealed record MobileGoalResearchDetails(MobileGoalResearchOverview Overview, GoalResearchSavedCollection? LastCollection);

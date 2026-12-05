@@ -2641,6 +2641,7 @@ app.MapPost("/api/v1/diff/text", (DiffRequest request, DiffService diff) =>
 }).RequireDesktopOwner();
 
 app.MapGoalResearchDiscovery();
+app.MapGoalResearchPhones();
 
 app.MapPost("/api/v1/workflows", (CreateWorkflowRequest request, [FromServices] WorkflowService workflows) =>
 {

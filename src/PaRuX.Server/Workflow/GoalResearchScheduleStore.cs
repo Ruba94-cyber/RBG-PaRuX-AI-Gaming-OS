@@ -11,7 +11,8 @@ internal sealed record GoalResearchCollectionReceipt(GoalResearchRunClaim Run, D
 internal sealed record GoalResearchScheduleState(
     [property: JsonRequired] int Schema, [property: JsonRequired] string Revision, [property: JsonRequired] bool Enabled,
     [property: JsonRequired] DateTimeOffset? NextDueUtc, [property: JsonRequired] GoalResearchRunClaim? ActiveRun,
-    [property: JsonRequired] GoalResearchRunOutcome? LastOutcome, GoalResearchCollectionReceipt? LastCollection = null, GoalResearchRunClaim? LastSettledRun = null);
+    [property: JsonRequired] GoalResearchRunOutcome? LastOutcome, GoalResearchCollectionReceipt? LastCollection = null, GoalResearchRunClaim? LastSettledRun = null,
+    string? PairedDeviceId = null);
 
 /// <summary>Private recurring schedule and claim journal. A live filesystem lease ties
 /// completion and orphan recovery to the exact run; this store does not dispatch work.</summary>
@@ -48,18 +49,51 @@ internal sealed class GoalResearchScheduleStore
 
     internal GoalResearchScheduleState SetEnabled(string revision, bool enabled) =>
         WithSchedule(revision, create: enabled, (approval, state) =>
+            ChangeEnabled(approval, state ?? new(Schema, revision, false, null, null, null), enabled, default));
+
+    internal static bool IsDeviceId(string? value) =>
+        value is { Length: 32 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
+        && Guid.TryParseExact(value, "N", out var id) && id != Guid.Empty;
+
+    internal GoalResearchScheduleState SetPhoneGrant(string revision, string? deviceId, CancellationToken ct)
+    {
+        if (deviceId is not null && !IsDeviceId(deviceId))
+            throw new InvalidGoalResearchRequestException("Choose a paired phone.");
+        return WithSchedule(revision, create: deviceId is not null, (_, state) =>
         {
             state ??= new(Schema, revision, false, null, null, null);
-            if (state.Enabled == enabled) return state; // Retrying enable must not move the next due time.
-            var changed = state with
-            {
-                Enabled = enabled,
-                NextDueUtc = enabled ? _clock.GetUtcNow().AddMinutes(approval.IntervalMinutes) : null,
-            };
-            // Pausing prevents new claims, but does not assert an in-flight run has stopped.
-            Write(changed);
+            ct.ThrowIfCancellationRequested();
+            if (state.PairedDeviceId == deviceId) return state;
+            var changed = state with { PairedDeviceId = deviceId };
+            Write(changed, ct);
             return changed;
         });
+    }
+
+    internal GoalResearchScheduleState? ReadForPhone(string revision, string deviceId) =>
+        WithSchedule(revision, create: false, (_, state) => DeviceMatches(state, deviceId) ? state : null);
+
+    internal GoalResearchScheduleState? SetEnabledFromPhone(string revision, string deviceId, bool enabled, CancellationToken ct) =>
+        WithSchedule(revision, create: false, (approval, state) =>
+            DeviceMatches(state, deviceId) ? ChangeEnabled(approval, state!, enabled, ct) : null);
+
+    private static bool DeviceMatches(GoalResearchScheduleState? state, string deviceId) =>
+        IsDeviceId(deviceId) && state?.PairedDeviceId == deviceId;
+
+    private GoalResearchScheduleState ChangeEnabled(GoalResearchScopeApproval approval,
+        GoalResearchScheduleState state, bool enabled, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (state.Enabled == enabled) return state; // Retrying enable must not move the next due time.
+        var changed = state with
+        {
+            Enabled = enabled,
+            NextDueUtc = enabled ? _clock.GetUtcNow().AddMinutes(approval.IntervalMinutes) : null,
+        };
+        // Pausing prevents new claims, but does not assert an in-flight run has stopped.
+        Write(changed, ct);
+        return changed;
+    }
 
     internal ClaimedGoalResearchRun? TryClaim(string revision) =>
         WithSchedule<ClaimedGoalResearchRun?>(revision, create: false, (approval, state) =>
@@ -187,6 +221,7 @@ internal sealed class GoalResearchScheduleStore
         catch (JsonException) { throw InvalidState(); }
         if (state is null || state.Schema != Schema || state.Revision != revision ||
             state.Enabled != state.NextDueUtc.HasValue || state.NextDueUtc == default(DateTimeOffset) ||
+            state.PairedDeviceId is not null && !IsDeviceId(state.PairedDeviceId) ||
             state.LastOutcome is { } outcome && !Enum.IsDefined(outcome) ||
             state.ActiveRun is { } claim && (claim.Revision != revision || claim.RunId == Guid.Empty ||
                 claim.ClaimedUtc == default || state.LastOutcome is not null))

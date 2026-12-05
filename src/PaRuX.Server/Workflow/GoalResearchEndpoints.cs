@@ -125,6 +125,65 @@ internal static class GoalResearchEndpoints
         }).RequireDesktopOwner();
     }
 
+    internal const string MobileSchedules = "/api/v2/mobile/research-schedules";
+    internal static void MapGoalResearchPhones(this WebApplication app)
+    {
+        const string grantPath = "/api/v1/workflows/goal-research/schedules/{revision}/phone";
+        app.MapGet(grantPath, (string revision, GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
+            HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return ScheduleResponse(() => approvals.Read(revision) is not null
+                ? Results.Ok(new GoalResearchPhoneGrant(schedules.Read(revision)?.PairedDeviceId)) : Results.NotFound());
+        }).RequireDesktopOwner();
+        app.MapPut(grantPath, (string revision, SetGoalResearchPhoneRequest request, GoalResearchApprovalStore approvals,
+            GoalResearchScheduleStore schedules, RemoteAccessService remote, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return ScheduleResponse(() =>
+            {
+                if (!request.ConfirmChange || request.DeviceId is { } id &&
+                    (CorporateMode.IsActive || !GoalResearchScheduleStore.IsDeviceId(id) || !remote.IsDevicePaired(id)))
+                    return Results.BadRequest(new { error = "Choose an active paired phone and confirm access, or explicitly remove access." });
+                if (approvals.Read(revision) is null) return Results.NotFound();
+                return Results.Ok(new GoalResearchPhoneGrant(schedules.SetPhoneGrant(revision, request.DeviceId, context.RequestAborted).PairedDeviceId));
+            });
+        }).RequireDesktopOwner();
+
+        app.MapGet(MobileSchedules, (GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
+            PrincipalRoleStore roles, RemoteAccessService remote, HttpContext ctx) =>
+            HandlePhone(ctx, roles, remote, false, (id, canChange) =>
+                Results.Ok(GoalResearchScheduleView.ListForPhone(approvals, schedules, id, canChange))));
+        app.MapGet(MobileSchedules + "/{revision}", (string revision, GoalResearchApprovalStore approvals,
+            GoalResearchScheduleStore schedules, PrincipalRoleStore roles, RemoteAccessService remote, HttpContext ctx) =>
+            HandlePhone(ctx, roles, remote, false, (id, canChange) =>
+                GoalResearchScheduleView.ReadForPhone(approvals, schedules, revision, id, canChange) is { } details
+                    ? Results.Ok(details) : Results.NotFound()));
+        app.MapPut(MobileSchedules + "/{revision}", (string revision, SetGoalResearchScheduleRequest request,
+            GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules, PrincipalRoleStore roles,
+            RemoteAccessService remote, HttpContext ctx) =>
+            HandlePhone(ctx, roles, remote, true, (id, _) =>
+                GoalResearchScheduleView.SetEnabledFromPhone(approvals, schedules, revision, id, request, ctx.RequestAborted) is { } details
+                    ? Results.Ok(details) : Results.NotFound()));
+    }
+
+    private static IResult HandlePhone(HttpContext context, PrincipalRoleStore roles, RemoteAccessService remote,
+        bool mutation, Func<string, bool, IResult> handle)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (CorporateMode.IsActive || context.Items["PaRuXOwner"] is not string owner
+            || !owner.StartsWith("device:", StringComparison.Ordinal) || context.RequestAborted.IsCancellationRequested)
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        string id = owner["device:".Length..];
+        if (!GoalResearchScheduleStore.IsDeviceId(id) || !remote.IsDevicePaired(id))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        var role = roles.RoleOf(owner);
+        bool canChange = role == PrincipalRoles.Operator;
+        if (!canChange && (mutation || role != PrincipalRoles.Viewer))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        return ScheduleResponse(() => handle(id, canChange));
+    }
+
     private static IResult ScheduleResponse(Func<IResult> action)
     {
         try { return action(); }

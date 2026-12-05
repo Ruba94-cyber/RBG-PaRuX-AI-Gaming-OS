@@ -26,6 +26,33 @@ internal static class GoalResearchScheduleView
         return approvals.Read(revision) is { } approval ? Details(approval, schedules.SetEnabled(revision, enabled)) : null;
     }
 
+    internal static IReadOnlyList<MobileGoalResearchOverview> ListForPhone(GoalResearchApprovalStore approvals,
+        GoalResearchScheduleStore schedules, string deviceId, bool canChange) =>
+        schedules.ListRevisions().Select(revision => ReadForPhone(approvals, schedules, revision, deviceId, canChange)?.Overview)
+            .OfType<MobileGoalResearchOverview>().OrderByDescending(item => item.Schedule.Approval.ApprovedUtc)
+            .ThenBy(item => item.Schedule.Approval.Revision, StringComparer.Ordinal).ToArray();
+
+    internal static MobileGoalResearchDetails? ReadForPhone(GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
+        string revision, string deviceId, bool canChange) =>
+        approvals.Read(revision) is { } approval && schedules.ReadForPhone(revision, deviceId) is { } state
+            ? MobileDetails(approval, state, canChange) : null;
+
+    internal static MobileGoalResearchDetails? SetEnabledFromPhone(GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
+        string revision, string deviceId, SetGoalResearchScheduleRequest? request, CancellationToken ct)
+    {
+        if (request?.Enabled is not { } enabled || enabled && !request.ConfirmEnable)
+            throw new InvalidGoalResearchRequestException("Review the exact saved revision before enabling its schedule.");
+        return approvals.Read(revision) is { } approval && schedules.SetEnabledFromPhone(revision, deviceId, enabled, ct) is { } state
+            ? MobileDetails(approval, state, true) : null;
+    }
+
+    private static MobileGoalResearchDetails MobileDetails(GoalResearchScopeApproval approval,
+        GoalResearchScheduleState state, bool canChange)
+    {
+        var details = Details(approval, state);
+        return new(new(details.Overview, canChange), details.LastCollection);
+    }
+
     private static GoalResearchScheduleOverview Overview(GoalResearchScopeApproval approval,
         GoalResearchScheduleState? state) =>
         new(approval, state?.Enabled == true, state?.NextDueUtc, state?.ActiveRun is not null,

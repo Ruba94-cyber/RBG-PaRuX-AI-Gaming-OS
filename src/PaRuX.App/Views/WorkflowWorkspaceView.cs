@@ -350,10 +350,17 @@ namespace PaRuX.Views
                     Title = T("Review recurring research", "Rivedi la ricerca ricorrente"),
                     Content = new ScrollViewer { Content = panel, MaxHeight = 400 },
                     PrimaryButtonText = overview.Enabled ? T("Pause future runs", "Metti in pausa") : T("Enable schedule", "Attiva pianificazione"),
+                    SecondaryButtonText = T("Paired phone…", "Telefono associato…"),
                     CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
                 };
                 AutomationProperties.SetAutomationId(review, "Workflows_ResearchSchedules_Review");
-                if (await review.ShowAsync() != ContentDialogResult.Primary) return;
+                var action = await review.ShowAsync();
+                if (action == ContentDialogResult.Secondary)
+                {
+                    await ManageGoalSchedulePhoneAsync(approval);
+                    return;
+                }
+                if (action != ContentDialogResult.Primary) return;
                 using var changeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 bool enable = !overview.Enabled;
                 var saved = await WorkflowClient.Current.SetGoalResearchScheduleAsync(revision,
@@ -367,6 +374,61 @@ namespace PaRuX.Views
                 _status.Text = T("Could not confirm the schedule state. Reopen Scheduled research to check before trying again.",
                     "Impossibile confermare lo stato. Riapri Ricerche pianificate per controllare prima di riprovare.");
             }
+        }
+
+        private async Task ManageGoalSchedulePhoneAsync(GoalResearchScopeApproval approval)
+        {
+            GoalResearchPhoneGrant existing;
+            RemoteAccessStatus remote;
+            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+            {
+                existing = await WorkflowClient.Current.GetGoalResearchPhoneGrantAsync(approval.Revision, deadline.Token);
+                remote = await WorkflowClient.Current.GetPairedPhonesAsync(deadline.Token);
+            }
+            var phones = remote.Devices.Where(device => !device.Expired).ToList();
+            var current = phones.FirstOrDefault(device => device.Id == existing.DeviceId);
+            var panel = new StackPanel { Spacing = 8 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = approval.Scope.SearchPhrase + "\n"
+                    + (existing.DeviceId is null ? T("Not shared.", "Non condivisa.")
+                        : T("Shared with: ", "Condivisa con: ") + (current?.Name ?? T("an unavailable phone", "un telefono non disponibile"))),
+                TextWrapping = TextWrapping.Wrap
+            });
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("The selected phone can see the sources and results for this revision. An operator can also enable or pause it. Choosing a new phone replaces the previous grant.",
+                    "Il telefono scelto può vedere fonti e risultati di questa revisione. Un operatore può anche attivarla o metterla in pausa. Scegliere un altro telefono sostituisce l’accesso precedente."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            var devicePicker = new ListBox { SelectionMode = SelectionMode.Single, MaxHeight = 250 };
+            AutomationProperties.SetAutomationId(devicePicker, "Workflows_ResearchSchedules_PhoneList");
+            foreach (var device in phones)
+                devicePicker.Items.Add(device.Name + " (" + device.Id[..Math.Min(device.Id.Length, 8)] + ")");
+            if (phones.Count != 0) panel.Children.Add(devicePicker);
+            else panel.Children.Add(new TextBlock { Text = T("Pair a phone in Settings first.", "Associa prima un telefono dalle Impostazioni.") });
+            var review = new ContentDialog
+            {
+                Title = T("Research schedule phone access", "Accesso dal telefono alla ricerca"),
+                Content = panel,
+                PrimaryButtonText = phones.Count == 0 ? string.Empty : T("Share with selected", "Condividi con il selezionato"),
+                SecondaryButtonText = existing.DeviceId is null ? string.Empty : T("Remove phone access", "Rimuovi l’accesso"),
+                CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
+                IsPrimaryButtonEnabled = false, XamlRoot = XamlRoot
+            };
+            devicePicker.SelectionChanged += (_, _) => review.IsPrimaryButtonEnabled = devicePicker.SelectedIndex >= 0;
+            var action = await review.ShowAsync();
+            string? id;
+            if (action == ContentDialogResult.Primary && devicePicker.SelectedIndex >= 0 && devicePicker.SelectedIndex < phones.Count)
+                id = phones[devicePicker.SelectedIndex].Id;
+            else if (action == ContentDialogResult.Secondary && existing.DeviceId is not null) id = null;
+            else return;
+            using var save = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var changed = await WorkflowClient.Current.SetGoalResearchPhoneGrantAsync(approval.Revision, new(id, ConfirmChange: true), save.Token);
+            if (!string.Equals(id, changed.DeviceId, StringComparison.Ordinal))
+                throw new InvalidOperationException(T("Phone access could not be confirmed.", "Impossibile confermare l’accesso del telefono."));
+            _status.Text = id is null ? T("Phone access removed.", "Accesso del telefono rimosso.")
+                : T("Research schedule shared with the selected phone.", "Ricerca condivisa con il telefono selezionato.");
         }
 
         private static string ScheduleState(GoalResearchScheduleOverview overview) =>
