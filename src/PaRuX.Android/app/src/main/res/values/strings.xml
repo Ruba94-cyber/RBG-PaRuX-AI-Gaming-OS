@@ -624,4 +624,31 @@
     <string name="chat_media_history_newer">More recent</string>
     <string name="chat_media_history_older">Older</string>
     <string name="chat_media_history_position">%1$d of %2$d</string>
+
+    <string name="research_schedule_title">Scheduled research</string>
+    <string name="research_schedule_caption">Review sources and results shared from your PC. PaRuX runs the research on the PC, even when you close this app.</string>
+    <string name="research_schedule_pair">Pair your phone with PaRuX to use scheduled research.</string>
+    <string name="research_schedule_empty">No schedules shared with this phone. On the PC, open Workflows → Scheduled research → Paired phone.</string>
+    <string name="research_schedule_refresh">Refresh schedules</string>
+    <string name="research_schedule_enable">Enable schedule</string>
+    <string name="research_schedule_pause">Pause future runs</string>
+    <string name="research_schedule_enabled">Schedule enabled</string>
+    <string name="research_schedule_paused">Paused or not enabled</string>
+    <string name="research_schedule_running">Gathering sources on the PC</string>
+    <string name="research_schedule_paused_running">Future runs paused, collection still in progress</string>
+    <string name="research_schedule_confirm">The PC will search only with the approved phrase, domains and frequency. No action is needed on the phone for each run.</string>
+    <string name="research_schedule_close">Close</string>
+    <string name="research_schedule_cadence">Every %1$d min · up to %2$d pages</string>
+    <string name="research_schedule_next">Next eligible run: %1$s</string>
+    <string name="research_schedule_viewer">This phone has read-only access.</string>
+    <string name="research_schedule_result_collected">Last run: sources collected.</string>
+    <string name="research_schedule_result_failed">Last run: no usable result.</string>
+    <string name="research_schedule_result_interrupted">Last run: interrupted.</string>
+    <string name="research_schedule_sources">Last saved source observation: %1$s</string>
+    <string name="research_schedule_retrieved">Retrieved %1$s (publication date not verified)</string>
+    <string name="research_schedule_truncated">Shortened excerpt</string>
+    <string name="research_schedule_change_unknown">Could not confirm the change. Refresh before trying again.</string>
+    <string name="research_schedule_older_core">Update PaRuX on the PC to use scheduled research here.</string>
+    <string name="research_schedule_access">This phone no longer has access. Check sharing and pairing on the PC.</string>
+    <string name="research_schedule_unavailable">Could not load research schedules. Check the PC connection and refresh.</string>
 </resources>

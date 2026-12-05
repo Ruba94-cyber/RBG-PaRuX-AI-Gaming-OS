@@ -1,0 +1,76 @@
+package com.parux.android.ui.goals
+
+import com.parux.android.core.network.MobileResearchDetailsDto
+import com.parux.android.core.network.MobileResearchScheduleDto
+import com.parux.android.core.network.ResearchScheduleOverviewDto
+import com.parux.android.core.network.ResearchScopeApprovalDto
+import com.parux.android.core.network.ResearchSourceScopeDto
+import com.parux.android.core.network.SetMobileResearchScheduleDto
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ResearchSchedulePolicyTest {
+    private val source = ResearchSourceScopeDto("public trends", listOf("one.example.com"), 4)
+    private fun details(canChange: Boolean = true, enabled: Boolean = false) = MobileResearchDetailsDto(
+        MobileResearchScheduleDto(ResearchScheduleOverviewDto(
+            ResearchScopeApprovalDto("immutable-revision", source, 60), enabled, running = false
+        ), canChange)
+    )
+
+    @Test fun reviewOnlyAppliesToItsExactPcSessionAndCurrentDetail() {
+        val pc = listOf("same-address")
+        val review = details()
+        val lease = ResearchScheduleSession(pc)
+        assertTrue(lease.canApply(pc, review, review, true))
+        assertFalse(lease.canApply(listOf("same-address"), review, review, true))
+        assertFalse(lease.canApply(pc, review, details(), true))
+        assertFalse(lease.canApply(pc, review, null, true))
+        assertFalse(lease.canApply(null, review, review, true))
+    }
+
+    @Test fun viewersCannotApplyAndOperatorsCanOnlyChangeState() {
+        val pc = Any()
+        val lease = ResearchScheduleSession(pc)
+        val view = details(canChange = false)
+        val active = details(enabled = true)
+        val inactive = details()
+        assertFalse(lease.canApply(pc, view, view, true))
+        assertFalse(lease.canApply(pc, active, active, true))
+        assertFalse(lease.canApply(pc, inactive, inactive, false))
+        assertTrue(lease.canApply(pc, active, active, false))
+        assertTrue(lease.canApply(pc, inactive, inactive, true))
+    }
+    @Test fun deserializesDesktopSharedEvidenceAndReadOnlyState() {
+        val json = Json { ignoreUnknownKeys = true }
+        val payload = """
+            {
+              "overview": {
+                "schedule": {
+                  "approval": {"revision":"abc","scope":{"searchPhrase":"design","approvedHosts":["one.example.com"],"maxPages":4},
+                    "intervalMinutes":60,"approvedUtc":"2026-12-05T12:00:00Z"},
+                  "enabled":true,"nextDueUtc":"2026-12-05T14:00:00Z","running":false,"lastOutcome":"collected"
+                },
+                "canChangeSchedule":false
+              },
+              "lastCollection": {"runId":"run","savedUtc":"2026-12-05T13:02:00Z","result":{
+                "pages":[{"url":"https://one.example.com/source","title":"Article","excerpt":"Observed","truncated":false,
+                  "retrievedUtc":"2026-12-05T13:01:00Z"}],
+                "attemptedPages":1,"duplicateExcerpts":0,"unavailableHosts":0,"unreadablePages":0
+              }}
+            }
+        """.trimIndent()
+        val decoded = json.decodeFromString<MobileResearchDetailsDto>(payload)
+        assertFalse(decoded.overview.canChangeSchedule)
+        assertEquals("abc", decoded.overview.schedule.approval.revision)
+        assertEquals("Observed", decoded.lastCollection?.result?.pages?.single()?.excerpt)
+    }
+
+    @Test fun writeContractCannotCarryNewQueryHostsOrCadence() {
+        val encoded = Json.encodeToString(SetMobileResearchScheduleDto.serializer(), SetMobileResearchScheduleDto(enabled = true, confirmEnable = true))
+        assertEquals(setOf("enabled", "confirmEnable"), Json.parseToJsonElement(encoded).jsonObject.keys)
+    }
+}

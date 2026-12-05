@@ -619,4 +619,31 @@
     <string name="chat_media_history_newer">Più recente</string>
     <string name="chat_media_history_older">Meno recente</string>
     <string name="chat_media_history_position">%1$d di %2$d</string>
+
+    <string name="research_schedule_title">Ricerche pianificate</string>
+    <string name="research_schedule_caption">Consulta fonti e risultati condivisi dal PC. PaRuX esegue la ricerca sul PC anche quando chiudi questa app.</string>
+    <string name="research_schedule_pair">Associa il telefono a PaRuX per usare le ricerche pianificate.</string>
+    <string name="research_schedule_empty">Nessuna ricerca condivisa con questo telefono. Sul PC vai su Workflow → Ricerche pianificate → Telefono associato.</string>
+    <string name="research_schedule_refresh">Aggiorna ricerche</string>
+    <string name="research_schedule_enable">Attiva pianificazione</string>
+    <string name="research_schedule_pause">Metti in pausa le prossime ricerche</string>
+    <string name="research_schedule_enabled">Pianificazione attiva</string>
+    <string name="research_schedule_paused">In pausa o non attiva</string>
+    <string name="research_schedule_running">Raccolta fonti in corso sul PC</string>
+    <string name="research_schedule_paused_running">Prossime ricerche in pausa, raccolta ancora in corso</string>
+    <string name="research_schedule_confirm">Il PC cercherà solo con la frase, i domini e la frequenza approvati. Non serve intervenire dal telefono a ogni esecuzione.</string>
+    <string name="research_schedule_close">Chiudi</string>
+    <string name="research_schedule_cadence">Ogni %1$d min · fino a %2$d pagine</string>
+    <string name="research_schedule_next">Prossima esecuzione prevista: %1$s</string>
+    <string name="research_schedule_viewer">Questo telefono ha accesso in sola lettura.</string>
+    <string name="research_schedule_result_collected">Ultima esecuzione: fonti raccolte.</string>
+    <string name="research_schedule_result_failed">Ultima esecuzione: nessun risultato utilizzabile.</string>
+    <string name="research_schedule_result_interrupted">Ultima esecuzione: interrotta.</string>
+    <string name="research_schedule_sources">Ultima raccolta di fonti salvata: %1$s</string>
+    <string name="research_schedule_retrieved">Consultata il %1$s (data di pubblicazione non verificata)</string>
+    <string name="research_schedule_truncated">Estratto abbreviato</string>
+    <string name="research_schedule_change_unknown">Impossibile confermare la modifica. Aggiorna prima di riprovare.</string>
+    <string name="research_schedule_older_core">Aggiorna PaRuX sul PC per usare qui le ricerche pianificate.</string>
+    <string name="research_schedule_access">Questo telefono non ha accesso. Controlla condivisione e associazione sul PC.</string>
+    <string name="research_schedule_unavailable">Impossibile caricare le ricerche. Controlla la connessione al PC e aggiorna.</string>
 </resources>

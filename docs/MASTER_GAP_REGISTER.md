@@ -6,7 +6,7 @@
 | PRX-AUTO-002 — select the right model for each operation | P1 / high | Capability, resource, task complexity and honest routing receipt; exact native local-model tests; no silent cloud | PARTIAL |
 | PRX-AUTO-003 — run a saved workflow on a schedule | P1 / high | Exact approved research revision, persistent schedule and exact run claim verified in focused Linux tests; scheduler dispatch, bounded predecessor evidence, Stop, retries, recovery and Gaming pause remain open | PARTIAL |
 | PRX-AUTO-004 — read-only templates and acceptance | P1 / high | One complete reproducible 3D-ideas workflow and reusable test/mod digests, with approved sources and traceable evidence | MISSING |
-| PRX-AUTO-005 — manage goal automations on paired Android | P1 / high | Draft/review, configure approved schedule, view sources/results and pause/stop without background phone inference; verify viewer/operator/owner boundaries on a paired phone | MISSING |
+| PRX-AUTO-005 — manage goal automations on paired Android | P1 / high | Shared exact-revision schedules, sources and operator enable/pause built in Goal Mode; draft/review, per-run Stop and validation on a physically paired phone remain open | PARTIAL |
 
 See the [canonical acceptance criteria](../PARUX_EXECUTION_PLAN.md#2026-12-05--goal-driven-automations-with-a-model-per-step-partial).
 

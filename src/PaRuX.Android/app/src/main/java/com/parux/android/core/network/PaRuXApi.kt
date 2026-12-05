@@ -150,4 +150,12 @@ interface PaRuXApi {
     @GET("api/v2/mobile/goals/tasks/{taskId}/verification-records") suspend fun getGoalVerificationRecords(
         @Path("taskId") taskId: String
     ): List<GoalVerificationRecordDto>
+    @GET("api/v2/mobile/research-schedules")
+    suspend fun listResearchSchedules(): List<MobileResearchScheduleDto>
+
+    @GET("api/v2/mobile/research-schedules/{revision}")
+    suspend fun getResearchSchedule(@Path("revision") revision: String): MobileResearchDetailsDto
+
+    @PUT("api/v2/mobile/research-schedules/{revision}")
+    suspend fun updateResearchSchedule(@Path("revision") revision: String, @Body request: SetMobileResearchScheduleDto): MobileResearchDetailsDto
 }

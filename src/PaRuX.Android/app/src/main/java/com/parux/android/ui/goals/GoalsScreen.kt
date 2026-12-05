@@ -43,6 +43,8 @@ fun GoalsScreen(viewModel: GoalsViewModel) {
         LazyColumn(Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
             if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
 
+            item { ResearchScheduleSection(viewModel.researchSchedules) }
+
             item {
                 Text(
                     stringResource(R.string.goals_define_done),

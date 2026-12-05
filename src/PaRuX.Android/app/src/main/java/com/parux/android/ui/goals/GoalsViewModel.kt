@@ -24,6 +24,7 @@ data class GoalsUiState(
 )
 
 class GoalsViewModel(private val container: AppContainer) : ViewModel() {
+    internal val researchSchedules = ResearchScheduleController(container.client, { container.appContext.getString(it) }, viewModelScope)
     private val _state = MutableStateFlow(GoalsUiState())
     val state: StateFlow<GoalsUiState> = _state.asStateFlow()
 
