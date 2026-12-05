@@ -49,6 +49,8 @@ def validate_msi(report, current, previous, is_upgrade):
             return lane("FAIL", ["tested previous MSI bytes differ from the trusted baseline"])
     elif "previousInput" not in report or report["previousInput"] is not None:
         return lane("FAIL", ["clean MSI lane must explicitly have no previous input"])
+    if not MSI["valid_upgrade_pair"](report, is_upgrade):
+        return lane("FAIL", ["MSI upgrade pair declaration is missing or inconsistent"])
     specific = MSI["UPGRADE_GATES"] if is_upgrade else MSI["CLEAN_GATES"]
     problems = [f"{key} must report {status}" for key, status in (MSI["COMMON_GATES"] | specific).items()
                 if report.get(key) != status]

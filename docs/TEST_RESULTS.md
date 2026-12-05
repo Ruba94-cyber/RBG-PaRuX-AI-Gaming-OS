@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-05: require observed MSI version metadata in collected evidence
+
+- PRX-PKG-001: the native runner emits MSI evidence v4. Both consumers now refuse an absent/invalid upgrade pair, equal or reversed ProductVersions, or a clean-only report with upgrade metadata. Existing schema 3 summaries are historical.
+- 31 Python checks and the Linux PowerShell helper passed. The checks verify report consistency, not report authenticity or a native Windows execution.
+
 ## 2026-12-05: preflight the MSI major-upgrade pair
 
 - PRX-PKG-001: read ProductVersion and UpgradeCode from the two databases before creating lifecycle test state. Refuse equal/reversed versions, non-three-part or out-of-range versions, and mismatched or invalid family IDs. Preserve the observed pair in new reports without changing the existing schema 3 contract.

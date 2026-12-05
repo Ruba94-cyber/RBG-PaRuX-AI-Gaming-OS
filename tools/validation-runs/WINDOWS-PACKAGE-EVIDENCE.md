@@ -27,8 +27,10 @@ Before that lane starts, the runner opens both MSI databases
 and requires a matching UpgradeCode and a strictly newer, three-part
 [candidate ProductVersion](https://learn.microsoft.com/windows/win32/msi/productversion).
 An equal-version rebuild is a separate install diagnostic, not upgrade/downgrade
-evidence. The new runner records observed versions in the additional
-`upgradePair` field; existing schema 3 reports do not prove this preflight.
+evidence. The runner records observed versions and the shared family in
+`upgradePair`. The current evidence consumers require schema 4 and validate
+the declared pair. Older summaries are historical; they do not prove this
+preflight. The clean lane explicitly records a null pair.
 
 For the latest-public migration as of this checkpoint, the baseline is
 [PaRuX 4.10.0](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0):
@@ -39,12 +41,12 @@ according to the operator's release-signing policy. Recheck the latest public
 baseline when freezing the candidate. A candidate still on 4.10.0 cannot
 prove this migration. On a shared interactive Windows desktop, coordinate
 and serialize FlaUI use with any other development session first.
-Use MSI evidence version 3 from the updated harness. Both runs must report
+Use MSI evidence version 4 from the updated harness. Both runs must report
 `rebootCheck: PASS`: a [Windows Installer restart result](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes) (3010 or 1641)
 stops the lane and is not credited as completed install, upgrade, downgrade
 or uninstall. The harness does not resume a run after reboot; keep this
 evidence and investigate the restart requirement on the disposable host.
-Version 2 reports lack this check and cannot be promoted.
+Version 2 reports also lack this reboot check.
 The current runner rechecks the relevant MSI's length and SHA-256 immediately
 before each install, downgrade attempt or uninstall, then checks the inputs
 again at the end. Use stable local copies; a point-in-time check does not

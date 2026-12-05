@@ -272,7 +272,7 @@ function Assert-Uninstalled {
 
 try {
     $msiResult.status = 'FAIL'
-    $msiResult.evidenceVersion = 3
+    $msiResult.evidenceVersion = 4
     $msiResult.scope = if ($hasPrevious) { 'upgrade-downgrade-and-uninstall' } else { 'clean-install-and-uninstall' }
     $msiResult.currentInput = $currentInput
     $msiResult.previousInput = $previousInput

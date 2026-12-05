@@ -23,12 +23,14 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             "windows-msi": {"path": "candidate.msi", "receipt": "windows-msi.json"},
             "corporate-portable": {"path": "candidate.zip", "receipt": "corporate-portable.json"},
         }})
-        common = dict(evidenceVersion=3, rebootCheck="PASS", currentInput=self.current, status="PASS", uninstall="PASS",
+        common = dict(evidenceVersion=4, rebootCheck="PASS", currentInput=self.current, status="PASS", uninstall="PASS",
                       statePreservation="PASS", inputRecheck="PASS", privateDiagnostic="must-not-echo")
-        self.clean = common | dict(scope="clean-install-and-uninstall", previousInput=None,
+        self.clean = common | dict(scope="clean-install-and-uninstall", previousInput=None, upgradePair=None,
                                    cleanInstall="PASS", previousInstall="NOT RUN", upgrade="NOT RUN",
                                    downgradeGuard="NOT RUN")
         self.upgrade = common | dict(scope="upgrade-downgrade-and-uninstall", previousInput=self.previous,
+                                     upgradePair={"currentProductVersion": "4.10.1", "previousProductVersion": "4.10.0",
+                                                  "upgradeCode": "{f69dacac-90ba-435d-9990-872ace68b543}"},
                                      cleanInstall="NOT RUN", previousInstall="PASS", upgrade="PASS",
                                      downgradeGuard="PASS")
         self.offline = dict(schemaVersion=1, runId="20200101T120000Z-" + "f" * 32, status="PASS",
@@ -96,6 +98,15 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         code, report = self.run_collector()
         self.assertEqual(1, code)
         self.assertEqual("FAIL", report["lanes"]["msiClean"]["status"])
+
+    def test_upgrade_must_have_a_strict_product_version_increase(self):
+        for pair in (None, {"currentProductVersion": "4.10.0", "previousProductVersion": "4.10.0",
+                            "upgradeCode": "{f69dacac-90ba-435d-9990-872ace68b543}"}):
+            self.emit("upgrade.json", self.upgrade | {"upgradePair": pair})
+            code, report = self.run_collector()
+            self.assertEqual(1, code)
+            self.assertEqual("FAIL", report["lanes"]["msiUpgrade"]["status"])
+            self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
 
     def test_reboot_required_or_old_schema_cannot_match(self):
         for changed in (self.clean | {"rebootCheck": "FAIL"},

@@ -11,7 +11,10 @@ import runpy
 
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
-EVIDENCE_VERSION = 3
+UPGRADE_CODE = re.compile(r"\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}")
+PRODUCT_VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}")
+EMPTY_UPGRADE_CODE = "{00000000-0000-0000-0000-000000000000}"
+EVIDENCE_VERSION = 4
 COMMON_GATES = {
     "status": "PASS",
     "uninstall": "PASS",
@@ -49,6 +52,29 @@ def matches_identity(actual, expected):
     return valid_identity(actual) and all(actual[k] == expected[k] for k in ("sha256", "sizeBytes"))
 
 
+def _product_version(value):
+    if not isinstance(value, str) or PRODUCT_VERSION.fullmatch(value) is None:
+        return None
+    parts = tuple(map(int, value.split(".")))
+    return parts if all(part <= limit for part, limit in zip(parts, (255, 255, 65535))) else None
+
+
+def valid_upgrade_pair(report, is_upgrade):
+    if "upgradePair" not in report:
+        return False
+    pair = report["upgradePair"]
+    if not is_upgrade:
+        return pair is None
+    if not isinstance(pair, dict):
+        return False
+    family = pair.get("upgradeCode")
+    current = _product_version(pair.get("currentProductVersion"))
+    previous = _product_version(pair.get("previousProductVersion"))
+    return (isinstance(family, str) and UPGRADE_CODE.fullmatch(family) is not None
+            and family != EMPTY_UPGRADE_CODE and current is not None
+            and previous is not None and current > previous)
+
+
 def evaluate(current, previous, clean, upgrade):
     if not valid_identity(current) or not valid_identity(previous):
         raise ValueError("Both expected MSI inputs need a positive integer size and a lower-case SHA-256.")
@@ -66,6 +92,8 @@ def evaluate(current, previous, clean, upgrade):
         for key, expected in (COMMON_GATES | specific_gates).items():
             if report.get(key) != expected:
                 failures.append(f"{label}: {key} must report {expected}")
+        if not valid_upgrade_pair(report, label == "upgrade"):
+            failures.append(f"{label}: MSI upgrade pair declaration is missing or inconsistent")
         if not matches_identity(report.get("currentInput"), current):
             failures.append(f"{label}: tested candidate MSI bytes do not match")
         if "previousInput" not in report:

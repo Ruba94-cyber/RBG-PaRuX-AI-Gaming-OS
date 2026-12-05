@@ -18,15 +18,17 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         self.current = {"sha256": "a" * 64, "sizeBytes": 21}
         self.previous = {"sha256": "b" * 64, "sizeBytes": 22}
         base = {
-            "evidenceVersion": 3, "status": "PASS", "uninstall": "PASS",
+            "evidenceVersion": 4, "status": "PASS", "uninstall": "PASS",
             "statePreservation": "PASS", "rebootCheck": "PASS", "inputRecheck": "PASS", "currentInput": dict(self.current),
         }
         self.clean = base | {
-            "scope": "clean-install-and-uninstall", "previousInput": None, "cleanInstall": "PASS",
+            "scope": "clean-install-and-uninstall", "previousInput": None, "upgradePair": None, "cleanInstall": "PASS",
             "previousInstall": "NOT RUN", "upgrade": "NOT RUN", "downgradeGuard": "NOT RUN",
         }
         self.upgrade = base | {
             "scope": "upgrade-downgrade-and-uninstall", "previousInput": dict(self.previous),
+            "upgradePair": {"currentProductVersion": "4.10.1", "previousProductVersion": "4.10.0",
+                            "upgradeCode": "{f69dacac-90ba-435d-9990-872ace68b543}"},
             "cleanInstall": "NOT RUN", "previousInstall": "PASS", "upgrade": "PASS", "downgradeGuard": "PASS",
         }
 
@@ -36,6 +38,24 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
     def test_exact_distinct_complete_lanes(self):
         self.assertEqual(self.evaluate()["status"], "PASS")
 
+    def test_missing_or_contradictory_upgrade_metadata_is_not_credited(self):
+        pair = {"currentProductVersion": "4.10.1", "previousProductVersion": "4.10.0",
+                "upgradeCode": "{f69dacac-90ba-435d-9990-872ace68b543}"}
+        for invalid in (
+            None, {}, pair | {"currentProductVersion": "4.10.0"},
+            pair | {"currentProductVersion": "4.9.9"}, pair | {"currentProductVersion": "4.10.1.1"},
+            pair | {"currentProductVersion": "256.0.0"}, pair | {"currentProductVersion": "4.10.65536"},
+            pair | {"currentProductVersion": 4101}, pair | {"upgradeCode": "{00000000-0000-0000-0000-000000000000}"},
+            pair | {"upgradeCode": "invalid"},
+        ):
+            with self.subTest(invalid=invalid):
+                self.upgrade["upgradePair"] = invalid
+                self.assertEqual(self.evaluate()["status"], "FAIL")
+
+    def test_clean_report_cannot_carry_upgrade_metadata(self):
+        self.clean["upgradePair"] = self.upgrade.get("upgradePair", {"unexpected": True})
+        self.assertEqual(self.evaluate()["status"], "FAIL")
+
     def test_reboot_pending_or_unobserved_never_passes(self):
         for report, lane in ((self.clean, "clean"), (self.upgrade, "upgrade")):
             for reboot in ("FAIL", "NOT RUN", None):
@@ -43,6 +63,10 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
                     report["rebootCheck"] = reboot
                     self.assertIn(f"{lane}: rebootCheck must report PASS", self.evaluate()["failures"])
             report["rebootCheck"] = "PASS"
+
+    def test_version_three_was_not_bound_to_upgrade_preflight(self):
+        self.upgrade["evidenceVersion"] = 3
+        self.assertIn("upgrade: missing or unsupported MSI evidence schema", self.evaluate()["failures"])
 
     def test_version_two_without_reboot_gate_cannot_pass(self):
         self.clean["evidenceVersion"] = 2
