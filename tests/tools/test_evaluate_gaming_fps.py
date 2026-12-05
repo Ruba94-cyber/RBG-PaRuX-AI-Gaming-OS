@@ -60,13 +60,14 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertIn(phrase, result["error"])
         self.assertNotIn("pairs", result)
 
-    def bind_receipts(self):
+    def bind_receipts(self, requested=45, frame_ms=45):
         tool = "d" * 64
-        self.data.update(version=2, presentmon_sha256=tool, duration_seconds=45)
+        self.data.update(version=2, presentmon_sha256=tool, duration_seconds=requested)
         for i, pair in enumerate(self.data["pairs"]):
             for offset, role in enumerate(("baseline", "parux")):
                 record = pair[role]
                 pid = 101 + 2 * i + offset
+                self.capture(record, pid=pid, duration=frame_ms)
                 run = self.root / ("presentmon-" + f"{pid:032x}")
                 run.mkdir()
                 csv_file = run / "capture.csv"
@@ -74,7 +75,7 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                 record["path"] = csv_file.relative_to(self.root).as_posix()
                 receipt = {"schemaVersion": 1, "status": "CAPTURED", "captureProfile": CONTEXT["capture_profile"],
                            "metric": "application-present FPS input only, not displayed FPS",
-                           "targetProcessId": pid, "requestedDurationSeconds": 45, "outputFolder": run.name,
+                           "targetProcessId": pid, "requestedDurationSeconds": requested, "outputFolder": run.name,
                            "capture": {"path": "capture.csv", "sizeBytes": csv_file.stat().st_size,
                                        "sha256": record["sha256"]},
                            "presentMonSha256": tool, "performanceAcceptance": "NOT RUN"}
@@ -91,6 +92,26 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(receipt.read_bytes()).hexdigest(),
                          result["pairs"][0]["baseline"]["receipt_sha256"])
         self.assertIn("unverified", result["scope"])
+
+    def test_requested_duration_cannot_credit_a_shorter_or_longer_measured_window(self):
+        for frame_ms in (32, 49):
+            with self.subTest(frame_ms=frame_ms), tempfile.TemporaryDirectory() as root:
+                original_root, original_manifest, original_data = self.root, self.manifest, self.data
+                try:
+                    self.root = Path(root)
+                    (self.root / "captures").mkdir()
+                    self.manifest = self.root / "evidence.json"
+                    self.data = copy.deepcopy(original_data)
+                    self.bind_receipts(frame_ms=frame_ms)
+                    self.assert_invalid("measured capture window differs from requested duration")
+                finally:
+                    self.root, self.manifest, self.data = original_root, original_manifest, original_data
+
+    def test_minimum_requested_window_allows_five_percent_measured_tolerance(self):
+        self.bind_receipts(requested=30, frame_ms="28.5")
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual(28500, result["pairs"][0]["baseline"]["duration_ms"])
 
     def test_old_manifest_remains_unbound_diagnostic(self):
         code, result = self.invoke()

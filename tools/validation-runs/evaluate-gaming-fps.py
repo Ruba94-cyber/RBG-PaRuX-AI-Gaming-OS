@@ -22,7 +22,8 @@ Manifest version 1 (every capture repeats its exact declared context; 5–20 pai
   }]
 }
 Manifest version 2 additionally requires presentmon_sha256 and duration_seconds
-at the top level, and matches each capture to its adjacent original receipt.json.
+at the top level, matches each capture to its adjacent original receipt.json,
+and checks the selected chain's measured span against the requested duration.
 Version 1 remains usable for diagnostics but supplies no capture receipt evidence.
 
 Paths are manifest-relative regular .csv files, not aliases; hashes and file identities cannot
@@ -146,7 +147,7 @@ def capture_path(root, value):
     return resolved
 
 
-def decode_csv(data, application, chosen):
+def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS):
     stream = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", errors="strict", newline="")
     rows = csv.reader(stream, strict=True)
     header = next(rows, [])
@@ -186,7 +187,7 @@ def decode_csv(data, application, chosen):
         require(interval > 0, "non-positive interval inside selected chain")
         elapsed += interval
         intervals += 1
-    require(intervals >= MIN_INTERVALS and elapsed >= MIN_DURATION_MS, "selected chain capture is too short")
+    require(intervals >= MIN_INTERVALS and elapsed >= minimum_duration_ms, "selected chain capture is too short")
     return {"process_id": pid, "swap_chain": hex(chain), "intervals": intervals, "duration_ms": elapsed}
 
 
@@ -243,10 +244,14 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files, receipt
     used_hashes.add(digest)
     used_files.add(identity)
     chosen = chain_value(capture["swap_chain"]) if "swap_chain" in capture else None
-    metrics = decode_csv(data, context["application"], chosen)
+    metrics = decode_csv(data, context["application"], chosen,
+                         minimum_duration_ms=0 if receipt_context is not None else MIN_DURATION_MS)
     result = {"path": capture["path"], "sha256": digest, **metrics}
     if receipt_context is not None:
         result["receipt_sha256"] = match_receipt(path, digest, len(data), metrics["process_id"], *receipt_context)
+        requested_ms = 1000 * receipt_context[1]
+        require(abs(metrics["duration_ms"] - requested_ms) <= requested_ms * MAX_DURATION_RELATIVE_DELTA,
+                "measured capture window differs from requested duration by more than 5%")
     return result
 
 

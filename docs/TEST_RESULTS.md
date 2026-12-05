@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-05: require receipt-bound FPS captures to span the requested window
+
+- PRX-PERF-002: compare each selected chain duration against the requested duration, within 5%, in addition to the pairwise duration and exclusive <2% regression checks. Legacy unbound diagnostics keep their original 30-second measured minimum.
+- Baseline failed both wrong-window scenarios and the minimum-request boundary fixture. The 20 Python tests and Linux PowerShell capture fixture passed after the change. Synthetic CSV only: actual Windows capture, FPS, renderer and GPU evidence remain NOT RUN.
+
 ## 2026-12-05: recheck the actual live bytes in scoped emulator recovery
 
 - PRX-GAM-008c: the read-only recovery observation now checks the actual save bytes a second time after verifying private stage files. A same-size edit with an unchanged timestamp can no longer pass as the first observed content in this test. Each read pass is limited to 64 MiB total; no writes, file ownership, automatic rollback or atomic snapshot are claimed.

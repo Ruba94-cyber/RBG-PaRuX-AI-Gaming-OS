@@ -46,6 +46,13 @@ Point every pair entry to its original relative `presentmon-<id>/capture.csv`,
 as well as supplying the CSV SHA-256 and the capture context. The evaluator
 checks the adjacent receipt against the CSV bytes, observed target PID, tool
 digest and requested duration; it prints each matched receipt hash.
+The selected swap chain's measured span must also be within ±5% of the
+requested window for every receipt-bound capture, even when both members
+of a pair have similar but incorrect spans. A 30-second request allows
+28.5–31.5 measured seconds to accommodate the frame-window edges. The
+separate 5% paired-span check still applies. These checks do not prove
+that the selected frames cover the same gameplay or that the machine
+configuration matches the experiment declaration.
 Version 1 without receipts remains diagnostic and reports `NOT SUPPLIED`.
 A receipt match does not prove which hardware, game build or PaRuX session
 actually produced the files.
