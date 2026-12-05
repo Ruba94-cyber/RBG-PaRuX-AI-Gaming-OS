@@ -80,6 +80,9 @@ internal static class PortableGameInstallIntentJournal
         }
     }
 
+    internal static bool HasReviewJournal(string managedRoot) =>
+        ObserveDirectory(Path.Combine(CheckRoot(managedRoot), JournalLeaf));
+
     /// <summary>Read only PaRuX's private intent envelope names, not game folders or source archives.</summary>
     internal static ReviewResult Review(string managedRoot, ManualGameLibrary library, CancellationToken ct)
     {

@@ -571,3 +571,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 
 - Reviewed 13 historical inputs on `7c4c87d1372ee791bce17be7a20ae1ab989cb7b2`, recording six BLOCKED, six OPEN and one SOURCE VERIFIED with exact next actions. No input was excluded or closed. The raw export remains 669 rows; 486 remain unreconciled and are not 486 missing features.
 - **63 / 63** offline Python tooling tests passed: audit export, register IDs, release dashboard, Windows package collector, MSI evidence checker and pre-signing inventory. No native Windows, installed emulator/Playnite, physical input or new runtime testing happened in this reconciliation.
+
+### Portable ZIP recovery review: distinguish an active install (2026-12-05)
+
+- At `24fdade`, restart review could observe a durable intent while another install was still active and report it as an unfinished operation. The old service also returned results for intents whose install coordination file was missing. Both normal local fixture cases reproduced the gap.
+- Review now acquires the same exclusive install lease in read-only, open-existing mode, refuses an active installation or a missing lease alongside journal evidence, and never creates a lease or changes the review data. New/unused roots still return empty. Desktop guidance suggests waiting for an active install and retrying.
+- **17 / 17** source-linked Linux Release cases passed five isolated runs; build had zero warnings/errors. Fixtures used the actual service, journal, local library and real managed file-sharing behavior. The full HTTP fixture was extended but not run here. Native Windows sharing, WinUI, actual extraction and new abrupt process termination were **NOT RUN**.

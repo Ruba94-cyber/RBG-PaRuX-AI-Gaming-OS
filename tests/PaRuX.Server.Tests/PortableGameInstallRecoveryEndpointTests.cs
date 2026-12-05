@@ -46,6 +46,8 @@ public sealed class PortableGameInstallRecoveryEndpointTests : IDisposable
         Assert.False(Directory.Exists(Managed));
 
         Directory.CreateDirectory(Managed);
+        string leasePath = Path.Combine(Managed, ".parux-portable.lock");
+        File.WriteAllBytes(leasePath, Array.Empty<byte>());
         Guid operation = Guid.NewGuid();
         Journal.Prepare(Managed, operation, new string('9', 64), 120, "bin/Fixture.exe", default);
         string journalDir = Path.Combine(Managed, ".parux-portable-intents");
@@ -53,6 +55,11 @@ public sealed class PortableGameInstallRecoveryEndpointTests : IDisposable
         string legacy = Directory.CreateDirectory(Path.Combine(Managed, "game-legacy")).FullName;
         string sentinel = Path.Combine(legacy, "keep.txt");
         File.WriteAllText(sentinel, "unaltered prior fixture");
+        using (File.Open(leasePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            using var busy = await client.GetAsync(Route);
+            Assert.Equal(HttpStatusCode.Conflict, busy.StatusCode);
+        }
         using var actual = await client.GetAsync(Route);
         Assert.Equal(HttpStatusCode.OK, actual.StatusCode);
         string json = await actual.Content.ReadAsStringAsync();

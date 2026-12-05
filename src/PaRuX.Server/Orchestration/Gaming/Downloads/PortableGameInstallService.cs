@@ -26,6 +26,7 @@ public sealed class PortableGameInstallService
     internal const long MaxArchiveBytes = 8L * 1024 * 1024 * 1024;
     private const long MaxExpandedBytes = 12L * 1024 * 1024 * 1024;
     private const int MaxEntries = 200_000;
+    private const string LeaseLeaf = ".parux-portable.lock";
     private readonly ManualGameLibrary _library;
     private readonly Func<bool> _gaming;
     private readonly Func<CancellationToken> _gamingCancellation;
@@ -55,7 +56,33 @@ public sealed class PortableGameInstallService
         ct.ThrowIfCancellationRequested();
         // Do not enumerate managed metadata while a game session owns the machine.
         if (_gaming()) throw new InvalidOperationException("Portable install review is paused during Gaming.");
-        return PortableGameInstallIntentJournal.Review(_root, _library, ct);
+        try { _ = File.GetAttributes(_root); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        { return new([], false); }
+        EnsureLocalRegularDirectory(_root);
+
+        string lockPath = Path.Combine(_root, LeaseLeaf);
+        FileStream lease;
+        try
+        {
+            if ((File.GetAttributes(lockPath) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                throw new InvalidDataException("A plain install lease is required for recovery review.");
+            // The same exclusive lock as install, but read-only and never created here.
+            lease = new FileStream(lockPath, FileMode.Open, FileAccess.Read, FileShare.None);
+        }
+        catch (FileNotFoundException)
+        {
+            if (PortableGameInstallIntentJournal.HasReviewJournal(_root))
+                throw new InvalidDataException("The portable install lease is unavailable.");
+            return new([], false);
+        }
+        catch (IOException ex) when (IsSharingViolation(ex)) { throw new PortableInstallBusyException(); }
+        using (lease)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_gaming()) throw new InvalidOperationException("Portable install review is paused during Gaming.");
+            return PortableGameInstallIntentJournal.Review(_root, _library, ct);
+        }
     }
 
     /// <summary>Validates only data the user entered, never untrusted archive content.</summary>
@@ -299,7 +326,7 @@ public sealed class PortableGameInstallService
 
     private async Task<FileStream> AcquireLeaseAsync(CancellationToken ct)
     {
-        string lockPath = Path.Combine(_root, ".parux-portable.lock");
+        string lockPath = Path.Combine(_root, LeaseLeaf);
         var clock = Stopwatch.StartNew();
         while (true)
         {

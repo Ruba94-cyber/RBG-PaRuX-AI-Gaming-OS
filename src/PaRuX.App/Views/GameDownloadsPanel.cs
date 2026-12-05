@@ -286,8 +286,8 @@ internal sealed class GameDownloadsPanel : StackPanel
             if (!ReferenceEquals(_recoveryReview, attempt) || !IsLoaded || Visibility != Visibility.Visible) return;
             string status = review switch
             {
-                null => T("Recovery review unavailable. Make sure PaRuX Core is running and supports this check.",
-                    "Controllo di recupero non disponibile. Verifica che il servizio PaRuX sia in esecuzione e supporti questo controllo."),
+                null => T("Recovery review unavailable. Wait for any portable install to finish, then retry with PaRuX Core running.",
+                    "Controllo di recupero non disponibile. Attendi la fine di eventuali installazioni portatili, poi riprova con il servizio PaRuX in esecuzione."),
                 { Partial: true } => T("Only partial results are available. Other records may exist.",
                     "Sono disponibili solo risultati parziali. Potrebbero esserci altre registrazioni."),
                 { Entries.Count: 0 } => T("No portable installs without a confirmed completion were found in the PaRuX records checked.",
