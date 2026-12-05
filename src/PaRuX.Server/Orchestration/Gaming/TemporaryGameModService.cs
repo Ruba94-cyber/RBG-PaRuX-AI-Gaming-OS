@@ -338,18 +338,29 @@ public sealed class TemporaryGameModService
                 proposal.OriginalSha, proposal.ModifiedSha, Convert.ToBase64String(original), DateTime.UtcNow);
             string journalPath = JournalPath(journal.Id);
             string temp = target + ".parux-mod-" + journal.Id + ".tmp";
+            bool ownsStaging = false;
             try
             {
                 WriteJournal(journalPath, journal); // rollback receipt BEFORE modifying a game file
-                File.WriteAllBytes(temp, updated);
+                using (var staged = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    ownsStaging = true;
+                    staged.Write(updated);
+                    staged.Flush(flushToDisk: true);
+                }
+
                 RequirePause(game, proposal.ProcessId, proposal.StartedUtc);
-                if (Digest(File.ReadAllBytes(target)) != proposal.OriginalSha)
-                    throw new InvalidOperationException("The game file changed during preparation.");
+                string currentTarget = ResolveTarget(proposal.ManualGameId, proposal.RelativePath, out var currentGame);
+                if (!string.Equals(currentTarget, target, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(currentGame.ExecutablePath, game.ExecutablePath, StringComparison.OrdinalIgnoreCase) ||
+                    Digest(File.ReadAllBytes(currentTarget)) != proposal.OriginalSha)
+                    throw new InvalidOperationException("The selected game or config changed during preparation; no game file was overwritten.");
                 File.Move(temp, target, overwrite: true);
+                ownsStaging = false;
             }
             finally
             {
-                if (File.Exists(temp)) File.Delete(temp);
+                if (ownsStaging) File.Delete(temp);
             }
             return ToDto(journal);
         }
@@ -601,12 +612,22 @@ public sealed class TemporaryGameModService
 
     private static void WriteJournal(string path, Journal entry)
     {
-        string temp = path + ".tmp";
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        bool ownsStaging = false;
         try
         {
-            File.WriteAllText(temp, JsonSerializer.Serialize(entry));
+            using (var staged = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsStaging = true;
+                JsonSerializer.Serialize(staged, entry);
+                staged.Flush(flushToDisk: true);
+            }
             File.Move(temp, path);
+            ownsStaging = false;
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally
+        {
+            if (ownsStaging) File.Delete(temp);
+        }
     }
 }

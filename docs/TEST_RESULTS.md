@@ -1,3 +1,14 @@
+## 2026-12-05 — Temporary config mod rechecks the selected game before apply
+
+After verifying the exact pause, Apply re-resolves the selected config and
+executable and rechecks the original digest before replacement. A change to
+the selected executable, including within the same game folder, refuses
+the write and retains the durable recovery receipt. Receipt and edited
+contents use create-only flushed staging. Two deterministic regressions
+failed on the previous source; 33/33 focused Linux cases passed five times
+with real inert local configuration files. Native Quick Resume, game
+processes, simultaneous filesystem writers and ZIP mod detach did not run.
+
 ## 2026-12-05 — Archive worker owns the admitted request bytes
 
 The managed supervisor now copies a memory request under the one-at-a-time

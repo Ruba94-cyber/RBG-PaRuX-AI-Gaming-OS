@@ -75,6 +75,36 @@ public sealed class TemporaryGameModServiceTests : IDisposable
         Assert.Empty(service.List());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Apply_does_not_change_config_if_the_library_selection_changes_at_final_pause_check(bool sameFolder)
+    {
+        string original = File.ReadAllText(Config);
+        string folder = Path.Combine(ManagedRoot, sameFolder ? _gameId : "game-" + new string('b', 32));
+        string replacementExe = Path.Combine(folder, "Replacement.exe");
+        string replacementConfig = Path.Combine(folder, "config", "settings.ini");
+        Directory.CreateDirectory(Path.GetDirectoryName(replacementConfig)!);
+        File.WriteAllText(replacementExe, "inert replacement");
+        if (!sameFolder) File.WriteAllText(replacementConfig, original);
+        bool applying = false;
+        int applyChecks = 0;
+        var service = new TemporaryGameModService(_library, ManagedRoot, Backups, (_, _, _) =>
+        {
+            if (applying && ++applyChecks == 2)
+                Assert.NotNull(_library.Update(_entryId, new UpdateManualGameRequest("Replacement", replacementExe)));
+            return true;
+        }, (_, _) => true);
+
+        var preview = service.Preview(Proposed());
+        applying = true;
+        Assert.Throws<InvalidOperationException>(() => service.Apply(new(preview.PreviewId, true)));
+        Assert.Equal(original, File.ReadAllText(Config));
+        Assert.Equal(original, File.ReadAllText(replacementConfig));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(Config)!, "*.tmp"));
+        Assert.Single(service.List());
+    }
+
     [Fact]
     public void Auto_recovery_never_edits_a_live_game_then_restores_after_exit()
     {
