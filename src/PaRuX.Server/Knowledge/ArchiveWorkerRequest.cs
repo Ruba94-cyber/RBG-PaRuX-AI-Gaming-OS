@@ -22,6 +22,34 @@ internal static class ArchiveWorkerRequest
     internal const int MaxCompressedBytes = 32 * 1024 * 1024;
     private const int BlockBytes = 64 * 1024;
 
+    private static ReadOnlySpan<byte> SevenZipSignature => [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c];
+    internal const int SevenZipSignatureBytes = 6;
+
+    // Exact, private source bytes for one attempt. The magic is only a format
+    // discriminator. No container headers are parsed and no decoder is loaded here.
+    internal static async Task<ReadOnlyMemory<byte>> ReadSourceAsync(Stream source, int length, CancellationToken cancellationToken)
+    {
+        if (length is < SevenZipSignatureBytes or > MaxCompressedBytes) throw Invalid();
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] signature = new byte[SevenZipSignatureBytes];
+        await ReadExactAsync(source, signature, cancellationToken).ConfigureAwait(false);
+        if (!signature.AsSpan().SequenceEqual(SevenZipSignature)) throw Invalid();
+
+        byte[] body = new byte[length];
+        signature.CopyTo(body, 0);
+        for (int offset = signature.Length; offset < body.Length;)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int count = Math.Min(BlockBytes, body.Length - offset);
+            await ReadExactAsync(source, body.AsMemory(offset, count), cancellationToken).ConfigureAwait(false);
+            offset += count;
+        }
+        byte[] eof = new byte[1];
+        if (await source.ReadAsync(eof, cancellationToken).ConfigureAwait(false) != 0) throw Invalid();
+        cancellationToken.ThrowIfCancellationRequested();
+        return body;
+    }
+
     /// <summary>Return a privately allocated payload only after all framing and integrity checks.</summary>
     internal static async Task<ReadOnlyMemory<byte>> ReadAsync(Stream source, CancellationToken cancellationToken)
     {

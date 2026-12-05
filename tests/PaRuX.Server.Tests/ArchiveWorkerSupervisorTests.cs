@@ -301,6 +301,98 @@ public sealed class ArchiveWorkerSupervisorTests
         Assert.Equal(0, launcher.Calls);
     }
 
+    [Fact]
+    public async Task Source_admission_sends_only_the_exact_private_snapshot_and_leaves_the_source_open()
+    {
+        byte[] sourceBytes = [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 1, 2, 3];
+        byte[] original = sourceBytes.ToArray();
+        using var source = new MemoryStream(sourceBytes, writable: false);
+        var supervisor = new ArchiveWorkerSupervisor();
+        byte[] reply = await OrdinaryReply();
+        InertLease? lease = null;
+        var launcher = new InertLauncher((id, offer, _, _) =>
+        {
+            sourceBytes[^1] = 4;
+            lease = new InertLease(id, reply);
+            Assert.True(offer.TryTransfer(lease));
+            return Task.FromResult(ArchiveWorkerLaunchOutcome.Transferred);
+        });
+
+        var result = await supervisor.RunFromSourceAsync(launcher, source, sourceBytes.Length, default);
+        Assert.Equal(ArchiveWorkerSupervisorStatus.Published, result.Status);
+        Assert.Equal(1, launcher.Calls);
+        Assert.True(source.CanRead);
+        using var request = new MemoryStream(lease!.RequestBytes, writable: false);
+        Assert.Equal(original, (await ArchiveWorkerRequest.ReadAsync(request, default)).ToArray());
+    }
+
+    [Theory]
+    [InlineData(0, false, false)]
+    [InlineData(-1, false, false)]
+    [InlineData(1, false, false)]
+    [InlineData(0, true, false)]
+    [InlineData(0, false, true)]
+    public async Task An_incomplete_extra_or_ineligible_source_never_reaches_a_launcher(int lengthDelta,
+        bool wrongFormat, bool writable)
+    {
+        byte[] bytes = [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 1];
+        if (wrongFormat) bytes[0] = 0;
+        using var source = new MemoryStream(bytes, writable);
+        var launcher = new InertLauncher((_, _, _, _) => Task.FromResult(ArchiveWorkerLaunchOutcome.RefusedCleanly));
+        int length = lengthDelta == 0 && !wrongFormat && !writable
+            ? ArchiveWorkerRequest.MaxCompressedBytes + 1 : bytes.Length + lengthDelta;
+
+        var result = await new ArchiveWorkerSupervisor().RunFromSourceAsync(launcher, source, length, default);
+
+        Assert.Equal(ArchiveWorkerSupervisorStatus.Rejected, result.Status);
+        Assert.Equal(0, launcher.Calls);
+        Assert.True(source.CanRead);
+    }
+
+    [Fact]
+    public async Task Pre_cancelled_source_is_not_read()
+    {
+        using var source = new StalledSource();
+        var launcher = new InertLauncher((_, _, _, _) => Task.FromResult(ArchiveWorkerLaunchOutcome.RefusedCleanly));
+
+        var result = await new ArchiveWorkerSupervisor().RunFromSourceAsync(launcher, source, 6, new(canceled: true));
+
+        Assert.Equal(ArchiveWorkerSupervisorStatus.Discarded, result.Status);
+        Assert.False(source.Entered.Task.IsCompleted);
+        Assert.Equal(0, launcher.Calls);
+    }
+
+    [Fact]
+    public async Task A_stalled_source_is_not_replaced_or_sent_to_any_launcher()
+    {
+        var supervisor = new ArchiveWorkerSupervisor(TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(100));
+        using var source = new StalledSource();
+        var launcher = new InertLauncher((_, _, _, _) => Task.FromResult(ArchiveWorkerLaunchOutcome.RefusedCleanly));
+        Task<ArchiveWorkerSupervisorResult> pending = supervisor.RunFromSourceAsync(launcher, source, 6, default);
+        await source.Entered.Task.WaitAsync(TestDeadline);
+        try
+        {
+            Assert.Equal(ArchiveWorkerSupervisorStatus.Rejected, (await supervisor.RunAsync(launcher, Fixture, default)).Status);
+            Assert.Equal(ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed, (await pending.WaitAsync(TestDeadline)).Status);
+            Assert.Equal(ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed,
+                (await supervisor.RunAsync(launcher, Fixture, default)).Status);
+            Assert.Equal(0, launcher.Calls);
+        }
+        finally { source.Finish.TrySetResult(0); }
+    }
+
+    private sealed class StalledSource() : MemoryStream(Array.Empty<byte>(), writable: false)
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<int> Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            return new(Finish.Task); // Ordinary non-cooperative I/O fixture; no bytes or archive are decoded.
+        }
+    }
+
     private static async Task<byte[]> OrdinaryReply()
     {
         using var output = new MemoryStream();

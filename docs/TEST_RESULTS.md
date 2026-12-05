@@ -629,3 +629,8 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - The internal recovery observation reports live contents separately from the staged before/after bytes. It checks canonical files against the reviewed lengths and SHA-256, with the same per-side bounds as the checkpoint. Missing or changed bytes are unavailable; an originally absent file needs no before copy.
 - The scoped, source-linked Release Linux build had no errors and the same two nullable warnings at existing fixture sites. With the new evidence fields but no verification, six of 36 cases failed. With verification, 37 of 37 passed across five isolated runs, including same-length edits with restored timestamps, missing files, genuinely absent earlier saves, and unchanged live files/journal.
 - This is observation of private staging and live bytes at read time, not an atomic snapshot, ownership proof, a repair, an enabled restore route, or a native Windows acceptance.
+
+## 2026-12-05: private archive source admission
+
+- The internal supervisor can take a private snapshot of a caller-opened read-only source before invoking its launcher. The same single-flight deadline covers the input and the worker exchange. It requires the 7z format marker, an exact bounded compressed length and immediate EOF, and does not pass a path or parse archive contents. A stalled read cannot admit a second request if it remains unconfirmed at the deadline.
+- 38 source-linked Linux Release checks passed on five isolated runs: eight new admission cases plus transport/lease regressions. Inputs were inert or controlled streams. No child was started; production indexing and native isolation remain unchanged and unverified.

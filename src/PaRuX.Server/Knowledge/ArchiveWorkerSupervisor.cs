@@ -135,12 +135,28 @@ internal sealed class ArchiveWorkerSupervisor
         _reserve = cleanupReserve;
     }
 
-    // Caller-owned stable bytes for the attempt; never a source path.
-    internal async Task<ArchiveWorkerSupervisorResult> RunAsync(IArchiveWorkerSupervisorLauncher launcher,
-        ReadOnlyMemory<byte> requestBytes, CancellationToken cancellationToken)
+    // Existing transport seam: test fixtures or caller-owned stable bytes.
+    internal Task<ArchiveWorkerSupervisorResult> RunAsync(IArchiveWorkerSupervisorLauncher launcher,
+        ReadOnlyMemory<byte> requestBytes, CancellationToken cancellationToken) =>
+        RunCoreAsync(launcher, requestBytes, null, requestBytes.Length, cancellationToken);
+
+    // From a trusted host's already-opened read-only source. The caller owns the
+    // stream and must keep it open and not reposition it until this task returns.
+    // Portable ingress binds bytes, not source identity, format safety or containment.
+    internal Task<ArchiveWorkerSupervisorResult> RunFromSourceAsync(IArchiveWorkerSupervisorLauncher launcher,
+        Stream source, int length, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return RunCoreAsync(launcher, default, source, length, cancellationToken);
+    }
+
+    private async Task<ArchiveWorkerSupervisorResult> RunCoreAsync(IArchiveWorkerSupervisorLauncher launcher,
+        ReadOnlyMemory<byte> requestBytes, Stream? source, int length, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(launcher);
-        if (requestBytes.Length is 0 or > ArchiveWorkerRequest.MaxCompressedBytes) return Rejected;
+        if (length is 0 or > ArchiveWorkerRequest.MaxCompressedBytes || length < 0 ||
+            (source is not null && length < ArchiveWorkerRequest.SevenZipSignatureBytes))
+            return Rejected;
         int previous = Interlocked.CompareExchange(ref _state, Busy, Idle);
         if (previous != Idle) return previous == Quarantined ? Unconfirmed : Rejected;
         bool safeToRelease = true;
@@ -150,6 +166,28 @@ internal sealed class ArchiveWorkerSupervisor
             using var work = new WorkCancellation(deadline.Token, cancellationToken);
             work.CancelAfter(_budget - _reserve);
             if (work.IsCancellationRequested) return Discarded;
+
+            if (source is not null)
+            {
+                if (!source.CanRead || source.CanWrite) return Rejected;
+                Task<ReadOnlyMemory<byte>> snapshot = ArchiveWorkerRequest.ReadSourceAsync(source, length, work.Token);
+                try { requestBytes = await snapshot.WaitAsync(work.Token).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+                    or UnauthorizedAccessException or OperationCanceledException or NotSupportedException)
+                {
+                    if (!snapshot.IsCompleted)
+                    {
+                        try { await snapshot.WaitAsync(deadline.Token).ConfigureAwait(false); }
+                        catch (Exception) { ObserveLateFault(snapshot); }
+                    }
+                    // Without confirmed completion, a late reader may still hold the
+                    // input buffer. Don't admit another snapshot on this instance.
+                    safeToRelease = snapshot.IsCompleted;
+                    if (!safeToRelease) return Unconfirmed;
+                    return work.IsCancellationRequested || ex is OperationCanceledException ? Discarded : Rejected;
+                }
+                if (work.IsCancellationRequested) return Discarded;
+            }
 
             Guid identity = Guid.NewGuid();
             var handoff = new ArchiveWorkerHandoff(identity, work.Token);
