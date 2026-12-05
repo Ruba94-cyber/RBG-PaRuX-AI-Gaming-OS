@@ -1,3 +1,15 @@
+## 2026-12-05 — Reviewed single-page research excerpt
+
+From discovery, the Desktop owner can select and confirm an exact HTTPS
+candidate. The read uses the existing public-address/network controls and a
+client that does not follow redirects, even to another page on the same host.
+It returns bounded inert text, the original URL and the retrieval timestamp,
+not a verified publication date or a finding. Browser sessions are denied.
+Twelve managed cases passed in each of five Linux runs with in-memory search
+and HTTP responses. The read and discovery handlers compiled with adapters
+and Desktop wiring was parsed. No live web source, WinUI interaction or
+end-to-end owner authentication was exercised; no model was run.
+
 ## 2026-12-05 — Reviewed public discovery for goal automation
 
 Workflows can request one discovery search after explicit Desktop-owner

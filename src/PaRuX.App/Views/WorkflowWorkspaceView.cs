@@ -212,29 +212,69 @@ namespace PaRuX.Views
                             "Solo link da verificare. Date di pubblicazione e pertinenza non sono state ancora verificate."),
                     TextWrapping = TextWrapping.Wrap
                 });
+                var source = new ComboBox
+                {
+                    PlaceholderText = T("Choose one link to read", "Scegli un link da leggere")
+                };
+                AutomationProperties.SetAutomationId(source, "Workflows_PublicSearch_PageChoice");
                 foreach (GoalResearchLead lead in result.Leads)
                 {
+                    source.Items.Add(new ComboBoxItem { Content = lead.Url, Tag = lead.Url });
                     links.Children.Add(new TextBlock
                     {
                         Text = lead.Title + "\n" + lead.Url + "\n" + lead.Snippet,
                         TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
                     });
                 }
+                if (result.Leads.Count != 0) links.Children.Add(source);
                 var found = new ContentDialog
                 {
                     Title = T("Public research candidates", "Link candidati per la ricerca"),
                     Content = new ScrollViewer { Content = links, MaxHeight = 350 },
+                    PrimaryButtonText = result.Leads.Count == 0 ? string.Empty : T("Read selected page", "Leggi la pagina selezionata"),
+                    IsPrimaryButtonEnabled = false,
                     CloseButtonText = T("Close", "Chiudi"),
                     DefaultButton = ContentDialogButton.Close,
                     XamlRoot = XamlRoot
                 };
                 AutomationProperties.SetAutomationId(found, "Workflows_PublicSearch_ResultsDialog");
-                await found.ShowAsync();
+                source.SelectionChanged += (_, _) => found.IsPrimaryButtonEnabled = source.SelectedItem != null;
+                if (await found.ShowAsync() == ContentDialogResult.Primary &&
+                    source.SelectedItem is ComboBoxItem { Tag: string selectedUrl })
+                    await ReadGoalPageAsync(result.ApprovedHost, selectedUrl);
             }
             catch (OperationCanceledException)
             { _status.Text = T("The search exceeded its time limit.", "La ricerca ha superato il tempo disponibile."); }
             catch (Exception ex)
             { _status.Text = T("Public search did not complete: ", "La ricerca pubblica non è riuscita: ") + ex.Message; }
+        }
+
+        private async Task ReadGoalPageAsync(string approvedHost, string url)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            var page = await WorkflowClient.Current.ReadGoalSourceAsync(
+                new GoalResearchPageRequest(approvedHost, url, ConfirmPageRead: true), deadline.Token);
+            var content = new StackPanel { Spacing = 8 };
+            content.Children.Add(new TextBlock { Text = page.Url, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap });
+            content.Children.Add(new TextBlock
+            {
+                Text = T("Fetched at ", "Consultata il ") + page.RetrievedUtc.ToLocalTime().ToString("g")
+                    + T(". Publication date not verified.", ". Data di pubblicazione non verificata.")
+                    + (page.Truncated ? T(" Excerpt shortened.", " Estratto abbreviato.") : string.Empty),
+                TextWrapping = TextWrapping.Wrap
+            });
+            content.Children.Add(new TextBlock { Text = page.Title + "\n\n" + page.Excerpt,
+                IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap });
+            var receipt = new ContentDialog
+            {
+                Title = T("Source excerpt", "Estratto della fonte"),
+                Content = new ScrollViewer { Content = content, MaxHeight = 360 },
+                CloseButtonText = T("Close", "Chiudi"),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot
+            };
+            AutomationProperties.SetAutomationId(receipt, "Workflows_PublicSearch_PageResultDialog");
+            await receipt.ShowAsync();
         }
 
         private async Task RefreshAsync()

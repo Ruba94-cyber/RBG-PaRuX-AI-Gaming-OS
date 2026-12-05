@@ -31,6 +31,9 @@ namespace PaRuX.Services
         public Task<GoalResearchDiscoveryResult> DiscoverGoalSourcesAsync(GoalResearchDiscoveryRequest request, CancellationToken ct) =>
             SendAsync<GoalResearchDiscoveryResult>(HttpMethod.Post, "/api/v1/workflows/goal-research/discover", request, ct);
 
+        public Task<GoalResearchPage> ReadGoalSourceAsync(GoalResearchPageRequest request, CancellationToken ct) =>
+            SendAsync<GoalResearchPage>(HttpMethod.Post, "/api/v1/workflows/goal-research/read", request, ct);
+
         public Task DeleteAsync(string id, CancellationToken ct) =>
             SendNoContentAsync(HttpMethod.Delete,
                 "/api/v1/workflows/" + Uri.EscapeDataString(id), null, ct);

@@ -35,17 +35,31 @@ internal static class GoalResearchDiscovery
         foreach (WebSearchResult item in matches.Take(MaxProviderResults))
         {
             ct.ThrowIfCancellationRequested();
-            if (item?.Url is not { Length: > 0 and <= 2048 } url
-                || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps
-                || !uri.IsDefaultPort || uri.UserInfo.Length != 0
-                || !string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase))
-                continue;
+            if (!TryParseApprovedUrl(item?.Url, host, out Uri? uri) || uri is null) continue;
             string canonical = new UriBuilder(uri) { Fragment = string.Empty }.Uri.AbsoluteUri;
             if (!seen.Add(canonical)) continue;
             leads.Add(new GoalResearchLead(Bound(item.Title, 160), canonical, Bound(item.Snippet, 400)));
             if (leads.Count == MaxLeads) break;
         }
         return new GoalResearchDiscoveryResult(host, DateTimeOffset.UtcNow, leads);
+    }
+
+    internal static Uri ApprovePage(GoalResearchPageRequest? request)
+    {
+        if (request is not { ConfirmPageRead: true }
+            || !TryNormalizeHost(request.ApprovedHost, out string host)
+            || !TryParseApprovedUrl(request.Url, host, out Uri? uri) || uri is null
+            || uri.Fragment.Length != 0 || !string.Equals(uri.AbsoluteUri, request.Url, StringComparison.Ordinal))
+            throw new InvalidGoalResearchRequestException("Review and confirm one exact HTTPS link from the approved domain before reading it.");
+        return uri;
+    }
+
+    private static bool TryParseApprovedUrl(string? url, string host, out Uri? uri)
+    {
+        uri = null;
+        return url is { Length: > 0 and <= 2048 } && Uri.TryCreate(url, UriKind.Absolute, out uri)
+            && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0
+            && string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryNormalizeHost(string? raw, out string host)

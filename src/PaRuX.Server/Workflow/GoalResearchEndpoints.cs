@@ -31,5 +31,31 @@ internal static class GoalResearchEndpoints
             catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException)
             { return Results.Json(new { error = "The configured public search service is unavailable." }, statusCode: 503); }
         }).RequireDesktopOwner();
+
+        app.MapPost("/api/v1/workflows/goal-research/read", async (GoalResearchPageRequest request,
+            WebSearchService web, InternetSettingsService internet, LocalRuntimeService runtime,
+            HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!internet.GetEnabled())
+                return Results.Conflict(new { error = "PaRuX Internet access is off." });
+            try
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runtime.GamingCancellationToken);
+                var page = await web.ReadApprovedGoalPageAsync(request, linked.Token).ConfigureAwait(false);
+                linked.Token.ThrowIfCancellationRequested();
+                return internet.GetEnabled()
+                    ? Results.Ok(page)
+                    : Results.Conflict(new { error = "Internet was switched off during the read." });
+            }
+            catch (InternetAccessDisabledException)
+            { return Results.Conflict(new { error = "Internet was switched off during the read." }); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            { return Results.Conflict(new { error = "The source read was stopped or timed out." }); }
+            catch (InvalidGoalResearchRequestException ex)
+            { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or InvalidDataException)
+            { return Results.Json(new { error = "The approved page could not be read as text without following redirects." }, statusCode: 503); }
+        }).RequireDesktopOwner();
     }
 }
