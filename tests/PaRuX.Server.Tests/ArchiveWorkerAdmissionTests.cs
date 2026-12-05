@@ -100,6 +100,32 @@ public sealed class ArchiveWorkerAdmissionTests
     }
 
     [Fact]
+    public async Task Changed_cleanup_identity_discards_and_quarantines_the_gate()
+    {
+        Guid admitted = Guid.NewGuid();
+        Guid reported = admitted;
+        var lease = new TestLease(await MakeOutput())
+        {
+            IdentityProbe = () => reported,
+            Cleanup = (_, _) =>
+            {
+                reported = Guid.NewGuid();
+                return Task.CompletedTask;
+            }
+        };
+        var next = new TestLease(await MakeOutput());
+        var gate = new ArchiveWorkerAdmission();
+
+        var outcome = await gate.AdmitAsync(admitted, lease, default);
+        Assert.Equal(ArchiveWorkerAdmissionStatus.Discarded, outcome.Status);
+        Assert.Empty(outcome.Records);
+        Assert.False(Assert.Single(lease.StopArgs));
+        Assert.Equal(ArchiveWorkerAdmissionStatus.Rejected, (await gate.AdmitAsync(next.Id, next, default)).Status);
+        Assert.Empty(next.StopArgs);
+        Assert.Equal(0, next.OutputGets);
+    }
+
+    [Fact]
     public async Task CancellationWhileCleanupIsPendingSuppressesPreviouslyValidOutput()
     {
         using var owner = new CancellationTokenSource();
@@ -127,7 +153,8 @@ public sealed class ArchiveWorkerAdmissionTests
 
     private sealed class TestLease(Stream stream) : IArchiveWorkerLease
     {
-        public Guid Identity => Id;
+        public Guid Identity => IdentityProbe?.Invoke() ?? Id;
+        internal Func<Guid>? IdentityProbe { get; init; }
         internal Guid Id { get; } = Guid.NewGuid();
         internal List<bool> StopArgs { get; } = [];
         internal int OutputGets { get; private set; }

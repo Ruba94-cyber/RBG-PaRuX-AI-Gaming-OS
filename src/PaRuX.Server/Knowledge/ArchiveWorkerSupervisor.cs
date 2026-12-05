@@ -178,7 +178,7 @@ internal sealed class ArchiveWorkerSupervisor
             finally
             {
                 if (owned is not null)
-                    cleaned = await ConfirmCleanupAsync(owned, identity, stop: !cleanExit, deadline.Token)
+                    cleaned = await ArchiveWorkerAdmission.ConfirmCleanupAsync(owned, identity, stop: !cleanExit, deadline.Token)
                         .ConfigureAwait(false);
             }
 
@@ -254,24 +254,6 @@ internal sealed class ArchiveWorkerSupervisor
         await ArchiveWorkerRequest.WriteAsync(input, bytes, work).ConfigureAwait(false);
         work.ThrowIfCancellationRequested();
         await lease.CompleteRequestAsync(work).ConfigureAwait(false);
-    }
-
-    private static async Task<bool> ConfirmCleanupAsync(IArchiveWorkerDuplexLease lease, Guid identity, bool stop,
-        CancellationToken deadline)
-    {
-        Task? cleanup = null;
-        try
-        {
-            if (deadline.IsCancellationRequested || lease.Identity != identity) return false;
-            cleanup = lease.StopAndDisposeAsync(stop, deadline);
-            await cleanup.WaitAsync(deadline).ConfigureAwait(false);
-            return !deadline.IsCancellationRequested && lease.Identity == identity;
-        }
-        catch (Exception)
-        {
-            if (cleanup is not null) ObserveLateFault(cleanup);
-            return false;
-        }
     }
 
     private static void ObserveLateFault(Task task) =>

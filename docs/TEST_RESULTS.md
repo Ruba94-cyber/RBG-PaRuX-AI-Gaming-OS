@@ -560,3 +560,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `7c04c2a19461913f184d77e42cfa0ceeb012f90b`, the generic restore tested Playnite during staging and moves but not inside the automatic safety backup or after the last move. Two baseline cases reproduced the gaps with Gaming Mode off.
 - The safety copy uses the same live gameplay signal and stops before publishing the unfinished ZIP/manifest. If gameplay is observed after a move, restore stops before or after post-write hashing without claiming a verified restore. The returned local result retains the actual write count and the completed safety backup when it exists. No automatic rollback or transactional snapshot is implied.
 - **43 / 43** source-linked Linux Release cases passed five isolated runs; build had zero warnings/errors. Fixtures used real local backup and restore I/O with controlled gameplay signals. Native Windows, real Playnite, WinUI and full HTTP were **NOT RUN**.
+
+### Archive worker: exact lease required for admission reuse (2026-12-05)
+
+- In a controlled managed lease fixture on `b24685a`, standalone admission discarded the output when the lease identity changed during cleanup, but still opened its gate for a new job. No process or decoder ran.
+- Standalone admission and the supervisor now use one cleanup check: matching lease identity before requesting cleanup and after it completes within its deadline. An unconfirmed cleanup keeps the gate closed, without touching unrelated leases.
+- **22 / 22** scoped, source-linked Linux Release cases passed five isolated runs; build had zero warnings/errors. The tests use inert streams and lifecycle callbacks. The native worker executable, launcher, real 7z decoder boundary and Windows acceptance remain **NOT RUN**.

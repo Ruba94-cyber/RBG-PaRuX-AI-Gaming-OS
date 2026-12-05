@@ -73,20 +73,8 @@ internal sealed class ArchiveWorkerAdmission
             finally
             {
                 using var cleanup = new CancellationTokenSource(_cleanupTimeout);
-                try
-                {
-                    if (lease.Identity == expectedIdentity)
-                    {
-                        await ObserveAsync(lease.StopAndDisposeAsync(stop: !cleanExit, cleanup.Token), cleanup.Token)
-                            .ConfigureAwait(false);
-                        cleanup.Token.ThrowIfCancellationRequested();
-                        cleaned = true;
-                    }
-                }
-                catch (Exception ex) when (IsTransportFailure(ex))
-                {
-                    // A cleanup timeout/failure is not confirmation of containment or exit.
-                }
+                cleaned = await ConfirmCleanupAsync(lease, expectedIdentity, stop: !cleanExit, cleanup.Token)
+                    .ConfigureAwait(false);
             }
 
             // Do not publish canceled, expired, failed, or stale output. Cleanup is independent
@@ -139,13 +127,23 @@ internal sealed class ArchiveWorkerAdmission
         }
     }
 
-    private static async Task ObserveAsync(Task task, CancellationToken cancellationToken)
+    // Both admission paths require the same exact lease before the cleanup
+    // request and again after it completes. Without that proof no gate reopens.
+    internal static async Task<bool> ConfirmCleanupAsync(IArchiveWorkerLease lease, Guid identity, bool stop,
+        CancellationToken deadline)
     {
-        try { await task.WaitAsync(cancellationToken).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        Task? cleanup = null;
+        try
         {
-            ObserveLateFault(task);
-            throw;
+            if (deadline.IsCancellationRequested || lease.Identity != identity) return false;
+            cleanup = lease.StopAndDisposeAsync(stop, deadline);
+            await cleanup.WaitAsync(deadline).ConfigureAwait(false);
+            return !deadline.IsCancellationRequested && lease.Identity == identity;
+        }
+        catch (Exception)
+        {
+            if (cleanup is not null) ObserveLateFault(cleanup);
+            return false;
         }
     }
 
