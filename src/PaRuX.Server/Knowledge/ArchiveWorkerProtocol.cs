@@ -36,6 +36,12 @@ internal static class ArchiveWorkerProtocol
     internal const int MaxPathBytes = 2048;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
+    private const int TerminalPayloadBytes = 2;
+    internal static int MaxTextWireBytes => MaxTotalBytes - Preamble.Length - sizeof(int) - TerminalPayloadBytes;
+
+    internal static int TextPayloadBytes(int memberBytes, int nestedMemberBytes, int textBytes, bool nested) =>
+        2 + (nested ? 3 : 2) * sizeof(int) + memberBytes + nestedMemberBytes + textBytes;
+
     internal static async Task<ArchiveWorkerOutput> ReadAsync(Stream input, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -62,7 +68,7 @@ internal static class ArchiveWorkerProtocol
                 continue;
             }
 
-            if (payload[0] != TerminalKind || payload.Length != 2) throw InvalidOutput();
+            if (payload[0] != TerminalKind || payload.Length != TerminalPayloadBytes) throw InvalidOutput();
             var status = (ArchiveWorkerStatus)payload[1];
             ValidateTerminal(status, staged.Count);
             int trailingBytes = await input.ReadAsync(length.AsMemory(0, 1), cancellationToken).ConfigureAwait(false);
@@ -99,7 +105,7 @@ internal static class ArchiveWorkerProtocol
                 int boundary = path.NestedMember is null ? 0 : 1;
                 if (firstSize + secondSize + boundary > MaxPathBytes) throw InvalidOutput();
                 int textSize = Utf8.GetByteCount(record.Text);
-                int size = 2 + (2 + boundary) * sizeof(int) + firstSize + secondSize + textSize;
+                int size = TextPayloadBytes(firstSize, secondSize, textSize, boundary != 0);
                 total = Charge(total, size);
                 var frame = new byte[sizeof(int) + size];
                 BinaryPrimitives.WriteInt32LittleEndian(frame, size);
@@ -114,7 +120,7 @@ internal static class ArchiveWorkerProtocol
             catch (EncoderFallbackException) { throw InvalidOutput(); }
         }
 
-        _ = Charge(total, 2);
+        _ = Charge(total, TerminalPayloadBytes);
         cancellationToken.ThrowIfCancellationRequested();
         await output.WriteAsync(Preamble, cancellationToken).ConfigureAwait(false);
         foreach (var frame in frames)

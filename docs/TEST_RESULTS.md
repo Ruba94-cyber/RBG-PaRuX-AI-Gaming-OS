@@ -1,3 +1,14 @@
+## 2026-12-05 — Exact PRXA text projection boundaries
+
+The internal archive worker producer and V2 writer now share the exact text
+frame size. Projection reserves only the actual preamble and terminal; the
+logical nested-path boundary remains charged against the path cap, not
+duplicated on the wire. Exact frame/total boundaries preserve eligible text;
+a one-byte overflow still truncates before the oversized record. Four of
+13 cases failed against unchanged source; 13/13 passed in five isolated
+Linux Release runs using the real producer and codec with in-memory records.
+No decoder, child process, launcher, native isolation or production route ran.
+
 ## 2026-12-05 — Gaming cancellation before staged package changes
 
 The staging service now checks cancellation after the final readiness or

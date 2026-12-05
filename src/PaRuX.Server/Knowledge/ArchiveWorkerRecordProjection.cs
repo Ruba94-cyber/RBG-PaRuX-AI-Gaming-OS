@@ -8,11 +8,6 @@ namespace PaRuX.Server.Knowledge;
 /// </summary>
 internal static class ArchiveWorkerRecordProjection
 {
-    // Reserve more than the V2 preamble and terminal consume. Each text-frame estimate below
-    // allows the larger two-member overhead even for one member. The protocol writer still
-    // validates the exact paths, record/encoding limits, framing, and total before emitting bytes.
-    private const int EnvelopeReserve = 32;
-    private const int TwoMemberFrameOverhead = 2 + 3 * sizeof(int);
     private const int MaxSegmentsExamined = 2 * ArchiveWorkerProtocol.MaxRecords;
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -28,7 +23,7 @@ internal static class ArchiveWorkerRecordProjection
         // Existing extractors can report a partial read in Note without setting Truncated.
         // Never carry raw notes/paths or promote a synthesized, unpositioned listing as text.
         bool truncated = document.Truncated || !string.IsNullOrEmpty(document.Note);
-        int remaining = ArchiveWorkerProtocol.MaxTotalBytes - EnvelopeReserve;
+        int remaining = ArchiveWorkerProtocol.MaxTextWireBytes;
         int examined = 0;
         foreach (DocumentSegment segment in document.Segments)
         {
@@ -64,9 +59,13 @@ internal static class ArchiveWorkerRecordProjection
             return false;
         try
         {
-            int nestedBytes = nested is null ? 0 : 1 + Utf8.GetByteCount(nested);
-            int pathBytes = Utf8.GetByteCount(member) + nestedBytes;
-            int payload = TwoMemberFrameOverhead + pathBytes + Utf8.GetByteCount(text);
+            int firstBytes = Utf8.GetByteCount(member);
+            int nestedBytes = nested is null ? 0 : Utf8.GetByteCount(nested);
+            // The logical path charges one unit for nesting, but wire framing already
+            // represents nesting via the member count and distinct length fields.
+            int pathBytes = firstBytes + nestedBytes + (nested is null ? 0 : 1);
+            int payload = ArchiveWorkerProtocol.TextPayloadBytes(firstBytes, nestedBytes,
+                Utf8.GetByteCount(text), nested is not null);
             if (pathBytes > ArchiveWorkerProtocol.MaxPathBytes || payload > ArchiveWorkerProtocol.MaxFrameBytes ||
                 payload + sizeof(int) > remaining)
                 return false;
