@@ -1356,5 +1356,75 @@
     "review_commit": "a792aec70d15f239d36db8ee00941375f9959287",
     "evidence": "The security review records scoped current managed Core and Android findings for exact dependency graphs. It does not cover WinUI, resolved native Windows artifacts, reachability or all prior remediation items.",
     "next_action": "Generate artifact-bound dependency/notice inventories and verify each SEC-F01 through F06 remediation against the current supported release scope."
+  },
+  {
+    "id": "AUD-20261201-bdb2b13ab2e80d0d",
+    "status": "OPEN",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "The current Core checks the exact Corporate CPU model path and recalculates RAM admission after failed Vulkan (PRX-CORP-EXACT-MODEL and PRX-COR-006b). These cover only part of the old lease/reclaim/PID claim, not the historical MSIX installation or the native owner-process race.",
+    "next_action": "Use the current supported Corporate package for low-memory explicit model routing, indexed retrieval and process-generation checks; map packaging scope to PRX-PKG-001 without treating historical MSIX as current acceptance."
+  },
+  {
+    "id": "AUD-20261201-a68b01d61de8efa5",
+    "status": "BLOCKED",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "CorporateFirstRun selection and Core now distinguish the damaged/missing pinned starter from optional import (PRX-COR-PINNED-STARTER). Readiness and selection fixtures are Linux, not a clean installed app or actual first-run handoff.",
+    "next_action": "Run the exact Corporate zip on a clean, offline non-admin Windows host including no/starter model and canceled hidden workspace transitions; link the package run to PRX-COR-002."
+  },
+  {
+    "id": "AUD-20261201-335306ea10d1ba81",
+    "status": "BLOCKED",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "WorkspaceNavigationOrder has a Corporate-only Document Search entry and filters workspace options by setup. PRX-UX-003 covers source-linked keyboard navigation logic, not real input focus, Scaling or multi-profile screenshots.",
+    "next_action": "Validate Corporate, AI-only and Gaming-only navigation with WinUI/FlaUI at 125/150/200 percent, specifically on a 13-inch Windows display and with a controller."
+  },
+  {
+    "id": "AUD-20261201-efa0b89589c65163",
+    "status": "BLOCKED",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "SettingsView exposes Model Downloads, while PRX-COR-002a describes and checks a strict exact-package test wrapper. Presence of those paths and prior managed memory tests does not establish restricted-PC model import, no-egress or inference timing.",
+    "next_action": "Use an IT-approved real offline transfer, clean exact ZIP and CPU-only Windows run. Measure ZIP/RSS/TTFT, verify normal model use, and verify disallowed egress remains blocked."
+  },
+  {
+    "id": "AUD-20261201-8d7394300080c467",
+    "status": "OPEN",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "KnowledgeIndex still uses the SQLite json_each source allowlist and DocumentSourcePicker is present. The 30,000-page corpus test under PRX-COR-008 counts pages in a PDF, not independent sources, and the 01216211 picker regression is not a scaling benchmark.",
+    "next_action": "Measure readiness and scoped top-k correctness with 1,000–10,000 distinct sources, then exercise picker paging on the verified Corporate Windows package."
+  },
+  {
+    "id": "AUD-20261201-c0b875ca6df6a0d5",
+    "status": "BLOCKED",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "ServerState explicitly calls LocalFileProtection before publishing Corporate token state, and PRX-COR-009 records ordering and volume refusal logic. The Linux tests do not establish native ACL/reparse behavior.",
+    "next_action": "On disposable Windows storage, verify current-user and second-account access, NTFS and refusal on unsupported FAT/exFAT or reparse paths; then bind evidence to PRX-COR-009 and PRX-COR-002."
+  },
+  {
+    "id": "AUD-20261201-412e92a9f0801ac8",
+    "status": "BLOCKED",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "The local Windows validator reserves separate FlaUI suite evidence; PRX-QA-001b records platform refusal and Linux discovery only. Current docs/release-evidence.json still has no candidate SHA or final WinUI regression receipt.",
+    "next_action": "Use one isolated interactive Windows desktop for the exact release candidate, disallow shared session interference, and retain the full FlaUI receipt plus any intermittent failures."
+  },
+  {
+    "id": "AUD-20261201-7eaa38e81795a5d7",
+    "status": "BLOCKED",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "WindowsCodingSandbox and AppContainerChatCodeLauncher remain implementation surfaces. The updated AppContainer evidence verifier requires exact results, not missing/skipped substitutions (56931bf7). No matching native run was provided.",
+    "next_action": "Run exact AppContainer smoke checks on authorized disposable Windows with inert approved coding tasks; merge into PRX-QA-001b only with actual suite evidence."
+  },
+  {
+    "id": "AUD-20261201-6c0c4644ab14cf24",
+    "status": "BLOCKED",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "VulkanDeviceSelector retains standard ranking; 093d935a adds distinct current Corporate adapter binding with managed fixtures only. The historical GPU run does not cover current installed binaries or the remaining hardware list.",
+    "next_action": "On reference Windows hardware verify NVIDIA CUDA, Vulkan and eGPU reattach, then collect separate Playnite, real game, microphone/controller/TV and MSI evidence against the same candidate."
+  },
+  {
+    "id": "AUD-20261201-54d84b849fa70f6a",
+    "status": "OPEN",
+    "review_commit": "093d935a2b636ca200faf5e34aa8cd5810f47a23",
+    "evidence": "Current fresh graph publication retains per-source ownership receipts, while immutable staged payload and unrelated-topology refusal are prerequisites, not safe live replacement or cross-worktree cache reuse.",
+    "next_action": "Keep reuse open: prove ownership, commit and current worktree inputs, preserve owner changes and independent durable receipts, then measure equivalent-index benefit. No 25-second savings claim."
   }
 ]
