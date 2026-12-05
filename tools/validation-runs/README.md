@@ -127,8 +127,10 @@ scope with a pinned [Coverlet console](https://www.nuget.org/packages/coverlet.c
 Run `python3 tools/validation-runs/check-branch-coverage.py <coverage.xml>`
 to check the default 90% branch target from covered/total counts. The displayed
 percentage is truncated to two decimal places, the verdict uses exact integer
-counts, and the JSON includes the SHA-256 of the input bytes. This check
-does not identify the instrumented source or certify test success: pair it with
+counts, and the JSON includes the SHA-256 of the input bytes. Use
+`--require-branch-details` to verify that the original Coverlet method lines
+add up to the report totals, as the release dashboard requires. Without it,
+summary-only counts are diagnostic. This check does not identify the instrumented source or certify test success: pair it with
 an exact source revision, instrumentation scope, and passing TRX evidence.
 Keep raw results local; paths and test details may be sensitive.
 

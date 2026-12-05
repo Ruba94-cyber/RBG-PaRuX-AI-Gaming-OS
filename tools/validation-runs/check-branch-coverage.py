@@ -8,10 +8,38 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
 
 
-def evaluate(cobertura, minimum=90):
+BRANCH_FRACTION = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,12})?% \(([0-9]{1,12})/([0-9]{1,12})\)")
+
+
+def verify_method_branch_counts(report, covered, total):
+    """Recount the pinned Coverlet reporter's detailed method rows once."""
+    current_covered = current_total = 0
+    # Coverlet also copies method lines into class-level summaries. Summing
+    # both representations would double the denominator and numerator.
+    for line in report.iterfind("packages/package/classes/class/methods/method/lines/line"):
+        branch = line.get("branch", "").lower()
+        fraction = line.get("condition-coverage")
+        if branch == "false" and fraction is None:
+            continue
+        match = BRANCH_FRACTION.fullmatch(fraction or "")
+        if branch != "true" or match is None:
+            raise ValueError("invalid Cobertura method-level branch counts")
+        hit, count = map(int, match.groups())
+        if not 0 <= hit <= count or not 0 < count:
+            raise ValueError("invalid Cobertura method-level branch counts")
+        current_covered += hit
+        current_total += count
+        if current_covered > covered or current_total > total:
+            raise ValueError("Cobertura method-level branch counts do not match report totals")
+    if (current_covered, current_total) != (covered, total):
+        raise ValueError("Cobertura method-level branch counts do not match report totals")
+
+
+def evaluate(cobertura, minimum=90, *, require_branch_details=False):
     if type(minimum) is not int or not 1 <= minimum <= 100:
         raise ValueError("the threshold must be a whole percentage from 1 to 100")
     if len(cobertura) > 16 * 1024 * 1024:
@@ -32,12 +60,15 @@ def evaluate(cobertura, minimum=90):
         raise ValueError("invalid Cobertura evidence") from error
     if not 0 < total or not 0 <= covered <= total:
         raise ValueError("invalid or empty branch denominator")
+    if require_branch_details:
+        verify_method_branch_counts(report, covered, total)
     # Report a lower bound at two decimals; never show the threshold for a
     # failure, or 100% for incomplete coverage. Use exact integer arithmetic.
     hundredths = covered * 10_000 // total
     return {
         "reportSha256": sha256(cobertura).hexdigest(),
         "scope": "numeric branch coverage only",
+        "branchDetails": "MATCHED METHOD COUNTS" if require_branch_details else "NOT CHECKED",
         "branchesCovered": covered,
         "branchesTotal": total,
         "percent": f"{hundredths // 100}.{hundredths % 100:02d}",
@@ -50,10 +81,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cobertura", type=Path)
     parser.add_argument("--minimum", type=int, default=90)
+    parser.add_argument("--require-branch-details", action="store_true",
+                        help="Require Coverlet method lines to match the report counters")
     args = parser.parse_args()
     try:
         with args.cobertura.open("rb") as source:
-            result = evaluate(source.read(16 * 1024 * 1024 + 1), args.minimum)
+            result = evaluate(source.read(16 * 1024 * 1024 + 1), args.minimum,
+                              require_branch_details=args.require_branch_details)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

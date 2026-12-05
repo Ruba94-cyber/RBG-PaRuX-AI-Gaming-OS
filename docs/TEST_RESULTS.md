@@ -618,3 +618,8 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - Based on `895cd077`, the shared sync/preview/choice inventory refuses to infer absence from a truncated directory scan. The limits are 100 local and 200 mirror manifest entries, including incomplete entries. At the limit an existing pair can still be counted as already present; new pairs are not published past the capacity observed for this run.
 - Four ordinary filesystem baseline failures were observed for overflow or full destinations. The fixed, source-linked Linux Release selection passed 41/41 in five isolated runs, including both directions, the last free slot, and existing conflict review tests. The build had zero warnings or errors in that selection.
 - An external writer's later additions are not part of this bounded inventory. This is not a cross-PC quota guarantee, real NAS/Windows validation, or a full HTTP suite pass.
+
+## 2026-12-05: exact branch counts must have detailed evidence
+
+- At `ffb925d` a summary-only Cobertura XML with matching digest and 9/10 counters satisfied candidate coverage in a synthetic dashboard fixture. The dashboard now recounts the original Coverlet method lines, ignoring their class-level copies. Missing details or discrepant fractions cannot satisfy the gate.
+- 35 focused offline Python tests passed, including dashboard and numeric reporting boundaries. This does not measure new coverage or certify instrumentation scope, test execution or a candidate. The historical Linux diagnostics remain separate.

@@ -16,6 +16,33 @@ def report(covered, total):
 
 
 class BranchCoverageEvidenceTests(unittest.TestCase):
+    def test_method_details_recount_exact_counts_without_double_counting_the_class_summary(self):
+        lines = (
+            '<line number="1" branch="True" condition-coverage="100% (8/8)"/>'
+            '<line number="2" branch="True" condition-coverage="50% (1/2)"/>'
+            '<line number="3" branch="False"/>'
+        )
+        data = (
+            '<coverage branches-covered="9" branches-valid="10">'
+            '<packages><package><classes><class><methods><method><lines>'
+            + lines + '</lines></method></methods><lines>' + lines +
+            '</lines></class></classes></package></packages></coverage>'
+        ).encode()
+        receipt = CHECKER.evaluate(data, require_branch_details=True)
+        self.assertEqual("PASS", receipt["status"])
+        self.assertEqual("MATCHED METHOD COUNTS", receipt["branchDetails"])
+        for old, new in ((b"(1/2)", b"(0/2)"), (b"(1/2)", b"(1/0)"), (b"(1/2)", b"(1/3)"),
+                         (b"50% (1/2)", b"50%"), (b'branch="True"', b'branch="False"'),
+                         (b"branches-valid=\"10\"", b"branches-valid=\"12\"")):
+            with self.subTest(old=old, new=new), self.assertRaisesRegex(ValueError, "method-level branch counts"):
+                CHECKER.evaluate(data.replace(old, new, 1), require_branch_details=True)
+
+    def test_unrecounted_summary_remains_an_explicit_diagnostic_only(self):
+        data = report(9, 10)
+        self.assertEqual("NOT CHECKED", CHECKER.evaluate(data)["branchDetails"])
+        with self.assertRaisesRegex(ValueError, "method-level branch counts"):
+            CHECKER.evaluate(data, require_branch_details=True)
+
     def test_exact_threshold(self):
         actual = CHECKER.evaluate(report(900, 1000))
         self.assertEqual(actual["status"], "PASS")

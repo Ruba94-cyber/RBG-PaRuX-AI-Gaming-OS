@@ -42,7 +42,11 @@ the candidate's full `commit`, an inspectable `evidence` reference for the revie
 critical scope, and `reportSha256`, the lower-case SHA-256 of the original Cobertura
 XML. Supply that unchanged report with `--critical-coverage-report`. A missing
 report blocks the gate; wrong bytes, invalid XML or mismatched branch counts are
-invalid evidence. An exact ratio below 90% fails; rounding cannot pass it.
+invalid evidence. Candidate validation also recounts the integer branch fractions
+from the individual method lines in the [pinned Coverlet reporter](https://github.com/coverlet-coverage/coverlet/blob/v10.1.0/src/coverlet.core/Reporters/CoberturaReporter.cs).
+A summary-only XML cannot satisfy the gate, even with matching bytes and totals.
+This checks internal consistency, not the authenticity of the producer or coverage
+scope. An exact ratio below 90% fails; rounding cannot pass it.
 The optional `linuxDiagnostics` section shows actual development runs with
 their own commits and counts. It does not fill candidate coverage, count
 toward candidate gates or certify a native result, even on the same SHA.

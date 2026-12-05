@@ -15,7 +15,13 @@ SHA = "1" * 40
 
 
 def coverage_fixture(covered=9, total=10):
-    return f'<coverage branches-covered="{covered}" branches-valid="{total}"/>'.encode()
+    return (
+        f'<coverage branches-covered="{covered}" branches-valid="{total}">'
+        '<packages><package name="Fixture"><classes><class name="Core" filename="Core.cs">'
+        '<methods><method name="Check" signature="()"><lines>'
+        f'<line number="1" hits="1" branch="True" condition-coverage="90% ({covered}/{total})"/>'
+        '</lines></method></methods></class></classes></package></packages></coverage>'
+    ).encode()
 
 
 
@@ -95,6 +101,7 @@ class ReadinessDashboardTests(unittest.TestCase):
         result = self.run_ledger_cli(encoded, catalog, expected)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(expected, json.loads(result.stdout)["reviewedScopeSha256"])
+        self.assertEqual("MATCHED METHOD COUNTS", json.loads(result.stdout)["criticalBranchCoverage"]["branchDetails"])
         changed = {**catalog, "checks": list(reversed(catalog["checks"]))}
         result = self.run_ledger_cli(encoded, changed, expected)
         self.assertEqual(2, result.returncode)
@@ -123,6 +130,14 @@ class ReadinessDashboardTests(unittest.TestCase):
                 result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger), coverage=data)
                 self.assertEqual(2, result.returncode)
                 self.assertIn(problem, result.stderr)
+
+    def test_candidate_rejects_summary_only_xml_even_when_hash_and_counts_match(self):
+        ledger = complete()
+        data = b'<coverage branches-covered="9" branches-valid="10"/>'
+        ledger["criticalBranchCoverage"]["reportSha256"] = hashlib.sha256(data).hexdigest()
+        result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger), coverage=data)
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn("method-level branch counts", result.stderr)
 
     def test_an_original_report_without_candidate_binding_cannot_be_credited(self):
         ledger = complete()

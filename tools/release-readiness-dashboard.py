@@ -145,11 +145,12 @@ def candidate_coverage(record, candidate, coverage_bytes):
     if hashlib.sha256(coverage_bytes).hexdigest() != expected:
         raise ValueError("coverage report SHA-256 does not match the candidate ledger")
     checker = runpy.run_path(str(Path(__file__).with_name("validation-runs") / "check-branch-coverage.py"))
-    actual = checker["evaluate"](coverage_bytes, MINIMUM_CRITICAL_BRANCH_PERCENT)
+    actual = checker["evaluate"](coverage_bytes, MINIMUM_CRITICAL_BRANCH_PERCENT, require_branch_details=True)
     if (actual["branchesCovered"], actual["branchesTotal"]) != (computed["covered"], computed["total"]):
         raise ValueError("coverage report branch counts do not match the candidate ledger")
     return {**computed, "status": actual["status"], "percent": float(actual["percent"]),
-            "reportSha256": expected, "reportBinding": "MATCHED SUPPLIED REPORT"}
+            "reportSha256": expected, "reportBinding": "MATCHED SUPPLIED REPORT",
+            "branchDetails": actual["branchDetails"]}
 
 
 
