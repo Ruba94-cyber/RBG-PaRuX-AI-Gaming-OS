@@ -60,6 +60,66 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertIn(phrase, result["error"])
         self.assertNotIn("pairs", result)
 
+    def bind_receipts(self):
+        tool = "d" * 64
+        self.data.update(version=2, presentmon_sha256=tool, duration_seconds=45)
+        for i, pair in enumerate(self.data["pairs"]):
+            for offset, role in enumerate(("baseline", "parux")):
+                record = pair[role]
+                pid = 101 + 2 * i + offset
+                run = self.root / ("presentmon-" + f"{pid:032x}")
+                run.mkdir()
+                csv_file = run / "capture.csv"
+                (self.root / record["path"]).rename(csv_file)
+                record["path"] = csv_file.relative_to(self.root).as_posix()
+                receipt = {"schemaVersion": 1, "status": "CAPTURED", "captureProfile": CONTEXT["capture_profile"],
+                           "metric": "application-present FPS input only, not displayed FPS",
+                           "targetProcessId": pid, "requestedDurationSeconds": 45, "outputFolder": run.name,
+                           "capture": {"path": "capture.csv", "sizeBytes": csv_file.stat().st_size,
+                                       "sha256": record["sha256"]},
+                           "presentMonSha256": tool, "performanceAcceptance": "NOT RUN"}
+                (run / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+        return (self.root / self.data["pairs"][0]["baseline"]["path"]).with_name("receipt.json")
+
+    def test_receipt_bound_comparison_reports_exact_receipt_digest(self):
+        receipt = self.bind_receipts()
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual("MATCHED SUPPLIED RECEIPTS", result["capture_receipt_binding"])
+        self.assertEqual("d" * 64, result["declared_presentmon_sha256"])
+        self.assertEqual(45, result["requested_duration_seconds"])
+        self.assertEqual(hashlib.sha256(receipt.read_bytes()).hexdigest(),
+                         result["pairs"][0]["baseline"]["receipt_sha256"])
+        self.assertIn("unverified", result["scope"])
+
+    def test_old_manifest_remains_unbound_diagnostic(self):
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual("NOT SUPPLIED", result["capture_receipt_binding"])
+
+    def test_version_two_rejects_missing_or_different_tool_and_duration_receipts(self):
+        path = self.bind_receipts()
+        original = json.loads(path.read_text())
+        for change in ({"presentMonSha256": "e" * 64}, {"requestedDurationSeconds": 46}):
+            with self.subTest(change=change):
+                path.write_text(json.dumps(original | change), encoding="utf-8")
+                self.assert_invalid("tool or requested duration differs")
+        path.unlink()
+        self.assert_invalid("receipt missing")
+
+    def test_receipt_must_match_process_folder_and_csv_bytes(self):
+        path = self.bind_receipts()
+        original = json.loads(path.read_text())
+        for change, expected in (
+            ({"targetProcessId": 999}, "process does not match"),
+            ({"outputFolder": "presentmon-" + "0" * 32}, "invalid PresentMon capture receipt"),
+            ({"capture": original["capture"] | {"sizeBytes": 1}}, "exact CSV bytes"),
+            ({"capture": original["capture"] | {"sha256": "a" * 64}}, "exact CSV bytes"),
+        ):
+            with self.subTest(change=change):
+                path.write_text(json.dumps(original | change), encoding="utf-8")
+                self.assert_invalid(expected)
+
     def test_exact_fps_counts_all_presents_and_ignores_first_interval(self):
         role = self.data["pairs"][0]["baseline"]
         self.capture(role, duration=32, first="4000")

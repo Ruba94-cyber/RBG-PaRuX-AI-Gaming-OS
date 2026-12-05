@@ -36,6 +36,20 @@ scenario, then pass their declared conditions and exact file hashes to
 measure displayed frames or attest the driver, settings, source, thermal
 conditions, device, or the benchmark target.
 
+### Match each run to its capture receipt
+
+For a candidate comparison, retain each original `presentmon-<id>` folder
+with both `capture.csv` and `receipt.json`. Use the version 2 evaluator manifest:
+set `"version": 2`, add `"presentmon_sha256"` with the independently trusted
+tool digest and `"duration_seconds"` with the common requested capture length.
+Point every pair entry to its original relative `presentmon-<id>/capture.csv`,
+as well as supplying the CSV SHA-256 and the capture context. The evaluator
+checks the adjacent receipt against the CSV bytes, observed target PID, tool
+digest and requested duration; it prints each matched receipt hash.
+Version 1 without receipts remains diagnostic and reports `NOT SUPPLIED`.
+A receipt match does not prove which hardware, game build or PaRuX session
+actually produced the files.
+
 ### Evaluator evidence stability
 
 The paired evaluator (`feff8925`) keeps the strict less-than-two-percent

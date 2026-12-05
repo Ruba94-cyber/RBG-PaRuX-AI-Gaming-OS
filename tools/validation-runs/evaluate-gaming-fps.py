@@ -21,6 +21,10 @@ Manifest version 1 (every capture repeats its exact declared context; 5–20 pai
     "parux": {"path": "runs/parux-01.csv", "sha256": "<64 hex digits>", "context": {...}}
   }]
 }
+Manifest version 2 additionally requires presentmon_sha256 and duration_seconds
+at the top level, and matches each capture to its adjacent original receipt.json.
+Version 1 remains usable for diagnostics but supplies no capture receipt evidence.
+
 Paths are manifest-relative regular .csv files, not aliases; hashes and file identities cannot
 repeat. Optional swap_chain is per capture, because addresses are not stable across processes.
 Use the official PresentMon console's --v1_metrics output with a single target process and
@@ -50,6 +54,7 @@ SCHEMA_COLUMNS = ("application", "processid", "swapchainaddress", "msbetweenpres
 CONTEXT_KEYS = {"scenario", "hardware", "driver", "preset", "resolution", "application", "capture_profile"}
 MAX_MANIFEST = 128 * 1024
 MAX_CSV = 16 * 1024 * 1024
+MAX_RECEIPT = 16 * 1024
 MAX_ROWS = 300_000
 MAX_COLUMNS = 128
 MIN_INTERVALS = 120
@@ -62,6 +67,7 @@ CHAIN = re.compile(r"(?:0x)?[a-fA-F0-9]{1,16}\Z", re.IGNORECASE)
 INTERVAL = re.compile(r"[0-9]{1,8}(?:\.[0-9]{1,9})?\Z")
 PAIR_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\Z")
 PID = re.compile(r"[0-9]{1,10}\Z")
+RUN_FOLDER = re.compile(r"presentmon-[a-f0-9]{32}\Z")
 RESOLUTION = re.compile(r"[1-9][0-9]{1,4}x[1-9][0-9]{1,4}\Z")
 
 
@@ -184,7 +190,38 @@ def decode_csv(data, application, chosen):
     return {"process_id": pid, "swap_chain": hex(chain), "intervals": intervals, "duration_ms": elapsed}
 
 
-def identify_capture(root, capture, used_paths, used_hashes, used_files):
+def match_receipt(path, capture_digest, capture_size, process_id, expected_tool, expected_duration):
+    # The receipt emitted by the capture helper is adjacent to capture.csv.
+    # Matching the local declaration does not authenticate the evidence origin.
+    require(path.name == "capture.csv" and RUN_FOLDER.fullmatch(path.parent.name),
+            "version 2 requires original PresentMon run folder layout")
+    try:
+        data, _ = file_bytes(path.with_name("receipt.json"), MAX_RECEIPT)
+        receipt = json.loads(data.decode("utf-8-sig"), object_pairs_hook=strict_object)
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise InvalidEvidence("capture receipt missing, unreadable or malformed") from error
+    fields(receipt, {"schemaVersion", "status", "captureProfile", "metric", "targetProcessId",
+                     "requestedDurationSeconds", "outputFolder", "capture", "presentMonSha256",
+                     "performanceAcceptance"})
+    require(type(receipt["schemaVersion"]) is int and receipt["schemaVersion"] == 1
+            and receipt["status"] == "CAPTURED" and receipt["performanceAcceptance"] == "NOT RUN"
+            and receipt["captureProfile"] == "presentmon-v1-all-presents"
+            and receipt["metric"] == "application-present FPS input only, not displayed FPS"
+            and receipt["outputFolder"] == path.parent.name, "invalid PresentMon capture receipt")
+    require(receipt["presentMonSha256"] == expected_tool
+            and type(receipt["requestedDurationSeconds"]) is int
+            and receipt["requestedDurationSeconds"] == expected_duration, "capture receipt tool or requested duration differs")
+    require(type(receipt["targetProcessId"]) is int and receipt["targetProcessId"] == process_id,
+            "capture receipt process does not match CSV")
+    capture = receipt["capture"]
+    fields(capture, {"path", "sizeBytes", "sha256"})
+    require(capture["path"] == path.name and type(capture["sizeBytes"]) is int
+            and capture["sizeBytes"] == capture_size and capture["sha256"] == capture_digest,
+            "capture receipt does not match exact CSV bytes")
+    return hashlib.sha256(data).hexdigest()
+
+
+def identify_capture(root, capture, used_paths, used_hashes, used_files, receipt_context):
     fields(capture, {"path", "sha256", "context"}, {"swap_chain"})
     context = capture["context"]
     fields(context, CONTEXT_KEYS)
@@ -206,7 +243,11 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files):
     used_hashes.add(digest)
     used_files.add(identity)
     chosen = chain_value(capture["swap_chain"]) if "swap_chain" in capture else None
-    return {"path": capture["path"], "sha256": digest, **decode_csv(data, context["application"], chosen)}
+    metrics = decode_csv(data, context["application"], chosen)
+    result = {"path": capture["path"], "sha256": digest, **metrics}
+    if receipt_context is not None:
+        result["receipt_sha256"] = match_receipt(path, digest, len(data), metrics["process_id"], *receipt_context)
+    return result
 
 
 def evaluate(manifest):
@@ -223,8 +264,16 @@ def evaluate_exact(manifest):
     require(stat.S_ISREG(source.stat().st_mode), "manifest must be a regular file")
     data, _ = file_bytes(source, MAX_MANIFEST)
     obj = json.loads(data.decode("utf-8-sig"), object_pairs_hook=strict_object)
-    fields(obj, {"version", "source_commit", "parux_artifact_sha256", "pairs"})
-    require(type(obj["version"]) is int and obj["version"] == 1, "unsupported manifest version")
+    base_fields = {"version", "source_commit", "parux_artifact_sha256", "pairs"}
+    version = obj.get("version") if isinstance(obj, dict) else None
+    require(type(version) is int and version in (1, 2), "unsupported manifest version")
+    fields(obj, base_fields if version == 1 else base_fields | {"presentmon_sha256", "duration_seconds"})
+    receipt_context = None
+    if version == 2:
+        tool, duration = obj["presentmon_sha256"], obj["duration_seconds"]
+        require(isinstance(tool, str) and HEX64.fullmatch(tool)
+                and type(duration) is int and 30 <= duration <= 180, "invalid PresentMon tool or requested duration")
+        receipt_context = (tool.lower(), duration)
     commit, digest = obj["source_commit"], obj["parux_artifact_sha256"]
     require(isinstance(commit, str) and HEX40.fullmatch(commit), "invalid PaRuX source commit")
     require(isinstance(digest, str) and HEX64.fullmatch(digest), "invalid PaRuX candidate artifact digest")
@@ -243,12 +292,12 @@ def evaluate_exact(manifest):
         try:
             for role in ("baseline", "parux"):
                 capture = pair[role]
-                metrics = identify_capture(source.parent, capture, used_paths, used_hashes, used_files)
+                metrics = identify_capture(source.parent, capture, used_paths, used_hashes, used_files, receipt_context)
                 if context is None:
                     context = capture["context"]
                 require(capture["context"] == context, "declared capture context does not match the experiment")
                 captures.append(metrics)
-        except (InvalidEvidence, OSError, UnicodeError, csv.Error, RuntimeError) as error:
+        except (ValueError, OSError, UnicodeError, csv.Error, RuntimeError) as error:
             reason = str(error) if isinstance(error, InvalidEvidence) else "capture unreadable or malformed"
             raise InvalidEvidence(f"{name}: {reason}") from error
         base, parux = captures
@@ -268,6 +317,9 @@ def evaluate_exact(manifest):
     verdict = "PASS" if all(item["status"] == "PASS" for item in results) else "FAIL"
     return {"status": verdict, "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
             "scope": "provided digest-matched captures only; build identity, provenance and capture conditions are unverified owner declarations",
+            "capture_receipt_binding": "MATCHED SUPPLIED RECEIPTS" if receipt_context else "NOT SUPPLIED",
+            **({"declared_presentmon_sha256": receipt_context[0], "requested_duration_seconds": receipt_context[1]}
+               if receipt_context else {}),
             "declared_source_commit": commit.lower(), "declared_parux_artifact_sha256": digest.lower(),
             "declared_matching_context": context, "pairs": results}
 
