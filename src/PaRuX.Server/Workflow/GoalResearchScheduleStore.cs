@@ -11,10 +11,9 @@ internal sealed record GoalResearchScheduleState(
     [property: JsonRequired] int Schema, [property: JsonRequired] string Revision, [property: JsonRequired] bool Enabled,
     [property: JsonRequired] DateTimeOffset? NextDueUtc, [property: JsonRequired] GoalResearchRunClaim? ActiveRun,
     [property: JsonRequired] GoalResearchRunOutcome? LastOutcome);
-internal sealed record ClaimedGoalResearchRun(GoalResearchScopeApproval Approval, GoalResearchRunClaim Claim);
 
-/// <summary>Private recurring schedule and claim journal. Does not dispatch I/O or recover an
-/// orphaned claim: completion and recovery require proof of exact run ownership.</summary>
+/// <summary>Private recurring schedule and claim journal. A live filesystem lease ties
+/// completion and orphan recovery to the exact run; this store does not dispatch work.</summary>
 internal sealed class GoalResearchScheduleStore
 {
     private const int Schema = 1;
@@ -55,16 +54,41 @@ internal sealed class GoalResearchScheduleStore
     internal ClaimedGoalResearchRun? TryClaim(string revision) =>
         WithSchedule<ClaimedGoalResearchRun?>(revision, create: false, (approval, state) =>
         {
+            if (state is null) return null;
             var now = _clock.GetUtcNow();
-            if (state is not { Enabled: true, ActiveRun: null, NextDueUtc: { } due } || now < due)
-                return null;
-            var claim = new GoalResearchRunClaim(revision, Guid.NewGuid(), now);
-            // Collapse missed slots into one claim. Persist before returning any scope to run.
-            Write(state with { ActiveRun = claim, NextDueUtc = now.AddMinutes(approval.IntervalMinutes), LastOutcome = null });
-            return new(approval, claim);
+            bool due = state.Enabled && state.NextDueUtc <= now;
+            if (!due && state.ActiveRun is null) return null;
+
+            // Unlike the short state lock, this separate lease stays open during the entire
+            // operation (including cleanup). Never remove it, even when pausing a schedule.
+            string executionPath = Path.Combine(_directory, revision + ".running");
+            IsRegularFile(executionPath);
+            FileStream? execution = new(executionPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            try
+            {
+                if (state.ActiveRun is not null)
+                {
+                    // The previous run may have issued requests. Record interruption; do not
+                    // retry its slot or start a catch-up run on recovery.
+                    Write(state with
+                    {
+                        ActiveRun = null,
+                        LastOutcome = GoalResearchRunOutcome.Interrupted,
+                        NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
+                    });
+                    return null;
+                }
+
+                var claim = new GoalResearchRunClaim(revision, Guid.NewGuid(), now);
+                var run = new ClaimedGoalResearchRun(this, approval, claim, execution);
+                Write(state with { ActiveRun = claim, NextDueUtc = now.AddMinutes(approval.IntervalMinutes), LastOutcome = null });
+                execution = null; // Ownership is transferred only after durable publication.
+                return run;
+            }
+            finally { execution?.Dispose(); }
         });
 
-    internal bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome)
+    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome)
     {
         if (!Enum.IsDefined(outcome)) throw new ArgumentOutOfRangeException(nameof(outcome));
         return WithSchedule(claim.Revision, create: false, (_, state) =>
@@ -73,6 +97,33 @@ internal sealed class GoalResearchScheduleStore
             Write(state with { ActiveRun = null, LastOutcome = outcome });
             return true;
         });
+    }
+
+    /// <summary>Hold through all work and cleanup, then record the outcome. Disposing
+    /// without an outcome makes the journal eligible for interrupted recovery.</summary>
+    internal sealed class ClaimedGoalResearchRun(GoalResearchScheduleStore owner, GoalResearchScopeApproval approval,
+        GoalResearchRunClaim claim, FileStream execution) : IDisposable
+    {
+        private FileStream? _execution = execution;
+        private readonly object _gate = new();
+
+        internal GoalResearchScopeApproval Approval { get; } = approval;
+        internal GoalResearchRunClaim Claim { get; } = claim;
+
+        internal bool TryComplete(GoalResearchRunOutcome outcome)
+        {
+            lock (_gate)
+                return _execution is not null && owner.TryComplete(Claim, outcome);
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                _execution?.Dispose();
+                _execution = null;
+            }
+        }
     }
 
     private T WithSchedule<T>(string revision, bool create,

@@ -43,11 +43,11 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         Assert.Equal(due, Open().SetEnabled(revision, true).NextDueUtc);
         Assert.Null(Open().TryClaim(revision));
         _clock.Now = due;
-        var run = Open().TryClaim(revision)!;
+        using var run = Open().TryClaim(revision)!;
         Assert.Equal(due, run.Claim.ClaimedUtc);
         Assert.Equal(revision, run.Approval.Revision);
         Assert.Equal(due.AddHours(1), Open().Read(revision)!.NextDueUtc);
-        Assert.Null(Open().TryClaim(revision));
+        Assert.Throws<IOException>(() => Open().TryClaim(revision));
     }
 
     [Fact]
@@ -56,18 +56,22 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         var revision = Approve().Revision;
         Open().SetEnabled(revision, true);
         _clock.Now = _clock.Now.AddDays(5);
-        var run = Open().TryClaim(revision)!;
+        using var run = Open().TryClaim(revision)!;
         Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
         Assert.Equal(_clock.Now.AddHours(1), Open().Read(revision)!.NextDueUtc);
         _clock.Now = _clock.Now.AddDays(2);
-        Assert.Null(Open().TryClaim(revision));
-        Assert.False(Open().TryComplete(run.Claim with { RunId = Guid.NewGuid() }, GoalResearchRunOutcome.Completed));
-        Assert.False(Open().TryComplete(run.Claim with { ClaimedUtc = run.Claim.ClaimedUtc.AddSeconds(1) }, GoalResearchRunOutcome.Completed));
+        Assert.Throws<IOException>(() => Open().TryClaim(revision));
         Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
-        Assert.True(Open().TryComplete(run.Claim, GoalResearchRunOutcome.Interrupted));
+        run.Dispose();
+        Assert.Null(Open().TryClaim(revision));
         Assert.Equal(GoalResearchRunOutcome.Interrupted, Open().Read(revision)!.LastOutcome);
-        Assert.False(Open().TryComplete(run.Claim, GoalResearchRunOutcome.Completed));
-        Assert.NotEqual(run.Claim.RunId, Open().TryClaim(revision)!.Claim.RunId);
+        Assert.Null(Open().TryClaim(revision));
+        Assert.False(run.TryComplete(GoalResearchRunOutcome.Completed));
+        _clock.Now = _clock.Now.AddHours(1);
+        using var next = Open().TryClaim(revision)!;
+        Assert.NotEqual(run.Claim.RunId, next.Claim.RunId);
+        Assert.False(run.TryComplete(GoalResearchRunOutcome.Completed));
+        Assert.Equal(next.Claim, Open().Read(revision)!.ActiveRun);
     }
 
     [Fact]
@@ -76,16 +80,17 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         var revision = Approve().Revision;
         Open().SetEnabled(revision, true);
         _clock.Now = _clock.Now.AddHours(1);
-        var run = Open().TryClaim(revision)!;
+        using var run = Open().TryClaim(revision)!;
         var paused = Open().SetEnabled(revision, false);
         Assert.Null(paused.NextDueUtc);
         Assert.Equal(run.Claim, paused.ActiveRun);
-        Assert.Null(Open().TryClaim(revision));
+        Assert.Throws<IOException>(() => Open().TryClaim(revision));
         var reenabled = Open().SetEnabled(revision, true);
         Assert.Equal(run.Claim, reenabled.ActiveRun);
         _clock.Now = _clock.Now.AddHours(1);
-        Assert.Null(Open().TryClaim(revision));
-        Assert.True(Open().TryComplete(run.Claim, GoalResearchRunOutcome.Failed));
+        Assert.Throws<IOException>(() => Open().TryClaim(revision));
+        Assert.True(run.TryComplete(GoalResearchRunOutcome.Failed));
+        Assert.False(run.TryComplete(GoalResearchRunOutcome.Completed));
         Assert.Equal(GoalResearchRunOutcome.Failed, Open().Read(revision)!.LastOutcome);
         Open().SetEnabled(revision, false);
         Assert.Null(Open().TryClaim(revision));
@@ -105,9 +110,41 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
             catch (IOException) { return null; } // A competing writer may still hold the exclusive lease.
         }).ToArray();
         start.SetResult();
-        var run = Assert.Single((await Task.WhenAll(attempts)).OfType<ClaimedGoalResearchRun>());
+        using var run = Assert.Single((await Task.WhenAll(attempts)).OfType<GoalResearchScheduleStore.ClaimedGoalResearchRun>());
         Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
+        Assert.Throws<IOException>(() => Open().TryClaim(revision));
+    }
+
+    [Fact]
+    public void Recovery_of_a_paused_schedule_records_interruption_without_reenabling_it()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using (var run = Open().TryClaim(revision)!)
+            Assert.Equal(run.Claim, Open().SetEnabled(revision, false).ActiveRun);
         Assert.Null(Open().TryClaim(revision));
+        var recovered = Open().Read(revision)!;
+        Assert.False(recovered.Enabled);
+        Assert.Null(recovered.NextDueUtc);
+        Assert.Null(recovered.ActiveRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, recovered.LastOutcome);
+    }
+
+    [Fact]
+    public void Recording_completion_does_not_release_the_execution_lease_before_cleanup()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Open().TryClaim(revision)!;
+        Assert.True(run.TryComplete(GoalResearchRunOutcome.Completed));
+        _clock.Now = _clock.Now.AddHours(1);
+        Assert.Throws<IOException>(() => Open().TryClaim(revision));
+        Assert.Equal(GoalResearchRunOutcome.Completed, Open().Read(revision)!.LastOutcome);
+        run.Dispose();
+        using var next = Open().TryClaim(revision)!;
+        Assert.NotEqual(run.Claim.RunId, next.Claim.RunId);
     }
 
     [Theory]
