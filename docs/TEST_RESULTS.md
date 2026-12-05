@@ -1,3 +1,12 @@
+## 2026-12-05 — Candidate execution counts require evidence for failures
+
+The dashboard counts both PASS and FAIL as executed. Both now require a
+nonblank evidence reference tied to the exact candidate SHA. Eight CLI
+regression variants for missing/mismatched commit or evidence (mandatory
+tests and packaging) failed on unchanged tooling. Valid same-candidate
+failures still count as executed and leave their gate unverified. These are
+offline tool regressions, not product or native test executions.
+
 # Current test results
 
 ## 2026-12-05: choose a Vulkan context that fits both memory budgets

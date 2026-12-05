@@ -30,8 +30,9 @@ bounds, without producing a dashboard for invalid input.
 The current ledger links additional [canonical mandatory gates](REQUIREMENTS_TRACEABILITY_MATRIX.md#canonical-candidate-gates-best-in-class-tranche), but is not a counted baseline. Before marking
 it frozen, reconcile the complete mandatory list against the canonical plan
 and scope decisions. Use one check per requirement, gap or test, mark
-`NOT APPLICABLE` with a reason, and tie each `PASS` to the same candidate SHA
-and inspectable evidence. An unfrozen denominator produces no completion
+`NOT APPLICABLE` with a reason, and tie each `PASS` or `FAIL` to the same candidate SHA
+and inspectable evidence. A failed result from another revision, or one without
+an evidence reference, cannot count as an executed candidate test. An unfrozen denominator produces no completion
 percentages. For a frozen, identified candidate, overall readiness is the
 share of the 12 mandatory gate categories fully verified. An unresolved
 category cannot be outweighed by extra passing tests in another. The dashboard

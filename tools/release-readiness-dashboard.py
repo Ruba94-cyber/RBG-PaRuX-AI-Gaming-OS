@@ -238,10 +238,10 @@ def evaluate(ledger, catalog=None, coverage_bytes=None):
                 or not isinstance(status, str) or status not in STATES):
             raise ValueError(f"duplicate or invalid check: {key!r}")
         ids.add(key)
-        if status == "PASS":
+        if status in ("PASS", "FAIL"):
             proof = check.get("evidence")
             if not isinstance(proof, str) or not proof.strip() or candidate is None or check.get("commit") != candidate:
-                raise ValueError(f"passing check {key} has no evidence for the candidate commit")
+                raise ValueError(f"check {key} marked {status} has no evidence for the candidate commit")
         if status == "NOT APPLICABLE":
             reason = check.get("reason")
             if not isinstance(reason, str) or not reason.strip():

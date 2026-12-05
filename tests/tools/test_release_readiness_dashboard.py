@@ -257,6 +257,28 @@ class ReadinessDashboardTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "integer branch counts"):
                     evaluate(ledger)
 
+    def test_failed_checks_require_evidence_from_the_same_candidate_before_counting(self):
+        for gate in ("mandatory_tests", "packaging"):
+            ledger = complete()
+            row = {"id": "observed-failure", "gate": gate, "status": "FAIL",
+                   "commit": SHA, "evidence": "failure receipt"}
+            ledger["checks"].append(row)
+            catalog = scope_for_fixture(ledger)
+            for invalid in ({"commit": None}, {"commit": "2" * 40}, {"evidence": " "}, {"evidence": None}):
+                with self.subTest(gate=gate, invalid=invalid):
+                    ledger["checks"][-1] = {**row, **invalid}
+                    result = self.run_ledger_cli(json.dumps(ledger), catalog)
+                    self.assertEqual(2, result.returncode)
+                    self.assertEqual("", result.stdout)
+                    self.assertIn("no evidence for the candidate", result.stderr)
+            ledger["checks"][-1] = row
+            result = self.run_ledger_cli(json.dumps(ledger), catalog)
+            self.assertEqual(1, result.returncode)
+            gate_report = json.loads(result.stdout)["gates"][gate]
+            self.assertEqual(2, gate_report["executed"])
+            self.assertEqual(1, gate_report["failed"])
+            self.assertFalse(gate_report["verified"])
+
     def test_candidate_cannot_be_ready_with_mandatory_tests_unexecuted(self):
         ledger = complete()
         ledger["checks"].append({"id": "native-only", "gate": "mandatory_tests", "status": "BLOCKED"})
@@ -311,7 +333,8 @@ class ReadinessDashboardTests(unittest.TestCase):
         )
         ledger["checks"].extend([
             {"id": "not-run", "gate": "mandatory_tests", "status": "NOT RUN"},
-            {"id": "failed", "gate": "mandatory_tests", "status": "FAIL"},
+            {"id": "failed", "gate": "mandatory_tests", "status": "FAIL",
+             "commit": SHA, "evidence": "failure receipt"},
         ])
         result = evaluate(ledger)
         mandatory = result["gates"]["mandatory_tests"]
