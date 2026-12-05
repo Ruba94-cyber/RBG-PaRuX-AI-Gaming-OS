@@ -1,3 +1,16 @@
+## 2026-12-05 — Local specialist model ranking uses the step goal
+
+The existing local worker provides the Smart Router with the same role as
+before, plus a bounded goal signal for per-operation complexity estimation.
+This does not pass tool observations or predecessor evidence into routing
+or change permissions, provider selection, or the execution role. Three
+negative controls disagreed when the previous role-only signal was restored.
+The actual helper and CandidatePoolRanker passed 5/5 isolated Linux cases in
+five executions; an inert candidate pair selects the fast model for a
+short summary and the stronger model for analytical work. The worker call
+site was checked and its API test updated, but the full worker suite,
+loaded models, native UI and a saved scheduled workflow did not run.
+
 ## 2026-12-05 — Temporary config mod rechecks the selected game before apply
 
 After verifying the exact pause, Apply re-resolves the selected config and

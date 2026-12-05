@@ -336,7 +336,7 @@ public sealed class AgentWorkerService
         RouteDecisionDto routing;
         try
         {
-            routing = await _router.ResolveAsync(new RouteRequest { TaskType = role }, executionToken);
+            routing = await _router.ResolveAsync(AgentStepRouteRequest.Create(role, task.Goal), executionToken);
         }
         catch (OperationCanceledException) when (lease.StopToken.IsCancellationRequested)
         {

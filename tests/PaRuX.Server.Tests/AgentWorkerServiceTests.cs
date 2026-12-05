@@ -218,6 +218,8 @@ public sealed class AgentWorkerServiceTests : IDisposable
 
         Assert.Single(router.Calls);
         Assert.Equal("research", router.Calls[0].Request.TaskType);
+        Assert.Equal(RouteMode.Auto, router.Calls[0].Request.Mode);
+        Assert.Equal("Research embedding models", router.Calls[0].Request.PromptText);
         Assert.Null(router.Calls[0].Request.Role);
         AgentTaskDto? fetched = store.Get(task.Id);
         Assert.Equal(AgentTaskStatus.Verifying, fetched!.Status);
