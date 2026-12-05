@@ -19,7 +19,9 @@ internal static class ArchiveWorkerRecordProjection
     internal static Task WriteAsync(Stream output, ExtractedDocument document, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (document.Tier == DocumentTier.Failed)
+        // A metadata-only listing is not a successful text extraction, even when it has no
+        // note or includes positioned entries. Unknown tiers must not attest completion either.
+        if (document.Tier is not (DocumentTier.Structured or DocumentTier.Text))
             return ArchiveWorkerProtocol.WriteAsync(output, new(ArchiveWorkerStatus.Failed, []), cancellationToken);
 
         var records = new List<ArchiveWorkerText>();

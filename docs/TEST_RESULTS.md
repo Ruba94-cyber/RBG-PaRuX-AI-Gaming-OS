@@ -1,5 +1,11 @@
 # Current test results
 
+## 2026-12-05: do not attest archive text that was not extracted
+
+- PRX-RAG-008b: PRXA V2 returns Failed with no records for metadata-only, failed or unknown extraction tiers; valid text and structured results can still complete, including a genuinely empty structured result.
+- Isolated Release Linux source-linked checks under a no-network namespace: baseline 4 PASS / 3 FAIL, fixed 7 PASS / 0 FAIL on each of five executions; build 0 warnings / errors. Fixtures exercised the real managed producer and codec with in-memory document results, not a decoder.
+- Native Windows worker confinement, live 7z activation and release validation remain NOT RUN.
+
 ## 2026-12-04: observe actual listener status for configured document folders
 
 - **21 watcher cases and four desktop-client contract checks PASS** in five no-egress .NET 10 Release Linux runs. The production watch and preference logic retained the saved opt-in after a simulated listener failure, omitted unconfigured registrations and reported explicit re-enable as active without mutating the old snapshot.
