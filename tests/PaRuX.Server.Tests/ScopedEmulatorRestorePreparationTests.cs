@@ -184,6 +184,8 @@ public sealed class ScopedEmulatorRestorePreparationTests : IDisposable
         var observed = await Observe(f with { Backup = reopened }, prepared, checkpoint);
 
         Assert.Equal(ScopedEmulatorRestoreJournal.Phase.Prepared, observed.CheckpointPhase);
+        Assert.Equal(GameSaveBackupService.ScopedStageEvidence.VerifiedAtRead, observed.StagedBefore);
+        Assert.Equal(GameSaveBackupService.ScopedStageEvidence.VerifiedAtRead, observed.StagedAfter);
         Assert.Equal(state switch
         {
             "before" => ScopedEmulatorRestoreJournal.DestinationState.Before,
@@ -195,6 +197,59 @@ public sealed class ScopedEmulatorRestorePreparationTests : IDisposable
         Assert.Equal(checkpoint.CheckpointSha256,
             ScopedEmulatorRestoreJournal.Read(ready, prepared.OperationId, default)?.FileSha256);
         Assert.Single(Directory.GetFiles(ready, "checkpoint-*.json"));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Recovery_reports_damaged_staging_separately_from_live_save_contents(bool before, bool after)
+    {
+        var f = await Setup();
+        var prepared = await Prepare(f);
+        var checkpoint = await Checkpoint(f, prepared);
+        string ready = Path.Combine(f.Stage, prepared.OperationId.ToString("N"));
+        string stagedBefore = Assert.Single(Directory.GetFiles(ready, "*.before"));
+        string stagedAfter = Directory.GetFiles(ready, "*.after").Order().Last();
+
+        if (before)
+        {
+            // Different content at exactly the same length and recorded timestamp.
+            DateTime stamp = File.GetLastWriteTimeUtc(stagedBefore);
+            File.WriteAllBytes(stagedBefore, new byte[File.ReadAllBytes(stagedBefore).Length]);
+            File.SetLastWriteTimeUtc(stagedBefore, stamp);
+        }
+        if (after) File.Delete(stagedAfter);
+        var stagedBeforeSnapshot = File.ReadAllBytes(stagedBefore);
+
+        var result = await Observe(f, prepared, checkpoint);
+
+        Assert.Equal(ScopedEmulatorRestoreJournal.DestinationState.Before, result.ObservedContents);
+        Assert.Equal(before ? GameSaveBackupService.ScopedStageEvidence.Unavailable :
+            GameSaveBackupService.ScopedStageEvidence.VerifiedAtRead, result.StagedBefore);
+        Assert.Equal(after ? GameSaveBackupService.ScopedStageEvidence.Unavailable :
+            GameSaveBackupService.ScopedStageEvidence.VerifiedAtRead, result.StagedAfter);
+        Assert.Equal(stagedBeforeSnapshot, File.ReadAllBytes(stagedBefore));
+        Assert.Equal(!after, File.Exists(stagedAfter));
+        CheckGameUnchanged(f);
+        Assert.Equal(checkpoint.CheckpointSha256,
+            ScopedEmulatorRestoreJournal.Read(ready, prepared.OperationId, default)?.FileSha256);
+    }
+
+    [Fact]
+    public async Task Recovery_distinguishes_no_prior_files_from_missing_staged_rollback_copies()
+    {
+        var f = await Setup(noPriorSaves: true);
+        var prepared = await Prepare(f);
+        var checkpoint = await Checkpoint(f, prepared);
+
+        var result = await Observe(f, prepared, checkpoint);
+
+        Assert.Equal(ScopedEmulatorRestoreJournal.DestinationState.Before, result.ObservedContents);
+        Assert.Equal(GameSaveBackupService.ScopedStageEvidence.NotRequired, result.StagedBefore);
+        Assert.Equal(GameSaveBackupService.ScopedStageEvidence.VerifiedAtRead, result.StagedAfter);
+        Assert.False(File.Exists(Path.Combine(f.Folder, "progress.dat")));
+        Assert.False(File.Exists(Path.Combine(f.Folder, "missing.dat")));
     }
 
     [Fact]
@@ -240,7 +295,7 @@ public sealed class ScopedEmulatorRestorePreparationTests : IDisposable
     private sealed record Fixture(GameSaveBackupService Backup, ManualGameLibrary Library, string Game,
         string Folder, string Stage, GameSaveBackupDto Archive, string Fingerprint);
 
-    private async Task<Fixture> Setup()
+    private async Task<Fixture> Setup(bool noPriorSaves = false)
     {
         string managed = Path.Combine(_root, "backups");
         var backup = new GameSaveBackupService(managed, () => false, () => default);
@@ -258,7 +313,8 @@ public sealed class ScopedEmulatorRestorePreparationTests : IDisposable
         string folder = Path.GetDirectoryName(progress)!;
         Assert.True(library.SetEmulatorSaveFolder(game.Id, folder, backup));
         var archive = await backup.CreateReviewedEmulatorBackupAsync(game.Id, folder, game.Name, () => false, default);
-        File.WriteAllText(progress, "current bytes");
+        if (noPriorSaves) File.Delete(progress);
+        else File.WriteAllText(progress, "current bytes");
         File.Delete(missing);
         Write("saves", "unrelated.dat", "untouched content");
         var preview = await backup.PlanScopedEmulatorRestoreAsync(game.Id, archive.Id, archive.ArchiveSha256, folder, () => false, default);

@@ -69,15 +69,11 @@ public sealed partial class GameSaveBackupService
             for (int i = 0; i < reviewed.Files.Count; i++)
             {
                 RequireIdle();
-                var item = manifest.Files[i];
                 var expected = reviewed.Files[i];
-                string stem = i.ToString("D3", CultureInfo.InvariantCulture);
-                if (item.Change != expected || item.BeforeFile != (expected.Before is null ? null : stem + ".before") ||
-                    item.AfterFile != stem + ".after")
-                    throw InvalidPreparation();
+                string stem = RequireCanonicalStageBinding(manifest, reviewed, i);
                 if (expected.Before is { } before)
-                    await CheckStagedBytesAsync(stem + ".before", before).ConfigureAwait(false);
-                await CheckStagedBytesAsync(stem + ".after", expected.After).ConfigureAwait(false);
+                    await VerifyStagedRestoreFileAsync(ready, stem + ".before", before, RequireIdle, token).ConfigureAwait(false);
+                await VerifyStagedRestoreFileAsync(ready, stem + ".after", expected.After, RequireIdle, token).ConfigureAwait(false);
             }
 
             CheckLocalDirectory(_root);
@@ -107,15 +103,29 @@ public sealed partial class GameSaveBackupService
                 throw InvalidPreparation();
             return new(checkpoint.OperationId, checkpoint.FileSha256);
 
-            async Task CheckStagedBytesAsync(string leaf, Review.Content expected)
-            {
-                await using var file = OpenProtectedStageFile(ready, leaf);
-                string hash = await HashBoundedExactAsync(file, expected.Bytes, ScopedReviewBytes, RequireIdle, token)
-                    .ConfigureAwait(false);
-                if (!DigestMatches(hash, expected.Sha256)) throw InvalidPreparation();
-            }
         }
         finally { _restoreGate.Release(); }
+    }
+
+    private static string RequireCanonicalStageBinding(StagedManifest manifest, Review review, int index)
+    {
+        var item = manifest.Files[index];
+        var expected = review.Files[index];
+        string stem = index.ToString("D3", CultureInfo.InvariantCulture);
+        if (item.Change != expected || item.BeforeFile != (expected.Before is null ? null : stem + ".before") ||
+            item.AfterFile != stem + ".after")
+            throw InvalidPreparation();
+        return stem;
+    }
+
+    private static async Task VerifyStagedRestoreFileAsync(string ready, string leaf, Review.Content expected,
+        Action requireIdle, CancellationToken token)
+    {
+        requireIdle();
+        await using var file = OpenProtectedStageFile(ready, leaf);
+        string hash = await HashBoundedExactAsync(file, expected.Bytes, ScopedReviewBytes, requireIdle, token)
+            .ConfigureAwait(false);
+        if (!DigestMatches(hash, expected.Sha256)) throw InvalidPreparation();
     }
 
     private static async Task<StagedManifest> ReadApprovedScopedManifestAsync(string ready,

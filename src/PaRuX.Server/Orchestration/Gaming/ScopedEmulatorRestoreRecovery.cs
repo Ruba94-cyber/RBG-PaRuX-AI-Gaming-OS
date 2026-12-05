@@ -5,8 +5,11 @@ namespace PaRuX.Server.Orchestration.Gaming;
 
 public sealed partial class GameSaveBackupService
 {
+    internal enum ScopedStageEvidence { Unavailable, VerifiedAtRead, NotRequired }
+
     internal sealed record ScopedRestoreRecoveryObservation(Journal.Phase CheckpointPhase,
-        Journal.DestinationState ObservedContents);
+        Journal.DestinationState ObservedContents,
+        ScopedStageEvidence StagedBefore, ScopedStageEvidence StagedAfter);
 
     // Content evidence only: neither matching contents nor a checkpoint establishes file ownership.
     // No target writes, revision advance, automatic rollback or guarantee of an atomic snapshot.
@@ -56,7 +59,9 @@ public sealed partial class GameSaveBackupService
                 .ConfigureAwait(false);
             if (manifest.GameId != review.GameId || manifest.ArchiveId != review.ArchiveId ||
                 !DigestMatches(manifest.ArchiveSha256, review.ArchiveSha256) || manifest.Destination != review.Destination ||
-                !manifest.Files.Select(item => item.Change).SequenceEqual(review.Files))
+                manifest.Files.Length != review.Files.Count ||
+                review.Files.Sum(item => item.Before?.Bytes ?? 0) > ScopedReviewBytes ||
+                review.Files.Sum(item => item.After.Bytes) > ScopedReviewBytes)
                 throw InvalidPreparation();
 
             void CheckSelectedFolder()
@@ -95,6 +100,22 @@ public sealed partial class GameSaveBackupService
                 observations.Add(new(change.Name, actual));
             }
 
+            // Inventory the approved private stage independently of the live
+            // saves. A missing rollback copy is neither a live-save conflict
+            // nor permission to reconstruct or replace anything.
+            ScopedStageEvidence stagedBefore = ScopedStageEvidence.NotRequired;
+            ScopedStageEvidence stagedAfter = ScopedStageEvidence.VerifiedAtRead;
+            for (int i = 0; i < review.Files.Count; i++)
+            {
+                RequireIdle();
+                string stem = RequireCanonicalStageBinding(manifest, review, i);
+                var change = review.Files[i];
+                if (change.Before is { } before && stagedBefore != ScopedStageEvidence.Unavailable)
+                    stagedBefore = await CheckStageAsync(stem + ".before", before).ConfigureAwait(false);
+                if (stagedAfter != ScopedStageEvidence.Unavailable)
+                    stagedAfter = await CheckStageAsync(stem + ".after", change.After).ConfigureAwait(false);
+            }
+
             // Reject detectable drift across the observation window. Equal metadata is not
             // an identity witness and does not authorize any future mutation.
             _ = await ReadApprovedScopedManifestAsync(ready, preparation, ownerReviewedFingerprint, token).ConfigureAwait(false);
@@ -106,7 +127,21 @@ public sealed partial class GameSaveBackupService
                 CheckSample(sample);
             }
             RequireIdle();
-            return new(persisted.Stage, Journal.Classify(review, observations));
+            return new(persisted.Stage, Journal.Classify(review, observations), stagedBefore, stagedAfter);
+
+            async Task<ScopedStageEvidence> CheckStageAsync(string leaf, Review.Content expected)
+            {
+                try
+                {
+                    await VerifyStagedRestoreFileAsync(ready, leaf, expected, RequireIdle, token).ConfigureAwait(false);
+                    return ScopedStageEvidence.VerifiedAtRead;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    RequireIdle();
+                    return ScopedStageEvidence.Unavailable; // Do not surface filesystem paths or exception text.
+                }
+            }
 
             void CheckSample((string Path, long? Length, DateTime? LastWrite) sample)
             {

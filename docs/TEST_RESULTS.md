@@ -623,3 +623,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 
 - At `ffb925d` a summary-only Cobertura XML with matching digest and 9/10 counters satisfied candidate coverage in a synthetic dashboard fixture. The dashboard now recounts the original Coverlet method lines, ignoring their class-level copies. Missing details or discrepant fractions cannot satisfy the gate.
 - 35 focused offline Python tests passed, including dashboard and numeric reporting boundaries. This does not measure new coverage or certify instrumentation scope, test execution or a candidate. The historical Linux diagnostics remain separate.
+
+## 2026-12-05: scoped emulator recovery stage evidence
+
+- The internal recovery observation reports live contents separately from the staged before/after bytes. It checks canonical files against the reviewed lengths and SHA-256, with the same per-side bounds as the checkpoint. Missing or changed bytes are unavailable; an originally absent file needs no before copy.
+- The scoped, source-linked Release Linux build had no errors and the same two nullable warnings at existing fixture sites. With the new evidence fields but no verification, six of 36 cases failed. With verification, 37 of 37 passed across five isolated runs, including same-length edits with restored timestamps, missing files, genuinely absent earlier saves, and unchanged live files/journal.
+- This is observation of private staging and live bytes at read time, not an atomic snapshot, ownership proof, a repair, an enabled restore route, or a native Windows acceptance.
