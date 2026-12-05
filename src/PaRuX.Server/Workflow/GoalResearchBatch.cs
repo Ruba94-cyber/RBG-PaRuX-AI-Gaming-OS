@@ -1,5 +1,4 @@
 using PaRuX.Contracts;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace PaRuX.Server.Workflow;
@@ -49,7 +48,7 @@ internal static class GoalResearchBatch
 
         int attempted = 0, unreadable = 0, duplicate = 0;
         var pages = new List<GoalResearchPage>();
-        var fingerprints = new HashSet<string>(StringComparer.Ordinal);
+        var excerpts = new List<ExcerptComparison>();
         // Alternate hosts while there are candidates; several top links from
         // one domain should not consume the whole budget before trying another.
         while (attempted < scope.MaxPages && queues.Any(queue => queue.Leads.Count != 0))
@@ -72,9 +71,14 @@ internal static class GoalResearchBatch
                         unreadable++;
                         continue;
                     }
-                    string comparisonText = string.Join(' ', page.Excerpt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-                    string fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(comparisonText)));
-                    if (fingerprints.Add(fingerprint)) pages.Add(page); else duplicate++;
+                    var comparison = ExcerptComparison.Create(page.Excerpt);
+                    if (excerpts.Any(previous => comparison.LooksCopiedFrom(previous)))
+                        duplicate++;
+                    else
+                    {
+                        excerpts.Add(comparison);
+                        pages.Add(page);
+                    }
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { unreadable++; }
                 catch (Exception ex) when (IsReadFailure(ex)) { unreadable++; }
@@ -82,6 +86,50 @@ internal static class GoalResearchBatch
         }
         ct.ThrowIfCancellationRequested();
         return new GoalResearchBatchResult(pages, attempted, duplicate, unavailable, unreadable);
+    }
+
+    // This is a conservative suppression rule, not evidence that the excerpts
+    // left over are independent. Compare only bounded text already fetched.
+    private sealed record ExcerptComparison(string Text, HashSet<string> Sequences)
+    {
+        private const int WordsPerSequence = 5;
+        private const int MinimumDistinctSequences = 24;
+
+        internal static ExcerptComparison Create(string excerpt)
+        {
+            string text = string.Join(' ', excerpt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            var words = new List<string>();
+            var word = new StringBuilder();
+            foreach (Rune rune in text.EnumerateRunes())
+            {
+                if (Rune.IsLetterOrDigit(rune))
+                    word.Append(Rune.ToLowerInvariant(rune).ToString());
+                else if (word.Length > 0)
+                {
+                    words.Add(word.ToString());
+                    word.Clear();
+                }
+            }
+            if (word.Length > 0) words.Add(word.ToString());
+            var sequences = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i + WordsPerSequence <= words.Count; i++)
+                sequences.Add(string.Join(" ", words.GetRange(i, WordsPerSequence)));
+            return new(text, sequences);
+        }
+
+        internal bool LooksCopiedFrom(ExcerptComparison other)
+        {
+            if (string.Equals(Text, other.Text, StringComparison.Ordinal)) return true;
+
+            var (shorter, longer) = Sequences.Count <= other.Sequences.Count
+                ? (Sequences, other.Sequences)
+                : (other.Sequences, Sequences);
+            if (shorter.Count < MinimumDistinctSequences) return false;
+
+            // At least 80% of the smaller set must appear verbatim, allowing
+            // different headlines, attributions, or an excerpt boundary.
+            return shorter.Count(longer.Contains) * 5 >= shorter.Count * 4;
+        }
     }
 
     internal static GoalResearchScope ValidateScope(GoalResearchScope? scope)

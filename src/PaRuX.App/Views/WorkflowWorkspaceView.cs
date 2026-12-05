@@ -239,8 +239,8 @@ namespace PaRuX.Views
                 var evidence = new StackPanel { Spacing = 8 };
                 evidence.Children.Add(new TextBlock
                 {
-                    Text = T($"Read {result.Pages.Count} distinct excerpts from {result.AttemptedPages} attempts. Duplicates: {result.DuplicateExcerpts}. Unreadable pages: {result.UnreadablePages}. Unavailable domains: {result.UnavailableHosts}. Publication dates not verified.",
-                        $"Letti {result.Pages.Count} estratti distinti su {result.AttemptedPages} tentativi. Duplicati: {result.DuplicateExcerpts}. Pagine illeggibili: {result.UnreadablePages}. Domini non disponibili: {result.UnavailableHosts}. Date di pubblicazione non verificate."),
+                    Text = T($"Read {result.Pages.Count} excerpts from {result.AttemptedPages} attempts. Identical or nearly identical excerpts omitted: {result.DuplicateExcerpts}. Unreadable pages: {result.UnreadablePages}. Unavailable domains: {result.UnavailableHosts}. Publication dates not verified.",
+                        $"Letti {result.Pages.Count} estratti su {result.AttemptedPages} tentativi. Estratti uguali o quasi uguali omessi: {result.DuplicateExcerpts}. Pagine illeggibili: {result.UnreadablePages}. Domini non disponibili: {result.UnavailableHosts}. Date di pubblicazione non verificate."),
                     TextWrapping = TextWrapping.Wrap
                 });
                 foreach (GoalResearchPage page in result.Pages)

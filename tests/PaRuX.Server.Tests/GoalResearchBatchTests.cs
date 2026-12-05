@@ -74,6 +74,58 @@ public sealed class GoalResearchBatchTests
         Assert.Equal(1, reads);
     }
 
+    private const string Report = "The museum tested dimensional printing with archival objects under a revised " +
+        "preservation standard. The conservation team used lightweight replica supports to display damaged artifacts " +
+        "without glue. Independent assessors checked surface marks and collected weight measurements for every mount " +
+        "before recording results in their laboratory notes and placing the originals back into storage.";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Syndicated_copy_from_a_different_host_is_not_added_as_another_excerpt(bool shorterFirst)
+    {
+        string syndicated = "Press archive syndicated report. " + Report.ToUpperInvariant().Replace('.', '!') +
+            " The publisher adds a longer description of their archives and supporting organizations.";
+        var result = shorterFirst ? await CollectPair(Report, syndicated) : await CollectPair(syndicated, Report);
+        Assert.Equal(2, result.AttemptedPages);
+        Assert.Equal(1, result.DuplicateExcerpts);
+        Assert.Equal(0, result.UnreadablePages);
+        Assert.Equal(shorterFirst ? Report : syndicated, Assert.Single(result.Pages).Excerpt);
+    }
+
+    [Fact]
+    public async Task Independent_detail_with_a_short_shared_quote_remains_in_the_collection()
+    {
+        var result = await CollectPair(Report, "The conservation team used lightweight replica supports to display " +
+            "damaged artifacts without glue. Separately, a regional university trial recorded the opposite effect " +
+            "for heavy replicas. Their survey measured the response of print operators across twelve distinct studios " +
+            "and listed environmental differences in the appendix.");
+        Assert.Equal(0, result.DuplicateExcerpts);
+        Assert.Equal(2, result.Pages.Count);
+    }
+
+    [Fact]
+    public async Task Low_information_repeated_boilerplate_does_not_turn_different_excerpts_into_copies()
+    {
+        string footer = string.Concat(Enumerable.Repeat(" Read the report and contact the editor for corrections.", 40));
+        var result = await CollectPair("The publisher found more accessible designs." + footer,
+            "The laboratory reported stress fractures in all tested prints." + footer);
+        Assert.Equal(0, result.DuplicateExcerpts);
+        Assert.Equal(2, result.Pages.Count);
+    }
+
+    private static Task<GoalResearchBatchResult> CollectPair(string first, string second)
+    {
+        var scope = new GoalResearchScope("report design trends", ["one.example.com", "second.example.com"], 2);
+        return GoalResearchBatch.RunAsync(new(scope, true), (phrase, _, _) =>
+            Task.FromResult(new List<WebSearchResult>
+            {
+                new() { Url = $"https://{phrase.Split("site:")[1]}/story" }
+            }), (page, _) =>
+                Task.FromResult(new GoalResearchPage(page.Url, "Fixture",
+                    page.ApprovedHost == "one.example.com" ? first : second, false, DateTimeOffset.UtcNow)), default);
+    }
+
     private static Task<GoalResearchPage> ReadFixture(GoalResearchPageRequest page, CancellationToken ct) =>
         Task.FromResult(new GoalResearchPage(page.Url, "Fixture", "The page described one release.", false, DateTimeOffset.UtcNow));
 }
