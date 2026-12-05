@@ -43,6 +43,50 @@ public sealed class StampedTextFileCacheTests : IDisposable
     }
 
     [Fact]
+    public void Current_marker_read_does_not_reuse_an_old_value_at_the_same_length_and_timestamp()
+    {
+        var cache = new StampedTextFileCache();
+        DateTime old = DateTime.UtcNow.AddMinutes(-5);
+        string path = Write("role.txt", "coding", old);
+        Assert.Equal("coding", cache.Read(path));
+        Write("role.txt", "vision", old);
+        Assert.Equal("coding", cache.Read(path)); // display cache remains best-effort
+        Assert.Equal("vision", StampedTextFileCache.ReadCurrent(path));
+    }
+
+    [Fact]
+    public void Current_marker_accepts_a_utf8_bom_but_refuses_invalid_or_empty_bytes()
+    {
+        string path = Write("role.txt", "vision", DateTime.UtcNow);
+        File.WriteAllBytes(path, new byte[] { 0xef, 0xbb, 0xbf, (byte)'a', 13, 10 });
+        Assert.Equal("a", StampedTextFileCache.ReadCurrent(path));
+        File.WriteAllBytes(path, new byte[] { 0xc3, 0x28 });
+        Assert.Null(StampedTextFileCache.ReadCurrent(path));
+        File.WriteAllBytes(path, Array.Empty<byte>());
+        Assert.Null(StampedTextFileCache.ReadCurrent(path));
+    }
+
+    [Fact]
+    public void The_stamp_never_caches_an_over_limit_runtime_marker()
+    {
+        var cache = new StampedTextFileCache();
+        DateTime old = DateTime.UtcNow.AddMinutes(-5);
+        string path = Write("role.txt", new string('x', 128 * 1024 + 1), old);
+        Assert.Null(cache.Read(path));
+        Assert.Null(cache.Read(path));
+        Write("role.txt", "standard", old);
+        Assert.Equal("standard", cache.Read(path));
+    }
+
+    [Fact]
+    public void A_runtime_marker_must_have_one_value()
+    {
+        var cache = new StampedTextFileCache();
+        string path = Write("model.txt", "first\nsecond", DateTime.UtcNow.AddMinutes(-5));
+        Assert.Null(cache.Read(path));
+    }
+
+    [Fact]
     public void A_rewrite_with_a_new_timestamp_or_size_is_always_seen()
     {
         var cache = new StampedTextFileCache();

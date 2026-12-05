@@ -496,21 +496,24 @@ public sealed class RuntimeManagerService
     /// <summary>One residency read (health is memoised for a second): the model is resident, healthy, this exact file, under this role, and Gaming is off.</summary>
     private async Task<bool> IsResidentHealthyExactAsync(string normalizedRole, string filePath, CancellationToken ct)
     {
-        // Lean path for a runtime this process launched itself: the active role/model files, the launch's own pid and the
-        // launch-identity health memo. It skips the VRAM probe and the per-request module-path lookup that the full residency
-        // read does only to build a status page; any doubt (no pid, health not proven) takes the full read below.
+        // A display stamp can be stale after a same-size marker replacement.
+        // Re-read bounded bytes for warm admission, including after a health wait.
+        bool MatchesCurrentMarkers()
+        {
+            string? model = StampedTextFileCache.ReadCurrent(LocalAiPaths.ActiveModelPathFile);
+            string? role = StampedTextFileCache.ReadCurrent(LocalAiPaths.ActiveRoleFile);
+            return model is not null && PathsEqualLocal(model, filePath) &&
+                string.Equals(role, normalizedRole, StringComparison.OrdinalIgnoreCase);
+        }
+
         if (!_process.GamingActive && _process.GetTextProcessId() is not null)
         {
-            string? activeModel = ReadActiveModelPathRaw();
-            string? activeRole = ReadActiveRoleRaw();
-            if (activeModel is null || !PathsEqualLocal(activeModel, filePath)
-                || !string.Equals(activeRole, normalizedRole, StringComparison.OrdinalIgnoreCase)) return false;
-            if (await _process.IsTextHealthyAsync(ct).ConfigureAwait(false)) return true;
+            if (!MatchesCurrentMarkers()) return false;
+            if (await _process.IsTextHealthyAsync(ct).ConfigureAwait(false))
+                return !_process.GamingActive && MatchesCurrentMarkers();
         }
         TextRuntimeResidency status = await GetTextResidencyAsync(ct).ConfigureAwait(false);
-        return status.Resident && status.Healthy && !status.GamingActive
-            && status.ActiveModelPath != null && PathsEqualLocal(status.ActiveModelPath, filePath)
-            && string.Equals(status.ActiveRole, normalizedRole, StringComparison.OrdinalIgnoreCase);
+        return status.Resident && status.Healthy && !status.GamingActive && !_process.GamingActive && MatchesCurrentMarkers();
     }
 
     public async Task<RuntimeLoadResult> EnsureExactCandidateLoadedAsync(string role, string filePath, CancellationToken ct)

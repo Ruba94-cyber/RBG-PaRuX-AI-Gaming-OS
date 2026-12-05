@@ -634,3 +634,8 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 
 - The internal supervisor can take a private snapshot of a caller-opened read-only source before invoking its launcher. The same single-flight deadline covers the input and the worker exchange. It requires the 7z format marker, an exact bounded compressed length and immediate EOF, and does not pass a path or parse archive contents. A stalled read cannot admit a second request if it remains unconfirmed at the deadline.
 - 38 source-linked Linux Release checks passed on five isolated runs: eight new admission cases plus transport/lease regressions. Inputs were inert or controlled streams. No child was started; production indexing and native isolation remain unchanged and unverified.
+
+## 2026-12-05: bounded current model markers for warm admission
+
+- On `12e45a8`, the marker cache accepted an over-limit or multiline value (two failing ordinary control cases). The warm reuse path also relied on the display cache's length and timestamp even where the cache explicitly permitted equal-stamp stale bytes. Warm admission now reads current bounded UTF-8 markers, rechecks them after a health wait, and does not use the display cache's model and role as proof even on the fallback path.
+- 9 scoped, source-linked Linux tests and 5 extracted warm-route control assertions passed in five isolated runs; build had zero warnings or errors. Real local files, a controlled health wait, and stubbed process status were used. This does not establish a process generation or immutable file identity, native runtime acceptance or a new latency measurement.

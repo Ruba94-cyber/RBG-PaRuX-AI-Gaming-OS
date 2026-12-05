@@ -1279,5 +1279,12 @@
     "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
     "evidence": "GamingDevicesPanel and ControllerLiveModel expose measured labels and fallback, with source tests for the presentation contract. Native stick, trigger, button and hat motion was not observed on this candidate.",
     "next_action": "Exercise the exact live view with the supported physical pads, including idle, disconnection and reconnection, instead of passing it from fixtures."
+  },
+  {
+    "id": "AUD-20261201-b3f15f75cbaecd21",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "12e45a84b30a5fe5dbaa44c546a11763bbc3381a",
+    "evidence": "StampedTextFileCache and StampedTextFileCacheTests confirm the original stat optimization for display. Follow-up bounded marker evidence in TEST_RESULTS records fresh reads for warm admission and a refusal of oversized or multiline values.",
+    "next_action": "Measure warm-route latency and model-switch behavior on the current Windows runtime; the markers are not a native process identity proof."
   }
 ]
