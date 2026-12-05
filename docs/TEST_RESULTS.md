@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-05: recheck the actual live bytes in scoped emulator recovery
+
+- PRX-GAM-008c: the read-only recovery observation now checks the actual save bytes a second time after verifying private stage files. A same-size edit with an unchanged timestamp can no longer pass as the first observed content in this test. Each read pass is limited to 64 MiB total; no writes, file ownership, automatic rollback or atomic snapshot are claimed.
+- Linux source-linked fixture used real disposable saves and an in-process timing signal: baseline 37 PASS / 1 FAIL, fixed 38 PASS / 0 FAIL on each of five executions. Two existing nullable diagnostics in linked test fixtures are unchanged. Windows/native emulator recovery remains NOT RUN.
+
 ## 2026-12-05: require observed MSI version metadata in collected evidence
 
 - PRX-PKG-001: the native runner emits MSI evidence v4. Both consumers now refuse an absent/invalid upgrade pair, equal or reversed ProductVersions, or a clean-only report with upgrade metadata. Existing schema 3 summaries are historical.

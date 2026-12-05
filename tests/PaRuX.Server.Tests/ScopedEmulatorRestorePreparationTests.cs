@@ -237,6 +237,41 @@ public sealed class ScopedEmulatorRestorePreparationTests : IDisposable
     }
 
     [Fact]
+    public async Task Recovery_refuses_live_content_that_changes_while_staging_is_verified()
+    {
+        var f = await Setup();
+        var prepared = await Prepare(f);
+        var checkpoint = await Checkpoint(f, prepared);
+        string live = Path.Combine(f.Folder, "progress.dat");
+        string ready = Path.Combine(f.Stage, prepared.OperationId.ToString("N"));
+        DateTime stamp = File.GetLastWriteTimeUtc(live);
+        byte[] replacement = File.ReadAllBytes(live).Select(value => (byte)(value ^ 1)).ToArray();
+        int idleChecks = 0;
+        bool changed = false;
+
+        bool ChangeDuringStageRead()
+        {
+            // Initial checkpoint + selection, two live entries, then the
+            // single live read and EOF checks. The next check enters staging.
+            if (++idleChecks == 7)
+            {
+                File.WriteAllBytes(live, replacement);
+                File.SetLastWriteTimeUtc(live, stamp);
+                changed = true;
+            }
+            return false; // Change a closed local save, not the Gaming signal.
+        }
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            Observe(f, prepared, checkpoint, gameRunning: ChangeDuringStageRead));
+        Assert.True(changed);
+        Assert.Equal(replacement, File.ReadAllBytes(live));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(live));
+        Assert.Equal(checkpoint.CheckpointSha256,
+            ScopedEmulatorRestoreJournal.Read(ready, prepared.OperationId, default)?.FileSha256);
+    }
+
+    [Fact]
     public async Task Recovery_distinguishes_no_prior_files_from_missing_staged_rollback_copies()
     {
         var f = await Setup(noPriorSaves: true);

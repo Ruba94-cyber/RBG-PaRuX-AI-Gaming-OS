@@ -74,7 +74,7 @@ public sealed partial class GameSaveBackupService
 
             CheckSelectedFolder();
             var observations = new List<Journal.Observation>(review.Files.Count);
-            var sampled = new List<(string Path, long? Length, DateTime? LastWrite)>(review.Files.Count);
+            var sampled = new List<(string Path, Review.Content? Content, DateTime? LastWrite)>(review.Files.Count);
             long remaining = ScopedReviewBytes;
             foreach (var change in review.Files)
             {
@@ -95,7 +95,7 @@ public sealed partial class GameSaveBackupService
                     actual = new(bytes, hash);
                     remaining -= bytes;
                 }
-                sampled.Add((destination, length, lastWrite));
+                sampled.Add((destination, actual, lastWrite));
                 CheckSample(sampled[^1]);
                 observations.Add(new(change.Name, actual));
             }
@@ -116,8 +116,23 @@ public sealed partial class GameSaveBackupService
                     stagedAfter = await CheckStageAsync(stem + ".after", change.After).ConfigureAwait(false);
             }
 
-            // Reject detectable drift across the observation window. Equal metadata is not
-            // an identity witness and does not authorize any future mutation.
+            // A second bounded read detects a same-size save rewrite with an
+            // unchanged timestamp while the private stage was being verified.
+            // Neither pass establishes file ownership or an atomic snapshot.
+            CheckSelectedFolder();
+            long remainingRecheck = ScopedReviewBytes;
+            foreach (var sample in sampled)
+            {
+                RequireIdle();
+                CheckSample(sample);
+                if (sample.Content is not { } expected) continue;
+                await using var file = OpenScopedRegularFile(sample.Path);
+                string hash = await HashBoundedExactAsync(file, expected.Bytes, remainingRecheck, RequireIdle, token)
+                    .ConfigureAwait(false);
+                if (!DigestMatches(hash, expected.Sha256)) throw InvalidPreparation();
+                remainingRecheck -= expected.Bytes;
+                CheckSample(sample);
+            }
             _ = await ReadApprovedScopedManifestAsync(ready, preparation, ownerReviewedFingerprint, token).ConfigureAwait(false);
             _ = ReadExpectedCheckpoint();
             CheckSelectedFolder();
@@ -143,9 +158,9 @@ public sealed partial class GameSaveBackupService
                 }
             }
 
-            void CheckSample((string Path, long? Length, DateTime? LastWrite) sample)
+            void CheckSample((string Path, Review.Content? Content, DateTime? LastWrite) sample)
             {
-                if (GetScopedDestinationLength(review.Destination, sample.Path) != sample.Length ||
+                if (GetScopedDestinationLength(review.Destination, sample.Path) != sample.Content?.Bytes ||
                     (sample.LastWrite is { } timestamp && File.GetLastWriteTimeUtc(sample.Path) != timestamp))
                     throw InvalidPreparation();
             }
