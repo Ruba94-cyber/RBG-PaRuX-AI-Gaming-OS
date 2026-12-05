@@ -33,11 +33,11 @@ public static class GameSaveBackupEndpoints
         }).RequireDesktopOwner();
 
         app.MapPost("/api/v1/gaming/save-backups", async (
-            GameSaveBackupRequest request, GameSaveBackupService backup, CancellationToken ct) =>
+            GameSaveBackupRequest request, GameSaveBackupService backup, Playnite.PlayniteSessionService playnite, CancellationToken ct) =>
         {
-            try { return Results.Ok(await backup.CreateAsync(request, ct)); }
+            try { return Results.Ok(await backup.CreateWithSessionGuardAsync(request, () => playnite.GameRunning, ct)); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            { return Results.Conflict(new { error = "Gaming interrupted the save backup." }); }
+            { return Results.Conflict(new { error = "Gaming or an observed game session interrupted the save backup." }); }
             catch (OperationCanceledException)
             { return Results.StatusCode(499); }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException)

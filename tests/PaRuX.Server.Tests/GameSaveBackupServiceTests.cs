@@ -80,6 +80,45 @@ public sealed class GameSaveBackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Playnite_session_refuses_manual_backup_even_with_gaming_mode_off()
+    {
+        string save = Path.Combine(_source, "slot.sav");
+        await File.WriteAllTextAsync(save, "original");
+        var service = Make();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateWithSessionGuardAsync(new(_source, "Slot"), () => true, default));
+
+        Assert.Empty(service.List());
+        Assert.Empty(Directory.GetFileSystemEntries(_backups));
+        Assert.Equal("original", await File.ReadAllTextAsync(save));
+    }
+
+    [Theory]
+    [InlineData("*.partial")]
+    [InlineData("*.json.*.tmp")]
+    [InlineData("save-*.zip")]
+    public async Task A_new_playnite_session_prevents_completed_backup_and_cleans_staging(string activeAt)
+    {
+        string save = Path.Combine(_source, "slot.sav");
+        await File.WriteAllTextAsync(save, "original");
+        var service = Make();
+        var request = new GameSaveBackupRequest(_source, "Slot");
+        bool active = false;
+        bool GameRunning() => active |= Directory.GetFiles(_backups, activeAt).Length != 0;
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            service.CreateWithSessionGuardAsync(request, GameRunning, default));
+
+        Assert.True(active);
+        Assert.Empty(service.List());
+        Assert.Equal(new[] { ".backup-lock" }, Directory.GetFileSystemEntries(_backups).Select(Path.GetFileName));
+        Assert.Equal("original", await File.ReadAllTextAsync(save));
+        var retry = await service.CreateWithSessionGuardAsync(request, () => false, default);
+        Assert.True((await service.VerifyAsync(retry.Id, default)).Valid);
+    }
+
+    [Fact]
     public async Task Invalid_label_and_deep_nested_folders_fail_without_published_backup()
     {
         var service = Make();

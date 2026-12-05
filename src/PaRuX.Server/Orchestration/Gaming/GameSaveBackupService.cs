@@ -141,6 +141,10 @@ public sealed partial class GameSaveBackupService
     public Task<GameSaveBackupDto> CreateAsync(GameSaveBackupRequest request, CancellationToken ct) =>
         CreateCoreAsync(request, ct, additionalGameplayGuard: null, importedGameId: null);
 
+    internal Task<GameSaveBackupDto> CreateWithSessionGuardAsync(GameSaveBackupRequest request,
+        Func<bool> gameRunning, CancellationToken ct) =>
+        CreateCoreAsync(request, ct, additionalGameplayGuard: gameRunning, importedGameId: null);
+
     internal Task<GameSaveBackupDto> CreateReviewedEmulatorBackupAsync(string importedGameId, string folder, string label,
         Func<bool> gameRunning, CancellationToken ct)
     {
@@ -154,7 +158,7 @@ public sealed partial class GameSaveBackupService
     {
         bool GameActive() => _gaming() || additionalGameplayGuard?.Invoke() == true;
         ArgumentNullException.ThrowIfNull(request);
-        if (GameActive()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
+        if (GameActive()) throw new InvalidOperationException("Exit Gaming and close the game before backing up saves.");
         if (string.IsNullOrWhiteSpace(request.Label) || request.Label.Length > 100 ||
             request.Label.Any(char.IsControl))
             throw new InvalidDataException("Enter a label (1–100 characters, no control characters).");
@@ -178,7 +182,7 @@ public sealed partial class GameSaveBackupService
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
         using var lease = await AcquireLeaseAsync(linked.Token);
-        if (GameActive()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
+        if (GameActive()) throw new InvalidOperationException("Exit Gaming and close the game before backing up saves.");
         if (Directory.GetFiles(_root, "save-*.json").Length >= MaxArchives)
             throw new InvalidDataException("The local backup capacity of 100 archives was reached.");
         var files = Inspect(source);
@@ -245,6 +249,10 @@ public sealed partial class GameSaveBackupService
             if (GameActive()) throw new OperationCanceledException("Gaming started before save backup publication.");
             File.Move(temp, zipPath);
             zipPublished = true;
+            // Inventory uses the manifest as its publication marker. Recheck
+            // after moving the ZIP so the unpublished pair can still be cleaned up.
+            linked.Token.ThrowIfCancellationRequested();
+            if (GameActive()) throw new OperationCanceledException("Gameplay was observed before the save backup was registered.");
             File.Move(manifestTemp, manifestPath);
             manifestTemp = null;
             published = true;
