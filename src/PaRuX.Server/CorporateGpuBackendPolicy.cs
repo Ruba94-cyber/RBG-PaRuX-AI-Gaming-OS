@@ -106,12 +106,9 @@ internal static class CorporateGpuBackendPolicy
     internal static double OverheadMib(GpuAdapterStatus adapter) =>
         IsIntegrated(adapter) ? IntegratedOverheadMib : DiscreteOverheadMib;
 
-    /// <summary>True when the adapter can address the offloaded model (dedicated plus shared memory).</summary>
-    internal static bool AdapterCanHold(GpuAdapterStatus adapter, double neededMib)
-    {
-        double capacityMib = (Math.Max(0, adapter.DedicatedVideoMemoryBytes) + Math.Max(0, adapter.SharedSystemMemoryBytes)) / 1048576d;
-        return capacityMib > 0 && neededMib <= capacityMib;
-    }
+    private static double AdapterCapacityMib(GpuAdapterStatus adapter) =>
+        (Math.Max(0, adapter.DedicatedVideoMemoryBytes) + (double)Math.Max(0, adapter.SharedSystemMemoryBytes))
+        / 1048576d;
 
     /// <summary>
     /// RAM admission for the Vulkan launch. Same ceiling, same snapshot, same context ladder as the CPU plan, with the
@@ -123,11 +120,11 @@ internal static class CorporateGpuBackendPolicy
         long reclaimableOwnedTextBytes, Func<int, double> cpuEstimateMib, GpuAdapterStatus adapter)
     {
         double overhead = OverheadMib(adapter);
-        CorporateCpuMemoryPlanner.Plan plan = CorporateCpuMemoryPlanner.Select(ram, maxSystemRamPercent,
-            reclaimableOwnedTextBytes, ctx => cpuEstimateMib(ctx) + overhead);
-        if (plan.Fits && !AdapterCanHold(adapter, plan.NeededMib))
-            return plan with { Fits = false };
-        return plan;
+        return CorporateCpuMemoryPlanner.Select(ram, maxSystemRamPercent, reclaimableOwnedTextBytes, ctx =>
+        {
+            double estimate = cpuEstimateMib(ctx);
+            return double.IsFinite(estimate) && estimate > 0 ? estimate + overhead : double.NaN;
+        }, maximumFootprintMib: AdapterCapacityMib(adapter));
     }
 
     // ---- bounded memory of a failed Vulkan launch (per model) ----

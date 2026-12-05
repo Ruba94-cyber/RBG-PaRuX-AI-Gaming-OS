@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-05: choose a Vulkan context that fits both memory budgets
+
+- In Corporate Lite, the GPU adapter capacity is checked for each existing context size rather than only after selecting the largest host-RAM fit. A smaller context can keep Vulkan eligible without raising the RAM or Windows commit ceiling. An absent, zero or negative footprint is refused before adding driver overhead. Native runtime admission and fallback remain separate.
+- Linux source-linked baseline: 5 PASS / 4 FAIL in the focused GPU tests. After the fix, 31 PASS / 0 FAIL on each of five executions including adjacent CPU memory admission cases. Real Vulkan, low-memory Windows and performance measurements remain NOT RUN.
+
 ## 2026-12-05: reserve one package catalog slot before staging
 
 - A directory with 255 entries can accept one verified package; at 256, PaRuX refuses a new copy rather than making the catalog unreadable. Removing an explicitly selected staged copy restores one slot. The lease file remains outside this count.

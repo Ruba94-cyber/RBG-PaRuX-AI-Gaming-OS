@@ -42,10 +42,12 @@ internal static class CorporateCpuMemoryPlanner
 
     /// <summary>Pure deterministic test seam; no Windows APIs or file access.</summary>
     internal static Plan Select(SystemRamSnapshot? ram, double maxSystemRamPercent,
-        long reclaimableOwnedTextBytes, Func<int, double> estimateMib, double mappedWeightsMib = 0)
+        long reclaimableOwnedTextBytes, Func<int, double> estimateMib, double mappedWeightsMib = 0,
+        double maximumFootprintMib = double.PositiveInfinity)
     {
         if (ram?.IsValid != true || !double.IsFinite(maxSystemRamPercent) ||
-            maxSystemRamPercent is <= 0 or > 100 || !double.IsFinite(mappedWeightsMib) || mappedWeightsMib < 0)
+            maxSystemRamPercent is <= 0 or > 100 || !double.IsFinite(mappedWeightsMib) || mappedWeightsMib < 0 ||
+            double.IsNaN(maximumFootprintMib) || maximumFootprintMib <= 0)
             return new Plan(NormalContextTokens, 0, 0, false);
 
         double comfortableMib = RuntimeMemoryBudget.CalculateCorporateAvailableBytes(
@@ -59,6 +61,9 @@ internal static class CorporateCpuMemoryPlanner
             if (!double.IsFinite(neededMib) || neededMib <= 0 || neededMib < mappedWeightsMib)
                 return new Plan(NormalContextTokens, 0, comfortableMib, false);
             lastNeededMib = neededMib;
+            // An optional device cap does not replace host RAM/commit admission.
+            // A smaller context can fit both when the first one cannot.
+            if (neededMib > maximumFootprintMib) continue;
             RuntimeMemoryBudget.CorporateAdmission verdict = RuntimeMemoryBudget.EvaluateCorporate(
                 ram, maxSystemRamPercent, reclaimableOwnedTextBytes, neededMib - mappedWeightsMib, mappedWeightsMib);
             last = verdict;
