@@ -1,0 +1,144 @@
+using PaRuX.Contracts;
+using PaRuX.Server.Workflow;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class GoalResearchScheduleStoreTests : IDisposable
+{
+    private sealed class Clock : TimeProvider
+    {
+        internal DateTimeOffset Now { get; set; } = new(2026, 12, 05, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private readonly string _root = Directory.CreateTempSubdirectory("parux-goal-schedule-").FullName;
+    private readonly Clock _clock = new();
+    private GoalResearchApprovalStore Approvals => new(Path.Combine(_root, "approvals"));
+    private string ScheduleDirectory => Path.Combine(_root, "schedule");
+    private GoalResearchScheduleStore Open() => new(Approvals, ScheduleDirectory, _clock);
+    private GoalResearchScopeApproval Approve(int interval = 60) => Approvals.Approve(
+        new(new("report design trends", ["one.example.com"], 4), interval, true));
+
+    [Fact]
+    public void Approval_alone_does_not_schedule_and_cadence_changes_do_not_inherit_activation()
+    {
+        var approval = Approve();
+        Assert.Null(Open().Read(approval.Revision));
+        Assert.Null(Open().TryClaim(approval.Revision));
+        Assert.False(Open().SetEnabled(approval.Revision, false).Enabled);
+        Assert.False(Directory.Exists(ScheduleDirectory));
+        Assert.Throws<InvalidGoalResearchRequestException>(() => Open().SetEnabled(new string('f', 64), true));
+        Assert.True(Open().SetEnabled(approval.Revision, true).Enabled);
+        Assert.Null(Open().Read(Approve(120).Revision));
+    }
+
+    [Fact]
+    public void First_due_time_is_inclusive_and_retrying_enable_does_not_defer_it()
+    {
+        var revision = Approve().Revision;
+        var due = _clock.Now.AddHours(1);
+        Assert.Equal(due, Open().SetEnabled(revision, true).NextDueUtc);
+        _clock.Now = due.AddTicks(-1);
+        Assert.Equal(due, Open().SetEnabled(revision, true).NextDueUtc);
+        Assert.Null(Open().TryClaim(revision));
+        _clock.Now = due;
+        var run = Open().TryClaim(revision)!;
+        Assert.Equal(due, run.Claim.ClaimedUtc);
+        Assert.Equal(revision, run.Approval.Revision);
+        Assert.Equal(due.AddHours(1), Open().Read(revision)!.NextDueUtc);
+        Assert.Null(Open().TryClaim(revision));
+    }
+
+    [Fact]
+    public void Missed_slots_coalesce_and_a_persisted_claim_is_not_replayed_after_restart()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddDays(5);
+        var run = Open().TryClaim(revision)!;
+        Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
+        Assert.Equal(_clock.Now.AddHours(1), Open().Read(revision)!.NextDueUtc);
+        _clock.Now = _clock.Now.AddDays(2);
+        Assert.Null(Open().TryClaim(revision));
+        Assert.False(Open().TryComplete(run.Claim with { RunId = Guid.NewGuid() }, GoalResearchRunOutcome.Completed));
+        Assert.False(Open().TryComplete(run.Claim with { ClaimedUtc = run.Claim.ClaimedUtc.AddSeconds(1) }, GoalResearchRunOutcome.Completed));
+        Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
+        Assert.True(Open().TryComplete(run.Claim, GoalResearchRunOutcome.Interrupted));
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, Open().Read(revision)!.LastOutcome);
+        Assert.False(Open().TryComplete(run.Claim, GoalResearchRunOutcome.Completed));
+        Assert.NotEqual(run.Claim.RunId, Open().TryClaim(revision)!.Claim.RunId);
+    }
+
+    [Fact]
+    public void Pause_and_reenable_do_not_clear_the_live_claim_or_authorize_an_overlap()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        var run = Open().TryClaim(revision)!;
+        var paused = Open().SetEnabled(revision, false);
+        Assert.Null(paused.NextDueUtc);
+        Assert.Equal(run.Claim, paused.ActiveRun);
+        Assert.Null(Open().TryClaim(revision));
+        var reenabled = Open().SetEnabled(revision, true);
+        Assert.Equal(run.Claim, reenabled.ActiveRun);
+        _clock.Now = _clock.Now.AddHours(1);
+        Assert.Null(Open().TryClaim(revision));
+        Assert.True(Open().TryComplete(run.Claim, GoalResearchRunOutcome.Failed));
+        Assert.Equal(GoalResearchRunOutcome.Failed, Open().Read(revision)!.LastOutcome);
+        Open().SetEnabled(revision, false);
+        Assert.Null(Open().TryClaim(revision));
+    }
+
+    [Fact]
+    public async Task Simultaneous_dispatchers_can_persist_at_most_one_claim()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = Enumerable.Range(0, 12).Select(async _ =>
+        {
+            await start.Task;
+            try { return Open().TryClaim(revision); }
+            catch (IOException) { return null; } // A competing writer may still hold the exclusive lease.
+        }).ToArray();
+        start.SetResult();
+        var run = Assert.Single((await Task.WhenAll(attempts)).OfType<ClaimedGoalResearchRun>());
+        Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
+        Assert.Null(Open().TryClaim(revision));
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("""{"Schema":1,"Enabled":false,"NextDueUtc":null,"ActiveRun":null,"LastOutcome":null}""")]
+    public void Corrupt_schedule_refuses_claim_and_is_never_reinitialized(string invalid)
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        string file = Path.Combine(ScheduleDirectory, revision + ".json");
+        File.WriteAllText(file, invalid);
+        _clock.Now = _clock.Now.AddHours(2);
+        Assert.Throws<InvalidOperationException>(() => Open().TryClaim(revision));
+        Assert.Throws<InvalidOperationException>(() => Open().SetEnabled(revision, false));
+        Assert.Equal(invalid, File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void Claim_rechecks_the_exact_approval_and_never_uses_changed_scope()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        string path = Path.Combine(_root, "approvals", revision + ".json");
+        File.WriteAllText(path, File.ReadAllText(path).Replace("report design trends", "other data", StringComparison.Ordinal));
+        var statePath = Path.Combine(ScheduleDirectory, revision + ".json");
+        var before = File.ReadAllText(statePath);
+        Assert.Throws<InvalidOperationException>(() => Open().TryClaim(revision));
+        Assert.Equal(before, File.ReadAllText(statePath));
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+}

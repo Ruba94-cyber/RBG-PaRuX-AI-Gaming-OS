@@ -105,11 +105,13 @@ internal sealed class GoalResearchApprovalStore
         { throw InvalidReceipt(); }
     }
 
-    private bool CheckDirectory()
+    private bool CheckDirectory() => CheckDirectory(_directory, InvalidReceipt);
+
+    internal static bool CheckDirectory(string directory, Func<InvalidOperationException> invalid)
     {
         // Check existing ancestors even when the new store directory does not yet exist.
         bool missing = false;
-        for (string? path = _directory; path is not null; path = Path.GetDirectoryName(path))
+        for (string? path = directory; path is not null; path = Path.GetDirectoryName(path))
         {
             FileAttributes attributes;
             try { attributes = File.GetAttributes(path); }
@@ -119,7 +121,7 @@ internal sealed class GoalResearchApprovalStore
                 continue;
             }
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                throw InvalidReceipt();
+                throw invalid();
         }
         return !missing;
     }

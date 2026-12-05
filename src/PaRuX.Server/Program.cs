@@ -412,6 +412,7 @@ builder.Services.AddSingleton<LocalApiServerService>(services => new LocalApiSer
 builder.Services.AddSingleton<LocalApiEmbeddingsService>();
 builder.Services.AddSingleton<DeepResearchService>();
 builder.Services.AddSingleton<GoalResearchApprovalStore>();
+builder.Services.AddSingleton<GoalResearchScheduleStore>();
 builder.Services.AddSingleton<DatasetDownloadService>();
 builder.Services.AddSingleton<DatasetCurationService>();
 builder.Services.AddSingleton<AutomationStore>();

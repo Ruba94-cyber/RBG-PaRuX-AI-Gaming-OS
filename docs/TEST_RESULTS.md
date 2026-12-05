@@ -899,3 +899,10 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - Manual restore no longer relies on the earlier pause check. Both recovery modes recheck the selected executable, current config and Gaming/process eligibility just before replacement; refusal preserves the journal. Recovery creates its own staging file without overwriting or removing a pre-existing one.
 - On `92c07cc`, an observed resume and a pre-existing ordinary staging file reproduced two failures. The scoped, source-linked Linux Release suite passed 31/31 in five isolated runs, including an automatic recovery that observes Gaming and later retries only when idle.
 - The tests use disposable local configs and controlled lifecycle signals. No real Quick Resume, game process, Windows path/rename atomicity or ZIP detach was verified.
+
+
+## 2026-12-05: recurring research schedule and exact run claims
+
+- The private Core store saves activation separately from an immutable approval. It binds a claim to the exact approved query, hosts and cadence, persists it before returning it, and coalesces missed slots rather than queuing an overdue backlog. A pause prevents future claims without declaring any in-flight run stopped; a reopened store cannot replay an active claim. Assigning a terminal outcome requires the exact recorded claim. A malformed record or changed approval is not rewritten or used.
+- The scoped, source-linked Linux Release probe passed 32/32 in five isolated runs: nine new schedule cases with a disposable local filesystem and controlled clock, plus 23 neighboring research cases. The build had zero errors and existing ACL platform and discovery nullable warnings. Competing claim attempts, pause/re-enable, exact-time admission, changed approval and corrupt schedule refusal were covered.
+- No hosted dispatcher, orphan recovery, network run, local-model inference, live HTTP, Windows filesystem/locking validation or Android controls were run. Registration in Core alone does not run research or expose a scheduling API.
