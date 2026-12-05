@@ -7,6 +7,7 @@ namespace PaRuX.Server.Workflow;
 internal static class GoalResearchPageTransport
 {
     internal const int MaximumExcerptCharacters = 2500;
+    internal const int MaximumTitleCharacters = 200;
 
     internal static async Task<GoalResearchPage> ReadAsync(HttpClient client, Uri approved,
         Func<HttpContent, CancellationToken, Task<string>> readBoundedBody, CancellationToken ct)
@@ -35,6 +36,8 @@ internal static class GoalResearchPageTransport
         bool truncated = article.Text.Length > MaximumExcerptCharacters;
         int length = Math.Min(article.Text.Length, MaximumExcerptCharacters);
         if (truncated && char.IsHighSurrogate(article.Text[length - 1])) length--;
-        return new GoalResearchPage(approved.AbsoluteUri, article.Title, article.Text[..length], truncated, DateTimeOffset.UtcNow);
+        int titleLength = Math.Min(article.Title.Length, MaximumTitleCharacters);
+        if (titleLength > 0 && char.IsHighSurrogate(article.Title[titleLength - 1])) titleLength--;
+        return new GoalResearchPage(approved.AbsoluteUri, article.Title[..titleLength], article.Text[..length], truncated, DateTimeOffset.UtcNow);
     }
 }

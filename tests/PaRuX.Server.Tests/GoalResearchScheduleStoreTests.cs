@@ -66,11 +66,11 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         Assert.Null(Open().TryClaim(revision));
         Assert.Equal(GoalResearchRunOutcome.Interrupted, Open().Read(revision)!.LastOutcome);
         Assert.Null(Open().TryClaim(revision));
-        Assert.False(run.TryComplete(GoalResearchRunOutcome.Completed));
+        Assert.False(run.TryComplete(GoalResearchRunOutcome.Failed));
         _clock.Now = _clock.Now.AddHours(1);
         using var next = Open().TryClaim(revision)!;
         Assert.NotEqual(run.Claim.RunId, next.Claim.RunId);
-        Assert.False(run.TryComplete(GoalResearchRunOutcome.Completed));
+        Assert.False(run.TryComplete(GoalResearchRunOutcome.Failed));
         Assert.Equal(next.Claim, Open().Read(revision)!.ActiveRun);
     }
 
@@ -90,7 +90,7 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         _clock.Now = _clock.Now.AddHours(1);
         Assert.Throws<IOException>(() => Open().TryClaim(revision));
         Assert.True(run.TryComplete(GoalResearchRunOutcome.Failed));
-        Assert.False(run.TryComplete(GoalResearchRunOutcome.Completed));
+        Assert.False(run.TryComplete(GoalResearchRunOutcome.Failed));
         Assert.Equal(GoalResearchRunOutcome.Failed, Open().Read(revision)!.LastOutcome);
         Open().SetEnabled(revision, false);
         Assert.Null(Open().TryClaim(revision));
@@ -138,7 +138,7 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         Open().SetEnabled(revision, true);
         _clock.Now = _clock.Now.AddHours(1);
         using var run = Open().TryClaim(revision)!;
-        Assert.True(run.TryComplete(GoalResearchRunOutcome.Completed));
+        Assert.True(run.TrySaveCollection(Collection()));
         _clock.Now = _clock.Now.AddHours(1);
         Assert.Throws<IOException>(() => Open().TryClaim(revision));
         Assert.Equal(GoalResearchRunOutcome.Completed, Open().Read(revision)!.LastOutcome);
@@ -146,6 +146,114 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         using var next = Open().TryClaim(revision)!;
         Assert.NotEqual(run.Claim.RunId, next.Claim.RunId);
     }
+
+    [Fact]
+    public void One_atomic_result_is_bound_to_the_claim_and_survives_reopen()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Open().TryClaim(revision)!;
+        var pages = new List<GoalResearchPage>(Collection().Pages);
+        Assert.Throws<ArgumentOutOfRangeException>(() => run.TryComplete(GoalResearchRunOutcome.Completed));
+        Assert.True(run.TrySaveCollection(Collection() with { Pages = pages }));
+        pages.Clear();
+
+        var state = Open().Read(revision)!;
+        Assert.Equal(run.Claim, state.LastSettledRun);
+        Assert.Equal(run.Claim, state.LastCollection!.Run);
+        Assert.Equal(_clock.Now, state.LastCollection.SavedUtc);
+        Assert.Equal(GoalResearchRunOutcome.Completed, state.LastOutcome);
+        Assert.Equal("https://one.example.com/article", Assert.Single(state.LastCollection.Result.Pages).Url);
+        Assert.Null(state.ActiveRun);
+        Assert.False(run.TrySaveCollection(Collection()));
+    }
+
+    [Fact]
+    public void Empty_observation_is_not_success_and_interruption_does_not_replace_it()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using (var run = Open().TryClaim(revision)!)
+            Assert.True(run.TrySaveCollection(new([], 1, 0, 0, 1)));
+        var empty = Open().Read(revision)!;
+        Assert.Equal(GoalResearchRunOutcome.Failed, empty.LastOutcome);
+        Assert.Empty(empty.LastCollection!.Result.Pages);
+        Assert.Equal(1, empty.LastCollection.Result.UnreadablePages);
+
+        _clock.Now = _clock.Now.AddHours(1);
+        using (var second = Open().TryClaim(revision)!)
+            Assert.True(second.TryComplete(GoalResearchRunOutcome.Interrupted));
+        var interrupted = Open().Read(revision)!;
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, interrupted.LastOutcome);
+        Assert.NotEqual(interrupted.LastCollection!.Run, interrupted.LastSettledRun);
+        Assert.Equal(empty.LastCollection.Run, interrupted.LastCollection.Run);
+    }
+
+    [Theory]
+    [InlineData("https://other.example.com/article", 1)]
+    [InlineData("https://one.example.com/article#fragment", 1)]
+    [InlineData("https://one.example.com/article", 0)]
+    public void Invalid_observation_does_not_complete_claim_or_modify_the_record(string url, int attempts)
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Open().TryClaim(revision)!;
+        var path = Path.Combine(ScheduleDirectory, revision + ".json");
+        var before = File.ReadAllText(path);
+        Assert.Throws<InvalidOperationException>(() => run.TrySaveCollection(Collection(url) with { AttemptedPages = attempts }));
+        Assert.Equal(before, File.ReadAllText(path));
+        Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
+    }
+
+    [Fact]
+    public void Changed_saved_source_is_refused_when_reopened()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Open().TryClaim(revision)!;
+        Assert.True(run.TrySaveCollection(Collection()));
+        var path = Path.Combine(ScheduleDirectory, revision + ".json");
+        var modified = File.ReadAllText(path).Replace("one.example.com", "other.example.com", StringComparison.Ordinal);
+        File.WriteAllText(path, modified);
+        Assert.Throws<InvalidOperationException>(() => Open().Read(revision));
+        Assert.Equal(modified, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Full_bounded_collection_with_escaped_text_can_be_reloaded()
+    {
+        var revision = Approvals.Approve(new(new("public trends", ["one.example.com"], 6), 60, true)).Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Open().TryClaim(revision)!;
+        var pages = Enumerable.Range(1, 6).Select(i => new GoalResearchPage(
+            "https://one.example.com/" + i + "?" + new string('&', 2000),
+            new string('界', 200), new string('証', 2500), true, _clock.Now)).ToArray();
+        Assert.True(run.TrySaveCollection(new(pages, 6, 0, 0, 0)));
+        Assert.Equal(6, Open().Read(revision)!.LastCollection!.Result.Pages.Count);
+    }
+
+    [Fact]
+    public void A_completed_outcome_without_a_matching_settled_receipt_is_not_accepted()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Open().TryClaim(revision)!;
+        Assert.True(run.TrySaveCollection(Collection()));
+        var path = Path.Combine(ScheduleDirectory, revision + ".json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        json["LastSettledRun"]!["RunId"] = Guid.NewGuid().ToString();
+        File.WriteAllText(path, json.ToJsonString());
+        Assert.Throws<InvalidOperationException>(() => Open().Read(revision));
+    }
+
+    private GoalResearchBatchResult Collection(string url = "https://one.example.com/article") =>
+        new([new(url, "Article", "Observed excerpt.", false, _clock.Now)], 1, 0, 0, 0);
 
     [Theory]
     [InlineData("{}")]

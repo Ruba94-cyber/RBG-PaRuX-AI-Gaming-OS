@@ -7,17 +7,18 @@ namespace PaRuX.Server.Workflow;
 internal enum GoalResearchRunOutcome { Completed = 1, Failed, Interrupted }
 
 internal sealed record GoalResearchRunClaim(string Revision, Guid RunId, DateTimeOffset ClaimedUtc);
+internal sealed record GoalResearchCollectionReceipt(GoalResearchRunClaim Run, DateTimeOffset SavedUtc, GoalResearchBatchResult Result);
 internal sealed record GoalResearchScheduleState(
     [property: JsonRequired] int Schema, [property: JsonRequired] string Revision, [property: JsonRequired] bool Enabled,
     [property: JsonRequired] DateTimeOffset? NextDueUtc, [property: JsonRequired] GoalResearchRunClaim? ActiveRun,
-    [property: JsonRequired] GoalResearchRunOutcome? LastOutcome);
+    [property: JsonRequired] GoalResearchRunOutcome? LastOutcome, GoalResearchCollectionReceipt? LastCollection = null, GoalResearchRunClaim? LastSettledRun = null);
 
 /// <summary>Private recurring schedule and claim journal. A live filesystem lease ties
 /// completion and orphan recovery to the exact run; this store does not dispatch work.</summary>
 internal sealed class GoalResearchScheduleStore
 {
     private const int Schema = 1;
-    private const int MaximumStateBytes = 4096;
+    private const int MaximumStateBytes = 192 * 1024; // At most six bounded source excerpts, including JSON escaping.
     private readonly GoalResearchApprovalStore _approvals;
     private readonly string _directory;
     private readonly TimeProvider _clock;
@@ -74,6 +75,7 @@ internal sealed class GoalResearchScheduleStore
                     {
                         ActiveRun = null,
                         LastOutcome = GoalResearchRunOutcome.Interrupted,
+                        LastSettledRun = state.ActiveRun,
                         NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
                     });
                     return null;
@@ -81,20 +83,25 @@ internal sealed class GoalResearchScheduleStore
 
                 var claim = new GoalResearchRunClaim(revision, Guid.NewGuid(), now);
                 var run = new ClaimedGoalResearchRun(this, approval, claim, execution);
-                Write(state with { ActiveRun = claim, NextDueUtc = now.AddMinutes(approval.IntervalMinutes), LastOutcome = null });
+                Write(state with { ActiveRun = claim, NextDueUtc = now.AddMinutes(approval.IntervalMinutes), LastOutcome = null, LastSettledRun = null });
                 execution = null; // Ownership is transferred only after durable publication.
                 return run;
             }
             finally { execution?.Dispose(); }
         });
 
-    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome)
+    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result = null)
     {
-        if (!Enum.IsDefined(outcome)) throw new ArgumentOutOfRangeException(nameof(outcome));
-        return WithSchedule(claim.Revision, create: false, (_, state) =>
+        if (!Enum.IsDefined(outcome) || (outcome == GoalResearchRunOutcome.Completed && result is null))
+            throw new ArgumentOutOfRangeException(nameof(outcome));
+        return WithSchedule(claim.Revision, create: false, (approval, state) =>
         {
             if (state?.ActiveRun != claim) return false;
-            Write(state with { ActiveRun = null, LastOutcome = outcome });
+            var collection = result is null ? state.LastCollection
+                : new GoalResearchCollectionReceipt(claim, _clock.GetUtcNow(), VerifyResult(result, approval.Scope));
+            if (result is not null)
+                outcome = collection!.Result.Pages.Count == 0 ? GoalResearchRunOutcome.Failed : GoalResearchRunOutcome.Completed;
+            Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim });
             return true;
         });
     }
@@ -114,6 +121,13 @@ internal sealed class GoalResearchScheduleStore
         {
             lock (_gate)
                 return _execution is not null && owner.TryComplete(Claim, outcome);
+        }
+
+        internal bool TrySaveCollection(GoalResearchBatchResult result)
+        {
+            ArgumentNullException.ThrowIfNull(result);
+            lock (_gate)
+                return _execution is not null && owner.TryComplete(Claim, GoalResearchRunOutcome.Completed, result);
         }
 
         public void Dispose()
@@ -144,12 +158,13 @@ internal sealed class GoalResearchScheduleStore
             string leasePath = Path.Combine(_directory, ".schedule-lease");
             IsRegularFile(leasePath);
             using var lease = new FileStream(leasePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            return act(approval, ReadState(revision));
+            return act(approval, ReadState(approval));
         }
     }
 
-    private GoalResearchScheduleState? ReadState(string revision)
+    private GoalResearchScheduleState? ReadState(GoalResearchScopeApproval approval)
     {
+        string revision = approval.Revision;
         string path = StatePath(revision);
         if (!IsRegularFile(path)) return null;
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -167,11 +182,51 @@ internal sealed class GoalResearchScheduleStore
             state.ActiveRun is { } claim && (claim.Revision != revision || claim.RunId == Guid.Empty ||
                 claim.ClaimedUtc == default || state.LastOutcome is not null))
             throw InvalidState();
+        if (state.LastCollection is { } receipt)
+        {
+            if (receipt.Run is not { RunId: var id, ClaimedUtc: var start } || id == Guid.Empty || start == default
+                || receipt.Run.Revision != revision || receipt.SavedUtc == default || id == state.ActiveRun?.RunId)
+                throw InvalidState();
+            state = state with { LastCollection = receipt with { Result = VerifyResult(receipt.Result, approval.Scope) } };
+        }
+        if (state.LastSettledRun is { } settled && (settled.Revision != revision || settled.RunId == Guid.Empty
+            || settled.ClaimedUtc == default || state.LastOutcome is null)
+            || state.LastOutcome == GoalResearchRunOutcome.Completed && (state.LastCollection?.Result.Pages.Count is not > 0
+                || state.LastSettledRun != state.LastCollection.Run))
+            throw InvalidState();
         return state;
+    }
+
+    private static GoalResearchBatchResult VerifyResult(GoalResearchBatchResult? result, GoalResearchScope scope)
+    {
+        if (result?.Pages is not { } pages || result.AttemptedPages < 0 || result.AttemptedPages > scope.MaxPages
+            || pages.Count > result.AttemptedPages || result.UnavailableHosts < 0 || result.UnavailableHosts > scope.ApprovedHosts.Count
+            || result.DuplicateExcerpts < 0 || result.DuplicateExcerpts > result.AttemptedPages
+            || result.UnreadablePages < 0 || result.UnreadablePages > result.AttemptedPages
+            || result.AttemptedPages != pages.Count + result.DuplicateExcerpts + result.UnreadablePages)
+            throw InvalidState();
+        var copy = new List<GoalResearchPage>(pages.Count);
+        foreach (var page in pages)
+        {
+            if (copy.Count >= scope.MaxPages || page?.Url is not { Length: > 0 and <= 2048 }
+                || !Uri.TryCreate(page.Url, UriKind.Absolute, out var url)
+                || !scope.ApprovedHosts.Contains(url.IdnHost, StringComparer.Ordinal)
+                || page.Title is not { Length: <= GoalResearchPageTransport.MaximumTitleCharacters }
+                || page.Excerpt is not { Length: > 0 and <= GoalResearchPageTransport.MaximumExcerptCharacters }
+                || string.IsNullOrWhiteSpace(page.Excerpt) || page.RetrievedUtc == default)
+                throw InvalidState();
+            try { GoalResearchDiscovery.ApprovePage(new(url.IdnHost, page.Url, true)); }
+            catch (InvalidGoalResearchRequestException) { throw InvalidState(); }
+            copy.Add(page);
+        }
+        if (copy.Count != pages.Count) throw InvalidState();
+        return result with { Pages = copy.AsReadOnly() };
     }
 
     private void Write(GoalResearchScheduleState state)
     {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(state);
+        if (bytes.Length > MaximumStateBytes) throw InvalidState();
         string temporary = Path.Combine(_directory, ".schedule-" + Guid.NewGuid().ToString("N") + ".tmp");
         bool owned = false;
         try
@@ -179,7 +234,7 @@ internal sealed class GoalResearchScheduleStore
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 owned = true;
-                JsonSerializer.Serialize(stream, state);
+                stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
             File.Move(temporary, StatePath(state.Revision), overwrite: true);
