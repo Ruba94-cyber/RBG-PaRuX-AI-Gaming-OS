@@ -2,6 +2,7 @@ using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming.Downloads;
 
@@ -86,14 +87,25 @@ internal static class PortableGameInstallIntentJournal
     /// <summary>Read only PaRuX's private intent envelope names, not game folders or source archives.</summary>
     internal static ReviewResult Review(string managedRoot, ManualGameLibrary library, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(library);
+        return Review(managedRoot, library.List, ct);
+    }
+
+    internal static ReviewResult Review(string managedRoot, Func<IReadOnlyList<ManualGameDto>> readLibrary, CancellationToken ct)
+    {
         const int maximumScanned = 256, maximumResults = 32;
         ct.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(library);
+        ArgumentNullException.ThrowIfNull(readLibrary);
         // A fresh data root is normal. Denied/malformed roots are not represented as verified-empty.
         if (AttributesOrMissing(managedRoot) is null) return new([], false);
         string root = CheckRoot(managedRoot);
         string journal = Path.Combine(root, JournalLeaf);
         if (!ObserveDirectory(journal)) return new([], false);
+        // Every unfinished operation uses the same library observation. Read
+        // lazily so completion-only reviews need no library I/O, and keep a
+        // read failure consistent until the next explicit review.
+        var libraryObservation = new Lazy<IReadOnlyList<ManualGameDto>>(readLibrary);
+        IReadOnlyList<ManualGameDto> ObserveLibrary() => libraryObservation.Value;
         var entries = new List<ReviewEntry>();
         var observed = new HashSet<Guid>();
         int scanned = 0;
@@ -112,7 +124,7 @@ internal static class PortableGameInstallIntentJournal
             // An unpaired completion marker is incomplete evidence, not proof
             // of success or an empty journal. Inspect still requires both records
             // to validate completion and never uses their presence to modify files.
-            var state = Inspect(root, id, library, ct);
+            var state = Inspect(root, id, ObserveLibrary, ct);
             if (state != RecoveryState.CompletedPreserve)
                 entries.Add(new(id.ToString("N"), state.ToString()));
         }
@@ -122,8 +134,13 @@ internal static class PortableGameInstallIntentJournal
     /// <summary>Examine a known ID; do not enumerate candidate siblings, invoke software or modify files.</summary>
     internal static RecoveryState Inspect(string managedRoot, Guid operationId, ManualGameLibrary library, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(library);
+        return Inspect(managedRoot, operationId, library.List, ct);
+    }
+
+    private static RecoveryState Inspect(string managedRoot, Guid operationId, Func<IReadOnlyList<ManualGameDto>> readLibrary, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         if (operationId == Guid.Empty) return RecoveryState.UnknownPreserve;
         try
         {
@@ -147,7 +164,7 @@ internal static class PortableGameInstallIntentJournal
             if (stagingExists && installedExists) return RecoveryState.UnknownPreserve;
 
             ct.ThrowIfCancellationRequested();
-            var known = library.List();
+            var known = readLibrary();
             foreach (var game in known)
             {
                 ct.ThrowIfCancellationRequested();

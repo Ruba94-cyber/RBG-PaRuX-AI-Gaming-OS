@@ -304,6 +304,35 @@ public sealed class PortableGameInstallIntentJournalTests : IDisposable
         Assert.False(File.Exists(LibraryPath));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void One_review_uses_one_library_observation_even_if_unavailable(bool unavailable)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            var intent = Prepare(Guid.NewGuid());
+            string installed = Path.Combine(GameRoot, intent.InstalledLeaf);
+            ZipFile.ExtractToDirectory(Zip, installed);
+            Library.Add(new AddManualGameRequest("Fixture " + i, Path.Combine(installed, "bin", "Game.exe")));
+        }
+
+        int reads = 0;
+        IReadOnlyList<ManualGameDto> Observe()
+        {
+            reads++;
+            if (unavailable) throw new IOException("Controlled library unavailable.");
+            return reads == 1 ? Library.List() : [];
+        }
+
+        var rows = Journal.Review(GameRoot, Observe, default).Entries;
+
+        Assert.Equal(1, reads);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal(unavailable
+            ? "UnknownPreserve" : "ReferencedPreserve", row.State));
+    }
+
     private Journal.Intent Prepare(Guid id, CancellationToken token = default)
     {
         byte[] bytes = File.ReadAllBytes(Zip);
