@@ -1,3 +1,16 @@
+## 2026-12-05 — Reviewed public discovery for goal automation
+
+Workflows can request one discovery search after explicit Desktop-owner
+confirmation of the public phrase and exact domain. The private goal is
+not copied into the search. Only bounded, distinct HTTPS links from the
+exact approved host are shown; candidates are not opened or represented
+as verified evidence. The route uses the existing Internet and Gaming
+controls, has no cache, and is denied for browser sessions. Seven managed
+discovery cases passed in each of five Linux runs with a recording search
+fixture, and Desktop dialog wiring was parsed. The ASP.NET route compiled
+with test adapters; live provider, full owner-route and WinUI tests have
+not run. No source was fetched or automated workflow executed.
+
 ## 2026-12-05 — Deep Research withholds unsupported synthesis
 
 Deep Research counts identical extracted pages, ignoring whitespace, once.

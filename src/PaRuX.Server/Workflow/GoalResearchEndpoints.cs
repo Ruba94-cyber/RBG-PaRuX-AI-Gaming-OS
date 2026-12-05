@@ -1,0 +1,35 @@
+using PaRuX.Contracts;
+
+namespace PaRuX.Server.Workflow;
+
+internal static class GoalResearchEndpoints
+{
+    internal static void MapGoalResearchDiscovery(this WebApplication app)
+    {
+        app.MapPost("/api/v1/workflows/goal-research/discover", async (GoalResearchDiscoveryRequest request,
+            WebSearchService web, InternetSettingsService internet, LocalRuntimeService runtime,
+            HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!internet.GetEnabled())
+                return Results.Conflict(new { error = "PaRuX Internet access is off." });
+            try
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runtime.GamingCancellationToken);
+                var result = await GoalResearchDiscovery.SearchAsync(request, web.SearchAsync, linked.Token).ConfigureAwait(false);
+                linked.Token.ThrowIfCancellationRequested();
+                return internet.GetEnabled()
+                    ? Results.Ok(result)
+                    : Results.Conflict(new { error = "Internet was switched off during the search." });
+            }
+            catch (InternetAccessDisabledException)
+            { return Results.Conflict(new { error = "Internet was switched off during the search." }); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            { return Results.Conflict(new { error = "Gaming interrupted the search." }); }
+            catch (InvalidGoalResearchRequestException ex)
+            { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException)
+            { return Results.Json(new { error = "The configured public search service is unavailable." }, statusCode: 503); }
+        }).RequireDesktopOwner();
+    }
+}

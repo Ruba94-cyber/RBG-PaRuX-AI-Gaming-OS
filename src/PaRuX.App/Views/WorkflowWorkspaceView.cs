@@ -154,12 +154,87 @@ namespace PaRuX.Views
             {
                 Title = T("Automation preview", "Anteprima automazione"),
                 Content = new ScrollViewer { Content = steps, MaxHeight = 350 },
+                PrimaryButtonText = draft.WantsPublicResearch ? T("Review a public search…", "Rivedi una ricerca pubblica…") : string.Empty,
                 CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
             AutomationProperties.SetAutomationId(preview, "Workflows_PreviewGoal_ResultDialog");
-            await preview.ShowAsync();
+            if (await preview.ShowAsync() == ContentDialogResult.Primary && draft.WantsPublicResearch)
+                await DiscoverGoalSourcesAsync();
+        }
+
+        private async Task DiscoverGoalSourcesAsync()
+        {
+            // Never use or prefill the private goal as a public search query.
+            var phrase = new TextBox { Header = T("Public search phrase", "Frase di ricerca pubblica"), MaxLength = 240 };
+            var host = new TextBox { Header = T("One approved domain", "Un dominio approvato"), MaxLength = 253,
+                PlaceholderText = "example.org" };
+            AutomationProperties.SetAutomationId(phrase, "Workflows_PublicSearch_Phrase");
+            AutomationProperties.SetAutomationId(host, "Workflows_PublicSearch_Host");
+            var panel = new StackPanel { Spacing = 8 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("Only the phrase and domain below are sent to the configured search service. Results are candidate links, not verified evidence.",
+                    "Solo la frase e il dominio qui sotto vengono inviati al servizio di ricerca configurato. I risultati sono link da verificare, non prove."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            panel.Children.Add(phrase);
+            panel.Children.Add(host);
+            var prompt = new ContentDialog
+            {
+                Title = T("Confirm one public search", "Conferma una ricerca pubblica"),
+                Content = panel,
+                PrimaryButtonText = T("Search now", "Cerca ora"),
+                CloseButtonText = T("Cancel", "Annulla"),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot
+            };
+            AutomationProperties.SetAutomationId(prompt, "Workflows_PublicSearch_ConfirmDialog");
+            if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+            if (string.IsNullOrWhiteSpace(phrase.Text) || string.IsNullOrWhiteSpace(host.Text))
+            {
+                _status.Text = T("Enter a phrase and an approved domain before searching.", "Inserisci una frase e un dominio approvato prima di cercare.");
+                return;
+            }
+
+            try
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var request = new GoalResearchDiscoveryRequest(phrase.Text.Trim(), host.Text.Trim(), ConfirmPublicSearch: true);
+                var result = await WorkflowClient.Current.DiscoverGoalSourcesAsync(request, deadline.Token);
+                var links = new StackPanel { Spacing = 8 };
+                links.Children.Add(new TextBlock
+                {
+                    Text = result.Leads.Count == 0
+                        ? T("No matching links from the approved domain. Nothing was inferred.", "Nessun link corrispondente dal dominio approvato. Non è stato dedotto alcun risultato.")
+                        : T("Candidate links only. Publication dates and relevance have not yet been verified.",
+                            "Solo link da verificare. Date di pubblicazione e pertinenza non sono state ancora verificate."),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                foreach (GoalResearchLead lead in result.Leads)
+                {
+                    links.Children.Add(new TextBlock
+                    {
+                        Text = lead.Title + "\n" + lead.Url + "\n" + lead.Snippet,
+                        TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+                    });
+                }
+                var found = new ContentDialog
+                {
+                    Title = T("Public research candidates", "Link candidati per la ricerca"),
+                    Content = new ScrollViewer { Content = links, MaxHeight = 350 },
+                    CloseButtonText = T("Close", "Chiudi"),
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = XamlRoot
+                };
+                AutomationProperties.SetAutomationId(found, "Workflows_PublicSearch_ResultsDialog");
+                await found.ShowAsync();
+            }
+            catch (OperationCanceledException)
+            { _status.Text = T("The search exceeded its time limit.", "La ricerca ha superato il tempo disponibile."); }
+            catch (Exception ex)
+            { _status.Text = T("Public search did not complete: ", "La ricerca pubblica non è riuscita: ") + ex.Message; }
         }
 
         private async Task RefreshAsync()

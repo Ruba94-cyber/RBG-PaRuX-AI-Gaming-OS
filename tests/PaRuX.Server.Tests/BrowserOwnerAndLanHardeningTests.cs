@@ -230,6 +230,7 @@ public sealed class BrowserOwnerAndLanHardeningTests : IClassFixture<ApiSecurity
     [InlineData("POST", "/api/v1/autolab/sweep", "{}")]
     [InlineData("POST", "/api/v1/diff/text", "{}")]
     [InlineData("POST", "/api/v1/workflows", "{}")]
+    [InlineData("POST", "/api/v1/workflows/goal-research/discover", "{}")]
     [InlineData("DELETE", "/api/v1/workflows/no-such-id", null)]
     [InlineData("POST", "/api/v1/avatar/engine/install", null)]
     [InlineData("POST", "/api/v1/avatar/photo", "{}")]

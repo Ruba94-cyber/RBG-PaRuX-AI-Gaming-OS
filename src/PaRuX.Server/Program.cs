@@ -2637,6 +2637,8 @@ app.MapPost("/api/v1/diff/text", (DiffRequest request, DiffService diff) =>
     catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
 }).RequireDesktopOwner();
 
+app.MapGoalResearchDiscovery();
+
 app.MapPost("/api/v1/workflows", (CreateWorkflowRequest request, [FromServices] WorkflowService workflows) =>
 {
     try { return Results.Ok(workflows.Create(request)); }

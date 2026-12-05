@@ -786,6 +786,7 @@ DENY POST /api/v1/web/access
 DENY POST /api/v1/web/launch-code
 DENY POST /api/v1/web/session
 DENY POST /api/v1/workflows
+DENY POST /api/v1/workflows/goal-research/discover
 DENY POST /api/v1/workflows/{id}/run
 DENY POST /api/v2/backup/import
 DENY POST /api/v2/characters
