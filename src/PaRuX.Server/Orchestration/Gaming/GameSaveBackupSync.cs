@@ -164,10 +164,13 @@ public sealed partial class GameSaveBackupService
         Directory.CreateDirectory(target);
         EnsurePlainSyncDirectory(target);
         int pushed = 0, pulled = 0, already = 0;
+        bool mirrorCapacityReported = false;
         var problems = new List<string>();
         // Games whose histories forked are not merged silently: both sides' newer backups stay where they are until the owner chooses.
-        IReadOnlyList<GameSaveBackupDto> localSnapshot = List();
-        IReadOnlyList<GameSaveBackupDto> mirrorSnapshot = ReadMirror(target);
+        void CheckInventory() => RequireSyncIdle(ct, gameRunning);
+        var (localSnapshot, localOccupied) = ReadSyncInventory(_root, mirror: false, CheckInventory);
+        var (mirrorSnapshot, mirrorOccupied) = ReadSyncInventory(target, mirror: true, CheckInventory);
+        CheckInventory();
         (HashSet<string> held, List<string> heldLabels) = UndecidedConflicts(target, localSnapshot, mirrorSnapshot);
 
         // The same admission vectors govern the whole operation. A new
@@ -178,10 +181,19 @@ public sealed partial class GameSaveBackupService
             if (held.Contains(backup.Id)) continue;
             try
             {
-                if (await TransferSyncPairAsync(backup, _root, target, allowAlreadyThere: true, ct, gameRunning))
+                SyncTransfer transfer = await TransferSyncPairAsync(backup, _root, target, allowAlreadyThere: true,
+                    hasSpace: mirrorOccupied < MaxMirrorManifests, ct, gameRunning);
+                if (transfer == SyncTransfer.Copied)
+                {
                     pushed++;
-                else
-                    already++;
+                    mirrorOccupied++;
+                }
+                else if (transfer == SyncTransfer.AlreadyThere) already++;
+                else if (!mirrorCapacityReported)
+                {
+                    problems.Add("The sync folder capacity of 200 backup records was reached.");
+                    mirrorCapacityReported = true;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
             { problems.Add("Could not copy " + Shorten(backup.Id) + " to the sync folder. Existing files were preserved; review incomplete backup pairs separately."); }
@@ -194,11 +206,12 @@ public sealed partial class GameSaveBackupService
             RequireSyncIdle(ct, gameRunning);
             string id = backup.Id;
             if (local.Contains(id) || held.Contains(id)) continue;
-            if (local.Count >= MaxArchives) { problems.Add("The local capacity of 100 backups was reached."); break; }
+            if (localOccupied >= MaxArchives) { problems.Add("The local capacity of 100 backups was reached."); break; }
             try
             {
-                await TransferSyncPairAsync(backup, target, _root, allowAlreadyThere: false, ct, gameRunning);
+                await TransferSyncPairAsync(backup, target, _root, allowAlreadyThere: false, hasSpace: true, ct, gameRunning);
                 local.Add(id);
+                localOccupied++;
                 pulled++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
@@ -229,7 +242,9 @@ public sealed partial class GameSaveBackupService
         // A missing parent or lack of permission is not proof of an empty slot.
     }
 
-    private async Task<bool> TransferSyncPairAsync(GameSaveBackupDto admitted, string from, string to, bool allowAlreadyThere, CancellationToken ct, Func<bool> gameRunning)
+    private enum SyncTransfer { Copied, AlreadyThere, DestinationFull }
+
+    private async Task<SyncTransfer> TransferSyncPairAsync(GameSaveBackupDto admitted, string from, string to, bool allowAlreadyThere, bool hasSpace, CancellationToken ct, Func<bool> gameRunning)
     {
         RequireSyncIdle(ct, gameRunning);
         const long maxArchiveBytes = MaxBytes + 16L * 1024 * 1024;
@@ -261,8 +276,10 @@ public sealed partial class GameSaveBackupService
             if (size <= 0 || size > maxArchiveBytes || destinationArchive.Length != size)
                 throw new InvalidDataException("The destination archive size does not match the local backup.");
             RequireSyncIdle(ct, gameRunning);
-            return false;
+            return SyncTransfer.AlreadyThere;
         }
+
+        if (!hasSpace) return SyncTransfer.DestinationFull;
 
         // Random, create-new, same-volume staging names do not match the
         // canonical save-* listing. Verify the exact staged pair first.
@@ -308,7 +325,7 @@ public sealed partial class GameSaveBackupService
             RequireSyncIdle(ct, gameRunning);
             File.Move(stagedJson, finalJson, overwrite: false);
             ownsJson = false;
-            return true;
+            return SyncTransfer.Copied;
         }
         finally
         {

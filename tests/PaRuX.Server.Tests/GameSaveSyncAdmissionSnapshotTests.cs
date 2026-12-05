@@ -94,6 +94,78 @@ public sealed class GameSaveSyncAdmissionSnapshotTests : IDisposable
         Assert.Contains("Remote after", File.ReadAllText(manifest));
     }
 
+    [Theory]
+    [InlineData(true, 101)]
+    [InlineData(false, 201)]
+    public async Task An_over_capacity_inventory_is_not_treated_as_complete(bool local, int limitPlusOne)
+    {
+        var a = Pc("A");
+        var b = Pc("B");
+        string mirrorHead = await Backup(a, "Shared game", "mirror");
+        Assert.Equal(1, (await a.SyncAsync(default)).Pushed);
+        string localHead = await Backup(b, "Shared game", "local");
+        string independent = await Backup(b, "Independent game", "local");
+        var review = Assert.Single(b.SyncConflicts().Conflicts);
+        string directory = local ? Backups("B") : MirrorData;
+        int originalCount = Directory.GetFiles(directory, "save-*.json").Length;
+        for (int i = originalCount; i < limitPlusOne; i++)
+            File.WriteAllText(Path.Combine(directory, $"save-incomplete-{i}.json"), "{}");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => b.SyncAsync(default));
+        Assert.Throws<InvalidDataException>(() => b.SyncConflicts());
+        Assert.Throws<InvalidDataException>(() => b.ResolveConflict(review.Label, "keep-both", review.ReviewRevision));
+        Assert.False(File.Exists(Archive(MirrorData, independent)));
+        Assert.False(File.Exists(Archive(Backups("B"), mirrorHead)));
+        Assert.True(File.Exists(Archive(Backups("B"), localHead)));
+        Assert.Equal(limitPlusOne, Directory.GetFiles(directory, "save-*.json").Length);
+    }
+
+    [Theory]
+    [InlineData(true, 100)]
+    [InlineData(false, 200)]
+    public async Task Sync_respects_an_exactly_full_destination_even_with_incomplete_entries(bool local, int limit)
+    {
+        var a = Pc("A");
+        var b = Pc("B");
+        string existing = await Backup(a, "Existing", "existing");
+        Assert.Equal(1, (await a.SyncAsync(default)).Pushed);
+        string incoming = local ? existing : await Backup(a, "New", "new");
+        string directory = local ? Directory.CreateDirectory(Backups("B")).FullName : MirrorData;
+        int originalCount = Directory.GetFiles(directory, "save-*.json").Length;
+        for (int i = originalCount; i < limit; i++)
+            File.WriteAllText(Path.Combine(directory, $"save-incomplete-{i}.json"), "{}");
+
+        var result = await (local ? b : a).SyncAsync(default);
+        Assert.Equal(0, result.Pushed);
+        Assert.Equal(0, result.Pulled);
+        Assert.Equal(local ? 0 : 1, result.AlreadyThere);
+        Assert.Single(result.Problems);
+        Assert.False(File.Exists(Archive(directory, incoming)));
+        Assert.Equal(limit, Directory.GetFiles(directory, "save-*.json").Length);
+    }
+
+    [Theory]
+    [InlineData(true, 100)]
+    [InlineData(false, 200)]
+    public async Task Only_one_of_two_new_pairs_uses_the_last_destination_slot(bool local, int limit)
+    {
+        var a = Pc("A");
+        var b = Pc("B");
+        string first = await Backup(a, "One", "first");
+        string second = await Backup(a, "Two", "second");
+        if (local) Assert.Equal(2, (await a.SyncAsync(default)).Pushed);
+        string directory = Directory.CreateDirectory(local ? Backups("B") : MirrorData).FullName;
+        for (int i = 0; i < limit - 1; i++)
+            File.WriteAllText(Path.Combine(directory, $"save-incomplete-{i}.json"), "{}");
+
+        var result = await (local ? b : a).SyncAsync(default);
+        Assert.Equal(local ? 0 : 1, result.Pushed);
+        Assert.Equal(local ? 1 : 0, result.Pulled);
+        Assert.Single(result.Problems);
+        Assert.Single(new[] { first, second }.Where(id => File.Exists(Archive(directory, id))));
+        Assert.Equal(limit, Directory.GetFiles(directory, "save-*.json").Length);
+    }
+
     private GameSaveBackupService Pc(string pc)
     {
         Directory.CreateDirectory(Path.Combine(_root, pc));

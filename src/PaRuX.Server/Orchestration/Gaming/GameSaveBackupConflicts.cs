@@ -62,19 +62,44 @@ public sealed partial class GameSaveBackupService
     private static string ReviewRevision(string target, Divergence divergence) =>
         ConflictRevisionPrefix + Digest(new { Target = Path.TrimEndingDirectorySeparator(target), divergence.Fingerprint });
 
-    private IReadOnlyList<GameSaveBackupDto> ReadMirror(string target)
+    private const int MaxMirrorManifests = MaxArchives * 2;
+
+    private (IReadOnlyList<GameSaveBackupDto> Backups, int Occupied) ReadSyncInventory(
+        string folder, bool mirror, Action? check = null, bool allowMissingMirror = false)
     {
-        if (!Directory.Exists(target)) return Array.Empty<GameSaveBackupDto>();
-        var list = new List<GameSaveBackupDto>();
-        foreach (string path in Directory.EnumerateFiles(target, "save-*.json").Take(MaxArchives * 2))
+        if (mirror)
         {
+            // A new mirror subfolder is empty, but an unavailable parent or
+            // an unreadable directory is not an empty inventory.
+            try { EnsurePlainSyncDirectory(folder); }
+            catch (Exception ex) when (allowMissingMirror && ex is (FileNotFoundException or DirectoryNotFoundException))
+            {
+                EnsurePlainSyncDirectory(Path.GetDirectoryName(folder)!);
+                return (Array.Empty<GameSaveBackupDto>(), 0);
+            }
+        }
+        else CheckLocalDirectory(folder);
+
+        int limit = mirror ? MaxMirrorManifests : MaxArchives;
+        int occupied = 0;
+        var list = new List<GameSaveBackupDto>();
+        foreach (string path in Directory.EnumerateFiles(folder, "save-*.json"))
+        {
+            check?.Invoke();
+            // Count incomplete manifests against the same bounded inventory.
+            // Never make a conflict decision from an arbitrary truncated prefix.
+            if (++occupied > limit)
+                throw new InvalidDataException(mirror
+                    ? "The sync folder has more than 200 backup records. Review its backups before syncing."
+                    : "This PC has more than 100 backup records. Review its backups before syncing.");
             string name = Path.GetFileNameWithoutExtension(path);
             if (name.Length != 37) continue;
             string id = name[5..];
-            Manifest? manifest = ReadManifestIn(target, id);
-            if (manifest != null && File.Exists(Path.Combine(target, "save-" + id + ".zip"))) list.Add(manifest.Backup);
+            Manifest? manifest = ReadManifestIn(folder, id);
+            if (manifest is not null && File.Exists(Path.Combine(folder, "save-" + id + ".zip")))
+                list.Add(manifest.Backup);
         }
-        return list;
+        return (list.OrderByDescending(x => x.CreatedUtc).ToArray(), occupied);
     }
 
     private string? MirrorTarget()
@@ -110,9 +135,9 @@ public sealed partial class GameSaveBackupService
         if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
         string? target = MirrorTarget();
         if (target is null) return new GameSaveSyncConflictsDto(Array.Empty<GameSaveSyncConflictDto>(), Array.Empty<GameSaveSyncDecisionDto>());
-        CheckLocalDirectory(_root);
         List<StoredDecision> decisions = ReadDecisions();
-        var conflicts = Detect(List(), ReadMirror(target)).Select(d =>
+        var conflicts = Detect(ReadSyncInventory(_root, mirror: false).Backups,
+                ReadSyncInventory(target, mirror: true, allowMissingMirror: true).Backups).Select(d =>
         {
             string revision = ReviewRevision(target, d);
             StoredDecision? decided = decisions.FirstOrDefault(x => Key(x.Label) == Key(d.Label) && x.Fingerprint == revision);
@@ -140,8 +165,8 @@ public sealed partial class GameSaveBackupService
         {
             if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
             string target = MirrorTarget() ?? throw new StaleSaveConflictException();
-            CheckLocalDirectory(_root);
-            Divergence? divergence = Detect(List(), ReadMirror(target)).FirstOrDefault(d => Key(d.Label) == Key(label));
+            Divergence? divergence = Detect(ReadSyncInventory(_root, mirror: false).Backups,
+                ReadSyncInventory(target, mirror: true, allowMissingMirror: true).Backups).FirstOrDefault(d => Key(d.Label) == Key(label));
             if (divergence is null || !string.Equals(ReviewRevision(target, divergence), reviewRevision, StringComparison.Ordinal))
                 throw new StaleSaveConflictException();
 

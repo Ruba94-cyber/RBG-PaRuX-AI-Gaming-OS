@@ -612,3 +612,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `8da572a`, manual save sync only checked Gaming Mode and could proceed regardless of Playnite's observed active session. Four controlled baseline cases demonstrated the gap at admission and during staging, in both transfer directions.
 - The owner route carries live session state through chunked copying and verification to the publish checks; once observed, the same request cannot resume on a later idle sample. Private stages are cleaned and existing published bytes remain intact. A published archive whose manifest did not publish is still treated as incomplete, never rolled back automatically.
 - **22 / 22** scoped, source-linked Linux Release cases passed five isolated runs; build had zero warnings/errors. Fixtures used real local backup and mirror folders, verified retries, and controlled Playnite signals. Native Windows, real Playnite, live HTTP, network/NAS behavior and physical gaming acceptance were **NOT RUN**.
+
+## 2026-12-05: bounded save sync admission and capacity
+
+- Based on `895cd077`, the shared sync/preview/choice inventory refuses to infer absence from a truncated directory scan. The limits are 100 local and 200 mirror manifest entries, including incomplete entries. At the limit an existing pair can still be counted as already present; new pairs are not published past the capacity observed for this run.
+- Four ordinary filesystem baseline failures were observed for overflow or full destinations. The fixed, source-linked Linux Release selection passed 41/41 in five isolated runs, including both directions, the last free slot, and existing conflict review tests. The build had zero warnings or errors in that selection.
+- An external writer's later additions are not part of this bounded inventory. This is not a cross-PC quota guarantee, real NAS/Windows validation, or a full HTTP suite pass.
