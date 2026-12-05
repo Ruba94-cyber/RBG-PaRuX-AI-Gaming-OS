@@ -18,6 +18,9 @@ public sealed class FreshRepoReceiptTests
     [InlineData("missing-edge")]
     [InlineData("extra-user-edge")]
     [InlineData("topology-reference")]
+    [InlineData("foreign-topology-input")]
+    [InlineData("foreign-topology-import")]
+    [InlineData("foreign-topology-call")]
     public void Receipt_verification_refuses_ordinary_graph_drift_without_repairing_it(string drift)
     {
         using var fixture = new Fixture();
@@ -118,6 +121,12 @@ public sealed class FreshRepoReceiptTests
             {
                 "equal-count" => "UPDATE context_entities SET name='Edited owner caption' WHERE id=(SELECT id FROM context_entities WHERE entity_type='file' LIMIT 1);",
                 "missing-edge" => "DELETE FROM context_relations WHERE id=(SELECT id FROM context_relations WHERE relation_type='CONTAINS' LIMIT 1);",
+                "foreign-topology-input" => @"INSERT INTO repo_topology_inputs VALUES ('owner:alternate',
+(SELECT id FROM context_entities WHERE entity_type='file' LIMIT 1),'[]','[]');",
+                "foreign-topology-import" => @"INSERT INTO repo_topology_import_refs VALUES ('owner:alternate',
+(SELECT id FROM context_entities WHERE entity_type='file' LIMIT 1),'DetachedImport');",
+                "foreign-topology-call" => @"INSERT INTO repo_topology_call_refs VALUES ('owner:alternate',
+(SELECT id FROM context_entities WHERE entity_type='file' LIMIT 1),'DetachedCall');",
                 _ => "UPDATE repo_topology_call_refs SET call_name='DifferentSymbol' WHERE call_name='Totals';"
             };
             Assert.True(cmd.ExecuteNonQuery() > 0);
@@ -129,7 +138,9 @@ public sealed class FreshRepoReceiptTests
             using var cmd = db.CreateCommand();
             cmd.CommandText = "SELECT coalesce((SELECT group_concat(id || ':' || name) FROM context_entities),'') || '|' || " +
                 "coalesce((SELECT group_concat(id) FROM context_relations),'') || '|' || " +
-                "coalesce((SELECT group_concat(call_name) FROM repo_topology_call_refs),'');";
+                "coalesce((SELECT group_concat(source || ':' || call_name) FROM repo_topology_call_refs),'') || '|' || " +
+                "coalesce((SELECT group_concat(source || ':' || import_spec) FROM repo_topology_import_refs),'') || '|' || " +
+                "coalesce((SELECT group_concat(source || ':' || entity_id) FROM repo_topology_inputs),'');";
             return Assert.IsType<string>(cmd.ExecuteScalar());
         }
 

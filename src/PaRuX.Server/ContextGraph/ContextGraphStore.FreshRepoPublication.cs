@@ -281,6 +281,15 @@ FROM context_relations WHERE id IN (
             reader => relationIds.Contains(reader.GetString(0)) && entityIds.Contains(reader.GetString(1)) &&
                 entityIds.Contains(reader.GetString(2)))) return null;
 
+        // A source prefix does not prove exclusive membership. Alternate
+        // topology sources can still refer to one of these published entities,
+        // just as an ordinary owner relation can attach from outside the scope.
+        // Refuse the witness without changing either source or granting deletion.
+        if (HasForeignTopologyAttachment("repo_topology_inputs", "ix_repo_topology_inputs_entity") ||
+            HasForeignTopologyAttachment("repo_topology_import_refs", "ix_repo_topology_import_refs_entity") ||
+            HasForeignTopologyAttachment("repo_topology_call_refs", "ix_repo_topology_call_refs_entity"))
+            return null;
+
         if (!Rows("topology", @"SELECT source,entity_id,imports_json,calls_json FROM repo_topology_inputs WHERE " + ScopeRangeSql +
             " ORDER BY source", expected.TopologyInputs, expected.TopologyInputs, reader => topologyIds.Contains(reader.GetString(1))))
             return null;
@@ -291,6 +300,29 @@ FROM context_relations WHERE id IN (
             " ORDER BY source,call_name", 100_000, null, reader => topologyIds.Contains(reader.GetString(1)))) return null;
 
         return Convert.ToHexString(hash.GetHashAndReset());
+
+        bool HasForeignTopologyAttachment(string table, string index)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var command = db.CreateCommand();
+            command.Transaction = tx;
+            command.CommandText = "SELECT 1 FROM sqlite_master WHERE type='index' AND name=$index AND tbl_name=$table;";
+            command.Parameters.AddWithValue("$index", index);
+            command.Parameters.AddWithValue("$table", table);
+            bool indexed = command.ExecuteScalar() is not null;
+            command.Parameters.Clear();
+            if (!indexed)
+            {
+                // Older restored databases can still be checked read-only when
+                // small. A large unindexed graph needs normal schema opening.
+                command.CommandText = $"SELECT 1 FROM {table} LIMIT 1 OFFSET 100000;";
+                if (command.ExecuteScalar() is not null) return true;
+            }
+            command.CommandText = FreshTopologyAttachmentSql(table, indexed ? index : null);
+            command.Parameters.AddWithValue("$publication", expected.PublicationId);
+            AddScopeRange(command, expected.Scope);
+            return command.ExecuteScalar() is not null;
+        }
 
         bool Rows(string lane, string sql, int cap, int? count, Func<SqliteDataReader, bool> valid)
         {
@@ -326,6 +358,18 @@ FROM context_relations WHERE id IN (
             hash.AppendData(Encoding.UTF8.GetBytes(value));
         }
     }
+
+    // Table and index names above are private compile-time choices only. CROSS
+    // JOIN fixes the small receipt membership as the outer lookup when indexed.
+    private static string FreshTopologyAttachmentSql(string table, string? index) =>
+        index is null
+            ? $@"SELECT 1 FROM {table} t WHERE NOT ({ScopeRangeSql}) AND EXISTS
+(SELECT 1 FROM repo_fresh_publication_members m WHERE m.publication_id=$publication
+AND m.kind='entity' AND m.live_id=t.entity_id) LIMIT 1;"
+            : $@"SELECT 1 FROM repo_fresh_publication_members m
+CROSS JOIN {table} t INDEXED BY {index}
+WHERE m.publication_id=$publication AND m.kind='entity' AND t.entity_id=m.live_id
+AND NOT ({ScopeRangeSql}) LIMIT 1;";
 
     internal Action? BeforeFreshPublicationCommitForTests { get; init; }
 }

@@ -639,3 +639,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 
 - On `12e45a8`, the marker cache accepted an over-limit or multiline value (two failing ordinary control cases). The warm reuse path also relied on the display cache's length and timestamp even where the cache explicitly permitted equal-stamp stale bytes. Warm admission now reads current bounded UTF-8 markers, rechecks them after a health wait, and does not use the display cache's model and role as proof even on the fallback path.
 - 9 scoped, source-linked Linux tests and 5 extracted warm-route control assertions passed in five isolated runs; build had zero warnings or errors. Real local files, a controlled health wait, and stubbed process status were used. This does not establish a process generation or immutable file identity, native runtime acceptance or a new latency measurement.
+
+## 2026-12-05: repository graph receipt and external topology attachments
+
+- A topology input, import or call row under a different source can still point at an entity owned by the exact publication. Receipt verification now refuses that condition without repairing the graph or treating a source prefix as ownership. Existing scoped receipt hashes and unrelated repository rows are unchanged.
+- The exact indexed and compatibility SQL were exercised on disposable SQLite tables for all three row families, with an indexed query-plan assertion. A restored unindexed table of more than 100,000 rows must be normally opened and migrated before read-only receipt verification.
+- Added three managed end-to-end cases to FreshRepoReceiptTests; those are NOT RUN here because the .NET SQLite dependency is not available in the offline test environment. No live graph replacement, history adoption, or current candidate verification.

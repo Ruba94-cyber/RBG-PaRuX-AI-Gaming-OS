@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS repo_topology_inputs (
     imports_json TEXT NOT NULL,
     calls_json TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ix_repo_topology_inputs_entity ON repo_topology_inputs(entity_id);
 CREATE TABLE IF NOT EXISTS repo_topology_import_refs (
     source TEXT NOT NULL,
     entity_id TEXT NOT NULL,
@@ -135,6 +136,7 @@ CREATE TABLE IF NOT EXISTS repo_topology_import_refs (
     PRIMARY KEY(source, import_spec)
 );
 CREATE INDEX IF NOT EXISTS ix_repo_topology_import_refs_spec ON repo_topology_import_refs(import_spec COLLATE NOCASE, source);
+CREATE INDEX IF NOT EXISTS ix_repo_topology_import_refs_entity ON repo_topology_import_refs(entity_id);
 CREATE TABLE IF NOT EXISTS repo_topology_call_refs (
     source TEXT NOT NULL,
     entity_id TEXT NOT NULL,
@@ -142,6 +144,7 @@ CREATE TABLE IF NOT EXISTS repo_topology_call_refs (
     PRIMARY KEY(source, call_name)
 );
 CREATE INDEX IF NOT EXISTS ix_repo_topology_call_refs_name ON repo_topology_call_refs(call_name COLLATE NOCASE, source);
+CREATE INDEX IF NOT EXISTS ix_repo_topology_call_refs_entity ON repo_topology_call_refs(entity_id);
 CREATE TABLE IF NOT EXISTS repo_topology_ref_migrations (
     id INTEGER PRIMARY KEY CHECK (id = 1)
 );
