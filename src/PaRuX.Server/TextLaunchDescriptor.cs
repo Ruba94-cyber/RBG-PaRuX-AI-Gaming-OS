@@ -24,6 +24,10 @@ internal sealed record TextLaunchDescriptor(
     string Fingerprint,
     string ModelPath)
 {
+    // Kept from the exact argv for requests pinned to this launch. It does not
+    // change the semantic configuration fingerprint.
+    internal string? ModelAlias { get; init; }
+
     internal const int CurrentVersion = 1;
     internal const string FingerprintPrefix = "ld1-sha256:";
     private const string DigestDomain = "parux-text-launch-descriptor-v1\n";
@@ -183,7 +187,7 @@ internal static bool IsLaunchRelevantEnvironment(string name) =>
 
         var semantic = new SortedDictionary<string, string?>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        string? modelPath = null;
+        string? modelPath = null, modelAlias = null;
         for (int index = 0; index < arguments.Count; index++)
         {
             string flag = arguments[index];
@@ -204,6 +208,7 @@ internal static bool IsLaunchRelevantEnvironment(string name) =>
             if (value.Length == 0 || value.StartsWith("--", StringComparison.Ordinal))
                 return Refuse("missing_value");
             if (flag == "--model") { modelPath = value; continue; }
+            if (flag == "--alias") { modelAlias = value; continue; }
             if (flag == "--host")
             {
                 if (value != "127.0.0.1") return Refuse("non_loopback_host");
@@ -238,7 +243,7 @@ internal static bool IsLaunchRelevantEnvironment(string name) =>
             DigestDomain + "backend=" + backend + "\nargs\n" + string.Join('\n', canonical)
             + "\nenv\n" + string.Join('\n', canonicalEnvironment)))).ToLowerInvariant();
         return new TextLaunchDescriptorResult(
-            new TextLaunchDescriptor(CurrentVersion, backend, canonical, canonicalEnvironment, fingerprint, modelPath), null);
+            new TextLaunchDescriptor(CurrentVersion, backend, canonical, canonicalEnvironment, fingerprint, modelPath) { ModelAlias = modelAlias }, null);
     }
 
     private static TextLaunchDescriptorResult Refuse(string reason) => new(null, reason);

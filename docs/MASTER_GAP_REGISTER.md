@@ -3,7 +3,7 @@
 | Gap | Priority / severity | Required proof | Status |
 |---|---|---|---|
 | PRX-AUTO-001 — preview and save a read-only workflow from a plain-language goal | P1 / high | Goal to approved, reusable workflow from Simple UI; preview does not execute or enable a schedule | PARTIAL |
-| PRX-AUTO-002 — select the right model for each operation | P1 / high | Capability, resource, task complexity and honest routing receipt; exact native local-model tests; no silent cloud | PARTIAL |
+| PRX-AUTO-002 — select the right model for each operation | P1 / high | Capability, resource, task complexity and honest routing receipt. Internal local research stage client implemented; scheduled integration and native model validation open; no silent cloud | PARTIAL |
 | PRX-AUTO-003 — run a saved workflow on a schedule | P1 / high | Exact approved research revision, persistent schedule and exact run claim verified in focused Linux tests; scheduler dispatch, bounded predecessor evidence, Stop, retries, recovery and Gaming pause remain open | PARTIAL |
 | PRX-AUTO-004 — read-only templates and acceptance | P1 / high | One complete reproducible 3D-ideas workflow and reusable digests, with approved sources and traceable evidence. Bounded collection and near-copy suppression exist; verified relevance, evidence independence and local synthesis remain open | PARTIAL |
 | PRX-AUTO-005 — manage goal automations on paired Android | P1 / high | Shared exact-revision schedules, sources and operator enable/pause/Stop built in Goal Mode; draft/review and validation on a physically paired phone remain open | PARTIAL |

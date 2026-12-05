@@ -1,0 +1,77 @@
+using PaRuX.Contracts;
+using PaRuX.Server.Workflow;
+using System.Text.Json;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class GoalResearchLocalStageTests
+{
+    [Fact]
+    public void Stage_role_is_fixed_even_when_goal_mentions_image_generation_or_coding()
+    {
+        const string goal = "Generate an image using a script, then compare the coverage.";
+        var extraction = GoalResearchLocalStage.BuildRoute(GoalResearchStage.ExtractEvidence, goal);
+        var synthesis = GoalResearchLocalStage.BuildRoute(GoalResearchStage.SynthesizeDraft, goal);
+        Assert.Equal("fast", extraction.TaskType);
+        Assert.Equal("reasoning", synthesis.TaskType);
+        Assert.Equal(RouteMode.Auto, extraction.Mode);
+        Assert.Equal(RouteMode.Auto, synthesis.Mode);
+        Assert.Equal(goal, synthesis.PromptText);
+    }
+
+    [Theory]
+    [InlineData(true, "same", "local-compare", true)]
+    [InlineData(false, "same", "local-compare", false)]
+    [InlineData(true, "different", "local-compare", false)]
+    [InlineData(true, "relative", "local-compare", false)]
+    [InlineData(true, "same", null, false)]
+    [InlineData(true, "same", "foreign/model", false)]
+    public void Admits_only_matching_routed_file_with_alias_from_launch(bool success, string pathKind, string? alias, bool expected)
+    {
+        string path = Path.GetFullPath("test/a.gguf");
+        string routed = pathKind switch
+        {
+            "different" => Path.GetFullPath("different/a.gguf"),
+            "relative" => "test/a.gguf",
+            _ => path
+        };
+        var route = new RouteDecisionDto
+        {
+            Mode = RouteMode.Auto, ResolvedRole = "fast", FellBackToStandard = false, Success = success,
+            Swapped = false, ModelPath = routed, Message = "", DurationMs = 0, DecidedUtc = DateTime.UnixEpoch
+        };
+        string[] args = alias is null ? ["--model", path] : ["--model", path, "--alias", alias];
+        TextLaunchDescriptor descriptor = TextLaunchDescriptor.Create("text-cuda", args, null).Descriptor!;
+        var launch = new TextLaunchBinding(new(1234, 5678, Path.GetFullPath("llama-server.exe")), descriptor);
+        Assert.Equal(expected, GoalResearchLocalStage.TryAdmit(route, launch, out var selectedAlias));
+        Assert.Equal(expected ? "local-compare" : "", selectedAlias);
+        Assert.False(GoalResearchLocalStage.TryAdmit(route, null, out _));
+    }
+
+    [Fact]
+    public void Alias_changes_wire_identity_without_changing_configuration_fingerprint()
+    {
+        var a = TextLaunchDescriptor.Create("text-vulkan", ["--model", "a.gguf", "--alias", "local-compare"], null).Descriptor!;
+        var b = TextLaunchDescriptor.Create("text-vulkan", ["--model", "b.gguf", "--alias", "local-default"], null).Descriptor!;
+        Assert.Equal(a.Fingerprint, b.Fingerprint);
+        Assert.Equal("local-compare", a.ModelAlias);
+        Assert.Equal("local-default", b.ModelAlias);
+    }
+
+    [Theory]
+    [InlineData("local-compare", "stop", false, "Report text.")]
+    [InlineData("different", "stop", false, null)]
+    [InlineData("local-compare", "length", false, null)]
+    [InlineData("local-compare", "stop", true, null)]
+    public void Accepts_only_complete_plain_text_from_the_pinned_alias(string alias, string finish, bool hasTools, string? expected)
+    {
+        var message = new Dictionary<string, object> { ["content"] = "Report text." };
+        if (hasTools) message["tool_calls"] = new[] { new { id = "untrusted" } };
+        using JsonDocument document = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            model = alias, choices = new[] { new { finish_reason = finish, message } }
+        }));
+        Assert.Equal(expected, GoalResearchLocalStage.ReadResponse(document.RootElement, "local-compare"));
+    }
+}
