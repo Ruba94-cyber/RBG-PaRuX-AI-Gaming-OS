@@ -203,6 +203,44 @@ public sealed class GameSaveBackupSyncTests : IDisposable
         Assert.Single(repeated.Problems);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Sync_defers_for_observed_playnite_game_even_with_gaming_mode_off(bool pull, bool midCopy)
+    {
+        var a = Pc("A");
+        var b = Pc("B");
+        string id = await Backup(a, "Slot", "saved progress");
+        string mirror = Mirror();
+        a.SetSyncFolder(mirror);
+        b.SetSyncFolder(mirror);
+        if (pull) Assert.Equal(1, (await a.SyncAsync(default)).Pushed);
+        var syncing = pull ? b : a;
+        string destination = pull ? Path.Combine(_root, "B", "backups") : Path.Combine(mirror, "PaRuX-save-backups");
+        bool observed = false;
+        bool GameRunning()
+        {
+            if (observed) return false; // A short signal must still stop this admitted sync.
+            return observed = !midCopy || (Directory.Exists(destination) &&
+                Directory.EnumerateFiles(destination, ".parux-save-sync-*.zip").Any());
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => syncing.SyncWithSessionGuardAsync(default, GameRunning));
+
+        Assert.True(observed);
+        if (Directory.Exists(destination))
+        {
+            Assert.Empty(Directory.GetFiles(destination, "save-*"));
+            Assert.Empty(Directory.GetFiles(destination, ".parux-save-sync-*"));
+        }
+        Assert.True((await a.VerifyAsync(id, default)).Valid);
+        var retry = await syncing.SyncWithSessionGuardAsync(default, () => false);
+        Assert.Equal(1, pull ? retry.Pulled : retry.Pushed);
+        Assert.True(File.Exists(Path.Combine(destination, "save-" + id + ".json")));
+    }
+
     [Fact]
     public async Task Sync_needs_a_folder_and_refuses_the_managed_directory_and_Gaming()
     {

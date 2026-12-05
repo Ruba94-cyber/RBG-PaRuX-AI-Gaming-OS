@@ -606,3 +606,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 
 - The version 1 evaluator matched CSV bytes and declared context but did not check the capture helper receipt. Version 2 verifies the original local run layout, exact CSV digest and size, observed target PID, tool hash and common requested duration before comparing FPS. Version 1 remains an unbound diagnostic; the strict less-than-2-percent limit is unchanged.
 - **18 / 18** offline synthetic CSV/receipt evaluator tests and the PowerShell capture helper checks passed in isolated Linux. Tests cover a complete matched manifest, missing/mismatched receipts, changed PID, bytes, tool or requested duration, and existing numeric boundary rules. No native capture, tool launch, physical hardware benchmark or provenance authentication occurred.
+
+### Save sync: stop push or pull when gameplay is detected (2026-12-05)
+
+- On `8da572a`, manual save sync only checked Gaming Mode and could proceed regardless of Playnite's observed active session. Four controlled baseline cases demonstrated the gap at admission and during staging, in both transfer directions.
+- The owner route carries live session state through chunked copying and verification to the publish checks; once observed, the same request cannot resume on a later idle sample. Private stages are cleaned and existing published bytes remain intact. A published archive whose manifest did not publish is still treated as incomplete, never rolled back automatically.
+- **22 / 22** scoped, source-linked Linux Release cases passed five isolated runs; build had zero warnings/errors. Fixtures used real local backup and mirror folders, verified retries, and controlled Playnite signals. Native Windows, real Playnite, live HTTP, network/NAS behavior and physical gaming acceptance were **NOT RUN**.

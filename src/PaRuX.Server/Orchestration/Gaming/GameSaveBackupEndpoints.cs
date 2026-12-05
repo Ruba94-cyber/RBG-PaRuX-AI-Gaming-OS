@@ -79,9 +79,10 @@ public static class GameSaveBackupEndpoints
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Results.Problem("The choice could not be saved."); }
         }).RequireDesktopOwner();
 
-        app.MapPost("/api/v1/gaming/save-backups/sync", async (GameSaveBackupService backup, CancellationToken ct) =>
+        app.MapPost("/api/v1/gaming/save-backups/sync", async (
+            GameSaveBackupService backup, Playnite.PlayniteSessionService playnite, CancellationToken ct) =>
         {
-            try { return Results.Ok(await backup.SyncAsync(ct)); }
+            try { return Results.Ok(await backup.SyncWithSessionGuardAsync(ct, () => playnite.GameRunning)); }
             catch (OperationCanceledException) { return Results.StatusCode(499); }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return Results.BadRequest(new { error = ex.Message }); }
             catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }

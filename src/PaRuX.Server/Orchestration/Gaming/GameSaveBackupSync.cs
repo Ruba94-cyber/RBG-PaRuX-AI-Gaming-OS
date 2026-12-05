@@ -121,18 +121,25 @@ public sealed partial class GameSaveBackupService
     }
 
     /// <summary>Copy new local backups to the mirror folder and new mirror backups here. Both directions are additive and hash-checked.</summary>
-    public async Task<GameSaveSyncResultDto> SyncAsync(CancellationToken ct)
+    public Task<GameSaveSyncResultDto> SyncAsync(CancellationToken ct) =>
+        SyncWithSessionGuardAsync(ct, gameRunning: null);
+
+    internal async Task<GameSaveSyncResultDto> SyncWithSessionGuardAsync(CancellationToken ct, Func<bool>? gameRunning)
     {
-        if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
+        bool observedGame = false;
+        // An observed session stops this request even if it ends before the
+        // next check. Only a new explicit sync may continue.
+        bool ObservedGame() => observedGame || (observedGame = gameRunning?.Invoke() == true);
+        RequireSyncIdle(ct, ObservedGame);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
         await _syncConfigurationGate.WaitAsync(linked.Token);
-        try { return await SyncWithConfiguredFolderAsync(linked.Token); }
+        try { return await SyncWithConfiguredFolderAsync(linked.Token, ObservedGame); }
         finally { _syncConfigurationGate.Release(); }
     }
 
-    private async Task<GameSaveSyncResultDto> SyncWithConfiguredFolderAsync(CancellationToken ct)
+    private async Task<GameSaveSyncResultDto> SyncWithConfiguredFolderAsync(CancellationToken ct, Func<bool> gameRunning)
     {
-        RequireSyncIdle(ct);
+        RequireSyncIdle(ct, gameRunning);
         string? configured = ReadSyncConfig();
         if (configured is null) throw new InvalidDataException("Choose a sync folder first.");
         string mirror = ValidateSyncFolder(configured);
@@ -147,13 +154,13 @@ public sealed partial class GameSaveBackupService
                 ancestor = Path.GetDirectoryName(ancestor)
                     ?? throw new InvalidDataException("The managed backup directory has no readable local ancestor.");
             CheckLocalDirectory(ancestor);
-            RequireSyncIdle(ct);
+            RequireSyncIdle(ct, gameRunning);
             Directory.CreateDirectory(_root);
         }
         CheckLocalDirectory(_root);
-        RequireSyncIdle(ct);
+        RequireSyncIdle(ct, gameRunning);
         using var lease = await AcquireLeaseAsync(ct);
-        RequireSyncIdle(ct);
+        RequireSyncIdle(ct, gameRunning);
         Directory.CreateDirectory(target);
         EnsurePlainSyncDirectory(target);
         int pushed = 0, pulled = 0, already = 0;
@@ -167,12 +174,11 @@ public sealed partial class GameSaveBackupService
         // mirror file may only participate in a later explicit sync.
         foreach (GameSaveBackupDto backup in localSnapshot)
         {
-            ct.ThrowIfCancellationRequested();
-            if (_gaming()) throw new InvalidOperationException("Gaming interrupted the sync.");
+            RequireSyncIdle(ct, gameRunning);
             if (held.Contains(backup.Id)) continue;
             try
             {
-                if (await TransferSyncPairAsync(backup, _root, target, allowAlreadyThere: true, ct))
+                if (await TransferSyncPairAsync(backup, _root, target, allowAlreadyThere: true, ct, gameRunning))
                     pushed++;
                 else
                     already++;
@@ -185,19 +191,20 @@ public sealed partial class GameSaveBackupService
         var local = new HashSet<string>(localSnapshot.Select(b => b.Id), StringComparer.Ordinal);
         foreach (GameSaveBackupDto backup in mirrorSnapshot)
         {
-            RequireSyncIdle(ct);
+            RequireSyncIdle(ct, gameRunning);
             string id = backup.Id;
             if (local.Contains(id) || held.Contains(id)) continue;
             if (local.Count >= MaxArchives) { problems.Add("The local capacity of 100 backups was reached."); break; }
             try
             {
-                await TransferSyncPairAsync(backup, target, _root, allowAlreadyThere: false, ct);
+                await TransferSyncPairAsync(backup, target, _root, allowAlreadyThere: false, ct, gameRunning);
                 local.Add(id);
                 pulled++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
             { problems.Add("Could not bring " + Shorten(id) + " from the sync folder. Existing files were preserved; review incomplete backup pairs separately."); }
         }
+        RequireSyncIdle(ct, gameRunning);
         return new GameSaveSyncResultDto(pushed, pulled, already, problems) { Conflicts = heldLabels };
     }
 
@@ -222,9 +229,9 @@ public sealed partial class GameSaveBackupService
         // A missing parent or lack of permission is not proof of an empty slot.
     }
 
-    private async Task<bool> TransferSyncPairAsync(GameSaveBackupDto admitted, string from, string to, bool allowAlreadyThere, CancellationToken ct)
+    private async Task<bool> TransferSyncPairAsync(GameSaveBackupDto admitted, string from, string to, bool allowAlreadyThere, CancellationToken ct, Func<bool> gameRunning)
     {
-        RequireSyncIdle(ct);
+        RequireSyncIdle(ct, gameRunning);
         const long maxArchiveBytes = MaxBytes + 16L * 1024 * 1024;
         EnsurePlainSyncDirectory(from);
         EnsurePlainSyncDirectory(to);
@@ -253,7 +260,7 @@ public sealed partial class GameSaveBackupService
             long size = sourceArchive.Length;
             if (size <= 0 || size > maxArchiveBytes || destinationArchive.Length != size)
                 throw new InvalidDataException("The destination archive size does not match the local backup.");
-            RequireSyncIdle(ct);
+            RequireSyncIdle(ct, gameRunning);
             return false;
         }
 
@@ -264,11 +271,11 @@ public sealed partial class GameSaveBackupService
         bool ownsJson = false, ownsZip = false;
         try
         {
-            RequireSyncIdle(ct);
+            RequireSyncIdle(ct, gameRunning);
             await using (var output = new FileStream(stagedJson, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
             {
                 ownsJson = true;
-                await CopyBoundedSyncFileAsync(sourceJson, output, MaxManifestBytes, ct);
+                await CopyBoundedSyncFileAsync(sourceJson, output, MaxManifestBytes, ct, gameRunning);
             }
             Manifest? manifest;
             await using (var input = OpenScopedRegularFile(stagedJson))
@@ -277,27 +284,28 @@ public sealed partial class GameSaveBackupService
                 throw new InvalidDataException("The staged manifest no longer matches the admitted backup.");
 
             EnsurePlainSyncDirectory(to);
-            RequireSyncIdle(ct);
+            RequireSyncIdle(ct, gameRunning);
             await using (var output = new FileStream(stagedZip, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
             {
                 ownsZip = true;
-                await CopyBoundedSyncFileAsync(sourceZip, output, maxArchiveBytes, ct);
+                await CopyBoundedSyncFileAsync(sourceZip, output, maxArchiveBytes, ct, gameRunning);
             }
-            var verdict = await VerifyManifestAsync(id, manifest, ct, gameRunning: null,
+            var verdict = await VerifyManifestAsync(id, manifest, ct, gameRunning,
                 scopedArchiveLimit: maxArchiveBytes, archivePath: stagedZip);
-            RequireSyncIdle(ct);
+            RequireSyncIdle(ct, gameRunning);
             if (!verdict.Valid) throw new InvalidDataException("The staged backup was not verified.");
 
             EnsurePlainSyncDirectory(to);
             if (SyncPathOccupied(finalJson) || SyncPathOccupied(finalZip))
                 throw new InvalidDataException("A destination backup filename became occupied.");
 
+            RequireSyncIdle(ct, gameRunning);
             File.Move(stagedZip, finalZip, overwrite: false);
             ownsZip = false;
             // A manifest is the completion marker. If publication fails or
             // stops here, leave even our archive untouched; it may already
             // be observed by a sync client. Never retract a canonical name.
-            RequireSyncIdle(ct);
+            RequireSyncIdle(ct, gameRunning);
             File.Move(stagedJson, finalJson, overwrite: false);
             ownsJson = false;
             return true;
@@ -309,13 +317,14 @@ public sealed partial class GameSaveBackupService
         }
     }
 
-    private void RequireSyncIdle(CancellationToken ct)
+    private void RequireSyncIdle(CancellationToken ct, Func<bool>? gameRunning = null)
     {
         ct.ThrowIfCancellationRequested();
-        if (_gaming()) throw new InvalidOperationException("Gaming interrupted the sync.");
+        if (_gaming() || gameRunning?.Invoke() == true)
+            throw new InvalidOperationException("Gaming or an active game stopped the sync. Previously copied backups remain.");
     }
 
-    private async Task CopyBoundedSyncFileAsync(string path, FileStream output, long cap, CancellationToken ct)
+    private async Task CopyBoundedSyncFileAsync(string path, FileStream output, long cap, CancellationToken ct, Func<bool> gameRunning)
     {
         await using var input = OpenScopedRegularFile(path);
         long expected = input.Length;
@@ -325,7 +334,7 @@ public sealed partial class GameSaveBackupService
         long remaining = expected;
         while (remaining > 0)
         {
-            RequireSyncIdle(ct);
+            RequireSyncIdle(ct, gameRunning);
             int read = await input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), ct);
             if (read == 0) throw new InvalidDataException("A sync input shrank during copy.");
             await output.WriteAsync(buffer.AsMemory(0, read), ct);
