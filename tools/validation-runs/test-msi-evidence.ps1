@@ -4,13 +4,52 @@ $script = Join-Path $root 'scripts/test-msi.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "MSI harness failed the parser: $errors" }
-foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi')) {
+foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     }, $true)
     if (-not $function) { throw "Expected evidence function not found: $name" }
     Invoke-Expression $function.Extent.Text
+}
+
+# Compile the production adapter without calling any Windows APIs.
+Add-Type -Path (Join-Path $PSScriptRoot 'msi-readonly-properties.cs')
+$family = '{F69DACAC-90BA-435D-9990-872ACE68B543}'
+$otherFamily = '{F69DACAC-90BA-435D-9990-872ACE68B544}'
+$pair = Assert-MsiUpgradePair @('4.10.1', $family.ToLowerInvariant()) @('4.10.0', $family)
+if ($pair.currentProductVersion -cne '4.10.1' -or $pair.previousProductVersion -cne '4.10.0' -or
+    $pair.upgradeCode -cne $family.ToLowerInvariant()) {
+    throw 'Valid product version or family comparison did not retain the observed metadata.'
+}
+if ((Assert-MsiUpgradePair @('4.10.0', $family) @('4.9.9', $family)).currentProductVersion -cne '4.10.0') {
+    throw 'ProductVersion comparison used a nonnumeric ordering.'
+}
+foreach ($case in @(
+    @{ C = @('4.10.0', $family); P = @('4.10.0', $family); Error = '*must be newer*' }
+    @{ C = @('4.9.9', $family); P = @('4.10.0', $family); Error = '*must be newer*' }
+    @{ C = @('4.10.0.1', $family); P = @('4.10.0', $family); Error = '*three-part*' }
+    @{ C = @('256.1.1', $family); P = @('4.10.0', $family); Error = '*exceeds*' }
+    @{ C = @('4.256.1', $family); P = @('4.10.0', $family); Error = '*exceeds*' }
+    @{ C = @('4.11.65536', $family); P = @('4.10.0', $family); Error = '*exceeds*' }
+    @{ C = @('4.10.1', $otherFamily); P = @('4.10.0', $family); Error = '*same valid UpgradeCode*' }
+    @{ C = @('4.10.1', ''); P = @('4.10.0', $family); Error = '*same valid UpgradeCode*' }
+)) {
+    $rejected = $false
+    try { Assert-MsiUpgradePair $case.C $case.P | Out-Null }
+    catch { $rejected = $_.Exception.Message -like $case.Error }
+    if (-not $rejected) { throw 'MSI upgrade pair preflight accepted unusable inputs.' }
+}
+$preflight = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Assert-MsiUpgradePair'
+}, $true)
+$firstMutation = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'New-Item'
+}, $true)
+if (-not $preflight -or -not $firstMutation -or $preflight.Extent.EndOffset -ge $firstMutation.Extent.StartOffset) {
+    throw 'Run version and family preflight before writing test state or dispatching lifecycle commands.'
 }
 
 # Inspect the actual dispatch graph without running the native host checks.

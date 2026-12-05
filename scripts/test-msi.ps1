@@ -51,6 +51,40 @@ function Assert-MsiInputEvidence([string]$Path, $Expected) {
     }
 }
 
+function ConvertTo-MsiProductVersion([string]$Value) {
+    if ($Value -cnotmatch '\A[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}\z') {
+        throw 'Expected an exact three-part MSI ProductVersion.'
+    }
+    $version = [version]::Parse($Value)
+    if ($version.Major -gt 255 -or $version.Minor -gt 255 -or $version.Build -gt 65535) {
+        throw 'MSI ProductVersion field exceeds the Windows Installer limit.'
+    }
+    return $version
+}
+
+function Assert-MsiUpgradePair([string[]]$Current, [string[]]$Previous) {
+    if ($Current.Count -ne 2 -or $Previous.Count -ne 2) {
+        throw 'MSI ProductVersion or UpgradeCode was not read.'
+    }
+    $newVersion = ConvertTo-MsiProductVersion $Current[0]
+    $oldVersion = ConvertTo-MsiProductVersion $Previous[0]
+    $currentCode = [Guid]::Empty
+    $previousCode = [Guid]::Empty
+    if (-not [Guid]::TryParseExact($Current[1], 'B', [ref]$currentCode) -or
+        -not [Guid]::TryParseExact($Previous[1], 'B', [ref]$previousCode) -or
+        $currentCode -eq [Guid]::Empty -or $currentCode -ne $previousCode) {
+        throw 'The candidate and baseline MSI must have the same valid UpgradeCode.'
+    }
+    if ($newVersion -le $oldVersion) {
+        throw "The candidate MSI ProductVersion ($newVersion) must be newer than the baseline ($oldVersion). Use a separate diagnostic for same-version installs."
+    }
+    return [ordered]@{
+        currentProductVersion = $newVersion.ToString()
+        previousProductVersion = $oldVersion.ToString()
+        upgradeCode = $currentCode.ToString('B')
+    }
+}
+
 function Test-MsiDowngradeEvidence([int]$ExitCode, [string]$LogPath) {
     if ($ExitCode -notin @(1603, 1638) -or -not (Test-Path -LiteralPath $LogPath -PathType Leaf)) {
         return $false
@@ -81,6 +115,17 @@ if (-not [string]::IsNullOrWhiteSpace($PreviousMsi)) {
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$hasPrevious = -not [string]::IsNullOrWhiteSpace($PreviousMsi)
+$upgradePair = $null
+$currentInput = Get-MsiInputEvidence $CurrentMsi
+$previousInput = if ($hasPrevious) { Get-MsiInputEvidence $PreviousMsi } else { $null }
+if ($hasPrevious) {
+    if (-not ('PaRuX.Validation.MsiReadOnlyProperties' -as [type])) {
+        Add-Type -Path (Join-Path $repoRoot 'tools/validation-runs/msi-readonly-properties.cs')
+    }
+    $upgradePair = Assert-MsiUpgradePair ([PaRuX.Validation.MsiReadOnlyProperties]::Read($CurrentMsi)) `
+        ([PaRuX.Validation.MsiReadOnlyProperties]::Read($PreviousMsi))
+}
 $acceptanceRoot = Join-Path $repoRoot "artifacts\installer\acceptance"
 $runId = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N')
 $logRoot = Join-Path $acceptanceRoot $runId
@@ -119,7 +164,6 @@ if ((Test-Path -LiteralPath $installDir) -or
     throw 'Existing PaRuX install markers detected. Use a fresh disposable machine.'
 }
 New-Item -ItemType Directory -Path $logRoot | Out-Null
-$hasPrevious = -not [string]::IsNullOrWhiteSpace($PreviousMsi)
 $msiResult = New-MsiAcceptanceResult
 
 # The application still uses the legacy LOCALAPPDATA root for backward compatibility. MSI must
@@ -230,13 +274,10 @@ try {
     $msiResult.status = 'FAIL'
     $msiResult.evidenceVersion = 3
     $msiResult.scope = if ($hasPrevious) { 'upgrade-downgrade-and-uninstall' } else { 'clean-install-and-uninstall' }
-    $msiResult.currentInput = $null
-    $msiResult.previousInput = $null
+    $msiResult.currentInput = $currentInput
+    $msiResult.previousInput = $previousInput
+    $msiResult.upgradePair = $upgradePair
     $msiResult.inputRecheck = 'NOT RUN'
-    $msiResult.currentInput = Get-MsiInputEvidence $CurrentMsi
-    if ($hasPrevious) {
-        $msiResult.previousInput = Get-MsiInputEvidence $PreviousMsi
-    }
     $msiResult.statePreservation = 'UNCONFIRMED'
     if ($hasPrevious) {
         $msiResult.previousInstall = 'FAIL'

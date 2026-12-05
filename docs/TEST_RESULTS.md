@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-05: preflight the MSI major-upgrade pair
+
+- PRX-PKG-001: read ProductVersion and UpgradeCode from the two databases before creating lifecycle test state. Refuse equal/reversed versions, non-three-part or out-of-range versions, and mismatched or invalid family IDs. Preserve the observed pair in new reports without changing the existing schema 3 contract.
+- The offline Linux PowerShell helper fixture compiled the adapter and verified numeric ordering, mismatch rules and preflight placement; 27 adjacent Python checks passed. No native database read, Windows Installer action, or packaged release acceptance was executed.
+
 ## 2026-12-05: bound the Corporate Vulkan failure history
 
 - The in-process ten-minute fallback history no longer retains unlimited model paths. It holds up to 256 failures, removes expired lookups, and replaces the earliest expiry when a new path arrives at capacity. Refreshing one model does not evict others.

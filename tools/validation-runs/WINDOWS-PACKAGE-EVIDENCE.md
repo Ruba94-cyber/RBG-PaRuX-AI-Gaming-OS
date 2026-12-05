@@ -22,6 +22,23 @@ The collector reads the exact Windows candidate packages and their producer
 receipts referenced by the plan. It checks the two MSI lifecycle summaries
 independently and matches both to the current installer bytes. The upgrade
 summary must also match a distinct previously accepted installer identity.
+Before that lane starts, the runner opens both MSI databases
+[read-only](https://learn.microsoft.com/windows/win32/api/msiquery/nf-msiquery-msiopendatabasew)
+and requires a matching UpgradeCode and a strictly newer, three-part
+[candidate ProductVersion](https://learn.microsoft.com/windows/win32/msi/productversion).
+An equal-version rebuild is a separate install diagnostic, not upgrade/downgrade
+evidence. The new runner records observed versions in the additional
+`upgradePair` field; existing schema 3 reports do not prove this preflight.
+
+For the latest-public migration as of this checkpoint, the baseline is
+[PaRuX 4.10.0](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0):
+`PaRuX-4.10.0-win-x64.msi`, 966209536 bytes, SHA-256
+`96fe09b88d5f8849d36d999f1bb956b838469e0391630b9905240b5881b54a3a`
+from GitHub release metadata. Verify the local package bytes and publisher
+according to the operator's release-signing policy. Recheck the latest public
+baseline when freezing the candidate. A candidate still on 4.10.0 cannot
+prove this migration. On a shared interactive Windows desktop, coordinate
+and serialize FlaUI use with any other development session first.
 Use MSI evidence version 3 from the updated harness. Both runs must report
 `rebootCheck: PASS`: a [Windows Installer restart result](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes) (3010 or 1641)
 stops the lane and is not credited as completed install, upgrade, downgrade
