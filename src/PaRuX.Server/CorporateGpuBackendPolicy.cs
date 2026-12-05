@@ -131,19 +131,37 @@ internal static class CorporateGpuBackendPolicy
     }
 
     // ---- bounded memory of a failed Vulkan launch (per model) ----
+    private const int MaxRememberedFailures = 256;
     private static readonly object Gate = new();
     private static readonly Dictionary<string, DateTime> FailedUntilUtc = new(StringComparer.OrdinalIgnoreCase);
 
     internal static void MarkFailed(string modelPath, DateTime? nowUtc = null)
     {
         if (string.IsNullOrWhiteSpace(modelPath)) return;
-        lock (Gate) FailedUntilUtc[modelPath] = (nowUtc ?? DateTime.UtcNow) + FailureMemory;
+        lock (Gate)
+        {
+            DateTime now = nowUtc ?? DateTime.UtcNow;
+            if (FailedUntilUtc.Count >= MaxRememberedFailures && !FailedUntilUtc.ContainsKey(modelPath))
+            {
+                // Expired entries sort first. Under sustained churn keep the
+                // longest remaining cooldowns, without growing the process state.
+                var earliest = FailedUntilUtc.MinBy(entry => entry.Value);
+                FailedUntilUtc.Remove(earliest.Key);
+            }
+            FailedUntilUtc[modelPath] = now + FailureMemory;
+        }
     }
 
     internal static bool RecentlyFailed(string modelPath, DateTime? nowUtc = null)
     {
         if (string.IsNullOrWhiteSpace(modelPath)) return false;
-        lock (Gate) return FailedUntilUtc.TryGetValue(modelPath, out DateTime until) && until > (nowUtc ?? DateTime.UtcNow);
+        lock (Gate)
+        {
+            if (!FailedUntilUtc.TryGetValue(modelPath, out DateTime until)) return false;
+            if (until > (nowUtc ?? DateTime.UtcNow)) return true;
+            FailedUntilUtc.Remove(modelPath);
+            return false;
+        }
     }
 
     internal static void ResetForTests() { lock (Gate) FailedUntilUtc.Clear(); }

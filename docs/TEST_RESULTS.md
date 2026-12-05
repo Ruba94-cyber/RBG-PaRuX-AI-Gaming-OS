@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-05: bound the Corporate Vulkan failure history
+
+- The in-process ten-minute fallback history no longer retains unlimited model paths. It holds up to 256 failures, removes expired lookups, and replaces the earliest expiry when a new path arrives at capacity. Refreshing one model does not evict others.
+- Offline Linux source-linked fixture with a controlled clock: baseline 1 PASS / 1 FAIL, fixed 2 PASS / 0 FAIL on each of five executions. The full Contracts compile had existing CA1416 diagnostics on Windows ACL code; the focused rebuild emitted no diagnostics. Native Windows Vulkan/CPU startup and long-session profiling remain NOT RUN.
+
 ## 2026-12-05: bounded retry for watched-folder indexing admission
 
 - Watching a RAG source now preserves its pending change for one delayed retry when scheduling fails with an I/O exception. A newer change keeps its own quiet window; permanent refusals do not poll. The retry uses the usual Gaming Mode check.
