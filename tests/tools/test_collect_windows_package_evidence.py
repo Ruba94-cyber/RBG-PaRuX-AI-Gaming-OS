@@ -1,5 +1,7 @@
 import hashlib
 import json
+import runpy
+from unittest.mock import patch
 from pathlib import Path
 import subprocess
 import sys
@@ -80,6 +82,50 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("NOT RECORDED BY MSI HARNESS", report["lanes"]["msiClean"]["timestampEvidence"])
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+    def test_output_binds_each_report_to_the_exact_bytes_without_echoing_its_path(self):
+        self.emit("wrapper.json", self.wrapper_receipt())
+        code, result = self.run_collector(wrapper="wrapper.json")
+        self.assertEqual(0, code)
+        for key, name in (("msiClean", "clean.json"), ("msiUpgrade", "upgrade.json"),
+                          ("corporateSyntheticPackage", "corp.json")):
+            self.assertEqual(hashlib.sha256((self.root / name).read_bytes()).hexdigest(),
+                             result["lanes"][key]["reportSha256"])
+            self.assertNotIn(name, json.dumps(result))
+        self.assertEqual(hashlib.sha256((self.root / "wrapper.json").read_bytes()).hexdigest(),
+                         result["corporateWrapperSha256"])
+
+    def test_observed_report_and_wrapper_drift_revokes_only_the_affected_lane(self):
+        for target in ("clean.json", "wrapper.json"):
+            with self.subTest(target=target):
+                self.emit("clean.json", self.clean)
+                self.emit("wrapper.json", self.wrapper_receipt())
+                module = runpy.run_path(str(SCRIPT))
+                measure = module["INVENTORY"]["measure"]
+
+                def measure_then_replace(path, *args, **kwargs):
+                    result = measure(path, *args, **kwargs)
+                    if path.name == "wrapper.json":
+                        observed = self.root / target
+                        newer = observed.with_suffix(".temporary")
+                        # Parsed JSON is unchanged; only the bytes read by the
+                        # collector differ from those left at the supplied path.
+                        newer.write_bytes(observed.read_bytes() + b" ")
+                        newer.replace(observed)
+                    return result
+
+                with patch.dict(module["INVENTORY"], measure=measure_then_replace):
+                    result = module["collect"](self.root / "candidate.json", "clean.json", "upgrade.json",
+                                               "corp.json", self.previous, corporate_wrapper_name="wrapper.json")
+                self.assertEqual("INCONSISTENT", result["collectionStatus"])
+                lane = "msiClean" if target == "clean.json" else "corporateSyntheticPackage"
+                self.assertEqual("FAIL", result["lanes"][lane]["status"])
+                self.assertEqual("PASS", result["lanes"]["msiUpgrade"]["status"])
+                if target == "clean.json":
+                    self.assertNotIn("reportSha256", result["lanes"][lane])
+                else:
+                    self.assertEqual("NOT MATCHED", result["corporateWrapperReceipt"])
+                    self.assertIsNone(result.get("corporateWrapperSha256"))
 
     def test_absent_reports_do_not_pass_and_upgrade_needs_independent_previous_identity(self):
         code, report = self.run_collector(names=False)

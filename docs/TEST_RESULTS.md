@@ -1,3 +1,13 @@
+## 2026-12-05 — Windows package collection binds exact report bytes
+
+The package collector emits per-lane report SHA-256 and the optional matched
+Corporate wrapper digest without including input paths or diagnostics. A
+report or wrapper observed changing before completion invalidates its lane;
+other lanes stay independent. Three regression variants failed on unchanged
+source; 43 offline Python tool cases passed across collection, standalone
+MSI evidence and pre-signing inventory. No native report was generated,
+installer run, artifact signed or release published.
+
 ## 2026-12-05 — Save sync preserves unreadable conflict choices
 
 A missing choices file still starts with no decisions. Empty, null, malformed,

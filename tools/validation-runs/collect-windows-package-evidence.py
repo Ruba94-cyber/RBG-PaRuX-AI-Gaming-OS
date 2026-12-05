@@ -118,60 +118,88 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     eligible = {entry["distribution"]: checked_input(entry) for entry in inventory["artifacts"]}
     current = eligible["windows-msi"]
     corporate_zip = eligible["corporate-portable"]
-    seen = set()
+    seen_paths, seen_ids = set(), set()
+    observations = []
 
-    def read_report(name):
+    def read_report(name, lane_key, *, is_wrapper=False):
         selected = INVENTORY["relative_file"](root, name, ".json")
-        _, digest, identity, raw = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"], collect=True)
-        if identity in seen:
+        _, digest, stamp, raw = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"], collect=True)
+        path_key, identity = name.casefold(), stamp[:2]
+        if path_key in seen_paths or identity in seen_ids:
             raise ValueError("report reused across incompatible acceptance lanes")
-        seen.add(identity)
+        seen_paths.add(path_key)
+        seen_ids.add(identity)
         result = INVENTORY["decode_json"](raw)
         if not isinstance(result, dict):
             raise ValueError("report is not a JSON object")
+        observations.append((name, stamp, lane_key, is_wrapper))
         return result, digest
 
-    def evaluate(name, binding, check, blocker):
+    def evaluate(name, lane_key, binding, check, blocker):
         if name is None:
             return lane("NOT RUN", ["no lane report supplied"])
         if binding is None:
             return lane("BLOCKED", [blocker])
         try:
-            return check(*read_report(name))
+            report, digest = read_report(name, lane_key)
+            return check(report, digest) | {"reportSha256": digest}
         except (OSError, ValueError, RuntimeError):
             return lane("FAIL", ["report is missing, unreadable, reused, or malformed"])
 
-    clean = evaluate(clean_name, current, lambda report, _: validate_msi(report, current, None, False),
+    clean = evaluate(clean_name, "msiClean", current, lambda report, _: validate_msi(report, current, None, False),
                      "candidate MSI bytes and producer receipt did not match")
-    upgrade = evaluate(upgrade_name, current, lambda report, _: (
+    upgrade = evaluate(upgrade_name, "msiUpgrade", current, lambda report, _: (
         lane("BLOCKED", ["trusted distinct previous MSI identity is required"])
         if not MSI["valid_identity"](previous) or current["sha256"] == previous["sha256"]
         else validate_msi(report, current, previous, True)),
         "candidate MSI bytes and producer receipt did not match")
     wrapper_receipt = "NOT SUPPLIED" if corporate_wrapper_name is None else "NOT MATCHED"
+    wrapper_sha256 = None
+    corporate_lane = "corporateSyntheticPackage"
 
     def check_corporate(report, digest):
-        nonlocal wrapper_receipt
+        nonlocal wrapper_receipt, wrapper_sha256
         revision = inventory["sourceCommit"]
         result = validate_corporate(report, corporate_zip, revision, cutoff)
         if result["status"] != "PASS" or corporate_wrapper_name is None:
             return result
-        wrapper, _ = read_report(corporate_wrapper_name)
+        wrapper, measured_wrapper_digest = read_report(corporate_wrapper_name, corporate_lane, is_wrapper=True)
         if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
             return lane("FAIL", ["Corporate wrapper does not match the candidate and exact summary"],
                         result["timestampEvidence"])
         wrapper_receipt = "MATCHED SUPPLIED RECEIPT"
+        wrapper_sha256 = measured_wrapper_digest
         return result
 
-    corporate = evaluate(corporate_name, corporate_zip, check_corporate,
+    corporate = evaluate(corporate_name, corporate_lane, corporate_zip, check_corporate,
                          "candidate Corporate ZIP bytes and producer receipt did not match")
-    lanes = {"msiClean": clean, "msiUpgrade": upgrade, "corporateSyntheticPackage": corporate}
+    lanes = {"msiClean": clean, "msiUpgrade": upgrade, corporate_lane: corporate}
+    # Recheck path and file observation after the final report measurement.
+    # This detects observed changes; it is not an atomic report snapshot.
+    for name, stamp, lane_key, is_wrapper in observations:
+        try:
+            selected = INVENTORY["relative_file"](root, name, ".json")
+            unchanged = INVENTORY["fingerprint"](selected.lstat()) == stamp
+        except (OSError, ValueError, RuntimeError):
+            unchanged = False
+        if not unchanged:
+            current_lane = lanes[lane_key]
+            current_lane["status"] = "FAIL"
+            current_lane["reasons"].append(("wrapper" if is_wrapper else "report") + " changed before collection completed")
+            if not is_wrapper:
+                current_lane.pop("reportSha256", None)
+                current_lane["timestampEvidence"] = "NOT AVAILABLE"
+            if lane_key == corporate_lane and corporate_wrapper_name is not None:
+                wrapper_receipt = "NOT MATCHED"
+                wrapper_sha256 = None
+
     statuses = {result["status"] for result in lanes.values()}
     return {
         "schemaVersion": 1,
         "scope": "supplied Windows package acceptance report consistency only",
         "sourceCommit": inventory["sourceCommit"],
         "corporateWrapperReceipt": wrapper_receipt,
+        "corporateWrapperSha256": wrapper_sha256,
         "collectionStatus": "REPORTS MATCHED" if statuses == {"PASS"} else
             "INCONSISTENT" if "FAIL" in statuses else "BLOCKED",
         "lanes": lanes,

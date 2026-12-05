@@ -69,6 +69,13 @@ Corporate summary whose declared run time is older than the cutoff. The
 current MSI harness does not record timestamps. This collector reports that
 absence instead of inferring the run age from a file path or modification time.
 
+The redacted output includes `reportSha256` for each checked report and
+`corporateWrapperSha256` when the optional receipt is matched. Keep the
+original bytes with the collection record rather than reformatting the JSON.
+A report observed changing before collection finishes is rejected for its
+lane; its digest is no longer credited. These checks do not freeze the input
+directory as an atomic snapshot, so keep it stable during collection.
+
 With no report flags, all lanes stay NOT RUN. A supplied report that cannot
 be read, does not match, or has missing required results cannot pass.
 Exit 0 means only that the three supplied Windows package reports match the
