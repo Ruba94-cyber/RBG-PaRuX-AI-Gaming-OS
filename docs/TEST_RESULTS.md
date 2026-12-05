@@ -1,3 +1,15 @@
+## 2026-12-05 — Whole workflow preflight before queuing any step
+
+Run now validates all saved roles, dependency indexes, goals and expanded
+lengths before queuing tasks. Expansion checks the resulting string length
+without first allocating an oversized substitution. The previous source
+queued the first task even though a later goal was rejected. Five Linux
+executions of WorkflowService with recording store adapters passed the
+regression and a valid two-step dependency control. A corresponding real
+SQLite regression is authored but not executed here. This is input
+preflight, not a transactional TaskStore write for storage errors, a saved
+schedule, or native workflow UI acceptance.
+
 ## 2026-12-05 — Local specialist model ranking uses the step goal
 
 The existing local worker provides the Smart Router with the same role as

@@ -36,6 +36,32 @@ public sealed class WorkflowTests : IClassFixture<ApiSecurityTests.PaRuXFactory>
     }
 
     [Fact]
+    public void A_late_expansion_failure_does_not_enqueue_the_earlier_steps()
+    {
+        (WorkflowService workflows, TaskStore tasks) = NewService();
+        var workflow = workflows.Create(new CreateWorkflowRequest
+        {
+            Name = "Preflight",
+            Steps =
+            [
+                new() { Goal = "An ordinary first step.", Role = "research" },
+                new() { Goal = "{{input}}\n{{input}}", Role = "documentation", DependsOnStepIndexes = [0] }
+            ]
+        });
+
+        Assert.Throws<InvalidDataException>(() => workflows.Run(workflow.Id, new RunWorkflowRequest
+        {
+            Input = new string('x', WorkflowService.MaximumInputCharacters)
+        }));
+        Assert.Empty(tasks.List());
+
+        var valid = workflows.Run(workflow.Id, new RunWorkflowRequest { Input = "local notes" });
+        Assert.Equal(2, valid.CreatedTaskIds.Count);
+        Assert.Equal("local notes\nlocal notes", tasks.Get(valid.CreatedTaskIds[1])!.Goal);
+        Assert.Equal(valid.CreatedTaskIds[0], Assert.Single(tasks.Get(valid.CreatedTaskIds[1])!.DependsOnTaskIds));
+    }
+
+    [Fact]
     public void Create_rejects_a_workflow_with_no_steps()
     {
         (WorkflowService workflows, _) = NewService();

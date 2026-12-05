@@ -83,20 +83,20 @@ public sealed class WorkflowService
         if (input.Length > MaximumInputCharacters)
             throw new InvalidDataException($"Workflow input exceeds the {MaximumInputCharacters}-character limit.");
 
-        var createdIds = new string[workflow.Steps.Count];
-        for (int i = 0; i < workflow.Steps.Count; i++)
+        // A later expansion or invalid dependency must never leave earlier
+        // steps runnable. Validate every stored step before calling TaskStore.
+        var prepared = PrepareRun(workflow, input);
+        var createdIds = new string[prepared.Length];
+        for (int i = 0; i < prepared.Length; i++)
         {
-            WorkflowStepTemplate step = workflow.Steps[i];
-            string goal = input.Length == 0 ? step.Goal : step.Goal.Replace("{{input}}", input, StringComparison.Ordinal);
-            if (goal.Length > MaximumGoalCharacters + MaximumInputCharacters)
-                throw new InvalidDataException("Expanded workflow step goal is too large to execute safely.");
-            List<string>? dependsOn = step.DependsOnStepIndexes.Count > 0
-                ? step.DependsOnStepIndexes.Select(index => createdIds[index]).Distinct().ToList()
+            var step = prepared[i];
+            List<string>? dependsOn = step.Dependencies.Count > 0
+                ? step.Dependencies.Select(index => createdIds[index]).ToList()
                 : null;
 
             AgentTaskDto task = _tasks.Create(new CreateAgentTaskRequest
             {
-                Goal = goal,
+                Goal = step.Goal,
                 Role = step.Role,
                 DependsOnTaskIds = dependsOn,
             });
@@ -104,5 +104,51 @@ public sealed class WorkflowService
         }
 
         return new WorkflowRunResult { WorkflowId = workflowId, CreatedTaskIds = createdIds.ToList() };
+    }
+
+    private sealed record PreparedStep(string Goal, string? Role, IReadOnlyList<int> Dependencies);
+
+    private static PreparedStep[] PrepareRun(WorkflowDto workflow, string input)
+    {
+        if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps)
+            throw new InvalidDataException("The saved workflow does not have a supported step count.");
+        var prepared = new PreparedStep[steps.Count];
+        for (int i = 0; i < steps.Count; i++)
+        {
+            WorkflowStepTemplate step = steps[i];
+            if (step is null || string.IsNullOrWhiteSpace(step.Goal) || step.Goal.Length > MaximumGoalCharacters
+                || step.DependsOnStepIndexes is null)
+                throw new InvalidDataException($"Saved workflow step {i} is invalid.");
+            if (!string.IsNullOrWhiteSpace(step.Role) && !AgentWorkerService.CanExecute(step.Role)
+                && !AgentWorkerService.RequiresDesktopWorker(step.Role))
+                throw new InvalidDataException($"Saved workflow step {i} uses an unsupported role.");
+            int[] dependencies = step.DependsOnStepIndexes.Distinct().ToArray();
+            if (dependencies.Any(index => index < 0 || index >= i))
+                throw new InvalidDataException($"Saved workflow step {i} has an invalid dependency.");
+
+            string goal = ExpandGoal(step.Goal, input);
+            if (string.IsNullOrWhiteSpace(goal))
+                throw new InvalidDataException($"Expanded workflow step {i} needs a non-empty goal.");
+            prepared[i] = new PreparedStep(goal, step.Role, dependencies);
+        }
+        return prepared;
+    }
+
+    private static string ExpandGoal(string goal, string input)
+    {
+        const string placeholder = "{{input}}";
+        if (input.Length == 0) return goal;
+        const int maxExpanded = MaximumGoalCharacters + MaximumInputCharacters;
+        long expandedLength = goal.Length;
+        for (int offset = 0; ;)
+        {
+            int next = goal.IndexOf(placeholder, offset, StringComparison.Ordinal);
+            if (next < 0) break;
+            expandedLength += input.Length - placeholder.Length;
+            if (expandedLength > maxExpanded)
+                throw new InvalidDataException("Expanded workflow step goal is too large to execute safely.");
+            offset = next + placeholder.Length;
+        }
+        return goal.Replace(placeholder, input, StringComparison.Ordinal);
     }
 }
