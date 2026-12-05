@@ -227,7 +227,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                 void Touch(object? s, FileSystemEventArgs e) => Changed(sourceId, entry, e.FullPath);
                 // A folder changed event only reports a descendant change, which already has an event.
                 watcher.Changed += (s, e) => { if (!Directory.Exists(e.FullPath)) Touch(s, e); };
-                watcher.Created += Touch;
+                watcher.Created += (s, e) => Created(sourceId, entry, e.FullPath);
                 watcher.Deleted += Touch;
                 watcher.Renamed += (s, e) => Renamed(sourceId, entry, e.OldFullPath, e.FullPath);
                 watcher.Error += (s, e) => WatchError(sourceId, entry, e.GetException());
@@ -310,8 +310,18 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     {
         // Moving an indexed name into an ignored name is also a removal from the index.
         // Let either side schedule one scan, without making internal-to-internal renames visible.
-        if (IsRelevant(newPath) || IsRelevant(oldPath)) ScheduleChange(sourceId, entry);
+        if (IsRelevant(newPath) || IsRelevant(oldPath) || IsDirectoryOutsideDataRoot(newPath))
+            ScheduleChange(sourceId, entry);
     }
+
+    private void Created(string sourceId, Entry entry, string path)
+    {
+        if (IsRelevant(path) || IsDirectoryOutsideDataRoot(path)) ScheduleChange(sourceId, entry);
+    }
+
+    // Scratch naming filters apply to files, not folders that can contain indexable documents.
+    // Probe only metadata, and do not probe PaRuX's own data root.
+    private bool IsDirectoryOutsideDataRoot(string path) => !IsInsideDataRoot(path) && Directory.Exists(path);
 
     private void Changed(string sourceId, Entry entry, string path)
     {
@@ -346,6 +356,15 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         {
             Entry entry = _entries[sourceId];
             return path => Changed(sourceId, entry, path);
+        }
+    }
+
+    internal Action<string> CaptureCreateCallbackForTests(string sourceId)
+    {
+        lock (_gate)
+        {
+            Entry entry = _entries[sourceId];
+            return path => Created(sourceId, entry, path);
         }
     }
 

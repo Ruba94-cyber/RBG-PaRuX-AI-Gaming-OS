@@ -1,3 +1,14 @@
+## 2026-12-05 — Watch folder arrival and rename with scratch-like names
+
+A watched directory arriving or being renamed to a scratch-like name can
+contain indexable documents. Those events now queue the usual debounced scan
+when the destination is a real directory outside PaRuX's data root. The
+scratch-file filter and data-root exclusion still apply; this change does not
+infer a deleted path's former type. Both directory fixtures failed before
+the change. 38/38 scoped Linux Release cases passed five times with real
+local directory metadata and controlled delivery. Native Windows events
+and full database publication were not exercised.
+
 ## 2026-12-05 — Corporate full Vulkan offload uses the memory-checked GPU
 
 Corporate asks for a fresh Vulkan listing and only admits a uniquely matched

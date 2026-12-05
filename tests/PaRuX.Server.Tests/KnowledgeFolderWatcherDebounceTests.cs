@@ -325,6 +325,48 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Assert.Equal(2, attempts);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_directory_with_a_scratch_like_name_can_change_the_index(bool rename)
+    {
+        using var watcher = NewWatcher();
+        string folder = _root.CreateSubdirectory("source-folder").FullName;
+        string old = rename ? Path.Combine(folder, "old.tmp") : Path.Combine(_root.FullName, "incoming");
+        string added = Path.Combine(folder, "~$research");
+        Directory.CreateDirectory(old);
+        File.WriteAllText(Path.Combine(old, "notes.txt"), "A document inside the folder.");
+        var (_, timer) = Watch(watcher);
+        Directory.Move(old, added);
+
+        // Real directory metadata; deterministic event delivery.
+        if (rename) watcher.CaptureRenameCallbackForTests("source")(old, added);
+        else watcher.CaptureCreateCallbackForTests("source")(added);
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        timer.DeliverQueued();
+        Assert.Single(_calls);
+    }
+
+    [Fact]
+    public void Scratch_files_and_internal_data_directory_creation_are_still_ignored()
+    {
+        using var watcher = NewWatcher();
+        var (_, timer) = Watch(watcher);
+        var created = watcher.CaptureCreateCallbackForTests("source");
+        var rename = watcher.CaptureRenameCallbackForTests("source");
+        string folder = Path.Combine(_root.FullName, "source-folder");
+        string scratch = Path.Combine(folder, "editor.tmp");
+        File.WriteAllText(scratch, "Inert scratch file.");
+        created(scratch);
+        string internalDirectory = _root.CreateSubdirectory("app-data/cache").FullName;
+        created(internalDirectory);
+        rename(Path.Combine(folder, "old.tmp"), scratch);
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        Assert.Empty(_calls);
+    }
+
     [Fact]
     public void Rename_into_an_ignored_name_reconciles_the_original_document_once()
     {
