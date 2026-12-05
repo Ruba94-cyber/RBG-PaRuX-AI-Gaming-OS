@@ -12,7 +12,7 @@ internal sealed record GoalResearchScheduleState(
     [property: JsonRequired] int Schema, [property: JsonRequired] string Revision, [property: JsonRequired] bool Enabled,
     [property: JsonRequired] DateTimeOffset? NextDueUtc, [property: JsonRequired] GoalResearchRunClaim? ActiveRun,
     [property: JsonRequired] GoalResearchRunOutcome? LastOutcome, GoalResearchCollectionReceipt? LastCollection = null, GoalResearchRunClaim? LastSettledRun = null,
-    string? PairedDeviceId = null);
+    string? PairedDeviceId = null, Guid? StopRequestedRunId = null);
 
 /// <summary>Private recurring schedule and claim journal. A live filesystem lease ties
 /// completion and orphan recovery to the exact run; this store does not dispatch work.</summary>
@@ -77,6 +77,23 @@ internal sealed class GoalResearchScheduleStore
         WithSchedule(revision, create: false, (approval, state) =>
             DeviceMatches(state, deviceId) ? ChangeEnabled(approval, state!, enabled, ct) : null);
 
+    internal bool RequestRunStop(string revision, Guid runId, string? deviceId, CancellationToken ct)
+    {
+        if (runId == Guid.Empty) throw new InvalidGoalResearchRequestException("Review the current run before requesting a stop.");
+        return WithSchedule(revision, create: false, (_, state) =>
+        {
+            ct.ThrowIfCancellationRequested();
+            if (state?.ActiveRun?.RunId != runId || (deviceId is not null && !DeviceMatches(state, deviceId)))
+                return false;
+            if (state.StopRequestedRunId != runId)
+                Write(state with { StopRequestedRunId = runId }, ct);
+            return true;
+        });
+    }
+
+    private bool MustStop(GoalResearchRunClaim claim) => WithSchedule(claim.Revision, create: false, (_, state) =>
+        state?.ActiveRun != claim || state.StopRequestedRunId == claim.RunId);
+
     private static bool DeviceMatches(GoalResearchScheduleState? state, string deviceId) =>
         IsDeviceId(deviceId) && state?.PairedDeviceId == deviceId;
 
@@ -119,6 +136,7 @@ internal sealed class GoalResearchScheduleStore
                         ActiveRun = null,
                         LastOutcome = GoalResearchRunOutcome.Interrupted,
                         LastSettledRun = state.ActiveRun,
+                        StopRequestedRunId = null,
                         NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
                     });
                     return null;
@@ -140,11 +158,16 @@ internal sealed class GoalResearchScheduleStore
         return WithSchedule(claim.Revision, create: false, (approval, state) =>
         {
             if (state?.ActiveRun != claim) return false;
+            if (state.StopRequestedRunId == claim.RunId)
+            {
+                if (result is not null) throw new OperationCanceledException("Stop was requested for this research run.");
+                outcome = GoalResearchRunOutcome.Interrupted;
+            }
             var collection = result is null ? state.LastCollection
                 : new GoalResearchCollectionReceipt(claim, _clock.GetUtcNow(), VerifyResult(result, approval.Scope));
             if (result is not null)
                 outcome = collection!.Result.Pages.Count == 0 ? GoalResearchRunOutcome.Failed : GoalResearchRunOutcome.Completed;
-            Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim }, ct);
+            Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim, StopRequestedRunId = null }, ct);
             return true;
         });
     }
@@ -159,6 +182,14 @@ internal sealed class GoalResearchScheduleStore
 
         internal GoalResearchScopeApproval Approval { get; } = approval;
         internal GoalResearchRunClaim Claim { get; } = claim;
+
+        internal bool MustStop
+        {
+            get
+            {
+                lock (_gate) return _execution is null || owner.MustStop(Claim);
+            }
+        }
 
         internal bool TryComplete(GoalResearchRunOutcome outcome)
         {
@@ -222,6 +253,7 @@ internal sealed class GoalResearchScheduleStore
         if (state is null || state.Schema != Schema || state.Revision != revision ||
             state.Enabled != state.NextDueUtc.HasValue || state.NextDueUtc == default(DateTimeOffset) ||
             state.PairedDeviceId is not null && !IsDeviceId(state.PairedDeviceId) ||
+            state.StopRequestedRunId is { } stopId && (stopId == Guid.Empty || stopId != state.ActiveRun?.RunId) ||
             state.LastOutcome is { } outcome && !Enum.IsDefined(outcome) ||
             state.ActiveRun is { } claim && (claim.Revision != revision || claim.RunId == Guid.Empty ||
                 claim.ClaimedUtc == default || state.LastOutcome is not null))

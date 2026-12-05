@@ -123,6 +123,13 @@ internal static class GoalResearchEndpoints
             return ScheduleResponse(() => GoalResearchScheduleView.SetEnabled(approvals, schedules, revision, request) is { } details
                 ? Results.Ok(details) : Results.NotFound());
         }).RequireDesktopOwner();
+        app.MapPost("/api/v1/workflows/goal-research/schedules/{revision}/stop",
+            (string revision, StopGoalResearchRunRequest request, GoalResearchApprovalStore approvals,
+                GoalResearchScheduleStore schedules, HttpContext ctx) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return ScheduleResponse(() => RequestStop(approvals, schedules, revision, request.RunId, null, ctx.RequestAborted));
+        }).RequireDesktopOwner();
     }
 
     internal const string MobileSchedules = "/api/v2/mobile/research-schedules";
@@ -165,7 +172,18 @@ internal static class GoalResearchEndpoints
             HandlePhone(ctx, roles, remote, true, (id, _) =>
                 GoalResearchScheduleView.SetEnabledFromPhone(approvals, schedules, revision, id, request, ctx.RequestAborted) is { } details
                     ? Results.Ok(details) : Results.NotFound()));
+        app.MapPost(MobileSchedules + "/{revision}/stop",
+            (string revision, StopGoalResearchRunRequest request, GoalResearchApprovalStore approvals,
+                GoalResearchScheduleStore schedules, PrincipalRoleStore roles, RemoteAccessService remote, HttpContext ctx) =>
+            HandlePhone(ctx, roles, remote, true, (id, _) =>
+                RequestStop(approvals, schedules, revision, request.RunId, id, ctx.RequestAborted)));
     }
+
+    private static IResult RequestStop(GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
+        string revision, Guid runId, string? phone, CancellationToken ct) =>
+        approvals.Read(revision) is not null && schedules.RequestRunStop(revision, runId, phone, ct)
+            ? Results.Json(new StopGoalResearchRunReceipt(runId, "requested"), statusCode: StatusCodes.Status202Accepted)
+            : Results.NotFound(new { error = "That research run is no longer available. Refresh its status." });
 
     private static IResult HandlePhone(HttpContext context, PrincipalRoleStore roles, RemoteAccessService remote,
         bool mutation, Func<string, bool, IResult> handle)

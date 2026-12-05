@@ -32,7 +32,8 @@ public sealed record GoalResearchScopeApproval(string Revision, GoalResearchScop
 
 /// <summary>Owner-only schedule overview. A paused schedule may still have an in-flight collection.</summary>
 public sealed record GoalResearchScheduleOverview(GoalResearchScopeApproval Approval, bool Enabled,
-    DateTimeOffset? NextDueUtc, bool Running, string? LastOutcome);
+    DateTimeOffset? NextDueUtc, bool Running, string? LastOutcome,
+    Guid? ActiveRunId = null, bool StopRequested = false, Guid? LastSettledRunId = null);
 
 /// <summary>Exact revision is taken from the route. An omitted Enabled value is not a pause.</summary>
 public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmEnable);
@@ -48,3 +49,8 @@ public sealed record GoalResearchPhoneGrant(string? DeviceId);
 /// <summary>Projection for the one paired phone approved by Desktop for this revision.</summary>
 public sealed record MobileGoalResearchOverview(GoalResearchScheduleOverview Schedule, bool CanChangeSchedule);
 public sealed record MobileGoalResearchDetails(MobileGoalResearchOverview Overview, GoalResearchSavedCollection? LastCollection);
+
+
+/// <summary>Stops only the reviewed in-flight collection, without changing its schedule.</summary>
+public sealed record StopGoalResearchRunRequest(Guid RunId);
+public sealed record StopGoalResearchRunReceipt(Guid RunId, string Status);

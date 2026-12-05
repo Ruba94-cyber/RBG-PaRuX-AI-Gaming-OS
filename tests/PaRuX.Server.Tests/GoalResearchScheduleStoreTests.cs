@@ -252,6 +252,53 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => Open().Read(revision));
     }
 
+    [Fact]
+    public void Exact_stop_is_idempotent_and_fences_results_even_before_a_poll()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        Guid old;
+        using (var run = Open().TryClaim(revision)!)
+        {
+            old = run.Claim.RunId;
+            Assert.True(Open().RequestRunStop(revision, old, null, default));
+            Assert.True(Open().RequestRunStop(revision, old, null, default));
+            Assert.True(run.MustStop);
+            Assert.Throws<OperationCanceledException>(() => run.TrySaveCollection(Collection()));
+            Assert.True(run.TryComplete(GoalResearchRunOutcome.Failed));
+            Assert.Equal(GoalResearchRunOutcome.Interrupted, Open().Read(revision)!.LastOutcome);
+        }
+        _clock.Now = _clock.Now.AddHours(1);
+        using var next = Open().TryClaim(revision)!;
+        Assert.False(Open().RequestRunStop(revision, old, null, default));
+        Assert.False(next.MustStop);
+        Assert.True(next.TrySaveCollection(Collection()));
+    }
+
+    [Fact]
+    public void Stop_marker_cannot_be_applied_to_another_schedule_and_survives_abandoned_claim()
+    {
+        var a = Approve().Revision;
+        var b = Approve(120).Revision;
+        Open().SetEnabled(a, true);
+        Open().SetEnabled(b, true);
+        _clock.Now = _clock.Now.AddHours(2);
+        Guid old;
+        using (var run = Open().TryClaim(a)!)
+        {
+            old = run.Claim.RunId;
+            Assert.False(Open().RequestRunStop(b, old, null, default));
+            Assert.True(Open().RequestRunStop(a, old, null, default));
+            Assert.Equal(old, Open().Read(a)!.StopRequestedRunId);
+        }
+        Assert.Null(Open().TryClaim(a)); // Recover orphan, do not replay it.
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, Open().Read(a)!.LastOutcome);
+        Assert.Null(Open().Read(a)!.StopRequestedRunId);
+        using var other = Open().TryClaim(b)!;
+        Assert.False(other.MustStop);
+    }
+
     private GoalResearchBatchResult Collection(string url = "https://one.example.com/article") =>
         new([new(url, "Article", "Observed excerpt.", false, _clock.Now)], 1, 0, 0, 0);
 

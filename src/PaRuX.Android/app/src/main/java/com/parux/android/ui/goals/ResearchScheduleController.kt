@@ -5,6 +5,7 @@ import com.parux.android.core.network.MobileResearchDetailsDto
 import com.parux.android.core.network.MobileResearchScheduleDto
 import com.parux.android.core.network.PaRuXHttpClient
 import com.parux.android.core.network.SetMobileResearchScheduleDto
+import com.parux.android.core.network.StopMobileResearchRunDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -75,6 +76,23 @@ internal class ResearchScheduleController(
                 entries = _state.value.entries.map { if (it.schedule.approval.revision == revision) changed.overview else it },
                 details = changed,
                 message = getString(if (enabled) R.string.research_schedule_enabled else R.string.research_schedule_paused)
+            )
+        }
+    }
+
+    fun stopActiveRun(reviewed: MobileResearchDetailsDto) {
+        if (session?.canStop(clients.value, reviewed, _state.value.details) != true) return
+        val schedule = reviewed.overview.schedule
+        val runId = schedule.activeRunId ?: return
+        val revision = schedule.approval.revision
+        start(mutation = true, detailsCall = true) { client ->
+            val receipt = client.api.stopResearchRun(revision, StopMobileResearchRunDto(runId))
+            check(receipt.runId == runId && receipt.status == "requested")
+            val pending = reviewed.overview.copy(schedule = schedule.copy(stopRequested = true))
+            _state.value.copy(
+                entries = _state.value.entries.map { if (it.schedule.approval.revision == revision) pending else it },
+                details = reviewed.copy(overview = pending),
+                message = getString(R.string.research_schedule_stop_requested)
             )
         }
     }

@@ -14,7 +14,10 @@ data class ResearchScheduleOverviewDto(
     val enabled: Boolean,
     val nextDueUtc: String? = null,
     val running: Boolean,
-    val lastOutcome: String? = null
+    val lastOutcome: String? = null,
+    val activeRunId: String? = null,
+    val stopRequested: Boolean = false,
+    val lastSettledRunId: String? = null
 )
 
 @Serializable
@@ -49,3 +52,10 @@ data class MobileResearchDetailsDto(
 
 @Serializable
 data class SetMobileResearchScheduleDto(val enabled: Boolean, val confirmEnable: Boolean)
+
+
+@Serializable
+data class StopMobileResearchRunDto(val runId: String)
+
+@Serializable
+data class StopMobileResearchRunReceiptDto(val runId: String, val status: String)

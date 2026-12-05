@@ -62,7 +62,7 @@ internal static class GoalResearchScheduleView
                 GoalResearchRunOutcome.Failed => "failed",
                 GoalResearchRunOutcome.Interrupted => "interrupted",
                 _ => null
-            });
+            }, state?.ActiveRun?.RunId, state?.StopRequestedRunId is not null, state?.LastSettledRun?.RunId);
 
     private static GoalResearchScheduleDetails Details(GoalResearchScopeApproval approval, GoalResearchScheduleState? state)
     {

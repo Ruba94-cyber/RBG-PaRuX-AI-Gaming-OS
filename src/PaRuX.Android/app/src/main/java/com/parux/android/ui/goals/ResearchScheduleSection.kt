@@ -87,6 +87,15 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                         if (!details.overview.canChangeSchedule) Text(stringResource(R.string.research_schedule_viewer))
                         state.message?.let { Text(it) }
                         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (details.overview.canChangeSchedule && schedule.running &&
+                            schedule.activeRunId != null && !schedule.stopRequested)
+                            TextButton(onClick = { controller.stopActiveRun(details) }, enabled = !state.busy) {
+                                Text(stringResource(R.string.research_schedule_stop))
+                            }
+                        if (schedule.running)
+                            TextButton(onClick = { controller.open(approval.revision) }, enabled = !state.busy) {
+                                Text(stringResource(R.string.research_schedule_check_run))
+                            }
                         val outcome = when (schedule.lastOutcome) {
                             "collected" -> R.string.research_schedule_result_collected
                             "failed" -> R.string.research_schedule_result_failed
@@ -126,6 +135,7 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
 
 @Composable
 private fun scheduleStatus(schedule: ResearchScheduleOverviewDto): String = stringResource(when {
+    schedule.stopRequested -> R.string.research_schedule_stop_requested
     schedule.enabled && schedule.running -> R.string.research_schedule_running
     schedule.running -> R.string.research_schedule_paused_running
     schedule.enabled -> R.string.research_schedule_enabled

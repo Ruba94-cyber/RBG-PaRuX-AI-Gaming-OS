@@ -60,6 +60,10 @@ namespace PaRuX.Services
         public Task<GoalResearchPhoneGrant> SetGoalResearchPhoneGrantAsync(string revision, SetGoalResearchPhoneRequest request, CancellationToken ct) =>
             SendAsync<GoalResearchPhoneGrant>(HttpMethod.Put, GoalSchedules + "/" + Uri.EscapeDataString(revision) + "/phone", request, ct);
 
+        public Task<StopGoalResearchRunReceipt> StopGoalResearchRunAsync(string revision, Guid runId, CancellationToken ct) =>
+            SendAsync<StopGoalResearchRunReceipt>(HttpMethod.Post, GoalSchedules + "/" + Uri.EscapeDataString(revision) + "/stop",
+                new StopGoalResearchRunRequest(runId), ct);
+
         public Task DeleteAsync(string id, CancellationToken ct) =>
             SendNoContentAsync(HttpMethod.Delete,
                 "/api/v1/workflows/" + Uri.EscapeDataString(id), null, ct);

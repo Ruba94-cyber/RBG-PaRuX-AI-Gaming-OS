@@ -96,13 +96,15 @@ internal sealed class GoalResearchHostedService : BackgroundService
     private async Task RunAsync(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation)
     {
         var ct = cancellation.Token;
+        using var watchDone = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var watch = WatchRunStopAsync(run, cancellation, watchDone.Token);
         try
         {
-            CheckAvailable(cancellation);
+            CheckAvailable(run, cancellation);
             var result = await GoalResearchBatch.RunApprovedAsync(run.Approval,
-                (query, count, token) => { CheckAvailable(cancellation); return _search(query, count, token); },
-                (request, token) => { CheckAvailable(cancellation); return _read(request, token); }, ct).ConfigureAwait(false);
-            CheckAvailable(cancellation);
+                (query, count, token) => { CheckAvailable(run, cancellation); return _search(query, count, token); },
+                (request, token) => { CheckAvailable(run, cancellation); return _read(request, token); }, ct).ConfigureAwait(false);
+            CheckAvailable(run, cancellation);
             if (!run.TrySaveCollection(result, ct)) WarnState();
         }
         catch (Exception ex) when (ex is OperationCanceledException or InternetAccessDisabledException)
@@ -113,13 +115,35 @@ internal sealed class GoalResearchHostedService : BackgroundService
         {
             if (!run.TryComplete(GoalResearchRunOutcome.Failed)) WarnState();
         }
+        finally
+        {
+            await watchDone.CancelAsync().ConfigureAwait(false);
+            await watch.ConfigureAwait(false);
+        }
     }
 
-    private void CheckAvailable(CancellationTokenSource cancellation)
+    private async Task WatchRunStopAsync(GoalResearchScheduleStore.ClaimedGoalResearchRun run,
+        CancellationTokenSource cancellation, CancellationToken watchDone)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+            while (await timer.WaitForNextTickAsync(watchDone).ConfigureAwait(false))
+                CheckAvailable(run, cancellation);
+        }
+        catch (OperationCanceledException) when (watchDone.IsCancellationRequested || cancellation.IsCancellationRequested) { }
+        catch (Exception ex) when (IsStateFailure(ex))
+        {
+            WarnState();
+            _ = cancellation.CancelAsync();
+        }
+    }
+
+    private void CheckAvailable(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation)
     {
         cancellation.Token.ThrowIfCancellationRequested();
-        // Latch the Gaming hard-off marker between requests, even if it is quickly removed.
-        if (!_available()) _ = cancellation.CancelAsync();
+        // Latch Gaming hard-off or exact Stop while work is in flight, not just before the next tick.
+        if (!_available() || run.MustStop) _ = cancellation.CancelAsync();
         cancellation.Token.ThrowIfCancellationRequested();
     }
 

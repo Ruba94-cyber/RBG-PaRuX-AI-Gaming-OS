@@ -160,6 +160,34 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Null(Schedules.Read(revision)!.LastCollection);
     }
 
+    [Fact]
+    public async Task Exact_run_stop_cancels_an_inflight_read_without_pausing_future_runs()
+    {
+        var revision = Approve(true);
+        _clock.Now = _clock.Now.AddHours(1);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var host = Host((_, _, _) => Task.FromResult(Leads()), async (request, ct) =>
+        {
+            reading.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return await Page(request, ct);
+        });
+        var ticking = host.TickAsync(default);
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var active = Schedules.Read(revision)!.ActiveRun!;
+        Assert.False(Schedules.RequestRunStop(revision, Guid.NewGuid(), null, default));
+        Assert.False(ticking.IsCompleted);
+        Assert.True(Schedules.RequestRunStop(revision, active.RunId, null, default));
+        await ticking.WaitAsync(TimeSpan.FromSeconds(5));
+        var settled = Schedules.Read(revision)!;
+        Assert.True(settled.Enabled);
+        Assert.Equal(_clock.Now.AddHours(1), settled.NextDueUtc);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, settled.LastOutcome);
+        Assert.Equal(active, settled.LastSettledRun);
+        Assert.Null(settled.LastCollection);
+        Assert.Null(settled.StopRequestedRunId);
+    }
+
     public void Dispose()
     {
         _gaming.Dispose();

@@ -8,6 +8,8 @@ import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchScopeApprovalDto
 import com.parux.android.core.network.ResearchSourceScopeDto
 import com.parux.android.core.network.SetMobileResearchScheduleDto
+import com.parux.android.core.network.StopMobileResearchRunDto
+import com.parux.android.core.network.StopMobileResearchRunReceiptDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -90,6 +92,37 @@ class ResearchScheduleControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun exactStopReceiptMarksPendingWithoutClaimingTheRunEndedOrPausingTheSchedule() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val ordinary = details("revision-a", true)
+            val active = ordinary.copy(overview = ordinary.overview.copy(schedule =
+                ordinary.overview.schedule.copy(running = true, activeRunId = "run-one")))
+            var stops = 0
+            val pc = client("pc-a", active, stop = { args ->
+                assertEquals("revision-a", args[0])
+                assertEquals(StopMobileResearchRunDto("run-one"), args[1])
+                stops++
+                StopMobileResearchRunReceiptDto("run-one", "requested")
+            }) { error("Stop must not alter scheduling") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope))
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === active }
+            state.stopActiveRun(active)
+            await { state.state.value.details?.overview?.schedule?.stopRequested == true }
+            val pending = state.state.value.details!!
+            assertTrue(pending.overview.schedule.running)
+            assertTrue(pending.overview.schedule.enabled)
+            assertEquals("run-one", pending.overview.schedule.activeRunId)
+            state.stopActiveRun(active)
+            state.stopActiveRun(pending)
+            yield()
+            assertEquals(1, stops)
+        } finally { scope.cancel() }
+    }
+
     private fun details(revision: String, enabled: Boolean = false) = MobileResearchDetailsDto(
         MobileResearchScheduleDto(ResearchScheduleOverviewDto(
             ResearchScopeApprovalDto(revision, ResearchSourceScopeDto("test", listOf("one.example.com"), 4), 60),
@@ -97,12 +130,15 @@ class ResearchScheduleControllerTest {
         ), true)
     )
 
-    private fun client(name: String, detail: MobileResearchDetailsDto, update: (Array<out Any?>) -> Any?): PaRuXHttpClient.AuthenticatedClient {
+    private fun client(name: String, detail: MobileResearchDetailsDto,
+        stop: (Array<out Any?>) -> Any? = { error("Unexpected Stop request") },
+        update: (Array<out Any?>) -> Any?): PaRuXHttpClient.AuthenticatedClient {
         val api = Proxy.newProxyInstance(PaRuXApi::class.java.classLoader, arrayOf(PaRuXApi::class.java)) { _, method, args ->
             when (method.name) {
                 "listResearchSchedules" -> listOf(detail.overview)
                 "getResearchSchedule" -> detail
                 "updateResearchSchedule" -> update(args)
+                "stopResearchRun" -> stop(args)
                 else -> error("Unexpected API call: ${method.name}")
             }
         } as PaRuXApi

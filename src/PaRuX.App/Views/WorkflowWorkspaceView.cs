@@ -354,6 +354,37 @@ namespace PaRuX.Views
                     CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
                 };
                 AutomationProperties.SetAutomationId(review, "Workflows_ResearchSchedules_Review");
+                if (overview.StopRequested)
+                    Add(T("Stop requested. Reopen this schedule to see when the run finishes.",
+                        "Stop richiesto. Riapri la pianificazione per vedere quando termina."));
+                else if (overview.ActiveRunId is { } runId)
+                {
+                    var stop = new Button { Content = T("Stop current research", "Ferma la ricerca in corso") };
+                    AutomationProperties.SetAutomationId(stop, "Workflows_ResearchSchedules_Stop");
+                    panel.Children.Insert(4, stop);
+                    stop.Click += async (_, _) =>
+                    {
+                        stop.IsEnabled = false;
+                        review.IsPrimaryButtonEnabled = false;
+                        review.IsSecondaryButtonEnabled = false;
+                        try
+                        {
+                            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                            var receipt = await WorkflowClient.Current.StopGoalResearchRunAsync(revision, runId, deadline.Token);
+                            _status.Text = receipt.RunId == runId && receipt.Status == "requested"
+                                ? T("Stop requested for the current run. The schedule is unchanged.",
+                                    "Stop richiesto per la ricerca in corso. La pianificazione non cambia.")
+                                : T("Stop not confirmed. Reopen the schedule to check.",
+                                    "Stop non confermato. Riapri la pianificazione per controllare.");
+                        }
+                        catch (Exception)
+                        {
+                            _status.Text = T("Stop not confirmed. Reopen the schedule to check.",
+                                "Stop non confermato. Riapri la pianificazione per controllare.");
+                        }
+                        review.Hide();
+                    };
+                }
                 var action = await review.ShowAsync();
                 if (action == ContentDialogResult.Secondary)
                 {

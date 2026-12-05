@@ -651,4 +651,7 @@
     <string name="research_schedule_older_core">Update PaRuX on the PC to use scheduled research here.</string>
     <string name="research_schedule_access">This phone no longer has access. Check sharing and pairing on the PC.</string>
     <string name="research_schedule_unavailable">Could not load research schedules. Check the PC connection and refresh.</string>
+    <string name="research_schedule_stop">Stop current research</string>
+    <string name="research_schedule_stop_requested">Stop requested; waiting for the PC to finish. The schedule is unchanged.</string>
+    <string name="research_schedule_check_run">Check run status</string>
 </resources>

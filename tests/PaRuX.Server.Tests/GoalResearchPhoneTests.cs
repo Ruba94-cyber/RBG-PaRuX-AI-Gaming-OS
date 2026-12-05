@@ -61,9 +61,35 @@ public sealed class GoalResearchPhoneTests : IDisposable
         Assert.True(PairedDeviceEndpointPolicy.IsAllowed("PUT", mobile + "/" + revision));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("PUT", mobile));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", mobile + "/" + revision));
+        Assert.True(PairedDeviceEndpointPolicy.IsAllowed("POST", mobile + "/" + revision + "/stop"));
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", owner + revision + "/stop"));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", owner + revision + "/phone"));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("PUT", owner + revision + "/phone"));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("PUT", owner + revision));
+    }
+
+    [Fact]
+    public void A_phone_can_request_stop_only_while_its_exact_grant_is_current()
+    {
+        var revision = Approve();
+        var clock = new TestClock();
+        var store = new GoalResearchScheduleStore(Approvals, Path.Combine(_root, "schedules"), clock);
+        store.SetPhoneGrant(revision, First, default);
+        store.SetEnabled(revision, true);
+        clock.Now = clock.Now.AddHours(1);
+        using var run = store.TryClaim(revision)!;
+        Assert.False(store.RequestRunStop(revision, run.Claim.RunId, Second, default));
+        store.SetPhoneGrant(revision, Second, default);
+        Assert.False(store.RequestRunStop(revision, run.Claim.RunId, First, default));
+        Assert.False(run.MustStop);
+        Assert.True(store.RequestRunStop(revision, run.Claim.RunId, Second, default));
+        Assert.True(run.MustStop);
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        internal DateTimeOffset Now { get; set; } = new(2026, 12, 05, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     [Fact]
@@ -75,15 +101,18 @@ public sealed class GoalResearchPhoneTests : IDisposable
         var other = remote.IssueDevice("Phone two", null).DeviceId;
         string ownerId = "device:" + granted;
         var roles = new PrincipalRoleStore(Path.Combine(_root, "roles.json"), false);
+        var clock = new TestClock();
+        var schedules = new GoalResearchScheduleStore(Approvals, Path.Combine(_root, "schedules"), clock);
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddSingleton(Approvals);
-        builder.Services.AddSingleton(Schedules);
+        builder.Services.AddSingleton(schedules);
         builder.Services.AddSingleton(remote);
         builder.Services.AddSingleton(roles);
         await using var app = builder.Build();
         app.MapGoalResearchPhones();
         var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(s => s.Endpoints).OfType<RouteEndpoint>().ToArray();
         const string mobile = GoalResearchEndpoints.MobileSchedules + "/{revision}";
+        const string mobileStop = mobile + "/stop";
         const string grantPath = "/api/v1/workflows/goal-research/schedules/{revision}/phone";
         const string enable = """{"enabled":true,"confirmEnable":true}""";
         var share = System.Text.Json.JsonSerializer.Serialize(new { deviceId = granted, confirmChange = true });
@@ -102,7 +131,18 @@ public sealed class GoalResearchPhoneTests : IDisposable
         Assert.False(Schedules.Read(revision)!.Enabled);
         Assert.Null(roles.Set(ownerId, PrincipalRoles.Operator));
         Assert.Equal(200, (await Invoke("PUT", mobile, ownerId, enable)).Status);
-        Assert.True(Schedules.Read(revision)!.Enabled);
+        Assert.True(schedules.Read(revision)!.Enabled);
+        clock.Now = clock.Now.AddHours(1);
+        using var run = schedules.TryClaim(revision)!;
+        var stop = System.Text.Json.JsonSerializer.Serialize(new { runId = run.Claim.RunId });
+        Assert.Equal(404, (await Invoke("POST", mobileStop, "device:" + other, stop)).Status);
+        Assert.Null(roles.Set(ownerId, PrincipalRoles.Viewer));
+        Assert.Equal(403, (await Invoke("POST", mobileStop, ownerId, stop)).Status);
+        Assert.False(run.MustStop);
+        Assert.Null(roles.Set(ownerId, PrincipalRoles.Operator));
+        Assert.Equal(202, (await Invoke("POST", mobileStop, ownerId, stop)).Status);
+        Assert.True(run.MustStop);
+        Assert.NotNull(schedules.Read(revision)!.ActiveRun);
         Assert.True(remote.Revoke(granted));
         Assert.Equal(403, (await Invoke("GET", mobile, ownerId)).Status);
 
@@ -125,7 +165,7 @@ public sealed class GoalResearchPhoneTests : IDisposable
                 ctx.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(json));
             }
             await endpoint.RequestDelegate!(ctx);
-            if (path == mobile || ctx.Response.StatusCode == 200)
+            if (path == mobile || path == mobileStop || ctx.Response.StatusCode == 200)
                 Assert.Equal("no-store", ctx.Response.Headers.CacheControl.ToString());
             return (ctx.Response.StatusCode, Encoding.UTF8.GetString(response.ToArray()));
         }

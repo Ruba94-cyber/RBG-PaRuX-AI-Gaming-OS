@@ -148,6 +148,7 @@ internal static class PairedDeviceEndpointPolicy
             || MatchesSuffixAfterOneId(path, "/api/v1/autopilot/runs", "/cancel")
             || MatchesSuffixAfterOneId(path, "/api/v1/projects", "/tasks")
             || MatchesSuffixAfterOneId(path, "/api/v1/workflows", "/run")
+            || MatchesSuffixAfterOneId(path, Workflow.GoalResearchEndpoints.MobileSchedules, "/stop")
             || MatchesSuffixAfterOneId(path, "/api/v1/automations", "/enabled")
             || MatchesSuffixAfterOneId(path, "/api/v2/mobile/goals", "/versions");
     }
