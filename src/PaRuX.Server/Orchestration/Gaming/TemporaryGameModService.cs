@@ -38,6 +38,7 @@ public sealed class TemporaryGameModService
     private readonly string _journalRoot;
     private readonly Func<int, DateTime, string, bool> _pausedIdentity;
     private readonly Func<int, DateTime, bool> _processAlive;
+    private readonly Func<bool> _gaming;
     private readonly object _gate = new();
     private readonly Dictionary<string, Proposal> _proposals = new();
 
@@ -45,17 +46,19 @@ public sealed class TemporaryGameModService
         LocalRuntimeService runtime)
         : this(library, Path.Combine(PaRuXDataRoot.Path, "server", "portable-games"),
             Path.Combine(PaRuXDataRoot.Path, "server", "temporary-game-mods"),
-            (pid, started, exe) => !runtime.GamingMode && PausedProcessMatches(quickResume, pid, started, exe)) { }
+            (pid, started, exe) => !runtime.GamingMode && PausedProcessMatches(quickResume, pid, started, exe),
+            gaming: () => runtime.GamingMode) { }
 
     internal TemporaryGameModService(ManualGameLibrary library, string managedRoot, string journalRoot,
         Func<int, DateTime, string, bool> pausedIdentity,
-        Func<int, DateTime, bool>? processAlive = null)
+        Func<int, DateTime, bool>? processAlive = null, Func<bool>? gaming = null)
     {
         _library = library;
         _managedRoot = Path.GetFullPath(managedRoot);
         _journalRoot = Path.GetFullPath(journalRoot);
         _pausedIdentity = pausedIdentity;
         _processAlive = processAlive ?? ProcessStillAlive;
+        _gaming = gaming ?? (() => false);
     }
 
     private static bool PausedProcessMatches(QuickResumeService service, int pid, DateTime startedUtc, string exe)
@@ -389,14 +392,15 @@ public sealed class TemporaryGameModService
     {
         lock (_gate)
         {
+            if (_gaming()) return 0;
             using FileStream lease = AcquireLease();
             int restored = 0;
             foreach (Journal journal in ReadJournals())
             {
+                if (_gaming()) break;
                 try
                 {
-                    if (_processAlive(journal.ProcessId, journal.StartedUtc))
-                        continue;
+                    if (_processAlive(journal.ProcessId, journal.StartedUtc)) continue;
                     RestoreJournal(journal, JournalPath(journal.Id), automatic: true);
                     restored++;
                 }
@@ -439,15 +443,7 @@ public sealed class TemporaryGameModService
         string target = ResolveTarget(journal.ManualGameId, journal.RelativePath, out ManualGameDto game);
         if (!string.Equals(target, journal.Target, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The game directory changed; restore was not attempted.");
-        bool originalAlive = _processAlive(journal.ProcessId, journal.StartedUtc);
-        if (automatic && originalAlive)
-            throw new InvalidOperationException("The paused game has not exited.");
-        if (originalAlive)
-            RequirePause(game, journal.ProcessId, journal.StartedUtc);
-        // A user may have immediately relaunched the game. Never restore a
-        // configuration that an active successor process may be editing.
-        if (!originalAlive && IsAnyGameInstanceRunning(game.ExecutablePath))
-            throw new InvalidOperationException("The game has restarted; close it before restoring the original.");
+        RequireRestoreIdle(game);
         byte[] original;
         try { original = Convert.FromBase64String(journal.OriginalBase64); }
         catch (FormatException) { throw new InvalidDataException("The original config backup is malformed."); }
@@ -459,21 +455,54 @@ public sealed class TemporaryGameModService
             throw new InvalidOperationException("Game or user changed this file after the mod; manual conflict resolution is required.");
         if (currentHash != journal.OriginalSha)
         {
-            string temp = target + ".parux-restore-" + journal.Id + ".tmp";
+            string temp = target + ".parux-restore-" + Guid.NewGuid().ToString("N") + ".tmp";
+            bool ownsStaging = false;
             try
             {
-                File.WriteAllBytes(temp, original);
-                if (_processAlive(journal.ProcessId, journal.StartedUtc) && automatic)
-                    throw new InvalidOperationException("Game resumed before automatic restore.");
-                if (IsAnyGameInstanceRunning(game.ExecutablePath) && !originalAlive)
-                    throw new InvalidOperationException("The game started while its original config was being prepared.");
-                if (Digest(File.ReadAllBytes(target)) != currentHash)
-                    throw new InvalidOperationException("The game config changed during restore; original backup retained.");
+                using (var staged = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    ownsStaging = true;
+                    staged.Write(original);
+                    staged.Flush(flushToDisk: true);
+                }
+
+                string currentTarget = ResolveTarget(journal.ManualGameId, journal.RelativePath, out var currentGame);
+                if (!string.Equals(currentTarget, target, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(currentGame.ExecutablePath, game.ExecutablePath, StringComparison.OrdinalIgnoreCase) ||
+                    Digest(File.ReadAllBytes(currentTarget)) != currentHash)
+                    throw new InvalidOperationException("The selected game or config changed during restore; original backup retained.");
+                // A manual restore needs a fresh verified pause too, not the
+                // eligibility decision made before receipt and file I/O.
+                RequireRestoreIdle(currentGame);
                 File.Move(temp, target, overwrite: true);
+                ownsStaging = false;
             }
-            finally { if (File.Exists(temp)) File.Delete(temp); }
+            finally
+            {
+                if (ownsStaging) File.Delete(temp);
+            }
+        }
+        else
+        {
+            // No file write is needed, but a stale eligibility decision
+            // still must not consume the durable recovery receipt.
+            RequireRestoreIdle(game);
         }
         File.Delete(receiptPath);
+
+        void RequireRestoreIdle(ManualGameDto observedGame)
+        {
+            if (_gaming()) throw new InvalidOperationException("Exit Gaming before restoring the original config.");
+            bool alive = _processAlive(journal.ProcessId, journal.StartedUtc);
+            if (alive)
+            {
+                if (automatic) throw new InvalidOperationException("The paused game has not exited.");
+                RequirePause(observedGame, journal.ProcessId, journal.StartedUtc);
+            }
+            else if (IsAnyGameInstanceRunning(observedGame.ExecutablePath))
+                throw new InvalidOperationException("The game has restarted; close it before restoring the original.");
+            if (_gaming()) throw new InvalidOperationException("Exit Gaming before restoring the original config.");
+        }
     }
 
     private static bool IsAnyGameInstanceRunning(string exe)

@@ -91,6 +91,58 @@ public sealed class TemporaryGameModServiceTests : IDisposable
     }
 
     [Fact]
+    public void Manual_restore_preserves_the_receipt_if_the_game_resumes_before_commit()
+    {
+        var service = Service();
+        var applied = service.Apply(new(service.Preview(Proposed()).PreviewId, true));
+        int pauseChecks = 0;
+        var recovering = new TemporaryGameModService(_library, ManagedRoot, Backups,
+            (_, _, _) => ++pauseChecks == 1, (_, _) => true);
+
+        Assert.Throws<InvalidOperationException>(() => recovering.Restore(new(applied.Id, true)));
+        Assert.Equal("[video]\nbrightness=2\n", File.ReadAllText(Config));
+        Assert.Single(recovering.List());
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(Config)!, "*.tmp"));
+    }
+
+    [Fact]
+    public void Preexisting_restore_staging_does_not_get_overwritten_or_removed()
+    {
+        var service = Service();
+        var applied = service.Apply(new(service.Preview(Proposed()).PreviewId, true));
+        string oldStage = Config + ".parux-restore-" + applied.Id + ".tmp";
+        File.WriteAllText(oldStage, "retained external staging");
+
+        Assert.True(service.Restore(new(applied.Id, true)));
+        Assert.Equal("retained external staging", File.ReadAllText(oldStage));
+        Assert.Equal("[video]\nbrightness=1\n", File.ReadAllText(Config));
+    }
+
+    [Fact]
+    public void Automatic_restore_defers_if_gaming_starts_while_rechecking_the_game()
+    {
+        var service = Service();
+        service.Apply(new(service.Preview(Proposed()).PreviewId, true));
+        bool gaming = false;
+        int checks = 0;
+        var recovering = new TemporaryGameModService(_library, ManagedRoot, Backups,
+            (_, _, _) => false, (_, _) =>
+            {
+                if (++checks == 3) gaming = true;
+                return false;
+            }, () => gaming);
+
+        Assert.Equal(0, recovering.RestoreExited());
+        Assert.True(gaming);
+        Assert.Equal("[video]\nbrightness=2\n", File.ReadAllText(Config));
+        Assert.Single(recovering.List());
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(Config)!, "*.tmp"));
+        gaming = false;
+        Assert.Equal(1, recovering.RestoreExited());
+        Assert.Equal("[video]\nbrightness=1\n", File.ReadAllText(Config));
+    }
+
+    [Fact]
     public void Auto_recovery_keeps_conflicting_user_change_and_original_receipt()
     {
         var service = Service();

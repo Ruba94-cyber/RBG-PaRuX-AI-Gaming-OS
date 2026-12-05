@@ -645,3 +645,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - A topology input, import or call row under a different source can still point at an entity owned by the exact publication. Receipt verification now refuses that condition without repairing the graph or treating a source prefix as ownership. Existing scoped receipt hashes and unrelated repository rows are unchanged.
 - The exact indexed and compatibility SQL were exercised on disposable SQLite tables for all three row families, with an indexed query-plan assertion. A restored unindexed table of more than 100,000 rows must be normally opened and migrated before read-only receipt verification.
 - Added three managed end-to-end cases to FreshRepoReceiptTests; those are NOT RUN here because the .NET SQLite dependency is not available in the offline test environment. No live graph replacement, history adoption, or current candidate verification.
+
+## 2026-12-05: temporary text mod restore eligibility
+
+- Manual restore no longer relies on the earlier pause check. Both recovery modes recheck the selected executable, current config and Gaming/process eligibility just before replacement; refusal preserves the journal. Recovery creates its own staging file without overwriting or removing a pre-existing one.
+- On `92c07cc`, an observed resume and a pre-existing ordinary staging file reproduced two failures. The scoped, source-linked Linux Release suite passed 31/31 in five isolated runs, including an automatic recovery that observes Gaming and later retries only when idle.
+- The tests use disposable local configs and controlled lifecycle signals. No real Quick Resume, game process, Windows path/rename atomicity or ZIP detach was verified.
