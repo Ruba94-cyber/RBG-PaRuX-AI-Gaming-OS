@@ -38,8 +38,11 @@ category cannot be outweighed by extra passing tests in another. The dashboard
 lists unverified categories and distinguishes pass rate among executed tests
 from mandatory test execution. Even if every listed test passed, the mandatory-test
 gate still requires `criticalBranchCoverage`: exact branch counts (`covered`, `total`),
-the candidate's full `commit`, and an inspectable `evidence` reference for the reviewed
-critical scope. Missing evidence or an exact ratio below 90% blocks readiness; rounding cannot pass it.
+the candidate's full `commit`, an inspectable `evidence` reference for the reviewed
+critical scope, and `reportSha256`, the lower-case SHA-256 of the original Cobertura
+XML. Supply that unchanged report with `--critical-coverage-report`. A missing
+report blocks the gate; wrong bytes, invalid XML or mismatched branch counts are
+invalid evidence. An exact ratio below 90% fails; rounding cannot pass it.
 The optional `linuxDiagnostics` section shows actual development runs with
 their own commits and counts. It does not fill candidate coverage, count
 toward candidate gates or certify a native result, even on the same SHA.
@@ -51,7 +54,9 @@ SHA-256 recorded at scope approval (do not derive the expected digest from an
 unreviewed or regenerated file at evaluation time):
 
 ```sh
-python3 tools/release-readiness-dashboard.py candidate-evidence.json   --scope-catalog reviewed-scope.json --scope-sha256 "$APPROVED_SCOPE_SHA256"
+python3 tools/release-readiness-dashboard.py candidate-evidence.json \
+  --scope-catalog reviewed-scope.json --scope-sha256 "$APPROVED_SCOPE_SHA256" \
+  --critical-coverage-report coverage.cobertura.xml
 ```
 
 The version 1 catalog has a `scopeVersion` of 1 and a `checks` array. Every entry
@@ -61,8 +66,9 @@ omit or add rows, move a check to another gate, or introduce an exclusion not
 approved in the catalog. Review the catalog against the full canonical scope
 before pinning it, and repeat review if the catalog changes. No such catalog
 has been approved for the current draft. The dashboard checks those bindings,
-the ledger fields and the arithmetic; it does not authenticate approval or the
-underlying reports. Exit code 1 means `NOT READY`; the tool does not run tests,
+the ledger fields and the arithmetic; it does not authenticate approval, verify that the coverage XML was produced by
+that candidate, or establish that the collection used the approved critical scope.
+Keep the exact test run and scope evidence alongside the file. Exit code 1 means `NOT READY`; the tool does not run tests,
 sign packages, or publish anything.
 
 > **2026-11-25:** the Standard Portable distribution is discontinued; the portable rows and paragraphs below are historical. Distributions: MSI, Corporate Lite (portable), APK.

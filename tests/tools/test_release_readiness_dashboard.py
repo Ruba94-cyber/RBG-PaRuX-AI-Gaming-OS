@@ -14,11 +14,17 @@ GATES = TOOL["GATES"]
 SHA = "1" * 40
 
 
+def coverage_fixture(covered=9, total=10):
+    return f'<coverage branches-covered="{covered}" branches-valid="{total}"/>'.encode()
+
+
+
 def complete():
     return {
         "scopeFrozen": True,
         "candidateCommit": SHA,
-        "criticalBranchCoverage": {"commit": SHA, "covered": 9, "total": 10, "evidence": "coverage report"},
+        "criticalBranchCoverage": {"commit": SHA, "covered": 9, "total": 10, "evidence": "coverage report",
+                                   "reportSha256": hashlib.sha256(coverage_fixture()).hexdigest()},
         "checks": [
             {"id": gate, "gate": gate, "status": "PASS", "commit": SHA, "evidence": "test report"}
             for gate in GATES
@@ -36,11 +42,16 @@ def scope_for_fixture(ledger):
 
 def evaluate(ledger):
     catalog = scope_for_fixture(ledger)
+    record = ledger.get("criticalBranchCoverage")
+    if record and type(record.get("covered")) is int and type(record.get("total")) is int:
+        raw = coverage_fixture(record["covered"], record["total"])
+        return evaluate_raw({**ledger, "criticalBranchCoverage": {**record, "reportSha256": hashlib.sha256(raw).hexdigest()}},
+                            catalog, raw)
     return evaluate_raw(ledger, catalog)
 
 
 class ReadinessDashboardTests(unittest.TestCase):
-    def run_ledger_cli(self, content, catalog=None, expected_hash=None):
+    def run_ledger_cli(self, content, catalog=None, expected_hash=None, coverage=coverage_fixture()):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "ledger.json"
             path.write_text(content, encoding="utf-8")
@@ -51,6 +62,10 @@ class ReadinessDashboardTests(unittest.TestCase):
                 scope.write_bytes(raw)
                 command.extend(["--scope-catalog", str(scope), "--scope-sha256",
                                 expected_hash or hashlib.sha256(raw).hexdigest()])
+            if coverage is not None:
+                report = Path(tmp) / "coverage.xml"
+                report.write_bytes(coverage)
+                command.extend(["--critical-coverage-report", str(report)])
             return subprocess.run(command, capture_output=True, text=True, check=False)
 
     def test_frozen_ledger_cannot_certify_itself_without_catalog(self):
@@ -84,6 +99,37 @@ class ReadinessDashboardTests(unittest.TestCase):
         result = self.run_ledger_cli(encoded, changed, expected)
         self.assertEqual(2, result.returncode)
         self.assertIn("SHA-256 does not match", result.stderr)
+
+    def test_cli_missing_original_report_blocks_candidate_coverage(self):
+        ledger = complete()
+        result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger), coverage=None)
+        self.assertEqual(1, result.returncode, result.stderr)
+        verdict = json.loads(result.stdout)
+        self.assertEqual("NOT READY", verdict["releaseReadiness"])
+        self.assertEqual("BLOCKED", verdict["criticalBranchCoverage"]["status"])
+        self.assertFalse(verdict["gates"]["mandatory_tests"]["verified"])
+
+    def test_cli_same_counts_in_different_bytes_are_not_the_bound_report(self):
+        ledger = complete()
+        result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger), coverage=coverage_fixture() + b"\n")
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn("coverage report SHA-256 does not match", result.stderr)
+
+    def test_report_hash_does_not_override_branch_counts_or_xml_validation(self):
+        ledger = complete()
+        for data, problem in ((coverage_fixture(8, 10), "branch counts"), (b"<unfinished>", "invalid Cobertura")):
+            with self.subTest(problem=problem):
+                ledger["criticalBranchCoverage"]["reportSha256"] = hashlib.sha256(data).hexdigest()
+                result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger), coverage=data)
+                self.assertEqual(2, result.returncode)
+                self.assertIn(problem, result.stderr)
+
+    def test_an_original_report_without_candidate_binding_cannot_be_credited(self):
+        ledger = complete()
+        ledger["criticalBranchCoverage"] = None
+        result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger))
+        self.assertEqual(2, result.returncode)
+        self.assertIn("without a candidate coverage record", result.stderr)
 
     def test_cli_rejects_shadowed_top_level_scope_and_nested_verdict(self):
         raw = json.dumps(complete())

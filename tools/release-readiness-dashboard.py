@@ -7,6 +7,7 @@ import json
 import math
 from pathlib import Path
 import re
+import runpy
 import sys
 
 GATES = (
@@ -129,6 +130,29 @@ def critical_coverage(record, candidate):
         "evidence": evidence,
     }
 
+def candidate_coverage(record, candidate, coverage_bytes):
+    """Credit candidate counts only when the exact original report was parsed."""
+    computed = critical_coverage(record, candidate)
+    if record is None:
+        if coverage_bytes is not None:
+            raise ValueError("coverage report supplied without a candidate coverage record")
+        return computed
+    if coverage_bytes is None:
+        return {**computed, "status": "BLOCKED", "reportBinding": "NOT SUPPLIED"}
+    expected = record.get("reportSha256")
+    if not isinstance(expected, str) or not SHA256.fullmatch(expected):
+        raise ValueError("candidate coverage requires the lower-case SHA-256 of the original report")
+    if hashlib.sha256(coverage_bytes).hexdigest() != expected:
+        raise ValueError("coverage report SHA-256 does not match the candidate ledger")
+    checker = runpy.run_path(str(Path(__file__).with_name("validation-runs") / "check-branch-coverage.py"))
+    actual = checker["evaluate"](coverage_bytes, MINIMUM_CRITICAL_BRANCH_PERCENT)
+    if (actual["branchesCovered"], actual["branchesTotal"]) != (computed["covered"], computed["total"]):
+        raise ValueError("coverage report branch counts do not match the candidate ledger")
+    return {**computed, "status": actual["status"], "percent": float(actual["percent"]),
+            "reportSha256": expected, "reportBinding": "MATCHED SUPPLIED REPORT"}
+
+
+
 def linux_diagnostics(record):
     """Display development evidence without granting candidate status."""
     if record is None:
@@ -187,7 +211,7 @@ def reviewed_scope(catalog):
     return result
 
 
-def evaluate(ledger, catalog=None):
+def evaluate(ledger, catalog=None, coverage_bytes=None):
     if not isinstance(ledger, dict):
         raise ValueError("evidence ledger must be an object")
     candidate = ledger.get("candidateCommit")
@@ -247,7 +271,7 @@ def evaluate(ledger, catalog=None):
     for gate, row in gates.items():
         row["verified"] = frozen and row["eligible"] > 0 and row["eligible"] == row["passed"]
     mandatory = gates["mandatory_tests"]
-    coverage = critical_coverage(ledger.get("criticalBranchCoverage"), candidate)
+    coverage = candidate_coverage(ledger.get("criticalBranchCoverage"), candidate, coverage_bytes)
     mandatory["verified"] = mandatory["verified"] and coverage["status"] == "PASS"
     # A pass rate among executed tests is not the fraction of all required tests executed.
     mandatory["executionPercent"] = percentage(mandatory["executed"], mandatory["eligible"]) if frozen else None
@@ -274,6 +298,7 @@ def main():
     parser.add_argument("ledger", type=Path, help="Candidate evidence JSON")
     parser.add_argument("--scope-catalog", type=Path, help="Separately reviewed check catalog for frozen scope")
     parser.add_argument("--scope-sha256", help="Approved lower-case SHA-256 of exact catalog bytes")
+    parser.add_argument("--critical-coverage-report", type=Path, help="Original candidate Cobertura XML file")
     args = parser.parse_args()
     try:
         if (args.scope_catalog is None) != (args.scope_sha256 is None):
@@ -282,7 +307,13 @@ def main():
             raise ValueError("reviewed scope SHA-256 must be 64 lower-case hexadecimal digits")
         ledger = read_ledger(args.ledger)
         catalog = read_ledger(args.scope_catalog, args.scope_sha256) if args.scope_catalog is not None else None
-        dashboard = evaluate(ledger, catalog)
+        coverage_bytes = None
+        if args.critical_coverage_report is not None:
+            with args.critical_coverage_report.open("rb") as source:
+                coverage_bytes = source.read(MAX_LEDGER_BYTES + 1)
+            if len(coverage_bytes) > MAX_LEDGER_BYTES:
+                raise ValueError("coverage evidence exceeds 16 MiB")
+        dashboard = evaluate(ledger, catalog, coverage_bytes)
         if dashboard["scopeFrozen"]:
             dashboard["reviewedScopeSha256"] = args.scope_sha256
     except OSError:
