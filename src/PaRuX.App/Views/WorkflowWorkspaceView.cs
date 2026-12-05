@@ -77,6 +77,10 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(previewGoal, "Workflows_PreviewGoal_Button");
             previewGoal.Click += async (_, _) => await PreviewGoalAsync();
             body.Children.Add(previewGoal);
+            var schedules = new Button { Content = T("Scheduled research…", "Ricerche pianificate…") };
+            AutomationProperties.SetAutomationId(schedules, "Workflows_ResearchSchedules_Button");
+            schedules.Click += async (_, _) => await ManageGoalSchedulesAsync();
+            body.Children.Add(schedules);
             var create = new Button { Content = T("New workflow…", "Nuovo workflow…") };
             AutomationProperties.SetAutomationId(create, "Workflows_New_Button");
             create.Click += async (_, _) => await CreateOrReviseAsync(null);
@@ -226,8 +230,8 @@ namespace PaRuX.Views
                     }
                     var approved = await WorkflowClient.Current.SaveGoalResearchApprovalAsync(
                         new ApproveGoalResearchScopeRequest(scope, (int)interval.Value, ConfirmStandingScope: true), deadline.Token);
-                    _status.Text = T("Approval saved. No recurring run has been enabled. Revision: ",
-                        "Approvazione salvata. Nessuna esecuzione ricorrente è stata attivata. Revisione: ") + approved.Revision;
+                    _status.Text = T("Approval saved without changing the schedule. Open Scheduled research to review it. Revision: ",
+                        "Approvazione salvata senza modificare la pianificazione. Apri Ricerche pianificate per rivederla. Revisione: ") + approved.Revision;
                     return;
                 }
                 var request = new GoalResearchBatchRequest(scope, ConfirmScopedRead: true);
@@ -266,6 +270,109 @@ namespace PaRuX.Views
             catch (Exception ex)
             { _status.Text = T("Source collection did not complete: ", "La raccolta di fonti non è riuscita: ") + ex.Message; }
         }
+
+        private async Task ManageGoalSchedulesAsync()
+        {
+            try
+            {
+                List<GoalResearchScheduleOverview> entries;
+                using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                    entries = await WorkflowClient.Current.ListGoalResearchSchedulesAsync(deadline.Token);
+                if (entries.Count == 0)
+                {
+                    _status.Text = T("No saved research approval. Preview a goal and save its source scope first.",
+                        "Nessuna approvazione salvata. Apri l’anteprima di un obiettivo e salva prima il perimetro delle fonti.");
+                    return;
+                }
+                var list = new ListBox { SelectionMode = SelectionMode.Single, MaxHeight = 340 };
+                AutomationProperties.SetAutomationId(list, "Workflows_ResearchSchedules_List");
+                foreach (var entry in entries)
+                    list.Items.Add(new TextBlock
+                    {
+                        Text = entry.Approval.Scope.SearchPhrase + " • " + ScheduleState(entry) + "\n"
+                            + string.Join(", ", entry.Approval.Scope.ApprovedHosts)
+                            + $" ({entry.Approval.IntervalMinutes} min)",
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                var pick = new ContentDialog
+                {
+                    Title = T("Scheduled research", "Ricerche pianificate"), Content = list,
+                    PrimaryButtonText = T("Review selected", "Rivedi selezionata"),
+                    CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
+                    IsPrimaryButtonEnabled = false, XamlRoot = XamlRoot
+                };
+                list.SelectionChanged += (_, _) => pick.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
+                if (await pick.ShowAsync() != ContentDialogResult.Primary || list.SelectedIndex is < 0
+                    || list.SelectedIndex >= entries.Count) return;
+                var revision = entries[list.SelectedIndex].Approval.Revision;
+                GoalResearchScheduleDetails details;
+                using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                    details = await WorkflowClient.Current.GetGoalResearchScheduleAsync(revision, deadline.Token);
+                if (!string.Equals(revision, details.Overview.Approval.Revision, StringComparison.Ordinal))
+                    throw new InvalidOperationException(T("PaRuX returned a different schedule.", "PaRuX ha restituito una pianificazione diversa."));
+                var overview = details.Overview;
+                var approval = overview.Approval;
+                var panel = new StackPanel { Spacing = 8 };
+                void Add(string value) => panel.Children.Add(new TextBlock
+                {
+                    Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+                });
+                Add(approval.Scope.SearchPhrase + "\n" + string.Join(", ", approval.Scope.ApprovedHosts));
+                Add(T($"Every {approval.IntervalMinutes} min; up to {approval.Scope.MaxPages} pages.",
+                    $"Ogni {approval.IntervalMinutes} min; fino a {approval.Scope.MaxPages} pagine."));
+                Add(ScheduleState(overview));
+                if (overview.NextDueUtc is { } due)
+                    Add(T("Next eligible run: ", "Prossima esecuzione prevista: ") + due.ToLocalTime().ToString("g"));
+                Add(T("PaRuX Core must be running on the PC at execution time.", "PaRuX Core deve essere in esecuzione sul PC al momento della ricerca."));
+                Add(overview.Enabled
+                    ? T("Pause prevents future runs; a collection already running is not stopped by Pause.",
+                        "La pausa impedisce le esecuzioni future; una raccolta già in corso non viene fermata.")
+                    : T("Enable allows the PC to search these exact sources on this schedule without asking again. It does not publish.",
+                        "Attiva consente al PC di cercare su queste fonti all’orario previsto, senza chiedere ogni volta. Non pubblica nulla."));
+                if (overview.LastOutcome is { } outcome)
+                    Add(outcome switch
+                    {
+                        "collected" => T("Last run: sources collected.", "Ultima esecuzione: fonti raccolte."),
+                        "failed" => T("Last run: no usable result.", "Ultima esecuzione: nessun risultato utilizzabile."),
+                        "interrupted" => T("Last run: interrupted.", "Ultima esecuzione: interrotta."),
+                        _ => T("Last run: status unavailable.", "Ultima esecuzione: stato non disponibile.")
+                    });
+                if (details.LastCollection is { } collection)
+                {
+                    Add(T("Last saved source observation: ", "Ultima raccolta di fonti salvata: ") + collection.SavedUtc.ToLocalTime().ToString("g"));
+                    foreach (var page in collection.Result.Pages)
+                        Add(page.Title + "\n" + page.Url + "\n" + T("Retrieved ", "Consultata il ")
+                            + page.RetrievedUtc.ToLocalTime().ToString("g")
+                            + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty) + "\n" + page.Excerpt);
+                }
+                var review = new ContentDialog
+                {
+                    Title = T("Review recurring research", "Rivedi la ricerca ricorrente"),
+                    Content = new ScrollViewer { Content = panel, MaxHeight = 400 },
+                    PrimaryButtonText = overview.Enabled ? T("Pause future runs", "Metti in pausa") : T("Enable schedule", "Attiva pianificazione"),
+                    CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
+                };
+                AutomationProperties.SetAutomationId(review, "Workflows_ResearchSchedules_Review");
+                if (await review.ShowAsync() != ContentDialogResult.Primary) return;
+                using var changeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                bool enable = !overview.Enabled;
+                var saved = await WorkflowClient.Current.SetGoalResearchScheduleAsync(revision,
+                    new SetGoalResearchScheduleRequest(enable, ConfirmEnable: enable), changeDeadline.Token);
+                if (!string.Equals(revision, saved.Overview.Approval.Revision, StringComparison.Ordinal) || saved.Overview.Enabled != enable)
+                    throw new InvalidOperationException(T("The saved state could not be confirmed.", "Impossibile confermare lo stato salvato."));
+                _status.Text = ScheduleState(saved.Overview);
+            }
+            catch (Exception)
+            {
+                _status.Text = T("Could not confirm the schedule state. Reopen Scheduled research to check before trying again.",
+                    "Impossibile confermare lo stato. Riapri Ricerche pianificate per controllare prima di riprovare.");
+            }
+        }
+
+        private static string ScheduleState(GoalResearchScheduleOverview overview) =>
+            overview.Enabled
+                ? (overview.Running ? T("Enabled, gathering sources", "Attiva, raccolta in corso") : T("Schedule enabled", "Pianificazione attiva"))
+                : (overview.Running ? T("Paused for future runs, collecting now", "In pausa per il futuro, raccolta in corso") : T("Schedule paused or not enabled", "Pianificazione in pausa o non attiva"));
 
         private async Task RefreshAsync()
         {

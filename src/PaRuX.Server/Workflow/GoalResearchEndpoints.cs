@@ -102,5 +102,34 @@ internal static class GoalResearchEndpoints
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             { return Results.Conflict(new { error = "The saved research approval could not be verified." }); }
         }).RequireDesktopOwner();
+        app.MapGet("/api/v1/workflows/goal-research/schedules",
+            (GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return ScheduleResponse(() => Results.Ok(GoalResearchScheduleView.List(approvals, schedules)));
+        }).RequireDesktopOwner();
+        app.MapGet("/api/v1/workflows/goal-research/schedules/{revision}",
+            (string revision, GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return ScheduleResponse(() => GoalResearchScheduleView.Read(approvals, schedules, revision) is { } details
+                ? Results.Ok(details) : Results.NotFound());
+        }).RequireDesktopOwner();
+        app.MapPut("/api/v1/workflows/goal-research/schedules/{revision}",
+            (string revision, SetGoalResearchScheduleRequest request, GoalResearchApprovalStore approvals,
+                GoalResearchScheduleStore schedules, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return ScheduleResponse(() => GoalResearchScheduleView.SetEnabled(approvals, schedules, revision, request) is { } details
+                ? Results.Ok(details) : Results.NotFound());
+        }).RequireDesktopOwner();
+    }
+
+    private static IResult ScheduleResponse(Func<IResult> action)
+    {
+        try { return action(); }
+        catch (InvalidGoalResearchRequestException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        { return Results.Conflict(new { error = "The research schedule could not be verified. Reload its status before trying again." }); }
     }
 }

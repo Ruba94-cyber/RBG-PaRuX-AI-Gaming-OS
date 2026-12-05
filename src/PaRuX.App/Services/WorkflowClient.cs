@@ -40,6 +40,17 @@ namespace PaRuX.Services
         public Task<GoalResearchScopeApproval> SaveGoalResearchApprovalAsync(ApproveGoalResearchScopeRequest request, CancellationToken ct) =>
             SendAsync<GoalResearchScopeApproval>(HttpMethod.Post, "/api/v1/workflows/goal-research/approvals", request, ct);
 
+        private const string GoalSchedules = "/api/v1/workflows/goal-research/schedules";
+
+        public Task<List<GoalResearchScheduleOverview>> ListGoalResearchSchedulesAsync(CancellationToken ct) =>
+            SendAsync<List<GoalResearchScheduleOverview>>(HttpMethod.Get, GoalSchedules, null, ct);
+
+        public Task<GoalResearchScheduleDetails> GetGoalResearchScheduleAsync(string revision, CancellationToken ct) =>
+            SendAsync<GoalResearchScheduleDetails>(HttpMethod.Get, GoalSchedules + "/" + Uri.EscapeDataString(revision), null, ct);
+
+        public Task<GoalResearchScheduleDetails> SetGoalResearchScheduleAsync(string revision, SetGoalResearchScheduleRequest request, CancellationToken ct) =>
+            SendAsync<GoalResearchScheduleDetails>(HttpMethod.Put, GoalSchedules + "/" + Uri.EscapeDataString(revision), request, ct);
+
         public Task DeleteAsync(string id, CancellationToken ct) =>
             SendNoContentAsync(HttpMethod.Delete,
                 "/api/v1/workflows/" + Uri.EscapeDataString(id), null, ct);

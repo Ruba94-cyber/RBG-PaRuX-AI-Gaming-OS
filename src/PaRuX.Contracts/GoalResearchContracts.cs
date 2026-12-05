@@ -29,3 +29,14 @@ public sealed record ApproveGoalResearchScopeRequest(GoalResearchScope Scope, in
 
 public sealed record GoalResearchScopeApproval(string Revision, GoalResearchScope Scope,
     int IntervalMinutes, DateTimeOffset ApprovedUtc);
+
+/// <summary>Owner-only schedule overview. A paused schedule may still have an in-flight collection.</summary>
+public sealed record GoalResearchScheduleOverview(GoalResearchScopeApproval Approval, bool Enabled,
+    DateTimeOffset? NextDueUtc, bool Running, string? LastOutcome);
+
+/// <summary>Exact revision is taken from the route. An omitted Enabled value is not a pause.</summary>
+public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmEnable);
+
+public sealed record GoalResearchSavedCollection(Guid RunId, DateTimeOffset SavedUtc, GoalResearchBatchResult Result);
+
+public sealed record GoalResearchScheduleDetails(GoalResearchScheduleOverview Overview, GoalResearchSavedCollection? LastCollection);

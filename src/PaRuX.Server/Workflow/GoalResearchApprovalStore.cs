@@ -74,6 +74,14 @@ internal sealed class GoalResearchApprovalStore
         return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     }
 
+    internal IReadOnlyList<string> ListRevisions()
+    {
+        if (!CheckDirectory()) return [];
+        var files = Directory.EnumerateFiles(_directory, "*.json").Take(MaximumApprovals + 1).ToArray();
+        if (files.Length > MaximumApprovals) throw InvalidReceipt();
+        return files.Select(Path.GetFileNameWithoutExtension).OfType<string>().Where(IsRevision).ToArray();
+    }
+
     internal GoalResearchScopeApproval? Read(string revision)
     {
         if (!IsRevision(revision))
