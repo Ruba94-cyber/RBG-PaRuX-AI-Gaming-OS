@@ -1,15 +1,17 @@
 # PaRuX development status
 
-Current checkpoint: 2026-12-04. Evidence is tied to the revision or matched changes listed below.
+Current checkpoint: 2026-12-05. Evidence is tied to the revision or matched changes listed below.
 **NOT READY.** A technical APK exists; there is no current complete, unsigned release candidate.
 
 Start with the [canonical execution plan](../PARUX_EXECUTION_PLAN.md), then the
 [gap register](MASTER_GAP_REGISTER.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
-The 4 December native-acceptance reconciliation snapshot reviewed 13 more historical
-rows: 10 remain blocked and three open. Of the 669 historical inputs, 499 still
-await review. Inputs overlap and include non-requirements; this is audit review,
-not release progress or a count of missing functions. Use
-`python3 tools/export-gap-audit.py --summary` for current counts.
+The 5 December reconciliation reviewed 13 additional historical rows across
+controller/TV, archives, storage restore, library and dependency validation.
+Six remain blocked, six open, and one is verified at the source level only.
+Of 669 historical inputs, 486 still await review. Inputs overlap and include
+non-requirements; this is audit review, not release progress or a count of
+missing functions. Use `python3 tools/export-gap-audit.py --summary` for current
+counts. No requirement was excluded or closed by this review.
 
 | Area | Verified this cycle | Remaining gate |
 |---|---|---|

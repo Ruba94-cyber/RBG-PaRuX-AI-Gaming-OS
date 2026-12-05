@@ -566,3 +566,8 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - In a controlled managed lease fixture on `b24685a`, standalone admission discarded the output when the lease identity changed during cleanup, but still opened its gate for a new job. No process or decoder ran.
 - Standalone admission and the supervisor now use one cleanup check: matching lease identity before requesting cleanup and after it completes within its deadline. An unconfirmed cleanup keeps the gate closed, without touching unrelated leases.
 - **22 / 22** scoped, source-linked Linux Release cases passed five isolated runs; build had zero warnings/errors. The tests use inert streams and lifecycle callbacks. The native worker executable, launcher, real 7z decoder boundary and Windows acceptance remain **NOT RUN**.
+
+### Historical audit reconciliation: controller, library, archives and storage (2026-12-05)
+
+- Reviewed 13 historical inputs on `7c4c87d1372ee791bce17be7a20ae1ab989cb7b2`, recording six BLOCKED, six OPEN and one SOURCE VERIFIED with exact next actions. No input was excluded or closed. The raw export remains 669 rows; 486 remain unreconciled and are not 486 missing features.
+- **63 / 63** offline Python tooling tests passed: audit export, register IDs, release dashboard, Windows package collector, MSI evidence checker and pre-signing inventory. No native Windows, installed emulator/Playnite, physical input or new runtime testing happened in this reconciliation.

@@ -1188,5 +1188,96 @@
     "review_commit": "3c185bf8f726734221707e15b5eff3a07ea9ee76",
     "evidence": "Historical install/uninstall is retained as historical evidence only. The current MSI runner checks observed upgrade, explicit downgrade refusal, state preservation and candidate/previous input identity; the native run remains absent.",
     "next_action": "Use the same candidate lifecycle lane as AUD-20261201-67ef8c74d017250a and retain both native reports and their exact tested MSI hashes."
+  },
+  {
+    "id": "AUD-20261201-393945da6fb128ac",
+    "status": "BLOCKED",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "StreamingModeService tracks owned Sunshine startup and display restore; managed tests do not observe a real Moonlight session or a live trigger.",
+    "next_action": "On Windows start and end a real Moonlight session with the selected Sunshine trigger; record Gaming transitions, display restoration, and that an independently started Sunshine instance is preserved."
+  },
+  {
+    "id": "AUD-20261201-acaea6b934084689",
+    "status": "OPEN",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "GameLibraryTools contains owner library export, bounded JSON reading and personal data round-trip contracts. The historical claim that export is completely absent is outdated; this does not verify end-to-end backup, itch.io discovery or achievements.",
+    "next_action": "Split the inventory row into Steam update detection, owner export and restore, and supported provider and achievement scope; run exact current workflows without expanding store support by inference."
+  },
+  {
+    "id": "AUD-20261201-6d9f1660052f69d8",
+    "status": "BLOCKED",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "EmulatorCommandBuilder emits the opt-in -bigpicture switch for PCSX2; EmulatorEndpoints checks the supported UI policy before launch. Managed argument building does not prove installed PCSX2, controller-first navigation or TV focus.",
+    "next_action": "Run the supported installed PCSX2 build on the TV; verify real controller navigation, refusal for unsupported builds, and focus return."
+  },
+  {
+    "id": "AUD-20261201-35017e51f660ae71",
+    "status": "OPEN",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "EmulatorCommandBuilder and EmulatorPostLaunchPolicy contain per-emulator argument and launch rules. Catalog entries and controlled tests do not establish installed-version support or cross-emulator focus return.",
+    "next_action": "Validate installed Eden, MAME and Cemu variants, then scope unsupported flags and verify close-to-console focus per emulator."
+  },
+  {
+    "id": "AUD-20261201-ee1a9dbbf70faaee",
+    "status": "OPEN",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "PortableGameInstallService implements a bounded install flow distinct from the RAG 7z decoder. File-level verification or existing staged recovery does not prove atomic whole-archive rollback on Windows.",
+    "next_action": "Cover interruption between extraction and library registration, exact prior ownership, and Windows recovery; keep decoder containment a separate gate."
+  },
+  {
+    "id": "AUD-20261201-3cea35f23ac5f3ad",
+    "status": "BLOCKED",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "The in-repository dependency-boundaries manifest and audit-dependency-boundaries.ps1 provide an offline audit path. Scoped Linux or historic component checks do not certify the dependencies distributed by the final Windows packages.",
+    "next_action": "Run the boundary audit and collect the exact Windows package inventory and dependency evidence on the candidate build."
+  },
+  {
+    "id": "AUD-20261201-584f7e4cc8fa6915",
+    "status": "BLOCKED",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "NativeXInputProbe and controller scenarios cover managed slot enumeration, idle/drift and calibration with fixture input. They do not measure physical latency or native raw state for each device.",
+    "next_action": "On a native host capture real state, hot-plug, idle noise, deadzone and latency for the supported pad transports and retain the hardware identities."
+  },
+  {
+    "id": "AUD-20261201-5179275c798b58e0",
+    "status": "SOURCE VERIFIED",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "BackupService implements import serialization, protective snapshots and pruning. BackupImportHttpTests and BackupResilienceTests contain explicit incomplete-rollback refusal and failure/rollback paths. This is source review, not a current full candidate result.",
+    "next_action": "Run the exact candidate restore and storage suite in the accepted Windows lane, including snapshot preservation and failure routes. Keep cross-store atomicity outside this source claim."
+  },
+  {
+    "id": "AUD-20261201-2e4f094f78cf2785",
+    "status": "OPEN",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "SettingsView contains the restore surface and managed BackupRestoreDecisionPresenter tests exist; no dedicated native FlaUI coverage for both restore and clear-snapshot confirmations was identified.",
+    "next_action": "Add isolated native dialog tests for cancel, confirmation, incomplete rollback override, and clear-snapshot refusal or success using disposable app data."
+  },
+  {
+    "id": "AUD-20261201-4e7fa7b78617105f",
+    "status": "OPEN",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "BackupResilienceTests covers concurrent restore serialization and concurrent writers during export. This does not establish a combined chat, agent and repository sync scenario while importing.",
+    "next_action": "Add a bounded multi-workload concurrency scenario and verify store integrity, cancellation and ownership both before and after the restore."
+  },
+  {
+    "id": "AUD-20261201-82ba45bbb16bb17d",
+    "status": "BLOCKED",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "The controlled ControllerEmulatedScenarioTests exercise XInput state and hot-plug logic; neither earlier OneXPlayer enumeration nor those fixtures verify input from the listed physical controller.",
+    "next_action": "Verify all named buttons, triggers, sticks, D-pad and hot-plug on the physical 8BitDo and confirm Escape exit independently in the current Console build."
+  },
+  {
+    "id": "AUD-20261201-df4e5f47d3d80260",
+    "status": "OPEN",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "ControllerLiveModelTests verify a measured controller label map, localized names and numeric fallback for unknown hardware. That is narrower than general per-controller glyphs in Console or Playnite.",
+    "next_action": "Inventory where labels and glyphs are still required; prove the mappings and fallback on the supported physical controllers without guessing from product names."
+  },
+  {
+    "id": "AUD-20261201-ea17dbb42a67bb3d",
+    "status": "BLOCKED",
+    "review_commit": "7c4c87d1372ee791bce17be7a20ae1ab989cb7b2",
+    "evidence": "GamingDevicesPanel and ControllerLiveModel expose measured labels and fallback, with source tests for the presentation contract. Native stick, trigger, button and hat motion was not observed on this candidate.",
+    "next_action": "Exercise the exact live view with the supported physical pads, including idle, disconnection and reconnection, instead of passing it from fixtures."
   }
 ]
