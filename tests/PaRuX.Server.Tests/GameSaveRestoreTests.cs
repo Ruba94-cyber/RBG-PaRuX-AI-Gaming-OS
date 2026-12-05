@@ -245,6 +245,49 @@ public sealed class GameSaveRestoreTests : IDisposable
     }
 
     [Fact]
+    public async Task A_game_start_during_the_safety_copy_does_not_publish_it_or_write_saves()
+    {
+        var service = Make();
+        var backup = await BackupOfSampleAsync(service);
+        string settings = Path.Combine(_source, "settings.ini");
+        await File.WriteAllTextAsync(settings, "current settings");
+        bool active = false;
+        bool GameRunning() => active |= Directory.GetFiles(_backups, "*.partial").Length != 0;
+
+        var outcome = await service.RestoreAsync(backup.Id, new(_source, true), default, GameRunning);
+
+        Assert.True(active);
+        Assert.False(outcome.Success);
+        Assert.Equal(0, outcome.FilesWritten);
+        Assert.Null(outcome.PreRestoreBackupId);
+        Assert.Contains("No save file was written", outcome.Message);
+        Assert.Equal("current settings", await File.ReadAllTextAsync(settings));
+        Assert.Single(service.List());
+        Assert.Empty(Directory.GetFiles(_backups, "*.partial"));
+        Assert.Empty(Directory.GetDirectories(_source, ".parux-restore-*"));
+    }
+
+    [Fact]
+    public async Task A_game_start_after_the_only_move_does_not_report_a_verified_restore()
+    {
+        var service = Make();
+        var backup = await BackupOfSampleAsync(service);
+        string settings = Path.Combine(_source, "settings.ini");
+        await File.WriteAllTextAsync(settings, "current settings");
+        bool GameRunning() => File.ReadAllText(settings) == "saves=true";
+
+        var outcome = await service.RestoreAsync(backup.Id, new(_source, true), default, GameRunning);
+
+        Assert.False(outcome.Success);
+        Assert.Equal(1, outcome.FilesWritten);
+        Assert.Contains("No automatic rollback", outcome.Message);
+        string snapshot = Assert.IsType<string>(outcome.PreRestoreBackupId);
+        Assert.True((await service.VerifyAsync(snapshot, default)).Valid);
+        Assert.Equal("saves=true", await File.ReadAllTextAsync(settings));
+        Assert.Empty(Directory.GetDirectories(_source, ".parux-restore-*"));
+    }
+
+    [Fact]
     public async Task Tampered_archive_is_refused_and_target_untouched()
     {
         var service = Make();

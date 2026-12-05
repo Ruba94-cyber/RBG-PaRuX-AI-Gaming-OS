@@ -374,13 +374,21 @@ public sealed partial class GameSaveBackupService
             Dictionary<string, Item>? protectedItems = null;
             try
             {
-                var pre = await CreateAsync(new GameSaveBackupRequest(target,
+                var pre = await CreateCoreAsync(new GameSaveBackupRequest(target,
                     ("Pre-restore " + manifest.Backup.Label).Length > 100 ? ("Pre-restore " + manifest.Backup.Label)[..100]
-                        : "Pre-restore " + manifest.Backup.Label), ct);
+                        : "Pre-restore " + manifest.Backup.Label), ct, gameRunning, importedGameId: null);
                 preId = pre.Id;
                 if (changed.ContainsValue(true) && ReadManifest(pre.Id) is { } snapshot &&
                     snapshot.Backup.ArchiveSha256.Equals(pre.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
                     protectedItems = snapshot.Items.ToDictionary(item => item.Name, StringComparer.Ordinal);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return new(id, false, "Gaming or an active game interrupted the safety backup. No save file was written.", 0, null);
+            }
+            catch (InvalidOperationException) when (ActiveGame())
+            {
+                return Busy();
             }
             catch (InvalidDataException ex) when (ex.Message == NoFilesMessage) { /* empty target: nothing to protect */ }
             catch (InvalidDataException ex)
@@ -481,7 +489,10 @@ public sealed partial class GameSaveBackupService
                     RequireRestoreIdle();
                     File.Move(stagedPath, dest, overwrite);
                     written++;
-                    if (!string.Equals(await HashFileAsync(dest, linked.Token), item.Sha256, StringComparison.OrdinalIgnoreCase))
+                    RequireRestoreIdle();
+                    string restoredDigest = await HashFileAsync(dest, linked.Token);
+                    RequireRestoreIdle();
+                    if (!string.Equals(restoredDigest, item.Sha256, StringComparison.OrdinalIgnoreCase))
                         return Stopped("A restored file failed its post-restore SHA-256 check.");
                 }
                 return new(id, true, written + " file(s) restored and verified.", written, preId);
