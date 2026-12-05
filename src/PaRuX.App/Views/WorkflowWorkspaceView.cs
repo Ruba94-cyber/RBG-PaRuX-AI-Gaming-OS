@@ -73,6 +73,10 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap,
                 Opacity = 0.78
             });
+            var previewGoal = new Button { Content = T("Preview automation from a goal…", "Anteprima automazione da un obiettivo…") };
+            AutomationProperties.SetAutomationId(previewGoal, "Workflows_PreviewGoal_Button");
+            previewGoal.Click += async (_, _) => await PreviewGoalAsync();
+            body.Children.Add(previewGoal);
             var create = new Button { Content = T("New workflow…", "Nuovo workflow…") };
             AutomationProperties.SetAutomationId(create, "Workflows_New_Button");
             create.Click += async (_, _) => await CreateOrReviseAsync(null);
@@ -81,6 +85,81 @@ namespace PaRuX.Views
             body.Children.Add(_status);
             body.Children.Add(_families);
             return scroll;
+        }
+
+        private async Task PreviewGoalAsync()
+        {
+            var goal = new TextBox
+            {
+                Header = T("What should the automation deliver?", "Quale risultato deve produrre l’automazione?"),
+                PlaceholderText = T("For example, find trends and draft five post ideas.",
+                    "Per esempio, trova le tendenze e proponi cinque bozze di post."),
+                MaxLength = GoalAutomationDraft.MaximumGoalCharacters,
+                AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90
+            };
+            AutomationProperties.SetAutomationId(goal, "Workflows_PreviewGoal_TextBox");
+            var research = new CheckBox { Content = T("Include public Internet sources in the plan", "Includi fonti Internet pubbliche nel piano") };
+            AutomationProperties.SetAutomationId(research, "Workflows_PreviewGoal_PublicSources");
+            var panel = new StackPanel { Spacing = 8 };
+            panel.Children.Add(goal);
+            panel.Children.Add(research);
+            var prompt = new ContentDialog
+            {
+                Title = T("Describe your goal", "Descrivi il tuo obiettivo"),
+                Content = panel,
+                PrimaryButtonText = T("Preview steps", "Vedi i passaggi"),
+                CloseButtonText = T("Cancel", "Annulla"),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot
+            };
+            AutomationProperties.SetAutomationId(prompt, "Workflows_PreviewGoal_InputDialog");
+            if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+
+            GoalAutomationDraft draft;
+            try { draft = GoalAutomationDraft.Create(goal.Text, research.IsChecked == true); }
+            catch (ArgumentException)
+            {
+                _status.Text = T("Enter a goal before opening the preview.", "Inserisci un obiettivo prima di aprire l’anteprima.");
+                return;
+            }
+
+            var steps = new StackPanel { Spacing = 10 };
+            steps.Children.Add(new TextBlock { Text = draft.Goal, TextWrapping = TextWrapping.Wrap });
+            steps.Children.Add(new TextBlock
+            {
+                Text = draft.WantsPublicResearch
+                    ? T("Preview only. No websites were opened. Sources must be approved before running.",
+                        "Solo anteprima. Nessun sito è stato aperto. Le fonti vanno approvate prima dell’esecuzione.")
+                    : T("Preview only. Nothing was run, saved or scheduled.",
+                        "Solo anteprima. Nulla è stato eseguito, salvato o pianificato."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            for (int i = 0; i < draft.Steps.Count; i++)
+            {
+                var step = draft.Steps[i];
+                string description = step.Stage switch
+                {
+                    GoalAutomationDraftStage.CollectPublicSources => T("Collect approved public sources", "Raccogli fonti pubbliche approvate"),
+                    GoalAutomationDraftStage.AcceptSuppliedMaterial => T("Receive material supplied by you", "Ricevi il materiale che fornisci"),
+                    GoalAutomationDraftStage.OrganizeEvidence => T("Remove duplicates and organize sources", "Elimina duplicati e ordina le fonti"),
+                    GoalAutomationDraftStage.AnalyzeEvidence => T("Analyze evidence and separate facts from estimates", "Analizza le fonti e separa fatti e stime"),
+                    _ => T("Draft the requested result with sources", "Prepara il risultato richiesto con le fonti")
+                };
+                string model = step.Model == GoalAutomationLocalModel.Auto
+                    ? T("Local model selected when running", "Modello locale scelto all’esecuzione")
+                    : T("No AI model needed", "Non serve un modello AI");
+                steps.Children.Add(new TextBlock { Text = $"{i + 1}. {description} ({model})", TextWrapping = TextWrapping.Wrap });
+            }
+            var preview = new ContentDialog
+            {
+                Title = T("Automation preview", "Anteprima automazione"),
+                Content = new ScrollViewer { Content = steps, MaxHeight = 350 },
+                CloseButtonText = T("Close", "Chiudi"),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot
+            };
+            AutomationProperties.SetAutomationId(preview, "Workflows_PreviewGoal_ResultDialog");
+            await preview.ShowAsync();
         }
 
         private async Task RefreshAsync()

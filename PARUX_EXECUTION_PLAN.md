@@ -2,17 +2,20 @@
 
 Owner priority for Oarux / RBG PaRuX: describe a result once, preview and
 run it, then save and optionally schedule it, without manually assembling
-agents or choosing models. This extends the mandatory plan. Continue the
+agents or choosing models. Real trend research must use owner-approved public
+Internet sources, while inference in every AI step uses the best suitable
+local model. Drafting a social post must not authorize its publication.
+3D-print ideas are one example, not a limitation. This extends the mandatory plan. Continue the
 existing gaps after the first actual workflow; no gate or release scope
 is removed. Reuse WorkflowService/TaskStore, the local Smart Router,
 automation trigger store and the existing permission and Gaming controls.
 
 | ID | Acceptance | Status |
 |---|---|---|
-| PRX-AUTO-001 | In Simple mode enter a goal and select approved read-only sources. Preview a bounded DAG, step purposes, information passed, triggers/limits, and actions needing approval. Do not execute, save an enabled schedule, or give additional permissions from generated text. Advanced exposes those same settings and model decision details. | MISSING |
-| PRX-AUTO-002 | Rank a compatible model for each step using operation, complexity, evidenced fit/capability, live resources and the chosen policy. Do deterministic sorting/deduplication without inference. Explain selected model, reason, fallback/refusal; never switch to cloud without explicit scope and budget. Corporate remains local. | PARTIAL: existing specialist execution now gives the local ranker the step goal as well as the role; no measured model quality or native acceptance yet |
+| PRX-AUTO-001 | In Simple mode enter a goal and select approved read-only sources. Preview a bounded DAG, step purposes, information passed, triggers/limits, and actions needing approval. Do not execute, save an enabled schedule, or give additional permissions from generated text. Advanced exposes those same settings and model decision details. | PARTIAL: local, no-side-effects preview in Workflows; approved source selection and save/execute remain open |
+| PRX-AUTO-002 | Rank a compatible model for each step using operation, complexity, evidenced fit/capability, live resources and the chosen policy. Do deterministic sorting/deduplication without inference. Explain selected model, reason, fallback/refusal. This automation lane remains local for all inference and does not fall back to a cloud model. | PARTIAL: existing specialist execution now gives the local ranker the step goal as well as the role; no measured model quality or native acceptance yet |
 | PRX-AUTO-003 | Run an editable version on demand and optionally on an owner-approved schedule. Persist one run per trigger, bounded outputs and sourced predecessor evidence; make Stop, deadline, retry, pause for Gaming and interrupted run recovery visible. No email, posting, filesystem mutation, shell or desktop automation from the generated read-only template. | MISSING for this product path: existing scheduled actions create individual tasks, not saved workflow runs |
-| PRX-AUTO-004 | Validate the read-only example end to end: scan user-approved public sources for 3D-print trends, deduplicate, produce and rank ten proposals when evidence supports them, cite source links/dates and separate observations from predictions. Reuse the same contract with authorized project material for a test-priority digest and with mod release notes for a compatibility digest. Prove real tool failure/no-source states, offline local execution, exact runtime selection on two model profiles, and WinUI accessibility. | NOT RUN |
+| PRX-AUTO-004 | Validate the read-only example end to end: scan user-approved public sources for 3D-print trends, deduplicate, produce and rank ten proposals when evidence supports them, cite source links/dates and separate observations from predictions. Verify a second real run that researches public trends and produces social drafts, never publishing them. Reuse the same contract with authorized project material for a test-priority digest and with mod release notes for a compatibility digest. Prove real tool failure/no-source states, offline local execution, exact runtime selection on two model profiles, and WinUI accessibility. | NOT RUN |
 
 First launch uses read-only sources and local inference, with no arbitrary
 commands, offensive workflows or externally visible actions. A template,

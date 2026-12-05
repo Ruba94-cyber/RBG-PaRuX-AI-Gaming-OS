@@ -1,3 +1,14 @@
+## 2026-12-05 — Local preview of a goal-driven automation
+
+Workflows can preview a four-step draft from a plain-language goal, with
+optional public sources proposed for approval. The draft remains local
+and in-memory; it cannot start a task, browse, save, schedule or grant
+permissions. Acquisition and deduplication do not require a language
+model; analysis and drafting indicate local model selection at execution.
+Five managed preview cases exercised three different goals, an explicit
+offline choice and input bounds. The WinUI call site was parsed, but no
+WinUI session, approved Internet source or live runtime was exercised.
+
 ## 2026-12-05 — Whole workflow preflight before queuing any step
 
 Run now validates all saved roles, dependency indexes, goals and expanded

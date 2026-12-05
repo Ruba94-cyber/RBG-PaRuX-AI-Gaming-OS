@@ -1,3 +1,12 @@
+## Goal-driven Automations
+
+| Requirement | Component | Verification | Current result |
+|---|---|---|---|
+| PRX-AUTO-001 | Workflows goal preview; bounded display-only draft | Preview goal, explicit public-source preference, no calls to the workflow service; try an unrelated goal | PASS for five managed cases and UI syntax only; WinUI/approved sources/save NOT RUN |
+| PRX-AUTO-002 | Local worker request and Smart Router | Same role, different goal complexity with compatible inert candidates; check exact real runtime separately | PASS for five managed cases; actual model load, runtime receipts and Windows NOT RUN |
+| PRX-AUTO-003 | Immutable workflow version and scheduling | Exact revision, explicit subscription, one persisted run per trigger, Stop and Gaming pause | NOT RUN; goal automation scheduling not wired |
+| PRX-AUTO-004 | Authorized evidence and draft output | Public trend searches for 3D ideas and social drafts, source evidence, no automatic publication | NOT RUN; live source integration not wired to the preview |
+
 # Requirements traceability matrix
 
 
