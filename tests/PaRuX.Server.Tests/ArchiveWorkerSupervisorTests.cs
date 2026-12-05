@@ -52,6 +52,34 @@ public sealed class ArchiveWorkerSupervisorTests
     }
 
     [Fact]
+    public async Task An_admitted_memory_request_is_not_changed_by_a_later_caller_edit()
+    {
+        byte[] callerBuffer = Fixture.ToArray();
+        byte[] reply = await OrdinaryReply();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        InertLease? lease = null;
+        var supervisor = new ArchiveWorkerSupervisor();
+        var launcher = new InertLauncher(async (identity, handoff, work, _) =>
+        {
+            entered.SetResult();
+            await release.Task.WaitAsync(work);
+            lease = new InertLease(identity, reply);
+            Assert.True(handoff.TryTransfer(lease));
+            return ArchiveWorkerLaunchOutcome.Transferred;
+        });
+
+        var pending = supervisor.RunAsync(launcher, callerBuffer, default);
+        await entered.Task.WaitAsync(TestDeadline);
+        callerBuffer.AsSpan().Fill(0x20);
+        release.SetResult();
+
+        Assert.Equal(ArchiveWorkerSupervisorStatus.Published, (await pending.WaitAsync(TestDeadline)).Status);
+        using var request = new MemoryStream(lease!.RequestBytes, writable: false);
+        Assert.Equal(Fixture, (await ArchiveWorkerRequest.ReadAsync(request, default)).ToArray());
+    }
+
+    [Fact]
     public async Task Canceled_late_offer_remains_launcher_owned_and_holds_gate_until_proved_clean()
     {
         using var caller = new CancellationTokenSource();

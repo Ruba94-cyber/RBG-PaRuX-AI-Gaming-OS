@@ -1,3 +1,14 @@
+## 2026-12-05 — Archive worker owns the admitted request bytes
+
+The managed supervisor now copies a memory request under the one-at-a-time
+admission limit, before asking the launcher for a lease. An edit after
+admission cannot change the bytes subsequently hashed and sent; the caller
+must still keep the input stable during the initial copy. The stream path
+already creates private bytes and does not take a second copy. The new
+inert-buffer regression failed on the previous source; 39/39 focused Linux
+cases passed in each of five executions. No decoder or native child was
+launched and no production route was enabled.
+
 ## 2026-12-05 — Windows package collection binds exact report bytes
 
 The package collector emits per-lane report SHA-256 and the optional matched

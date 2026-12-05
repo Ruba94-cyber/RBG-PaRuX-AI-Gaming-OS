@@ -189,6 +189,16 @@ internal sealed class ArchiveWorkerSupervisor
                 if (work.IsCancellationRequested) return Discarded;
             }
 
+            else
+            {
+                // Capture an admitted memory request before calling the launcher.
+                // ReadOnlyMemory can alias a mutable caller buffer; never hash or
+                // transmit the caller's subsequent edits as this attempt's input.
+                try { requestBytes = SnapshotRequest(requestBytes, work.Token); }
+                catch (OperationCanceledException) when (work.IsCancellationRequested) { return Discarded; }
+                catch (ObjectDisposedException) { return Rejected; }
+            }
+
             Guid identity = Guid.NewGuid();
             var handoff = new ArchiveWorkerHandoff(identity, work.Token);
             safeToRelease = false; // From launch until the tree is confirmed absent or cleaned.
@@ -236,6 +246,22 @@ internal sealed class ArchiveWorkerSupervisor
                 new(ArchiveWorkerSupervisorStatus.Published, output.Status, records);
         }
         finally { Volatile.Write(ref _state, safeToRelease ? Idle : Quarantined); }
+    }
+
+    private static ReadOnlyMemory<byte> SnapshotRequest(ReadOnlyMemory<byte> source, CancellationToken work)
+    {
+        work.ThrowIfCancellationRequested();
+        byte[] snapshot = new byte[source.Length]; // Length already checked under the single admission gate.
+        const int blockBytes = 64 * 1024;
+        for (int offset = 0; offset < snapshot.Length;)
+        {
+            work.ThrowIfCancellationRequested();
+            int length = Math.Min(blockBytes, snapshot.Length - offset);
+            source.Span.Slice(offset, length).CopyTo(snapshot.AsSpan(offset, length));
+            offset += length;
+        }
+        work.ThrowIfCancellationRequested();
+        return snapshot;
     }
 
     private static async Task<ArchiveWorkerLaunchOutcome> BeginLaunch(IArchiveWorkerSupervisorLauncher launcher,
