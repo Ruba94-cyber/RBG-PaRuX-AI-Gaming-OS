@@ -38,13 +38,41 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Assert.Equal(new[] { "source", "source" }, _calls);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Enabling_the_same_folder_keeps_pending_work_including_a_busy_retry(bool busy)
+    {
+        int attempts = 0;
+        using var watcher = NewAcknowledgedWatcher(_ =>
+            ++attempts == 1 && busy ? WatchedFolderStart.Busy : WatchedFolderStart.Started);
+        var (change, timer) = Watch(watcher);
+        change("pending.txt");
+        _clock.Advance(100);
+        if (busy)
+        {
+            timer.DeliverQueued();
+            Assert.Equal(1, attempts);
+        }
+
+        string sameFolder = Path.Combine(_root.FullName, "source-folder") + Path.DirectorySeparatorChar;
+        Assert.True(watcher.Watch("source", sameFolder, consentBroad: true));
+        Assert.False(timer.WasDisposed);
+        Assert.Single(_clock.Timers);
+
+        if (busy) _clock.Advance(300);
+        timer.DeliverQueued();
+        timer.DeliverQueued();
+        Assert.Equal(busy ? 2 : 1, attempts);
+    }
+
     [Fact]
     public void Old_filesystem_and_timer_callbacks_cannot_modify_a_replacement_with_the_same_source_id()
     {
         using var watcher = NewWatcher();
         var (oldChange, oldTimer) = Watch(watcher);
         oldChange("old.txt");
-        var (freshChange, freshTimer) = Watch(watcher);
+        var (freshChange, freshTimer) = Watch(watcher, "replacement-folder");
         Assert.True(oldTimer.WasDisposed);
         int freshChanges = freshTimer.ScheduleCount;
         oldChange("late-old.txt");
@@ -127,7 +155,7 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Action? duringProbe = null;
         using var watcher = NewWatcher(() => { var action = duringProbe; duringProbe = null; action?.Invoke(); return false; });
         var (change, timer) = Watch(watcher);
-        duringProbe = () => Watch(watcher).Change("replacement.txt");
+        duringProbe = () => Watch(watcher, "replacement-folder").Change("replacement.txt");
         change("old.txt");
         _clock.Advance(100);
         timer.DeliverQueued();
@@ -444,9 +472,9 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         new(_calls.Add, gaming ?? (() => false), TimeSpan.FromMilliseconds(100),
             TimeSpan.FromMilliseconds(300), Path.Combine(_root.FullName, "app-data"), _clock);
 
-    private (Action<string> Change, ManualTimer Timer) Watch(KnowledgeFolderWatcher watcher)
+    private (Action<string> Change, ManualTimer Timer) Watch(KnowledgeFolderWatcher watcher, string folderName = "source-folder")
     {
-        var folder = _root.CreateSubdirectory("source-folder").FullName;
+        var folder = _root.CreateSubdirectory(folderName).FullName;
         Assert.True(watcher.Watch("source", folder, consentBroad: true));
         var callback = watcher.CaptureChangeCallbackForTests("source");
         return (path => callback(Path.Combine(folder, path)), _clock.Timers[^1]);

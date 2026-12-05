@@ -53,6 +53,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     private sealed class Entry : IDisposable
     {
         public required FileSystemWatcher Watcher;
+        public required string Folder;
         public ITimer? Debounce;
         public object? Pending;
         public long LastChange;
@@ -117,7 +118,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     {
         LastRefusal = SensitiveVerdict.Allowed;
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return false;
-        string full = Path.GetFullPath(folder);
+        string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         if (IsInsideDataRoot(full)) { LastRefusal = SensitiveVerdict.Blocked; return false; }
         SensitiveVerdict verdict = SensitivePathPolicy.EvaluateFolder(full).Verdict;
         if (verdict == SensitiveVerdict.Blocked || (verdict == SensitiveVerdict.NeedsConsent && !consentBroad))
@@ -128,6 +129,12 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         lock (_gate)
         {
             if (_disposed) return false;
+            // A repeated enable of the exact approved path must not drop an
+            // already queued change or a deferred follow-up. A failed listener
+            // is removed separately, so a retry still creates a fresh one.
+            if (_entries.TryGetValue(sourceId, out Entry? current) &&
+                string.Equals(current.Folder, full, StringComparison.Ordinal))
+                return true;
             Unwatch(sourceId);
             var watcher = new FileSystemWatcher(full)
             {
@@ -135,7 +142,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
                 InternalBufferSize = 64 * 1024
             };
-            var entry = new Entry { Watcher = watcher };
+            var entry = new Entry { Watcher = watcher, Folder = full };
             try
             {
                 entry.Debounce = _time.CreateTimer(_ => Fire(sourceId, entry), null,

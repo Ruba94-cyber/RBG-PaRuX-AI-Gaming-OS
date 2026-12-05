@@ -589,3 +589,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - On `d005c54`, a complete synthetic ledger and matching scope catalog could pass with typed branch counters but no original coverage file. The dashboard now requires unchanged Cobertura XML bound by its SHA-256 and exact integer counts. A missing file blocks candidate coverage; contradictory or malformed evidence is invalid. The independent scope catalog and numeric 90% floor are unchanged.
 - **39 / 39** focused offline Python tests passed: 23 dashboard, nine coverage parser, six audit exporter and one identifier check. Negative checks include missing report, same counts in changed bytes, matching digest but mismatched counts, malformed XML and missing candidate record. The real draft still exits NOT READY with candidate null and coverage NOT RUN.
 - This matches the declared report only. It does not show that the candidate produced the report, that all critical paths were properly selected, that a new coverage run occurred, or that native tests passed.
+
+### Watched folders: repeat enable preserves scheduled indexing (2026-12-05)
+
+- On `1b76f7c`, enabling the same source and folder a second time could dispose an active listener and discard a queued scan or a scan deferred while indexing was already busy. Both baseline cases reproduced this with the exact production watcher and deterministic timers.
+- The watcher reuses a currently active registration only after the normal policy checks and for the same source and exact normalized path. A changed path still replaces the registration. A failed or explicitly disabled listener still requires a new activation.
+- **23 / 23** source-linked Linux Release cases passed five isolated runs; zero build warnings/errors. The selection includes a real local rename as well as controlled timer and listener faults. Full HTTP, native Windows, and indexing through to the final SQLite state were **NOT RUN**.
