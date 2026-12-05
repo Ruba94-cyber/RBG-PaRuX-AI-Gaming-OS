@@ -179,6 +179,84 @@ public sealed class DeepResearchServiceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("no usable finding", false)]
+    [InlineData("support without citation", false)]
+    [InlineData("support cites unrelated page [2]", false)]
+    [InlineData("support [1] and invented [9]", false)]
+    [InlineData("support attributed to the finding [1]", true)]
+    public async Task A_research_answer_requires_a_citation_to_an_actual_finding(string answer, bool expected)
+    {
+        InternetSettingsService internet = Internet(enabled: true);
+        var researchWeb = new ResearchEvidenceFixtureWeb(internet, mirrors: false);
+        var model = new EvidenceFixtureModel(answer);
+        DeepResearchReport report = await new DeepResearchService(model, researchWeb, internet)
+            .ResearchAsync("printable organizer trends", 1, CancellationToken.None);
+
+        Assert.Equal(expected, report.Success);
+        Assert.Equal(expected ? answer : null, report.Answer);
+        if (answer == "no usable finding")
+        {
+            Assert.Equal(0, model.SynthesisCalls);
+            Assert.Empty(report.Findings);
+        }
+        else
+        {
+            Assert.Equal(1, model.SynthesisCalls);
+            Assert.Single(report.Findings);
+        }
+    }
+
+    [Fact]
+    public async Task A_republished_page_does_not_count_as_another_finding()
+    {
+        InternetSettingsService internet = Internet(enabled: true);
+        var web = new ResearchEvidenceFixtureWeb(internet, mirrors: true);
+        var model = new EvidenceFixtureModel("The source reported one organizer release [1].");
+        DeepResearchReport report = await new DeepResearchService(model, web, internet)
+            .ResearchAsync("printable organizer trends", 1, CancellationToken.None);
+
+        Assert.True(report.Success);
+        Assert.Single(report.Sources);
+        Assert.Single(report.Findings);
+        Assert.Equal(1, model.ExtractionCalls);
+        Assert.Contains(report.Warnings, warning => warning.Contains("duplicate", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class ResearchEvidenceFixtureWeb(InternetSettingsService internet, bool mirrors) : WebSearchService(internet)
+    {
+        public override Task<List<WebSearchResult>> SearchAsync(string query, int maxResults, CancellationToken ct) =>
+            Task.FromResult(new List<WebSearchResult>
+            {
+                new() { Title = "Original report", Url = "https://first.example.test/article" },
+                new() { Title = "Second result", Url = "https://second.example.test/article" }
+            });
+
+        public override Task<string> FetchPageTextAsync(string url, CancellationToken ct) =>
+            Task.FromResult(url.Contains("first", StringComparison.Ordinal) ? "Organizer release notice."
+                : mirrors ? "Organizer  release\nnotice." : "A news article on a different subject.");
+    }
+
+    private sealed class EvidenceFixtureModel(string answer) : ILocalCompletionClient
+    {
+        public int ExtractionCalls { get; private set; }
+        public int SynthesisCalls { get; private set; }
+        public Task<CompletionResult> CompleteAsync(string systemPrompt, string userPrompt, CancellationToken ct)
+        {
+            if (systemPrompt.StartsWith("You plan web research", StringComparison.Ordinal))
+                return Task.FromResult(CompletionResult.Ok("{\"subQuestions\":[\"organizer release\"]}"));
+            if (systemPrompt.StartsWith("Extract what this single source", StringComparison.Ordinal))
+            {
+                ExtractionCalls++;
+                return Task.FromResult(CompletionResult.Ok(answer == "no usable finding"
+                    || userPrompt.Contains("different subject", StringComparison.Ordinal)
+                    ? "NOT_ADDRESSED" : "The source describes one organizer release."));
+            }
+            SynthesisCalls++;
+            return Task.FromResult(CompletionResult.Ok(answer));
+        }
+    }
+
     // ---- citation integrity ----------------------------------------------------------------
 
     [Fact]

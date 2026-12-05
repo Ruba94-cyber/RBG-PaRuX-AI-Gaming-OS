@@ -1,3 +1,15 @@
+## 2026-12-05 — Deep Research withholds unsupported synthesis
+
+Deep Research counts identical extracted pages, ignoring whitespace, once.
+Fetching pages alone no longer passes when none produced a relevant finding.
+A synthesis must cite findings actually included in its prompt; an uncited
+answer or a citation to an unrelated or nonexistent finding withholds it.
+Five functional regressions failed on unchanged source. After the fix,
+27/27 scoped Linux cases passed five times with the real research service
+and injected offline web/model transports. These checks do not prove
+semantic entailment, publication-date accuracy, independent authorship,
+live web search or integration into a scheduled automation.
+
 ## 2026-12-05 — Local preview of a goal-driven automation
 
 Workflows can preview a four-step draft from a plain-language goal, with

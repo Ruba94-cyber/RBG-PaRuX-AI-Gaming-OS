@@ -17,6 +17,16 @@ automation trigger store and the existing permission and Gaming controls.
 | PRX-AUTO-003 | Run an editable version on demand and optionally on an owner-approved schedule. Persist one run per trigger, bounded outputs and sourced predecessor evidence; make Stop, deadline, retry, pause for Gaming and interrupted run recovery visible. No email, posting, filesystem mutation, shell or desktop automation from the generated read-only template. | MISSING for this product path: existing scheduled actions create individual tasks, not saved workflow runs |
 | PRX-AUTO-004 | Validate the read-only example end to end: scan user-approved public sources for 3D-print trends, deduplicate, produce and rank ten proposals when evidence supports them, cite source links/dates and separate observations from predictions. Verify a second real run that researches public trends and produces social drafts, never publishing them. Reuse the same contract with authorized project material for a test-priority digest and with mod release notes for a compatibility digest. Prove real tool failure/no-source states, offline local execution, exact runtime selection on two model profiles, and WinUI accessibility. | NOT RUN |
 
+Research quality gate: require a focused question, period and locale where
+relevant; prioritize original, dated, relevant sources; retain the exact
+link and supporting excerpt per observation. Treat retrieval time as
+distinct from publication date. Collapse republished copies; distinguish
+independent corroboration from repeated reporting. Where the evidence is
+old, thin or contradictory, report the gap instead of presenting a trend
+or inventing enough ideas to meet a quota. Label creative hypotheses
+separately from observed demand. The current Deep Research no-finding and
+citation guards are prerequisites, not trend validation.
+
 First launch uses read-only sources and local inference, with no arbitrary
 commands, offensive workflows or externally visible actions. A template,
 its scheduled execution and any later side effects are separate permissions.

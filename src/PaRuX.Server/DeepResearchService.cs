@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -101,6 +102,7 @@ public sealed class DeepResearchService
         var sources = new List<DeepResearchSource>();
         var findings = new List<DeepResearchFinding>();
         var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenPageText = new HashSet<string>(StringComparer.Ordinal);
         bool internetSwitchedOff = false;
 
         foreach (string subQuestion in subQuestions)
@@ -166,6 +168,17 @@ public sealed class DeepResearchService
                     continue;
                 }
 
+                // Identical extracted text (ignoring whitespace) is one observation,
+                // even if it is published on several hosts. This does not prove that
+                // distinct text came from independent sources.
+                string normalizedText = string.Join(' ', pageText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                string fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedText)));
+                if (!seenPageText.Add(fingerprint))
+                {
+                    warnings.Add("Skipped a duplicate copy of previously read source text.");
+                    continue;
+                }
+
                 var source = new DeepResearchSource(
                     sources.Count + 1,
                     string.IsNullOrWhiteSpace(hit.Title) ? hit.Url : hit.Title,
@@ -194,6 +207,13 @@ public sealed class DeepResearchService
             return Failed(question,
                 "No source could be read for this question, so there is nothing to base an answer on.",
                 started, subQuestions, warnings);
+        }
+
+        if (findings.Count == 0)
+        {
+            return Failed(question,
+                "The fetched pages did not yield any usable findings about this question.",
+                started, subQuestions, warnings, sources, findings);
         }
 
         string? answer = await SynthesiseAsync(question, findings, sources, warnings, cancellationToken)
@@ -319,25 +339,18 @@ public sealed class DeepResearchService
         List<string> warnings,
         CancellationToken cancellationToken)
     {
-        // With nothing extracted there is nothing to synthesise, and asking the model anyway
-        // invites exactly two failure modes: it answers from memory, or it parrots the instruction
-        // back as if it were the answer (observed - the reply was literally the instruction text).
-        // A deterministic statement is both truthful and cheaper than a model call.
-        if (findings.Count == 0)
-        {
-            return "No source could be read closely enough to answer this question. "
-                + "The pages found were fetched but none yielded a usable statement about it, "
-                + "so there is no researched answer to give - see the warnings for what failed.";
-        }
+        var usedFindings = findings.Take(MaxFindingsInPrompt).ToArray();
+        var supportingIds = usedFindings.SelectMany(finding => finding.SourceIds).ToHashSet();
+        var supportingSources = sources.Where(source => supportingIds.Contains(source.Id)).ToList();
 
         var prompt = new StringBuilder();
         prompt.AppendLine(WebSearchService.UntrustedContentHeader);
         prompt.Append("Question: ").AppendLine(question).AppendLine();
         prompt.AppendLine("Findings, each with the source it came from:");
-        foreach (DeepResearchFinding finding in findings.Take(MaxFindingsInPrompt))
+        foreach (DeepResearchFinding finding in usedFindings)
             prompt.Append("- [").Append(finding.SourceIds[0]).Append("] ").AppendLine(finding.Claim);
         prompt.AppendLine().AppendLine("Available sources:");
-        foreach (DeepResearchSource source in sources)
+        foreach (DeepResearchSource source in supportingSources)
             prompt.Append('[').Append(source.Id).Append("] ").Append(source.Title).Append(" - ").AppendLine(source.Url);
 
         CompletionResult? result = await WithBudgetAsync(
@@ -360,24 +373,30 @@ public sealed class DeepResearchService
         if (result == null) return null;
         if (!result.Success || string.IsNullOrWhiteSpace(result.Content)) return null;
 
-        var validIds = new HashSet<int>(sources.Select(s => s.Id));
-        string cleaned = StripInventedCitations(result.Content.Trim(), validIds, out List<int> invented);
-        if (invented.Count > 0)
+        HashSet<int> validIds = supportingSources.Select(source => source.Id).ToHashSet();
+        string cleaned = StripInventedCitations(result.Content.Trim(), validIds, out List<int> invented, out bool hasEvidence);
+        if (invented.Count != 0)
         {
-            warnings.Add("Removed citation(s) to non-existent sources: "
-                + string.Join(", ", invented.Distinct().OrderBy(i => i).Select(i => "[" + i + "]")));
+            warnings.Add("Synthesis cited sources without a supporting finding and was withheld.");
+            return null;
+        }
+        if (!hasEvidence)
+        {
+            warnings.Add("Synthesis did not cite any supporting finding and was withheld.");
+            return null;
         }
         return cleaned;
     }
 
-    /// <summary>
-    /// Removes bracketed citations that do not match a fetched source. A fabricated "[9]" alongside
-    /// six real sources is the failure mode that makes cited output *less* trustworthy than
-    /// uncited output, because it looks verified. Reported as a warning, never silently dropped.
-    /// </summary>
-    internal static string StripInventedCitations(string answer, ISet<int> validIds, out List<int> invented)
+    /// <summary>Removes numeric bracket citations not in the supplied evidence IDs.</summary>
+    internal static string StripInventedCitations(string answer, ISet<int> validIds, out List<int> invented) =>
+        StripInventedCitations(answer, validIds, out invented, out _);
+
+    private static string StripInventedCitations(string answer, ISet<int> validIds,
+        out List<int> invented, out bool hasEvidence)
     {
         invented = new List<int>();
+        hasEvidence = false;
         if (string.IsNullOrEmpty(answer)) return answer;
 
         var output = new StringBuilder(answer.Length);
@@ -395,7 +414,11 @@ public sealed class DeepResearchService
                 continue;
             }
 
-            if (validIds.Contains(id)) output.Append(answer, i, close - i + 1);
+            if (validIds.Contains(id))
+            {
+                hasEvidence = true;
+                output.Append(answer, i, close - i + 1);
+            }
             else invented.Add(id);
             i = close;
         }
