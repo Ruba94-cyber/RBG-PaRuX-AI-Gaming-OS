@@ -60,7 +60,9 @@ public sealed class AutomationEngine
 
     /// <summary>vNext Phase 54 (Universal STOP) - while paused no NEW automation-created tasks are
     /// produced. Existing tasks are stopped through their own Core-owned cancellation path.</summary>
-    public volatile bool IsPaused;
+    private readonly AutomationPauseSignal _pause = new();
+    public bool IsPaused { get => _pause.IsPaused; set => _pause.IsPaused = value; }
+    internal CancellationToken PauseCancellationToken => _pause.Token;
 
     public async Task RunTickAsync(CancellationToken cancellationToken)
     {

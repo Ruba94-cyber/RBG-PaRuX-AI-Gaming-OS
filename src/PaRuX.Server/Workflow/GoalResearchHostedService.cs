@@ -1,0 +1,128 @@
+using PaRuX.Contracts;
+using PaRuX.Server.Automation;
+
+namespace PaRuX.Server.Workflow;
+
+/// <summary>One read-only research collection at a time for an exact, explicitly enabled
+/// Desktop approval. The scheduler cannot create approvals, call models or grant tools.</summary>
+internal sealed class GoalResearchHostedService : BackgroundService
+{
+    private readonly GoalResearchScheduleStore _schedules;
+    private readonly Func<bool> _available;
+    private readonly Func<(CancellationToken Gaming, CancellationToken Internet, CancellationToken Stop)> _capture;
+    private readonly Func<string, int, CancellationToken, Task<List<WebSearchResult>>> _search;
+    private readonly Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>> _read;
+    private readonly TimeProvider _clock;
+    private readonly TimeSpan _timeout;
+    private readonly ILogger<GoalResearchHostedService> _log;
+    private readonly SemaphoreSlim _tick = new(1, 1);
+
+    public GoalResearchHostedService(GoalResearchScheduleStore schedules, LocalRuntimeService runtime, InternetSettingsService internet,
+        AutomationEngine automations, WebSearchService web, ILogger<GoalResearchHostedService> log)
+        : this(schedules, () => !runtime.GamingMode && !GamingHardOffWatch.MarkerActive() && internet.GetEnabled() && !automations.IsPaused,
+            () => (runtime.GamingCancellationToken, internet.SwitchOffToken, automations.PauseCancellationToken),
+            web.SearchAsync, web.ReadApprovedGoalPageAsync, TimeProvider.System, TimeSpan.FromSeconds(90), log) { }
+
+    internal GoalResearchHostedService(GoalResearchScheduleStore schedules, Func<bool> available,
+        Func<(CancellationToken Gaming, CancellationToken Internet, CancellationToken Stop)> capture,
+        Func<string, int, CancellationToken, Task<List<WebSearchResult>>> search,
+        Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>> read, TimeProvider clock, TimeSpan timeout,
+        ILogger<GoalResearchHostedService> log)
+    {
+        _schedules = schedules;
+        _available = available;
+        _capture = capture;
+        _search = search;
+        _read = read;
+        _clock = clock;
+        _timeout = timeout;
+        _log = log;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+        try
+        {
+            do { await TickAsync(stoppingToken).ConfigureAwait(false); }
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+    }
+
+    internal async Task TickAsync(CancellationToken stoppingToken)
+    {
+        if (!await _tick.WaitAsync(0, stoppingToken).ConfigureAwait(false)) return;
+        try
+        {
+            var gates = _capture();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, gates.Gaming, gates.Internet, gates.Stop);
+            if (linked.IsCancellationRequested || !_available()) return;
+            var now = _clock.GetUtcNow();
+            var candidates = new List<(string Revision, DateTimeOffset Due)>();
+            foreach (var revision in _schedules.ListRevisions())
+            {
+                if (linked.IsCancellationRequested) return;
+                try
+                {
+                    var state = _schedules.Read(revision);
+                    if (state?.ActiveRun is { } run) candidates.Add((revision, run.ClaimedUtc)); // Recover possible orphans.
+                    else if (state is { Enabled: true, NextDueUtc: { } due } && due <= now)
+                        candidates.Add((revision, due));
+                }
+                catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
+            }
+
+            foreach (var candidate in candidates.OrderBy(c => c.Due).ThenBy(c => c.Revision, StringComparer.Ordinal))
+            {
+                if (linked.IsCancellationRequested || !_available()) return;
+                bool admitted = false;
+                try
+                {
+                    using var run = _schedules.TryClaim(candidate.Revision);
+                    if (run is null) continue;
+                    admitted = true;
+                    linked.CancelAfter(_timeout);
+                    await RunAsync(run, linked).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
+                if (admitted) return; // A tick can start at most one collection, even on failure.
+            }
+        }
+        catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
+        finally { _tick.Release(); }
+    }
+
+    private async Task RunAsync(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation)
+    {
+        var ct = cancellation.Token;
+        try
+        {
+            CheckAvailable(cancellation);
+            var result = await GoalResearchBatch.RunApprovedAsync(run.Approval,
+                (query, count, token) => { CheckAvailable(cancellation); return _search(query, count, token); },
+                (request, token) => { CheckAvailable(cancellation); return _read(request, token); }, ct).ConfigureAwait(false);
+            CheckAvailable(cancellation);
+            if (!run.TrySaveCollection(result, ct)) WarnState();
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InternetAccessDisabledException)
+        {
+            if (!run.TryComplete(GoalResearchRunOutcome.Interrupted)) WarnState();
+        }
+        catch (Exception ex) when (IsStateFailure(ex) || ex is HttpRequestException)
+        {
+            if (!run.TryComplete(GoalResearchRunOutcome.Failed)) WarnState();
+        }
+    }
+
+    private void CheckAvailable(CancellationTokenSource cancellation)
+    {
+        cancellation.Token.ThrowIfCancellationRequested();
+        // Latch the Gaming hard-off marker between requests, even if it is quickly removed.
+        if (!_available()) _ = cancellation.CancelAsync();
+        cancellation.Token.ThrowIfCancellationRequested();
+    }
+
+    private void WarnState() => _log.LogWarning("A scheduled research record could not be processed safely.");
+    private static bool IsStateFailure(Exception error) => error is IOException or UnauthorizedAccessException or InvalidOperationException;
+}

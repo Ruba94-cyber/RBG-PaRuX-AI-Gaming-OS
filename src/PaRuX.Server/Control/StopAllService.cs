@@ -53,6 +53,8 @@ public sealed class StopAllService
 
     public StopAllResult StopAll()
     {
+        // Close new automation admission and cancel its generation before walking task stores.
+        _automations.IsPaused = true;
         int tasksCancelled = 0;
         // vNext Phase 61 (performance) - filters at the SQL layer via TaskStore.ListByStatus
         // rather than loading every task ever created (including long-terminal ones) just to
@@ -74,8 +76,6 @@ public sealed class StopAllService
             _autopilotRuns.UpdateStatus(run.Id, AutopilotRunStatus.Cancelled);
             runsCancelled++;
         }
-
-        _automations.IsPaused = true;
 
         return new StopAllResult
         {

@@ -551,6 +551,7 @@ if (!builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddHostedService<PaRuX.Server.Orchestration.Gaming.TemporaryGameModRecoveryHostedService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkloadOrchestrator>());
     builder.Services.AddHostedService<AgentSchedulerHostedService>();
+    builder.Services.AddHostedService<GoalResearchHostedService>();
     builder.Services.AddHostedService(sp => new AutoMaintenanceHostedService(sp.GetRequiredService<AutoMaintenanceService>()));
     builder.Services.AddHostedService(sp => new IdleCalibrationHostedService(sp.GetRequiredService<IdleCalibrationService>()));
 }

@@ -18,7 +18,19 @@ internal static class GoalResearchBatch
     {
         if (request is not { ConfirmScopedRead: true })
             throw new InvalidGoalResearchRequestException("Review the public research scope before starting.");
-        GoalResearchScope scope = ValidateScope(request.Scope);
+        return await CollectAsync(ValidateScope(request.Scope), search, read, ct).ConfigureAwait(false);
+    }
+
+    internal static Task<GoalResearchBatchResult> RunApprovedAsync(GoalResearchScopeApproval approval,
+        Func<string, int, CancellationToken, Task<List<WebSearchResult>>> search,
+        Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>> read, CancellationToken ct) =>
+        CollectAsync(ValidateScope(approval.Scope), search, read, ct);
+
+    private static async Task<GoalResearchBatchResult> CollectAsync(GoalResearchScope scope,
+        Func<string, int, CancellationToken, Task<List<WebSearchResult>>> search,
+        Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>> read,
+        CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
 
         int unavailable = 0;

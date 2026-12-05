@@ -34,6 +34,15 @@ internal sealed class GoalResearchScheduleStore
         _clock = clock;
     }
 
+    internal IReadOnlyList<string> ListRevisions()
+    {
+        if (!GoalResearchApprovalStore.CheckDirectory(_directory, InvalidState)) return [];
+        var files = Directory.EnumerateFiles(_directory, "*.json").Take(GoalResearchApprovalStore.MaximumApprovals + 1).ToArray();
+        if (files.Length > GoalResearchApprovalStore.MaximumApprovals) throw InvalidState();
+        return files.Select(Path.GetFileNameWithoutExtension).OfType<string>()
+            .Where(GoalResearchApprovalStore.IsRevision).ToArray();
+    }
+
     internal GoalResearchScheduleState? Read(string revision) =>
         WithSchedule(revision, create: false, (_, state) => state);
 
@@ -90,7 +99,7 @@ internal sealed class GoalResearchScheduleStore
             finally { execution?.Dispose(); }
         });
 
-    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result = null)
+    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result = null, CancellationToken ct = default)
     {
         if (!Enum.IsDefined(outcome) || (outcome == GoalResearchRunOutcome.Completed && result is null))
             throw new ArgumentOutOfRangeException(nameof(outcome));
@@ -101,7 +110,7 @@ internal sealed class GoalResearchScheduleStore
                 : new GoalResearchCollectionReceipt(claim, _clock.GetUtcNow(), VerifyResult(result, approval.Scope));
             if (result is not null)
                 outcome = collection!.Result.Pages.Count == 0 ? GoalResearchRunOutcome.Failed : GoalResearchRunOutcome.Completed;
-            Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim });
+            Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim }, ct);
             return true;
         });
     }
@@ -123,11 +132,11 @@ internal sealed class GoalResearchScheduleStore
                 return _execution is not null && owner.TryComplete(Claim, outcome);
         }
 
-        internal bool TrySaveCollection(GoalResearchBatchResult result)
+        internal bool TrySaveCollection(GoalResearchBatchResult result, CancellationToken ct = default)
         {
             ArgumentNullException.ThrowIfNull(result);
             lock (_gate)
-                return _execution is not null && owner.TryComplete(Claim, GoalResearchRunOutcome.Completed, result);
+                return _execution is not null && owner.TryComplete(Claim, GoalResearchRunOutcome.Completed, result, ct);
         }
 
         public void Dispose()
@@ -223,8 +232,9 @@ internal sealed class GoalResearchScheduleStore
         return result with { Pages = copy.AsReadOnly() };
     }
 
-    private void Write(GoalResearchScheduleState state)
+    private void Write(GoalResearchScheduleState state, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(state);
         if (bytes.Length > MaximumStateBytes) throw InvalidState();
         string temporary = Path.Combine(_directory, ".schedule-" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -237,6 +247,7 @@ internal sealed class GoalResearchScheduleStore
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
+            ct.ThrowIfCancellationRequested();
             File.Move(temporary, StatePath(state.Revision), overwrite: true);
             owned = false;
         }

@@ -11,7 +11,7 @@ internal sealed class GoalResearchApprovalStore
     internal const int MinIntervalMinutes = 60;
     internal const int MaxIntervalMinutes = 30 * 24 * 60;
     private const int MaximumReceiptBytes = 8192;
-    private const int MaximumApprovals = 64;
+    internal const int MaximumApprovals = 64;
     private readonly string _directory;
     private readonly object _gate = new();
 
@@ -76,7 +76,7 @@ internal sealed class GoalResearchApprovalStore
 
     internal GoalResearchScopeApproval? Read(string revision)
     {
-        if (revision is not { Length: 64 } || revision.Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+        if (!IsRevision(revision))
             throw new InvalidGoalResearchRequestException("Invalid approval revision.");
         if (!CheckDirectory()) return null;
         string path = ReceiptPath(revision);
@@ -125,6 +125,9 @@ internal sealed class GoalResearchApprovalStore
         }
         return !missing;
     }
+
+    internal static bool IsRevision(string revision) =>
+        revision is { Length: 64 } && revision.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private string ReceiptPath(string revision) => Path.Combine(_directory, revision + ".json");
     private static InvalidOperationException InvalidReceipt() =>
