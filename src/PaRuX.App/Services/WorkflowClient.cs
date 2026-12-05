@@ -37,6 +37,9 @@ namespace PaRuX.Services
         public Task<GoalResearchBatchResult> CollectGoalSourcesAsync(GoalResearchBatchRequest request, CancellationToken ct) =>
             SendAsync<GoalResearchBatchResult>(HttpMethod.Post, "/api/v1/workflows/goal-research/collect", request, ct);
 
+        public Task<GoalResearchScopeApproval> SaveGoalResearchApprovalAsync(ApproveGoalResearchScopeRequest request, CancellationToken ct) =>
+            SendAsync<GoalResearchScopeApproval>(HttpMethod.Post, "/api/v1/workflows/goal-research/approvals", request, ct);
+
         public Task DeleteAsync(string id, CancellationToken ct) =>
             SendNoContentAsync(HttpMethod.Delete,
                 "/api/v1/workflows/" + Uri.EscapeDataString(id), null, ct);

@@ -359,6 +359,7 @@ DENY GET /api/v1/updates
 DENY GET /api/v1/updates/models/install/{id}
 DENY GET /api/v1/web/access
 DENY GET /api/v1/workflows
+DENY GET /api/v1/workflows/goal-research/approvals/{revision}
 DENY GET /api/v1/workflows/{id}
 DENY GET /api/v2/audit
 DENY GET /api/v2/audit/verify
@@ -786,6 +787,7 @@ DENY POST /api/v1/web/access
 DENY POST /api/v1/web/launch-code
 DENY POST /api/v1/web/session
 DENY POST /api/v1/workflows
+DENY POST /api/v1/workflows/goal-research/approvals
 DENY POST /api/v1/workflows/goal-research/collect
 DENY POST /api/v1/workflows/goal-research/discover
 DENY POST /api/v1/workflows/goal-research/read

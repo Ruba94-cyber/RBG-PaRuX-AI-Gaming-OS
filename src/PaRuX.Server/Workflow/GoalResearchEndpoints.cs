@@ -80,5 +80,27 @@ internal static class GoalResearchEndpoints
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             { return Results.Conflict(new { error = "Collection stopped due to its time limit, Gaming or Internet settings." }); }
         }).RequireDesktopOwner();
+
+        app.MapPost("/api/v1/workflows/goal-research/approvals", (ApproveGoalResearchScopeRequest request,
+            GoalResearchApprovalStore approvals, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            try { return Results.Ok(approvals.Approve(request)); }
+            catch (InvalidGoalResearchRequestException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            { return Results.Conflict(new { error = "The research approval could not be saved safely." }); }
+        }).RequireDesktopOwner();
+        app.MapGet("/api/v1/workflows/goal-research/approvals/{revision}", (string revision,
+            GoalResearchApprovalStore approvals, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            try
+            {
+                return approvals.Read(revision) is { } record ? Results.Ok(record) : Results.NotFound();
+            }
+            catch (InvalidGoalResearchRequestException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            { return Results.Conflict(new { error = "The saved research approval could not be verified." }); }
+        }).RequireDesktopOwner();
     }
 }

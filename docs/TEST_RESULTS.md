@@ -1,3 +1,15 @@
+## 2026-12-05 — Save one exact research scope approval
+
+Desktop can save one reviewed phrase, approved host list, page budget and
+interval. The local approval is immutable and bound to its exact revision;
+changed scope or interval produces a new revision. Reload revalidates the
+saved scope and refuses an altered receipt rather than overwriting it.
+Saving does not contact the Internet, start a model or enable a schedule.
+23/23 focused Linux cases passed five times, including real local approval
+files reopened by a new store instance and an unchanged malformed receipt.
+The endpoint compiled with adapters; WinUI was parsed. Recurrence, actual
+owner HTTP, live web/AI and Android remain unverified.
+
 ## 2026-12-05 — Goal research trial removes per-link approvals
 
 The Desktop trial accepts a single reviewed public phrase, allowed host set

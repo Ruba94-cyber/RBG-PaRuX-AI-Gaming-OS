@@ -173,6 +173,13 @@ namespace PaRuX.Views
                 Header = T("Up to three approved domains, separated by commas", "Fino a tre domini approvati, separati da virgole"),
                 MaxLength = 761, PlaceholderText = "example.org, news.example.com"
             };
+            var interval = new NumberBox
+            {
+                Header = T("Minutes between runs (saved approval only)", "Minuti tra le esecuzioni (solo approvazione salvata)"),
+                Minimum = 60, Maximum = 43200, Value = 1440, SmallChange = 60,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+            };
+            AutomationProperties.SetAutomationId(interval, "Workflows_PublicSearch_Interval");
             AutomationProperties.SetAutomationId(phrase, "Workflows_PublicSearch_Phrase");
             AutomationProperties.SetAutomationId(domains, "Workflows_PublicSearch_Hosts");
             var panel = new StackPanel { Spacing = 8 };
@@ -184,17 +191,20 @@ namespace PaRuX.Views
             });
             panel.Children.Add(phrase);
             panel.Children.Add(domains);
+            panel.Children.Add(interval);
             var prompt = new ContentDialog
             {
                 Title = T("Confirm source scope for this trial", "Conferma le fonti per questa prova"),
                 Content = panel,
-                PrimaryButtonText = T("Collect sources", "Raccogli fonti"),
+                PrimaryButtonText = T("Collect once", "Raccogli una volta"),
+                SecondaryButtonText = T("Save approval only", "Salva solo l’approvazione"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
             AutomationProperties.SetAutomationId(prompt, "Workflows_PublicSearch_ConfirmScopeDialog");
-            if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+            var choice = await prompt.ShowAsync();
+            if (choice is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return;
             string[] hosts = domains.Text.Split(',').Select(value => value.Trim()).ToArray();
             if (string.IsNullOrWhiteSpace(phrase.Text) || hosts.Length > 3 || hosts.Any(string.IsNullOrWhiteSpace))
             {
@@ -205,7 +215,22 @@ namespace PaRuX.Views
             try
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(100));
-                var request = new GoalResearchBatchRequest(new GoalResearchScope(phrase.Text.Trim(), hosts, MaxPages: 4), ConfirmScopedRead: true);
+                var scope = new GoalResearchScope(phrase.Text.Trim(), hosts, MaxPages: 4);
+                if (choice == ContentDialogResult.Secondary)
+                {
+                    if (!double.IsFinite(interval.Value) || interval.Value < 60 || interval.Value > 43200 ||
+                        interval.Value != Math.Truncate(interval.Value))
+                    {
+                        _status.Text = T("Use a whole-minute interval from 60 to 43200.", "Scegli un intervallo in minuti interi da 60 a 43200.");
+                        return;
+                    }
+                    var approved = await WorkflowClient.Current.SaveGoalResearchApprovalAsync(
+                        new ApproveGoalResearchScopeRequest(scope, (int)interval.Value, ConfirmStandingScope: true), deadline.Token);
+                    _status.Text = T("Approval saved. No recurring run has been enabled. Revision: ",
+                        "Approvazione salvata. Nessuna esecuzione ricorrente è stata attivata. Revisione: ") + approved.Revision;
+                    return;
+                }
+                var request = new GoalResearchBatchRequest(scope, ConfirmScopedRead: true);
                 var result = await WorkflowClient.Current.CollectGoalSourcesAsync(request, deadline.Token);
                 var evidence = new StackPanel { Spacing = 8 };
                 evidence.Children.Add(new TextBlock

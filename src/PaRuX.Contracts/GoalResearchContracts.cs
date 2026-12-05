@@ -23,3 +23,9 @@ public sealed record GoalResearchBatchRequest(GoalResearchScope Scope, bool Conf
 
 public sealed record GoalResearchBatchResult(IReadOnlyList<GoalResearchPage> Pages, int AttemptedPages,
     int DuplicateExcerpts, int UnavailableHosts, int UnreadablePages);
+
+/// <summary>Owner reviews one exact recurring research scope. Saving approval never enables a schedule.</summary>
+public sealed record ApproveGoalResearchScopeRequest(GoalResearchScope Scope, int IntervalMinutes, bool ConfirmStandingScope);
+
+public sealed record GoalResearchScopeApproval(string Revision, GoalResearchScope Scope,
+    int IntervalMinutes, DateTimeOffset ApprovedUtc);

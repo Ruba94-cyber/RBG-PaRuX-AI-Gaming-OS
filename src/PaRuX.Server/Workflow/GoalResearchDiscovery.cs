@@ -18,9 +18,7 @@ internal static class GoalResearchDiscovery
     {
         if (request is not { ConfirmPublicSearch: true })
             throw new InvalidGoalResearchRequestException("Review and confirm this public search first.");
-        if (request.SearchPhrase is not { Length: > 0 and <= MaximumPhraseCharacters } phrase
-            || string.IsNullOrWhiteSpace(phrase) || phrase.Any(char.IsControl) || phrase != phrase.Trim())
-            throw new InvalidGoalResearchRequestException("Enter a short public search phrase without control characters or outer spaces.");
+        string phrase = ValidatePhrase(request.SearchPhrase);
         if (!TryNormalizeHost(request.ApprovedHost, out string host))
             throw new InvalidGoalResearchRequestException("Enter the approved public hostname only, without a scheme, port or path.");
 
@@ -42,6 +40,14 @@ internal static class GoalResearchDiscovery
             if (leads.Count == MaxLeads) break;
         }
         return new GoalResearchDiscoveryResult(host, DateTimeOffset.UtcNow, leads);
+    }
+
+    internal static string ValidatePhrase(string? phrase)
+    {
+        if (phrase is not { Length: > 0 and <= MaximumPhraseCharacters }
+            || string.IsNullOrWhiteSpace(phrase) || phrase.Any(char.IsControl) || phrase != phrase.Trim())
+            throw new InvalidGoalResearchRequestException("Enter a short public search phrase without control characters or outer spaces.");
+        return phrase;
     }
 
     internal static Uri ApprovePage(GoalResearchPageRequest? request)

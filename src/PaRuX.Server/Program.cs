@@ -411,6 +411,7 @@ builder.Services.AddSingleton<LocalApiServerService>(services => new LocalApiSer
     codingSelection: services.GetRequiredService<CodingModelSelectionService>()));
 builder.Services.AddSingleton<LocalApiEmbeddingsService>();
 builder.Services.AddSingleton<DeepResearchService>();
+builder.Services.AddSingleton<GoalResearchApprovalStore>();
 builder.Services.AddSingleton<DatasetDownloadService>();
 builder.Services.AddSingleton<DatasetCurationService>();
 builder.Services.AddSingleton<AutomationStore>();

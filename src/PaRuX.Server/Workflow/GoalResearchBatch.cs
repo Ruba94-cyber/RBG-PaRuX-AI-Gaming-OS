@@ -16,25 +16,14 @@ internal static class GoalResearchBatch
         Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>> read,
         CancellationToken ct)
     {
-        if (request is not { ConfirmScopedRead: true, Scope: { } scope }
-            || scope.ApprovedHosts is not { Count: > 0 and <= MaximumHosts }
-            || scope.MaxPages is < 1 or > MaximumPages)
-            throw new InvalidGoalResearchRequestException("Review the public research scope and its page limit before starting.");
-
-        // Copy and validate every host before starting any search so a later
-        // invalid host cannot partially execute an unreviewable request.
-        var hosts = new List<string>(MaximumHosts);
-        foreach (string value in scope.ApprovedHosts)
-        {
-            if (!GoalResearchDiscovery.TryNormalizeHost(value, out string host) || hosts.Contains(host))
-                throw new InvalidGoalResearchRequestException("Enter distinct approved public hostnames.");
-            hosts.Add(host);
-        }
+        if (request is not { ConfirmScopedRead: true })
+            throw new InvalidGoalResearchRequestException("Review the public research scope before starting.");
+        GoalResearchScope scope = ValidateScope(request.Scope);
         ct.ThrowIfCancellationRequested();
 
         int unavailable = 0;
         var queues = new List<(string Host, Queue<GoalResearchLead> Leads)>();
-        foreach (string host in hosts)
+        foreach (string host in scope.ApprovedHosts)
         {
             ct.ThrowIfCancellationRequested();
             try
@@ -81,6 +70,24 @@ internal static class GoalResearchBatch
         }
         ct.ThrowIfCancellationRequested();
         return new GoalResearchBatchResult(pages, attempted, duplicate, unavailable, unreadable);
+    }
+
+    internal static GoalResearchScope ValidateScope(GoalResearchScope? scope)
+    {
+        if (scope is null || scope.ApprovedHosts is not { Count: > 0 and <= MaximumHosts }
+            || scope.MaxPages is < 1 or > MaximumPages)
+            throw new InvalidGoalResearchRequestException("Review the public research scope and its page limit before starting.");
+        string phrase = GoalResearchDiscovery.ValidatePhrase(scope.SearchPhrase);
+        // Detach from caller-owned collections before any public dispatch.
+        var hosts = new List<string>(MaximumHosts);
+        foreach (string value in scope.ApprovedHosts)
+        {
+            if (hosts.Count >= MaximumHosts || !GoalResearchDiscovery.TryNormalizeHost(value, out string host) || hosts.Contains(host))
+                throw new InvalidGoalResearchRequestException("Enter distinct approved public hostnames.");
+            hosts.Add(host);
+        }
+        if (hosts.Count == 0) throw new InvalidGoalResearchRequestException("Choose an approved public hostname.");
+        return new GoalResearchScope(phrase, hosts.AsReadOnly(), scope.MaxPages);
     }
 
     private static bool IsReadFailure(Exception error) =>
