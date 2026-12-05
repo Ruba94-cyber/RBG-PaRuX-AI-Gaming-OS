@@ -122,6 +122,7 @@ public sealed class GamePackageStageService
             // DeleteOnClose acts on the already opened file, avoiding a second
             // path lookup after the safety check. Never force-delete a file
             // currently held by another process.
+            ct.ThrowIfCancellationRequested();
             try
             {
                 using var retired = new FileStream(path, FileMode.Open, FileAccess.ReadWrite,
@@ -215,6 +216,7 @@ public sealed class GamePackageStageService
         linked.Token.ThrowIfCancellationRequested();
         if (_gamingOrUnready())
             throw new InvalidOperationException("Gaming interrupted staged-package deletion.");
+        linked.Token.ThrowIfCancellationRequested();
         File.Delete(matches[0]);
         return true;
     }
@@ -286,6 +288,8 @@ public sealed class GamePackageStageService
             if (_gamingOrUnready())
                 throw new InvalidOperationException("Gaming began during staging.");
             EnsureLocalUnlinkedDirectory(_stagingRoot);
+            // The Gaming token is independent of the readiness snapshot above.
+            linked.Token.ThrowIfCancellationRequested();
             File.Move(temp, final); // No overwrite, no install or executable dispatch.
             return new GamePackageStageResult(file.Name, final, bytes,
                 request.ExpectedPublisherSha256.ToLowerInvariant(),

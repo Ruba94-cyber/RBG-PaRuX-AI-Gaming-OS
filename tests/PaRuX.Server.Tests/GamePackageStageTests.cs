@@ -178,6 +178,81 @@ public sealed class GamePackageStageTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancellation_during_final_readiness_check_prevents_publish_or_delete(bool delete)
+    {
+        string root = NewRoot();
+        string staging = Directory.CreateDirectory(Path.Combine(root, "staging")).FullName;
+        try
+        {
+            string source = Path.Combine(root, "fixture.zip");
+            byte[] content = "inert package contents"u8.ToArray();
+            await File.WriteAllBytesAsync(source, content);
+            var request = new GamePackageStageRequest(source, Convert.ToHexString(SHA256.HashData(content)));
+            var setup = new GamePackageStageService(() => false, () => CancellationToken.None, staging);
+            using var gaming = new CancellationTokenSource();
+            int checks = 0;
+            var service = new GamePackageStageService(() =>
+            {
+                // In the publish lane the staged bytes exist only at the final check.
+                // In the delete lane the third check is after exact catalog matching.
+                if (delete ? ++checks == 3 : Directory.EnumerateFiles(staging, "*.partial").Any())
+                    gaming.Cancel();
+                // The transition token can fire before the next readiness snapshot flips.
+                return false;
+            }, () => gaming.Token, staging);
+
+            if (delete)
+            {
+                var saved = await setup.StageAsync(request, CancellationToken.None);
+                string id = setup.ListStaged().Single().Id;
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    service.DeleteStagedAsync(id, CancellationToken.None));
+                Assert.Equal(content, await File.ReadAllBytesAsync(saved.StagedPath));
+            }
+            else
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    service.StageAsync(request, CancellationToken.None));
+                Assert.Empty(NonLockFiles(staging));
+                Assert.Equal(content, await File.ReadAllBytesAsync(source));
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Cancellation_during_partial_recovery_preserves_expired_file()
+    {
+        string root = NewRoot();
+        string staging = Directory.CreateDirectory(Path.Combine(root, "staging")).FullName;
+        try
+        {
+            string source = Path.Combine(root, "fixture.zip");
+            byte[] content = "inert package contents"u8.ToArray();
+            await File.WriteAllBytesAsync(source, content);
+            string stale = Path.Combine(staging, ".parux-game-" + Guid.NewGuid().ToString("N") + ".partial");
+            await File.WriteAllBytesAsync(stale, content);
+            File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddDays(-2));
+            using var gaming = new CancellationTokenSource();
+            int checks = 0;
+            var service = new GamePackageStageService(() =>
+            {
+                // Initial admission, acquired lease, then the entry recovery check.
+                if (++checks == 3) gaming.Cancel();
+                return false;
+            }, () => gaming.Token, staging);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                service.StageAsync(new GamePackageStageRequest(source, Convert.ToHexString(SHA256.HashData(content))),
+                    CancellationToken.None));
+            Assert.Equal(content, await File.ReadAllBytesAsync(stale));
+            Assert.Single(NonLockFiles(staging));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("deadbeef")]
     [InlineData("gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg")]

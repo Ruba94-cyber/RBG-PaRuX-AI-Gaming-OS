@@ -1,3 +1,14 @@
+## 2026-12-05 — Gaming cancellation before staged package changes
+
+The staging service now checks cancellation after the final readiness or
+metadata check, immediately before publishing a checked copy, deleting a
+matched staged copy, or reclaiming an expired partial. Three deterministic
+fixtures failed against unchanged source; 17/17 isolated managed cases
+passed in each of five Linux Release runs using real local inert files.
+This verifies cancellation already observed before filesystem dispatch,
+not atomic cancellation of a native operation already dispatched. Native
+Gaming, Windows filesystem/HTTP behavior and installation were not tested.
+
 ## 2026-12-05 — Candidate execution counts require evidence for failures
 
 The dashboard counts both PASS and FAIL as executed. Both now require a
