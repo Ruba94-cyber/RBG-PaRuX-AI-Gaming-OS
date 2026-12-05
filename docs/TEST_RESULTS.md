@@ -960,3 +960,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - The bounded collector now suppresses an excerpt dominated by the same five-word sequences even with different hosting, capitalization, punctuation or a publisher's surrounding text. It requires at least 24 distinct sequences and at least 80% overlap in the smaller set. It still preserves separately reported material with a short shared quotation and does not inflate similarity through repetitive boilerplate.
 - 89/89 scoped source-linked Linux checks passed in five isolated runs; four cases cover both arrival orders, distinct reporting and repetitive boilerplate. The same collector feeds manual and scheduled source collection; no live provider was called. Desktop view syntax was checked, not native execution.
 - Remaining excerpts are not proof of independent reporting. This does not verify claims, translated or paraphrased syndication, genuine trends or local-model synthesis.
+
+## 2026-12-05: bind a managed model descriptor to one live launch
+
+- The managed text process readers now verify that the same immutable launch publication remains current after querying OS process identity. Retiring it or re-publishing it with equal fields during the identity query no longer returns the old proof. The candidate descriptor reader also checks the same publication across its PID-file lookup.
+- 10/10 focused network-isolated Linux checks in five runs. The harness linked the actual binding, descriptor, process-attestation reader and relevant manager methods; identity-query changes were simulated in a test inspector. The unsupported-platform case ran without an inspector and refused. Full Core build and native Windows process/socket or real inference acceptance were not run.
+- This is not a request admission, an exact model-byte proof or model selection. Scheduled research still does not dispatch inference.

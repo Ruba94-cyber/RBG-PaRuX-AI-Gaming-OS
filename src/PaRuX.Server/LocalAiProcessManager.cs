@@ -195,8 +195,7 @@ public sealed class LocalAiProcessManager
 
     internal readonly record struct TextProcessIdentity(int ProcessId, long StartTimeUtcTicks);
 
-    private sealed record LaunchIdentityBox(ExpectedPeerIdentity Identity, TextLaunchDescriptor? Descriptor);
-    private static LaunchIdentityBox? _textLaunchIdentity;
+    private static TextLaunchBinding? _textLaunchIdentity;
 
     /// <summary>
     /// The identity (PID + creation time + image path) of the text runtime PaRuX itself launched, captured
@@ -216,7 +215,7 @@ public sealed class LocalAiProcessManager
         Volatile.Write(
             ref _textLaunchIdentity,
             ConnectedPeerAttestation.TryCaptureIdentity(processId) is { } captured
-                ? new LaunchIdentityBox(captured, descriptor) : null);
+                ? new TextLaunchBinding(captured, descriptor) : null);
 
     /// <summary>
     /// The launch descriptor of the text runtime THIS Core session launched, returned only while that
@@ -224,17 +223,17 @@ public sealed class LocalAiProcessManager
     /// process was replaced/recycled, the launch was a router/unsupported argv, or Core restarted -
     /// every consumer must treat null as "actual launch unknown" and fail closed.
     /// </summary>
-    internal static TextLaunchDescriptor? GetVerifiedTextLaunchDescriptor(IPeerProcessInspector? inspector = null)
+    internal static TextLaunchDescriptor? GetVerifiedTextLaunchDescriptor(IPeerProcessInspector? inspector = null) =>
+        GetVerifiedTextLaunchBinding(inspector)?.Descriptor;
+
+    internal static TextLaunchBinding? GetVerifiedTextLaunchBinding(IPeerProcessInspector? inspector = null)
     {
-        LaunchIdentityBox? recorded = Volatile.Read(ref _textLaunchIdentity);
-        if (recorded?.Descriptor is null) return null;
-        ExpectedPeerIdentity? live = ConnectedPeerAttestation.TryCaptureIdentity(recorded.Identity.ProcessId, inspector);
-        return live is { } now
-            && now.StartTimeUtcTicks == recorded.Identity.StartTimeUtcTicks
-            && ConnectedPeerAttestation.SameImage(recorded.Identity.ImagePath, now.ImagePath)
-            ? recorded.Descriptor
-            : null;
+        TextLaunchBinding? recorded = ReadTextLaunchBinding();
+        return recorded?.Descriptor is not null && recorded.VerifyStillCurrent(ReadTextLaunchBinding, inspector)
+            ? recorded : null;
     }
+
+    private static TextLaunchBinding? ReadTextLaunchBinding() => Volatile.Read(ref _textLaunchIdentity);
 
     /// <summary>
     /// Whether an executable image lives under PaRuX's own runtime root. On Windows both sides are compared as final
@@ -313,18 +312,14 @@ public sealed class LocalAiProcessManager
     /// </summary>
     internal static int? GetVerifiedTextLaunchProcessId(IPeerProcessInspector? inspector = null)
     {
-        if (!TryGetTextLaunchIdentity(out ExpectedPeerIdentity recorded)) return null;
-        ExpectedPeerIdentity? live = ConnectedPeerAttestation.TryCaptureIdentity(recorded.ProcessId, inspector);
-        return live is { } now
-            && now.StartTimeUtcTicks == recorded.StartTimeUtcTicks
-            && ConnectedPeerAttestation.SameImage(recorded.ImagePath, now.ImagePath)
-            ? recorded.ProcessId
-            : null;
+        TextLaunchBinding? recorded = ReadTextLaunchBinding();
+        return recorded is not null && recorded.VerifyStillCurrent(ReadTextLaunchBinding, inspector)
+            ? recorded.Identity.ProcessId : null;
     }
 
     internal static bool TryGetTextLaunchIdentity(out ExpectedPeerIdentity identity)
     {
-        LaunchIdentityBox? recorded = Volatile.Read(ref _textLaunchIdentity);
+        TextLaunchBinding? recorded = Volatile.Read(ref _textLaunchIdentity);
         identity = recorded?.Identity ?? default;
         return recorded is not null;
     }
@@ -732,7 +727,7 @@ public sealed class LocalAiProcessManager
         // A routed chat asks this up to three times within a few milliseconds (router evidence, exact-candidate check and
         // its re-check). A positive answer is reused for one second for the SAME launch while the port still listens; a
         // new launch, a stopped runtime (port closed) or any negative answer always probes again.
-        LaunchIdentityBox? launch = Volatile.Read(ref _textLaunchIdentity);
+        TextLaunchBinding? launch = Volatile.Read(ref _textLaunchIdentity);
         TextHealthyMemo? memo = Volatile.Read(ref _textHealthyMemo);
         if (TextHealthProbeForTests is null && memo is not null
             && IsTextHealthyMemoReusable(launch, memo.Launch, memo.Ticks, Stopwatch.GetTimestamp(),
@@ -746,7 +741,7 @@ public sealed class LocalAiProcessManager
         return healthy;
     }
 
-    private sealed record TextHealthyMemo(LaunchIdentityBox Launch, long Ticks, bool ByTraffic = false);
+    private sealed record TextHealthyMemo(TextLaunchBinding Launch, long Ticks, bool ByTraffic = false);
     private static TextHealthyMemo? _textHealthyMemo;
     internal static readonly TimeSpan TextHealthyMemoTtl = TimeSpan.FromSeconds(1);
     /// <summary>A completed chat request is stronger proof of health than a /health probe, so consecutive turns of one
@@ -762,7 +757,7 @@ public sealed class LocalAiProcessManager
     /// <summary>Called when the managed text runtime has just answered a real request with HTTP 200 (the proof of health).</summary>
     internal static void NoteTextHealthyFromTraffic()
     {
-        LaunchIdentityBox? launch = Volatile.Read(ref _textLaunchIdentity);
+        TextLaunchBinding? launch = Volatile.Read(ref _textLaunchIdentity);
         if (launch is not null) Volatile.Write(ref _textHealthyMemo, new TextHealthyMemo(launch, Stopwatch.GetTimestamp(), ByTraffic: true));
     }
 
@@ -884,12 +879,11 @@ public sealed class LocalAiProcessManager
     /// </summary>
     internal TextLaunchDescriptor? GetVerifiedCurrentTextLaunchDescriptor()
     {
-        LaunchIdentityBox? recorded = Volatile.Read(ref _textLaunchIdentity);
-        TextLaunchDescriptor? descriptor = GetVerifiedTextLaunchDescriptor();
-        if (descriptor is null || recorded?.Descriptor is null
-            || !ReferenceEquals(recorded.Descriptor, descriptor)) return null;
+        TextLaunchBinding? recorded = GetVerifiedTextLaunchBinding();
+        if (recorded is null) return null;
         using Process? current = GetManagedProcess(LocalAiPaths.TextPidFile, "llama-server");
-        return current is not null && current.Id == recorded.Identity.ProcessId ? descriptor : null;
+        return current is not null && current.Id == recorded.Identity.ProcessId
+            && ReferenceEquals(recorded, ReadTextLaunchBinding()) ? recorded.Descriptor : null;
     }
     public int? GetMediaProcessId() => GetManagedProcess(LocalAiPaths.MediaPidFile, "python", "pythonw")?.Id;
 
