@@ -154,127 +154,92 @@ namespace PaRuX.Views
             {
                 Title = T("Automation preview", "Anteprima automazione"),
                 Content = new ScrollViewer { Content = steps, MaxHeight = 350 },
-                PrimaryButtonText = draft.WantsPublicResearch ? T("Review a public search…", "Rivedi una ricerca pubblica…") : string.Empty,
+                PrimaryButtonText = draft.WantsPublicResearch ? T("Review source scope…", "Rivedi il perimetro delle fonti…") : string.Empty,
                 CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
             AutomationProperties.SetAutomationId(preview, "Workflows_PreviewGoal_ResultDialog");
             if (await preview.ShowAsync() == ContentDialogResult.Primary && draft.WantsPublicResearch)
-                await DiscoverGoalSourcesAsync();
+                await CollectGoalSourcesAsync();
         }
 
-        private async Task DiscoverGoalSourcesAsync()
+        private async Task CollectGoalSourcesAsync()
         {
-            // Never use or prefill the private goal as a public search query.
+            // The public query is separately authored; never prefill the private goal.
             var phrase = new TextBox { Header = T("Public search phrase", "Frase di ricerca pubblica"), MaxLength = 240 };
-            var host = new TextBox { Header = T("One approved domain", "Un dominio approvato"), MaxLength = 253,
-                PlaceholderText = "example.org" };
+            var domains = new TextBox
+            {
+                Header = T("Up to three approved domains, separated by commas", "Fino a tre domini approvati, separati da virgole"),
+                MaxLength = 761, PlaceholderText = "example.org, news.example.com"
+            };
             AutomationProperties.SetAutomationId(phrase, "Workflows_PublicSearch_Phrase");
-            AutomationProperties.SetAutomationId(host, "Workflows_PublicSearch_Host");
+            AutomationProperties.SetAutomationId(domains, "Workflows_PublicSearch_Hosts");
             var panel = new StackPanel { Spacing = 8 };
             panel.Children.Add(new TextBlock
             {
-                Text = T("Only the phrase and domain below are sent to the configured search service. Results are candidate links, not verified evidence.",
-                    "Solo la frase e il dominio qui sotto vengono inviati al servizio di ricerca configurato. I risultati sono link da verificare, non prove."),
+                Text = T("This run searches only the public phrase and reads up to four pages from the domains below, without asking for each link. It does not publish or schedule anything.",
+                    "Questa prova cerca la frase pubblica e legge fino a quattro pagine dei domini sotto, senza chiedere conferma per ogni link. Non pubblica né pianifica nulla."),
                 TextWrapping = TextWrapping.Wrap
             });
             panel.Children.Add(phrase);
-            panel.Children.Add(host);
+            panel.Children.Add(domains);
             var prompt = new ContentDialog
             {
-                Title = T("Confirm one public search", "Conferma una ricerca pubblica"),
+                Title = T("Confirm source scope for this trial", "Conferma le fonti per questa prova"),
                 Content = panel,
-                PrimaryButtonText = T("Search now", "Cerca ora"),
+                PrimaryButtonText = T("Collect sources", "Raccogli fonti"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
-            AutomationProperties.SetAutomationId(prompt, "Workflows_PublicSearch_ConfirmDialog");
+            AutomationProperties.SetAutomationId(prompt, "Workflows_PublicSearch_ConfirmScopeDialog");
             if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
-            if (string.IsNullOrWhiteSpace(phrase.Text) || string.IsNullOrWhiteSpace(host.Text))
+            string[] hosts = domains.Text.Split(',').Select(value => value.Trim()).ToArray();
+            if (string.IsNullOrWhiteSpace(phrase.Text) || hosts.Length > 3 || hosts.Any(string.IsNullOrWhiteSpace))
             {
-                _status.Text = T("Enter a phrase and an approved domain before searching.", "Inserisci una frase e un dominio approvato prima di cercare.");
+                _status.Text = T("Enter a phrase and one to three approved domains.", "Inserisci una frase e da uno a tre domini approvati.");
                 return;
             }
 
             try
             {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                var request = new GoalResearchDiscoveryRequest(phrase.Text.Trim(), host.Text.Trim(), ConfirmPublicSearch: true);
-                var result = await WorkflowClient.Current.DiscoverGoalSourcesAsync(request, deadline.Token);
-                var links = new StackPanel { Spacing = 8 };
-                links.Children.Add(new TextBlock
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(100));
+                var request = new GoalResearchBatchRequest(new GoalResearchScope(phrase.Text.Trim(), hosts, MaxPages: 4), ConfirmScopedRead: true);
+                var result = await WorkflowClient.Current.CollectGoalSourcesAsync(request, deadline.Token);
+                var evidence = new StackPanel { Spacing = 8 };
+                evidence.Children.Add(new TextBlock
                 {
-                    Text = result.Leads.Count == 0
-                        ? T("No matching links from the approved domain. Nothing was inferred.", "Nessun link corrispondente dal dominio approvato. Non è stato dedotto alcun risultato.")
-                        : T("Candidate links only. Publication dates and relevance have not yet been verified.",
-                            "Solo link da verificare. Date di pubblicazione e pertinenza non sono state ancora verificate."),
+                    Text = T($"Read {result.Pages.Count} distinct excerpts from {result.AttemptedPages} attempts. Duplicates: {result.DuplicateExcerpts}. Unreadable pages: {result.UnreadablePages}. Unavailable domains: {result.UnavailableHosts}. Publication dates not verified.",
+                        $"Letti {result.Pages.Count} estratti distinti su {result.AttemptedPages} tentativi. Duplicati: {result.DuplicateExcerpts}. Pagine illeggibili: {result.UnreadablePages}. Domini non disponibili: {result.UnavailableHosts}. Date di pubblicazione non verificate."),
                     TextWrapping = TextWrapping.Wrap
                 });
-                var source = new ComboBox
+                foreach (GoalResearchPage page in result.Pages)
                 {
-                    PlaceholderText = T("Choose one link to read", "Scegli un link da leggere")
-                };
-                AutomationProperties.SetAutomationId(source, "Workflows_PublicSearch_PageChoice");
-                foreach (GoalResearchLead lead in result.Leads)
-                {
-                    source.Items.Add(new ComboBoxItem { Content = lead.Url, Tag = lead.Url });
-                    links.Children.Add(new TextBlock
+                    evidence.Children.Add(new TextBlock
                     {
-                        Text = lead.Title + "\n" + lead.Url + "\n" + lead.Snippet,
+                        Text = page.Title + "\n" + page.Url + "\n"
+                            + T("Retrieved ", "Consultata il ") + page.RetrievedUtc.ToLocalTime().ToString("g")
+                            + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty)
+                            + "\n" + page.Excerpt,
                         TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
                     });
                 }
-                if (result.Leads.Count != 0) links.Children.Add(source);
                 var found = new ContentDialog
                 {
-                    Title = T("Public research candidates", "Link candidati per la ricerca"),
-                    Content = new ScrollViewer { Content = links, MaxHeight = 350 },
-                    PrimaryButtonText = result.Leads.Count == 0 ? string.Empty : T("Read selected page", "Leggi la pagina selezionata"),
-                    IsPrimaryButtonEnabled = false,
+                    Title = T("Collected source excerpts", "Estratti delle fonti raccolte"),
+                    Content = new ScrollViewer { Content = evidence, MaxHeight = 360 },
                     CloseButtonText = T("Close", "Chiudi"),
                     DefaultButton = ContentDialogButton.Close,
                     XamlRoot = XamlRoot
                 };
-                AutomationProperties.SetAutomationId(found, "Workflows_PublicSearch_ResultsDialog");
-                source.SelectionChanged += (_, _) => found.IsPrimaryButtonEnabled = source.SelectedItem != null;
-                if (await found.ShowAsync() == ContentDialogResult.Primary &&
-                    source.SelectedItem is ComboBoxItem { Tag: string selectedUrl })
-                    await ReadGoalPageAsync(result.ApprovedHost, selectedUrl);
+                AutomationProperties.SetAutomationId(found, "Workflows_PublicSearch_CollectedDialog");
+                await found.ShowAsync();
             }
             catch (OperationCanceledException)
-            { _status.Text = T("The search exceeded its time limit.", "La ricerca ha superato il tempo disponibile."); }
+            { _status.Text = T("Collection exceeded its time limit.", "La raccolta ha superato il tempo disponibile."); }
             catch (Exception ex)
-            { _status.Text = T("Public search did not complete: ", "La ricerca pubblica non è riuscita: ") + ex.Message; }
-        }
-
-        private async Task ReadGoalPageAsync(string approvedHost, string url)
-        {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-            var page = await WorkflowClient.Current.ReadGoalSourceAsync(
-                new GoalResearchPageRequest(approvedHost, url, ConfirmPageRead: true), deadline.Token);
-            var content = new StackPanel { Spacing = 8 };
-            content.Children.Add(new TextBlock { Text = page.Url, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap });
-            content.Children.Add(new TextBlock
-            {
-                Text = T("Fetched at ", "Consultata il ") + page.RetrievedUtc.ToLocalTime().ToString("g")
-                    + T(". Publication date not verified.", ". Data di pubblicazione non verificata.")
-                    + (page.Truncated ? T(" Excerpt shortened.", " Estratto abbreviato.") : string.Empty),
-                TextWrapping = TextWrapping.Wrap
-            });
-            content.Children.Add(new TextBlock { Text = page.Title + "\n\n" + page.Excerpt,
-                IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap });
-            var receipt = new ContentDialog
-            {
-                Title = T("Source excerpt", "Estratto della fonte"),
-                Content = new ScrollViewer { Content = content, MaxHeight = 360 },
-                CloseButtonText = T("Close", "Chiudi"),
-                DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot
-            };
-            AutomationProperties.SetAutomationId(receipt, "Workflows_PublicSearch_PageResultDialog");
-            await receipt.ShowAsync();
+            { _status.Text = T("Source collection did not complete: ", "La raccolta di fonti non è riuscita: ") + ex.Message; }
         }
 
         private async Task RefreshAsync()

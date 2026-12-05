@@ -57,5 +57,28 @@ internal static class GoalResearchEndpoints
             catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or InvalidDataException)
             { return Results.Json(new { error = "The approved page could not be read as text without following redirects." }, statusCode: 503); }
         }).RequireDesktopOwner();
+
+        app.MapPost("/api/v1/workflows/goal-research/collect", async (GoalResearchBatchRequest request,
+            WebSearchService web, InternetSettingsService internet, LocalRuntimeService runtime,
+            HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!internet.GetEnabled())
+                return Results.Conflict(new { error = "PaRuX Internet access is off." });
+            try
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runtime.GamingCancellationToken, internet.SwitchOffToken);
+                linked.CancelAfter(TimeSpan.FromSeconds(90));
+                var result = await GoalResearchBatch.RunAsync(request, web.SearchAsync, web.ReadApprovedGoalPageAsync, linked.Token).ConfigureAwait(false);
+                linked.Token.ThrowIfCancellationRequested();
+                return Results.Ok(result);
+            }
+            catch (InvalidGoalResearchRequestException ex)
+            { return Results.BadRequest(new { error = ex.Message }); }
+            catch (InternetAccessDisabledException)
+            { return Results.Conflict(new { error = "Internet was switched off during collection." }); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            { return Results.Conflict(new { error = "Collection stopped due to its time limit, Gaming or Internet settings." }); }
+        }).RequireDesktopOwner();
     }
 }

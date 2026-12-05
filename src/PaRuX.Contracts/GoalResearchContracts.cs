@@ -14,3 +14,12 @@ public sealed record GoalResearchPageRequest(string ApprovedHost, string Url, bo
 
 /// <summary>Observed page text only. RetrievedUtc is not a publication date.</summary>
 public sealed record GoalResearchPage(string Url, string Title, string Excerpt, bool Truncated, DateTimeOffset RetrievedUtc);
+
+/// <summary>Exact outward-facing parameters of a research run. Never carries the private goal.</summary>
+public sealed record GoalResearchScope(string SearchPhrase, IReadOnlyList<string> ApprovedHosts, int MaxPages);
+
+/// <summary>Immediate execution after review. Recurring jobs must use a saved owner-approved revision, not this flag.</summary>
+public sealed record GoalResearchBatchRequest(GoalResearchScope Scope, bool ConfirmScopedRead);
+
+public sealed record GoalResearchBatchResult(IReadOnlyList<GoalResearchPage> Pages, int AttemptedPages,
+    int DuplicateExcerpts, int UnavailableHosts, int UnreadablePages);

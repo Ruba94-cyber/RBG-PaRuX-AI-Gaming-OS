@@ -17,6 +17,20 @@ automation trigger store and the existing permission and Gaming controls.
 | PRX-AUTO-003 | Run an editable version on demand and optionally on an owner-approved schedule. Persist one run per trigger, bounded outputs and sourced predecessor evidence; make Stop, deadline, retry, pause for Gaming and interrupted run recovery visible. No email, posting, filesystem mutation, shell or desktop automation from the generated read-only template. | MISSING for this product path: existing scheduled actions create individual tasks, not saved workflow runs |
 | PRX-AUTO-004 | Validate the read-only example end to end: scan user-approved public sources for 3D-print trends, deduplicate, produce and rank ten proposals when evidence supports them, cite source links/dates and separate observations from predictions. Verify a second real run that researches public trends and produces social drafts, never publishing them. Reuse the same contract with authorized project material for a test-priority digest and with mod release notes for a compatibility digest. Prove real tool failure/no-source states, offline local execution, exact runtime selection on two model profiles, and WinUI accessibility. | NOT RUN |
 
+Standing scope and Android: approve a saved, versioned scope once: outward
+query, permitted hosts, page and runtime budgets, schedule, output location
+and allowed read-only actions. Subsequent scheduled runs collect within
+that same scope without asking per link or per run; changing the scope
+requires a new approval. Paired Android can prepare the workflow, review
+its scope, manage the schedule and pause/stop a run, and read results and
+sources, according to the paired principal's privileges. Existing viewers
+do not gain execution authority; a permitted operator can work with an
+approved scope, not expand it silently. Scope changes must be owner-approved,
+not inferred from a web page. The paired PC runs local inference without
+requiring the Android app to stay open. The current bounded batch is a
+manual trial of the execution path, not standing authorization or a
+recurring scheduler.
+
 Research quality gate: require a focused question, period and locale where
 relevant; prioritize original, dated, relevant sources; retain the exact
 link and supporting excerpt per observation. Treat retrieval time as

@@ -1,3 +1,15 @@
+## 2026-12-05 — Goal research trial removes per-link approvals
+
+The Desktop trial accepts a single reviewed public phrase, allowed host set
+and attempt cap, then automatically queries each host and reads matching
+pages within that scope. Host queues alternate; identical excerpts do not
+count twice; failures are reported without filling the result from unrelated
+sources. The run is bounded by the existing Internet/Gaming controls and a
+deadline. All 18 scoped Linux checks passed in five runs using in-memory
+search/HTTP fixtures; the endpoint compiled with adapters and UI wiring was
+parsed. Recurring approved-scope storage, Android management, live providers,
+publication dates and model inference were not exercised.
+
 ## 2026-12-05 — Reviewed single-page research excerpt
 
 From discovery, the Desktop owner can select and confirm an exact HTTPS

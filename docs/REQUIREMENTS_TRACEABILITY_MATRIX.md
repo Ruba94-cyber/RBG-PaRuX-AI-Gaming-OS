@@ -6,6 +6,7 @@
 | PRX-AUTO-002 | Local worker request and Smart Router | Same role, different goal complexity with compatible inert candidates; check exact real runtime separately | PASS for five managed cases; actual model load, runtime receipts and Windows NOT RUN |
 | PRX-AUTO-003 | Immutable workflow version and scheduling | Exact revision, explicit subscription, one persisted run per trigger, Stop and Gaming pause | NOT RUN; goal automation scheduling not wired |
 | PRX-AUTO-004 | Authorized evidence and draft output | Public trend searches for 3D ideas and social drafts, source evidence, no automatic publication | NOT RUN; live source integration not wired to the preview |
+| PRX-AUTO-005 | Paired Android draft, approved-scope management, run controls and result/evidence UI | Exercise viewer, permitted operator and owner scope changes on physically paired Android; PC runs while phone app is closed | NOT RUN; Android automation UI not yet wired |
 
 # Requirements traceability matrix
 

@@ -62,7 +62,7 @@ internal static class GoalResearchDiscovery
             && string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool TryNormalizeHost(string? raw, out string host)
+    internal static bool TryNormalizeHost(string? raw, out string host)
     {
         host = string.Empty;
         if (raw is not { Length: > 0 and <= 253 } || Uri.CheckHostName(raw) != UriHostNameType.Dns
