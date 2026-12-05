@@ -269,6 +269,62 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Assert.Equal(1, attempts);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Transient_io_admission_gets_one_delayed_retry_per_burst(bool stillUnavailable)
+    {
+        int attempts = 0;
+        using var watcher = NewAcknowledgedWatcher(_ =>
+        {
+            attempts++;
+            if (attempts == 1 || (attempts == 2 && stillUnavailable)) throw new IOException("fixture read unavailable");
+            return WatchedFolderStart.Started;
+        });
+        var (change, timer) = Watch(watcher);
+        change("first.txt");
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        Assert.Equal(1, attempts);
+        _clock.Advance(299);
+        timer.DeliverQueued();
+        Assert.Equal(1, attempts);
+        _clock.Advance(1);
+        timer.DeliverQueued();
+        Assert.Equal(2, attempts);
+        _clock.Advance(1000);
+        timer.DeliverQueued();
+        Assert.Equal(2, attempts);
+        change("second.txt");
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        Assert.Equal(3, attempts);
+    }
+
+    [Fact]
+    public void Failure_from_old_admission_does_not_delay_a_new_burst()
+    {
+        Action<string>? changeDuring = null;
+        int attempts = 0;
+        using var watcher = NewAcknowledgedWatcher(_ =>
+        {
+            if (++attempts == 1)
+            {
+                changeDuring!("fresh.txt");
+                throw new IOException("fixture read unavailable");
+            }
+            return WatchedFolderStart.Started;
+        });
+        var (change, timer) = Watch(watcher);
+        changeDuring = change;
+        change("first.txt");
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        Assert.Equal(2, attempts);
+    }
+
     [Fact]
     public void Rename_into_an_ignored_name_reconciles_the_original_document_once()
     {

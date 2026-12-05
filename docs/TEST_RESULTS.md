@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-05: bounded retry for watched-folder indexing admission
+
+- Watching a RAG source now preserves its pending change for one delayed retry when scheduling fails with an I/O exception. A newer change keeps its own quiet window; permanent refusals do not poll. The retry uses the usual Gaming Mode check.
+- Isolated Linux source-linked Release suite: baseline 33 PASS / 2 FAIL; fixed 35 PASS / 0 FAIL on each of five executions. Fixture exercises the production watcher and timer logic with controlled admission outcomes. Native Windows, real database recovery, and a full Core HTTP run remain NOT RUN.
+
 ## 2026-12-05: recheck the selected MSI before each acceptance operation
 
 - PRX-PKG-001: acceptance remeasures the specific MSI once before each installer dispatch, using the size and SHA-256 of the same stream, and retains the end-of-run checks. Stops that operation if the package no longer matches. No continuous native handle guarantee is implied.

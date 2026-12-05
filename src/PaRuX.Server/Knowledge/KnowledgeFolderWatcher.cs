@@ -135,6 +135,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         public long LastChange;
         public long? Deferred;
         public bool Admitting;
+        public bool RetriedIoAdmission;
         public void Dispose()
         {
             try { Watcher.Dispose(); }
@@ -331,6 +332,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         {
             if (!IsCurrent(sourceId, entry)) return;
             entry.Pending = new();
+            entry.RetriedIoAdmission = false;
             entry.LastChange = _time.GetTimestamp();
             Arm(entry, Remaining(entry));
         }
@@ -417,8 +419,10 @@ public sealed class KnowledgeFolderWatcher : IDisposable
             entry.Deferred = null;
         }
         WatchedFolderStart outcome = WatchedFolderStart.Rejected;
+        bool admissionIoFailed = false;
         try { outcome = _reindex(sourceId); }
-        catch (Exception) { /* the next change retries; a failed start must never kill the timer thread */ }
+        catch (IOException) { admissionIoFailed = true; }
+        catch (Exception) { /* a failed start must never kill the timer thread */ }
 
         lock (_gate)
         {
@@ -430,7 +434,17 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                 // Keep the burst until a fresh scan is admitted.
                 entry.Deferred = _time.GetTimestamp();
             }
-            else if (ReferenceEquals(entry.Pending, burst)) entry.Pending = null;
+            else if (ReferenceEquals(entry.Pending, burst))
+            {
+                if (admissionIoFailed && !entry.RetriedIoAdmission)
+                {
+                    // A temporarily unreadable manifest or share must not lose the
+                    // change. Retry once, on the ordinary gaming-aware timer.
+                    entry.RetriedIoAdmission = true;
+                    entry.Deferred = _time.GetTimestamp();
+                }
+                else entry.Pending = null;
+            }
             // Do not erase an event delivered while the admission ran, and
             // restore its timer if a queued callback found us still admitting.
             if (entry.Pending != null) Arm(entry, Remaining(entry));
