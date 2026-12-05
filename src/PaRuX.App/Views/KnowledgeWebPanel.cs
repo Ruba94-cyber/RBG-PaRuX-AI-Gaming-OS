@@ -483,9 +483,12 @@ internal sealed class KnowledgeWebPanel : StackPanel
                     }
                     catch (KnowledgeWebException ex)
                     {
-                        _watchStatus.Text = ex.Code == "watch_refused"
-                            ? T("This folder cannot be watched (it is missing, or holds private application data or credentials).", "Questa cartella non può essere monitorata (manca, oppure contiene dati privati di applicazioni o credenziali).")
-                            : ex.Message;
+                        _watchStatus.Text = ex.Code switch
+                        {
+                            "watch_refused" => T("This folder cannot be watched (it is missing, or holds private application data or credentials).", "Questa cartella non può essere monitorata (manca, oppure contiene dati privati di applicazioni o credenziali)."),
+                            "watch_settings_unavailable" => WatchSettingsUnavailableText(),
+                            _ => ex.Message
+                        };
                     }
                     catch (Exception)
                     {
@@ -506,6 +509,11 @@ internal sealed class KnowledgeWebPanel : StackPanel
                 initial = false;
             }
         }
+        catch (KnowledgeWebException ex) when (ex.Code == "watch_settings_unavailable")
+        {
+            _watchList.Children.Clear();
+            _watchStatus.Text = WatchSettingsUnavailableText();
+        }
         catch (Exception ex)
         {
             _watchList.Children.Clear();
@@ -513,4 +521,8 @@ internal sealed class KnowledgeWebPanel : StackPanel
             Log.Write("KnowledgeWebPanel watch list failed: " + ex.GetType().Name);
         }
     }
+
+    private string WatchSettingsUnavailableText() => T(
+        "Saved monitoring settings are unavailable. Existing choices were not reset. Check access to PaRuX settings, then retry.",
+        "Le impostazioni di monitoraggio salvate non sono disponibili. Le scelte esistenti non sono state azzerate. Verifica l’accesso alle impostazioni di PaRuX e riprova.");
 }

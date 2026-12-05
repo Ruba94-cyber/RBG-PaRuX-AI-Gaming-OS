@@ -1383,11 +1383,13 @@ PaRuX.Server.Knowledge.KnowledgeWebWatchEndpoints.MapKnowledgeWebWatchEndpoints(
 PaRuX.Server.Automation.AgentFlowEndpoints.MapAgentFlowEndpoints(app);
 PaRuX.Server.Meetings.MeetingEndpoints.MapMeetingEndpoints(app);
 PaRuX.Server.Knowledge.WebKnowledgeSources.Shared = app.Services.GetRequiredService<PaRuX.Server.Knowledge.WebKnowledgeSources>();
-var (restoredFolderWatches, unavailableFolderWatches) = PaRuX.Server.Knowledge.KnowledgeWebWatchEndpoints.RestoreWatchers(
+var (restoredFolderWatches, unavailableFolderWatches, watchSettingsUnavailable) = PaRuX.Server.Knowledge.KnowledgeWebWatchEndpoints.RestoreWatchers(
     app.Services.GetRequiredService<RagStore>(),
     app.Services.GetRequiredService<PaRuX.Server.Knowledge.KnowledgeFolderWatcher>(),
     app.Services.GetRequiredService<PaRuX.Server.Knowledge.WatchedFolderStore>());
-if (unavailableFolderWatches != 0)
+if (watchSettingsUnavailable)
+    app.Logger.LogWarning("Document folder monitoring: saved choices could not be read and were not changed.");
+else if (unavailableFolderWatches != 0)
     app.Logger.LogWarning("Document folder monitoring: {RestoredCount} restored, {UnavailableCount} unavailable. Saved choices were kept.",
         restoredFolderWatches, unavailableFolderWatches);
 PaRuX.Server.Knowledge.KnowledgeContextProvider.Current = app.Services.GetRequiredService<PaRuX.Server.Knowledge.KnowledgeJobService>();
@@ -1400,7 +1402,7 @@ app.MapDelete("/api/v1/rag/sources/{id}", (string id, PaRuX.Server.Knowledge.Kno
     // A website source also owns the text files PaRuX saved for it: edited copies are kept.
     if (!web.Remove(id)) knowledgeJobs.UnregisterSource(id);
     watcher.Unwatch(id);
-    watched.Set(id, false);
+    watched.ForgetRemovedSource(id);
     return Results.NoContent();
 })).RequireDesktopOwner();
 

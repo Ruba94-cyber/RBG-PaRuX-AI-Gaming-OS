@@ -77,45 +77,56 @@ public static class KnowledgeWebWatchEndpoints
             {
                 if (!web.Remove(id)) return Results.NotFound(new { error = "Web source not found." });
                 watcher.Unwatch(id);
-                watched.Set(id, false);
+                watched.ForgetRemovedSource(id);
                 return Results.NoContent();
             });
         }).RequireDesktopOwner();
 
-        app.MapGet("/api/v1/knowledge/watched", (WatchedFolderStore watched) => Results.Ok(watched.Get().OrderBy(i => i, StringComparer.Ordinal))).RequireDesktopOwner();
+        app.MapGet("/api/v1/knowledge/watched", (WatchedFolderStore watched) => ReadWatchSettings(() =>
+            Results.Ok(watched.Get().OrderBy(i => i, StringComparer.Ordinal)))).RequireDesktopOwner();
 
         // Preserve the saved-preferences endpoint for older desktop clients.
         app.MapGet("/api/v1/knowledge/watched/status", (WatchedFolderStore watched, KnowledgeFolderWatcher watcher) =>
-            Results.Ok(watcher.SnapshotConfiguredStatus(watched.Get()))).RequireDesktopOwner();
+            ReadWatchSettings(() => Results.Ok(watcher.SnapshotConfiguredStatus(watched.Get())))).RequireDesktopOwner();
 
         app.MapPost("/api/v1/knowledge/sources/{id}/watch", (string id, WatchFolderRequest request, RagStore rag,
-            KnowledgeFolderWatcher watcher, WatchedFolderStore watched) =>
+            KnowledgeFolderWatcher watcher, WatchedFolderStore watched) => ReadWatchSettings(() =>
         {
+            if (request is null) return Results.BadRequest();
             PaRuX.Contracts.RagSourceDto? source = rag.ListSources().FirstOrDefault(s => s.Id == id);
             if (source == null) return Results.NotFound(new { error = "RAG source not found" });
-            if (!request.Enabled)
+            SensitiveVerdict refusal = SensitiveVerdict.Allowed;
+            if (!watched.Apply(id, request.Enabled, () => watcher.IsWatching(id),
+                () => watcher.Watch(id, source.FolderPath, request.ConsentBroad, out refusal), () => watcher.Unwatch(id)))
             {
-                watcher.Unwatch(id);
-                watched.Set(id, false);
-                return Results.Ok(new { watching = false });
-            }
-            if (!watcher.Watch(id, source.FolderPath, request.ConsentBroad))
-            {
-                if (watcher.LastRefusal == SensitiveVerdict.NeedsConsent)
+                if (refusal == SensitiveVerdict.NeedsConsent)
                     return Results.Json(new { error = "This folder is broad or holds application data. Confirm to keep it up to date.", code = "consent_required" },
                         statusCode: StatusCodes.Status409Conflict);
                 return Results.Json(new { error = "This folder cannot be watched (missing, private application data or credentials).", code = "watch_refused" },
                     statusCode: StatusCodes.Status403Forbidden);
             }
-            watched.Set(id, true);
             return Results.Ok(new { watching = watcher.IsWatching(id) });
-        }).RequireDesktopOwner();
+        })).RequireDesktopOwner();
+    }
+
+    private static IResult ReadWatchSettings(Func<IResult> action)
+    {
+        try { return action(); }
+        catch (WatchedFolderSettingsUnavailableException ex)
+        {
+            return Results.Json(new { error = ex.Message, code = "watch_settings_unavailable" },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     /// <summary>Re-creates the watchers the person turned on, once at start.</summary>
-    public static (int restored, int unavailable) RestoreWatchers(RagStore rag, KnowledgeFolderWatcher watcher, WatchedFolderStore watched)
+    public static (int restored, int unavailable, bool settingsUnavailable) RestoreWatchers(RagStore rag, KnowledgeFolderWatcher watcher, WatchedFolderStore watched)
     {
-        IReadOnlySet<string> ids = watched.Get();
-        return ids.Count == 0 ? (0, 0) : watcher.RestoreConfigured(rag.ListSources(), ids);
+        IReadOnlySet<string> ids;
+        try { ids = watched.Get(); }
+        catch (WatchedFolderSettingsUnavailableException) { return (0, 0, true); }
+        if (ids.Count == 0) return (0, 0, false);
+        var (restored, unavailable) = watcher.RestoreConfigured(rag.ListSources(), ids);
+        return (restored, unavailable, false);
     }
 }

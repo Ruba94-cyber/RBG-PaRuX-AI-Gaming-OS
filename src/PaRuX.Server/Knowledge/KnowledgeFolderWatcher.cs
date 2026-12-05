@@ -3,39 +3,115 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server.Knowledge;
 
+internal sealed class WatchedFolderSettingsUnavailableException() :
+    IOException("Saved folder monitoring preferences are unavailable.");
+
 /// <summary>The source ids the person asked PaRuX to keep up to date. Stored beside the knowledge settings.</summary>
 public sealed class WatchedFolderStore
 {
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    private const int MaxBytes = 1024 * 1024;
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, MaxDepth = 4 };
     private readonly string _path;
     private readonly object _gate = new();
 
-    public WatchedFolderStore(string? path = null) => _path = path ?? PaRuXDataRoot.Combine("knowledge", "watched-folders.json");
+    public WatchedFolderStore(string? path = null) =>
+        _path = Path.GetFullPath(path ?? PaRuXDataRoot.Combine("knowledge", "watched-folders.json"));
 
     public IReadOnlySet<string> Get()
     {
-        lock (_gate)
+        lock (_gate) return Read();
+    }
+
+    private HashSet<string> Read()
+    {
+        try
         {
-            try
-            {
-                return File.Exists(_path)
-                    ? JsonSerializer.Deserialize<List<string>>(File.ReadAllText(_path), Json)?.ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>()
-                    : new HashSet<string>();
-            }
-            catch (Exception ex) when (ex is IOException or JsonException) { return new HashSet<string>(); }
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(_path); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            { return new(StringComparer.Ordinal); }
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                throw new WatchedFolderSettingsUnavailableException();
+            using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            long length = stream.Length;
+            if (length is <= 0 or > MaxBytes) throw new WatchedFolderSettingsUnavailableException();
+            byte[] bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1) throw new WatchedFolderSettingsUnavailableException();
+            ReadOnlySpan<byte> data = bytes;
+            if (data.StartsWith(new byte[] { 0xef, 0xbb, 0xbf })) data = data[3..];
+            var ids = JsonSerializer.Deserialize<List<string>>(data, Json);
+            if (ids is null || ids.Any(string.IsNullOrWhiteSpace))
+                throw new WatchedFolderSettingsUnavailableException();
+            return ids.ToHashSet(StringComparer.Ordinal);
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        { throw new WatchedFolderSettingsUnavailableException(); }
     }
 
     public void Set(string sourceId, bool watched)
     {
+        lock (_gate) SaveIfChanged(Read(), sourceId, watched);
+    }
+
+    internal bool Apply(string sourceId, bool watched, Func<bool> isActive, Func<bool> enable, Action disable)
+    {
         lock (_gate)
         {
-            HashSet<string> ids = Get().ToHashSet(StringComparer.Ordinal);
-            if (!(watched ? ids.Add(sourceId) : ids.Remove(sourceId))) return;
+            var ids = Read(); // Never change a listener if saved choices cannot be read.
+            if (!watched)
+            {
+                SaveIfChanged(ids, sourceId, false);
+                disable();
+                return true;
+            }
+
+            bool wasActive = isActive();
+            if (!enable()) return false;
+            try { SaveIfChanged(ids, sourceId, true); }
+            catch (WatchedFolderSettingsUnavailableException)
+            {
+                if (!wasActive) disable();
+                throw;
+            }
+            return true;
+        }
+    }
+
+    internal void ForgetRemovedSource(string sourceId)
+    {
+        // Source removal is independent from preferences. Keep unavailable bytes
+        // intact; its old ID is ignored at startup because the source is gone.
+        try { Set(sourceId, false); }
+        catch (WatchedFolderSettingsUnavailableException) { }
+    }
+
+    private void SaveIfChanged(HashSet<string> ids, string sourceId, bool watched)
+    {
+        if (!(watched ? ids.Add(sourceId) : ids.Remove(sourceId))) return;
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(ids.OrderBy(i => i, StringComparer.Ordinal).ToList(), Json);
+        if (bytes.Length > MaxBytes) throw new WatchedFolderSettingsUnavailableException();
+        string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        bool created = false;
+        try
+        {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            string temp = _path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(ids.OrderBy(i => i, StringComparer.Ordinal).ToList(), Json));
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
             File.Move(temp, _path, overwrite: true);
+            created = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new WatchedFolderSettingsUnavailableException(); }
+        finally
+        {
+            if (created)
+                try { File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 }
@@ -107,23 +183,23 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                 .Select(id => new WatchedFolderStatusDto(id, _entries.ContainsKey(id))).ToArray();
     }
 
-    /// <summary>What a refused <see cref="Watch"/> was refused for, so the caller can ask for consent instead of failing.</summary>
-    public SensitiveVerdict LastRefusal { get; private set; } = SensitiveVerdict.Allowed;
-
     /// <summary>
     /// Starts watching. False when the folder is missing, blocked as sensitive, inside PaRuX's own data, or broad/risky
     /// (a whole drive or profile, application data) without <paramref name="consentBroad"/>.
     /// </summary>
-    public bool Watch(string sourceId, string folder, bool consentBroad = false)
+    public bool Watch(string sourceId, string folder, bool consentBroad = false) =>
+        Watch(sourceId, folder, consentBroad, out _);
+
+    internal bool Watch(string sourceId, string folder, bool consentBroad, out SensitiveVerdict refusal)
     {
-        LastRefusal = SensitiveVerdict.Allowed;
+        refusal = SensitiveVerdict.Allowed;
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return false;
         string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        if (IsInsideDataRoot(full)) { LastRefusal = SensitiveVerdict.Blocked; return false; }
+        if (IsInsideDataRoot(full)) { refusal = SensitiveVerdict.Blocked; return false; }
         SensitiveVerdict verdict = SensitivePathPolicy.EvaluateFolder(full).Verdict;
         if (verdict == SensitiveVerdict.Blocked || (verdict == SensitiveVerdict.NeedsConsent && !consentBroad))
         {
-            LastRefusal = verdict;
+            refusal = verdict;
             return false;
         }
         lock (_gate)

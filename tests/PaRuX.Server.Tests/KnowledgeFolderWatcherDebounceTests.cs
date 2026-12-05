@@ -373,6 +373,89 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Assert.Single(_calls);
     }
 
+    [Theory]
+    [InlineData("{ broken json")]
+    [InlineData("null")]
+    [InlineData("[null]")]
+    public void An_unavailable_preferences_file_is_not_empty_and_cannot_be_overwritten(string contents)
+    {
+        string path = Path.Combine(_root.FullName, "watched.json");
+        File.WriteAllText(path, contents);
+        var preferences = new WatchedFolderStore(path);
+
+        Assert.ThrowsAny<IOException>(() => preferences.Get());
+        Assert.ThrowsAny<IOException>(() => preferences.Set("new-source", true));
+        Assert.Equal(contents, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Missing_preferences_are_empty_but_an_occupied_path_is_unavailable()
+    {
+        string path = Path.Combine(_root.FullName, "watched.json");
+        var preferences = new WatchedFolderStore(path);
+        Assert.Empty(preferences.Get());
+        Directory.CreateDirectory(path);
+
+        Assert.ThrowsAny<IOException>(() => preferences.Get());
+        Assert.ThrowsAny<IOException>(() => preferences.Set("new-source", true));
+        Assert.True(Directory.Exists(path));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Denied_preference_update_never_changes_the_runtime_when_saved_state_is_unreadable(bool enabling)
+    {
+        string path = Path.Combine(_root.FullName, "watched.json");
+        File.WriteAllText(path, "old unreadable state");
+        var preferences = new WatchedFolderStore(path);
+        using var watcher = NewWatcher();
+        Watch(watcher);
+
+        Assert.Throws<WatchedFolderSettingsUnavailableException>(() => preferences.Apply("source", enabling,
+            () => watcher.IsWatching("source"), () => throw new InvalidOperationException("must not enable"),
+            () => watcher.Unwatch("source")));
+
+        Assert.True(watcher.IsWatching("source"));
+        Assert.Equal("old unreadable state", File.ReadAllText(path));
+        preferences.ForgetRemovedSource("source");
+        Assert.Equal("old unreadable state", File.ReadAllText(path));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_failed_preference_write_retires_only_a_new_listener(bool wasActive)
+    {
+        string path = Path.Combine(_root.FullName, "watched.json");
+        var preferences = new WatchedFolderStore(path);
+        using var watcher = NewWatcher();
+        if (wasActive) Watch(watcher);
+
+        Assert.Throws<WatchedFolderSettingsUnavailableException>(() => preferences.Apply("source", true,
+            () => watcher.IsWatching("source"), () =>
+            {
+                Directory.CreateDirectory(path); // Occupy destination after preference preflight.
+                Watch(watcher);
+                return true;
+            }, () => watcher.Unwatch("source")));
+
+        Assert.Equal(wasActive, watcher.IsWatching("source"));
+        Assert.True(Directory.Exists(path));
+        Assert.Empty(Directory.GetFiles(_root.FullName, "watched.json.*.tmp"));
+    }
+
+    [Fact]
+    public void Oversized_preferences_are_preserved()
+    {
+        string path = Path.Combine(_root.FullName, "watched.json");
+        File.WriteAllText(path, new string(' ', 1024 * 1024 + 1));
+        var preferences = new WatchedFolderStore(path);
+        Assert.Throws<WatchedFolderSettingsUnavailableException>(() => preferences.Get());
+        Assert.Throws<WatchedFolderSettingsUnavailableException>(() => preferences.Set("source", true));
+        Assert.Equal(1024 * 1024 + 1L, new FileInfo(path).Length);
+    }
+
     [Fact]
     public void Runtime_status_keeps_saved_preference_separate_from_active_registration()
     {
