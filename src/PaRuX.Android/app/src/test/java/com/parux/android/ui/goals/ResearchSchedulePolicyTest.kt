@@ -58,7 +58,7 @@ class ResearchSchedulePolicyTest {
               },
               "lastCollection": {"runId":"run","savedUtc":"2026-12-05T13:02:00Z","result":{
                 "pages":[{"url":"https://one.example.com/source","title":"Article","excerpt":"Observed","truncated":false,
-                  "retrievedUtc":"2026-12-05T13:01:00Z"}],
+                  "retrievedUtc":"2026-12-05T13:01:00Z","declaredPublication":{"value":"2026-12-01","precision":"date"}}],
                 "attemptedPages":1,"duplicateExcerpts":0,"unavailableHosts":0,"unreadablePages":0
               }}
             }
@@ -67,6 +67,8 @@ class ResearchSchedulePolicyTest {
         assertFalse(decoded.overview.canChangeSchedule)
         assertEquals("abc", decoded.overview.schedule.approval.revision)
         assertEquals("Observed", decoded.lastCollection?.result?.pages?.single()?.excerpt)
+        assertEquals("2026-12-01", decoded.lastCollection?.result?.pages?.single()?.declaredPublication?.value)
+        assertEquals("2026-12-05T13:01:00Z", decoded.lastCollection?.result?.pages?.single()?.retrievedUtc)
     }
 
     @Test fun writeContractCannotCarryNewQueryHostsOrCadence() {

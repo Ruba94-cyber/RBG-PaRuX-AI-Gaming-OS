@@ -250,7 +250,7 @@ namespace PaRuX.Views
                         Text = page.Title + "\n" + page.Url + "\n"
                             + T("Retrieved ", "Consultata il ") + page.RetrievedUtc.ToLocalTime().ToString("g")
                             + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty)
-                            + "\n" + page.Excerpt,
+                            + "\n" + PublicationCaption(page) + "\n" + page.Excerpt,
                         TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
                     });
                 }
@@ -343,7 +343,8 @@ namespace PaRuX.Views
                     foreach (var page in collection.Result.Pages)
                         Add(page.Title + "\n" + page.Url + "\n" + T("Retrieved ", "Consultata il ")
                             + page.RetrievedUtc.ToLocalTime().ToString("g")
-                            + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty) + "\n" + page.Excerpt);
+                            + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty)
+                            + "\n" + PublicationCaption(page) + "\n" + page.Excerpt);
                 }
                 var review = new ContentDialog
                 {
@@ -460,6 +461,16 @@ namespace PaRuX.Views
                 throw new InvalidOperationException(T("Phone access could not be confirmed.", "Impossibile confermare l’accesso del telefono."));
             _status.Text = id is null ? T("Phone access removed.", "Accesso del telefono rimosso.")
                 : T("Research schedule shared with the selected phone.", "Ricerca condivisa con il telefono selezionato.");
+        }
+
+        private static string PublicationCaption(GoalResearchPage page)
+        {
+            if (page.DeclaredPublication is not { } publication)
+                return T("Publication date not declared or ambiguous.", "Data di pubblicazione non dichiarata o ambigua.");
+            string value = publication.Value;
+            if (publication.Precision == "instant" && DateTimeOffset.TryParse(value, out var instant))
+                value = instant.ToLocalTime().ToString("g");
+            return T("Publication date declared by source (unverified): ", "Data dichiarata dalla fonte (non verificata): ") + value;
         }
 
         private static string ScheduleState(GoalResearchScheduleOverview overview) =>

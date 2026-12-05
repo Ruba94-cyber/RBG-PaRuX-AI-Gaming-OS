@@ -645,7 +645,7 @@
     <string name="research_schedule_result_failed">Last run: no usable result.</string>
     <string name="research_schedule_result_interrupted">Last run: interrupted.</string>
     <string name="research_schedule_sources">Last saved source observation: %1$s</string>
-    <string name="research_schedule_retrieved">Retrieved %1$s (publication date not verified)</string>
+    <string name="research_schedule_retrieved">Retrieved %1$s</string>
     <string name="research_schedule_truncated">Shortened excerpt</string>
     <string name="research_schedule_change_unknown">Could not confirm the change. Refresh before trying again.</string>
     <string name="research_schedule_older_core">Update PaRuX on the PC to use scheduled research here.</string>
@@ -654,4 +654,6 @@
     <string name="research_schedule_stop">Stop current research</string>
     <string name="research_schedule_stop_requested">Stop requested; waiting for the PC to finish. The schedule is unchanged.</string>
     <string name="research_schedule_check_run">Check run status</string>
+    <string name="research_schedule_publication_declared">Publication date declared by source (unverified): %1$s</string>
+    <string name="research_schedule_publication_unknown">Publication date not declared or ambiguous.</string>
 </resources>

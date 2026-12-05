@@ -22,7 +22,7 @@ public sealed class GoalResearchPageTests
     {
         Uri approved = GoalResearchDiscovery.ApprovePage(new("source.example.com", "https://source.example.com/story", true));
         using var handler = new StaticResponse(HttpStatusCode.OK, new StringContent(
-            "<html><title>Release notes</title><article><p>" + new string('s', 2600) + "</p></article></html>",
+            "<html><head><title>Release notes</title><meta property='article:published_time' content='2002-03-04'></head><article><p>" + new string('s', 2600) + "</p></article></html>",
             Encoding.UTF8, "text/html"));
         using var client = new HttpClient(handler);
         GoalResearchPage page = await GoalResearchPageTransport.ReadAsync(client, approved,
@@ -32,6 +32,8 @@ public sealed class GoalResearchPageTests
         Assert.Equal(HttpMethod.Get, handler.Method);
         Assert.Equal(approved.AbsoluteUri, page.Url);
         Assert.Equal("Release notes", page.Title);
+        Assert.Equal("2002-03-04", page.DeclaredPublication?.Value);
+        Assert.True(page.RetrievedUtc.Year > 2002);
         Assert.True(page.Truncated);
         Assert.True(page.Excerpt.Length <= GoalResearchPageTransport.MaximumExcerptCharacters);
     }

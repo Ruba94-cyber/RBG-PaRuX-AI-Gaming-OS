@@ -299,6 +299,27 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         Assert.False(other.MustStop);
     }
 
+    [Fact]
+    public void Publication_not_valid_at_retrieval_cannot_be_saved_as_evidence()
+    {
+        var revision = Approve().Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Open().TryClaim(revision)!;
+        var collection = Collection();
+        var page = Assert.Single(collection.Pages);
+        Assert.Throws<InvalidOperationException>(() => run.TrySaveCollection(collection with
+        {
+            Pages = [page with { DeclaredPublication = new("2026-12-06", "date") }]
+        }));
+        Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
+        var older = new GoalResearchDeclaredPublication("2026-12-01", "date");
+        Assert.True(run.TrySaveCollection(collection with { Pages = [page with { DeclaredPublication = older }] }));
+        var saved = Assert.Single(Open().Read(revision)!.LastCollection!.Result.Pages);
+        Assert.Equal(older, saved.DeclaredPublication);
+        Assert.Equal(page.RetrievedUtc, saved.RetrievedUtc);
+    }
+
     private GoalResearchBatchResult Collection(string url = "https://one.example.com/article") =>
         new([new(url, "Article", "Observed excerpt.", false, _clock.Now)], 1, 0, 0, 0);
 

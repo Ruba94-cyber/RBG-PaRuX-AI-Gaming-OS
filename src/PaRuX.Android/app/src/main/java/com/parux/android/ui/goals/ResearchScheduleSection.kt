@@ -109,6 +109,10 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                                 Text(page.title.ifBlank { page.url }, style = MaterialTheme.typography.titleSmall)
                                 if (page.title.isNotBlank()) Text(page.url, style = MaterialTheme.typography.bodySmall)
                                 Text(stringResource(R.string.research_schedule_retrieved, localTime(page.retrievedUtc)))
+                                val publication = page.declaredPublication
+                                Text(if (publication == null) stringResource(R.string.research_schedule_publication_unknown)
+                                    else stringResource(R.string.research_schedule_publication_declared,
+                                        if (publication.precision == "instant") localTime(publication.value) else publication.value))
                                 if (page.truncated) Text(stringResource(R.string.research_schedule_truncated))
                                 Text(page.excerpt)
                             }

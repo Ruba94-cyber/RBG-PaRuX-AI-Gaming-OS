@@ -24,12 +24,16 @@ data class ResearchScheduleOverviewDto(
 data class MobileResearchScheduleDto(val schedule: ResearchScheduleOverviewDto, val canChangeSchedule: Boolean)
 
 @Serializable
+data class ResearchDeclaredPublicationDto(val value: String, val precision: String)
+
+@Serializable
 data class ResearchSchedulePageDto(
     val url: String,
     val title: String,
     val excerpt: String,
     val truncated: Boolean,
-    val retrievedUtc: String
+    val retrievedUtc: String,
+    val declaredPublication: ResearchDeclaredPublicationDto? = null
 )
 
 @Serializable

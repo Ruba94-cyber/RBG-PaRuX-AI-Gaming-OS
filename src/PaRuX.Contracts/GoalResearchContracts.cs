@@ -12,8 +12,12 @@ public sealed record GoalResearchDiscoveryResult(string ApprovedHost, DateTimeOf
 /// <summary>One reviewed candidate URL. Confirmation permits that GET only, not a redirect.</summary>
 public sealed record GoalResearchPageRequest(string ApprovedHost, string Url, bool ConfirmPageRead);
 
-/// <summary>Observed page text only. RetrievedUtc is not a publication date.</summary>
-public sealed record GoalResearchPage(string Url, string Title, string Excerpt, bool Truncated, DateTimeOffset RetrievedUtc);
+/// <summary>Date or UTC timestamp explicitly declared by the source, not a verified publication fact.</summary>
+public sealed record GoalResearchDeclaredPublication(string Value, string Precision);
+
+/// <summary>Observed page text. RetrievedUtc is never a substitute for the declared publication date.</summary>
+public sealed record GoalResearchPage(string Url, string Title, string Excerpt, bool Truncated, DateTimeOffset RetrievedUtc,
+    GoalResearchDeclaredPublication? DeclaredPublication = null);
 
 /// <summary>Exact outward-facing parameters of a research run. Never carries the private goal.</summary>
 public sealed record GoalResearchScope(string SearchPhrase, IReadOnlyList<string> ApprovedHosts, int MaxPages);

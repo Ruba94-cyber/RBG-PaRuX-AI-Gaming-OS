@@ -289,7 +289,8 @@ internal sealed class GoalResearchScheduleStore
                 || !scope.ApprovedHosts.Contains(url.IdnHost, StringComparer.Ordinal)
                 || page.Title is not { Length: <= GoalResearchPageTransport.MaximumTitleCharacters }
                 || page.Excerpt is not { Length: > 0 and <= GoalResearchPageTransport.MaximumExcerptCharacters }
-                || string.IsNullOrWhiteSpace(page.Excerpt) || page.RetrievedUtc == default)
+                || string.IsNullOrWhiteSpace(page.Excerpt) || page.RetrievedUtc == default
+                || page.DeclaredPublication is { } declared && GoalResearchPublicationMetadata.Parse(declared.Value, page.RetrievedUtc) != declared)
                 throw InvalidState();
             try { GoalResearchDiscovery.ApprovePage(new(url.IdnHost, page.Url, true)); }
             catch (InvalidGoalResearchRequestException) { throw InvalidState(); }

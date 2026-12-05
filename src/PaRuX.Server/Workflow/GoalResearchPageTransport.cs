@@ -38,6 +38,8 @@ internal static class GoalResearchPageTransport
         if (truncated && char.IsHighSurrogate(article.Text[length - 1])) length--;
         int titleLength = Math.Min(article.Title.Length, MaximumTitleCharacters);
         if (titleLength > 0 && char.IsHighSurrogate(article.Title[titleLength - 1])) titleLength--;
-        return new GoalResearchPage(approved.AbsoluteUri, article.Title[..titleLength], article.Text[..length], truncated, DateTimeOffset.UtcNow);
+        var retrieved = DateTimeOffset.UtcNow;
+        var publication = html ? GoalResearchPublicationMetadata.Read(body, retrieved, ct) : null;
+        return new GoalResearchPage(approved.AbsoluteUri, article.Title[..titleLength], article.Text[..length], truncated, retrieved, publication);
     }
 }

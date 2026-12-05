@@ -640,7 +640,7 @@
     <string name="research_schedule_result_failed">Ultima esecuzione: nessun risultato utilizzabile.</string>
     <string name="research_schedule_result_interrupted">Ultima esecuzione: interrotta.</string>
     <string name="research_schedule_sources">Ultima raccolta di fonti salvata: %1$s</string>
-    <string name="research_schedule_retrieved">Consultata il %1$s (data di pubblicazione non verificata)</string>
+    <string name="research_schedule_retrieved">Consultata il %1$s</string>
     <string name="research_schedule_truncated">Estratto abbreviato</string>
     <string name="research_schedule_change_unknown">Impossibile confermare la modifica. Aggiorna prima di riprovare.</string>
     <string name="research_schedule_older_core">Aggiorna PaRuX sul PC per usare qui le ricerche pianificate.</string>
@@ -649,4 +649,6 @@
     <string name="research_schedule_stop">Ferma la ricerca in corso</string>
     <string name="research_schedule_stop_requested">Stop richiesto. In attesa che il PC termini la ricerca. La pianificazione non cambia.</string>
     <string name="research_schedule_check_run">Controlla stato della ricerca</string>
+    <string name="research_schedule_publication_declared">Data dichiarata dalla fonte (non verificata): %1$s</string>
+    <string name="research_schedule_publication_unknown">Data di pubblicazione non dichiarata o ambigua.</string>
 </resources>
