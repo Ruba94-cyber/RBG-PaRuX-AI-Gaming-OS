@@ -113,9 +113,9 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
-$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-Assert-PaRuXCorporateInvocation $windows ($arch -eq 'AMD64' -and [Environment]::Is64BitProcess) ([bool]$AuthorizeDisposableCorporateHost) $ZipPath $ExpectedZipSha256 $ExpectedSourceCommit $WorkspaceParent
+. (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
+Assert-PaRuXNativeWindowsAmd64
+Assert-PaRuXCorporateInvocation $true $true ([bool]$AuthorizeDisposableCorporateHost) $ZipPath $ExpectedZipSha256 $ExpectedSourceCommit $WorkspaceParent
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 try {
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)

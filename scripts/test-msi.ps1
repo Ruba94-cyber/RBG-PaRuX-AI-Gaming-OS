@@ -52,7 +52,8 @@ function Test-MsiDowngradeEvidence([int]$ExitCode, [string]$LogPath) {
         Select-Object -First 1)
 }
 
-if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { throw "MSI acceptance tests require Windows." }
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/validation-runs/require-native-windows-amd64.ps1')
+Assert-PaRuXNativeWindowsAmd64
 if (-not $DisposableHost) { throw "Use a clean disposable Windows VM or test machine and explicitly pass -DisposableHost." }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

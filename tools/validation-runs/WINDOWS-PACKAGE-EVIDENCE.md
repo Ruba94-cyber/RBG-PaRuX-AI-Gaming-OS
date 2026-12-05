@@ -6,6 +6,10 @@ snapshots and operator opt-in. The Corporate synthetic-package run uses its
 own approved offline setup. Do not run the interactive development suite
 or these installer scenarios as part of the collection command.
 
+Both native package runners verify the Windows guest/host and PowerShell
+architecture before starting. Use AMD64 Windows and native x64 PowerShell;
+variable declarations alone are not accepted.
+
 Copy only the structured run summaries into a private, stable evidence
 directory beside the [pre-signing candidate plan](PRE-SIGNING-INVENTORY.md).
 Keep raw logs local. From any machine with Python 3:

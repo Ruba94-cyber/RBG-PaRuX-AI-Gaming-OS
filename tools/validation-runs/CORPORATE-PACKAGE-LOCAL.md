@@ -1,5 +1,10 @@
 # Strict Corporate package check on a disposable Windows PC
 
+The runner requires an observed AMD64 Windows guest or host running native x64
+PowerShell. A detected ARM/WOW process or an unavailable architecture probe
+blocks before package extraction or report files. This is a validation-runner
+prerequisite, not a change to the installed application's runtime policy.
+
 Boot a dedicated disposable Windows x64 snapshot into a non-elevated user
 session. Set up the intended offline test environment before the run. Review the
 existing synthetic Corporate harness, including its hard-kill/restart and
