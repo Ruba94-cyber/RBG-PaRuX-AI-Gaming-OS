@@ -4,13 +4,25 @@ $script = Join-Path $root 'scripts/test-msi.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "MSI harness failed the parser: $errors" }
-foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi')) {
+foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     }, $true)
     if (-not $function) { throw "Expected evidence function not found: $name" }
     Invoke-Expression $function.Extent.Text
+}
+
+# Inspect the actual dispatch graph without running the native host checks.
+$dispatches = @($ast.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.CommandAst] -and
+        $node.GetCommandName() -in @('Invoke-Msi', 'Invoke-CheckedMsi')
+}, $true))
+$native = @($dispatches | Where-Object { $_.GetCommandName() -eq 'Invoke-Msi' })
+$checked = @($dispatches | Where-Object { $_.GetCommandName() -eq 'Invoke-CheckedMsi' })
+if ($native.Count -ne 1 -or $checked.Count -ne 5 -or $native[0].Extent.Text -notlike '*$Operation*') {
+    throw 'The acceptance lifecycle no longer dispatches every MSI operation through the input check.'
 }
 
 $result = New-MsiAcceptanceResult
@@ -72,6 +84,30 @@ try {
     try { Assert-MsiInputEvidence $fixtureMsi $baseline }
     catch { $rejected = $_.Exception.Message -like 'An MSI input changed*' }
     if (-not $rejected) { throw 'A same-length change to MSI input was accepted.' }
+    $script:launches = 0
+    function Start-Process {
+        param([string]$FilePath, [string]$ArgumentList, [switch]$Wait, [switch]$PassThru)
+        $script:launches++
+        if ($ArgumentList -notlike '* /norestart *' -or
+            ($ArgumentList -notlike '/i *' -and $ArgumentList -notlike '/x *')) {
+            throw 'Unexpected installer arguments.'
+        }
+        [pscustomobject]@{ ExitCode = $script:simulatedExitCode }
+    }
+    foreach ($operation in @('/i', '/x')) {
+        $rejected = $false
+        try { Invoke-CheckedMsi $fixtureMsi $baseline $operation 'inert' | Out-Null }
+        catch { $rejected = $_.Exception.Message -like 'An MSI input changed*' }
+        if (-not $rejected -or $script:launches -ne 0) { throw 'Changed package was not stopped before invocation.' }
+    }
+    [IO.File]::WriteAllBytes($fixtureMsi, [byte[]](97, 98, 99))
+    $script:simulatedExitCode = 0
+    if ((Invoke-CheckedMsi $fixtureMsi $baseline '/x' 'inert') -ne 0) { throw 'Matching uninstall input was rejected.' }
+    $script:simulatedExitCode = 1638
+    if ((Invoke-CheckedMsi $fixtureMsi $baseline '/i' 'inert' $false) -ne 1638 -or $script:launches -ne 2) {
+        throw 'Matching downgrade input or its exit code was rejected.'
+    }
+    Remove-Item Function:Start-Process
 } finally {
     Remove-Item -LiteralPath $fixtureMsi -Force -ErrorAction SilentlyContinue
 }

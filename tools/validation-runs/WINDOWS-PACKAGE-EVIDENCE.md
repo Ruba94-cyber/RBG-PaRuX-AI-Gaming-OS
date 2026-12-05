@@ -28,6 +28,10 @@ stops the lane and is not credited as completed install, upgrade, downgrade
 or uninstall. The harness does not resume a run after reboot; keep this
 evidence and investigate the restart requirement on the disposable host.
 Version 2 reports lack this check and cannot be promoted.
+The current runner rechecks the relevant MSI's length and SHA-256 immediately
+before each install, downgrade attempt or uninstall, then checks the inputs
+again at the end. Use stable local copies; a point-in-time check does not
+hold the package path open while Windows Installer runs.
 The Corporate summary must match both the candidate ZIP and source commit
 explicitly confirm exact-artifact verification, and include the observed
 recovery, Unicode, read-only and low-memory stages. An unsupported or unbound

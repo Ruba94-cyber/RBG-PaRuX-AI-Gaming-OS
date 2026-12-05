@@ -29,11 +29,19 @@ function Get-MsiInputEvidence([string]$Path) {
     if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Use an ordinary local MSI file, not a linked installer.'
     }
-    $digest = Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop
-    [ordered]@{
-        sizeBytes = [long]$file.Length
-        sha256 = $digest.Hash.ToLowerInvariant()
-    }
+    $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $size = $stream.Length
+        if ($size -le 0) { throw 'MSI input must be nonempty.' }
+        $digest = Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop
+        if ($stream.Length -ne $size -or $stream.Position -ne $size) {
+            throw 'An MSI input changed while measuring its bytes.'
+        }
+        [ordered]@{
+            sizeBytes = [long]$size
+            sha256 = $digest.Hash.ToLowerInvariant()
+        }
+    } finally { $stream.Dispose() }
 }
 
 function Assert-MsiInputEvidence([string]$Path, $Expected) {
@@ -142,6 +150,16 @@ function Invoke-Msi([string]$Arguments, [string]$Name, [bool]$ExpectSuccess = $t
     return $process.ExitCode
 }
 
+function Invoke-CheckedMsi(
+    [string]$Path, $Expected, [ValidateSet('/i', '/x')][string]$Operation,
+    [string]$Name, [bool]$ExpectSuccess = $true
+) {
+    # Catch ordinary replacement between lifecycle steps. This is a point-in-time
+    # check, not a held Windows Installer handle or an attestation of the host.
+    Assert-MsiInputEvidence $Path $Expected
+    return Invoke-Msi "$Operation `"$Path`" /qn" $Name $ExpectSuccess
+}
+
 function Assert-Sentinel {
     if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) {
         throw "MSI operation removed mutable PaRuX LOCALAPPDATA state: sentinel is missing."
@@ -223,20 +241,20 @@ try {
     if ($hasPrevious) {
         $msiResult.previousInstall = 'FAIL'
         Write-Host "=== Install previous MSI ==="
-        Invoke-Msi "/i `"$PreviousMsi`" /qn" "01-install-previous" | Out-Null
+        Invoke-CheckedMsi $PreviousMsi $msiResult.previousInput /i "01-install-previous" | Out-Null
         # Older accepted MSI baselines may predate the protected Update Helper.
         Assert-Installed $false
         $msiResult.previousInstall = 'PASS'
 
         $msiResult.upgrade = 'FAIL'
         Write-Host "=== Major upgrade to current MSI ==="
-        Invoke-Msi "/i `"$CurrentMsi`" /qn" "02-major-upgrade" | Out-Null
+        Invoke-CheckedMsi $CurrentMsi $msiResult.currentInput /i "02-major-upgrade" | Out-Null
         Assert-Installed
 
         $msiResult.upgrade = 'PASS'
         $msiResult.downgradeGuard = 'FAIL'
         Write-Host "=== Prove downgrade is blocked ==="
-        $downgradeCode = Invoke-Msi "/i `"$PreviousMsi`" /qn" "03-downgrade-must-fail" $false
+        $downgradeCode = Invoke-CheckedMsi $PreviousMsi $msiResult.previousInput /i "03-downgrade-must-fail" $false
         if (-not (Test-MsiDowngradeEvidence $downgradeCode (Join-Path $logRoot '03-downgrade-must-fail.log'))) {
             throw 'The downgrade command failed without evidence that PaRuX rejected the older version.'
         }
@@ -246,14 +264,14 @@ try {
     } else {
         $msiResult.cleanInstall = 'FAIL'
         Write-Host "=== Clean install current MSI ==="
-        Invoke-Msi "/i `"$CurrentMsi`" /qn" "01-clean-install" | Out-Null
+        Invoke-CheckedMsi $CurrentMsi $msiResult.currentInput /i "01-clean-install" | Out-Null
         Assert-Installed
         $msiResult.cleanInstall = 'PASS'
     }
 
     $msiResult.uninstall = 'FAIL'
     Write-Host "=== Uninstall current MSI ==="
-    Invoke-Msi "/x `"$CurrentMsi`" /qn" "04-uninstall" | Out-Null
+    Invoke-CheckedMsi $CurrentMsi $msiResult.currentInput /x "04-uninstall" | Out-Null
     Assert-Uninstalled
 
     Write-Host ""

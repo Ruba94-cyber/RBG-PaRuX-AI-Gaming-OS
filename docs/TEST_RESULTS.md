@@ -1,5 +1,10 @@
 # Current test results
 
+## 2026-12-05: recheck the selected MSI before each acceptance operation
+
+- PRX-PKG-001: acceptance remeasures the specific MSI once before each installer dispatch, using the size and SHA-256 of the same stream, and retains the end-of-run checks. Stops that operation if the package no longer matches. No continuous native handle guarantee is implied.
+- Linux PowerShell fixture passed with real inert files and an in-process installer stub; asserts that all five lifecycle dispatch sites check their input. The Python MSI and package collector suites passed. No Windows Installer operation ran; native acceptance remains NOT RUN.
+
 ## 2026-12-05: do not attest archive text that was not extracted
 
 - PRX-RAG-008b: PRXA V2 returns Failed with no records for metadata-only, failed or unknown extraction tiers; valid text and structured results can still complete, including a genuinely empty structured result.
