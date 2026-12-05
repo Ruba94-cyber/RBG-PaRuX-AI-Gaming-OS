@@ -291,6 +291,47 @@ public sealed class GameSaveSyncConflictTests : IDisposable
         Assert.Empty(b.SyncConflicts().Decisions);
     }
 
+    [Theory]
+    [InlineData("truncated")]
+    [InlineData("empty")]
+    [InlineData("null")]
+    [InlineData("oversized")]
+    public async Task Unavailable_decision_history_does_not_get_overwritten_or_allow_sync(string scenario)
+    {
+        var (_, b, mirror, _, _, _) = await Fork();
+        string revision = Revision(b);
+        string decisions = Path.Combine(_root, "B", "game-save-sync-decisions.json");
+        string contents = scenario switch
+        {
+            "truncated" => "[{",
+            "null" => "null",
+            "oversized" => "[]" + new string(' ', 1024 * 1024),
+            _ => ""
+        };
+        await File.WriteAllTextAsync(decisions, contents);
+        string[] localBefore = b.List().Select(x => x.Id).OrderBy(x => x).ToArray();
+        string[] mirrorBefore = MirrorIds(mirror);
+
+        Assert.Throws<InvalidOperationException>(() => b.SyncConflicts());
+        Assert.Throws<InvalidOperationException>(() => b.ResolveConflict("Hades", "keep-both", revision));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => b.SyncAsync(default));
+        Assert.Equal(contents, await File.ReadAllTextAsync(decisions));
+        Assert.Equal(localBefore, b.List().Select(x => x.Id).OrderBy(x => x).ToArray());
+        Assert.Equal(mirrorBefore, MirrorIds(mirror));
+    }
+
+    [Fact]
+    public async Task Recording_a_choice_does_not_overwrite_a_preexisting_temp_file()
+    {
+        var (_, b, _, _, _, _) = await Fork();
+        string unrelated = Path.Combine(_root, "B", "game-save-sync-decisions.json.tmp");
+        await File.WriteAllTextAsync(unrelated, "Retain this unrelated file.");
+
+        var saved = Choose(b, "Hades", "keep-both");
+        Assert.Equal(saved.Choice, Assert.Single(b.SyncConflicts().Decisions).Choice);
+        Assert.Equal("Retain this unrelated file.", await File.ReadAllTextAsync(unrelated));
+    }
+
     [Fact]
     public async Task Legacy_id_only_choice_stays_visible_but_cannot_release_a_current_hold()
     {

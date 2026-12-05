@@ -1,3 +1,16 @@
+## 2026-12-05 — Save sync preserves unreadable conflict choices
+
+A missing choices file still starts with no decisions. Empty, null, malformed,
+over-limit or otherwise unavailable history cannot be presented as empty or
+overwritten by a new choice. Sync refuses to copy backup pairs until the
+history is readable. Decisions use a unique create-only sibling stage,
+leaving existing unrelated temporary files alone. Valid legacy fingerprints
+remain visible but cannot release a current reviewed hold. Five managed
+regressions failed before the change; 46/46 scoped Linux checks passed in
+each of five runs using real local backup and mirror directories. Native
+Windows, network folders, the HTTP route and simultaneous external writers
+were not exercised.
+
 ## 2026-12-05 — Watch folder arrival and rename with scratch-like names
 
 A watched directory arriving or being renamed to a scratch-like name can

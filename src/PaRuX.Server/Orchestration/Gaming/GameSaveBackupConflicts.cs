@@ -108,23 +108,76 @@ public sealed partial class GameSaveBackupService
         return configured is null ? null : Path.Combine(ValidateSyncFolder(configured), SyncSubfolder);
     }
 
+    private const int MaxDecisionFileBytes = 1024 * 1024;
+    private const string DecisionHistoryUnavailable =
+        "Saved conflict choices could not be read safely. Existing choices and backups were preserved. Restore a readable copy before retrying.";
+
     private List<StoredDecision> ReadDecisions()
     {
         try
         {
-            return File.Exists(DecisionsPath)
-                ? JsonSerializer.Deserialize<List<StoredDecision>>(File.ReadAllText(DecisionsPath)) ?? new List<StoredDecision>()
-                : new List<StoredDecision>();
+            string path = DecisionsPath;
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(path); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            { return []; }
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                throw new InvalidOperationException(DecisionHistoryUnavailable);
+
+            using var input = OpenScopedRegularFile(path);
+            long length = input.Length;
+            if (length is <= 0 or > MaxDecisionFileBytes)
+                throw new InvalidOperationException(DecisionHistoryUnavailable);
+            byte[] bytes = new byte[(int)length];
+            input.ReadExactly(bytes);
+            if (input.ReadByte() != -1) throw new InvalidOperationException(DecisionHistoryUnavailable);
+
+            ReadOnlySpan<byte> data = bytes;
+            if (data.StartsWith(new byte[] { 0xef, 0xbb, 0xbf })) data = data[3..];
+            var decisions = JsonSerializer.Deserialize<List<StoredDecision>>(data);
+            var labels = new HashSet<string>(StringComparer.Ordinal);
+            if (decisions is null || decisions.Any(d => d is null
+                || string.IsNullOrWhiteSpace(d.Label) || d.Label.Length > 100 || d.Label.Any(char.IsControl)
+                || !labels.Add(Key(d.Label)) || !GameSaveConflictChoices.IsValid(d.Choice)
+                || (d.Choice == GameSaveConflictChoices.KeepBoth ? d.PreferredId != null : !ValidId(d.PreferredId))
+                || d.DecidedUtc == default || !KnownStoredFingerprint(d.Fingerprint)))
+                throw new InvalidOperationException(DecisionHistoryUnavailable);
+            return decisions;
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return new List<StoredDecision>(); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
+        { throw new InvalidOperationException(DecisionHistoryUnavailable); }
     }
+
+    private static bool KnownStoredFingerprint(string? fingerprint) =>
+        fingerprint is { Length: 64 } && IsLowerHex(fingerprint.AsSpan()) ||
+        fingerprint is { Length: 67 } && fingerprint.StartsWith(ConflictRevisionPrefix, StringComparison.Ordinal)
+            && IsLowerHex(fingerprint.AsSpan(ConflictRevisionPrefix.Length));
 
     private void WriteDecisions(List<StoredDecision> decisions)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(DecisionsPath)!);
-        string temp = DecisionsPath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(decisions));
-        File.Move(temp, DecisionsPath, overwrite: true);
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(decisions);
+        if (bytes.Length > MaxDecisionFileBytes)
+            throw new InvalidOperationException("The saved conflict choice history is full. Existing choices were preserved.");
+        string parent = Path.GetDirectoryName(DecisionsPath)!;
+        Directory.CreateDirectory(parent);
+        string temp = Path.Combine(parent, ".parux-sync-decisions-" + Guid.NewGuid().ToString("N"));
+        bool ownsTemp = false;
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsTemp = true;
+                output.Write(bytes);
+                output.Flush(flushToDisk: true);
+            }
+            RequireSyncIdle(CancellationToken.None);
+            File.Move(temp, DecisionsPath, overwrite: true);
+            ownsTemp = false;
+        }
+        finally
+        {
+            if (ownsTemp) DeleteOwnedSyncStaging(temp);
+        }
     }
 
     private static GameSaveSideDto Side(GameSaveBackupDto b) => new(b.Id, b.CreatedUtc, b.Files, b.Bytes);
