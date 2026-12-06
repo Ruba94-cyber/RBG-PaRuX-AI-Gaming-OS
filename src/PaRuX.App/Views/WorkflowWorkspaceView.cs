@@ -184,7 +184,7 @@ namespace PaRuX.Views
             var domains = new TextBox
             {
                 Header = T("Up to three approved domains, separated by commas", "Fino a tre domini approvati, separati da virgole"),
-                MaxLength = 761, PlaceholderText = "example.org, news.example.com"
+                MaxLength = 761, PlaceholderText = T("example.org, news.example.com", "esempio.org, notizie.esempio.com")
             };
             var interval = new NumberBox
             {
