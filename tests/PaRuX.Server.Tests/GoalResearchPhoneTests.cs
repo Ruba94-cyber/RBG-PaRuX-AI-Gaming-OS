@@ -92,10 +92,14 @@ public sealed class GoalResearchPhoneTests : IDisposable
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    [Fact]
-    public async Task Endpoint_permissions_depend_on_exact_live_device_and_viewer_or_operator_role()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Endpoint_permissions_depend_on_exact_live_device_and_viewer_or_operator_role(bool localDraft)
     {
-        string revision = Approve();
+        string revision = !localDraft ? Approve() : Approvals.ApproveDraft(
+            new(new("public design research", ["one.example.com"], 4), 60, true),
+            new(1, "Private draft goal", 3), true).Revision;
         var remote = new RemoteAccessService(Path.Combine(_root, "remote.json"), () => DateTime.UtcNow, _ => false, () => "");
         var granted = remote.IssueDevice("Phone one", null).DeviceId;
         var other = remote.IssueDevice("Phone two", null).DeviceId;
@@ -116,16 +120,25 @@ public sealed class GoalResearchPhoneTests : IDisposable
         const string grantPath = "/api/v1/workflows/goal-research/schedules/{revision}/phone";
         const string enable = """{"enabled":true,"confirmEnable":true}""";
         var share = System.Text.Json.JsonSerializer.Serialize(new { deviceId = granted, confirmChange = true });
+        var shareDraft = System.Text.Json.JsonSerializer.Serialize(new { deviceId = granted, confirmChange = true, shareDraft = true });
         Assert.Equal(403, (await Invoke("PUT", grantPath, ownerId, share)).Status);
+        Assert.Equal(403, (await Invoke("PUT", grantPath, ownerId, shareDraft)).Status);
         Assert.Equal(404, (await Invoke("GET", mobile, ownerId)).Status);
         Assert.Equal(200, (await Invoke("PUT", grantPath, "desktop", share)).Status);
+        Assert.False(schedules.Read(revision)!.ShareDraftWithPhone);
+        Assert.Equal(localDraft ? 200 : 400, (await Invoke("PUT", grantPath, "desktop", shareDraft)).Status);
+        Assert.Equal(localDraft, schedules.Read(revision)!.ShareDraftWithPhone);
         Assert.Equal(404, (await Invoke("GET", mobile, "device:" + other)).Status);
         Assert.Equal(403, (await Invoke("GET", mobile, "web:known")).Status);
         Assert.Null(roles.Set(ownerId, PrincipalRoles.Viewer));
         var viewer = await Invoke("GET", mobile, ownerId);
         Assert.Equal(200, viewer.Status);
         using (var json = System.Text.Json.JsonDocument.Parse(viewer.Body))
-            Assert.False(json.RootElement.GetProperty("overview").GetProperty("canChangeSchedule").GetBoolean());
+        {
+            var overview = json.RootElement.GetProperty("overview");
+            Assert.False(overview.GetProperty("canChangeSchedule").GetBoolean());
+            Assert.Equal(localDraft, overview.GetProperty("canReadDraft").GetBoolean());
+        }
         Assert.DoesNotContain(granted, viewer.Body);
         Assert.Equal(403, (await Invoke("PUT", mobile, ownerId, enable)).Status);
         Assert.False(Schedules.Read(revision)!.Enabled);
@@ -133,7 +146,7 @@ public sealed class GoalResearchPhoneTests : IDisposable
         Assert.Equal(200, (await Invoke("PUT", mobile, ownerId, enable)).Status);
         Assert.True(schedules.Read(revision)!.Enabled);
         clock.Now = clock.Now.AddHours(1);
-        using var run = schedules.TryClaim(revision)!;
+        using var run = schedules.TryClaim(revision, allowLocalDraft: localDraft)!;
         var stop = System.Text.Json.JsonSerializer.Serialize(new { runId = run.Claim.RunId });
         Assert.Equal(404, (await Invoke("POST", mobileStop, "device:" + other, stop)).Status);
         Assert.Null(roles.Set(ownerId, PrincipalRoles.Viewer));

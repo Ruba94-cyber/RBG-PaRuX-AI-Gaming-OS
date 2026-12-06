@@ -24,6 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.parux.android.R
 import com.parux.android.core.network.ResearchScheduleOverviewDto
+import com.parux.android.core.network.ResearchSavedDraftDto
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -63,7 +64,8 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
             AlertDialog(
                 onDismissRequest = { confirmEnable = false },
                 title = { Text(stringResource(R.string.research_schedule_enable)) },
-                text = { Text(stringResource(R.string.research_schedule_confirm)) },
+                text = { Text(stringResource(if (schedule.localDraft) R.string.research_schedule_confirm_draft
+                    else R.string.research_schedule_confirm)) },
                 confirmButton = {
                     TextButton(onClick = { confirmEnable = false; controller.setEnabled(details, true) }, enabled = !state.busy) {
                         Text(stringResource(R.string.research_schedule_enable))
@@ -98,15 +100,20 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                             }
                         val outcome = when (schedule.lastOutcome) {
                             "collected" -> R.string.research_schedule_result_collected
+                            "draft_ready" -> R.string.research_schedule_result_draft
                             "failed" -> R.string.research_schedule_result_failed
                             "interrupted" -> R.string.research_schedule_result_interrupted
                             else -> null
                         }
                         outcome?.let { Text(stringResource(it)) }
+                        if (schedule.localDraft && !details.overview.canReadDraft)
+                            Text(stringResource(R.string.research_schedule_draft_not_shared))
+                        details.sharedDraft()?.let { SharedDraft(it) }
                         details.lastCollection?.let { collection ->
                             Text(stringResource(R.string.research_schedule_sources, localTime(collection.savedUtc)))
-                            for (page in collection.result.pages) {
-                                Text(page.title.ifBlank { page.url }, style = MaterialTheme.typography.titleSmall)
+                            for ((index, page) in collection.result.pages.withIndex()) {
+                                Text(stringResource(R.string.research_schedule_source_heading, index + 1,
+                                    page.title.ifBlank { page.url }), style = MaterialTheme.typography.titleSmall)
                                 if (page.title.isNotBlank()) Text(page.url, style = MaterialTheme.typography.bodySmall)
                                 Text(stringResource(R.string.research_schedule_retrieved, localTime(page.retrievedUtc)))
                                 val publication = page.declaredPublication
@@ -133,6 +140,37 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                     }
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun SharedDraft(draft: ResearchSavedDraftDto) {
+    val label = when (draft.outcome) {
+        "ready" -> R.string.research_schedule_draft_review
+        "no_evidence" -> R.string.research_schedule_draft_no_evidence
+        "model_unavailable" -> R.string.research_schedule_draft_model_unavailable
+        else -> R.string.research_schedule_draft_rejected
+    }
+    Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+    if (draft.outcome != "ready") return
+    draft.extractionModel?.let {
+        Text(stringResource(R.string.research_schedule_draft_extraction, it) +
+            if (draft.extractionUsedFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
+    }
+    draft.synthesisModel?.let {
+        Text(stringResource(R.string.research_schedule_draft_synthesis, it) +
+            if (draft.synthesisUsedFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
+    }
+    val evidence = draft.evidence.orEmpty()
+    draft.ideas.orEmpty().forEachIndexed { index, idea ->
+        Text("${index + 1}. ${idea.idea}", style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.research_schedule_draft_uncertainty, idea.uncertainty))
+        idea.evidenceIds.forEach { id ->
+            evidence.getOrNull(id - 1)?.let { quote ->
+                Text(stringResource(R.string.research_schedule_draft_quote, quote.sourceIndex, quote.quote),
+                    style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

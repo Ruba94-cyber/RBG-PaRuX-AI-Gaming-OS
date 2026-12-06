@@ -61,12 +61,13 @@ public sealed record GoalResearchScheduleDetails(GoalResearchScheduleOverview Ov
     GoalResearchSavedCollection? LastCollection, GoalResearchOwnerDraft? OwnerDraft = null);
 
 /// <summary>Desktop-only sharing state. A null device removes access; no credentials are returned.</summary>
-public sealed record SetGoalResearchPhoneRequest(string? DeviceId, bool ConfirmChange);
-public sealed record GoalResearchPhoneGrant(string? DeviceId);
+public sealed record SetGoalResearchPhoneRequest(string? DeviceId, bool ConfirmChange, bool ShareDraft = false);
+public sealed record GoalResearchPhoneGrant(string? DeviceId, bool SharesDraft = false);
 
 /// <summary>Projection for the one paired phone approved by Desktop for this revision.</summary>
-public sealed record MobileGoalResearchOverview(GoalResearchScheduleOverview Schedule, bool CanChangeSchedule);
-public sealed record MobileGoalResearchDetails(MobileGoalResearchOverview Overview, GoalResearchSavedCollection? LastCollection);
+public sealed record MobileGoalResearchOverview(GoalResearchScheduleOverview Schedule, bool CanChangeSchedule, bool CanReadDraft = false);
+public sealed record MobileGoalResearchDetails(MobileGoalResearchOverview Overview, GoalResearchSavedCollection? LastCollection,
+    GoalResearchSavedDraft? LastDraft = null);
 
 
 /// <summary>Stops only the reviewed in-flight collection, without changing its schedule.</summary>

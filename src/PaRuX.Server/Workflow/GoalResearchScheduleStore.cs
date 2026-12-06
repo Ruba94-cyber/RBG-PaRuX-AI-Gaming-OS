@@ -13,7 +13,7 @@ internal sealed record GoalResearchScheduleState(
     [property: JsonRequired] int Schema, [property: JsonRequired] string Revision, [property: JsonRequired] bool Enabled,
     [property: JsonRequired] DateTimeOffset? NextDueUtc, [property: JsonRequired] GoalResearchRunClaim? ActiveRun,
     [property: JsonRequired] GoalResearchRunOutcome? LastOutcome, GoalResearchCollectionReceipt? LastCollection = null, GoalResearchRunClaim? LastSettledRun = null,
-    string? PairedDeviceId = null, Guid? StopRequestedRunId = null);
+    string? PairedDeviceId = null, Guid? StopRequestedRunId = null, bool ShareDraftWithPhone = false);
 
 /// <summary>Private recurring schedule and claim journal. A live filesystem lease ties
 /// completion and orphan recovery to the exact run; this store does not dispatch work.</summary>
@@ -56,16 +56,18 @@ internal sealed class GoalResearchScheduleStore
         value is { Length: 32 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
         && Guid.TryParseExact(value, "N", out var id) && id != Guid.Empty;
 
-    internal GoalResearchScheduleState SetPhoneGrant(string revision, string? deviceId, CancellationToken ct)
+    internal GoalResearchScheduleState SetPhoneGrant(string revision, string? deviceId, CancellationToken ct, bool shareDraft = false)
     {
         if (deviceId is not null && !IsDeviceId(deviceId))
             throw new InvalidGoalResearchRequestException("Choose a paired phone.");
+        if (shareDraft && (deviceId is null || _approvals.ReadDraftRecipe(revision) is null))
+            throw new InvalidGoalResearchRequestException("Draft access requires a selected phone and a draft revision.");
         return WithSchedule(revision, create: deviceId is not null, (_, state) =>
         {
             state ??= new(Schema, revision, false, null, null, null);
             ct.ThrowIfCancellationRequested();
-            if (state.PairedDeviceId == deviceId) return state;
-            var changed = state with { PairedDeviceId = deviceId };
+            if (state.PairedDeviceId == deviceId && state.ShareDraftWithPhone == shareDraft) return state;
+            var changed = state with { PairedDeviceId = deviceId, ShareDraftWithPhone = shareDraft };
             Write(changed, ct);
             return changed;
         });
@@ -276,6 +278,8 @@ internal sealed class GoalResearchScheduleStore
             state.LastOutcome is { } outcome && !Enum.IsDefined(outcome) ||
             state.ActiveRun is { } claim && (claim.Revision != revision || claim.RunId == Guid.Empty ||
                 claim.ClaimedUtc == default || state.LastOutcome is not null))
+            throw InvalidState();
+        if (state.ShareDraftWithPhone && (state.PairedDeviceId is null || _approvals.ReadDraftRecipe(revision) is null))
             throw InvalidState();
         if (state.LastCollection is { } receipt)
         {

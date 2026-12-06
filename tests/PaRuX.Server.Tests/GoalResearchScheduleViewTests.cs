@@ -176,6 +176,26 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.False(payload.Contains(privateGoal));
         Assert.False(payload.Contains("Private generated idea."));
         Assert.Equal(quote, Assert.Single(phone.LastCollection!.Result.Pages).Excerpt);
+        Assert.False(phone.Overview.CanReadDraft);
+        Assert.True(phone.Overview.Schedule.LocalDraft);
+        Assert.Null(phone.LastDraft);
+
+        Schedules.SetPhoneGrant(revision, device, default, shareDraft: true);
+        var shared = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, false)!;
+        Assert.False(shared.Overview.CanChangeSchedule);
+        Assert.True(shared.Overview.CanReadDraft);
+        Assert.Equal(shared.LastCollection!.RunId, shared.LastDraft!.RunId);
+        Assert.Equal("Private generated idea.", Assert.Single(shared.LastDraft.Ideas!).Idea);
+        Assert.False(System.Text.Json.JsonSerializer.Serialize(shared).Contains(privateGoal));
+        var replacement = Guid.NewGuid().ToString("N");
+        Schedules.SetPhoneGrant(revision, replacement, default);
+        Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, true));
+        Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, replacement, true)!.LastDraft);
+        Assert.Throws<InvalidGoalResearchRequestException>(() =>
+            Schedules.SetPhoneGrant(revision, null, default, shareDraft: true));
+        Schedules.SetPhoneGrant(revision, null, default);
+        Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, replacement, true));
+
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);

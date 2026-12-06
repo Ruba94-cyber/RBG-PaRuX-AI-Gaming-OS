@@ -656,4 +656,17 @@
     <string name="research_schedule_check_run">Check run status</string>
     <string name="research_schedule_publication_declared">Publication date declared by source (unverified): %1$s</string>
     <string name="research_schedule_publication_unknown">Publication date not declared or ambiguous.</string>
+    <string name="research_schedule_confirm_draft">This lets the PC repeat the approved search and prepare drafts with local AI. It does not publish.</string>
+    <string name="research_schedule_result_draft">Last run: draft ready on the PC.</string>
+    <string name="research_schedule_draft_not_shared">Drafts are not shared with this phone.</string>
+    <string name="research_schedule_source_heading">Source %1$d: %2$s</string>
+    <string name="research_schedule_draft_review">Saved draft: ideas to review, not verified claims.</string>
+    <string name="research_schedule_draft_no_evidence">Not enough evidence for a draft.</string>
+    <string name="research_schedule_draft_model_unavailable">The local model did not return usable output.</string>
+    <string name="research_schedule_draft_rejected">The draft was rejected because its citations could not be verified.</string>
+    <string name="research_schedule_draft_extraction">Extraction model: %1$s</string>
+    <string name="research_schedule_draft_synthesis">Draft model: %1$s</string>
+    <string name="research_schedule_draft_fallback">(fallback)</string>
+    <string name="research_schedule_draft_uncertainty">Uncertainty: %1$s</string>
+    <string name="research_schedule_draft_quote">Source %1$d: “%2$s”</string>
 </resources>

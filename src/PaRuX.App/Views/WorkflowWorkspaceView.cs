@@ -518,12 +518,32 @@ namespace PaRuX.Views
                     "Il telefono scelto può vedere fonti e risultati di questa revisione. Un operatore può anche attivarla o metterla in pausa. Scegliere un altro telefono sostituisce l’accesso precedente."),
                 TextWrapping = TextWrapping.Wrap
             });
-            if (localDraft) panel.Children.Add(new TextBlock
+            var shareDraft = new CheckBox
             {
-                Text = T("The private goal and generated draft stay on this PC. Only collected public sources are shared for now.",
-                    "L’obiettivo privato e la bozza generata restano su questo PC. Per ora si condividono solo le fonti pubbliche raccolte."),
-                TextWrapping = TextWrapping.Wrap
-            });
+                Content = new TextBlock
+                {
+                    Text = T("Also share drafts, citations and model names with this phone",
+                        "Condividi con questo telefono anche bozze, citazioni e nomi dei modelli"),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            };
+            AutomationProperties.SetAutomationId(shareDraft, "Workflows_ResearchSchedules_PhoneDraft");
+            if (localDraft)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = T("The original private goal stays on the PC. Generated drafts may reveal details about it.",
+                        "L’obiettivo privato originale resta sul PC. Le bozze generate potrebbero rivelarne alcuni dettagli."),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                panel.Children.Add(new TextBlock
+                {
+                    Text = existing.SharesDraft ? T("Drafts are currently shared.", "Le bozze sono attualmente condivise.")
+                        : T("Drafts are not currently shared.", "Le bozze non sono attualmente condivise."),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                panel.Children.Add(shareDraft);
+            }
             var devicePicker = new ListBox { SelectionMode = SelectionMode.Single, MaxHeight = 250 };
             AutomationProperties.SetAutomationId(devicePicker, "Workflows_ResearchSchedules_PhoneList");
             foreach (var device in phones)
@@ -547,8 +567,10 @@ namespace PaRuX.Views
             else if (action == ContentDialogResult.Secondary && existing.DeviceId is not null) id = null;
             else return;
             using var save = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var changed = await WorkflowClient.Current.SetGoalResearchPhoneGrantAsync(approval.Revision, new(id, ConfirmChange: true), save.Token);
-            if (!string.Equals(id, changed.DeviceId, StringComparison.Ordinal))
+            bool includeDraft = localDraft && id is not null && shareDraft.IsChecked == true;
+            var changed = await WorkflowClient.Current.SetGoalResearchPhoneGrantAsync(approval.Revision,
+                new(id, ConfirmChange: true, ShareDraft: includeDraft), save.Token);
+            if (!string.Equals(id, changed.DeviceId, StringComparison.Ordinal) || changed.SharesDraft != includeDraft)
                 throw new InvalidOperationException(T("Phone access could not be confirmed.", "Impossibile confermare l’accesso del telefono."));
             _status.Text = id is null ? T("Phone access removed.", "Accesso del telefono rimosso.")
                 : T("Research schedule shared with the selected phone.", "Ricerca condivisa con il telefono selezionato.");

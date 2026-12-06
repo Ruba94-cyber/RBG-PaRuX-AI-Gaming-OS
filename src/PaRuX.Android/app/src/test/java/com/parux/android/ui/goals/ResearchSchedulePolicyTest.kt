@@ -1,6 +1,8 @@
 package com.parux.android.ui.goals
 
 import com.parux.android.core.network.MobileResearchDetailsDto
+import com.parux.android.core.network.ResearchDraftQuoteDto
+import com.parux.android.core.network.ResearchDraftIdeaDto
 import com.parux.android.core.network.MobileResearchScheduleDto
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchScopeApprovalDto
@@ -69,6 +71,42 @@ class ResearchSchedulePolicyTest {
         assertEquals("Observed", decoded.lastCollection?.result?.pages?.single()?.excerpt)
         assertEquals("2026-12-01", decoded.lastCollection?.result?.pages?.single()?.declaredPublication?.value)
         assertEquals("2026-12-05T13:01:00Z", decoded.lastCollection?.result?.pages?.single()?.retrievedUtc)
+    }
+
+    @Test fun sharedDraftRequiresPermissionAndExactSavedSourceReceipt() {
+        val payload = """
+            {
+              "overview": {
+                "schedule": {
+                  "approval":{"revision":"abc","scope":{"searchPhrase":"design","approvedHosts":["one.example.com"],"maxPages":4},"intervalMinutes":60},
+                  "enabled":true,"running":false,"localDraft":true,"lastOutcome":"draft_ready"
+                },
+                "canChangeSchedule":false,"canReadDraft":true
+              },
+              "lastCollection":{"runId":"run","savedUtc":"2026-12-05T13:02:00Z","result":{
+                "pages":[{"url":"https://one.example.com/source","title":"Article","excerpt":"Tested lightweight mounts on replicas.","truncated":false,
+                  "retrievedUtc":"2026-12-05T13:01:00Z"}],
+                "attemptedPages":1,"duplicateExcerpts":0,"unavailableHosts":0,"unreadablePages":0
+              }},
+              "lastDraft":{"runId":"run","outcome":"ready","evidence":[{"sourceIndex":1,"quote":"Tested lightweight mounts on replicas."}],
+                "ideas":[{"idea":"Try a lightweight mount.","uncertainty":"Weight not reported.","evidenceIds":[1]}],
+                "extractionModel":"small.gguf","synthesisModel":"draft.gguf"}
+            }
+        """.trimIndent()
+        val detail = Json.decodeFromString<MobileResearchDetailsDto>(payload)
+        assertFalse(detail.overview.canChangeSchedule)
+        val draft = detail.sharedDraft()!!
+        assertEquals("Try a lightweight mount.", draft.ideas!!.single().idea)
+        assertEquals("draft.gguf", draft.synthesisModel)
+        assertEquals(null, detail.copy(overview = detail.overview.copy(canReadDraft = false)).sharedDraft())
+        assertEquals(null, detail.copy(lastDraft = draft.copy(runId = "other run")).sharedDraft())
+        assertEquals(null, detail.copy(lastCollection = null).sharedDraft())
+        assertEquals(null, detail.copy(lastDraft = draft.copy(
+            evidence = listOf(ResearchDraftQuoteDto(1, "This quote was not observed."))
+        )).sharedDraft())
+        assertEquals(null, detail.copy(lastDraft = draft.copy(
+            ideas = listOf(ResearchDraftIdeaDto("An idea", "Unclear", listOf(2)))
+        )).sharedDraft())
     }
 
     @Test fun writeContractCannotCarryNewQueryHostsOrCadence() {

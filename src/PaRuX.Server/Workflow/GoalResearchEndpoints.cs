@@ -149,8 +149,12 @@ internal static class GoalResearchEndpoints
             HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            return ScheduleResponse(() => approvals.Read(revision) is not null
-                ? Results.Ok(new GoalResearchPhoneGrant(schedules.Read(revision)?.PairedDeviceId)) : Results.NotFound());
+            return ScheduleResponse(() =>
+            {
+                if (approvals.Read(revision) is null) return Results.NotFound();
+                var state = schedules.Read(revision);
+                return Results.Ok(new GoalResearchPhoneGrant(state?.PairedDeviceId, state?.ShareDraftWithPhone == true));
+            });
         }).RequireDesktopOwner();
         app.MapPut(grantPath, (string revision, SetGoalResearchPhoneRequest request, GoalResearchApprovalStore approvals,
             GoalResearchScheduleStore schedules, RemoteAccessService remote, HttpContext context) =>
@@ -162,7 +166,8 @@ internal static class GoalResearchEndpoints
                     (CorporateMode.IsActive || !GoalResearchScheduleStore.IsDeviceId(id) || !remote.IsDevicePaired(id)))
                     return Results.BadRequest(new { error = "Choose an active paired phone and confirm access, or explicitly remove access." });
                 if (approvals.Read(revision) is null) return Results.NotFound();
-                return Results.Ok(new GoalResearchPhoneGrant(schedules.SetPhoneGrant(revision, request.DeviceId, context.RequestAborted).PairedDeviceId));
+                var state = schedules.SetPhoneGrant(revision, request.DeviceId, context.RequestAborted, request.ShareDraft);
+                return Results.Ok(new GoalResearchPhoneGrant(state.PairedDeviceId, state.ShareDraftWithPhone));
             });
         }).RequireDesktopOwner();
 

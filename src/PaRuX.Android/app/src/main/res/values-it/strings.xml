@@ -651,4 +651,17 @@
     <string name="research_schedule_check_run">Controlla stato della ricerca</string>
     <string name="research_schedule_publication_declared">Data dichiarata dalla fonte (non verificata): %1$s</string>
     <string name="research_schedule_publication_unknown">Data di pubblicazione non dichiarata o ambigua.</string>
+    <string name="research_schedule_confirm_draft">Il PC ripete la ricerca approvata e prepara bozze con l’IA locale. Non pubblica nulla.</string>
+    <string name="research_schedule_result_draft">Ultima esecuzione: bozza pronta sul PC.</string>
+    <string name="research_schedule_draft_not_shared">Le bozze non sono condivise con questo telefono.</string>
+    <string name="research_schedule_source_heading">Fonte %1$d: %2$s</string>
+    <string name="research_schedule_draft_review">Bozza salvata: proposte da valutare, non fatti accertati.</string>
+    <string name="research_schedule_draft_no_evidence">Riscontri insufficienti per una bozza.</string>
+    <string name="research_schedule_draft_model_unavailable">Il modello locale non ha restituito un risultato utilizzabile.</string>
+    <string name="research_schedule_draft_rejected">La bozza è stata scartata: non è stato possibile verificare le citazioni.</string>
+    <string name="research_schedule_draft_extraction">Modello per l’estrazione: %1$s</string>
+    <string name="research_schedule_draft_synthesis">Modello per la bozza: %1$s</string>
+    <string name="research_schedule_draft_fallback">(riserva)</string>
+    <string name="research_schedule_draft_uncertainty">Incertezza: %1$s</string>
+    <string name="research_schedule_draft_quote">Fonte %1$d: «%2$s»</string>
 </resources>

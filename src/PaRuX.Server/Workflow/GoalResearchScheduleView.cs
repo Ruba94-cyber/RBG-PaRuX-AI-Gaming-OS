@@ -35,7 +35,7 @@ internal static class GoalResearchScheduleView
     internal static MobileGoalResearchDetails? ReadForPhone(GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
         string revision, string deviceId, bool canChange) =>
         approvals.Read(revision) is { } approval && schedules.ReadForPhone(revision, deviceId) is { } state
-            ? MobileDetails(approval, state, canChange) : null;
+            ? MobileDetails(approval, state, canChange, approvals.ReadDraftRecipe(revision) is not null) : null;
 
     internal static MobileGoalResearchDetails? SetEnabledFromPhone(GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
         string revision, string deviceId, SetGoalResearchScheduleRequest? request, CancellationToken ct)
@@ -43,14 +43,16 @@ internal static class GoalResearchScheduleView
         if (request?.Enabled is not { } enabled || enabled && !request.ConfirmEnable)
             throw new InvalidGoalResearchRequestException("Review the exact saved revision before enabling its schedule.");
         return approvals.Read(revision) is { } approval && schedules.SetEnabledFromPhone(revision, deviceId, enabled, ct) is { } state
-            ? MobileDetails(approval, state, true) : null;
+            ? MobileDetails(approval, state, true, approvals.ReadDraftRecipe(revision) is not null) : null;
     }
 
     private static MobileGoalResearchDetails MobileDetails(GoalResearchScopeApproval approval,
-        GoalResearchScheduleState state, bool canChange)
+        GoalResearchScheduleState state, bool canChange, bool localDraft)
     {
         var details = Details(approval, state);
-        return new(new(details.Overview, canChange), details.LastCollection);
+        bool share = state.ShareDraftWithPhone;
+        return new(new(Overview(approval, state, localDraft), canChange, share), details.LastCollection,
+            share ? ProjectDraft(state.LastCollection) : null);
     }
 
     private static GoalResearchScheduleOverview Overview(GoalResearchScopeApproval approval,

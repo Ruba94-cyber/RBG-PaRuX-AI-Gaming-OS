@@ -17,11 +17,16 @@ data class ResearchScheduleOverviewDto(
     val lastOutcome: String? = null,
     val activeRunId: String? = null,
     val stopRequested: Boolean = false,
-    val lastSettledRunId: String? = null
+    val lastSettledRunId: String? = null,
+    val localDraft: Boolean = false
 )
 
 @Serializable
-data class MobileResearchScheduleDto(val schedule: ResearchScheduleOverviewDto, val canChangeSchedule: Boolean)
+data class MobileResearchScheduleDto(
+    val schedule: ResearchScheduleOverviewDto,
+    val canChangeSchedule: Boolean,
+    val canReadDraft: Boolean = false
+)
 
 @Serializable
 data class ResearchDeclaredPublicationDto(val value: String, val precision: String)
@@ -51,7 +56,26 @@ data class ResearchScheduleCollectionDto(val runId: String, val savedUtc: String
 @Serializable
 data class MobileResearchDetailsDto(
     val overview: MobileResearchScheduleDto,
-    val lastCollection: ResearchScheduleCollectionDto? = null
+    val lastCollection: ResearchScheduleCollectionDto? = null,
+    val lastDraft: ResearchSavedDraftDto? = null
+)
+
+@Serializable
+data class ResearchDraftQuoteDto(val sourceIndex: Int, val quote: String)
+
+@Serializable
+data class ResearchDraftIdeaDto(val idea: String, val uncertainty: String, val evidenceIds: List<Int>)
+
+@Serializable
+data class ResearchSavedDraftDto(
+    val runId: String,
+    val outcome: String,
+    val evidence: List<ResearchDraftQuoteDto>? = null,
+    val ideas: List<ResearchDraftIdeaDto>? = null,
+    val extractionModel: String? = null,
+    val synthesisModel: String? = null,
+    val extractionUsedFallback: Boolean = false,
+    val synthesisUsedFallback: Boolean = false
 )
 
 @Serializable
