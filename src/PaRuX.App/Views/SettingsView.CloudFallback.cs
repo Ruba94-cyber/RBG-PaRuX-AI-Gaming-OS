@@ -91,6 +91,7 @@ namespace PaRuX.Views
 
                 _cloudFallbackSavedStatus = status;
                 _cloudFallbackFormDirty = false;
+                _cloudFallbackAppliedForm = CaptureCloudFallbackForm();
                 CloudFallbackStatusText.Text = !status.Enabled
                     ? T("Provider check is off. Chat remains local.", "Verifica del provider disattivata. La chat resta in locale.")
                     : status.HasApiKey
@@ -157,9 +158,18 @@ namespace PaRuX.Views
         private void CloudFallbackField_PasswordChanged(object sender, RoutedEventArgs e) =>
             MarkCloudFallbackFormDirty();
 
+        private (string? ProviderId, string BaseUrl, string Model)? _cloudFallbackAppliedForm;
+
+        private (string? ProviderId, string BaseUrl, string Model) CaptureCloudFallbackForm() =>
+            (SelectedCloudFallbackProvider()?.Id, CloudFallbackBaseUrlBox?.Text ?? string.Empty, CloudFallbackModelBox?.Text ?? string.Empty);
+
         private void MarkCloudFallbackFormDirty()
         {
             if (_cloudFallbackLoading || CloudFallbackStatusText == null) return;
+            // WinUI raises TextChanged/SelectionChanged for programmatic loads after the loading flag is cleared.
+            // Only a value that differs from what was applied (or a typed key) is an owner edit.
+            if (_cloudFallbackAppliedForm is { } applied && applied == CaptureCloudFallbackForm()
+                && string.IsNullOrEmpty(CloudFallbackApiKeyBox?.Password)) return;
             ++_cloudFallbackUserActionVersion;
             _cloudFallbackFormDirty = true;
             ClearCloudFallbackTestStatus();
