@@ -537,11 +537,28 @@ internal sealed class GameSaveBackupPanel : StackPanel
                 _status.Text = T("The folder already matches this backup. Nothing to restore.", "La cartella coincide già con questo backup. Niente da ripristinare.");
                 return;
             }
+            if (plan.Value.ReviewedFingerprint is not { Length: 64 } fingerprint ||
+                !string.Equals(plan.Value.Id, id, StringComparison.Ordinal))
+            {
+                _status.Text = T("PaRuX could not verify this preview. Refresh or update the Core before restoring.",
+                    "PaRuX non ha potuto verificare questa anteprima. Aggiorna i dati o il Core prima di ripristinare.");
+                return;
+            }
             var confirmation = new ContentDialog
             {
                 XamlRoot = XamlRoot,
                 Title = T("Restore these save files?", "Ripristinare questi salvataggi?"),
-                Content = new TextBlock { Text = GameSaveHookPresenter.ConfirmationText(plan.Value, Italian), TextWrapping = TextWrapping.Wrap },
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 340,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = new TextBlock
+                    {
+                        Text = T("Target folder: ", "Cartella di destinazione: ") + target + "\n\n" +
+                            GameSaveHookPresenter.ConfirmationText(plan.Value, Italian),
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                },
                 PrimaryButtonText = T("Restore", "Ripristina"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close
@@ -554,7 +571,7 @@ internal sealed class GameSaveBackupPanel : StackPanel
             _status.Text = T("Restoring and verifying...", "Ripristino e verifica in corso...");
             _operation.Token.ThrowIfCancellationRequested();
             requestStarted = true;
-            var done = await GamingOrchestratorClient.Current.RestoreGameSaveAsync(id, target, _operation.Token);
+            var done = await GamingOrchestratorClient.Current.RestoreGameSaveAsync(id, target, fingerprint, _operation.Token);
             _status.Text = done.Succeeded && done.Value is { } result &&
                 string.Equals(result.Id, id, StringComparison.Ordinal)
                 ? GameSaveHookPresenter.RestoreOutcome(result, Italian)

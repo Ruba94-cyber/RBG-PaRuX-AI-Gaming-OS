@@ -118,7 +118,7 @@ public static class GameSaveBackupEndpoints
             if (request is null) return Results.BadRequest();
             if (GameFileMutationPolicy.Refusal(false, playnite.GameRunning) is { } refused)
                 return Results.Conflict(new GameSaveRestoreResultDto(id, false, refused + " Nothing was changed.", 0, null));
-            try { return Results.Ok(await backup.RestoreAsync(id, request, ct, () => playnite.GameRunning)); }
+            try { return Results.Ok(await backup.ApplyReviewedRestoreAsync(id, request, ct, () => playnite.GameRunning)); }
             catch (OperationCanceledException) { return Results.StatusCode(499); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             { return Results.Problem("The restore could not be completed."); }

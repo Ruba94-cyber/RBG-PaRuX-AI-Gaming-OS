@@ -17,7 +17,10 @@ public sealed record GameSaveBackupDto(string Id, string Label, int Files, long 
 public sealed record GameSaveVerificationDto(string Id, bool Valid, string Message, int VerifiedFiles);
 
 /// <summary>Restore target chosen by the desktop owner. <paramref name="Confirm"/> must be true to write anything.</summary>
-public sealed record GameSaveRestoreRequest(string TargetFolder, bool Confirm = false);
+public sealed record GameSaveRestoreRequest(string TargetFolder, bool Confirm = false)
+{
+    public string? ReviewedFingerprint { get; init; }
+}
 
 /// <summary>One file of a restore preview. Action is "create", "overwrite" or "unchanged".</summary>
 public sealed record GameSaveRestoreItemDto(string Name, long Bytes, string Action);
@@ -25,7 +28,7 @@ public sealed record GameSaveRestoreItemDto(string Name, long Bytes, string Acti
 /// <summary>Dry run: nothing is written. Ok is false when the archive does not verify or the target is unsafe.</summary>
 public sealed record GameSaveRestorePlanDto(string Id, bool Ok, string Message, IReadOnlyList<GameSaveRestoreItemDto> Items)
 {
-    /// <summary>Exact bounded same-game review digest, returned only for a verified scoped preview. It is not a write authorization.</summary>
+    /// <summary>Exact bounded review digest, returned only for a verified preview. It is not a write authorization.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ReviewedFingerprint { get; init; }
 }

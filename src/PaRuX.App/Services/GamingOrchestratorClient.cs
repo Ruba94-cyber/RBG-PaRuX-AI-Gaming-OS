@@ -228,10 +228,10 @@ namespace PaRuX.Services
 
         /// <summary>Confirmed restore (the Core makes an automatic pre-restore backup first).</summary>
         public Task<GamingCallResult<GameSaveRestoreResultDto>> RestoreGameSaveAsync(
-            string id, string targetFolder, CancellationToken ct = default) =>
+            string id, string targetFolder, string reviewedFingerprint, CancellationToken ct = default) =>
             SendAsync<GameSaveRestoreResultDto>(HttpMethod.Post,
                 "/api/v1/gaming/save-backups/" + Uri.EscapeDataString(id) + "/restore",
-                new GameSaveRestoreRequest(targetFolder, true), ct, InspectionHttpClient);
+                new GameSaveRestoreRequest(targetFolder, true) { ReviewedFingerprint = reviewedFingerprint }, ct, InspectionHttpClient);
 
         public Task<GamingCallResult<List<StagedGamePackageDto>>> ListStagedPackagesAsync(
             CancellationToken ct = default) =>

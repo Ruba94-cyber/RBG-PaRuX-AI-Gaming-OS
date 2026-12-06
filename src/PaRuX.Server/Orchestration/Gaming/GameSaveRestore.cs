@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using PaRuX.Contracts;
 
@@ -77,21 +78,67 @@ public sealed partial class GameSaveBackupService
         return Convert.ToHexString(await SHA256.HashDataAsync(input, ct)).ToLowerInvariant();
     }
 
-    /// <summary>Dry run. Verifies the backup and lists, per file, whether a restore would create, overwrite or leave it unchanged. Writes nothing.</summary>
+    private sealed record RestoreReview(string Target, Manifest Manifest,
+        IReadOnlyDictionary<string, RestoreDestination> Destinations);
+
+    private sealed record RestoreDestination(string Name, long Bytes, string Sha256);
+
+    internal static bool IsRestoreReviewFingerprint(string? fingerprint) =>
+        fingerprint is { Length: 64 } && fingerprint.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    /// <summary>Dry run. Verifies the backup and plans changes from the same manifest snapshot. Writes nothing.</summary>
     public async Task<GameSaveRestorePlanDto> PlanRestoreAsync(string id, string targetFolder, CancellationToken ct)
     {
-        if (_gaming()) return new(id, false, "Restore is unavailable during Gaming.", Array.Empty<GameSaveRestoreItemDto>());
-        string target;
-        try { target = ValidateRestoreTarget(targetFolder); }
-        catch (InvalidDataException ex) { return new(id, false, ex.Message, Array.Empty<GameSaveRestoreItemDto>()); }
+        var (plan, _) = await ReviewRestoreAsync(id, targetFolder, null, ct);
+        return plan;
+    }
 
-        GameSaveVerificationDto verification = await VerifyAsync(id, ct);
-        if (!verification.Valid)
-            return new(id, false, "Backup does not verify: " + verification.Message, Array.Empty<GameSaveRestoreItemDto>());
-        Manifest? manifest = ReadManifest(id);
-        if (manifest is null) return new(id, false, "Backup or manifest is missing or unreadable.", Array.Empty<GameSaveRestoreItemDto>());
-
-        return await BuildRestorePlanAsync(id, target, manifest, ct);
+    private async Task<(GameSaveRestorePlanDto Plan, RestoreReview? Review)> ReviewRestoreAsync(string id,
+        string targetFolder, Func<bool>? gameRunning, CancellationToken ct)
+    {
+        (GameSaveRestorePlanDto, RestoreReview?) Refuse(string message) => (new(id, false, message, []), null);
+        bool Active() => _gaming() || gameRunning?.Invoke() == true;
+        void RequireIdle()
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Active()) throw new OperationCanceledException("An active game interrupted the restore review.");
+        }
+        try
+        {
+            RequireIdle();
+            string target = Path.TrimEndingDirectorySeparator(ValidateRestoreTarget(targetFolder));
+            if (!ValidId(id) || !Directory.Exists(_root))
+                return Refuse("Backup or manifest is missing or unreadable.");
+            CheckLocalDirectory(_root);
+            Manifest? manifest = await ReadScopedReviewManifestAsync(id, ct);
+            if (manifest is null) return Refuse("Backup or manifest is missing or unreadable.");
+            var verification = await VerifyManifestAsync(id, manifest, ct, gameRunning);
+            if (!verification.Valid) return Refuse("Backup does not verify: " + verification.Message);
+            var (items, destinations) = await BuildRestorePlanAsync(target, manifest, RequireIdle, ct);
+            RequireIdle();
+            ValidateRestoreTarget(target);
+            int changes = items.Count(i => i.Action != "unchanged");
+            // Domain separate generic review from the same-game scoped preparation fingerprint.
+            string fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new { Kind = "generic-restore-review-v1", Id = id, Target = target, manifest.Backup.ArchiveSha256,
+                    Items = items, Observed = destinations.Values.OrderBy(d => d.Name, StringComparer.Ordinal) }))).ToLowerInvariant();
+            var plan = new GameSaveRestorePlanDto(id, true, changes == 0 ? "The target already matches this backup." :
+                changes + " file(s) would be written; a backup of the target is made first.", items)
+                { ReviewedFingerprint = fingerprint };
+            return (plan, new(target, manifest, destinations));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Refuse("Restore is unavailable during Gaming or an active game. No save file was written.");
+        }
+        catch (InvalidDataException ex)
+        {
+            return Refuse(ex.Message + " Nothing was changed.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Refuse("The backup or destination could not be verified safely; nothing was changed.");
+        }
     }
 
     internal async Task<GameSaveRestorePlanDto?> PlanScopedEmulatorRestoreAsync(string gameId, string id,
@@ -292,31 +339,35 @@ public sealed partial class GameSaveBackupService
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 
-    private static async Task<GameSaveRestorePlanDto> BuildRestorePlanAsync(string id, string target, Manifest manifest,
-        CancellationToken ct)
+    private static async Task<(List<GameSaveRestoreItemDto> Items, Dictionary<string, RestoreDestination> Destinations)>
+        BuildRestorePlanAsync(string target, Manifest manifest, Action requireIdle, CancellationToken ct)
     {
         var items = new List<GameSaveRestoreItemDto>();
+        var destinations = new Dictionary<string, RestoreDestination>(StringComparer.Ordinal);
+        long remaining = MaxBytes;
         foreach (Item item in manifest.Items.OrderBy(i => i.Name, StringComparer.Ordinal))
         {
-            ct.ThrowIfCancellationRequested();
-            if (!TryResolveInside(target, item.Name, out string dest))
-                return new(id, false, "The backup contains a file name that cannot be restored safely; nothing was changed.", Array.Empty<GameSaveRestoreItemDto>());
-            string? blocked = FirstLinkBelow(target, dest);
-            if (blocked is not null)
-                return new(id, false, "A linked folder or file lies inside the target; nothing was changed.", Array.Empty<GameSaveRestoreItemDto>());
+            requireIdle();
+            if (!TryResolveInside(target, item.Name, out string dest) || item.Name.Split('/').Any(IsDeviceName))
+                throw new InvalidDataException("The backup contains an unsafe destination name.");
+            if (FirstLinkBelow(target, dest) is not null)
+                throw new InvalidDataException("A linked folder or file lies inside the target.");
             if (HasDestinationTypeConflict(target, dest))
-                return new(id, false, "A restore path is occupied by a different file or folder type; nothing was changed.", Array.Empty<GameSaveRestoreItemDto>());
-            string action;
-            if (!File.Exists(dest)) action = "create";
-            else if (new FileInfo(dest).Length == item.Bytes &&
-                     string.Equals(await HashFileAsync(dest, ct), item.Sha256, StringComparison.OrdinalIgnoreCase))
-                action = "unchanged";
-            else action = "overwrite";
-            items.Add(new GameSaveRestoreItemDto(item.Name, item.Bytes, action));
+                throw new InvalidDataException("A restore path is occupied by a different file or folder type.");
+            string action = "create";
+            if (GetScopedDestinationLength(target, dest) is { } length)
+            {
+                if (length > remaining) throw new InvalidDataException("Destination review limit exceeded.");
+                await using var file = OpenScopedRegularFile(dest);
+                string sha = await HashBoundedExactAsync(file, length, remaining, requireIdle, ct);
+                remaining -= length;
+                destinations.Add(item.Name, new(item.Name, length, sha));
+                action = length == item.Bytes && sha.Equals(item.Sha256, StringComparison.OrdinalIgnoreCase)
+                    ? "unchanged" : "overwrite";
+            }
+            items.Add(new(item.Name, item.Bytes, action));
         }
-        int changes = items.Count(i => i.Action != "unchanged");
-        return new(id, true, changes == 0 ? "The target already matches this backup." :
-            changes + " file(s) would be written; a backup of the target is made first.", items);
+        return (items, destinations);
     }
 
     private static bool HasDestinationTypeConflict(string target, string dest)
@@ -346,6 +397,16 @@ public sealed partial class GameSaveBackupService
     public Task<GameSaveRestoreResultDto> RestoreAsync(string id, GameSaveRestoreRequest request, CancellationToken ct) =>
         RestoreAsync(id, request, ct, gameRunning: null);
 
+    internal Task<GameSaveRestoreResultDto> ApplyReviewedRestoreAsync(string id, GameSaveRestoreRequest request,
+        CancellationToken ct, Func<bool> gameRunning)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!request.Confirm || !IsRestoreReviewFingerprint(request.ReviewedFingerprint))
+            return Task.FromResult(new GameSaveRestoreResultDto(id, false,
+                "Review the current backup and destination before confirming the restore. Nothing was changed.", 0, null));
+        return RestoreAsync(id, request, ct, gameRunning);
+    }
+
     internal async Task<GameSaveRestoreResultDto> RestoreAsync(string id, GameSaveRestoreRequest request,
         CancellationToken ct, Func<bool>? gameRunning)
     {
@@ -359,10 +420,13 @@ public sealed partial class GameSaveBackupService
         try
         {
             if (ActiveGame()) return Busy();
-            GameSaveRestorePlanDto plan = await PlanRestoreAsync(id, request.TargetFolder, ct);
-            if (!plan.Ok) return new(id, false, plan.Message, 0, null);
-            string target = Path.GetFullPath(request.TargetFolder);
-            Manifest manifest = ReadManifest(id)!;
+            var (plan, review) = await ReviewRestoreAsync(id, request.TargetFolder, gameRunning, ct);
+            if (review is null) return new(id, false, plan.Message, 0, null);
+            if (request.ReviewedFingerprint is { } expected &&
+                !string.Equals(expected, plan.ReviewedFingerprint, StringComparison.Ordinal))
+                return new(id, false, "The backup or destination changed since preview. Review it again; nothing was changed.", 0, null);
+            string target = review.Target;
+            Manifest manifest = review.Manifest;
             var changed = plan.Items.Where(i => i.Action is "create" or "overwrite")
                 .ToDictionary(i => i.Name, i => i.Action == "overwrite", StringComparer.Ordinal);
             if (changed.Count == 0) return new(id, true, plan.Message, 0, null);
@@ -398,6 +462,11 @@ public sealed partial class GameSaveBackupService
 
             if (changed.Any(pair => pair.Value && protectedItems?.ContainsKey(pair.Key) != true))
                 return new(id, false, "The safety backup did not include every file that would be replaced. No save file was written.", 0, preId);
+            if (request.ReviewedFingerprint is not null && changed.Any(pair => pair.Value &&
+                (!review.Destinations.TryGetValue(pair.Key, out var observed) ||
+                 protectedItems![pair.Key].Bytes != observed.Bytes ||
+                 !protectedItems[pair.Key].Sha256.Equals(observed.Sha256, StringComparison.OrdinalIgnoreCase))))
+                return new(id, false, "A reviewed save changed before the safety copy. Review it again; no save file was written.", 0, preId);
 
             string staging = Path.Combine(target, ".parux-restore-" + Guid.NewGuid().ToString("N"));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
