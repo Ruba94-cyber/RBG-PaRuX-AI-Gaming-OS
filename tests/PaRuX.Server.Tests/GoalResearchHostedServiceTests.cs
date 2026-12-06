@@ -188,6 +188,56 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Null(settled.StopRequestedRunId);
     }
 
+    [Fact]
+    public async Task Recovery_of_interrupted_draft_does_not_require_a_model_pipeline_or_replay()
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        GoalResearchRunClaim abandoned;
+        using (var run = Schedules.TryClaim(revision, allowLocalDraft: true)!)
+            abandoned = run.Claim;
+        _clock.Now = _clock.Now.AddHours(2);
+        int searchCalls = 0;
+        using var host = Host((_, _, _) => { searchCalls++; return Task.FromResult(Leads()); });
+        await host.TickAsync(default);
+        var recovered = Schedules.Read(revision)!;
+        Assert.Equal(0, searchCalls);
+        Assert.Equal(abandoned, recovered.LastSettledRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, recovered.LastOutcome);
+        Assert.Null(recovered.ActiveRun);
+        Assert.Null(recovered.LastCollection);
+        Assert.Equal(_clock.Now.AddHours(1), recovered.NextDueUtc);
+        _clock.Now = recovered.NextDueUtc!.Value;
+        await host.TickAsync(default);
+        Assert.Equal(0, searchCalls);
+        Assert.Null(Schedules.Read(revision)!.ActiveRun);
+    }
+
+    [Fact]
+    public async Task A_backward_clock_at_publication_preserves_previous_collection_and_settles_exact_run()
+    {
+        string revision = Approve(true);
+        var firstDue = _clock.Now = _clock.Now.AddHours(1);
+        using var first = Host((_, _, _) => Task.FromResult(Leads()));
+        await first.TickAsync(default);
+        var previouslySaved = Schedules.Read(revision)!.LastCollection!;
+        var secondDue = _clock.Now = firstDue.AddHours(1);
+        using var second = Host((_, _, _) => Task.FromResult(Leads()), async (request, ct) =>
+        {
+            var page = await Page(request, ct);
+            _clock.Now = secondDue.AddTicks(-1);
+            return page;
+        });
+        await second.TickAsync(default);
+        var settled = Schedules.Read(revision)!;
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, settled.LastOutcome);
+        Assert.Null(settled.ActiveRun);
+        Assert.Equal(secondDue, settled.LastSettledRun!.ClaimedUtc);
+        Assert.Equal(secondDue.AddHours(1), settled.NextDueUtc);
+        Assert.Equal(previouslySaved.Run, settled.LastCollection!.Run);
+        Assert.Equal(previouslySaved.SavedUtc, settled.LastCollection.SavedUtc);
+    }
+
     private const string DraftGoal = "Private brief for an exhibition.";
     private const string Passage = "The museum tested lightweight replica mounts.";
     private const string Evidence = """[{"source":1,"quote":"The museum tested lightweight replica mounts."}]""";

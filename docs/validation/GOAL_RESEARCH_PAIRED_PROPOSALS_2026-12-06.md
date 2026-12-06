@@ -28,3 +28,19 @@ refuses the inbox rather than acting on its contents.
 reviewed-retry cases failed before the change, then passed against real
 temporary inbox files reopened by fresh store instances. No physical phone,
 full HTTP transaction, native Windows, live model or live web search was run.
+
+## Scheduled recovery without the draft pipeline
+
+On restart the PC can mark an abandoned draft run interrupted even when its
+draft pipeline is unavailable, after acquiring that run's execution lease.
+No run is replayed, no catch-up search is sent, and a new draft still requires
+the draft pipeline. If the UTC clock steps backwards before result
+publication, the host settles that run as interrupted and holds the last
+published result and the next scheduled time unchanged. It does not publish
+a receipt stamped earlier than its claim. Older journal reads remain
+compatible.
+
+152 focused Linux cases passed in three network-disabled Release runs.
+Both new hosted recovery cases failed on previous source and passed with
+real temporary schedule files and controlled providers. No physical phone,
+Windows host, live model or live web search was used.

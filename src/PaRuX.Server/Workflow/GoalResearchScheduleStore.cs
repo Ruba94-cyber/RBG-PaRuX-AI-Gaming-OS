@@ -124,7 +124,9 @@ internal sealed class GoalResearchScheduleStore
             // Do not mistake a different approval purpose for a collection-only run,
             // even if an enabled state file is already present.
             if (!due && state.ActiveRun is null) return null;
-            var recipe = _approvals.ReadDraftRecipe(approval.Revision);
+            // Recover an orphan using the exact execution lease even when the
+            // draft pipeline is unavailable. That path never runs a new collection.
+            var recipe = state.ActiveRun is null ? _approvals.ReadDraftRecipe(approval.Revision) : null;
             if (!allowLocalDraft && recipe is not null) return null;
 
             // Unlike the short state lock, this separate lease stays open during the entire
@@ -175,7 +177,10 @@ internal sealed class GoalResearchScheduleStore
             {
                 GoalResearchBatchResult sources = VerifyResult(result, approval.Scope);
                 VerifyDraftResult(draft, _approvals.ReadDraftRecipe(claim.Revision), sources);
-                collection = new GoalResearchCollectionReceipt(claim, _clock.GetUtcNow(), sources, draft);
+                DateTimeOffset savedUtc = _clock.GetUtcNow();
+                if (savedUtc < claim.ClaimedUtc)
+                    throw new OperationCanceledException("The clock moved backwards during this research run.");
+                collection = new GoalResearchCollectionReceipt(claim, savedUtc, sources, draft);
                 outcome = sources.Pages.Count > 0 && (draft is null || draft.Outcome == GoalResearchDraftOutcome.Ready)
                     ? GoalResearchRunOutcome.Completed : GoalResearchRunOutcome.Failed;
             }
