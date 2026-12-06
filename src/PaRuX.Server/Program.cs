@@ -413,6 +413,7 @@ builder.Services.AddSingleton<LocalApiEmbeddingsService>();
 builder.Services.AddSingleton<DeepResearchService>();
 builder.Services.AddSingleton<GoalResearchApprovalStore>();
 builder.Services.AddSingleton<GoalResearchScheduleStore>();
+builder.Services.AddSingleton<GoalResearchProposalStore>();
 builder.Services.AddSingleton<DatasetDownloadService>();
 builder.Services.AddSingleton<DatasetCurationService>();
 builder.Services.AddSingleton<AutomationStore>();
@@ -2642,6 +2643,7 @@ app.MapPost("/api/v1/diff/text", (DiffRequest request, DiffService diff) =>
 
 app.MapGoalResearchDiscovery();
 app.MapGoalResearchPhones();
+app.MapGoalResearchProposals();
 
 app.MapPost("/api/v1/workflows", (CreateWorkflowRequest request, [FromServices] WorkflowService workflows) =>
 {

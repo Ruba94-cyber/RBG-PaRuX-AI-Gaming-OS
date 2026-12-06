@@ -193,6 +193,33 @@ internal static class GoalResearchEndpoints
                 RequestStop(approvals, schedules, revision, request.RunId, id, ctx.RequestAborted)));
     }
 
+    internal const string MobileProposals = "/api/v2/mobile/research-proposals";
+    internal const string DesktopProposals = "/api/v1/workflows/goal-research/proposals";
+
+    internal static void MapGoalResearchProposals(this WebApplication app)
+    {
+        app.MapPost(MobileProposals, (SubmitGoalResearchProposalRequest request, GoalResearchProposalStore proposals,
+            PrincipalRoleStore roles, RemoteAccessService remote, HttpContext ctx) =>
+            HandlePhone(ctx, roles, remote, true, (id, _) =>
+                Results.Json(proposals.Submit(id, request, ctx.RequestAborted), statusCode: StatusCodes.Status202Accepted)));
+
+        app.MapGet(DesktopProposals, (GoalResearchProposalStore proposals, HttpContext ctx) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return ScheduleResponse(() => Results.Ok(proposals.ListForOwner()));
+        }).RequireDesktopOwner();
+        app.MapPost(DesktopProposals + "/{proposalId}/review", (string proposalId, ReviewGoalResearchProposalRequest request,
+            GoalResearchProposalStore proposals, GoalResearchApprovalStore approvals, PrincipalRoleStore roles,
+            RemoteAccessService remote, HttpContext ctx) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return ScheduleResponse(() => proposals.Review(proposalId, request,
+                id => !CorporateMode.IsActive && remote.IsDevicePaired(id)
+                    && roles.RoleOf("device:" + id) == PrincipalRoles.Operator,
+                approvals, ctx.RequestAborted) is { } result ? Results.Ok(result) : Results.NotFound());
+        }).RequireDesktopOwner();
+    }
+
     private static IResult RequestStop(GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
         string revision, Guid runId, string? phone, CancellationToken ct) =>
         approvals.Read(revision) is not null && schedules.RequestRunStop(revision, runId, phone, ct)

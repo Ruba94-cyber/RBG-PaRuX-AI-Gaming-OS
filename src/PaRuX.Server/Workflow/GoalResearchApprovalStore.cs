@@ -168,7 +168,7 @@ internal sealed class GoalResearchApprovalStore
     private static InvalidOperationException InvalidReceipt() =>
         new("The saved research approval could not be verified and was not changed.");
 
-    private static GoalResearchDraftRecipe ValidateRecipe(GoalResearchDraftRecipe? recipe)
+    internal static GoalResearchDraftRecipe ValidateRecipe(GoalResearchDraftRecipe? recipe)
     {
         if (recipe is null || recipe.Version != GoalResearchDraftRecipe.CurrentVersion
             || string.IsNullOrWhiteSpace(recipe.PrivateGoal) || recipe.PrivateGoal.Length > ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters

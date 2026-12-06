@@ -73,3 +73,16 @@ public sealed record MobileGoalResearchDetails(MobileGoalResearchOverview Overvi
 /// <summary>Stops only the reviewed in-flight collection, without changing its schedule.</summary>
 public sealed record StopGoalResearchRunRequest(Guid RunId);
 public sealed record StopGoalResearchRunReceipt(Guid RunId, string Status);
+
+/// <summary>Paired operators may propose but never approve, activate or run a new scope.</summary>
+public sealed record SubmitGoalResearchProposalRequest(Guid RequestId, GoalResearchScope Scope,
+    int IntervalMinutes, string PrivateGoal, int MaximumIdeas);
+
+public sealed record GoalResearchProposalReceipt(Guid RequestId, string ProposalId, string Status, DateTimeOffset ExpiresUtc);
+
+public sealed record GoalResearchProposalReview(string ProposalId, string DeviceId,
+    DateTimeOffset SubmittedUtc, DateTimeOffset ExpiresUtc, GoalResearchScope Scope, int IntervalMinutes,
+    string PrivateGoal, int MaximumIdeas);
+
+public sealed record ReviewGoalResearchProposalRequest(bool? Approve, bool ConfirmReview);
+public sealed record GoalResearchProposalDecision(string ProposalId, string Status, string? ApprovalRevision);

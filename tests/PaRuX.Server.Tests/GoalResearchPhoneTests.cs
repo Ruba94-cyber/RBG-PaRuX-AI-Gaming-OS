@@ -66,6 +66,10 @@ public sealed class GoalResearchPhoneTests : IDisposable
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", owner + revision + "/phone"));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("PUT", owner + revision + "/phone"));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("PUT", owner + revision));
+        Assert.True(PairedDeviceEndpointPolicy.IsAllowed("POST", GoalResearchEndpoints.MobileProposals));
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", GoalResearchEndpoints.MobileProposals));
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", GoalResearchEndpoints.DesktopProposals + "/" + revision + "/review"));
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", GoalResearchEndpoints.DesktopProposals));
     }
 
     [Fact]
@@ -180,6 +184,70 @@ public sealed class GoalResearchPhoneTests : IDisposable
             await endpoint.RequestDelegate!(ctx);
             if (path == mobile || path == mobileStop || ctx.Response.StatusCode == 200)
                 Assert.Equal("no-store", ctx.Response.Headers.CacheControl.ToString());
+            return (ctx.Response.StatusCode, Encoding.UTF8.GetString(response.ToArray()));
+        }
+    }
+
+    [Fact]
+    public async Task Only_paired_operator_can_submit_and_only_desktop_owner_can_read_or_approve_proposal()
+    {
+        var remote = new RemoteAccessService(Path.Combine(_root, "remote.json"), () => DateTime.UtcNow, _ => false, () => "");
+        string device = remote.IssueDevice("Proposal phone", null).DeviceId;
+        string principal = "device:" + device;
+        var roles = new PrincipalRoleStore(Path.Combine(_root, "roles.json"), false);
+        var inbox = new GoalResearchProposalStore(Path.Combine(_root, "proposals"), new TestClock());
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(Approvals);
+        builder.Services.AddSingleton(remote);
+        builder.Services.AddSingleton(roles);
+        builder.Services.AddSingleton(inbox);
+        await using var app = builder.Build();
+        app.MapGoalResearchProposals();
+        var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(s => s.Endpoints).OfType<RouteEndpoint>().ToArray();
+        const string mobile = GoalResearchEndpoints.MobileProposals;
+        const string desktop = GoalResearchEndpoints.DesktopProposals;
+        const string review = desktop + "/{proposalId}/review";
+        string request = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            requestId = Guid.NewGuid(),
+            scope = new { searchPhrase = "public search", approvedHosts = new[] { "one.example.com" }, maxPages = 4 },
+            intervalMinutes = 60, privateGoal = "Private goal about design.", maximumIdeas = 3
+        });
+        Assert.Null(roles.Set(principal, PrincipalRoles.Viewer));
+        Assert.Equal(403, (await Invoke("POST", mobile, principal, request)).Status);
+        Assert.Equal(403, (await Invoke("POST", mobile, "desktop", request)).Status);
+        Assert.Null(roles.Set(principal, PrincipalRoles.Operator));
+        var proposed = await Invoke("POST", mobile, principal, request);
+        Assert.Equal(202, proposed.Status);
+        Assert.DoesNotContain("Private goal", proposed.Body);
+        Assert.Empty(Approvals.ListRevisions());
+        string id = Assert.Single(inbox.ListForOwner()).ProposalId;
+        Assert.Equal(403, (await Invoke("GET", desktop, principal)).Status);
+        Assert.Equal(200, (await Invoke("GET", desktop, "desktop")).Status);
+        const string decision = """{"approve":true,"confirmReview":true}""";
+        Assert.Equal(403, (await Invoke("POST", review, principal, decision, id)).Status);
+        Assert.Equal(200, (await Invoke("POST", review, "desktop", decision, id)).Status);
+        Assert.Empty(Schedules.ListRevisions());
+
+        async Task<(int Status, string Body)> Invoke(string method, string path, string owner, string? json = null, string? id = null)
+        {
+            var endpoint = routes.Single(route => route.RoutePattern.RawText == path
+                && route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains(method));
+            using var scope = app.Services.CreateScope();
+            var ctx = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            ctx.Connection.RemoteIpAddress = owner == "desktop" ? IPAddress.Loopback : IPAddress.Parse("192.0.2.1");
+            ctx.Items["PaRuXOwner"] = owner;
+            ctx.Request.Method = method;
+            ctx.Request.RouteValues["proposalId"] = id;
+            using var response = new MemoryStream();
+            ctx.Response.Body = response;
+            if (json is not null)
+            {
+                ctx.Features.Set<IHttpRequestBodyDetectionFeature>(new HasBody());
+                ctx.Request.ContentType = "application/json";
+                ctx.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(json));
+            }
+            await endpoint.RequestDelegate!(ctx);
             return (ctx.Response.StatusCode, Encoding.UTF8.GetString(response.ToArray()));
         }
     }

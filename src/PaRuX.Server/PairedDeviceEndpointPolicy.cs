@@ -136,7 +136,8 @@ internal static class PairedDeviceEndpointPolicy
             "/api/v2/mobile/goals/tasks",
             "/api/v2/mobile/runtime/load",
             "/api/v2/mobile/runtime/unload",
-            "/api/v2/mobile/documents")) return true;
+            "/api/v2/mobile/documents",
+            Workflow.GoalResearchEndpoints.MobileProposals)) return true;
 
         return MatchesSuffixAfterOneId(path, "/api/v1/jobs", "/cancel")
             || MatchesSuffixAfterOneId(path, "/api/v1/rag/sources", "/reindex")
