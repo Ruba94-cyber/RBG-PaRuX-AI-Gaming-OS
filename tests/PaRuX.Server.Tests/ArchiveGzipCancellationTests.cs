@@ -14,7 +14,7 @@ public sealed class ArchiveGzipCancellationTests
         using var compressed = MakeArchive();
         using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
         using var observed = new ObservedReader(gzip, cts);
-        using var bounded = new BoundedReadStream(observed, 512 * 1024, leaveOpen: true, cancellationToken: cts.Token);
+        using var bounded = new PaRuX.Server.Knowledge.BoundedReadStream(observed, 512 * 1024, leaveOpen: true, cancellationToken: cts.Token);
         using var tar = new TarReader(bounded, leaveOpen: true);
 
         Assert.Equal("unindexed.bin", tar.GetNextEntry(copyData: false)!.Name);
@@ -28,7 +28,7 @@ public sealed class ArchiveGzipCancellationTests
     {
         using var compressed = MakeArchive();
         using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
-        using var bounded = new BoundedReadStream(gzip, 512 * 1024);
+        using var bounded = new PaRuX.Server.Knowledge.BoundedReadStream(gzip, 512 * 1024);
         using var tar = new TarReader(bounded, leaveOpen: true);
 
         Assert.Equal("unindexed.bin", tar.GetNextEntry(copyData: false)!.Name);
@@ -44,7 +44,7 @@ public sealed class ArchiveGzipCancellationTests
     {
         using var cts = new CancellationTokenSource();
         using var bytes = new MemoryStream(new byte[] { 1, 2 });
-        using var bounded = new BoundedReadStream(bytes, 1, leaveOpen: true, cancellationToken: cts.Token);
+        using var bounded = new PaRuX.Server.Knowledge.BoundedReadStream(bytes, 1, leaveOpen: true, cancellationToken: cts.Token);
         Assert.Equal(1, bounded.ReadByte());
         cts.Cancel();
         Assert.Throws<OperationCanceledException>(() => { _ = bounded.ReadByte(); });
@@ -55,7 +55,7 @@ public sealed class ArchiveGzipCancellationTests
     public void Empty_read_at_the_boundary_does_not_consume_or_probe()
     {
         using var bytes = new MemoryStream(new byte[] { 1, 2 });
-        using var bounded = new BoundedReadStream(bytes, 1, leaveOpen: true);
+        using var bounded = new PaRuX.Server.Knowledge.BoundedReadStream(bytes, 1, leaveOpen: true);
         Assert.Equal(1, bounded.ReadByte());
         Assert.Equal(0, bounded.Read(Span<byte>.Empty));
         Assert.Equal(1L, bytes.Position);
@@ -66,7 +66,7 @@ public sealed class ArchiveGzipCancellationTests
     public void Exact_budget_can_end_at_real_eof()
     {
         using var bytes = new MemoryStream(new byte[] { 1 });
-        using var bounded = new BoundedReadStream(bytes, 1);
+        using var bounded = new PaRuX.Server.Knowledge.BoundedReadStream(bytes, 1);
         Assert.Equal(1, bounded.ReadByte());
         Assert.Equal(-1, bounded.ReadByte());
     }

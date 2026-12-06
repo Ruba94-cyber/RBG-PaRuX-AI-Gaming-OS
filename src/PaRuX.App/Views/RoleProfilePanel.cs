@@ -137,7 +137,7 @@ namespace PaRuX.Views
             if (!_chatAssignmentOnly || !IsLoaded || _busy || SelectedChatChoice(combo, choices) is not { } choice)
                 return;
             bool it = Italian;
-            if (!IsReadableLocalChatModel(choice.Path) || (!CorporateMode.IsActive && LocalAiPaths.IsFallbackOnlyModel(choice.Path)))
+            if (!IsReadableLocalChatModel(choice.Path) || (!CorporateMode.IsActive && CorporateModelImportPolicy.IsFallbackOnlyModelPath(choice.Path)))
             {
                 _status.Text = it ? "Il modello scelto non è disponibile per Chat." : "The selected model is not available for Chat.";
                 return;

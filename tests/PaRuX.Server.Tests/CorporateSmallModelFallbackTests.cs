@@ -367,7 +367,7 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
         int dispatch = body.IndexOf("await _process.RunActionAsync(", StringComparison.Ordinal);
         Assert.True(preflight >= 0 && check > preflight && resolve > check && planned > resolve &&
             dispatchCheck > planned && dispatch > dispatchCheck);
-        Assert.Contains("IsCurrentMediaWriter(transition, "text-")", body);
+        Assert.Contains("IsCurrentMediaWriter(transition, \"text-\")", body);
     }
 
     [Fact]

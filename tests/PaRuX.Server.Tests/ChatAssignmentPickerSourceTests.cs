@@ -62,7 +62,7 @@ public sealed class ChatAssignmentPickerSourceTests
         string apply = Between(source, "private async Task ApplyChatPickerSelectionAsync", "public RoleProfilePanel(bool startAdvanced");
         Assert.Contains("!_chatAssignmentOnly || !IsLoaded || _busy || SelectedChatChoice(combo, choices)", apply, StringComparison.Ordinal);
         Assert.Contains("!IsReadableLocalChatModel(choice.Path)", apply, StringComparison.Ordinal);
-        Assert.Contains("!CorporateMode.IsActive && LocalAiPaths.IsFallbackOnlyModel(choice.Path)", apply, StringComparison.Ordinal);
+        Assert.Contains("!CorporateMode.IsActive && CorporateModelImportPolicy.IsFallbackOnlyModelPath(choice.Path)", apply, StringComparison.Ordinal);
         Assert.Contains("await ModelRolesClient.Current.SetRoleAsync(\"standard\", choice.Path, timeout.Token);",
             apply, StringComparison.Ordinal);
         Assert.Contains("CancellationTokenSource(TimeSpan.FromSeconds(15))", apply, StringComparison.Ordinal);
@@ -72,6 +72,16 @@ public sealed class ChatAssignmentPickerSourceTests
         Assert.DoesNotContain("LoadManagedModel", apply, StringComparison.Ordinal);
         Assert.DoesNotContain("RefreshAsync", apply, StringComparison.Ordinal);
         Assert.Contains("if (!IsLoaded || generation != _generation) return;", apply, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void IsFallbackOnlyModelPath_matches_bundled_fallback_filenames_only()
+    {
+        Assert.True(PaRuX.Contracts.CorporateModelImportPolicy.IsFallbackOnlyModelPath(@"C:\Models\Qwen3.5-4B-Q4_K_M.gguf"));
+        Assert.True(PaRuX.Contracts.CorporateModelImportPolicy.IsFallbackOnlyModelPath(@"D:\models\qwen3.5-4b-uncensored-q4_k_m.gguf"));
+        Assert.False(PaRuX.Contracts.CorporateModelImportPolicy.IsFallbackOnlyModelPath(@"C:\Models\Qwen3-4B-Q4_K_M.gguf"));
+        Assert.False(PaRuX.Contracts.CorporateModelImportPolicy.IsFallbackOnlyModelPath(null));
+        Assert.False(PaRuX.Contracts.CorporateModelImportPolicy.IsFallbackOnlyModelPath("   "));
     }
 
     private static string Between(string text, string start, string end)

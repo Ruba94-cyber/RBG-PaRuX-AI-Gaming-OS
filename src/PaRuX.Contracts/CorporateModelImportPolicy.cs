@@ -36,4 +36,14 @@ public static class CorporateModelImportPolicy
             && !name.Contains("..", StringComparison.Ordinal)
             && name == Path.GetFileName(name);
     }
+
+    /// <summary>Returns true when the path refers to one of the bundled 4B fallback-only GGUF filenames
+    /// that must not be saved as the user's primary Standard Chat role outside Corporate mode.</summary>
+    public static bool IsFallbackOnlyModelPath(string? modelPath)
+    {
+        if (string.IsNullOrWhiteSpace(modelPath)) return false;
+        string fileName = Path.GetFileName(modelPath.Trim());
+        return string.Equals(fileName, "Qwen3.5-4B-Q4_K_M.gguf", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, "Qwen3.5-4B-Uncensored-Q4_K_M.gguf", StringComparison.OrdinalIgnoreCase);
+    }
 }

@@ -143,7 +143,7 @@ public sealed class KnowledgeWatchAndRetrievalTests : IDisposable
         store.Set("missing", false);
         Assert.Equal(new[] { "b" }, new WatchedFolderStore(path).Get());
         File.WriteAllText(path, "not json");
-        Assert.Empty(new WatchedFolderStore(path).Get());
+        Assert.Throws<WatchedFolderSettingsUnavailableException>(() => new WatchedFolderStore(path).Get());
     }
 
     [Fact]
@@ -201,8 +201,8 @@ public sealed class KnowledgeWatchAndRetrievalTests : IDisposable
         using var watcher = new KnowledgeFolderWatcher(_ => { }, () => false, TimeSpan.FromMilliseconds(100), dataRoot: Path.Combine(_root, "data"));
 
         if (SensitivePathPolicy.EvaluateFolder(folder).Verdict != SensitiveVerdict.NeedsConsent) return;   // temp folder is outside app data on this machine
-        Assert.False(watcher.Watch("s1", folder));
-        Assert.Equal(SensitiveVerdict.NeedsConsent, watcher.LastRefusal);
+        Assert.False(watcher.Watch("s1", folder, consentBroad: false, out SensitiveVerdict refusal));
+        Assert.Equal(SensitiveVerdict.NeedsConsent, refusal);
         Assert.False(watcher.IsWatching("s1"));
 
         Assert.True(watcher.Watch("s1", folder, consentBroad: true));

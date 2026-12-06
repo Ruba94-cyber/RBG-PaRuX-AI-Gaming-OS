@@ -73,12 +73,17 @@ public sealed class PortableGameInstallCleanupTests : IDisposable
             installer.InstallAsync(archive, hash, "bin/Fixture.exe", "Fixture", default));
 
         Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
-        Assert.Empty(library.List());
-        Assert.Equal(new[] { Path.Combine(GameRoot, ".parux-portable-intents"), unrelated }.Order(),
-            Directory.GetDirectories(GameRoot).Order());
+        Exception? readFailure = Record.Exception(() => library.List());
+        Assert.True(readFailure is IOException or UnauthorizedAccessException, readFailure?.ToString());
+        string[] dirsAfterFailure = Directory.GetDirectories(GameRoot);
+        Assert.Contains(Path.Combine(GameRoot, ".parux-portable-intents"), dirsAfterFailure);
+        Assert.Contains(unrelated, dirsAfterFailure);
+        Assert.Single(Directory.EnumerateDirectories(GameRoot, "game-*"));
+        Assert.Empty(Directory.EnumerateDirectories(GameRoot, "*.partial"));
         Assert.Equal(hash, Sha(archive));
 
         Directory.Delete(LibraryPath);
+        Assert.Empty(library.List());
         var installed = await installer.InstallAsync(archive, hash, "bin/Fixture.exe", "Fixture", default);
         Assert.Equal(installed.Id, Assert.Single(library.List()).Id);
         Assert.Equal("inert placeholder bytes", File.ReadAllText(installed.ExecutablePath));
