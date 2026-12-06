@@ -66,6 +66,9 @@ public sealed class GoalResearchPhoneTests : IDisposable
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", owner + revision + "/phone"));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("PUT", owner + revision + "/phone"));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("PUT", owner + revision));
+        Assert.False(PaRuX.Server.Tunnel.TunnelEndpointPolicy.IsAllowed("POST", GoalResearchEndpoints.MobileProposals));
+        Assert.False(PaRuX.Server.Tunnel.TunnelEndpointPolicy.IsAllowed("POST", GoalResearchEndpoints.MobileProposals.ToUpperInvariant() + "/"));
+        Assert.True(PaRuX.Server.Tunnel.TunnelEndpointPolicy.IsAllowed("GET", "/api/v2/mobile/research-schedules"));
         Assert.True(PairedDeviceEndpointPolicy.IsAllowed("POST", GoalResearchEndpoints.MobileProposals));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", GoalResearchEndpoints.MobileProposals));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", GoalResearchEndpoints.DesktopProposals + "/" + revision + "/review"));

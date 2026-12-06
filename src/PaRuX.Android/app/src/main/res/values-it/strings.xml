@@ -664,4 +664,20 @@
     <string name="research_schedule_draft_fallback">(riserva)</string>
     <string name="research_schedule_draft_uncertainty">Incertezza: %1$s</string>
     <string name="research_schedule_draft_quote">Fonte %1$d: «%2$s»</string>
+    <string name="research_proposal_new">Proponi una ricerca automatica</string>
+    <string name="research_proposal_intro">Un operatore può inviare la proposta al PC associato. Non parte nulla finché il titolare del PC non la approva e attiva. Non inserire dati privati nella ricerca pubblica.</string>
+    <string name="research_proposal_goal">Obiettivo privato (solo modelli locali)</string>
+    <string name="research_proposal_query">Ricerca pubblica</string>
+    <string name="research_proposal_hosts">Da 1 a 3 domini, separati da virgole</string>
+    <string name="research_proposal_interval">Intervallo in minuti (60–43200)</string>
+    <string name="research_proposal_pages">Numero massimo di pagine (1–6)</string>
+    <string name="research_proposal_ideas">Numero massimo di idee (1–10)</string>
+    <string name="research_proposal_check">Inserisci un obiettivo, una ricerca pubblica e domini senza URL. Controlla i valori numerici.</string>
+    <string name="research_proposal_send">Invia al PC per revisione</string>
+    <string name="research_proposal_received">Proposta ricevuta dal PC. Scadenza per la revisione: %1$s. L’invio non ha attivato la ricerca.</string>
+    <string name="research_proposal_operator">Il PC non consente a questo telefono di inviare proposte. Serve il ruolo di operatore associato.</string>
+    <string name="research_proposal_older_core">Il PC non espone l’invio di proposte. Controlla la versione di PaRuX sul PC.</string>
+    <string name="research_proposal_invalid">Il PC ha rifiutato la proposta. Controlla i campi prima di inserirne una nuova.</string>
+    <string name="research_proposal_unknown">Ricevuta non confermata. Controlla le proposte sul PC prima di inviarne un’altra.</string>
+    <string name="research_proposal_lan">Collegati alla stessa rete locale del PC per inviare la proposta. L’obiettivo privato non viene inviato tramite il tunnel Internet.</string>
 </resources>

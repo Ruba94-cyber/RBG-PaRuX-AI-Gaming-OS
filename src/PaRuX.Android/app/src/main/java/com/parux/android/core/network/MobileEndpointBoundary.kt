@@ -1,11 +1,32 @@
 package com.parux.android.core.network
 
+import java.io.IOException
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+internal class ResearchProposalRequiresLan : IOException("Research proposals require the pinned LAN connection.")
+
 /**
  * UX mirror of Core's authoritative paired-device capability boundary. Security is enforced by
  * PaRuX Core; this object only prevents the Android UI from needlessly sending operations that are
  * intentionally desktop-only and returns a useful local explanation instead of a generic HTTP 403.
  */
 object MobileEndpointBoundary {
+    internal fun requiresPinnedLan(method: String, encodedPath: String): Boolean =
+        method.equals("POST", ignoreCase = true) &&
+            encodedPath.substringBefore('?').trimEnd('/').equals("/api/v2/mobile/research-proposals", ignoreCase = true)
+
+    internal fun requireProposalLan(active: HttpUrl, configuredLan: String?, tunnel: String?) {
+        val lanUrl = configuredLan?.toHttpUrlOrNull()
+        val tunnelUrl = tunnel?.toHttpUrlOrNull()
+        fun HttpUrl.sameAuthority(other: HttpUrl?): Boolean =
+            other != null && scheme == other.scheme && host == other.host && port == other.port
+        // Disallow configurations where LAN and the tunnel share a trust-manager hostname,
+        // even at different ports. Only the directly pinned authority may receive a private goal.
+        if (!active.isHttps || !active.sameAuthority(lanUrl) || active.host == tunnelUrl?.host)
+            throw ResearchProposalRequiresLan()
+    }
+
     fun desktopOnlyReason(method: String, encodedPath: String): String? {
         val verb = method.uppercase()
         val path = encodedPath.substringBefore('?').trimEnd('/').ifEmpty { "/" }

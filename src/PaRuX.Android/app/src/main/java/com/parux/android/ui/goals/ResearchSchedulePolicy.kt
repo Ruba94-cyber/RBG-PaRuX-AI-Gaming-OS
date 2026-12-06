@@ -1,5 +1,10 @@
 package com.parux.android.ui.goals
 
+import com.parux.android.core.network.ResearchSourceScopeDto
+import com.parux.android.core.network.SubmitResearchProposalDto
+import java.util.Locale
+import java.util.UUID
+
 import com.parux.android.core.network.MobileResearchDetailsDto
 
 /** Object identity, not endpoint equality: a re-pair may use the same address. */
@@ -34,5 +39,55 @@ internal fun MobileResearchDetailsDto.sharedDraft() = lastDraft?.takeIf { draft 
                     idea.evidenceIds.distinct().size == idea.evidenceIds.size && idea.evidenceIds.all { it in 1..quotes.size }
             }
         else -> false
+    }
+}
+
+internal data class ResearchProposalForm(
+    val privateGoal: String = "",
+    val publicQuery: String = "",
+    val hostList: String = "",
+    val interval: String = "1440",
+    val pages: String = "4",
+    val ideas: String = "5"
+) {
+    fun request(requestId: UUID): SubmitResearchProposalDto? {
+        val phrase = publicQuery.trim()
+        if (privateGoal.isBlank() || privateGoal.length > 1024 ||
+            privateGoal.any { it.isISOControl() && it !in "\r\n\t" } ||
+            !privateGoal.isWellFormedUtf16() || phrase.length !in 1..240 ||
+            phrase.any(Char::isISOControl) || !phrase.isWellFormedUtf16()) return null
+        val hosts = hostList.split(',', '\n').map { it.trim().lowercase(Locale.ROOT) }
+        if (hosts.size !in 1..3 || hosts.distinct().size != hosts.size || hosts.any { !isHostname(it) }) return null
+        return SubmitResearchProposalDto(
+            requestId.toString(),
+            ResearchSourceScopeDto(phrase, hosts, pages.readIn(1..6) ?: return null),
+            interval.readIn(60..43_200) ?: return null,
+            privateGoal,
+            ideas.readIn(1..10) ?: return null
+        )
+    }
+
+    private fun isHostname(host: String): Boolean {
+        if (host.length !in 3..253 || host == "home.arpa" || host.endsWith(".home.arpa")) return false
+        val labels = host.split('.')
+        val tld = labels.last()
+        return labels.size >= 2 && tld !in setOf("local", "internal", "localhost") &&
+            tld.all { it in 'a'..'z' } && labels.all { label ->
+                label.length in 1..63 && !label.startsWith('-') && !label.endsWith('-') &&
+                    label.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+            }
+    }
+
+    private fun String.readIn(range: IntRange): Int? =
+        takeIf { length in 1..5 && all { it in '0'..'9' } }?.toIntOrNull()?.takeIf { it in range }
+
+    private fun String.isWellFormedUtf16(): Boolean {
+        var i = 0
+        while (i < length) {
+            val first = this[i++]
+            if (first.isLowSurrogate()) return false
+            if (first.isHighSurrogate() && (i == length || !this[i++].isLowSurrogate())) return false
+        }
+        return true
     }
 }

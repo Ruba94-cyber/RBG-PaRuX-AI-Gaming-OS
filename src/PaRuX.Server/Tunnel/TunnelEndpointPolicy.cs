@@ -2,7 +2,7 @@ namespace PaRuX.Server.Tunnel;
 
 /// <summary>
 /// What a request that arrived through the Internet tunnel may reach. Strictly the paired-device capability boundary
-/// (<see cref="PairedDeviceEndpointPolicy"/>) plus the two unauthenticated pairing steps. Everything else (desktop owner,
+/// (<see cref="PairedDeviceEndpointPolicy"/>) plus the two unauthenticated pairing steps, except LAN-only private proposals. Everything else (desktop owner,
 /// browser-session, API-key, Ollama/OpenAI provider and gateway routes, the served web client) is refused here, before
 /// authentication, so a route added later is unreachable from the Internet until someone lists it.
 /// </summary>
@@ -20,7 +20,8 @@ internal static class TunnelEndpointPolicy
 
     internal static bool IsAllowed(string method, PathString path) =>
         IsPairingStep(method, path)
-        || PairedDeviceEndpointPolicy.IsAllowed(method, path)
+        || (!Normalize(path.Value).Equals(Workflow.GoalResearchEndpoints.MobileProposals, StringComparison.OrdinalIgnoreCase)
+            && PairedDeviceEndpointPolicy.IsAllowed(method, path))
         || PairedDeviceEndpointPolicy.IsLegacyComputerUseApprovalPath(method, path);
 
     private static string Normalize(string? value)

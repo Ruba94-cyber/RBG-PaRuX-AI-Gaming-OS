@@ -1,9 +1,13 @@
 package com.parux.android.ui.goals
 
+import com.parux.android.core.network.MobileEndpointBoundary
+import com.parux.android.core.network.ResearchProposalRequiresLan
 import com.parux.android.core.network.MobileResearchDetailsDto
 import com.parux.android.core.network.MobileResearchScheduleDto
 import com.parux.android.core.network.PaRuXApi
 import com.parux.android.core.network.PaRuXHttpClient
+import com.parux.android.core.network.ResearchProposalReceiptDto
+import com.parux.android.core.network.SubmitResearchProposalDto
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchScopeApprovalDto
 import com.parux.android.core.network.ResearchSourceScopeDto
@@ -17,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +29,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
+import java.util.UUID
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlin.coroutines.resume
@@ -123,6 +129,102 @@ class ResearchScheduleControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun aPrivateProposalCannotBeRewrittenFromPinnedLanToInternetTunnel() {
+        val lan = "https://192.168.1.7:7420"
+        val tunnel = "https://named.example.org"
+        assertTrue(MobileEndpointBoundary.requiresPinnedLan("POST", "/api/v2/mobile/research-proposals/"))
+        assertFalse(MobileEndpointBoundary.requiresPinnedLan("PUT", "/api/v2/mobile/research-schedules/revision"))
+        MobileEndpointBoundary.requireProposalLan(lan.toHttpUrl(), lan, tunnel)
+        val unsafe = listOf(
+            Triple(tunnel, lan, tunnel),
+            Triple(tunnel, null, tunnel),
+            Triple("https://192.168.1.7:7421", lan, tunnel),
+            Triple(lan, lan, "https://192.168.1.7:7421"),
+            Triple("http://192.168.1.7:7420", "http://192.168.1.7:7420", tunnel)
+        )
+        unsafe.forEach { (active, configured, configuredTunnel) ->
+            assertTrue(runCatching {
+                MobileEndpointBoundary.requireProposalLan(active.toHttpUrl(), configured, configuredTunnel)
+            }.exceptionOrNull() is ResearchProposalRequiresLan)
+        }
+    }
+
+    @Test fun validatesAndKeepsThePrivateGoalSeparateFromThePublicScope() {
+        val form = proposal.copy(hostList = "One.example.com, two.example.org", interval = "60", pages = "6", ideas = "10")
+        val id = UUID.randomUUID()
+        val dto = form.request(id)!!
+        assertEquals(id.toString(), dto.requestId)
+        assertEquals(" Private context\nsecond line ", dto.privateGoal)
+        assertEquals(ResearchSourceScopeDto("public trend", listOf("one.example.com", "two.example.org"), 6), dto.scope)
+        val invalid = listOf(form.copy(publicQuery = "not\na query"), form.copy(privateGoal = "\uD800"),
+            form.copy(privateGoal = "x".repeat(1025)), form.copy(hostList = "https://example.com"),
+            form.copy(hostList = "192.0.2.1"), form.copy(hostList = "one.example.com,ONE.example.com"),
+            form.copy(hostList = "a.home.arpa"), form.copy(hostList = "host.internal"),
+            form.copy(interval = "59"), form.copy(interval = "43201"), form.copy(ideas = "11"), form.copy(pages = "7"))
+        invalid.forEach { assertNull(it.request(id)) }
+    }
+
+    @Test fun proposalReceiptIsExactAndDuplicateTapsDoNotDispatch() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val entry = details("revision-a")
+            var calls = 0
+            val pc = client("pc-a", entry, proposal = {
+                calls++
+                val request = it.first() as SubmitResearchProposalDto
+                receipt(if (calls == 1) UUID.randomUUID().toString() else request.requestId)
+            }) { error("Proposals must not change schedules") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope))
+            await { state.state.value.loaded }
+            val nonce = state.state.value.pcNonce
+            state.submitProposal(nonce, proposal)
+            state.submitProposal(nonce, proposal)
+            await { state.state.value.proposalMessage != null }
+            assertNull(state.state.value.pendingProposal)
+            assertEquals(1, calls)
+            state.submitProposal(nonce, proposal) // Deliberate new submission, never an automatic retry
+            await { state.state.value.pendingProposal != null }
+            assertEquals(2, calls)
+            assertNull(state.state.value.proposalMessage)
+            assertFalse(state.state.value.entries.single().schedule.enabled)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun phoneProposalCompletionAndOldFormCannotCrossPcSessions() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            var pending: Continuation<ResearchProposalReceiptDto>? = null
+            lateinit var request: SubmitResearchProposalDto
+            val pcA = client("same-address", details("revision-a"), proposal = { args ->
+                request = args.first() as SubmitResearchProposalDto
+                @Suppress("UNCHECKED_CAST")
+                pending = args.last() as Continuation<ResearchProposalReceiptDto>
+                COROUTINE_SUSPENDED
+            }) { error("Unexpected update") }
+            val pcB = client("same-address", details("revision-b")) { error("Unexpected update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pcA)
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope))
+            await { state.state.value.loaded }
+            val oldNonce = state.state.value.pcNonce
+            state.submitProposal(oldNonce, proposal)
+            await { pending != null }
+            clients.value = pcB
+            await { state.state.value.entries.singleOrNull()?.schedule?.approval?.revision == "revision-b" }
+            state.submitProposal(oldNonce, proposal)
+            pending!!.resume(receipt(request.requestId))
+            yield()
+            assertNull(state.state.value.pendingProposal)
+            assertNull(state.state.value.proposalMessage)
+            assertFalse(state.state.value.busy)
+        } finally { scope.cancel() }
+    }
+
+    private val proposal = ResearchProposalForm(" Private context\nsecond line ", "public trend", "one.example.com")
+    private fun receipt(requestId: String) = ResearchProposalReceiptDto(
+        requestId, "a".repeat(64), "pending_review", "2026-12-07T04:00:00+00:00"
+    )
+
     private fun details(revision: String, enabled: Boolean = false) = MobileResearchDetailsDto(
         MobileResearchScheduleDto(ResearchScheduleOverviewDto(
             ResearchScopeApprovalDto(revision, ResearchSourceScopeDto("test", listOf("one.example.com"), 4), 60),
@@ -132,6 +234,7 @@ class ResearchScheduleControllerTest {
 
     private fun client(name: String, detail: MobileResearchDetailsDto,
         stop: (Array<out Any?>) -> Any? = { error("Unexpected Stop request") },
+        proposal: (Array<out Any?>) -> Any? = { error("Unexpected proposal request") },
         update: (Array<out Any?>) -> Any?): PaRuXHttpClient.AuthenticatedClient {
         val api = Proxy.newProxyInstance(PaRuXApi::class.java.classLoader, arrayOf(PaRuXApi::class.java)) { _, method, args ->
             when (method.name) {
@@ -139,6 +242,7 @@ class ResearchScheduleControllerTest {
                 "getResearchSchedule" -> detail
                 "updateResearchSchedule" -> update(args)
                 "stopResearchRun" -> stop(args)
+                "submitResearchProposal" -> proposal(args)
                 else -> error("Unexpected API call: ${method.name}")
             }
         } as PaRuXApi

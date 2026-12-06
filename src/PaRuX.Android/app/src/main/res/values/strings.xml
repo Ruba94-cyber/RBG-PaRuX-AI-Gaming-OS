@@ -669,4 +669,20 @@
     <string name="research_schedule_draft_fallback">(fallback)</string>
     <string name="research_schedule_draft_uncertainty">Uncertainty: %1$s</string>
     <string name="research_schedule_draft_quote">Source %1$d: “%2$s”</string>
+    <string name="research_proposal_new">Propose a research automation</string>
+    <string name="research_proposal_intro">An operator can send a proposal to the paired PC. Nothing runs until the PC owner approves and enables it. Keep private details out of the public query.</string>
+    <string name="research_proposal_goal">Private goal (local models only)</string>
+    <string name="research_proposal_query">Public search query</string>
+    <string name="research_proposal_hosts">1–3 hostnames, separated by commas</string>
+    <string name="research_proposal_interval">Interval in minutes (60–43200)</string>
+    <string name="research_proposal_pages">Maximum pages (1–6)</string>
+    <string name="research_proposal_ideas">Maximum ideas (1–10)</string>
+    <string name="research_proposal_check">Enter a goal, a public query, and valid hostnames without URLs. Check the numeric ranges.</string>
+    <string name="research_proposal_send">Send to PC for review</string>
+    <string name="research_proposal_received">Proposal received by the PC. Review deadline: %1$s. Sending did not enable the schedule.</string>
+    <string name="research_proposal_operator">This PC does not permit this phone to submit proposals. A paired operator is required.</string>
+    <string name="research_proposal_older_core">This PC does not expose proposal submission. Check the PaRuX version on the PC.</string>
+    <string name="research_proposal_invalid">The PC rejected the proposal. Review the fields before entering a new one.</string>
+    <string name="research_proposal_unknown">No confirmed receipt. Check the proposal inbox on that PC before sending another one.</string>
+    <string name="research_proposal_lan">Connect to the same local network as the PC to send this proposal. Its private goal is never sent through the Internet tunnel.</string>
 </resources>

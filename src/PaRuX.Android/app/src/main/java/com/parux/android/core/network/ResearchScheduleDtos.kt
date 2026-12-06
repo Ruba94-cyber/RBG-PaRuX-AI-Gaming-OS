@@ -87,3 +87,20 @@ data class StopMobileResearchRunDto(val runId: String)
 
 @Serializable
 data class StopMobileResearchRunReceiptDto(val runId: String, val status: String)
+
+@Serializable
+data class SubmitResearchProposalDto(
+    val requestId: String,
+    val scope: ResearchSourceScopeDto,
+    val intervalMinutes: Int,
+    val privateGoal: String,
+    val maximumIdeas: Int
+)
+
+@Serializable
+data class ResearchProposalReceiptDto(
+    val requestId: String,
+    val proposalId: String,
+    val status: String,
+    val expiresUtc: String
+)

@@ -1,0 +1,11 @@
+# Goal research: paired Android proposal and Desktop review
+
+Scope: PRX-AUTO-001 and PRX-AUTO-005. The implementation is partial pending native acceptance; this is not release or package evidence.
+
+- Goal Mode on a paired Android can prepare a proposal, with the private goal separate from the public query, exact permitted hostnames, cadence and output limits. An active paired operator can send it to the PC; a viewer cannot. The private goal is sent only over the directly pinned LAN connection, never via Cloudflare, including on fallback. No proposal is sent to a discovery provider or a model.
+- In Desktop Workflows, the owner can review the exact pending proposal, approve its scope or dismiss it. Approval saves a revision without activating it or sharing it. Activation and exact-revision device access are separate owner controls. After activation, the PC runs on its own schedule without requiring Android to stay open or reconfirm each run.
+- Android checks that the receipt belongs to the submitted request, confirms no execution, and ignores results or stale form callbacks after a PC session change. It does not send a new proposal automatically if the receipt is unknown.
+
+Evidence (Linux, network disabled): 147 focused source-linked Core cases passed in three runs, including owner/operator/viewer paths, strict tunnel exclusion and existing schedule/proposal storage checks. Desktop source syntax and independent approval/activation wiring checked, not WinUI compilation or GUI execution. Android scoped Kotlin/JVM compile includes Compose UI, EN/IT resource-key checks and production endpoint routing, with compile-only credential/provider adapters; 12 JUnit cases passed. No APK, live LAN transaction, Cloudflare connection, Windows UI execution or physical Android device was tested.
+
+Native acceptance remains NOT RUN: pair operator and viewer, submit with the operator on LAN, review and enable from an owner Desktop, verify the viewer can't submit and a tunnel-only phone cannot send the private goal. Close the app and confirm a scheduled run on Windows with real approved sources and local models. Reopen Android, read only the granted draft, pause recurrence and stop an active run without altering its future cadence. Verify persisted state after restarting the PC and device.

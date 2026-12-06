@@ -11,6 +11,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.parux.android.R
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchSavedDraftDto
+import java.util.UUID
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -33,6 +35,7 @@ import java.time.format.FormatStyle
 @Composable
 internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
     val state by controller.state.collectAsState()
+    var proposing by remember(state.pcNonce) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(R.string.research_schedule_title), style = MaterialTheme.typography.titleMedium)
@@ -45,6 +48,14 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
             }
             if (state.paired)
                 TextButton(onClick = controller::refresh, enabled = !state.busy) { Text(stringResource(R.string.research_schedule_refresh)) }
+            if (state.paired)
+                TextButton(onClick = { proposing = true }, enabled = !state.busy) {
+                    Text(stringResource(R.string.research_proposal_new))
+                }
+            state.pendingProposal?.let {
+                Text(stringResource(R.string.research_proposal_received, localTime(it.expiresUtc)),
+                    style = MaterialTheme.typography.bodySmall)
+            }
             for (entry in state.entries) {
                 TextButton(onClick = { controller.open(entry.schedule.approval.revision) }, enabled = !state.busy) {
                     Column {
@@ -54,6 +65,12 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                 }
             }
         }
+    }
+
+    if (proposing) {
+        ResearchProposalDialog(state, onClose = { proposing = false }, onSubmit = { form ->
+            controller.submitProposal(state.pcNonce, form)
+        })
     }
 
     state.details?.let { details ->
@@ -142,6 +159,71 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
             )
         }
     }
+}
+
+@Composable
+private fun ResearchProposalDialog(
+    state: ResearchScheduleUiState,
+    onClose: () -> Unit,
+    onSubmit: (ResearchProposalForm) -> Unit
+) {
+    var form by remember { mutableStateOf(ResearchProposalForm()) }
+    var sent by remember { mutableStateOf(false) }
+    val canEdit = !sent && !state.busy
+    val valid = remember(form) { form.request(UUID(0L, 1L)) != null }
+    AlertDialog(
+        onDismissRequest = { if (!state.busy) onClose() },
+        title = { Text(stringResource(R.string.research_proposal_new)) },
+        text = {
+            Column(
+                Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (sent) {
+                    state.proposalMessage?.let { Text(it) }
+                    state.pendingProposal?.let {
+                        Text(stringResource(R.string.research_proposal_received, localTime(it.expiresUtc)))
+                    }
+                } else {
+                    Text(stringResource(R.string.research_proposal_intro))
+                    OutlinedTextField(form.privateGoal, { if (it.length <= 1024) form = form.copy(privateGoal = it) },
+                        Modifier.fillMaxWidth(), enabled = canEdit, maxLines = 4,
+                        label = { Text(stringResource(R.string.research_proposal_goal)) })
+                    OutlinedTextField(form.publicQuery, { if (it.length <= 240) form = form.copy(publicQuery = it) },
+                        Modifier.fillMaxWidth(), enabled = canEdit, singleLine = true,
+                        label = { Text(stringResource(R.string.research_proposal_query)) })
+                    OutlinedTextField(form.hostList, { if (it.length <= 765) form = form.copy(hostList = it) },
+                        Modifier.fillMaxWidth(), enabled = canEdit, maxLines = 3,
+                        label = { Text(stringResource(R.string.research_proposal_hosts)) })
+                    OutlinedTextField(form.interval, { if (it.length <= 5) form = form.copy(interval = it) },
+                        Modifier.fillMaxWidth(), enabled = canEdit, singleLine = true,
+                        label = { Text(stringResource(R.string.research_proposal_interval)) })
+                    OutlinedTextField(form.pages, { if (it.length <= 1) form = form.copy(pages = it) },
+                        Modifier.fillMaxWidth(), enabled = canEdit, singleLine = true,
+                        label = { Text(stringResource(R.string.research_proposal_pages)) })
+                    OutlinedTextField(form.ideas, { if (it.length <= 2) form = form.copy(ideas = it) },
+                        Modifier.fillMaxWidth(), enabled = canEdit, singleLine = true,
+                        label = { Text(stringResource(R.string.research_proposal_ideas)) })
+                    if (!valid) Text(stringResource(R.string.research_proposal_check), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            if (!sent) TextButton(onClick = {
+                if (!sent) {
+                    sent = true
+                    onSubmit(form)
+                    form = ResearchProposalForm()
+                }
+            }, enabled = valid && canEdit) { Text(stringResource(R.string.research_proposal_send)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onClose, enabled = !state.busy) {
+                Text(stringResource(R.string.research_schedule_close))
+            }
+        }
+    )
 }
 
 @Composable

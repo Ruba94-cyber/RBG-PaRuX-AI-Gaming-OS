@@ -4,6 +4,8 @@ import com.parux.android.R
 import com.parux.android.core.network.MobileResearchDetailsDto
 import com.parux.android.core.network.MobileResearchScheduleDto
 import com.parux.android.core.network.PaRuXHttpClient
+import com.parux.android.core.network.ResearchProposalReceiptDto
+import com.parux.android.core.network.ResearchProposalRequiresLan
 import com.parux.android.core.network.SetMobileResearchScheduleDto
 import com.parux.android.core.network.StopMobileResearchRunDto
 import kotlinx.coroutines.CancellationException
@@ -14,7 +16,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.HttpException
+import java.time.OffsetDateTime
+import java.util.UUID
 
 internal data class ResearchScheduleUiState(
     val paired: Boolean = false,
@@ -23,7 +28,10 @@ internal data class ResearchScheduleUiState(
     val entries: List<MobileResearchScheduleDto> = emptyList(),
     val details: MobileResearchDetailsDto? = null,
     val message: String? = null,
-    val reviewNonce: Any = Any()
+    val reviewNonce: Any = Any(),
+    val pcNonce: Any = Any(),
+    val pendingProposal: ResearchProposalReceiptDto? = null,
+    val proposalMessage: String? = null
 )
 
 internal class ResearchScheduleController(
@@ -54,7 +62,7 @@ internal class ResearchScheduleController(
 
     fun refresh() = start(mutation = false, detailsCall = false) { client ->
         val entries = client.api.listResearchSchedules()
-        ResearchScheduleUiState(paired = true, loaded = true, entries = entries)
+        _state.value.copy(loaded = true, entries = entries, details = null)
     }
 
     fun open(revision: String) {
@@ -97,6 +105,19 @@ internal class ResearchScheduleController(
         }
     }
 
+    fun submitProposal(pcNonce: Any, form: ResearchProposalForm) {
+        if (_state.value.pcNonce !== pcNonce) return
+        val request = form.request(UUID.randomUUID()) ?: return
+        start(mutation = true, detailsCall = false, proposalCall = true) { client ->
+            val receipt = withTimeoutOrNull(20_000) { client.api.submitResearchProposal(request) }
+                ?: error("No proposal receipt")
+            check(receipt.requestId == request.requestId && receipt.status == "pending_review" &&
+                receipt.proposalId.length == 64 && receipt.proposalId.all { it in '0'..'9' || it in 'a'..'f' })
+            OffsetDateTime.parse(receipt.expiresUtc)
+            _state.value.copy(pendingProposal = receipt)
+        }
+    }
+
     fun closeDetails() {
         if (!_state.value.busy) _state.value = _state.value.copy(details = null, message = null)
     }
@@ -104,12 +125,17 @@ internal class ResearchScheduleController(
     private fun start(
         mutation: Boolean,
         detailsCall: Boolean,
+        proposalCall: Boolean = false,
         block: suspend (PaRuXHttpClient.AuthenticatedClient) -> ResearchScheduleUiState
     ) {
         val client = current ?: return
         val owner = session ?: return
         if (_state.value.busy || !owner.isCurrent(clients.value)) return
-        _state.value = _state.value.copy(busy = true, message = null)
+        _state.value = _state.value.copy(
+            busy = true, message = null,
+            pendingProposal = if (proposalCall) null else _state.value.pendingProposal,
+            proposalMessage = if (proposalCall) null else _state.value.proposalMessage
+        )
         active = scope.launch {
             try {
                 val result = block(client)
@@ -120,6 +146,19 @@ internal class ResearchScheduleController(
                 throw e
             } catch (e: Exception) {
                 if (session !== owner || !owner.isCurrent(clients.value)) return@launch
+                if (proposalCall) {
+                    val id = when {
+                        e is ResearchProposalRequiresLan -> R.string.research_proposal_lan
+                        else -> when ((e as? HttpException)?.code()) {
+                            403 -> R.string.research_proposal_operator
+                            404, 405 -> R.string.research_proposal_older_core
+                            400 -> R.string.research_proposal_invalid
+                            else -> R.string.research_proposal_unknown
+                        }
+                    }
+                    _state.value = _state.value.copy(busy = false, proposalMessage = getString(id))
+                    return@launch
+                }
                 val id = when {
                     mutation -> R.string.research_schedule_change_unknown
                     e is HttpException && e.code() == 404 && !detailsCall -> R.string.research_schedule_older_core
@@ -127,7 +166,9 @@ internal class ResearchScheduleController(
                     else -> R.string.research_schedule_unavailable
                 }
                 // Do not keep showing evidence whose access may have been withdrawn, or retry a mutation.
-                _state.value = ResearchScheduleUiState(paired = true, message = getString(id))
+                _state.value = _state.value.copy(
+                    loaded = false, busy = false, entries = emptyList(), details = null, message = getString(id)
+                )
             }
         }
     }

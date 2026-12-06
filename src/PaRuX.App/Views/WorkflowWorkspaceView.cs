@@ -81,6 +81,15 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(schedules, "Workflows_ResearchSchedules_Button");
             schedules.Click += async (_, _) => await ManageGoalSchedulesAsync();
             body.Children.Add(schedules);
+            var proposals = new Button { Content = T("Phone research proposals…", "Proposte di ricerca dal telefono…") };
+            AutomationProperties.SetAutomationId(proposals, "Workflows_ResearchProposals_Button");
+            proposals.Click += async (_, _) =>
+            {
+                proposals.IsEnabled = false;
+                try { await ReviewGoalResearchProposalsAsync(); }
+                finally { proposals.IsEnabled = true; }
+            };
+            body.Children.Add(proposals);
             var create = new Button { Content = T("New workflow…", "Nuovo workflow…") };
             AutomationProperties.SetAutomationId(create, "Workflows_New_Button");
             create.Click += async (_, _) => await CreateOrReviseAsync(null);
@@ -314,6 +323,89 @@ namespace PaRuX.Views
             catch (Exception ex)
             { _status.Text = T("Source collection did not complete: ", "La raccolta di fonti non è riuscita: ") + ex.Message; }
         }
+
+        private async Task ReviewGoalResearchProposalsAsync()
+        {
+            _status.Text = string.Empty;
+            try
+            {
+                List<GoalResearchProposalReview> entries;
+                using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                    entries = await WorkflowClient.Current.ListGoalResearchProposalsAsync(deadline.Token);
+                if (entries.Count == 0)
+                {
+                    _status.Text = T("No phone research proposals awaiting review.", "Nessuna proposta di ricerca dal telefono da esaminare.");
+                    return;
+                }
+                var list = new ListBox { SelectionMode = SelectionMode.Single, MaxHeight = 340 };
+                AutomationProperties.SetAutomationId(list, "Workflows_ResearchProposals_List");
+                foreach (var entry in entries)
+                    list.Items.Add(new TextBlock
+                    {
+                        Text = entry.Scope.SearchPhrase + "\n" + entry.SubmittedUtc.ToLocalTime().ToString("g")
+                            + " · " + T("Device: ", "Dispositivo: ") + entry.DeviceId,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                var pick = new ContentDialog
+                {
+                    Title = T("Phone research proposals", "Proposte di ricerca dal telefono"),
+                    Content = list, PrimaryButtonText = T("Review selected", "Esamina selezionata"),
+                    CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
+                    IsPrimaryButtonEnabled = false, XamlRoot = XamlRoot
+                };
+                list.SelectionChanged += (_, _) => pick.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
+                if (await pick.ShowAsync() != ContentDialogResult.Primary ||
+                    list.SelectedIndex < 0 || list.SelectedIndex >= entries.Count) return;
+
+                var chosen = entries[list.SelectedIndex];
+                if (!IsResearchDigest(chosen.ProposalId))
+                    throw new InvalidOperationException();
+                var panel = new StackPanel { Spacing = 8 };
+                void Add(string value) => panel.Children.Add(new TextBlock
+                {
+                    Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+                });
+                Add(T("Private goal, used only by local models:", "Obiettivo privato, usato solo dai modelli locali:"));
+                Add(chosen.PrivateGoal);
+                Add(T("Public search query: ", "Ricerca pubblica: ") + chosen.Scope.SearchPhrase);
+                Add(T("Allowed hostnames: ", "Domini consentiti: ") + string.Join(", ", chosen.Scope.ApprovedHosts));
+                Add(T($"Every {chosen.IntervalMinutes} min; up to {chosen.Scope.MaxPages} pages and {chosen.MaximumIdeas} ideas.",
+                    $"Ogni {chosen.IntervalMinutes} min; al massimo {chosen.Scope.MaxPages} pagine e {chosen.MaximumIdeas} idee."));
+                Add(T("Review deadline: ", "Scadenza per la revisione: ") + chosen.ExpiresUtc.ToLocalTime().ToString("g"));
+                Add(T("Approval saves this scope. It does not activate the schedule or share results with the phone. Check that the public query contains no private information.",
+                    "L’approvazione salva questo perimetro. Non attiva la ricerca e non condivide risultati con il telefono. Verifica che la ricerca pubblica non contenga informazioni private."));
+                var review = new ContentDialog
+                {
+                    Title = T("Review exact proposal", "Esamina la proposta"),
+                    Content = new ScrollViewer { Content = panel, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+                    PrimaryButtonText = T("Approve scope", "Approva perimetro"),
+                    SecondaryButtonText = T("Dismiss proposal", "Rifiuta proposta"),
+                    CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
+                };
+                AutomationProperties.SetAutomationId(review, "Workflows_ResearchProposals_Review");
+                var action = await review.ShowAsync();
+                if (action is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return;
+                bool approve = action == ContentDialogResult.Primary;
+                using var changeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var decision = await WorkflowClient.Current.ReviewGoalResearchProposalAsync(chosen.ProposalId, approve, changeDeadline.Token);
+                if (!string.Equals(decision.ProposalId, chosen.ProposalId, StringComparison.Ordinal) ||
+                    decision.Status != (approve ? "approved" : "dismissed") ||
+                    (approve ? !IsResearchDigest(decision.ApprovalRevision) : decision.ApprovalRevision is not null))
+                    throw new InvalidOperationException();
+                _status.Text = approve
+                    ? T("Scope approved, not active. Open Scheduled research to enable it or share access.",
+                        "Perimetro approvato, non attivo. Apri Ricerche pianificate per attivarlo o condividerne l’accesso.")
+                    : T("Proposal dismissed.", "Proposta rifiutata.");
+            }
+            catch (Exception)
+            {
+                _status.Text = T("Could not confirm the proposal state. Reopen Phone research proposals and Scheduled research before trying again.",
+                    "Impossibile confermare lo stato. Riapri Proposte di ricerca dal telefono e Ricerche pianificate prima di riprovare.");
+            }
+        }
+
+        private static bool IsResearchDigest(string? value) =>
+            value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
         private async Task ManageGoalSchedulesAsync()
         {

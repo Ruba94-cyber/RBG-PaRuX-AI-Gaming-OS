@@ -6,7 +6,7 @@
 | PRX-AUTO-002 | Local worker request and Smart Router | Same role, different goal complexity with compatible inert candidates; check exact real runtime separately | PASS for five route-request cases and ten focused launch-binding checks; scheduled inference proved with controlled replies only; model-byte admission and native Windows NOT RUN |
 | PRX-AUTO-003 | Immutable workflow version and scheduling | Exact revision, explicit subscription, one persisted run per trigger, Stop and Gaming pause | PASS in focused Linux checks for exact schedule dispatch, draft/collection distinction, Stop, Gaming, and interrupted-run handling; native acceptance NOT RUN |
 | PRX-AUTO-004 | Authorized evidence and draft output | Public trend searches for 3D ideas and social drafts, source evidence, no automatic publication | PASS for bounded collection and near-copy suppression in focused Linux checks; live providers, corroboration and local synthesis NOT RUN or not wired |
-| PRX-AUTO-005 | Paired Android draft, approved-scope management, run controls and result/evidence UI | Exercise viewer, permitted operator and owner scope changes on physically paired Android; PC runs while phone app is closed | PASS for scoped Core permission, Android wire format and state-fencing checks; physical pairing/native UI and draft remain NOT RUN or open |
+| PRX-AUTO-005 | Paired Android draft, approved-scope management, run controls and result/evidence UI | Exercise viewer, permitted operator and owner scope changes on physically paired Android; PC runs while phone app is closed | PASS for scoped Core permission, Android proposal boundaries and PC-session state fencing; live Android pairing, Desktop review and phone-closed recurrence NOT RUN |
 
 # Requirements traceability matrix
 

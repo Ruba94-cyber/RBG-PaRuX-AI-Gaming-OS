@@ -96,8 +96,13 @@ object PaRuXHttpClient {
                 router.maybeReprobeInBackground()
                 fun routed(request: Request): Request {
                     val u = request.url
-                    if (!router.owns(u.scheme, u.host, u.port)) return request
+                    val privateProposal = MobileEndpointBoundary.requiresPinnedLan(request.method, u.encodedPath)
+                    if (!router.owns(u.scheme, u.host, u.port)) {
+                        if (privateProposal) throw ResearchProposalRequiresLan()
+                        return request
+                    }
                     val base = router.activeBase().toHttpUrl()
+                    if (privateProposal) MobileEndpointBoundary.requireProposalLan(base, router.lan, router.tunnel)
                     return request.newBuilder()
                         .url(u.newBuilder().scheme(base.scheme).host(base.host).port(base.port).build())
                         .addHeader("X-PaRuX-Device-Token", deviceToken)
