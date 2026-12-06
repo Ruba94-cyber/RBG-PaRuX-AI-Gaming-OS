@@ -40,7 +40,7 @@ internal sealed class GoalResearchDraftPipeline
         Task<GoalResearchStageOutput?>> runStage) => _runStage = runStage;
 
     internal async Task<GoalResearchDraftResult> RunAsync(GoalResearchDraftRecipe recipe,
-        GoalResearchBatchResult collection, CancellationToken ct)
+        GoalResearchBatchResult collection, CancellationToken ct, Action? checkAdmission = null)
     {
         ct.ThrowIfCancellationRequested();
         if (recipe.Version != GoalResearchDraftRecipe.CurrentVersion || !Text(recipe.PrivateGoal, 1, 1024)
@@ -59,6 +59,7 @@ internal sealed class GoalResearchDraftPipeline
             goal = recipe.PrivateGoal,
             sources = pages.Select((page, index) => new { source = index + 1, excerpt = page.Excerpt })
         }, PromptJson);
+        checkAdmission?.Invoke();
         var extracted = await _runStage(GoalResearchStage.ExtractEvidence, recipe.PrivateGoal, ExtractInstruction,
             extracts, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -73,6 +74,7 @@ internal sealed class GoalResearchDraftPipeline
             maximumIdeas = recipe.MaximumIdeas,
             evidence = evidence.Select((row, index) => new { id = index + 1, quote = row.Quote })
         }, PromptJson);
+        checkAdmission?.Invoke();
         var synthesized = await _runStage(GoalResearchStage.SynthesizeDraft, recipe.PrivateGoal, SynthesizeInstruction,
             drafting, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -83,6 +85,36 @@ internal sealed class GoalResearchDraftPipeline
         return new(GoalResearchDraftOutcome.Ready, new(evidence, ideas, extracted.ModelFile, synthesized.ModelFile,
             extracted.UsedStandardFallback, synthesized.UsedStandardFallback));
     }
+
+    internal static bool IsValidDraftReceipt(GoalResearchDraft draft, GoalResearchDraftRecipe recipe,
+        GoalResearchBatchResult sources)
+    {
+        if (!ModelName(draft.ExtractionModel) || !ModelName(draft.SynthesisModel)
+            || draft.Evidence is not { Count: > 0 and <= MaxEvidence }
+            || draft.Ideas is not { Count: > 0 } || draft.Ideas.Count > recipe.MaximumIdeas)
+            return false;
+        var quotes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in draft.Evidence)
+        {
+            if (row is null || row.SourceIndex < 1 || row.SourceIndex > sources.Pages.Count
+                || !Text(row.Quote, 20, 240) || !quotes.Add(row.Quote)
+                || !sources.Pages[row.SourceIndex - 1].Excerpt.Contains(row.Quote, StringComparison.Ordinal))
+                return false;
+        }
+        var ideas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in draft.Ideas)
+        {
+            if (row is null || !Text(row.Idea, 1, 360) || !ideas.Add(row.Idea)
+                || !Text(row.Uncertainty, 1, 240) || row.EvidenceIds is not { Count: >= 1 and <= 4 }
+                || row.EvidenceIds.Any(id => id < 1 || id > draft.Evidence.Count)
+                || row.EvidenceIds.Distinct().Count() != row.EvidenceIds.Count)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool ModelName(string name) =>
+        Text(name, 1, 255) && !name.Any(c => c is '/' or '\\' or ':' || char.IsControl(c));
 
     private static readonly JsonSerializerOptions PromptJson = new()
     {

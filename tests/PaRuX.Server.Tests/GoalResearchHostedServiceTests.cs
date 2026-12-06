@@ -31,9 +31,9 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     private GoalResearchHostedService Host(Func<string, int, CancellationToken, Task<List<WebSearchResult>>> search,
-        Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>>? read = null, TimeSpan? timeout = null)
+        Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>>? read = null, TimeSpan? timeout = null, GoalResearchDraftPipeline? drafts = null)
         => new(Schedules, () => _available && !_pause.IsPaused, () => (_gaming.Token, _internet.Token, _pause.Token),
-            search, read ?? Page, _clock, timeout ?? TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance);
+            search, read ?? Page, _clock, timeout ?? TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance, drafts);
 
     private Task<GoalResearchPage> Page(GoalResearchPageRequest request, CancellationToken _) =>
         Task.FromResult(new GoalResearchPage(request.Url, "Source", "Bounded observation", false, _clock.Now));
@@ -186,6 +186,112 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Equal(active, settled.LastSettledRun);
         Assert.Null(settled.LastCollection);
         Assert.Null(settled.StopRequestedRunId);
+    }
+
+    private const string DraftGoal = "Private brief for an exhibition.";
+    private const string Passage = "The museum tested lightweight replica mounts.";
+    private const string Evidence = """[{"source":1,"quote":"The museum tested lightweight replica mounts."}]""";
+    private const string Idea = """[{"idea":"Try a lightweight mount.","uncertainty":"Weight has not been measured here.","evidence":[1]}]""";
+
+    private string ApproveDraft()
+    {
+        var approval = Approvals.ApproveDraft(new(new("public design research", ["one.example.com"], 4), 60, true),
+            new(1, DraftGoal, 1), true);
+        Schedules.SetEnabled(approval.Revision, true);
+        return approval.Revision;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Opted_in_schedule_persists_draft_result_with_same_sources_and_no_public_goal_leak(bool modelAvailable)
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        List<GoalResearchStage> stages = [];
+        var pipeline = new GoalResearchDraftPipeline((stage, goal, _, _, _) =>
+        {
+            Assert.Equal(DraftGoal, goal);
+            stages.Add(stage);
+            return Task.FromResult<GoalResearchStageOutput?>(!modelAvailable ? null :
+                new(stage == GoalResearchStage.ExtractEvidence ? Evidence : Idea, "fixture.gguf", "standard", false));
+        });
+        using var host = Host((query, _, _) =>
+        {
+            Assert.Equal("public design research site:one.example.com", query);
+            return Task.FromResult(Leads());
+        }, (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now)),
+            drafts: pipeline);
+        await host.TickAsync(default);
+        var state = Schedules.Read(revision)!;
+        Assert.Equal(state.LastSettledRun, state.LastCollection!.Run);
+        Assert.Equal(Passage, Assert.Single(state.LastCollection.Result.Pages).Excerpt);
+        Assert.Equal(modelAvailable ? GoalResearchRunOutcome.Completed : GoalResearchRunOutcome.Failed, state.LastOutcome);
+        Assert.Equal(modelAvailable ? GoalResearchDraftOutcome.Ready : GoalResearchDraftOutcome.ModelUnavailable,
+            state.LastCollection.DraftResult!.Outcome);
+        Assert.Equal(modelAvailable ? 2 : 1, stages.Count);
+        if (!modelAvailable) Assert.Null(state.LastCollection.DraftResult.Draft);
+        else Assert.Equal(Passage, Assert.Single(state.LastCollection.DraftResult.Draft!.Evidence).Quote);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restart_refuses_persisted_draft_with_wrong_quote_or_wrong_run(bool wrongQuote)
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(
+            new(stage == GoalResearchStage.ExtractEvidence ? Evidence : Idea, "fixture.gguf", "standard", false)));
+        using var host = Host((_, _, _) => Task.FromResult(Leads()),
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now)),
+            drafts: pipeline);
+        await host.TickAsync(default);
+        Assert.Equal(GoalResearchRunOutcome.Completed, Schedules.Read(revision)!.LastOutcome);
+        string file = Path.Combine(_root, "schedules", revision + ".json");
+        var data = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        if (wrongQuote)
+            data["LastCollection"]!["DraftResult"]!["Draft"]!["Evidence"]![0]!["Quote"] = "This was never printed in the article.";
+        else
+            data["LastCollection"]!["Run"]!["RunId"] = Guid.NewGuid().ToString();
+        File.WriteAllText(file, data.ToJsonString());
+        Assert.Throws<InvalidOperationException>(() => Schedules.Read(revision));
+    }
+
+    [Fact]
+    public async Task Stop_between_stages_refuses_synthesis_and_keeps_cadence()
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        int calls = 0;
+        var pipeline = new GoalResearchDraftPipeline((_, _, _, _, _) =>
+        {
+            calls++;
+            var run = Schedules.Read(revision)!.ActiveRun!;
+            Assert.True(Schedules.RequestRunStop(revision, run.RunId, null, default));
+            return Task.FromResult<GoalResearchStageOutput?>(new(Evidence, "fixture.gguf", "fast", false));
+        });
+        using var host = Host((_, _, _) => Task.FromResult(Leads()),
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now)),
+            drafts: pipeline);
+        await host.TickAsync(default);
+        var state = Schedules.Read(revision)!;
+        Assert.Equal(1, calls);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, state.LastOutcome);
+        Assert.Null(state.LastCollection);
+        Assert.Equal(_clock.Now.AddHours(1), state.NextDueUtc);
+    }
+
+    [Fact]
+    public async Task Legacy_collection_does_not_dispatch_inference_even_when_drafting_is_available()
+    {
+        string revision = Approve(true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var host = Host((_, _, _) => Task.FromResult(Leads()),
+            drafts: new GoalResearchDraftPipeline((_, _, _, _, _) => throw new Exception("Collection must not use a model.")));
+        await host.TickAsync(default);
+        Assert.Equal(GoalResearchRunOutcome.Completed, Schedules.Read(revision)!.LastOutcome);
+        Assert.Null(Schedules.Read(revision)!.LastCollection!.DraftResult);
     }
 
     public void Dispose()

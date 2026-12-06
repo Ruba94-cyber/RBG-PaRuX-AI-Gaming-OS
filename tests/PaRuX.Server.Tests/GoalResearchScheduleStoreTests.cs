@@ -34,22 +34,21 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
     }
 
     [Fact]
-    public void Unwired_draft_cannot_be_enabled_by_desktop_or_phone_or_claimed_as_collection()
+    public void Draft_is_not_claimed_or_saved_as_collection_by_an_old_caller()
     {
         string revision = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
             new(1, "Private draft goal", 3), true).Revision;
         var store = Open();
-        Assert.Throws<InvalidGoalResearchRequestException>(() => store.SetEnabled(revision, true));
         Assert.Null(store.Read(revision));
-        string device = Guid.NewGuid().ToString("N");
-        store.SetPhoneGrant(revision, device, default);
-        Assert.Throws<InvalidGoalResearchRequestException>(() => store.SetEnabledFromPhone(revision, device, true, default));
-        var state = store.Read(revision)! with { Enabled = true, NextDueUtc = _clock.Now.AddMinutes(-1) };
-        string path = Path.Combine(ScheduleDirectory, revision + ".json");
-        string bytes = System.Text.Json.JsonSerializer.Serialize(state);
-        File.WriteAllText(path, bytes);
+        store.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
         Assert.Null(store.TryClaim(revision));
-        Assert.Equal(bytes, File.ReadAllText(path));
+        Assert.Null(store.Read(revision)!.ActiveRun);
+        using var run = store.TryClaim(revision, allowLocalDraft: true)!;
+        Assert.Equal("Private draft goal", run.Recipe!.PrivateGoal);
+        Assert.Throws<InvalidOperationException>(() => run.TrySaveCollection(new([], 0, 0, 0, 0)));
+        Assert.True(run.TrySaveDraft(new([], 0, 0, 0, 0), new(GoalResearchDraftOutcome.NoEvidence), default));
+        Assert.Equal(GoalResearchRunOutcome.Failed, store.Read(revision)!.LastOutcome);
     }
 
     [Fact]

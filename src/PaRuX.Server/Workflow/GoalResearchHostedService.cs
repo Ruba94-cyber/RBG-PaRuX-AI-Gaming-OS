@@ -4,7 +4,7 @@ using PaRuX.Server.Automation;
 namespace PaRuX.Server.Workflow;
 
 /// <summary>One read-only research collection at a time for an exact, explicitly enabled
-/// Desktop approval. The scheduler cannot create approvals, call models or grant tools.</summary>
+/// Desktop approval. Only an explicitly approved local draft can use the two-step model pipeline.</summary>
 internal sealed class GoalResearchHostedService : BackgroundService
 {
     private readonly GoalResearchScheduleStore _schedules;
@@ -15,19 +15,21 @@ internal sealed class GoalResearchHostedService : BackgroundService
     private readonly TimeProvider _clock;
     private readonly TimeSpan _timeout;
     private readonly ILogger<GoalResearchHostedService> _log;
+    private readonly GoalResearchDraftPipeline? _drafts;
     private readonly SemaphoreSlim _tick = new(1, 1);
 
     public GoalResearchHostedService(GoalResearchScheduleStore schedules, LocalRuntimeService runtime, InternetSettingsService internet,
-        AutomationEngine automations, WebSearchService web, ILogger<GoalResearchHostedService> log)
+        AutomationEngine automations, WebSearchService web, SmartRouterService router, ILogger<GoalResearchHostedService> log)
         : this(schedules, () => !runtime.GamingMode && !GamingHardOffWatch.MarkerActive() && internet.GetEnabled() && !automations.IsPaused,
             () => (runtime.GamingCancellationToken, internet.SwitchOffToken, automations.PauseCancellationToken),
-            web.SearchAsync, web.ReadApprovedGoalPageAsync, TimeProvider.System, TimeSpan.FromSeconds(90), log) { }
+            web.SearchAsync, web.ReadApprovedGoalPageAsync, TimeProvider.System, TimeSpan.FromSeconds(90), log,
+            new GoalResearchDraftPipeline(new GoalResearchLocalStage(router, runtime))) { }
 
     internal GoalResearchHostedService(GoalResearchScheduleStore schedules, Func<bool> available,
         Func<(CancellationToken Gaming, CancellationToken Internet, CancellationToken Stop)> capture,
         Func<string, int, CancellationToken, Task<List<WebSearchResult>>> search,
         Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>> read, TimeProvider clock, TimeSpan timeout,
-        ILogger<GoalResearchHostedService> log)
+        ILogger<GoalResearchHostedService> log, GoalResearchDraftPipeline? drafts = null)
     {
         _schedules = schedules;
         _available = available;
@@ -37,6 +39,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
         _clock = clock;
         _timeout = timeout;
         _log = log;
+        _drafts = drafts;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -79,7 +82,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 bool admitted = false;
                 try
                 {
-                    using var run = _schedules.TryClaim(candidate.Revision);
+                    using var run = _schedules.TryClaim(candidate.Revision, allowLocalDraft: _drafts is not null);
                     if (run is null) continue;
                     admitted = true;
                     linked.CancelAfter(_timeout);
@@ -105,7 +108,18 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 (query, count, token) => { CheckAvailable(run, cancellation); return _search(query, count, token); },
                 (request, token) => { CheckAvailable(run, cancellation); return _read(request, token); }, ct).ConfigureAwait(false);
             CheckAvailable(run, cancellation);
-            if (!run.TrySaveCollection(result, ct)) WarnState();
+            if (run.Recipe is not { } recipe)
+            {
+                if (!run.TrySaveCollection(result, ct)) WarnState();
+                return;
+            }
+
+            // Keep the exact claim and the same Stop/Gaming/Internet/host gates
+            // while extending the budget for two bounded local steps.
+            cancellation.CancelAfter(TimeSpan.FromMinutes(3));
+            var draft = await _drafts!.RunAsync(recipe, result, ct, () => CheckAvailable(run, cancellation)).ConfigureAwait(false);
+            CheckAvailable(run, cancellation);
+            if (!run.TrySaveDraft(result, draft, ct)) WarnState();
         }
         catch (Exception ex) when (ex is OperationCanceledException or InternetAccessDisabledException)
         {

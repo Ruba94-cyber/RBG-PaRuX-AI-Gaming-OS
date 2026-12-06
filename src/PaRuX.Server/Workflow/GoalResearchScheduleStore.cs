@@ -7,7 +7,8 @@ namespace PaRuX.Server.Workflow;
 internal enum GoalResearchRunOutcome { Completed = 1, Failed, Interrupted }
 
 internal sealed record GoalResearchRunClaim(string Revision, Guid RunId, DateTimeOffset ClaimedUtc);
-internal sealed record GoalResearchCollectionReceipt(GoalResearchRunClaim Run, DateTimeOffset SavedUtc, GoalResearchBatchResult Result);
+internal sealed record GoalResearchCollectionReceipt(GoalResearchRunClaim Run, DateTimeOffset SavedUtc,
+    GoalResearchBatchResult Result, GoalResearchDraftResult? DraftResult = null);
 internal sealed record GoalResearchScheduleState(
     [property: JsonRequired] int Schema, [property: JsonRequired] string Revision, [property: JsonRequired] bool Enabled,
     [property: JsonRequired] DateTimeOffset? NextDueUtc, [property: JsonRequired] GoalResearchRunClaim? ActiveRun,
@@ -19,7 +20,7 @@ internal sealed record GoalResearchScheduleState(
 internal sealed class GoalResearchScheduleStore
 {
     private const int Schema = 1;
-    private const int MaximumStateBytes = 192 * 1024; // At most six bounded source excerpts, including JSON escaping.
+    private const int MaximumStateBytes = 256 * 1024; // Bounded source excerpts and typed draft, including JSON escaping.
     private readonly GoalResearchApprovalStore _approvals;
     private readonly string _directory;
     private readonly TimeProvider _clock;
@@ -101,8 +102,6 @@ internal sealed class GoalResearchScheduleStore
         GoalResearchScheduleState state, bool enabled, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (enabled && _approvals.ReadDraftRecipe(approval.Revision) is not null)
-            throw new InvalidGoalResearchRequestException("Local drafting is not available in the scheduler yet.");
         if (state.Enabled == enabled) return state; // Retrying enable must not move the next due time.
         var changed = state with
         {
@@ -114,7 +113,7 @@ internal sealed class GoalResearchScheduleStore
         return changed;
     }
 
-    internal ClaimedGoalResearchRun? TryClaim(string revision) =>
+    internal ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft = false) =>
         WithSchedule<ClaimedGoalResearchRun?>(revision, create: false, (approval, state) =>
         {
             if (state is null) return null;
@@ -122,8 +121,9 @@ internal sealed class GoalResearchScheduleStore
             bool due = state.Enabled && state.NextDueUtc <= now;
             // Do not mistake a different approval purpose for a collection-only run,
             // even if an enabled state file is already present.
-            if (due && _approvals.ReadDraftRecipe(approval.Revision) is not null) return null;
             if (!due && state.ActiveRun is null) return null;
+            var recipe = _approvals.ReadDraftRecipe(approval.Revision);
+            if (!allowLocalDraft && recipe is not null) return null;
 
             // Unlike the short state lock, this separate lease stays open during the entire
             // operation (including cleanup). Never remove it, even when pausing a schedule.
@@ -148,7 +148,7 @@ internal sealed class GoalResearchScheduleStore
                 }
 
                 var claim = new GoalResearchRunClaim(revision, Guid.NewGuid(), now);
-                var run = new ClaimedGoalResearchRun(this, approval, claim, execution);
+                var run = new ClaimedGoalResearchRun(this, approval, claim, execution, recipe);
                 Write(state with { ActiveRun = claim, NextDueUtc = now.AddMinutes(approval.IntervalMinutes), LastOutcome = null, LastSettledRun = null });
                 execution = null; // Ownership is transferred only after durable publication.
                 return run;
@@ -156,7 +156,7 @@ internal sealed class GoalResearchScheduleStore
             finally { execution?.Dispose(); }
         });
 
-    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result = null, CancellationToken ct = default)
+    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result = null, CancellationToken ct = default, GoalResearchDraftResult? draft = null)
     {
         if (!Enum.IsDefined(outcome) || (outcome == GoalResearchRunOutcome.Completed && result is null))
             throw new ArgumentOutOfRangeException(nameof(outcome));
@@ -168,10 +168,15 @@ internal sealed class GoalResearchScheduleStore
                 if (result is not null) throw new OperationCanceledException("Stop was requested for this research run.");
                 outcome = GoalResearchRunOutcome.Interrupted;
             }
-            var collection = result is null ? state.LastCollection
-                : new GoalResearchCollectionReceipt(claim, _clock.GetUtcNow(), VerifyResult(result, approval.Scope));
+            var collection = state.LastCollection;
             if (result is not null)
-                outcome = collection!.Result.Pages.Count == 0 ? GoalResearchRunOutcome.Failed : GoalResearchRunOutcome.Completed;
+            {
+                GoalResearchBatchResult sources = VerifyResult(result, approval.Scope);
+                VerifyDraftResult(draft, _approvals.ReadDraftRecipe(claim.Revision), sources);
+                collection = new GoalResearchCollectionReceipt(claim, _clock.GetUtcNow(), sources, draft);
+                outcome = sources.Pages.Count > 0 && (draft is null || draft.Outcome == GoalResearchDraftOutcome.Ready)
+                    ? GoalResearchRunOutcome.Completed : GoalResearchRunOutcome.Failed;
+            }
             Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim, StopRequestedRunId = null }, ct);
             return true;
         });
@@ -180,13 +185,14 @@ internal sealed class GoalResearchScheduleStore
     /// <summary>Hold through all work and cleanup, then record the outcome. Disposing
     /// without an outcome makes the journal eligible for interrupted recovery.</summary>
     internal sealed class ClaimedGoalResearchRun(GoalResearchScheduleStore owner, GoalResearchScopeApproval approval,
-        GoalResearchRunClaim claim, FileStream execution) : IDisposable
+        GoalResearchRunClaim claim, FileStream execution, GoalResearchDraftRecipe? recipe) : IDisposable
     {
         private FileStream? _execution = execution;
         private readonly object _gate = new();
 
         internal GoalResearchScopeApproval Approval { get; } = approval;
         internal GoalResearchRunClaim Claim { get; } = claim;
+        internal GoalResearchDraftRecipe? Recipe { get; } = recipe;
 
         internal bool MustStop
         {
@@ -207,6 +213,14 @@ internal sealed class GoalResearchScheduleStore
             ArgumentNullException.ThrowIfNull(result);
             lock (_gate)
                 return _execution is not null && owner.TryComplete(Claim, GoalResearchRunOutcome.Completed, result, ct);
+        }
+
+        internal bool TrySaveDraft(GoalResearchBatchResult result, GoalResearchDraftResult draft, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(result);
+            ArgumentNullException.ThrowIfNull(draft);
+            lock (_gate)
+                return _execution is not null && owner.TryComplete(Claim, GoalResearchRunOutcome.Completed, result, ct, draft);
         }
 
         public void Dispose()
@@ -268,14 +282,35 @@ internal sealed class GoalResearchScheduleStore
             if (receipt.Run is not { RunId: var id, ClaimedUtc: var start } || id == Guid.Empty || start == default
                 || receipt.Run.Revision != revision || receipt.SavedUtc == default || id == state.ActiveRun?.RunId)
                 throw InvalidState();
-            state = state with { LastCollection = receipt with { Result = VerifyResult(receipt.Result, approval.Scope) } };
+            var sources = VerifyResult(receipt.Result, approval.Scope);
+            VerifyDraftResult(receipt.DraftResult, _approvals.ReadDraftRecipe(revision), sources);
+            state = state with { LastCollection = receipt with { Result = sources } };
         }
         if (state.LastSettledRun is { } settled && (settled.Revision != revision || settled.RunId == Guid.Empty
             || settled.ClaimedUtc == default || state.LastOutcome is null)
             || state.LastOutcome == GoalResearchRunOutcome.Completed && (state.LastCollection?.Result.Pages.Count is not > 0
-                || state.LastSettledRun != state.LastCollection.Run))
+                || state.LastSettledRun != state.LastCollection.Run
+                || state.LastCollection.DraftResult is { Outcome: not GoalResearchDraftOutcome.Ready })
+            || state.LastOutcome == GoalResearchRunOutcome.Failed && state.LastCollection?.Run == state.LastSettledRun
+                && state.LastCollection?.DraftResult is { Outcome: GoalResearchDraftOutcome.Ready })
             throw InvalidState();
         return state;
+    }
+
+    private static void VerifyDraftResult(GoalResearchDraftResult? draft, GoalResearchDraftRecipe? recipe,
+        GoalResearchBatchResult sources)
+    {
+        if (recipe is null && draft is null) return;
+        if (recipe is null || draft is null || !Enum.IsDefined(draft.Outcome))
+            throw InvalidState();
+        if (draft.Outcome != GoalResearchDraftOutcome.Ready)
+        {
+            if (draft.Draft is not null || sources.Pages.Count == 0 && draft.Outcome != GoalResearchDraftOutcome.NoEvidence)
+                throw InvalidState();
+            return;
+        }
+        if (draft.Draft is not { } body || !GoalResearchDraftPipeline.IsValidDraftReceipt(body, recipe, sources))
+            throw InvalidState();
     }
 
     private static GoalResearchBatchResult VerifyResult(GoalResearchBatchResult? result, GoalResearchScope scope)
