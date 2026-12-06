@@ -4,9 +4,9 @@
 |---|---|---|---|
 | PRX-AUTO-001 — preview and save a read-only workflow from a plain-language goal | P1 / high | Desktop preview and explicit approval now save a separate local-draft revision without activating it; paired operator proposal submission and owner review now wired; native acceptance remains open | PARTIAL |
 | PRX-AUTO-002 — select the right model for each operation | P1 / high | Capability, resource, task complexity and honest routing receipt. Local stage client and scheduling implemented; native model validation open; no silent cloud | PARTIAL |
-| PRX-AUTO-003 — run a saved workflow on a schedule | P1 / high | Exact approval, persistent execution and Stop fence verified in focused Linux checks; real providers, Windows runtime and end-to-end acceptance remain open | PARTIAL |
-| PRX-AUTO-004 — read-only templates and acceptance | P1 / high | One complete reproducible 3D-ideas workflow and reusable digests, with approved sources and traceable evidence. Bounded collection and near-copy suppression exist; verified relevance, evidence independence and local synthesis remain open | PARTIAL |
-| PRX-AUTO-005 — manage goal automations on paired Android | P1 / high | Shared exact-revision schedules, sources, opt-in draft results and operator enable/pause/Stop built in Goal Mode; phone proposal form and PC inbox/review now wired; physical pairing, approval-to-run and phone-closed acceptance remain open | PARTIAL |
+| PRX-AUTO-003 — run a saved workflow on a schedule | P1 / high | Exact approval, persistent execution, Stop fence and non-replay recovery verified in focused Linux checks; real providers, Windows runtime and end-to-end acceptance remain open | PARTIAL |
+| PRX-AUTO-004 — read-only templates and acceptance | P1 / high | One complete reproducible 3D-ideas workflow and reusable digests, with approved sources and traceable evidence. Bounded collection, near-copy suppression and local synthesis with controlled model replies exist; live evidence relevance, independence and real inference remain open | PARTIAL |
+| PRX-AUTO-005 — manage goal automations on paired Android | P1 / high | Shared exact-revision schedules, sources, opt-in draft results and operator enable/pause/Stop built in Goal Mode; phone proposal and PC review with reviewed-request deduplication are wired; physical pairing, approval-to-run and phone-closed acceptance remain open | PARTIAL |
 
 See the [canonical acceptance criteria](../PARUX_EXECUTION_PLAN.md#2026-12-05--goal-driven-automations-with-a-model-per-step-partial).
 

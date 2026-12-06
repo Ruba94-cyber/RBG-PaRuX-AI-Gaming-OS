@@ -1,3 +1,38 @@
+# PaRuX execution plan
+
+## 2026-12-06 — Handoff at owner-requested pause (NOT READY)
+
+Development and automated recovery are paused. This handoff reconciles the
+verified implementation through `ece2600a2d03995666bd52f81dd005810811a31f`
+on GitHub `main`; it does not change product scope or start new work.
+Use [HANDOFF](HANDOFF.md) for recent commit/evidence links,
+the [gap register](docs/MASTER_GAP_REGISTER.md) and
+[traceability matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md) for live
+requirements, and [release readiness](docs/RELEASE_READINESS.md) for gates.
+Where an older checkpoint below conflicts with this handoff, the newer
+status applies; historical test runs retain their original scope.
+
+**Remaining gate order when the owner resumes**
+1. Close original mandatory development gaps, including production archive
+   worker containment and wiring, repository-index publication/ownership,
+   and outstanding gaming/restore paths. Finish goal automation and verify
+   the existing Android workflow with real paired equipment and local models.
+2. Freeze the reviewed critical coverage scope against an exact candidate
+   and run the test suites and Cobertura evidence checks. Historical Linux
+   broad accounting at `9ccb5253`: 19,094 passed, zero failed, 159 explicit
+   skips; critical diagnostic **4,013/5,213 = 76.98%**, below 90%. New
+   candidate coverage is **NOT RUN**.
+3. Build the matching unsigned Windows MSI and Corporate ZIP and run clean
+   native installation, upgrade/downgrade/uninstall, low-RAM/strict offline
+   Corporate, and native UI tests. Include the Android artifact and real
+   pairing where in scope. Use the same candidate for all evidence.
+4. Verify actual Playnite/Aniky, controller, HDR/eGPU, sleep/resume and the
+   repeatable gaming performance budget (<2%). Script/fixture passes do not
+   count as these results.
+5. Produce the candidate inventory, license/SBOM, security evidence and
+   handoff only once the gates are proven. Signing and publication remain
+   separate and were not performed. No GitHub Actions or force pushes.
+
 ## 2026-12-05 — Goal-driven Automations with a model per step (PARTIAL)
 
 Owner priority for Oarux / RBG PaRuX: describe a result once, preview and
@@ -12,10 +47,11 @@ automation trigger store and the existing permission and Gaming controls.
 
 | ID | Acceptance | Status |
 |---|---|---|
-| PRX-AUTO-001 | In Simple mode enter a goal and select approved read-only sources. Preview a bounded DAG, step purposes, information passed, triggers/limits, and actions needing approval. Do not execute, save an enabled schedule, or give additional permissions from generated text. Advanced exposes those same settings and model decision details. | PARTIAL: local, no-side-effects preview in Workflows; approved source selection and save/execute remain open |
-| PRX-AUTO-002 | Rank a compatible model for each step using operation, complexity, evidenced fit/capability, live resources and the chosen policy. Do deterministic sorting/deduplication without inference. Explain selected model, reason, fallback/refusal. This automation lane remains local for all inference and does not fall back to a cloud model. | PARTIAL: existing specialist execution now gives the local ranker the step goal as well as the role; no measured model quality or native acceptance yet |
-| PRX-AUTO-003 | Run an editable version on demand and optionally on an owner-approved schedule. Persist one run per trigger, bounded outputs and sourced predecessor evidence; make Stop, deadline, retry, pause for Gaming and interrupted run recovery visible. No email, posting, filesystem mutation, shell or desktop automation from the generated read-only template. | MISSING for this product path: existing scheduled actions create individual tasks, not saved workflow runs |
-| PRX-AUTO-004 | Validate the read-only example end to end: scan user-approved public sources for 3D-print trends, deduplicate, produce and rank ten proposals when evidence supports them, cite source links/dates and separate observations from predictions. Verify a second real run that researches public trends and produces social drafts, never publishing them. Reuse the same contract with authorized project material for a test-priority digest and with mod release notes for a compatibility digest. Prove real tool failure/no-source states, offline local execution, exact runtime selection on two model profiles, and WinUI accessibility. | NOT RUN |
+| PRX-AUTO-001 | In Simple mode enter a goal and select approved read-only sources. Preview a bounded DAG, step purposes, information passed, triggers/limits, and actions needing approval. Do not execute, save an enabled schedule, or give additional permissions from generated text. Advanced exposes those same settings and model decision details. | PARTIAL: preview and exact-scope Desktop approval/activation are in main; paired operator proposal and owner review are integrated. Complete generic workflow editing and native UI acceptance remain open. |
+| PRX-AUTO-002 | Rank a compatible model for each step using operation, complexity, evidenced fit/capability, live resources and the chosen policy. Do deterministic sorting/deduplication without inference. Explain selected model, reason, fallback/refusal. This automation lane remains local for all inference and does not fall back to a cloud model. | PARTIAL: extraction and synthesis route separately to verified local runtime bindings. Missing/unsuitable models fail without cloud fallback; real model routing, comparative quality and multi-profile validation remain open. |
+| PRX-AUTO-003 | Run an editable version on demand and optionally on an owner-approved schedule. Persist one run per trigger, bounded outputs and sourced predecessor evidence; make Stop, deadline, retry, pause for Gaming and interrupted run recovery visible. No email, posting, filesystem mutation, shell or desktop automation from the generated read-only template. | PARTIAL: approved-scope scheduling, bounded sources and drafts, pause/Stop, expiration and interruption recovery are integrated. No catch-up replay; general editing/on-demand parity and native acceptance remain open. |
+| PRX-AUTO-004 | Validate the read-only example end to end: scan user-approved public sources for 3D-print trends, deduplicate, produce and rank ten proposals when evidence supports them, cite source links/dates and separate observations from predictions. Verify a second real run that researches public trends and produces social drafts, never publishing them. Reuse the same contract with authorized project material for a test-priority digest and with mod release notes for a compatibility digest. Prove real tool failure/no-source states, offline local execution, exact runtime selection on two model profiles, and WinUI accessibility. | NOT RUN for live acceptance. Scoped fixtures do not verify true trend independence, model quality or native behavior. |
+| PRX-AUTO-005 | Use a paired phone to propose a workflow, manage an exact approved revision, view explicitly shared results and stop a selected run; require PC owner approval for new scope. The PC runs without the phone app open. | PARTIAL: Android operator proposal, Desktop review, exact-revision share, pause and Stop are integrated. Whole-device, Windows UI, and end-to-end LAN validation remain NOT RUN. |
 
 Standing scope and Android: approve a saved, versioned scope once: outward
 query, permitted hosts, page and runtime budgets, schedule, output location
@@ -27,9 +63,9 @@ sources, according to the paired principal's privileges. Existing viewers
 do not gain execution authority; a permitted operator can work with an
 approved scope, not expand it silently. Scope changes must be owner-approved,
 not inferred from a web page. The paired PC runs local inference without
-requiring the Android app to stay open. The current bounded batch is a
-manual trial of the execution path, not standing authorization or a
-recurring scheduler.
+requiring the Android app to stay open. The bounded batch now also runs on the PC scheduler after explicit owner
+approval and activation. Published content and new outward scope remain
+separate decisions.
 
 Research quality gate: require a focused question, period and locale where
 relevant; prioritize original, dated, relevant sources; retain the exact

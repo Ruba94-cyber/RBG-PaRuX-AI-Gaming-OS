@@ -1,3 +1,25 @@
+## 2026-12-06 — Paused handoff (NOT READY)
+
+The owner stopped development and the automatic resume schedule. This
+documentation-only alignment uses the verified implementation at
+[`ece2600`](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/commit/ece2600a2d03995666bd52f81dd005810811a31f).
+GitHub had one branch, `main`; no local branch or checkout tip had
+unmerged commits. File-level reconciliation across 132 older local
+checkouts found that every tracked change matched `main` or its history.
+Seven untracked scratch build outputs were left local. No checkout was
+reset or deleted, and no new product code or package was added in the handoff.
+
+| Main change | Scoped evidence and boundary |
+|---|---|
+| `3b8d8fd`, `3859768`, `ece2600`: paired Android proposals, exact owner review and no repeated reviewed proposal or interrupted run | [Goal research evidence](docs/validation/GOAL_RESEARCH_PAIRED_PROPOSALS_2026-12-06.md): latest scoped 152 Linux Core checks; Android Compose/JVM evidence is from the earlier Android slice. Native Windows, real phone pairing, live sources and live local models NOT RUN. |
+| `5efedbc`, `cbfb269`: opt-in AUTO retrieval-cache reclaim and Corporate scratch ownership | [Memory evidence](docs/validation/CORPORATE_CPU_MEMORY_AND_LLAMA_CRASH.md) and [scratch evidence](docs/validation/CORPORATE_SCRATCH_OWNERSHIP_2026-12-06.md): scoped Linux only; native Corporate and 8 GB acceptance NOT RUN. |
+| `c66ee6d`, `79812ed`: Playnite tracking stays active without AI pause; save restore binds reviewed inputs | [Playnite evidence](docs/validation/PLAYNITE_PASSIVE_GAME_PROTECTION_2026-12-06.md) and [restore evidence](docs/validation/GAME_SAVE_RESTORE_EXACT_REVIEW_2026-12-06.md): 68 and 50 scoped Linux cases respectively; real Playnite, WinUI and Windows restore NOT RUN. |
+| `163f3e9`, `d6ae686`: managed archive transfer and cleanup settlement | [Archive evidence](docs/validation/ARCHIVE_DUPLEX_DRAIN_2026-12-06.md): 45 scoped managed Linux cases including output-only follow-up; native worker, decoder containment and production 7z integration open. |
+| `b0a1736`, `9c4c2f4`, `035dc07`: MSI receipt run identity, native runner preflight and reviewed critical branch class scope | [MSI evidence](tools/validation-runs/WINDOWS-PACKAGE-EVIDENCE.md) and [readiness](docs/RELEASE_READINESS.md): validators only, no candidate coverage remeasurement or native package lifecycle run. |
+
+See the [current plan](PARUX_EXECUTION_PLAN.md) for the remaining gate
+order. No frozen candidate, definitive tag, signature or official release.
+
 ## 2026-12-04 — Active handoff (not a release candidate)
 
 - Latest completed [raw managed Linux shard accounting](docs/validation/MANAGED_LINUX_BROAD_2026-12-03.md)
