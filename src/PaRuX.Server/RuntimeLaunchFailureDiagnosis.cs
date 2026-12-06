@@ -1,4 +1,4 @@
-namespace PaRuX.Server;
+﻿namespace PaRuX.Server;
 
 /// <summary>
 /// Turns a llama-server exit that happened before the runtime became healthy into a cause the user can act on.
@@ -53,7 +53,10 @@ internal static class RuntimeLaunchFailureDiagnosis
     {
         string text = stderrTail ?? string.Empty;
 
-        if (text.Contains("unknown model architecture", StringComparison.OrdinalIgnoreCase))
+        // llama.cpp names the architecture and the tokenizer separately: a build can list the architecture (so a name scan passes)
+        // and still refuse the tokenizer ("unknown pre-tokenizer type: 'qwen4'"). Both mean the same thing for the user.
+        if (text.Contains("unknown model architecture", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("unknown pre-tokenizer type", StringComparison.OrdinalIgnoreCase))
         {
             return new Diagnosis(
                 CauseKind.UnsupportedModelArchitecture,

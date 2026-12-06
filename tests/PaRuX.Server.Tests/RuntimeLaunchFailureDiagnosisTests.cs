@@ -1,4 +1,4 @@
-using PaRuX.Server;
+﻿using PaRuX.Server;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -182,4 +182,15 @@ public sealed class RuntimeLaunchFailureDiagnosisTests
         }
     }
 
-}
+
+    [Theory]
+    [InlineData("llama_model_load: error loading model: error loading model architecture: unknown model architecture: 'qwen9'")]
+    [InlineData("llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'")]
+    public void A_model_family_or_tokenizer_the_runtime_does_not_know_is_reported_as_an_out_of_date_runtime(string stderr)
+    {
+        RuntimeLaunchFailureDiagnosis.Diagnosis? d = RuntimeLaunchFailureDiagnosis.Diagnose(1, stderr);
+        Assert.NotNull(d);
+        Assert.Equal(RuntimeLaunchFailureDiagnosis.CauseKind.UnsupportedModelArchitecture, d!.Kind);
+        Assert.Contains("newer llama.cpp runtime", d.Cause, StringComparison.Ordinal);
+        Assert.Contains("Runtime Manager", d.SuggestedBuildVariant, StringComparison.Ordinal);
+    }}

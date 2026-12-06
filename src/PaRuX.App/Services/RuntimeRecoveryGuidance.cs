@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace PaRuX.Services
 {
@@ -76,7 +76,7 @@ namespace PaRuX.Services
                 || Has(raw, "ran out of available RAM or virtual memory"))
                 return Reason.OutOfMemory;
 
-            if (Has(raw, "unknown model architecture") || Has(raw, "unsupported model architecture")
+            if (Has(raw, "unknown model architecture") || Has(raw, "unknown pre-tokenizer type") || Has(raw, "unsupported model architecture")
                 || Has(raw, "unsupported GGUF architecture"))
                 return Reason.IncompatibleModel;
 

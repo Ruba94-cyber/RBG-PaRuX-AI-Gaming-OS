@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using PaRuX.Contracts;
@@ -24,9 +24,9 @@ internal static class BundledBaselineRuntimeBootstrap
     private const string ManifestRelative = "runtime-baseline/staging-manifest.json";
     private const string VulkanRuntimeFolder = "llama.cpp-b10549-vulkan";
     private const string VulkanPayloadRelative = "runtime-baseline/llama.cpp-b10549-vulkan";
-    private const string CudaRuntimeFolder = "llama.cpp-b12818-cuda13.5";
-    private const string CudaPayloadRelative = "runtime-baseline/llama.cpp-b12818-cuda13.5";
-    private const string CudaBuildTag = "b12818";
+    private const string CudaRuntimeFolder = "llama.cpp-b13035-cuda13.5";
+    private const string CudaPayloadRelative = "runtime-baseline/llama.cpp-b13035-cuda13.5";
+    private const string CudaBuildTag = "b13035";
     private const string CudaToolkit = "13.5";
 
     /// <summary>

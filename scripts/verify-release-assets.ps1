@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Verifies a PaRuX release candidate locally without GitHub Actions.
 
@@ -259,7 +259,7 @@ function Assert-BundledCuda13Payload([string]$payloadRoot) {
     }
     $cudaServer = $cudaServer[0]
     $cudaRuntime = $cudaRuntime[0]
-    if ([string]$cudaServer.version -cne "b12818" -or [string]$cudaRuntime.version -cne "13.5") {
+    if ([string]$cudaServer.version -cne "b13035" -or [string]$cudaRuntime.version -cne "13.5") {
         throw "MSI baseline CUDA runtime version does not match the accepted 1.9.7 payload."
     }
     if ([string]$cudaServer.destination -cne [string]$cudaRuntime.destination) {

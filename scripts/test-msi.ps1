@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$CurrentMsi,
@@ -156,7 +156,7 @@ $cliPath = Join-Path $installDir "Cli"
 $licenseFile = Join-Path $installDir "LICENSE.txt"
 $noticesFile = Join-Path $installDir "THIRD_PARTY_NOTICES.md"
 $cudaNoticeFile = Join-Path $installDir "NVIDIA_CUDA_NOTICE.txt"
-$cudaBaselineDir = Join-Path $installDir "PaRuX.Server\runtime-baseline\llama.cpp-b12818-cuda13.5"
+$cudaBaselineDir = Join-Path $installDir "PaRuX.Server\runtime-baseline\llama.cpp-b13035-cuda13.5"
 $cudaBaselineFiles = @(
     (Join-Path $cudaBaselineDir "llama-server.exe"),
     (Join-Path $cudaBaselineDir "cudart64_13.dll"),
