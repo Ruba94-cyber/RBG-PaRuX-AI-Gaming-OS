@@ -151,7 +151,7 @@ Re-check each against current code before working on it; the archive entry has t
 3. Connectors UAI-08…UAI-19: cloud accounts versus local-first.
 4. Which public hosts the owner approves as default research sources for goal-driven automation, and the scope of
    anything outward-facing (drafting never authorises publishing).
-5. Tagging and publishing 5.0.0 (needs explicit confirmation in the session).
+5. Tagging and publishing 5.0.0: authorised in advance by the owner mandate (push to `main`, definitive tag, signed GitHub release) **only if every gate passes on the exact final commit**. If any gate fails or stays NOT RUN, nothing is tagged or published and the state is recorded in HANDOFF.md.
 
 ## Active competitive-gap backlog — 2026-09-10
 
