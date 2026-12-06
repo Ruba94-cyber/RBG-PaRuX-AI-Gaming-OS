@@ -57,15 +57,17 @@ internal sealed class ArchiveWorkerAdmission
 
         ArchiveWorkerOutput? output = null;
         bool cleanExit = false;
-        bool cleaned = false;
+        bool safeToRelease = false;
+        var work = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task<(ArchiveWorkerOutput? Output, bool CleanExit)>? transport = null;
         try
         {
-            using var work = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             work.CancelAfter(_workTimeout);
+            using var cleanup = new CancellationTokenSource();
             try
             {
-                (output, cleanExit) = await ObserveAsync(ReadAndConfirmExitAsync(lease, work.Token), work.Token)
-                    .ConfigureAwait(false);
+                transport = ReadAndConfirmExitAsync(lease, work.Token);
+                (output, cleanExit) = await transport.WaitAsync(work.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (IsTransportFailure(ex))
             {
@@ -73,14 +75,21 @@ internal sealed class ArchiveWorkerAdmission
             }
             finally
             {
-                using var cleanup = new CancellationTokenSource(_cleanupTimeout);
-                cleaned = await ConfirmCleanupAsync(lease, expectedIdentity, stop: !cleanExit, cleanup.Token)
-                    .ConfigureAwait(false);
+                // Start cleanup promptly. Both proofs must fit within the same reserve.
+                cleanup.CancelAfter(_cleanupTimeout);
+                if (await ConfirmCleanupAsync(lease, expectedIdentity, stop: !cleanExit, cleanup.Token)
+                        .ConfigureAwait(false) && transport is not null)
+                {
+                    try { await transport.WaitAsync(cleanup.Token).ConfigureAwait(false); }
+                    catch (Exception) { /* Terminal failure is settled; a live task is not. */ }
+                    safeToRelease = transport.IsCompleted && lease.Identity == expectedIdentity
+                        && !cleanup.IsCancellationRequested;
+                }
             }
 
             // Do not publish canceled, expired, failed, or stale output. Cleanup is independent
             // of caller cancellation so it still runs if the owner navigates away.
-            if (!cleaned || !cleanExit || work.IsCancellationRequested || lease.Identity != expectedIdentity
+            if (!safeToRelease || !cleanExit || work.IsCancellationRequested || lease.Identity != expectedIdentity
                 || output is null || output.Status == ArchiveWorkerStatus.Failed)
                 return Discarded;
 
@@ -90,9 +99,22 @@ internal sealed class ArchiveWorkerAdmission
         }
         finally
         {
-            // If cleanup could not be confirmed, fail this admission instance closed. A trusted
-            // supervisor must recover/replace it after confirming the old lease is stopped.
-            if (cleaned) Volatile.Write(ref _busy, 0);
+            // A retired transport can still hold the token after the bounded wait returns.
+            // Observe its eventual failure and keep its source alive until that operation settles.
+            if (transport is { IsCompleted: false })
+                _ = transport.ContinueWith(static (settled, source) =>
+                {
+                    _ = settled.Exception;
+                    ((CancellationTokenSource)source!).Dispose();
+                }, work, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            else
+            {
+                _ = transport?.Exception;
+                work.Dispose();
+            }
+
+            // Do not reopen from a late completion after quarantine.
+            if (safeToRelease) Volatile.Write(ref _busy, 0);
         }
     }
 
@@ -116,16 +138,6 @@ internal sealed class ArchiveWorkerAdmission
     private static bool IsTransportFailure(Exception ex) =>
         ex is IOException or InvalidDataException or InvalidOperationException or OperationCanceledException or TimeoutException
             or UnauthorizedAccessException or System.ComponentModel.Win32Exception;
-
-    private static async Task<T> ObserveAsync<T>(Task<T> task, CancellationToken cancellationToken)
-    {
-        try { return await task.WaitAsync(cancellationToken).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            ObserveLateFault(task);
-            throw;
-        }
-    }
 
     // Both admission paths require the same exact lease before the cleanup
     // request and again after it completes. Without that proof no gate reopens.

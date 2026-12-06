@@ -51,7 +51,12 @@ public sealed class ArchiveWorkerAdmissionTests
     {
         var exit = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var lease = new TestLease(await MakeOutput()) { Exit = _ => { waiting.SetResult(); return exit.Task; } };
+        var cleanupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lease = new TestLease(await MakeOutput())
+        {
+            Exit = _ => { waiting.SetResult(); return exit.Task; },
+            Cleanup = (_, _) => { cleanupStarted.SetResult(); return Task.CompletedTask; }
+        };
         var unrelated = new TestLease(await MakeOutput());
         using var owner = new CancellationTokenSource();
         var gate = new ArchiveWorkerAdmission();
@@ -61,8 +66,11 @@ public sealed class ArchiveWorkerAdmissionTests
         Assert.Equal(ArchiveWorkerAdmissionStatus.Rejected, (await gate.AdmitAsync(unrelated.Id, unrelated, default)).Status);
         Assert.Empty(unrelated.StopArgs);
         owner.Cancel();
-        var rejected = await pending.WaitAsync(TimeSpan.FromSeconds(3));
+        await cleanupStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(pending.IsCompleted);
+        Assert.Equal(ArchiveWorkerAdmissionStatus.Rejected, (await gate.AdmitAsync(unrelated.Id, unrelated, default)).Status);
         exit.SetResult(0);
+        var rejected = await pending.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal(ArchiveWorkerAdmissionStatus.Discarded, rejected.Status);
         Assert.Empty(rejected.Records);
         Assert.True(Assert.Single(lease.StopArgs));
@@ -80,6 +88,10 @@ public sealed class ArchiveWorkerAdmissionTests
         Assert.Empty(result.Records);
         Assert.True(Assert.Single(lease.StopArgs));
         exit.SetResult(0);
+        var next = new TestLease(await MakeOutput());
+        Assert.Equal(ArchiveWorkerAdmissionStatus.Rejected, (await gate.AdmitAsync(next.Id, next, default)).Status);
+        Assert.Equal(0, next.OutputGets);
+        Assert.Empty(next.StopArgs);
     }
 
     [Fact]
