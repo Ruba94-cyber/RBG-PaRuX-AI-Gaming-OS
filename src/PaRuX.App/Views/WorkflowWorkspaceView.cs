@@ -165,10 +165,10 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(preview, "Workflows_PreviewGoal_ResultDialog");
             if (await preview.ShowAsync() == ContentDialogResult.Primary && draft.WantsPublicResearch)
-                await CollectGoalSourcesAsync();
+                await CollectGoalSourcesAsync(draft.Goal);
         }
 
-        private async Task CollectGoalSourcesAsync()
+        private async Task CollectGoalSourcesAsync(string privateGoal)
         {
             // The public query is separately authored; never prefill the private goal.
             var phrase = new TextBox { Header = T("Public search phrase", "Frase di ricerca pubblica"), MaxLength = 240 };
@@ -183,6 +183,21 @@ namespace PaRuX.Views
                 Minimum = 60, Maximum = 43200, Value = 1440, SmallChange = 60,
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
             };
+            var localDraft = new CheckBox
+            {
+                Content = T("Also prepare a draft using local AI when scheduled",
+                    "Prepara anche una bozza con l’IA locale quando la ricerca è pianificata")
+            };
+            var maximumIdeas = new NumberBox
+            {
+                Header = T("Maximum ideas in a draft", "Numero massimo di proposte nella bozza"),
+                Minimum = 1, Maximum = 10, Value = 5, IsEnabled = false,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+            };
+            localDraft.Checked += (_, _) => maximumIdeas.IsEnabled = true;
+            localDraft.Unchecked += (_, _) => maximumIdeas.IsEnabled = false;
+            AutomationProperties.SetAutomationId(localDraft, "Workflows_PublicSearch_LocalDraft");
+            AutomationProperties.SetAutomationId(maximumIdeas, "Workflows_PublicSearch_MaximumIdeas");
             AutomationProperties.SetAutomationId(interval, "Workflows_PublicSearch_Interval");
             AutomationProperties.SetAutomationId(phrase, "Workflows_PublicSearch_Phrase");
             AutomationProperties.SetAutomationId(domains, "Workflows_PublicSearch_Hosts");
@@ -196,10 +211,17 @@ namespace PaRuX.Views
             panel.Children.Add(phrase);
             panel.Children.Add(domains);
             panel.Children.Add(interval);
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("Private goal, kept on this PC: ", "Obiettivo privato, conservato su questo PC: ") + privateGoal,
+                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+            });
+            panel.Children.Add(localDraft);
+            panel.Children.Add(maximumIdeas);
             var prompt = new ContentDialog
             {
-                Title = T("Confirm source scope for this trial", "Conferma le fonti per questa prova"),
-                Content = panel,
+                Title = T("Review research and draft permissions", "Rivedi le autorizzazioni per ricerca e bozza"),
+                Content = new ScrollViewer { Content = panel, MaxHeight = 430 },
                 PrimaryButtonText = T("Collect once", "Raccogli una volta"),
                 SecondaryButtonText = T("Save approval only", "Salva solo l’approvazione"),
                 CloseButtonText = T("Cancel", "Annulla"),
@@ -228,8 +250,30 @@ namespace PaRuX.Views
                         _status.Text = T("Use a whole-minute interval from 60 to 43200.", "Scegli un intervallo in minuti interi da 60 a 43200.");
                         return;
                     }
-                    var approved = await WorkflowClient.Current.SaveGoalResearchApprovalAsync(
-                        new ApproveGoalResearchScopeRequest(scope, (int)interval.Value, ConfirmStandingScope: true), deadline.Token);
+                    GoalResearchScopeApproval approved;
+                    if (localDraft.IsChecked == true)
+                    {
+                        if (privateGoal.Length > ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters)
+                        {
+                            _status.Text = T("Shorten the private goal to at most 1024 characters before saving a draft.",
+                                "Riduci l’obiettivo privato a un massimo di 1024 caratteri prima di salvare la bozza.");
+                            return;
+                        }
+                        if (!double.IsFinite(maximumIdeas.Value) || maximumIdeas.Value is < 1 or > 10
+                            || maximumIdeas.Value != Math.Truncate(maximumIdeas.Value))
+                        {
+                            _status.Text = T("Choose 1 to 10 ideas.", "Scegli da 1 a 10 proposte.");
+                            return;
+                        }
+                        approved = await WorkflowClient.Current.SaveGoalResearchDraftApprovalAsync(
+                            new(scope, (int)interval.Value, ConfirmStandingScope: true, PrivateGoal: privateGoal,
+                                MaximumIdeas: (int)maximumIdeas.Value, ConfirmLocalDraft: true), deadline.Token);
+                    }
+                    else
+                    {
+                        approved = await WorkflowClient.Current.SaveGoalResearchApprovalAsync(
+                            new(scope, (int)interval.Value, ConfirmStandingScope: true), deadline.Token);
+                    }
                     _status.Text = T("Approval saved without changing the schedule. Open Scheduled research to review it. Revision: ",
                         "Approvazione salvata senza modificare la pianificazione. Apri Ricerche pianificate per rivederla. Revisione: ") + approved.Revision;
                     return;
@@ -290,6 +334,7 @@ namespace PaRuX.Views
                     list.Items.Add(new TextBlock
                     {
                         Text = entry.Approval.Scope.SearchPhrase + " • " + ScheduleState(entry) + "\n"
+                        + (entry.LocalDraft ? T("Research + local draft", "Ricerca + bozza locale") : T("Sources only", "Solo fonti")) + "\n"
                             + string.Join(", ", entry.Approval.Scope.ApprovedHosts)
                             + $" ({entry.Approval.IntervalMinutes} min)",
                         TextWrapping = TextWrapping.Wrap
@@ -321,18 +366,28 @@ namespace PaRuX.Views
                 Add(T($"Every {approval.IntervalMinutes} min; up to {approval.Scope.MaxPages} pages.",
                     $"Ogni {approval.IntervalMinutes} min; fino a {approval.Scope.MaxPages} pagine."));
                 Add(ScheduleState(overview));
+                if (details.OwnerDraft is { } recipe)
+                {
+                    Add(T("Private goal: ", "Obiettivo privato: ") + recipe.PrivateGoal);
+                    Add(T($"Local draft with up to {recipe.MaximumIdeas} ideas.",
+                        $"Bozza locale con un massimo di {recipe.MaximumIdeas} proposte."));
+                }
                 if (overview.NextDueUtc is { } due)
                     Add(T("Next eligible run: ", "Prossima esecuzione prevista: ") + due.ToLocalTime().ToString("g"));
                 Add(T("PaRuX Core must be running on the PC at execution time.", "PaRuX Core deve essere in esecuzione sul PC al momento della ricerca."));
                 Add(overview.Enabled
                     ? T("Pause prevents future runs; a collection already running is not stopped by Pause.",
                         "La pausa impedisce le esecuzioni future; una raccolta già in corso non viene fermata.")
-                    : T("Enable allows the PC to search these exact sources on this schedule without asking again. It does not publish.",
-                        "Attiva consente al PC di cercare su queste fonti all’orario previsto, senza chiedere ogni volta. Non pubblica nulla."));
+                    : overview.LocalDraft
+                        ? T("Enable allows the approved search and local drafting to repeat without asking again. Nothing is published.",
+                            "Attiva ripete la ricerca e prepara bozze in locale senza chiedere ogni volta. Non pubblica nulla.")
+                        : T("Enable allows the PC to search these exact sources on this schedule without asking again. It does not publish.",
+                            "Attiva consente al PC di cercare su queste fonti all’orario previsto, senza chiedere ogni volta. Non pubblica nulla."));
                 if (overview.LastOutcome is { } outcome)
                     Add(outcome switch
                     {
                         "collected" => T("Last run: sources collected.", "Ultima esecuzione: fonti raccolte."),
+                        "draft_ready" => T("Last run: draft ready for review.", "Ultima esecuzione: bozza pronta da rivedere."),
                         "failed" => T("Last run: no usable result.", "Ultima esecuzione: nessun risultato utilizzabile."),
                         "interrupted" => T("Last run: interrupted.", "Ultima esecuzione: interrotta."),
                         _ => T("Last run: status unavailable.", "Ultima esecuzione: stato non disponibile.")
@@ -340,8 +395,11 @@ namespace PaRuX.Views
                 if (details.LastCollection is { } collection)
                 {
                     Add(T("Last saved source observation: ", "Ultima raccolta di fonti salvata: ") + collection.SavedUtc.ToLocalTime().ToString("g"));
+                    if (details.OwnerDraft?.LastDraft is { } savedDraft && savedDraft.RunId == collection.RunId)
+                        AddDraftResult(savedDraft, Add);
+                    int sourceNumber = 0;
                     foreach (var page in collection.Result.Pages)
-                        Add(page.Title + "\n" + page.Url + "\n" + T("Retrieved ", "Consultata il ")
+                        Add($"{++sourceNumber}. " + page.Title + "\n" + page.Url + "\n" + T("Retrieved ", "Consultata il ")
                             + page.RetrievedUtc.ToLocalTime().ToString("g")
                             + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty)
                             + "\n" + PublicationCaption(page) + "\n" + page.Excerpt);
@@ -389,7 +447,7 @@ namespace PaRuX.Views
                 var action = await review.ShowAsync();
                 if (action == ContentDialogResult.Secondary)
                 {
-                    await ManageGoalSchedulePhoneAsync(approval);
+                    await ManageGoalSchedulePhoneAsync(approval, overview.LocalDraft);
                     return;
                 }
                 if (action != ContentDialogResult.Primary) return;
@@ -408,7 +466,34 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task ManageGoalSchedulePhoneAsync(GoalResearchScopeApproval approval)
+        private void AddDraftResult(GoalResearchSavedDraft draft, Action<string> add)
+        {
+            add(draft.Outcome switch
+            {
+                "ready" => T("Saved draft: ideas for review, not verified claims.", "Bozza salvata: proposte da valutare, non fatti accertati."),
+                "no_evidence" => T("Not enough usable evidence for a draft.", "Riscontri insufficienti per preparare una bozza."),
+                "model_unavailable" => T("The local model did not return a usable result.", "Il modello locale non ha restituito un risultato utilizzabile."),
+                _ => T("Draft rejected: the model output did not match the evidence format.",
+                    "Bozza scartata: la risposta del modello non rispettava il formato delle fonti.")
+            });
+            if (draft.Outcome != "ready" || draft.Ideas is not { } ideas || draft.Evidence is not { } evidence) return;
+            add(T("Extraction model: ", "Modello per l’estrazione: ") + draft.ExtractionModel
+                + (draft.ExtractionUsedFallback ? T(" (fallback)", " (riserva)") : string.Empty)
+                + "\n" + T("Draft model: ", "Modello per la bozza: ") + draft.SynthesisModel
+                + (draft.SynthesisUsedFallback ? T(" (fallback)", " (riserva)") : string.Empty));
+            foreach (var idea in ideas)
+            {
+                add(idea.Idea + "\n" + T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
+                foreach (int id in idea.EvidenceIds)
+                    if (id > 0 && id <= evidence.Count)
+                    {
+                        var citation = evidence[id - 1];
+                        add(T($"Source {citation.SourceIndex}: ", $"Fonte {citation.SourceIndex}: ") + citation.Quote);
+                    }
+            }
+        }
+
+        private async Task ManageGoalSchedulePhoneAsync(GoalResearchScopeApproval approval, bool localDraft)
         {
             GoalResearchPhoneGrant existing;
             RemoteAccessStatus remote;
@@ -431,6 +516,12 @@ namespace PaRuX.Views
             {
                 Text = T("The selected phone can see the sources and results for this revision. An operator can also enable or pause it. Choosing a new phone replaces the previous grant.",
                     "Il telefono scelto può vedere fonti e risultati di questa revisione. Un operatore può anche attivarla o metterla in pausa. Scegliere un altro telefono sostituisce l’accesso precedente."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            if (localDraft) panel.Children.Add(new TextBlock
+            {
+                Text = T("The private goal and generated draft stay on this PC. Only collected public sources are shared for now.",
+                    "L’obiettivo privato e la bozza generata restano su questo PC. Per ora si condividono solo le fonti pubbliche raccolte."),
                 TextWrapping = TextWrapping.Wrap
             });
             var devicePicker = new ListBox { SelectionMode = SelectionMode.Single, MaxHeight = 250 };

@@ -90,6 +90,15 @@ internal static class GoalResearchEndpoints
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             { return Results.Conflict(new { error = "The research approval could not be saved safely." }); }
         }).RequireDesktopOwner();
+        app.MapPost("/api/v1/workflows/goal-research/draft-approvals", (ApproveGoalResearchDraftRequest request,
+            GoalResearchApprovalStore approvals, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return ScheduleResponse(() => Results.Ok(approvals.ApproveDraft(
+                new(request.Scope, request.IntervalMinutes, request.ConfirmStandingScope),
+                new(GoalResearchDraftRecipe.CurrentVersion, request.PrivateGoal, request.MaximumIdeas),
+                request.ConfirmLocalDraft)));
+        }).RequireDesktopOwner();
         app.MapGet("/api/v1/workflows/goal-research/approvals/{revision}", (string revision,
             GoalResearchApprovalStore approvals, HttpContext context) =>
         {

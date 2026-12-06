@@ -84,12 +84,18 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         RouteEndpoint list = Pick("GET", listPath);
         RouteEndpoint details = Pick("GET", listPath + "/{revision}");
         RouteEndpoint update = Pick("PUT", listPath + "/{revision}");
+        RouteEndpoint approveDraft = Pick("POST", "/api/v1/workflows/goal-research/draft-approvals");
+        const string approveBody = """
+            {"scope":{"searchPhrase":"public design research","approvedHosts":["one.example.com"],"maxPages":4},
+             "intervalMinutes":60,"confirmStandingScope":true,"privateGoal":"Private exhibition goal","maximumIdeas":2,"confirmLocalDraft":true}
+            """;
         const string enable = """{"enabled":true,"confirmEnable":true}""";
         foreach (var owner in new[] { "paired-device", "browser", "key", "" })
         {
             Assert.Equal(403, (await Invoke(list, "GET", owner)).Response.StatusCode);
             Assert.Equal(403, (await Invoke(details, "GET", owner)).Response.StatusCode);
             Assert.Equal(403, (await Invoke(update, "PUT", owner, enable)).Response.StatusCode);
+            Assert.Equal(403, (await Invoke(approveDraft, "POST", owner, approveBody)).Response.StatusCode);
         }
         Assert.Equal(403, (await Invoke(update, "PUT", "desktop", enable, IPAddress.Parse("192.0.2.1"))).Response.StatusCode);
         Assert.Equal(400, (await Invoke(update, "PUT", "desktop", """{"enabled":true}""")).Response.StatusCode);
@@ -101,6 +107,19 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.Equal(200, changed.Response.StatusCode);
         Assert.Equal("no-store", changed.Response.Headers.CacheControl.ToString());
         Assert.True(Schedules.Read(revision)!.Enabled);
+
+        Assert.Equal(403, (await Invoke(approveDraft, "POST", "desktop", approveBody, IPAddress.Parse("192.0.2.1"))).Response.StatusCode);
+        Assert.Equal(400, (await Invoke(approveDraft, "POST", "desktop",
+            approveBody.Replace("\"confirmLocalDraft\":true", "\"confirmLocalDraft\":false"))).Response.StatusCode);
+        Assert.Equal(400, (await Invoke(approveDraft, "POST", "desktop",
+            approveBody.Replace("\"confirmStandingScope\":true", "\"confirmStandingScope\":false"))).Response.StatusCode);
+        var savedDraft = await Invoke(approveDraft, "POST", "desktop", approveBody);
+        Assert.Equal(200, savedDraft.Response.StatusCode);
+        Assert.Equal("no-store", savedDraft.Response.Headers.CacheControl.ToString());
+        string draftRevision = Assert.Single(Approvals.ListRevisions().Where(id => id != revision));
+        Assert.False(draftRevision == revision);
+        Assert.Equal("Private exhibition goal", Approvals.ReadDraftRecipe(draftRevision)!.PrivateGoal);
+        Assert.Null(Schedules.Read(draftRevision));
 
         RouteEndpoint Pick(string method, string path) => routes.Single(route => route.RoutePattern.RawText == path
             && route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains(method));
@@ -124,6 +143,39 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
             await endpoint.RequestDelegate!(ctx);
             return ctx;
         }
+    }
+
+    [Fact]
+    public void Owner_can_review_exact_draft_while_paired_projection_keeps_private_content_on_pc()
+    {
+        const string privateGoal = "Private exhibition goal.";
+        const string quote = "The museum tested lightweight replica mounts.";
+        var approval = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
+            new(1, privateGoal, 2), true);
+        string revision = approval.Revision;
+        string device = Guid.NewGuid().ToString("N");
+        Schedules.SetPhoneGrant(revision, device, default);
+        Schedules.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Schedules.TryClaim(revision, allowLocalDraft: true)!;
+        var source = new GoalResearchPage("https://one.example.com/article", "Source", quote, false, _clock.Now);
+        var draft = new GoalResearchDraft([new(1, quote)], [new("Private generated idea.", "Uncertain popularity.", [1])],
+            "extract.gguf", "draft.gguf", false, true);
+        Assert.True(run.TrySaveDraft(new([source], 1, 0, 0, 0), new(GoalResearchDraftOutcome.Ready, draft), default));
+
+        Assert.True(Assert.Single(GoalResearchScheduleView.List(Approvals, Schedules)).LocalDraft);
+        var desk = GoalResearchScheduleView.Read(Approvals, Schedules, revision)!;
+        Assert.Equal("draft_ready", desk.Overview.LastOutcome);
+        Assert.Equal(privateGoal, desk.OwnerDraft!.PrivateGoal);
+        Assert.Equal(desk.LastCollection!.RunId, desk.OwnerDraft.LastDraft!.RunId);
+        Assert.Equal(quote, Assert.Single(desk.OwnerDraft.LastDraft.Evidence!).Quote);
+        Assert.True(desk.OwnerDraft.LastDraft.SynthesisUsedFallback);
+
+        var phone = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, true)!;
+        string payload = System.Text.Json.JsonSerializer.Serialize(phone);
+        Assert.False(payload.Contains(privateGoal));
+        Assert.False(payload.Contains("Private generated idea."));
+        Assert.Equal(quote, Assert.Single(phone.LastCollection!.Result.Pages).Excerpt);
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);

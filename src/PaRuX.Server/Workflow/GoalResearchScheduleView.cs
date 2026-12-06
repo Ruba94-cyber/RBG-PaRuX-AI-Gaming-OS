@@ -10,20 +10,20 @@ internal static class GoalResearchScheduleView
         var items = new List<GoalResearchScheduleOverview>();
         foreach (var revision in approvals.ListRevisions())
             if (approvals.Read(revision) is { } approval)
-                items.Add(Overview(approval, schedules.Read(revision)));
+                items.Add(Overview(approval, schedules.Read(revision), approvals.ReadDraftRecipe(revision) is not null));
         return items.OrderByDescending(row => row.Approval.ApprovedUtc).ThenBy(row => row.Approval.Revision, StringComparer.Ordinal).ToArray();
     }
 
     internal static GoalResearchScheduleDetails? Read(GoalResearchApprovalStore approvals,
         GoalResearchScheduleStore schedules, string revision) =>
-        approvals.Read(revision) is { } approval ? Details(approval, schedules.Read(revision)) : null;
+        approvals.Read(revision) is { } approval ? Details(approval, schedules.Read(revision), approvals.ReadDraftRecipe(revision)) : null;
 
     internal static GoalResearchScheduleDetails? SetEnabled(GoalResearchApprovalStore approvals,
         GoalResearchScheduleStore schedules, string revision, SetGoalResearchScheduleRequest? request)
     {
         if (request?.Enabled is not { } enabled || enabled && !request.ConfirmEnable)
             throw new InvalidGoalResearchRequestException("Review the exact saved revision before enabling its schedule.");
-        return approvals.Read(revision) is { } approval ? Details(approval, schedules.SetEnabled(revision, enabled)) : null;
+        return approvals.Read(revision) is { } approval ? Details(approval, schedules.SetEnabled(revision, enabled), approvals.ReadDraftRecipe(revision)) : null;
     }
 
     internal static IReadOnlyList<MobileGoalResearchOverview> ListForPhone(GoalResearchApprovalStore approvals,
@@ -54,19 +54,39 @@ internal static class GoalResearchScheduleView
     }
 
     private static GoalResearchScheduleOverview Overview(GoalResearchScopeApproval approval,
-        GoalResearchScheduleState? state) =>
+        GoalResearchScheduleState? state, bool localDraft = false) =>
         new(approval, state?.Enabled == true, state?.NextDueUtc, state?.ActiveRun is not null,
             state?.LastOutcome switch
             {
-                GoalResearchRunOutcome.Completed => "collected",
+                GoalResearchRunOutcome.Completed => localDraft ? "draft_ready" : "collected",
                 GoalResearchRunOutcome.Failed => "failed",
                 GoalResearchRunOutcome.Interrupted => "interrupted",
                 _ => null
-            }, state?.ActiveRun?.RunId, state?.StopRequestedRunId is not null, state?.LastSettledRun?.RunId);
+            }, state?.ActiveRun?.RunId, state?.StopRequestedRunId is not null, state?.LastSettledRun?.RunId, localDraft);
 
-    private static GoalResearchScheduleDetails Details(GoalResearchScopeApproval approval, GoalResearchScheduleState? state)
+    private static GoalResearchScheduleDetails Details(GoalResearchScopeApproval approval,
+        GoalResearchScheduleState? state, GoalResearchDraftRecipe? recipe = null)
     {
         var result = state?.LastCollection;
-        return new(Overview(approval, state), result is null ? null : new(result.Run.RunId, result.SavedUtc, result.Result));
+        var ownerDraft = recipe is null ? null : new GoalResearchOwnerDraft(recipe.PrivateGoal, recipe.MaximumIdeas,
+            ProjectDraft(result));
+        return new(Overview(approval, state, recipe is not null),
+            result is null ? null : new(result.Run.RunId, result.SavedUtc, result.Result), ownerDraft);
+    }
+
+    private static GoalResearchSavedDraft? ProjectDraft(GoalResearchCollectionReceipt? latest)
+    {
+        if (latest?.DraftResult is not { } result) return null;
+        var draft = result.Draft;
+        return new(latest.Run.RunId, result.Outcome switch
+        {
+            GoalResearchDraftOutcome.Ready => "ready",
+            GoalResearchDraftOutcome.NoEvidence => "no_evidence",
+            GoalResearchDraftOutcome.ModelUnavailable => "model_unavailable",
+            _ => "rejected"
+        },
+        draft?.Evidence.Select(quote => new GoalResearchDraftQuoteView(quote.SourceIndex, quote.Quote)).ToArray(),
+        draft?.Ideas.Select(idea => new GoalResearchDraftIdeaView(idea.Idea, idea.Uncertainty, idea.EvidenceIds)).ToArray(),
+        draft?.ExtractionModel, draft?.SynthesisModel, draft?.ExtractionUsedFallback ?? false, draft?.SynthesisUsedFallback ?? false);
     }
 }

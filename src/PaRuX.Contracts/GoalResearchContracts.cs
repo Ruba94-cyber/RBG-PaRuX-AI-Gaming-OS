@@ -31,20 +31,34 @@ public sealed record GoalResearchBatchResult(IReadOnlyList<GoalResearchPage> Pag
 /// <summary>Owner reviews one exact recurring research scope. Saving approval never enables a schedule.</summary>
 public sealed record ApproveGoalResearchScopeRequest(GoalResearchScope Scope, int IntervalMinutes, bool ConfirmStandingScope);
 
+/// <summary>Desktop owner only. The private goal is never used as the public query.</summary>
+public sealed record ApproveGoalResearchDraftRequest(GoalResearchScope Scope, int IntervalMinutes,
+    bool ConfirmStandingScope, string PrivateGoal, int MaximumIdeas, bool ConfirmLocalDraft)
+{
+    public const int MaximumPrivateGoalCharacters = 1024;
+}
+
 public sealed record GoalResearchScopeApproval(string Revision, GoalResearchScope Scope,
     int IntervalMinutes, DateTimeOffset ApprovedUtc);
 
 /// <summary>Owner-only schedule overview. A paused schedule may still have an in-flight collection.</summary>
 public sealed record GoalResearchScheduleOverview(GoalResearchScopeApproval Approval, bool Enabled,
     DateTimeOffset? NextDueUtc, bool Running, string? LastOutcome,
-    Guid? ActiveRunId = null, bool StopRequested = false, Guid? LastSettledRunId = null);
+    Guid? ActiveRunId = null, bool StopRequested = false, Guid? LastSettledRunId = null, bool LocalDraft = false);
 
 /// <summary>Exact revision is taken from the route. An omitted Enabled value is not a pause.</summary>
 public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmEnable);
 
 public sealed record GoalResearchSavedCollection(Guid RunId, DateTimeOffset SavedUtc, GoalResearchBatchResult Result);
 
-public sealed record GoalResearchScheduleDetails(GoalResearchScheduleOverview Overview, GoalResearchSavedCollection? LastCollection);
+public sealed record GoalResearchDraftIdeaView(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds);
+public sealed record GoalResearchDraftQuoteView(int SourceIndex, string Quote);
+public sealed record GoalResearchSavedDraft(Guid RunId, string Outcome, IReadOnlyList<GoalResearchDraftQuoteView>? Evidence = null,
+    IReadOnlyList<GoalResearchDraftIdeaView>? Ideas = null, string? ExtractionModel = null, string? SynthesisModel = null,
+    bool ExtractionUsedFallback = false, bool SynthesisUsedFallback = false);
+public sealed record GoalResearchOwnerDraft(string PrivateGoal, int MaximumIdeas, GoalResearchSavedDraft? LastDraft);
+public sealed record GoalResearchScheduleDetails(GoalResearchScheduleOverview Overview,
+    GoalResearchSavedCollection? LastCollection, GoalResearchOwnerDraft? OwnerDraft = null);
 
 /// <summary>Desktop-only sharing state. A null device removes access; no credentials are returned.</summary>
 public sealed record SetGoalResearchPhoneRequest(string? DeviceId, bool ConfirmChange);

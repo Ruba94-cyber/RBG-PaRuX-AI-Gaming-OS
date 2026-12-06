@@ -43,7 +43,7 @@ internal sealed class GoalResearchDraftPipeline
         GoalResearchBatchResult collection, CancellationToken ct, Action? checkAdmission = null)
     {
         ct.ThrowIfCancellationRequested();
-        if (recipe.Version != GoalResearchDraftRecipe.CurrentVersion || !Text(recipe.PrivateGoal, 1, 1024)
+        if (recipe.Version != GoalResearchDraftRecipe.CurrentVersion || !Text(recipe.PrivateGoal, 1, ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters)
             || recipe.MaximumIdeas is < 1 or > 10 || collection.Pages is not { Count: <= GoalResearchBatch.MaximumPages })
             return new(GoalResearchDraftOutcome.RejectedOutput);
 

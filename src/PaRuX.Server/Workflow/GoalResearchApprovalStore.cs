@@ -171,7 +171,7 @@ internal sealed class GoalResearchApprovalStore
     private static GoalResearchDraftRecipe ValidateRecipe(GoalResearchDraftRecipe? recipe)
     {
         if (recipe is null || recipe.Version != GoalResearchDraftRecipe.CurrentVersion
-            || string.IsNullOrWhiteSpace(recipe.PrivateGoal) || recipe.PrivateGoal.Length > 1024
+            || string.IsNullOrWhiteSpace(recipe.PrivateGoal) || recipe.PrivateGoal.Length > ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters
             || recipe.MaximumIdeas is < 1 or > 10
             || recipe.PrivateGoal.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
             throw new InvalidGoalResearchRequestException("Use a supported local draft with 1 to 10 ideas and a private goal up to 1024 characters.");
