@@ -300,60 +300,33 @@ public sealed class SmartRouterService : IRoleRouter
             });
         }
         ChatPhaseTrace.Current?.Mark("r.fits");
-        // One bounded memory-recovery pass before declaring every AUTO model
-        // unusable. Only idle ONNX sessions owned by this PaRuX Core may be
-        // disposed. Never touch an in-progress index, an external application
-        // or a locked/manual model choice.
-        if (corporateAuto && corporateRam?.IsValid == true && results.Count > 0 &&
-            results.All(candidate => candidate.HardwareCompatible != true))
+        // A cancelled or read-only request must never unload the retrieval cache.
+        // On AUTO only, recheck after releasing our own idle caches. A Corporate
+        // run with no trustworthy RAM sample must not treat a release as fit.
+        if (await RoutingRetrievalMemoryRecovery.WaitForFreshFitAsync(
+            allowRetrievalReclaim, !corporateAuto || corporateRam?.IsValid == true, results,
+            static () => Knowledge.KnowledgeContextProvider.Current?.ReleaseIdleRetrievalModelsForMemoryPressure() ?? 0,
+            ct).ConfigureAwait(false))
         {
-            int released = 0;
-            try
+            if (corporateAuto)
             {
-                released = Knowledge.KnowledgeContextProvider.Current
-                    ?.ReleaseIdleRetrievalModelsForMemoryPressure() ?? 0;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                System.Diagnostics.Trace.TraceWarning(
-                    "Corporate AUTO retrieval memory reclaim skipped: " + ex.GetType().Name);
-            }
-            if (released > 0)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(150), ct).ConfigureAwait(false);
                 corporateRam = _runtimeManager.SampleCorporateAutoRam();
                 foreach (CandidateEvidenceDto candidate in results)
                 {
+                    ct.ThrowIfCancellationRequested();
                     HardwareFitEstimate? refreshed =
                         _runtimeManager.EstimateCorporateAutoFit(candidate.FilePath, corporateRam);
-                    candidate.HardwareCompatible = refreshed?.Compatible;
+                    candidate.HardwareCompatible = ResolveCandidateCompatibility(candidate.IsCurrentlyLoaded, refreshed?.Compatible);
                     candidate.EstimatedNeededMib = refreshed?.NeededMib;
                     candidate.AvailableMib = refreshed?.AvailableMib;
                 }
             }
-        }
-        // Other editions: the same bounded recovery, only when NOTHING fits (never on a normal prompt). On a busy 16 GB PC
-        // the retrieval ONNX sessions that document search keeps resident can be exactly what makes the only candidate
-        // "not fit", so the first document chat after an indexing run was refused with 503 while the same chat later worked.
-        if (!corporateAuto && allowRetrievalReclaim && results.Count > 0 &&
-            results.All(c => c.HardwareCompatible != true))
-        {
-            int releasedIdle = 0;
-            try
-            {
-                releasedIdle = Knowledge.KnowledgeContextProvider.Current
-                    ?.ReleaseIdleRetrievalModelsForMemoryPressure() ?? 0;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                System.Diagnostics.Trace.TraceWarning("AUTO retrieval memory reclaim skipped: " + ex.GetType().Name);
-            }
-            if (releasedIdle > 0)
+            else
             {
                 _fitMemo.Clear();
-                await Task.Delay(TimeSpan.FromMilliseconds(150), ct).ConfigureAwait(false);
                 foreach (CandidateEvidenceDto c in results)
                 {
+                    ct.ThrowIfCancellationRequested();
                     HardwareFitEstimate? again = await EstimateHardwareFitMemoizedAsync(
                         c.FilePath, status.GpuDetected, fitInputsStamp, ct).ConfigureAwait(false);
                     c.HardwareCompatible = ResolveCandidateCompatibility(c.IsCurrentlyLoaded, again?.Compatible);
@@ -362,6 +335,7 @@ public sealed class SmartRouterService : IRoleRouter
                 }
             }
         }
+        ct.ThrowIfCancellationRequested();
         return results;
     }
 

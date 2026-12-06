@@ -226,3 +226,20 @@ log contents.
 A typed error is not the same as a functional model. Completion requires a clean packaged
 Corporate Lite on a standard-user Windows profile, a real response, full regression and
 independent review. No test above has been run by editing source via the GitHub connector.
+
+## Automatic model routing: bounded idle-cache recovery (2026-12-06)
+
+Corporate and standard AUTO share one explicit memory-recovery path. It
+does not release retrieval caches for a read-only request, an already
+cancelled request, a fitting candidate or an unmeasured Corporate host.
+Only PaRuX-owned idle retrieval models can be released. A positive release
+still requires the observation delay and a fresh fit check; cancellation
+before or after the delay prevents returning a fresh routing result.
+The Corporate launch performs its separate final memory admission as before.
+
+16 source-linked Linux Release checks ran in three network-disabled runs,
+covering this path and the adjacent exclusive Corporate preflight. The
+router wiring check failed against the previous source. The standalone
+build linked the decision code and Contracts; the router was checked by
+source contract, not end-to-end startup. No live model, actual cache unload,
+Windows low-memory behavior or new branch percentage was measured.
