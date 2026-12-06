@@ -7,7 +7,8 @@ using Microsoft.Win32.SafeHandles;
 
 internal static partial class Fixture
 {
-    private const int FileRenameInfo = 3, FileExists = 80, AlreadyExists = 183;
+    private const int FileRenameInformation = 10, FileExists = 80, AlreadyExists = 183;
+    private const int StatusObjectNameCollision = unchecked((int)0xC0000035);
 
     private static void VerifyRestoreRoundTrip(HeldFixtureChain directory, string restoredName, string occupiedName,
         SafeFileHandle archive, byte[] digest, byte[] occupiedDigest,
@@ -76,9 +77,9 @@ internal static partial class Fixture
             byte[] request = BuildNoReplaceRenameBuffer(parentHandle.DangerousGetHandle(), targetName);
             parent.Recheck();
             // Do not retry with an absolute path or File.Move if the native operation is unsupported.
-            if (SetFileInformationByHandle(staged, FileRenameInfo, request, (uint)request.Length)) return 0;
-            int error = Marshal.GetLastPInvokeError();
-            return error == 0 ? -1 : error;
+            int ntStatus = NtSetInformationFile(staged, out _, request, (uint)request.Length, FileRenameInformation);
+            if (ntStatus == 0) return 0;
+            return ntStatus == StatusObjectNameCollision ? AlreadyExists : unchecked((int)RtlNtStatusToDosError(ntStatus));
         }
         finally { if (pinned) parentHandle.DangerousRelease(); }
     }
@@ -100,6 +101,13 @@ internal static partial class Fixture
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct IoStatusBlock
+    {
+        public IntPtr Status;
+        public IntPtr Information;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct RenameLayout
     {
         public uint ReplaceOrFlags;
@@ -108,7 +116,10 @@ internal static partial class Fixture
         public ushort FirstCharacter;
     }
 
-    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, byte[] data, uint size);
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtSetInformationFile(SafeFileHandle file, out IoStatusBlock ioStatusBlock,
+        byte[] data, uint size, int fileInformationClass);
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern uint RtlNtStatusToDosError(int status);
 }

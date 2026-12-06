@@ -11,7 +11,7 @@ dotnet run --project tools/validation-runs/windows-emulator-save-publish-fixture
 The tool tests one exact file, not a restore transaction. It keeps a held
 source file and destination directory, checks their actual NTFS volume
 identity, and validates the held staging digest. Then, for one literal
-fixture leaf only, it asks Windows to rename that exact handle relative to
+fixture leaf only, it asks Windows (`ntdll!NtSetInformationFile` with `FileRenameInformation`) to rename that exact handle relative to
 the held directory with **ReplaceIfExists=false**. No absolute-path, ordinary
 move, copy-delete, or replace fallback exists. It checks the staged bytes
 and occupied leaf before/after refused operations, verifies an earlier

@@ -9,14 +9,15 @@ using Microsoft.Win32.SafeHandles;
 // fixture; this is not proof of a production user's approved folder identity.
 internal static class WindowsCreateOnlyPublish
 {
-    private const uint GenericRead = 0x80000000, Delete = 0x10000;
+    private const uint GenericRead = 0x80000000, FileAddFile = 0x0002, Delete = 0x10000;
     private const uint OpenExisting = 3, OpenReparse = 0x00200000, BackupSemantics = 0x02000000;
-    private const int FileRenameInfo = 3, BoundedFixtureSize = 4096;
+    private const int FileRenameInformation = 10, BoundedFixtureSize = 4096;
+    private const int StatusObjectNameCollision = unchecked((int)0xC0000035);
     private const uint FileNameOpenedWithVolumeGuid = 9;
 
     internal static SafeFileHandle Open(string path, bool directory)
     {
-        var handle = CreateFileW(path, GenericRead | (directory ? 0u : Delete),
+        var handle = CreateFileW(path, GenericRead | (directory ? FileAddFile : Delete),
             directory ? 3u : 1u, IntPtr.Zero, OpenExisting,
             OpenReparse | (directory ? BackupSemantics : 0), IntPtr.Zero);
         if (!handle.IsInvalid) return handle;
@@ -94,8 +95,12 @@ internal static class WindowsCreateOnlyPublish
             byte[] request = BuildRenameBuffer(destinationParent.DangerousGetHandle(), leaf);
             cancellationToken.ThrowIfCancellationRequested();
             // No pathname fallback, FILE_RENAME_INFO_EX flags, or replace behavior.
-            if (!SetFileInformationByHandle(staged, FileRenameInfo, request, (uint)request.Length))
-                throw new Win32Exception(Marshal.GetLastPInvokeError());
+            int ntStatus = NtSetInformationFile(staged, out _, request, (uint)request.Length, FileRenameInformation);
+            if (ntStatus != 0)
+            {
+                int win32Error = ntStatus == StatusObjectNameCollision ? 183 : unchecked((int)RtlNtStatusToDosError(ntStatus));
+                throw new Win32Exception(win32Error);
+            }
             // No cancellation check after the commit point: it would lie about an applied rename.
         }
         finally
@@ -139,6 +144,13 @@ internal static class WindowsCreateOnlyPublish
     internal readonly record struct FileIdentity(Guid Volume, uint VolumeSerial, ulong Index);
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct IoStatusBlock
+    {
+        public IntPtr Status;
+        public IntPtr Information;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct RenameLayout
     {
         public uint ReplaceOrFlags;
@@ -169,4 +181,9 @@ internal static class WindowsCreateOnlyPublish
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] buffer, uint length);
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtSetInformationFile(SafeFileHandle handle, out IoStatusBlock ioStatusBlock,
+        byte[] fileInformation, uint length, int fileInformationClass);
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern uint RtlNtStatusToDosError(int status);
 }

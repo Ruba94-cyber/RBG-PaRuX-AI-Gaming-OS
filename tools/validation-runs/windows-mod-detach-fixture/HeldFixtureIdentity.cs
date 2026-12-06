@@ -22,9 +22,10 @@ internal static partial class Fixture
         internal HeldIdentity Tail => _pins[^1].Identity;
         internal SafeFileHandle DirectoryHandle => _pins[^1].Handle;
 
-        internal HeldFixtureChain(string path)
+        internal HeldFixtureChain(string path, string? ownRoot = null)
         {
             AbsolutePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            string normalizedOwnRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(ownRoot ?? AbsolutePath));
             string? root = Path.GetPathRoot(AbsolutePath);
             if (root is not { Length: 3 } || root[1] != ':' || root[2] != '\\' ||
                 !char.IsAsciiLetter(root[0]) || AbsolutePath.Length > MaxFixturePath ||
@@ -33,13 +34,14 @@ internal static partial class Fixture
 
             try
             {
-                Add(root, expected: null);
+                Add(root, expected: null, allowAllShare: true);
                 string current = root;
                 if (AbsolutePath.Length > root.Length)
                     foreach (string child in AbsolutePath[root.Length..].Split('\\'))
                     {
                         current = Path.Combine(current, child);
-                        Add(current, JoinName(Tail.FinalName, child));
+                        bool isSharedOsAncestor = current.Length < normalizedOwnRoot.Length;
+                        Add(current, JoinName(Tail.FinalName, child), allowAllShare: isSharedOsAncestor);
                     }
                 Recheck();
             }
@@ -50,9 +52,9 @@ internal static partial class Fixture
             }
         }
 
-        private void Add(string path, string? expected)
+        private void Add(string path, string? expected, bool allowAllShare)
         {
-            var handle = PinDirectory(path);
+            var handle = PinDirectory(path, allowAllShare);
             try
             {
                 var identity = HeldInfo(handle, directory: true);

@@ -9,8 +9,8 @@ return Fixture.Run(args);
 
 internal static partial class Fixture
 {
-    private const uint Read = 0x80000000, Write = 0x40000000, Delete = 0x00010000;
-    private const uint ShareRead = 1, AllShare = 7, OpenExisting = 3;
+    private const uint Read = 0x80000000, Write = 0x40000000, FileAddFile = 0x0002, Delete = 0x00010000;
+    private const uint ShareRead = 1, ShareReadWrite = 3, AllShare = 7, OpenExisting = 3;
     private const uint OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
     private const uint DirectoryAttribute = 0x10, ReparsePointAttribute = 0x400;
     private const int FileNotFound = 2, SharingViolation = 32, FileDispositionInfo = 4;
@@ -94,13 +94,13 @@ internal static partial class Fixture
         var files = new List<(string Path, byte[] Digest)>();
         try
         {
-            using var rootChain = new HeldFixtureChain(root);
+            using var rootChain = new HeldFixtureChain(root, root);
             Directory.CreateDirectory(mods);
             dirs.Add(mods);
             Directory.CreateDirectory(recovery);
             dirs.Add(recovery);
-            using var modsChain = new HeldFixtureChain(mods);
-            using var recoveryChain = new HeldFixtureChain(recovery);
+            using var modsChain = new HeldFixtureChain(mods, root);
+            using var recoveryChain = new HeldFixtureChain(recovery, root);
 
             byte[] data = MakeZip("owned inert data fixture"u8);
             byte[] unrelatedData = MakeZip("unrelated inert data fixture"u8);
@@ -276,11 +276,12 @@ internal static partial class Fixture
     private static bool Matches(FileStream stream, byte[] digest) =>
         stream.Length is > 0 and <= 4096 && SHA256.HashData(stream).SequenceEqual(digest);
 
-    private static SafeFileHandle PinDirectory(string path) => OpenChecked(path, Read, directory: true);
+    private static SafeFileHandle PinDirectory(string path, bool allowAllShare = false) =>
+        OpenChecked(path, allowAllShare ? Read : (Read | FileAddFile), directory: true, shareOverride: allowAllShare ? AllShare : ShareReadWrite);
 
-    private static SafeFileHandle OpenChecked(string path, uint access, bool directory = false)
+    private static SafeFileHandle OpenChecked(string path, uint access, bool directory = false, uint? shareOverride = null)
     {
-        var handle = OpenNative(path, access, directory ? BackupSemantics : 0, ShareRead);
+        var handle = OpenNative(path, access, directory ? BackupSemantics : 0, shareOverride ?? ShareRead);
         try
         {
             if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastPInvokeError());
