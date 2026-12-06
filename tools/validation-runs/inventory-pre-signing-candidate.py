@@ -67,7 +67,8 @@ def relative_file(root, name, suffix):
 
 
 def fingerprint(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    created_ns = getattr(info, "st_birthtime_ns", info.st_ctime_ns) if os.name == "nt" else info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, created_ns
 
 
 def measure(path, limit, collect=False):

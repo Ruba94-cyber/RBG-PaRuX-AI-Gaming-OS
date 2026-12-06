@@ -224,8 +224,9 @@ def result(status, checks, candidate=None):
 
 
 def stamp(metadata):
+    created_ns = getattr(metadata, "st_birthtime_ns", metadata.st_ctime_ns) if os.name == "nt" else metadata.st_ctime_ns
     return (metadata.st_dev, metadata.st_ino, metadata.st_size,
-            metadata.st_mtime_ns, metadata.st_ctime_ns)
+            metadata.st_mtime_ns, created_ns)
 
 
 def read_receipt(path):
