@@ -336,8 +336,10 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         string added = Path.Combine(folder, "~$research");
         Directory.CreateDirectory(old);
         File.WriteAllText(Path.Combine(old, "notes.txt"), "A document inside the folder.");
-        var (_, timer) = Watch(watcher);
+        // Move before registering: a live FileSystemWatcher would deliver its own asynchronous
+        // event between the manual clock advance and timer delivery and re-arm the debounce.
         Directory.Move(old, added);
+        var (_, timer) = Watch(watcher);
 
         // Real directory metadata; deterministic event delivery.
         if (rename) watcher.CaptureRenameCallbackForTests("source")(old, added);
