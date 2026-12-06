@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Measures PaRuX Corporate Lite Offline on this PC with ~300 synthetic mixed-format documents and writes an honest results file.
 
@@ -33,7 +33,9 @@ param(
     # folder with spaces, accents and CJK characters and repeats the start smoke. ReadOnlyDataRoot denies write access
     # to PaRuXData for this test profile only (removed in finally) and records what the first start does.
     [switch]$UnicodeSpacesPath,
-    [switch]$ReadOnlyDataRoot
+    [switch]$ReadOnlyDataRoot,
+    # Headroom above the reserve left for the low-memory stage. 1.8 is the original contract; a lower value probes the planner's real refusal point.
+    [double]$LowMemoryExtraGiB = 1.8
 )
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, System.Net.Http
@@ -758,7 +760,7 @@ function Invoke-LowMemoryFallbackStage([string]$stageRoot) {
 
         $totalBytes = [int64](Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize * 1024
         $reserve = [math]::Min([math]::Max([int64]($totalBytes * 0.08), 1GB), [int64](1.5GB))
-        $targetFreeBytes = [int64]($reserve + 1.8GB)
+        $targetFreeBytes = [int64]($reserve + [int64]($LowMemoryExtraGiB * 1GB))
         $stage.total_gib = [math]::Round($totalBytes / 1GB, 1); $stage.target_available_gib = [math]::Round($targetFreeBytes / 1GB, 2)
         $hogScript = Join-Path $stageRoot "hog.ps1"
         @"
