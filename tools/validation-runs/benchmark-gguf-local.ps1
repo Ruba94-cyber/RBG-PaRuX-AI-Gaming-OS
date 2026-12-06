@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Measures one GGUF on this PC with a given llama-server build: load time, prompt and generation tokens/s, VRAM and RAM.
 
@@ -24,7 +24,7 @@ param(
     [string]$OutFile = ''
 )
 $ErrorActionPreference = 'Stop'
-$args_ = @('-m', $Model, '--host', '127.0.0.1', '--port', "$Port", '-c', "$ContextSize", '-np', '1', '--no-webui') + $ExtraArgs
+$args_ = @('-m', ('"' + $Model + '"'), '--host', '127.0.0.1', '--port', "$Port", '-c', "$ContextSize", '-np', '1', '--no-webui') + $ExtraArgs
 $log = Join-Path ([IO.Path]::GetTempPath()) ("bench-$Label-" + [guid]::NewGuid().ToString('N') + '.log')
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $proc = Start-Process -FilePath $ServerExe -ArgumentList $args_ -PassThru -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput "$log.out"
