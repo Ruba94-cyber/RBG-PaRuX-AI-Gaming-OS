@@ -359,6 +359,7 @@ public static class FirstModelAdvisor
         bool isLocalFile,
         FirstModelAdvisorContext? context)
     {
+        model = ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride);
         double runtimeMemoryFactor = RuntimeMemoryFactorFor(model);
         ModelSuitability suitability = Classify(
             ResidentBytes(model, ram), vram, ram, runtimeMemoryFactor, sharedMemoryPrimary, usableSystemRamOverride);
@@ -1009,6 +1010,54 @@ public static class FirstModelAdvisor
 
         bool generalPurpose = model.CapabilityIds.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal);
         return generalPurpose ? baseRank + 20 : baseRank;
+    }
+
+    private const long QuantReserveBytes = 1536L * 1024 * 1024;
+    private const long OnDemandRamMarginBytes = 4L * 1024 * 1024 * 1024;
+
+    /// <summary>
+    /// For a catalog model that lists its real quantisations, choose the one that suits the detected hardware with the same pure policy the
+    /// Model Hub uses, and return a copy of the entry sized for that file. Nothing about any particular PC is stored in the entry. With no
+    /// variants, or when nothing fits at the quality floor, the entry is judged exactly as before (smallest variant when nothing fits).
+    /// </summary>
+    internal static RecommendedModel ChooseQuantForThisPc(
+        RecommendedModel model, long vram, long ram, bool sharedMemoryPrimary, long? usableSystemRamOverride)
+    {
+        if (model.QuantVariants is not { Count: > 0 } variants) return model;
+
+        long usableRam = usableSystemRamOverride ?? RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ram);
+        var candidates = new List<QuantCandidate>(variants.Count);
+        for (int i = 0; i < variants.Count; i++)
+        {
+            RecommendedModelQuantVariant v = variants[i];
+            // The disk-backed discount needs RAM to cache the table's hot pages (same rule as ResidentBytes).
+            long onDemand = v.OnDemandBytes > 0 && ram >= v.OnDemandBytes + OnDemandRamMarginBytes ? v.OnDemandBytes : 0;
+            candidates.Add(new QuantCandidate(i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                v.Label, v.TotalBytes, true, v.SetName, onDemand));
+        }
+        var budget = new QuantBudget(sharedMemoryPrimary ? 0 : Math.Max(0, vram), usableRam, QuantReserveBytes, RamAlreadyUsableBudget: true);
+        QuantDecision decision = QuantLadderPolicy.Decide(candidates, budget, QuantTask.General, null,
+            model.MixtureOfExperts ? QuantModelKind.MixtureOfExperts : QuantModelKind.Dense);
+
+        RecommendedModelQuantVariant chosen = decision.Selected is not null && int.TryParse(decision.Selected.Id, out int index)
+            ? variants[index]
+            : variants.OrderBy(v => v.TotalBytes).First();
+        string basis = decision.Selected is not null
+            ? "chosen for this PC from the repository's files"
+            : "no file fits this PC at the quality floor; the smallest is shown";
+        return new RecommendedModel
+        {
+            Id = model.Id, Title = model.Title, Category = model.Category, Description = model.Description,
+            HuggingFaceRepoId = model.HuggingFaceRepoId, ApproxParams = model.ApproxParams,
+            QuantHint = chosen.SetName.Length > 0 ? chosen.SetName + " (" + basis + ")" : chosen.Label + " (" + basis + ")",
+            CapabilityIds = model.CapabilityIds, ContentProfileId = model.ContentProfileId,
+            EstimatedSizeBytes = chosen.TotalBytes, OnDemandBytes = chosen.OnDemandBytes,
+            EstimatedRuntimeMemoryFactor = model.EstimatedRuntimeMemoryFactor, SourceKind = model.SourceKind,
+            DeclaredLicense = model.DeclaredLicense, IsGated = model.IsGated, HasVisionProjector = model.HasVisionProjector,
+            RecommendedContextLength = model.RecommendedContextLength, SizeBasis = model.SizeBasis, RequiredBackend = model.RequiredBackend,
+            IsFixedEngineModel = model.IsFixedEngineModel, Architecture = model.Architecture,
+            MixtureOfExperts = model.MixtureOfExperts, QuantVariants = model.QuantVariants, ChosenQuant = chosen.Label
+        };
     }
 
     /// <summary>Bytes that must be held in memory: the file minus any block the runtime only reads on demand.</summary>

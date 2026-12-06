@@ -346,6 +346,14 @@ public sealed class RecommendedModel
     /// <summary>Bytes of <see cref="EstimatedSizeBytes"/> that the runtime reads on demand from disk (a quantisation-independent embedding
     /// or n-gram table), so they are not held in VRAM or RAM. Zero for ordinary models. Fit is judged on size minus this.</summary>
     public long OnDemandBytes { get; set; }
+    /// <summary>True for a Mixture-of-Experts model (only a few experts run per token). It lets the advisor use the 3-bit Dynamic
+    /// quality floor and judge fit on resident bytes when <see cref="QuantVariants"/> are listed.</summary>
+    public bool MixtureOfExperts { get; set; }
+    /// <summary>The repository's real quantisation files (label and exact bytes). When present, the advisor picks the variant that suits
+    /// the detected hardware instead of judging one fixed file, so the same entry advises a 12 GB, 16 GB or 24 GB GPU differently.</summary>
+    public List<RecommendedModelQuantVariant> QuantVariants { get; set; } = new();
+    /// <summary>Set by the advisor on a returned candidate: the variant chosen for this PC (for example "IQ2_M"); null otherwise.</summary>
+    public string? ChosenQuant { get; set; }
     /// <summary>"installed" | "curated" | "discovered" | "builtin_engine".</summary>
     public string SourceKind { get; set; } = "curated";
     public string? DeclaredLicense { get; set; }
@@ -360,6 +368,18 @@ public sealed class RecommendedModel
     /// <summary>GGUF architecture of the recommended file (for example "qwen4exp"), when known. It lets the installed runtime be asked
     /// whether it can load the family before anything is downloaded. Null for older entries.</summary>
     public string? Architecture { get; set; }
+}
+
+/// <summary>One downloadable quantisation of a catalog model: facts about the files, never a judgement about a PC.</summary>
+public sealed class RecommendedModelQuantVariant
+{
+    /// <summary>Canonical quantisation label such as "IQ2_M" (the repository folder or file stem names it "UD-IQ2_M").</summary>
+    public string Label { get; set; } = string.Empty;
+    /// <summary>The repository set name, which also carries the Unsloth Dynamic marker.</summary>
+    public string SetName { get; set; } = string.Empty;
+    public long TotalBytes { get; set; }
+    /// <summary>Bytes of this variant that are a table read on demand from disk (identical in the sibling quantisations).</summary>
+    public long OnDemandBytes { get; set; }
 }
 
 /// <summary>
