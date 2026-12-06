@@ -10,7 +10,9 @@ internal sealed class GoalResearchProposalStore
 {
     private const int Capacity = 16;
     private const int PerPhoneCapacity = 4;
-    private const int MaximumBytes = Capacity * 16_384;
+    private const int RecentCapacity = 64;
+    private const int PerPhoneRecentCapacity = 16;
+    private const int MaximumBytes = Capacity * 16_384 + RecentCapacity * 512;
     private static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
     private readonly string _directory;
     private readonly TimeProvider _clock;
@@ -24,8 +26,10 @@ internal sealed class GoalResearchProposalStore
         _clock = clock;
     }
 
-    private sealed record Entry(string Id, string DeviceId, DateTimeOffset SubmittedUtc, SubmitGoalResearchProposalRequest Request)
+    private sealed record Entry(string Id, string DeviceId, DateTimeOffset SubmittedUtc,
+        SubmitGoalResearchProposalRequest? Request, Guid? ReviewedRequestId = null)
     {
+        internal Guid RequestId => Request?.RequestId ?? ReviewedRequestId.GetValueOrDefault();
         internal DateTimeOffset ExpiresUtc => SubmittedUtc.Add(Lifetime);
     }
 
@@ -37,28 +41,32 @@ internal sealed class GoalResearchProposalStore
         return WithInbox(true, (entries, now) =>
         {
             ct.ThrowIfCancellationRequested();
-            var existing = entries.Find(row => row.DeviceId == deviceId && row.Request.RequestId == request.RequestId);
+            var existing = entries.Find(row => row.DeviceId == deviceId && row.RequestId == request.RequestId);
             if (existing is not null)
             {
+                if (existing.ReviewedRequestId.HasValue)
+                    throw new InvalidGoalResearchRequestException("That request ID is no longer pending review.");
                 if (existing.Id != ComputeId(deviceId, request, existing.SubmittedUtc)) throw new InvalidGoalResearchRequestException("That request ID already belongs to a different proposal.");
                 if (existing.ExpiresUtc <= now) throw new InvalidGoalResearchRequestException("That proposal expired.");
                 return Receipt(existing);
             }
             // There is no background job. Prune expirations on the next accepted submission.
-            var pending = entries.Where(row => row.ExpiresUtc > now).ToList();
-            if (pending.Count >= Capacity || pending.Count(row => row.DeviceId == deviceId) >= PerPhoneCapacity)
+            var recent = entries.Where(row => row.ExpiresUtc > now).ToList();
+            if (recent.Count >= RecentCapacity || recent.Count(row => row.DeviceId == deviceId) >= PerPhoneRecentCapacity
+                || recent.Count(row => row.Request is not null) >= Capacity
+                || recent.Count(row => row.Request is not null && row.DeviceId == deviceId) >= PerPhoneCapacity)
                 throw new InvalidOperationException("The proposal inbox is full.");
             var next = new Entry(ComputeId(deviceId, request, now), deviceId, now, request);
-            pending.Add(next);
-            Write(pending, ct);
+            recent.Add(next);
+            Write(recent, ct);
             return Receipt(next);
         });
     }
 
     internal IReadOnlyList<GoalResearchProposalReview> ListForOwner() =>
-        WithInbox(false, (entries, now) => entries.Where(row => row.ExpiresUtc > now)
+        WithInbox(false, (entries, now) => entries.Where(row => row.Request is not null && row.ExpiresUtc > now)
             .OrderByDescending(row => row.SubmittedUtc).ThenBy(row => row.Id, StringComparer.Ordinal).Select(row =>
-                new GoalResearchProposalReview(row.Id, row.DeviceId, row.SubmittedUtc, row.ExpiresUtc, row.Request.Scope,
+                new GoalResearchProposalReview(row.Id, row.DeviceId, row.SubmittedUtc, row.ExpiresUtc, row.Request!.Scope,
                     row.Request.IntervalMinutes, row.Request.PrivateGoal, row.Request.MaximumIdeas)).ToArray());
 
     internal GoalResearchProposalDecision? Review(string id, ReviewGoalResearchProposalRequest request,
@@ -69,21 +77,23 @@ internal sealed class GoalResearchProposalStore
         return WithInbox<GoalResearchProposalDecision?>(false, (entries, now) =>
         {
             ct.ThrowIfCancellationRequested();
-            var chosen = entries.Find(row => row.Id == id && row.ExpiresUtc > now);
-            if (chosen is null) return null;
+            int index = entries.FindIndex(row => row.Id == id && row.Request is not null && row.ExpiresUtc > now);
+            if (index < 0) return null;
+            Entry chosen = entries[index];
             string? revision = null;
             if (accept)
             {
                 if (!currentOperator(chosen.DeviceId))
                     throw new InvalidGoalResearchRequestException("The proposing phone is no longer an active operator.");
-                var details = chosen.Request;
+                var details = chosen.Request!;
                 ct.ThrowIfCancellationRequested();
                 revision = approvals.ApproveDraft(new(details.Scope, details.IntervalMinutes, true),
                     new(GoalResearchDraftRecipe.CurrentVersion, details.PrivateGoal, details.MaximumIdeas), true).Revision;
             }
-            // The approval, if any, is immutable and idempotent. If removal fails after
-            // saving it, repeating this exact review cannot create a second approval.
-            entries.Remove(chosen);
+            // Replace the private proposal with an expiring request ID in the same atomic
+            // write. A lost HTTP response must not reopen an owner-reviewed decision.
+            // If this write fails after approval, that immutable revision is idempotent.
+            entries[index] = chosen with { Request = null, ReviewedRequestId = chosen.RequestId };
             Write(entries, ct);
             return new(id, accept ? "approved" : "dismissed", revision);
         });
@@ -119,16 +129,25 @@ internal sealed class GoalResearchProposalStore
         try
         {
             var entries = JsonSerializer.Deserialize<List<Entry>>(bytes) ?? throw InvalidInbox();
-            if (entries.Count > Capacity) throw InvalidInbox();
+            if (entries.Count > RecentCapacity) throw InvalidInbox();
             var ids = new HashSet<(string, Guid)>();
+            var receiptIds = new HashSet<string>(StringComparer.Ordinal);
+            int pending = 0;
             for (int i = 0; i < entries.Count; i++)
             {
                 var row = entries[i];
                 if (row is null || !GoalResearchScheduleStore.IsDeviceId(row.DeviceId)
-                    || row.SubmittedUtc == default || row.SubmittedUtc > DateTimeOffset.MaxValue - Lifetime)
+                    || row.SubmittedUtc == default || row.SubmittedUtc > DateTimeOffset.MaxValue - Lifetime
+                    || !GoalResearchApprovalStore.IsRevision(row.Id) || !receiptIds.Add(row.Id)
+                    || row.RequestId == Guid.Empty || !ids.Add((row.DeviceId, row.RequestId)))
                     throw InvalidInbox();
+                if (row.ReviewedRequestId.HasValue)
+                {
+                    if (row.Request is not null) throw InvalidInbox();
+                    continue;
+                }
                 var request = Validate(row.Request);
-                if (row.Id != ComputeId(row.DeviceId, request, row.SubmittedUtc) || !ids.Add((row.DeviceId, request.RequestId))) throw InvalidInbox();
+                if (++pending > Capacity || row.Id != ComputeId(row.DeviceId, request, row.SubmittedUtc)) throw InvalidInbox();
                 entries[i] = row with { Request = request };
             }
             return entries;
@@ -171,7 +190,7 @@ internal sealed class GoalResearchProposalStore
     }
 
     private static GoalResearchProposalReceipt Receipt(Entry row) =>
-        new(row.Request.RequestId, row.Id, "pending_review", row.ExpiresUtc);
+        new(row.RequestId, row.Id, "pending_review", row.ExpiresUtc);
 
     private static string ComputeId(string deviceId, SubmitGoalResearchProposalRequest request, DateTimeOffset submittedUtc) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { Version = 1, DeviceId = deviceId, SubmittedUtc = submittedUtc, Request = request })))

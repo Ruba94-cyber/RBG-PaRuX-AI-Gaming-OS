@@ -72,6 +72,43 @@ public sealed class GoalResearchProposalStoreTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void Reviewed_request_cannot_reopen_after_restart_and_private_payload_is_removed(bool approve)
+    {
+        var request = Request();
+        var first = Inbox.Submit(_phone, request, default);
+        Inbox.Review(first.ProposalId, new(approve, true), _ => true, Approvals, default);
+        _clock.Now = _clock.Now.AddMinutes(1);
+        Assert.Throws<InvalidGoalResearchRequestException>(() => Inbox.Submit(_phone, request, default));
+        Assert.Throws<InvalidGoalResearchRequestException>(() =>
+            Inbox.Submit(_phone, request with { PrivateGoal = "Changed goal" }, default));
+        Assert.Empty(Inbox.ListForOwner());
+        string inbox = File.ReadAllText(Path.Combine(_root, "inbox", "inbox.json"));
+        Assert.False(inbox.Contains(request.PrivateGoal));
+        Assert.False(inbox.Contains(request.Scope.SearchPhrase));
+        var independent = Inbox.Submit(Guid.NewGuid().ToString("N"), request, default);
+        Assert.Equal("pending_review", independent.Status);
+        Assert.Equal(approve ? 1 : 0, Approvals.ListRevisions().Count);
+        Assert.Empty(Schedules.ListRevisions());
+    }
+
+    [Fact]
+    public void Recent_reviews_are_bounded_without_evicting_unexpired_request_ids()
+    {
+        var original = Request();
+        for (int i = 0; i < 16; i++)
+        {
+            var pending = Inbox.Submit(_phone, i == 0 ? original : Request(), default);
+            Inbox.Review(pending.ProposalId, new(false, true), _ => true, Approvals, default);
+        }
+        Assert.Throws<InvalidGoalResearchRequestException>(() => Inbox.Submit(_phone, original, default));
+        Assert.Throws<InvalidOperationException>(() => Inbox.Submit(_phone, Request(), default));
+        _clock.Now = _clock.Now.AddHours(24);
+        Assert.Equal("pending_review", Inbox.Submit(_phone, Request(), default).Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void Bounded_proposals_reject_edits_and_cancellation_does_not_write(bool changeTime)
     {
         Assert.Throws<OperationCanceledException>(() => Inbox.Submit(_phone, Request(), new CancellationToken(true)));

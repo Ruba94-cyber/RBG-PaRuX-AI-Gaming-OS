@@ -9,3 +9,22 @@ Scope: PRX-AUTO-001 and PRX-AUTO-005. The implementation is partial pending nati
 Evidence (Linux, network disabled): 147 focused source-linked Core cases passed in three runs, including owner/operator/viewer paths, strict tunnel exclusion and existing schedule/proposal storage checks. Desktop source syntax and independent approval/activation wiring checked, not WinUI compilation or GUI execution. Android scoped Kotlin/JVM compile includes Compose UI, EN/IT resource-key checks and production endpoint routing, with compile-only credential/provider adapters; 12 JUnit cases passed. No APK, live LAN transaction, Cloudflare connection, Windows UI execution or physical Android device was tested.
 
 Native acceptance remains NOT RUN: pair operator and viewer, submit with the operator on LAN, review and enable from an owner Desktop, verify the viewer can't submit and a tunnel-only phone cannot send the private goal. Close the app and confirm a scheduled run on Windows with real approved sources and local models. Reopen Android, read only the granted draft, pause recurrence and stop an active run without altering its future cadence. Verify persisted state after restarting the PC and device.
+
+## Reviewed proposal retries
+
+After an owner approves or dismisses a proposal, the inbox atomically replaces
+its payload with an expiring reviewed-ID record. An identical or changed retry
+from that phone cannot recreate the pending decision during the original
+24-hour window, including after a store reopen. Another paired operator's
+same request ID is independent. The marker contains no private goal, public
+query, or decision status. The approved revision, if any, stays local and
+inactive as before. The recent-ID cap is 16 per phone and 64 overall, in
+addition to the original pending caps. Unexpired IDs are not evicted to make
+room; expired entries are pruned on accepted submissions. A new Core reads
+older pending rows, but an older Core cannot read a reviewed-ID row and
+refuses the inbox rather than acting on its contents.
+
+150 focused Linux Core checks passed in three network-disabled runs. Three
+reviewed-retry cases failed before the change, then passed against real
+temporary inbox files reopened by fresh store instances. No physical phone,
+full HTTP transaction, native Windows, live model or live web search was run.
