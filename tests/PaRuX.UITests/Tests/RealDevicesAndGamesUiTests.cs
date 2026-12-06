@@ -1,4 +1,4 @@
-using FlaUI.Core.AutomationElements;
+﻿using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using PaRuX.UITests.Infrastructure;
 using PaRuX.UITests.PageObjects;
@@ -21,9 +21,22 @@ public sealed class RealDevicesAndGamesUiTests
     private static void Press(UiTestApplication app, string id) =>
         new InstallProgressPage(app).Invoke(UiWait.ById(app.MainWindow, id));
 
-    private static void OpenGames(UiTestApplication app) =>
-        new InstallProgressPage(app).Invoke(UiWait.ById(app.MainWindow, "Navigation_GameLibrary_Item", ControlType.ListItem));
+    private static void OpenGames(UiTestApplication app)
+    {
+        // Games opens the tools page first; the device and library controls live on its install stage.
+        var page = new InstallProgressPage(app);
+        page.Invoke(UiWait.ById(app.MainWindow, "Navigation_GameLibrary_Item", ControlType.ListItem));
+        page.Invoke(UiWait.ById(app.MainWindow, "GamesToolsPage_InstallStage_Button", ControlType.Button));
+    }
 
+    // The mapping indexes are NumberBox spinners: UIA exposes RangeValue, not Value/Text.
+    private static string ReadIndex(UiTestApplication app, string id) =>
+        Convert.ToString(
+            UiWait.ById(app.MainWindow, id).Patterns.RangeValue.Pattern.Value.Value,
+            System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private static void SetIndex(UiTestApplication app, string id, double value) =>
+        UiWait.ById(app.MainWindow, id).Patterns.RangeValue.Pattern.SetValue(value);
     private static void Note(UiTestApplication app, string message) =>
         File.WriteAllText(Path.Combine(app.DataRoot, "NOT-RUN.txt"), message);
 
@@ -73,26 +86,28 @@ public sealed class RealDevicesAndGamesUiTests
             OpenGames(app);
             if (!FindFirstController(app)) { Note(app, "NOT RUN: Windows lists no raw game controller on this PC."); return; }
 
-            string aBefore = UiWait.ById(app.MainWindow, "GameDevices_RawMapping_A_Index").AsTextBox().Text;
-            string lxBefore = UiWait.ById(app.MainWindow, "GameDevices_RawMapping_LeftX_Index").AsTextBox().Text;
+            string aBefore = ReadIndex(app, "GameDevices_RawMapping_A_Index");
+            string lxBefore = ReadIndex(app, "GameDevices_RawMapping_LeftX_Index");
 
             UiWait.ById(app.MainWindow, "GameDevices_Wizard_Start_Button", ControlType.Button).AsButton().Invoke();
             var prompt = UiWait.ById(app.MainWindow, "GameDevices_Wizard_Prompt_Text", ControlType.Text);
             UiWait.For(() => Text(prompt).Contains("button A", StringComparison.Ordinal), "the first prompt asks for button A", TimeSpan.FromSeconds(20));
 
-            // Skip all 16 steps. If the pad could not be read, the wizard would end early with "disconnected".
-            for (int i = 0; i < 16; i++)
+            // Skip every step (buttons, sticks, triggers and D-pad: 20 today) until the flow reports it is done.
+            // If the pad could not be read, the wizard would end early with "disconnected".
+            var status = UiWait.ById(app.MainWindow, "GameDevices_Raw_Status_Text", ControlType.Text);
+            for (int i = 0; i < 40 && !Text(status).Contains("All steps done", StringComparison.Ordinal); i++)
             {
-                var skip = UiWait.ById(app.MainWindow, "GameDevices_Wizard_Skip_Button", ControlType.Button);
+                var skip = app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("GameDevices_Wizard_Skip_Button"));
+                if (skip is null) break;
                 skip.AsButton().Invoke();
                 Thread.Sleep(150);
             }
-            var status = UiWait.ById(app.MainWindow, "GameDevices_Raw_Status_Text", ControlType.Text);
             UiWait.For(() => Text(status).Contains("All steps done", StringComparison.Ordinal), "the guided flow finishes", TimeSpan.FromSeconds(20));
 
             // Skipping assigned nothing: the boxes keep their values.
-            Assert.Equal(aBefore, UiWait.ById(app.MainWindow, "GameDevices_RawMapping_A_Index").AsTextBox().Text);
-            Assert.Equal(lxBefore, UiWait.ById(app.MainWindow, "GameDevices_RawMapping_LeftX_Index").AsTextBox().Text);
+            Assert.Equal(aBefore, ReadIndex(app, "GameDevices_RawMapping_A_Index"));
+            Assert.Equal(lxBefore, ReadIndex(app, "GameDevices_RawMapping_LeftX_Index"));
         }
         catch (Exception ex) { app.CaptureFailure(name, ex); throw; }
     }
@@ -132,6 +147,9 @@ public sealed class RealDevicesAndGamesUiTests
     private delegate uint SetStateFn(uint index, ref XVib vib);
     [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadLibraryW(string path);
+    [System.Runtime.InteropServices.DllImport("kernel32", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool FreeLibrary(IntPtr module);
     [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Ansi, SetLastError = true)]
     private static extern IntPtr GetProcAddress(IntPtr module, string name);
 
@@ -161,10 +179,10 @@ public sealed class RealDevicesAndGamesUiTests
             File.WriteAllBytes(Path.Combine(game, "fakegame.exe"), exe);
 
             // Map the pad's first four axes to the two sticks and save (the buttons keep their defaults).
-            UiWait.ById(app.MainWindow, "GameDevices_RawMapping_LeftX_Index").AsTextBox().Text = "0";
-            UiWait.ById(app.MainWindow, "GameDevices_RawMapping_LeftY_Index").AsTextBox().Text = "1";
-            UiWait.ById(app.MainWindow, "GameDevices_RawMapping_RightX_Index").AsTextBox().Text = "2";
-            UiWait.ById(app.MainWindow, "GameDevices_RawMapping_RightY_Index").AsTextBox().Text = "3";
+            SetIndex(app, "GameDevices_RawMapping_LeftX_Index", 0);
+            SetIndex(app, "GameDevices_RawMapping_LeftY_Index", 1);
+            SetIndex(app, "GameDevices_RawMapping_RightX_Index", 2);
+            SetIndex(app, "GameDevices_RawMapping_RightY_Index", 3);
             Press(app, "GameDevices_RawMapping_Save_Button");
             var rawStatus = UiWait.ById(app.MainWindow, "GameDevices_Raw_Status_Text", ControlType.Text);
             UiWait.For(() => Text(rawStatus).Contains("Mapping saved", StringComparison.Ordinal), "the mapping is saved", TimeSpan.FromSeconds(20));
@@ -209,6 +227,9 @@ public sealed class RealDevicesAndGamesUiTests
             // Stop: the shim forwards to Windows again (this PC's pad is not XInput, so "not connected" or a real pad).
             Press(app, "GameDevices_Driverless_Stop_Button");
             UiWait.For(() => { var after = new XState(); uint r = getState(0, ref after); return r == 1167 || r == 0; }, "pass-through after stop", TimeSpan.FromSeconds(20));
+
+            // The "game" exits: Windows cannot delete a DLL that is still loaded, and PaRuX rightly keeps it then.
+            Assert.True(FreeLibrary(module), "the test's 'game' releases the shim");
 
             // Remove it again through the UI: the game folder returns to its original files.
             Press(app, "GameDevices_Shim_Remove_Button");

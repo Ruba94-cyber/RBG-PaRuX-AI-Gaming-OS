@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using PaRuX.Server.Orchestration.Gaming.Providers.VirtualPad;
@@ -26,7 +26,7 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
     private WindowsRawGamepadSource(RawGameController device)
     {
         _device = device;
-        DeviceId = device.NonRoamableId;
+        DeviceId = Canonical(device.NonRoamableId);
         _buttons = new bool[device.ButtonCount];
         _switches = new GameControllerSwitchPosition[device.SwitchCount];
         _axes = new double[device.AxisCount];
@@ -115,7 +115,7 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
                 if (list.Count >= 16) break;
                 if (!Valid(device)) continue;
                 list.Add(new RawGamepadDeviceInfo(
-                    device.NonRoamableId, device.DisplayName, device.HardwareVendorId,
+                    Canonical(device.NonRoamableId), device.DisplayName, device.HardwareVendorId,
                     device.HardwareProductId, device.ButtonCount, device.AxisCount, device.SwitchCount));
             }
         }
@@ -135,7 +135,7 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
                 RawGameController.RawGameControllers
                     .Where(Valid)
                     .Select(d => new RawPadIdentitySnapshot(
-                        d.NonRoamableId, d.HardwareVendorId, d.HardwareProductId)));
+                        Canonical(d.NonRoamableId), d.HardwareVendorId, d.HardwareProductId)));
         }
         catch (Exception)
         {
@@ -150,7 +150,7 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
         try
         {
             foreach (RawGameController device in RawGameController.RawGameControllers)
-                if (Valid(device) && string.Equals(device.NonRoamableId, id, StringComparison.Ordinal))
+                if (Valid(device) && string.Equals(Canonical(device.NonRoamableId), id, StringComparison.Ordinal))
                     return new WindowsRawGamepadSource(device);
         }
         catch (Exception) { }
@@ -165,7 +165,7 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
             // A removed gamepad can leave a stale WinRT object alive. Require its
             // exact non-roamable identity to remain in the active system snapshot.
             if (!RawGameController.RawGameControllers.Any(d =>
-                    string.Equals(d.NonRoamableId, DeviceId, StringComparison.Ordinal)))
+                    string.Equals(Canonical(d.NonRoamableId), DeviceId, StringComparison.Ordinal)))
                 return false;
             _device.GetCurrentReading(_buttons, _switches, _axes);
             double[] normalized = new double[_axes.Length];
@@ -193,6 +193,16 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
         GameControllerSwitchPosition.UpLeft => 7,
         _ => -1
     };
+
+    /// <summary>
+    /// Windows can return a NonRoamableId containing control characters, which the mapping store (rightly) refuses as an
+    /// identity. Every id that leaves this class, and every comparison against one, uses this single printable form.
+    /// </summary>
+    internal static string Canonical(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return string.Empty;
+        return id.Any(char.IsControl) ? new string(id.Select(c => char.IsControl(c) ? '_' : c).ToArray()) : id;
+    }
 
     private static bool Valid(RawGameController device)
     {

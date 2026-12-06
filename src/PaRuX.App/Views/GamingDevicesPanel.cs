@@ -1120,11 +1120,12 @@ internal sealed class GamingDevicesPanel : StackPanel
         }
         PadMapping? mapping = BuildRawMapping(out string? problem);
         if (mapping is null) { _rawDeviceStatus.Text = problem; return Task.CompletedTask; }
-        bool saved = new RawPadMappingStore().Save(id, mapping, out _);
+        bool saved = new RawPadMappingStore().Save(id, mapping, out string? saveError);
         _rawDeviceStatus.Text = saved
             ? T("Mapping saved locally. Virtual forwarding is still off.", "Mappatura salvata in locale. L'inoltro virtuale resta disattivato.")
             : T("Invalid mapping or saved file is damaged; nothing was overwritten.",
-                "Mappatura non valida o file danneggiato; nessun dato è stato sovrascritto.");
+                "Mappatura non valida o file danneggiato; nessun dato è stato sovrascritto.")
+              + (string.IsNullOrWhiteSpace(saveError) ? string.Empty : " (" + saveError + ")");
         return Task.CompletedTask;
     }
 
