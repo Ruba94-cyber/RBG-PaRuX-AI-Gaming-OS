@@ -22,6 +22,16 @@ function New-MsiAcceptanceResult {
     }
 }
 
+function Format-MsiUtc([DateTime]$Instant, [string]$Pattern) {
+    if ($Instant.Kind -ne [DateTimeKind]::Utc) { throw 'MSI evidence requires UTC timestamps.' }
+    $Instant.ToString($Pattern, [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Complete-MsiRunTime([DateTime]$Started, [DateTime]$Completed) {
+    if ($Completed -lt $Started) { throw 'MSI run clock moved backwards; the evidence was not accepted.' }
+    Format-MsiUtc $Completed "yyyy-MM-dd'T'HH:mm:ss'Z'"
+}
+
 # Bind scoped results to archive bytes. A package path or filename is not evidence
 # of the candidate build. This measures identity without reading a signing key.
 function Get-MsiInputEvidence([string]$Path) {
@@ -127,7 +137,8 @@ if ($hasPrevious) {
         ([PaRuX.Validation.MsiReadOnlyProperties]::Read($PreviousMsi))
 }
 $acceptanceRoot = Join-Path $repoRoot "artifacts\installer\acceptance"
-$runId = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N')
+$runStarted = [DateTime]::UtcNow
+$runId = (Format-MsiUtc $runStarted "yyyyMMdd'T'HHmmss'Z'") + '-' + [Guid]::NewGuid().ToString('N')
 $logRoot = Join-Path $acceptanceRoot $runId
 
 $programFiles64 = if (-not [string]::IsNullOrWhiteSpace($env:ProgramW6432)) {
@@ -272,7 +283,10 @@ function Assert-Uninstalled {
 
 try {
     $msiResult.status = 'FAIL'
-    $msiResult.evidenceVersion = 4
+    $msiResult.evidenceVersion = 5
+    $msiResult.runId = $runId
+    $msiResult.startedUtc = Format-MsiUtc $runStarted "yyyy-MM-dd'T'HH:mm:ss'Z'"
+    $msiResult.completedUtc = $null
     $msiResult.scope = if ($hasPrevious) { 'upgrade-downgrade-and-uninstall' } else { 'clean-install-and-uninstall' }
     $msiResult.currentInput = $currentInput
     $msiResult.previousInput = $previousInput
@@ -325,6 +339,7 @@ try {
     }
     $msiResult.inputRecheck = 'PASS'
     $msiResult.rebootCheck = 'PASS'
+    $msiResult.completedUtc = Complete-MsiRunTime $runStarted ([DateTime]::UtcNow)
     $msiResult.status = 'PASS'
     if ($hasPrevious) { Write-Host "PASS: MSI upgrade and downgrade guard." }
     else { Write-Host "PASS: clean install. Upgrade and downgrade: NOT RUN." }

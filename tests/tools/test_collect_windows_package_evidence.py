@@ -25,12 +25,12 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             "windows-msi": {"path": "candidate.msi", "receipt": "windows-msi.json"},
             "corporate-portable": {"path": "candidate.zip", "receipt": "corporate-portable.json"},
         }})
-        common = dict(evidenceVersion=4, rebootCheck="PASS", currentInput=self.current, status="PASS", uninstall="PASS",
+        common = dict(evidenceVersion=5, startedUtc="2020-01-01T10:00:00Z", completedUtc="2020-01-01T10:30:00Z", rebootCheck="PASS", currentInput=self.current, status="PASS", uninstall="PASS",
                       statePreservation="PASS", inputRecheck="PASS", privateDiagnostic="must-not-echo")
-        self.clean = common | dict(scope="clean-install-and-uninstall", previousInput=None, upgradePair=None,
+        self.clean = common | dict(runId="20200101T100000Z-" + "1" * 32, scope="clean-install-and-uninstall", previousInput=None, upgradePair=None,
                                    cleanInstall="PASS", previousInstall="NOT RUN", upgrade="NOT RUN",
                                    downgradeGuard="NOT RUN")
-        self.upgrade = common | dict(scope="upgrade-downgrade-and-uninstall", previousInput=self.previous,
+        self.upgrade = common | dict(runId="20200101T100000Z-" + "2" * 32, scope="upgrade-downgrade-and-uninstall", previousInput=self.previous,
                                      upgradePair={"currentProductVersion": "4.10.1", "previousProductVersion": "4.10.0",
                                                   "upgradeCode": "{f69dacac-90ba-435d-9990-872ace68b543}"},
                                      cleanInstall="NOT RUN", previousInstall="PASS", upgrade="PASS",
@@ -68,6 +68,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             arguments.extend(["--corporate-lane-receipt", changes["wrapper"]])
         if "cutoff" in changes:
             arguments.extend(["--corporate-not-before-utc", changes["cutoff"]])
+        if "msi_cutoff" in changes:
+            arguments.extend(["--msi-not-before-utc", changes["msi_cutoff"]])
         result = subprocess.run(arguments, capture_output=True, check=False, text=True, timeout=10)
         self.assertNotIn(str(self.root), result.stdout)
         self.assertNotIn("must-not-echo", result.stdout)
@@ -79,9 +81,27 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual("REPORTS MATCHED", report["collectionStatus"])
         self.assertEqual({"PASS"}, {result["status"] for result in report["lanes"].values()})
-        self.assertEqual("NOT RECORDED BY MSI HARNESS", report["lanes"]["msiClean"]["timestampEvidence"])
+        self.assertEqual("DECLARED; NO CUTOFF REQUESTED", report["lanes"]["msiClean"]["timestampEvidence"])
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+    def test_msi_cutoff_is_independent_of_corporate_and_uses_start(self):
+        code, report = self.run_collector(msi_cutoff="2020-01-01T10:00:00Z")
+        self.assertEqual(0, code)
+        self.assertEqual("DECLARED; MEETS CUTOFF", report["lanes"]["msiUpgrade"]["timestampEvidence"])
+        code, report = self.run_collector(msi_cutoff="2020-01-01T10:00:01Z")
+        self.assertEqual(1, code)
+        for key in ("msiClean", "msiUpgrade"):
+            self.assertEqual("DECLARED BUT STALE", report["lanes"][key]["timestampEvidence"])
+            self.assertEqual("FAIL", report["lanes"][key]["status"])
+        self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
+
+    def test_two_files_with_correct_lane_fields_but_a_shared_run_id_fail(self):
+        self.emit("upgrade.json", self.upgrade | {"runId": self.clean["runId"]})
+        code, report = self.run_collector()
+        self.assertEqual(1, code)
+        for key in ("msiClean", "msiUpgrade"):
+            self.assertIn("clean and upgrade must be separate MSI runs", report["lanes"][key]["reasons"])
 
     def test_output_binds_each_report_to_the_exact_bytes_without_echoing_its_path(self):
         self.emit("wrapper.json", self.wrapper_receipt())

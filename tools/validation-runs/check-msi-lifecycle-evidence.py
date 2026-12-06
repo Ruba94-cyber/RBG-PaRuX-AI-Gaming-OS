@@ -4,6 +4,7 @@
 This consumes evidence; it does not install an MSI or establish overall release readiness.
 """
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -14,7 +15,9 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 UPGRADE_CODE = re.compile(r"\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}")
 PRODUCT_VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}")
 EMPTY_UPGRADE_CODE = "{00000000-0000-0000-0000-000000000000}"
-EVIDENCE_VERSION = 4
+EVIDENCE_VERSION = 5
+UTC_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+RUN_ID = re.compile(r"([0-9]{8}T[0-9]{6}Z)-([0-9a-f]{32})")
 COMMON_GATES = {
     "status": "PASS",
     "uninstall": "PASS",
@@ -75,13 +78,39 @@ def valid_upgrade_pair(report, is_upgrade):
             and previous is not None and current > previous)
 
 
-def evaluate(current, previous, clean, upgrade):
+def parse_utc_stamp(value):
+    if not isinstance(value, str) or UTC_STAMP.fullmatch(value) is None:
+        raise ValueError("use a UTC timestamp in YYYY-MM-DDTHH:MM:SSZ form")
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def run_time_evidence(report, not_before=None, *, now=None):
+    """Check declared UTC and one run ID, not host clock authenticity."""
+    key = report.get("runId")
+    match = RUN_ID.fullmatch(key) if isinstance(key, str) else None
+    if match is None or match[2] == "0" * 32:
+        return None, "NOT AVAILABLE", "invalid MSI run ID"
+    try:
+        started = parse_utc_stamp(report.get("startedUtc"))
+        completed = parse_utc_stamp(report.get("completedUtc"))
+    except ValueError:
+        return None, "NOT AVAILABLE", "missing or malformed MSI run timestamps"
+    packed = report["startedUtc"].replace("-", "").replace(":", "")
+    if packed != match[1] or not started <= completed <= (now or datetime.now(timezone.utc)):
+        return None, "NOT AVAILABLE", "MSI timestamps are inconsistent with the run ID, ordering, or current UTC time"
+    if not_before is not None and started < not_before:
+        return match[2], "DECLARED BUT STALE", "MSI run started before the requested evidence cutoff"
+    return match[2], "DECLARED; MEETS CUTOFF" if not_before is not None else "DECLARED; NO CUTOFF REQUESTED", None
+
+
+def evaluate(current, previous, clean, upgrade, not_before=None):
     if not valid_identity(current) or not valid_identity(previous):
         raise ValueError("Both expected MSI inputs need a positive integer size and a lower-case SHA-256.")
     if current["sha256"] == previous["sha256"]:
         raise ValueError("The candidate MSI and previously accepted MSI must have different hashes.")
 
     failures = []
+    tokens = []
     for label, report, specific_gates in (
         ("clean", clean, CLEAN_GATES),
         ("upgrade", upgrade, UPGRADE_GATES),
@@ -89,6 +118,11 @@ def evaluate(current, previous, clean, upgrade):
         if not isinstance(report, dict) or type(report.get("evidenceVersion")) is not int or report["evidenceVersion"] != EVIDENCE_VERSION:
             failures.append(f"{label}: missing or unsupported MSI evidence schema")
             continue
+        token, _, time_error = run_time_evidence(report, not_before)
+        if time_error:
+            failures.append(f"{label}: {time_error}")
+        if token:
+            tokens.append(token)
         for key, expected in (COMMON_GATES | specific_gates).items():
             if report.get(key) != expected:
                 failures.append(f"{label}: {key} must report {expected}")
@@ -103,6 +137,8 @@ def evaluate(current, previous, clean, upgrade):
         elif label == "upgrade" and not matches_identity(report["previousInput"], previous):
             failures.append("upgrade: tested previous MSI bytes do not match")
 
+    if len(tokens) == 2 and tokens[0] == tokens[1]:
+        failures.append("clean and upgrade must be separate MSI runs")
     return {
         "scope": "MSI lifecycle evidence only",
         "status": "FAIL" if failures else "PASS",
@@ -118,6 +154,7 @@ def main():
     parser.add_argument("--previous-size-bytes", type=int, required=True)
     parser.add_argument("--clean-report", type=Path, required=True)
     parser.add_argument("--upgrade-report", type=Path, required=True)
+    parser.add_argument("--msi-not-before-utc", help="optional cutoff: YYYY-MM-DDTHH:MM:SSZ")
     args = parser.parse_args()
     current = {"sha256": args.current_sha256, "sizeBytes": args.current_size_bytes}
     previous = {"sha256": args.previous_sha256, "sizeBytes": args.previous_size_bytes}
@@ -133,7 +170,8 @@ def main():
         upgrade_identity, upgrade = read_report(args.upgrade_report)
         if clean_identity == upgrade_identity:
             raise ValueError("the two acceptance lanes require distinct report files")
-        result = evaluate(current, previous, clean, upgrade)
+        cutoff = parse_utc_stamp(args.msi_not_before_utc) if args.msi_not_before_utc is not None else None
+        result = evaluate(current, previous, clean, upgrade, cutoff)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

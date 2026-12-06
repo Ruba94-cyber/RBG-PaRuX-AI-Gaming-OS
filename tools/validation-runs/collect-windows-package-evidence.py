@@ -38,7 +38,7 @@ def checked_input(artifact):
     return None
 
 
-def validate_msi(report, current, previous, is_upgrade):
+def validate_msi(report, current, previous, is_upgrade, not_before=None):
     schema = report.get("evidenceVersion")
     if type(schema) is not int or schema != MSI["EVIDENCE_VERSION"]:
         return lane("FAIL", ["unsupported MSI evidence schema"])
@@ -54,7 +54,10 @@ def validate_msi(report, current, previous, is_upgrade):
     specific = MSI["UPGRADE_GATES"] if is_upgrade else MSI["CLEAN_GATES"]
     problems = [f"{key} must report {status}" for key, status in (MSI["COMMON_GATES"] | specific).items()
                 if report.get(key) != status]
-    return lane("FAIL" if problems else "PASS", problems, "NOT RECORDED BY MSI HARNESS")
+    _, timestamp, time_error = MSI["run_time_evidence"](report, not_before)
+    if time_error:
+        problems.append(time_error)
+    return lane("FAIL" if problems else "PASS", problems, timestamp)
 
 
 def validate_corporate(report, candidate_zip, revision, cutoff):
@@ -112,7 +115,7 @@ def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, re
 
 
 def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,
-            corporate_wrapper_name=None):
+            corporate_wrapper_name=None, msi_cutoff=None):
     inventory = INVENTORY["inventory"](plan)
     root = plan.resolve(strict=True).parent
     eligible = {entry["distribution"]: checked_input(entry) for entry in inventory["artifacts"]}
@@ -120,6 +123,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     corporate_zip = eligible["corporate-portable"]
     seen_paths, seen_ids = set(), set()
     observations = []
+    msi_tokens = {}
 
     def read_report(name, lane_key, *, is_wrapper=False):
         selected = INVENTORY["relative_file"](root, name, ".json")
@@ -146,13 +150,24 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         except (OSError, ValueError, RuntimeError):
             return lane("FAIL", ["report is missing, unreadable, reused, or malformed"])
 
-    clean = evaluate(clean_name, "msiClean", current, lambda report, _: validate_msi(report, current, None, False),
+    def check_msi(report, is_upgrade):
+        result = validate_msi(report, current, previous, is_upgrade, msi_cutoff)
+        if result["status"] == "PASS":
+            # A PASS already proves the exact run-ID format.
+            msi_tokens[is_upgrade] = report["runId"].rsplit("-", 1)[-1]
+        return result
+
+    clean = evaluate(clean_name, "msiClean", current, lambda report, _: check_msi(report, False),
                      "candidate MSI bytes and producer receipt did not match")
     upgrade = evaluate(upgrade_name, "msiUpgrade", current, lambda report, _: (
         lane("BLOCKED", ["trusted distinct previous MSI identity is required"])
         if not MSI["valid_identity"](previous) or current["sha256"] == previous["sha256"]
-        else validate_msi(report, current, previous, True)),
+        else check_msi(report, True)),
         "candidate MSI bytes and producer receipt did not match")
+    if len(msi_tokens) == 2 and msi_tokens[False] == msi_tokens[True]:
+        for result in (clean, upgrade):
+            result["status"] = "FAIL"
+            result["reasons"].append("clean and upgrade must be separate MSI runs")
     wrapper_receipt = "NOT SUPPLIED" if corporate_wrapper_name is None else "NOT MATCHED"
     wrapper_sha256 = None
     corporate_lane = "corporateSyntheticPackage"
@@ -224,6 +239,7 @@ def main():
     parser.add_argument("--previous-msi-sha256", help="trusted previously accepted MSI manifest digest")
     parser.add_argument("--previous-msi-size-bytes", type=int)
     parser.add_argument("--corporate-not-before-utc", help="optional cutoff: YYYY-MM-DDTHH:MM:SSZ")
+    parser.add_argument("--msi-not-before-utc", help="optional cutoff for both MSI lanes: YYYY-MM-DDTHH:MM:SSZ")
     args = parser.parse_args()
     previous = None
     if args.previous_msi_sha256 is not None or args.previous_msi_size_bytes is not None:
@@ -237,8 +253,12 @@ def main():
         except ValueError:
             parser.error("invalid UTC cutoff")
     try:
+        msi_cutoff = MSI["parse_utc_stamp"](args.msi_not_before_utc) if args.msi_not_before_utc is not None else None
+    except ValueError:
+        parser.error("invalid MSI UTC cutoff; use YYYY-MM-DDTHH:MM:SSZ")
+    try:
         result = collect(args.candidate_plan, args.msi_clean, args.msi_upgrade, args.corporate, previous, cutoff,
-                         args.corporate_lane_receipt)
+                         args.corporate_lane_receipt, msi_cutoff)
     except (OSError, ValueError, RuntimeError):
         print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
                           "reason": "candidate plan is missing, unreadable, or invalid"}))

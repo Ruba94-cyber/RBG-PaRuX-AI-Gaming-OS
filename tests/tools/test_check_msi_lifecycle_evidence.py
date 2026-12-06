@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import importlib.util
 import json
 from pathlib import Path
@@ -18,14 +19,17 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         self.current = {"sha256": "a" * 64, "sizeBytes": 21}
         self.previous = {"sha256": "b" * 64, "sizeBytes": 22}
         base = {
-            "evidenceVersion": 4, "status": "PASS", "uninstall": "PASS",
+            "evidenceVersion": 5, "status": "PASS", "uninstall": "PASS",
+            "startedUtc": "2020-01-01T10:00:00Z", "completedUtc": "2020-01-01T10:01:00Z",
             "statePreservation": "PASS", "rebootCheck": "PASS", "inputRecheck": "PASS", "currentInput": dict(self.current),
         }
         self.clean = base | {
+            "runId": "20200101T100000Z-" + "1" * 32,
             "scope": "clean-install-and-uninstall", "previousInput": None, "upgradePair": None, "cleanInstall": "PASS",
             "previousInstall": "NOT RUN", "upgrade": "NOT RUN", "downgradeGuard": "NOT RUN",
         }
         self.upgrade = base | {
+            "runId": "20200101T100000Z-" + "2" * 32,
             "scope": "upgrade-downgrade-and-uninstall", "previousInput": dict(self.previous),
             "upgradePair": {"currentProductVersion": "4.10.1", "previousProductVersion": "4.10.0",
                             "upgradeCode": "{f69dacac-90ba-435d-9990-872ace68b543}"},
@@ -37,6 +41,35 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
 
     def test_exact_distinct_complete_lanes(self):
         self.assertEqual(self.evaluate()["status"], "PASS")
+
+    def test_old_schema_with_no_timestamps_is_historical(self):
+        self.clean = {key: value for key, value in (self.clean | {"evidenceVersion": 4}).items()
+                      if key not in {"runId", "startedUtc", "completedUtc"}}
+        self.assertIn("clean: missing or unsupported MSI evidence schema", self.evaluate()["failures"])
+
+    def test_invalid_freshness_or_ambiguous_time_is_refused(self):
+        for changes in (
+            {"completedUtc": None}, {"startedUtc": "2020-01-01T10:00:00+00:00"},
+            {"completedUtc": "2020-01-01T09:59:59Z"},
+            {"completedUtc": "9999-12-31T23:59:59Z"},
+            {"runId": "20200101T100001Z-" + "1" * 32},
+            {"runId": "20200101T100000Z-" + "0" * 32},
+            {"startedUtc": "2020-02-31T10:00:00Z"},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual("FAIL", CHECKER.evaluate(self.current, self.previous, self.clean | changes, self.upgrade)["status"])
+
+    def test_optional_cutoff_uses_start_not_completion_and_accepts_exact_boundary(self):
+        start = datetime(2020, 1, 1, 10, tzinfo=timezone.utc)
+        self.assertEqual("PASS", CHECKER.evaluate(self.current, self.previous, self.clean, self.upgrade, start)["status"])
+        result = CHECKER.evaluate(self.current, self.previous, self.clean, self.upgrade, start.replace(second=1))
+        self.assertEqual("FAIL", result["status"])
+        self.assertEqual(2, sum("before the requested evidence cutoff" in error for error in result["failures"]))
+
+    def test_same_run_uuid_refused_even_with_different_times_and_scope(self):
+        self.upgrade.update(startedUtc="2020-01-01T10:01:00Z", completedUtc="2020-01-01T10:09:00Z",
+                            runId="20200101T100100Z-" + "1" * 32)
+        self.assertIn("clean and upgrade must be separate MSI runs", self.evaluate()["failures"])
 
     def test_missing_or_contradictory_upgrade_metadata_is_not_credited(self):
         pair = {"currentProductVersion": "4.10.1", "previousProductVersion": "4.10.0",

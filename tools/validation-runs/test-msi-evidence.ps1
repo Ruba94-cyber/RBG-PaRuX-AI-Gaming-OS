@@ -4,7 +4,7 @@ $script = Join-Path $root 'scripts/test-msi.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "MSI harness failed the parser: $errors" }
-foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair')) {
+foreach ($name in @('Format-MsiUtc', 'Complete-MsiRunTime', 'New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -12,6 +12,17 @@ foreach ($name in @('New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get
     if (-not $function) { throw "Expected evidence function not found: $name" }
     Invoke-Expression $function.Extent.Text
 }
+
+# Bound the reported clock interval without executing a package.
+$start = [DateTime]::new(2026, 12, 6, 4, 29, 0, [DateTimeKind]::Utc)
+if ((Format-MsiUtc $start "yyyyMMdd'T'HHmmss'Z'") -cne '20261206T042900Z' -or
+    (Complete-MsiRunTime $start $start.AddSeconds(5)) -cne '2026-12-06T04:29:05Z') {
+    throw 'The timestamps did not serialize as canonical UTC.'
+}
+$rejected = $false
+try { Complete-MsiRunTime $start $start.AddTicks(-1) | Out-Null }
+catch { $rejected = $_.Exception.Message -like '*clock moved backwards*' }
+if (-not $rejected) { throw 'A backward clock could report an MSI pass.' }
 
 # Compile the production adapter without calling any Windows APIs.
 Add-Type -Path (Join-Path $PSScriptRoot 'msi-readonly-properties.cs')

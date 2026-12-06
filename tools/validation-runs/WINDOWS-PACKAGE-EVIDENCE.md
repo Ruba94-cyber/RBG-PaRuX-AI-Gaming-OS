@@ -28,9 +28,9 @@ and requires a matching UpgradeCode and a strictly newer, three-part
 [candidate ProductVersion](https://learn.microsoft.com/windows/win32/msi/productversion).
 An equal-version rebuild is a separate install diagnostic, not upgrade/downgrade
 evidence. The runner records observed versions and the shared family in
-`upgradePair`. The current evidence consumers require schema 4 and validate
-the declared pair. Older summaries are historical; they do not prove this
-preflight. The clean lane explicitly records a null pair.
+`upgradePair`. The current evidence consumers require schema 5 and validate
+the declared pair. Schema 4 lacked run identity/time binding; earlier
+summaries are historical. The clean lane explicitly records a null pair.
 
 For the latest-public migration as of this checkpoint, the baseline is
 [PaRuX 4.10.0](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0):
@@ -41,7 +41,7 @@ according to the operator's release-signing policy. Recheck the latest public
 baseline when freezing the candidate. A candidate still on 4.10.0 cannot
 prove this migration. On a shared interactive Windows desktop, coordinate
 and serialize FlaUI use with any other development session first.
-Use MSI evidence version 4 from the updated harness. Both runs must report
+Use MSI evidence version 5 from the updated harness. Both runs must report
 `rebootCheck: PASS`: a [Windows Installer restart result](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes) (3010 or 1641)
 stops the lane and is not credited as completed install, upgrade, downgrade
 or uninstall. The harness does not resume a run after reboot; keep this
@@ -66,8 +66,14 @@ that fails verification blocks a pass; omitting the optional flag is recorded
 as `NOT SUPPLIED` and makes no wrapper-consistency claim.
 An optional `--corporate-not-before-utc YYYY-MM-DDTHH:MM:SSZ` rejects a
 Corporate summary whose declared run time is older than the cutoff. The
-current MSI harness does not record timestamps. This collector reports that
-absence instead of inferring the run age from a file path or modification time.
+MSI summaries now declare their run ID and start/completion in UTC; a
+missing, future, out-of-order or inconsistent timestamp is rejected. Two
+separate summaries cannot reuse the same MSI run identity. Use
+`--msi-not-before-utc YYYY-MM-DDTHH:MM:SSZ` to require both MSI runs to have
+started at or after the cutoff, independently of the Corporate cutoff.
+Add the same flag to the standalone MSI checker when using it. These are
+declared times, not proof of clock accuracy or separate native hosts. No
+file name or filesystem modification time substitutes for a run receipt.
 
 The redacted output includes `reportSha256` for each checked report and
 `corporateWrapperSha256` when the optional receipt is matched. Keep the
