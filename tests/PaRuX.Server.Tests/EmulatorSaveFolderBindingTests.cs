@@ -286,8 +286,8 @@ public sealed class EmulatorSaveFolderBindingTests : IDisposable
         File.WriteAllText(path, "changed inert destination bytes");
         var legacyPlan = await backup.PlanRestoreAsync(archive.Id, folder, default);
         Assert.True(legacyPlan.Ok);
-        Assert.Null(legacyPlan.ReviewedFingerprint);
-        Assert.DoesNotContain("ReviewedFingerprint", JsonSerializer.Serialize(legacyPlan), StringComparison.Ordinal);
+        Assert.True(GameSaveBackupService.IsRestoreReviewFingerprint(legacyPlan.ReviewedFingerprint));
+        Assert.NotEqual(plan.ReviewedFingerprint, legacyPlan.ReviewedFingerprint);
         using var staleDestination = await client.PostAsJsonAsync(PlanFor(game.Id, archive.Id), exact with { Folder = previous });
         Assert.Equal(HttpStatusCode.Conflict, staleDestination.StatusCode);
         string staleSha = (archive.ArchiveSha256[0] == 'a' ? "b" : "a") + archive.ArchiveSha256[1..];
