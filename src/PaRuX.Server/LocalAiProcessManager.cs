@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -1648,7 +1648,7 @@ public sealed class LocalAiProcessManager
                     ? LocalAiPaths.UncensoredVision
                     : LocalAiPaths.GetBundledVisionProjectorForModel("uncensored", modelPathOverride);
                 runtime = LocalAiPaths.ResolveGpuTextRuntimePath(heavyCuda);
-                profile = modelPathOverride != null || LocalAiPaths.GetRoleOverride("uncensored") != null
+                profile = modelPathOverride != null || LocalAiPaths.GetRoleOverride("uncensored") != null || !IsProfileDefaultModel(model, LocalAiPaths.UncensoredModel)
                     ? Path.GetFileNameWithoutExtension(model) + " Uncensored GPU" : "Qwen3.8-27B Uncensored GPU";
                 fallbackBatch = 256; fallbackUbatch = 64; fallbackCache = "q8_0";
                 reasoning = ["--reasoning-effort", "medium", "--reasoning-preserve"];
@@ -1661,7 +1661,7 @@ public sealed class LocalAiProcessManager
                     ? LocalAiPaths.StandardVision
                     : LocalAiPaths.GetBundledVisionProjectorForModel("standard", modelPathOverride);
                 runtime = LocalAiPaths.ResolveGpuTextRuntimePath(heavyCuda);
-                profile = modelPathOverride != null || LocalAiPaths.GetRoleOverride("standard") != null
+                profile = modelPathOverride != null || LocalAiPaths.GetRoleOverride("standard") != null || !IsProfileDefaultModel(model, LocalAiPaths.StandardModel)
                     ? Path.GetFileNameWithoutExtension(model) + " Standard GPU" : "Qwen3.8-27B Standard GPU";
                 fallbackBatch = 512; fallbackUbatch = 128; fallbackCache = "q8_0";
                 reasoning = ["--reasoning-effort", "medium", "--reasoning-preserve"];
@@ -2293,6 +2293,12 @@ public sealed class LocalAiProcessManager
             ? new RuntimeResult(true, result.Message + contextNotice + fallbackNotice)
             : result;
     }
+
+    /// <summary>True when the model that actually launches is the profile's own default file. A fallback (for example the
+    /// bundled 4B starter) must be labelled with its real name, never with the flagship it replaces.</summary>
+    internal static bool IsProfileDefaultModel(string? resolvedModel, string? profileDefaultModel) =>
+        !string.IsNullOrWhiteSpace(resolvedModel) && !string.IsNullOrWhiteSpace(profileDefaultModel)
+        && string.Equals(Path.GetFullPath(resolvedModel), Path.GetFullPath(profileDefaultModel), StringComparison.OrdinalIgnoreCase);
 
     private static bool IsUsableCorporateTextGguf(string path)
     {
