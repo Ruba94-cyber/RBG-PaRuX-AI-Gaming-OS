@@ -339,13 +339,78 @@ public sealed class PlayniteSessionServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Disabled_ai_yield_never_touches_the_orchestrator()
+    public async Task Disabled_ai_yield_keeps_passive_game_protection_without_touching_the_orchestrator()
     {
-        var s = _settings.Get(); s.AiYieldEnabled = false; _settings.Save(s);
+        SetYield(false);
         _world.Add(200, 100, "game.exe", 10);
-        await Run(10, 60);
-        Assert.Equal(0, _target.EnterCalls);
+        await Run(10, 30);
+        Assert.True(_service.GameRunning);
+        Assert.Equal("game", _service.GetSession().GameProcessName);
         Assert.Equal("disabled", _service.GetSession().State);
+        Assert.Equal(PlayniteWatchCadence.Fast, _service.NextDelay);
+        Assert.Equal(0, _target.EnterCalls);
+        Assert.Empty(_target.Registered);
+
+        _world.Remove(200);
+        _world.SnapshotUnavailable = true;
+        await Run(31, 45);
+        Assert.True(_service.GameRunning);
+        _world.SnapshotUnavailable = false;
+        await Run(46, 60);
+        Assert.False(_service.GameRunning);
+        Assert.Equal("disabled", _service.GetSession().State);
+        Assert.Equal(0, _target.ExitCalls);
+    }
+
+    [Fact]
+    public async Task Disabling_automatic_yield_revokes_queued_retry_but_not_passive_observation()
+    {
+        _target.EnterFailures = 1;
+        _world.Add(200, 100, "game.exe", 10);
+        await Run(10, 14);
+        Assert.Equal(1, _target.EnterCalls);
+        SetYield(false);
+        await Run(15, 30);
+        Assert.Equal(1, _target.EnterCalls);
+        Assert.True(_service.GameRunning);
+        SetYield(true);
+        await Run(31, 42);
+        Assert.Equal(1, _target.EnterCalls); // Do not create a new yield for an already active game.
+        _world.Remove(200);
+        await Run(43, 55);
+        _world.Add(201, 100, "next-game.exe", 60);
+        await Run(60, 75);
+        Assert.Equal(2, _target.EnterCalls);
+        Assert.Equal("next-game", _service.GetSession().GameProcessName);
+    }
+
+    [Fact]
+    public async Task Disabling_automatic_yield_keeps_the_owned_restore_and_does_not_yield_next_game()
+    {
+        _world.Add(200, 100, "game.exe", 10);
+        await Run(10, 30);
+        Assert.Equal(1, _target.EnterCalls);
+        long owned = Assert.IsType<long>(_target.ActiveSessionVersion);
+        SetYield(false);
+        await Run(31, 40);
+        Assert.True(_service.GameRunning);
+        Assert.Equal(0, _target.ExitCalls);
+        _world.Remove(200);
+        await Run(41, 58);
+        Assert.Equal(1, _target.ExitCalls);
+        Assert.Contains(owned, _target.Cleared);
+        _world.Add(201, 100, "next-game.exe", 60);
+        await Run(60, 76);
+        Assert.True(_service.GameRunning);
+        Assert.Equal(1, _target.EnterCalls);
+        Assert.Equal(1, _target.ExitCalls);
+    }
+
+    private void SetYield(bool enabled)
+    {
+        var settings = _settings.Get();
+        settings.AiYieldEnabled = enabled;
+        _settings.Save(settings);
     }
 
     [Fact]
@@ -355,6 +420,8 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         _world.Add(200, 100, "game.exe", 10);
         await Run(10, 60);
         Assert.Equal(0, _target.EnterCalls);
+        Assert.False(_service.GameRunning);
+        Assert.Equal(PlayniteWatchCadence.Disabled, _service.NextDelay);
     }
 
     [Fact]

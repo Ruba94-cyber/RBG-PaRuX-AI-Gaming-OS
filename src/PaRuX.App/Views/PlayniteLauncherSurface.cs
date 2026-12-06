@@ -503,7 +503,9 @@ namespace PaRuX.Views
             "restoring" => T("restoring AI", "ripristino l'IA"),
             "user-override" => T("you returned to AI during the game", "sei tornato all'IA durante il gioco"),
             "failed" => T("failed (see the problem below)", "non riuscito (vedi il problema sotto)"),
-            "disabled" => T("off (AI yield is off or Playnite skipped)", "spento (cessione IA disattivata o Playnite saltato)"),
+            "disabled" when s.TrackedProcessCount > 0 =>
+                T("game detected, automatic AI pause off", "gioco rilevato, pausa automatica IA disattivata"),
+            "disabled" => T("automatic AI pause off or Playnite skipped", "pausa automatica IA disattivata o Playnite saltato"),
             _ => s.State
         };
 

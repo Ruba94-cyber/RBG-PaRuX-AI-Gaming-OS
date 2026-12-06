@@ -26,7 +26,7 @@ internal static class PlayniteWatchCadence
     /// <summary>Tick while no Playnite process exists and nothing is in flight.</summary>
     public static readonly TimeSpan Idle = TimeSpan.FromSeconds(2);
 
-    /// <summary>Tick while the integration is switched off or skipped (nothing to watch; a settings change is noticed within this).</summary>
+    /// <summary>Tick while Playnite is skipped with no active obligation. Turning off AI yield alone still observes games.</summary>
     public static readonly TimeSpan Disabled = TimeSpan.FromSeconds(5);
 
     /// <summary>The stated worst-case extra delay before a freshly started Playnite is noticed compared with the 1 s tick.</summary>

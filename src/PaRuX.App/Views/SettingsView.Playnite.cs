@@ -73,7 +73,7 @@ namespace PaRuX.Views
             card.Children.Insert(card.Children.Count - 1, _plInstallConfirm);
 
             // The AI-yield policy and the console profile.
-            _plYield = PlayniteToggle(card, "AiYield", T("Free the graphics card and stop PaRuX AI while a Playnite game runs", "Libera la scheda video e ferma l'IA di PaRuX mentre un gioco di Playnite è in corso"));
+            _plYield = PlayniteToggle(card, "AiYield", T("Pause PaRuX AI and free the graphics card when the next Playnite game starts", "Metti in pausa l’IA di PaRuX e libera la scheda video all’avvio del prossimo gioco in Playnite"));
             _plMode = new ComboBox { Header = T("Start Playnite as", "Avvia Playnite come"), MinWidth = 260 };
             _plMode.Items.Add(new ComboBoxItem { Content = T("Desktop", "Desktop"), Tag = PlayniteModes.Desktop });
             _plMode.Items.Add(new ComboBoxItem { Content = T("Console (Fullscreen)", "Console (Fullscreen)"), Tag = PlayniteModes.Console });
@@ -237,7 +237,9 @@ namespace PaRuX.Views
             "restoring" => T("restoring AI", "ripristino l'IA"),
             "user-override" => T("you returned to AI during the game", "sei tornato all'IA durante il gioco"),
             "failed" => T("failed (see the problem below)", "non riuscito (vedi il problema sotto)"),
-            "disabled" => T("off (AI yield is off or Playnite skipped)", "spento (cessione IA disattivata o Playnite saltato)"),
+            "disabled" when s.TrackedProcessCount > 0 =>
+                T("game detected, automatic AI pause off", "gioco rilevato, pausa automatica IA disattivata"),
+            "disabled" => T("automatic AI pause off or Playnite skipped", "pausa automatica IA disattivata o Playnite saltato"),
             _ => s.State
         };
 

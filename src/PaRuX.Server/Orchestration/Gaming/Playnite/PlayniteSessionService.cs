@@ -129,7 +129,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
     }
 
-    /// <summary>True while a detected game is running (used to refuse a mode switch).</summary>
+    /// <summary>True while a detected game is running, independently of automatic AI yield.</summary>
     public bool GameRunning { get { lock (_gate) return _last?.GameActive ?? false; } }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -156,7 +156,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         {
             bool driving = _drivenVersion.HasValue || _pendingYield || _pendingExit;
             var signals = new PlayniteWatchSignals(
-                IntegrationEnabled: !settings.Skipped && settings.AiYieldEnabled,
+                IntegrationEnabled: !settings.Skipped,
                 PlayniteAlive: _last?.PlayniteAlive ?? false,
                 GameCandidateOrActive: (_last?.GameActive ?? false) || (_last?.Game.Count ?? 0) > 0,
                 Driving: driving,
@@ -170,20 +170,27 @@ internal sealed class PlayniteSessionService : BackgroundService
     internal async Task TickAsync(CancellationToken ct)
     {
         PlayniteSettingsDto settings = _settings.Get();
+        bool allowYield = !settings.Skipped && settings.AiYieldEnabled;
         bool driving;
-        lock (_gate) driving = _drivenVersion.HasValue || _pendingYield || _pendingExit;
-        if (settings.Skipped || !settings.AiYieldEnabled)
+        lock (_gate)
         {
-            if (!driving)
+            if (!allowYield)
             {
-                if (_tracker.GameActive || _last is not null) _tracker.Reset();
-                lock (_gate) { _last = null; _state = "disabled"; _snapshotUnavailable = false; }
-                return;
+                // Yield is an optional action, not the process observer.
+                // Drop only queued entry attempts; existing exact restore
+                // obligations must still be driven when the game really ends.
+                _pendingYield = false;
+                if (_drivenVersion is null && !_pendingExit) _state = "disabled";
             }
+            else if (_state == "disabled") _state = "idle";
+            driving = _drivenVersion.HasValue || _pendingYield || _pendingExit;
         }
-        else
+
+        if (settings.Skipped && !driving)
         {
-            lock (_gate) if (_state == "disabled") _state = "idle";
+            _tracker.Reset();
+            lock (_gate) { _last = null; _state = "disabled"; _snapshotUnavailable = false; }
+            return;
         }
 
         DateTime now = _clock();
@@ -214,17 +221,17 @@ internal sealed class PlayniteSessionService : BackgroundService
         switch (result.Event)
         {
             case PlayniteTrackerEvent.Start:
-                OnGameStarted(result, now);
+                OnGameStarted(now, allowYield);
                 break;
             case PlayniteTrackerEvent.End:
-                OnGameEnded(now);
+                OnGameEnded(now, allowYield);
                 break;
         }
 
         await DriveAsync(result, now, ct).ConfigureAwait(false);
     }
 
-    private void OnGameStarted(PlayniteTrackerResult result, DateTime now)
+    private void OnGameStarted(DateTime now, bool allowYield)
     {
         lock (_gate)
         {
@@ -245,6 +252,13 @@ internal sealed class PlayniteSessionService : BackgroundService
                 _state = "yielded";
                 return;
             }
+            if (!allowYield)
+            {
+                _drivenVersion = null;
+                _pendingYield = false;
+                _state = "disabled";
+                return;
+            }
             if (_target.CurrentState != "AiReady")
             {
                 // Gaming is already on (another session, or a hard-off still held): AI is already off, there is nothing to drive.
@@ -259,7 +273,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
     }
 
-    private void OnGameEnded(DateTime now)
+    private void OnGameEnded(DateTime now, bool allowYield)
     {
         lock (_gate)
         {
@@ -274,7 +288,7 @@ internal sealed class PlayniteSessionService : BackgroundService
             }
             else
             {
-                _state = "idle";
+                _state = allowYield ? "idle" : "disabled";
             }
         }
     }
@@ -298,7 +312,8 @@ internal sealed class PlayniteSessionService : BackgroundService
             tryExit = _pendingExit && now >= _nextExitAttempt;
         }
 
-        if (tryEnter) await TryEnterAsync(result, now, ct).ConfigureAwait(false);
+        if (tryEnter && _settings.Get() is { AiYieldEnabled: true, Skipped: false })
+            await TryEnterAsync(result, now, ct).ConfigureAwait(false);
         if (tryExit && version is { } v) await TryExitAsync(v, now, ct).ConfigureAwait(false);
     }
 
