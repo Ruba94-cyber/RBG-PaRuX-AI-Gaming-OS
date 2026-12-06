@@ -183,13 +183,13 @@ namespace PaRuX.Views
             {
                 PlayniteComponentDto? p = _playnite;
                 string state = p is null ? T("not checked", "non controllato") : p.Skipped ? T("skipped by you", "saltato da te")
-                    : !p.Detected ? T("not found", "non trovato") : (p.Version ?? p.InstallKind) + " (" + p.Source + ") - " + p.Ownership;
+                    : !p.Detected ? T("not found", "non trovato") : (p.Version ?? p.InstallKind) + " (" + p.Source + ") - " + InstallProgressPresenter.DescribeOwnership(p.Ownership);
                 Row("Playnite", T("Playnite: ", "Playnite: ") + state);
             }
             PlayniteThemeComponentDto? t = _theme;
             string theme = t is null ? T("not checked", "non controllato") : t.Skipped ? T("skipped by you", "saltato da te")
                 : !t.Detected ? T("not installed", "non installato")
-                : (t.Version is { Length: > 0 } v ? v : T("version unknown", "versione sconosciuta")) + " - " + t.Ownership +
+                : (t.Version is { Length: > 0 } v ? v : T("version unknown", "versione sconosciuta")) + " - " + InstallProgressPresenter.DescribeOwnership(t.Ownership) +
                   (t.Selected ? T(", selected in Playnite", ", selezionato in Playnite") : T(", not selected", ", non selezionato")) +
                   (t.LicenseFile is null ? string.Empty : T(", license kept", ", licenza conservata"));
             Row("Theme", T("Aniki ReMake theme: ", "Tema Aniki ReMake: ") + theme);
