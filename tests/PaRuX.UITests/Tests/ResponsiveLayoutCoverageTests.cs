@@ -302,12 +302,11 @@ public sealed class ResponsiveLayoutCoverageTests
 
                 var title = FindByName(app, "Runtime Manager", ControlType.Text);
                 var refresh = FindByName(app, "Refresh", ControlType.Button);
-                var cancel = FindByName(app, "Cancel active install", ControlType.Button);
+                // Cancel is intentionally hidden while no install runs (4.10 activity bar), so it is not laid out here.
                 var engine = FindByName(app, "Inference Performance Engine", ControlType.Text);
 
                 AssertInsideWindow(app.MainWindow, title, $"Runtime Manager title at {label}");
                 AssertInsideWindow(app.MainWindow, refresh, $"Runtime refresh button at {label}");
-                AssertInsideWindow(app.MainWindow, cancel, $"Runtime cancel install button at {label}");
                 // The engine section sits below the fold in short windows (scrollable page): it must exist,
                 // and when it is rendered on screen it must be bounded.
                 var engineBounds = engine.Properties.BoundingRectangle.ValueOrDefault;

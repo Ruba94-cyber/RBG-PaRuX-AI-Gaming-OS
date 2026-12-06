@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using FlaUI.Core.AutomationElements;
@@ -129,9 +129,9 @@ public sealed class InstallProgressPresentationCoverageTests
     }
 
     [Fact, Trait("Category", "Regression"), Trait("Category", "Installation"), Trait("Category", "FlaUI")]
-    public void Runtime_manager_cancel_install_control_is_accessible_and_enabled_when_idle()
+    public void Runtime_manager_hides_cancel_install_when_idle_and_keeps_refresh_enabled()
     {
-        string testName = nameof(Runtime_manager_cancel_install_control_is_accessible_and_enabled_when_idle);
+        string testName = nameof(Runtime_manager_hides_cancel_install_when_idle_and_keeps_refresh_enabled);
         using var app = new UiTestApplication(testName);
         try
         {
@@ -141,54 +141,13 @@ public sealed class InstallProgressPresentationCoverageTests
             Assert.NotNull(page.RuntimeManagerTitle);
             Assert.Equal("Runtime Manager", page.RuntimeManagerTitle!.Properties.Name.ValueOrDefault);
 
-            var cancelBtn = page.RuntimeManagerCancelInstallButton;
-            Assert.NotNull(cancelBtn);
-            Assert.Equal("Cancel active install", cancelBtn!.Properties.Name.ValueOrDefault);
-            UiWait.AssertEnabled(cancelBtn, "Cancel active install button must be enabled and accessible");
+            // A Cancel that does nothing is noise: it is only shown while a Runtime Manager install runs.
+            Assert.Null(page.RuntimeManagerCancelInstallButton);
 
             var refreshBtn = page.RuntimeManagerRefreshButton;
             Assert.NotNull(refreshBtn);
             Assert.Equal("Refresh", refreshBtn!.Properties.Name.ValueOrDefault);
             UiWait.AssertEnabled(refreshBtn, "Refresh button must be enabled");
-        }
-        catch (Exception ex)
-        {
-            app.CaptureFailure(testName, ex);
-            throw;
-        }
-    }
-
-    [Fact, Trait("Category", "Regression"), Trait("Category", "Installation"), Trait("Category", "FlaUI")]
-    public void Runtime_manager_cancel_when_idle_displays_plain_remediation_sentence()
-    {
-        string testName = nameof(Runtime_manager_cancel_when_idle_displays_plain_remediation_sentence);
-        using var app = new UiTestApplication(testName);
-        try
-        {
-            var page = new InstallProgressPage(app);
-            page.OpenRuntimeManager();
-
-            // Wait for the initial discovery refresh to finish; otherwise its completion text can legitimately
-            // replace the cancel message that this test is about to produce.
-            UiWait.For(() => (page.RuntimeManagerStatus?.Properties.Name.ValueOrDefault ?? string.Empty)
-                .Contains("component(s) detected or configured", StringComparison.Ordinal), "Runtime discovery refresh finished");
-
-            var cancelBtn = page.RuntimeManagerCancelInstallButton;
-            Assert.NotNull(cancelBtn);
-            page.Invoke(cancelBtn!);
-
-            UiWait.For(() =>
-            {
-                var status = page.RuntimeManagerStatus;
-                string text = status?.Properties.Name.ValueOrDefault ?? string.Empty;
-                return text.Contains("No Runtime Manager install is active in this view.", StringComparison.Ordinal);
-            }, "Remediation sentence displayed after cancel click");
-
-            string currentStatus = page.RuntimeManagerStatus!.Properties.Name.ValueOrDefault!;
-            Assert.Equal("No Runtime Manager install is active in this view.", currentStatus);
-
-            Assert.DoesNotContain("0%", currentStatus, StringComparison.Ordinal);
-            Assert.DoesNotContain("NaN", currentStatus, StringComparison.Ordinal);
         }
         catch (Exception ex)
         {
