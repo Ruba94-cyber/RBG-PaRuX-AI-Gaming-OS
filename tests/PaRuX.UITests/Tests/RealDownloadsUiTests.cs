@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Security.Cryptography;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
@@ -210,10 +210,18 @@ public sealed class RealDownloadsUiTests
             app = app.Restart(name + "-restart");
             OpenDownloads(app);
 
-            // By design the history never stores a download's address or folder (a link can carry a secret), so the job is not listed
-            // again; what survives is the part already on disk. Adding the same download again continues from it.
+            // The interrupted job is listed again as "Recovered after PaRuX restart" with a Resume action; the part already on disk survives.
             Assert.True(FolderBytes(folder) >= beforeRestart - 1024 * 1024, "the partial file was kept: " + FolderBytes(folder) + " bytes vs " + beforeRestart);
+            // Adding the same download again matches the kept part and offers it as a recovered job to resume.
             StartJob(app, server.Port, folder, sha);
+            AutomationElement? resume = null;
+            UiWait.For(() =>
+            {
+                // no Refresh here: it rebuilds the list and hides the button while it is being searched
+                resume = app.MainWindow.FindFirstDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Resume")));
+                return resume != null;
+            }, "the recovered download offers Resume", TimeSpan.FromSeconds(30));
+            new InstallProgressPage(app).Invoke(resume!);
             UiWait.For(() =>
             {
                 Refresh(app);
@@ -228,3 +236,5 @@ public sealed class RealDownloadsUiTests
         finally { app.Dispose(); }
     }
 }
+
+
