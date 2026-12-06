@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $source = Join-Path $PSScriptRoot 'get-acceptance-prerequisites.ps1'
 $actual = & $source | ConvertFrom-Json
-if ($actual.scope -cne 'prerequisite inventory only' -or
+if ($actual.schemaVersion -ne 2 -or $actual.scope -cne 'prerequisite inventory only' -or
     $actual.nativeTests -notin @('NOT RUN', 'BLOCKED')) {
     throw 'Inventory claimed a native test result.'
 }
@@ -14,6 +14,12 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -and
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('parux-preflight-test-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null
 $fixture = Join-Path $temp 'fixture.ps1'
+$guardFixture = Join-Path $temp 'require-native-windows-amd64.ps1'
+@'
+function Assert-PaRuXNativeWindowsAmd64 {
+    if ($env:PARUX_TEST_NATIVE_AMD64 -cne 'yes') { throw 'private-test-probe failure' }
+}
+'@ | Set-Content -LiteralPath $guardFixture -Encoding UTF8
 $playnite = Join-Path $temp 'Playnite'
 New-Item -ItemType Directory -Path $playnite | Out-Null
 New-Item -ItemType File -Path (Join-Path $playnite 'Playnite.FullscreenApp.exe') | Out-Null
@@ -47,74 +53,88 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
             foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
         }
     }
-    $json = Invoke-Projection
-    if ($json -match 'private-test-' -or $json -like "*$temp*") { throw 'Sensitive host details leaked.' }
-    $fake = $json | ConvertFrom-Json
-    if ($fake.playniteComponents.folder -cne 'NOT SUPPLIED' -or
-        $fake.playniteComponents.desktop -cne 'NOT OBSERVED' -or
-        $fake.playniteComponents.fullscreen -cne 'OBSERVED' -or
-        $fake.playniteComponents.portableMarker -cne 'NOT OBSERVED') {
-        throw 'Standard Playnite discovery did not distinguish components.'
-    }
+    $previousProbe = [Environment]::GetEnvironmentVariable('PARUX_TEST_NATIVE_AMD64')
+    try {
+        $env:PARUX_TEST_NATIVE_AMD64 = 'no'
+        $notVerified = Invoke-Projection
+        $unverified = $notVerified | ConvertFrom-Json
+        if ($unverified.nativeTests -cne 'BLOCKED' -or
+            $unverified.windows.nativeAmd64Runner -cne 'NOT VERIFIED OR UNSUPPORTED' -or
+            $unverified.windows.reportedArchitecture -cne 'AMD64' -or
+            $null -ne $unverified.windows.architecture -or $notVerified -match 'private-test-') {
+            throw 'An AMD64 environment value was treated as positive native-runner evidence, or diagnostics leaked.'
+        }
+        $env:PARUX_TEST_NATIVE_AMD64 = 'yes'
+        $json = Invoke-Projection
+        if ($json -match 'private-test-' -or $json -like "*$temp*") { throw 'Sensitive host details leaked.' }
+        $fake = $json | ConvertFrom-Json
+        if ($fake.playniteComponents.folder -cne 'NOT SUPPLIED' -or
+            $fake.playniteComponents.desktop -cne 'NOT OBSERVED' -or
+            $fake.playniteComponents.fullscreen -cne 'OBSERVED' -or
+            $fake.playniteComponents.portableMarker -cne 'NOT OBSERVED') {
+            throw 'Standard Playnite discovery did not distinguish components.'
+        }
 
-    # Independent installations must never be combined into a dual-mode candidate.
-    $other = [IO.Directory]::CreateDirectory((Join-Path $temp 'roaming/Playnite')).FullName
-    [IO.File]::WriteAllText((Join-Path $other 'Playnite.DesktopApp.exe'), 'inert')
-    [IO.File]::WriteAllText((Join-Path $other 'portable.dat'), '')
-    $split = Invoke-Projection | ConvertFrom-Json
-    if ($split.playniteComponents.desktop -cne 'OBSERVED' -or
-        $split.playniteComponents.fullscreen -cne 'OBSERVED' -or
-        $split.playniteComponents.portableMarker -cne 'OBSERVED' -or
-        $split.playniteComponents.desktopAndFullscreenInSameFolder -cne 'NOT OBSERVED' -or
-        $split.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'NOT OBSERVED') {
-        throw 'Independent Playnite folders were not distinguished.'
-    }
-    [IO.File]::WriteAllText((Join-Path $other 'Playnite.FullscreenApp.exe'), 'inert')
-    $combinedJson = Invoke-Projection -PlayniteFolder $other
-    $combined = $combinedJson | ConvertFrom-Json
-    if ($combinedJson.Contains($temp) -or
-        $combined.playniteComponents.desktopAndFullscreenInSameFolder -cne 'OBSERVED' -or
-        $combined.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'OBSERVED' -or
-        $combined.nativeTests -cne 'NOT RUN') {
-        throw 'Same-folder observations were missing, disclosed a path, or overstated prerequisites.'
-    }
+        # Independent installations must never be combined into a dual-mode candidate.
+        $other = [IO.Directory]::CreateDirectory((Join-Path $temp 'roaming/Playnite')).FullName
+        [IO.File]::WriteAllText((Join-Path $other 'Playnite.DesktopApp.exe'), 'inert')
+        [IO.File]::WriteAllText((Join-Path $other 'portable.dat'), '')
+        $split = Invoke-Projection | ConvertFrom-Json
+        if ($split.playniteComponents.desktop -cne 'OBSERVED' -or
+            $split.playniteComponents.fullscreen -cne 'OBSERVED' -or
+            $split.playniteComponents.portableMarker -cne 'OBSERVED' -or
+            $split.playniteComponents.desktopAndFullscreenInSameFolder -cne 'NOT OBSERVED' -or
+            $split.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'NOT OBSERVED') {
+            throw 'Independent Playnite folders were not distinguished.'
+        }
+        [IO.File]::WriteAllText((Join-Path $other 'Playnite.FullscreenApp.exe'), 'inert')
+        $combinedJson = Invoke-Projection -PlayniteFolder $other
+        $combined = $combinedJson | ConvertFrom-Json
+        if ($combinedJson.Contains($temp) -or
+            $combined.playniteComponents.desktopAndFullscreenInSameFolder -cne 'OBSERVED' -or
+            $combined.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'OBSERVED' -or
+            $combined.nativeTests -cne 'NOT RUN') {
+            throw 'Same-folder observations were missing, disclosed a path, or overstated prerequisites.'
+        }
 
-    $custom = Join-Path $temp 'private-test-[portable]'
-    [IO.Directory]::CreateDirectory($custom) | Out-Null
-    [IO.File]::WriteAllText((Join-Path $custom 'Playnite.DesktopApp.exe'), 'inert, must never launch')
-    [IO.File]::WriteAllText((Join-Path $custom 'portable.dat'), '')
-    [IO.Directory]::CreateDirectory((Join-Path $custom 'Playnite.FullscreenApp.exe')) | Out-Null
-    $explicitJson = Invoke-Projection -PlayniteFolder $custom
-    $explicit = $explicitJson | ConvertFrom-Json
-    $missing = Invoke-Projection -PlayniteFolder (Join-Path $temp 'private-test-missing') | ConvertFrom-Json
-    $wrongType = Invoke-Projection -PlayniteFolder (Join-Path $custom 'portable.dat') | ConvertFrom-Json
-    $relative = Invoke-Projection -PlayniteFolder 'private-test-relative' | ConvertFrom-Json
-    $unc = Invoke-Projection -PlayniteFolder '//private-test-example/share' | ConvertFrom-Json
-    $empty = Invoke-Projection -PlayniteFolder '' | ConvertFrom-Json
-    $existingWithoutPlaynite = Invoke-Projection -PlayniteFolder $temp | ConvertFrom-Json
-    if ($explicitJson -match 'private-test-' -or $explicitJson.Contains($temp) -or
-        $explicit.nativeTests -cne 'NOT RUN' -or $explicit.playnite -cne 'DETECTED' -or
-        $explicit.playniteComponents.folder -cne 'OBSERVED LOCAL FOLDER' -or
-        $explicit.playniteComponents.desktop -cne 'OBSERVED' -or
-        $explicit.playniteComponents.fullscreen -cne 'NOT OBSERVED' -or
-        $explicit.playniteComponents.portableMarker -cne 'OBSERVED' -or
-        $existingWithoutPlaynite.playnite -cne 'NOT DETECTED IN EXPLICIT FOLDER') {
-        throw 'Explicit folder observation leaked metadata, overstated native checks or confused Playnite components.'
-    }
-    foreach ($invalid in @($missing, $wrongType, $relative, $unc, $empty)) {
-        if ($invalid.playnite -cne 'EXPLICIT FOLDER INVALID OR UNAVAILABLE' -or
-            $invalid.playniteComponents.folder -cne 'INVALID OR UNAVAILABLE' -or
-            $invalid.playniteComponents.desktop -cne 'NOT CHECKED' -or
-            $invalid.playniteComponents.desktopAndFullscreenInSameFolder -cne 'NOT CHECKED' -or
-            $invalid.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'NOT CHECKED' -or
-            $invalid.nativeTests -cne 'NOT RUN') { throw 'Invalid explicit folder was treated as absence or fell back.' }
-    }
-    if ($fake.nativeTests -cne 'NOT RUN' -or $fake.windows.ramGiB -ne 16 -or
-        $fake.windows.architecture -cne 'AMD64' -or $fake.playnite -cne 'DETECTED' -or
-        ($fake.gpuClasses -join ',') -cne 'Intel,NVIDIA' -or
-        $fake.windows.isolatedCleanTestHost -cne 'NOT VERIFIED') {
-        throw 'Fixture observations were missing, incorrectly classified or overstated.'
-    }
+        $custom = Join-Path $temp 'private-test-[portable]'
+        [IO.Directory]::CreateDirectory($custom) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $custom 'Playnite.DesktopApp.exe'), 'inert, must never launch')
+        [IO.File]::WriteAllText((Join-Path $custom 'portable.dat'), '')
+        [IO.Directory]::CreateDirectory((Join-Path $custom 'Playnite.FullscreenApp.exe')) | Out-Null
+        $explicitJson = Invoke-Projection -PlayniteFolder $custom
+        $explicit = $explicitJson | ConvertFrom-Json
+        $missing = Invoke-Projection -PlayniteFolder (Join-Path $temp 'private-test-missing') | ConvertFrom-Json
+        $wrongType = Invoke-Projection -PlayniteFolder (Join-Path $custom 'portable.dat') | ConvertFrom-Json
+        $relative = Invoke-Projection -PlayniteFolder 'private-test-relative' | ConvertFrom-Json
+        $unc = Invoke-Projection -PlayniteFolder '//private-test-example/share' | ConvertFrom-Json
+        $empty = Invoke-Projection -PlayniteFolder '' | ConvertFrom-Json
+        $existingWithoutPlaynite = Invoke-Projection -PlayniteFolder $temp | ConvertFrom-Json
+        if ($explicitJson -match 'private-test-' -or $explicitJson.Contains($temp) -or
+            $explicit.nativeTests -cne 'NOT RUN' -or $explicit.playnite -cne 'DETECTED' -or
+            $explicit.playniteComponents.folder -cne 'OBSERVED LOCAL FOLDER' -or
+            $explicit.playniteComponents.desktop -cne 'OBSERVED' -or
+            $explicit.playniteComponents.fullscreen -cne 'NOT OBSERVED' -or
+            $explicit.playniteComponents.portableMarker -cne 'OBSERVED' -or
+            $existingWithoutPlaynite.playnite -cne 'NOT DETECTED IN EXPLICIT FOLDER') {
+            throw 'Explicit folder observation leaked metadata, overstated native checks or confused Playnite components.'
+        }
+        foreach ($invalid in @($missing, $wrongType, $relative, $unc, $empty)) {
+            if ($invalid.playnite -cne 'EXPLICIT FOLDER INVALID OR UNAVAILABLE' -or
+                $invalid.playniteComponents.folder -cne 'INVALID OR UNAVAILABLE' -or
+                $invalid.playniteComponents.desktop -cne 'NOT CHECKED' -or
+                $invalid.playniteComponents.desktopAndFullscreenInSameFolder -cne 'NOT CHECKED' -or
+                $invalid.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'NOT CHECKED' -or
+                $invalid.nativeTests -cne 'NOT RUN') { throw 'Invalid explicit folder was treated as absence or fell back.' }
+        }
+        if ($fake.nativeTests -cne 'NOT RUN' -or $fake.windows.ramGiB -ne 16 -or
+            $fake.windows.architecture -cne 'AMD64' -or
+            $fake.windows.nativeAmd64Runner -cne 'OBSERVED NATIVE AMD64' -or $fake.playnite -cne 'DETECTED' -or
+            ($fake.gpuClasses -join ',') -cne 'Intel,NVIDIA' -or
+            $fake.windows.isolatedCleanTestHost -cne 'NOT VERIFIED') {
+            throw 'Fixture observations were missing, incorrectly classified or overstated.'
+        }
+    } finally { [Environment]::SetEnvironmentVariable('PARUX_TEST_NATIVE_AMD64', $previousProbe) }
 } finally {
     Remove-Item -LiteralPath $temp -Force -Recurse
 }

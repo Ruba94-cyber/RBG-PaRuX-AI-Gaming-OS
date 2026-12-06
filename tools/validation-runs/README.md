@@ -66,8 +66,13 @@ different folders does not imply either common-folder result. An invalid
 or unavailable explicit folder is reported separately and does not trigger a
 fallback to standard locations. The script does not start Playnite, validate
 themes or controller behavior, or certify a ready installation. A non-Windows
-host reports the native tests as blocked. Clean setup, a real interactive desktop and
-physical controller/HDR/eGPU still need explicit confirmation.
+host reports native tests as `BLOCKED`. Inventory schema 2 also reports
+`BLOCKED` on Windows if the same native AMD64 Windows/x64 PowerShell guard
+used by the acceptance runners cannot verify the current runner. The
+environment's architecture hint is reported separately and never upgrades
+this status. A positively observed runner only advances to `NOT RUN`.
+Clean setup, an interactive desktop and physical controller/HDR/eGPU still
+need explicit confirmation; a Windows x64 VM does not prove physical tests.
 For native partial-install launcher validation, use a disposable Windows
 instance with no reachable personal Playnite profile/process. Isolating the
 PaRuX data directory alone does not isolate Windows Playnite discovery. The

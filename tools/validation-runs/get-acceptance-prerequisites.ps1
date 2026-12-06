@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 $isWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 $playniteFolderSpecified = $PSBoundParameters.ContainsKey('PlayniteFolder')
 $record = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = 2
     observedUtc = [DateTime]::UtcNow.ToString('o')
     scope = 'prerequisite inventory only'
     platform = [Environment]::OSVersion.Platform.ToString()
@@ -22,11 +22,23 @@ $record = [ordered]@{
     playnite = $null
     playniteComponents = $null
     gpuClasses = $null
-    nativeTests = if ($isWindowsHost) { 'NOT RUN' } else { 'BLOCKED' }
+    nativeTests = 'BLOCKED'
 }
 if (-not $isWindowsHost) {
     $record | ConvertTo-Json -Depth 5
     return
+}
+
+# Match the acceptance runners: Windows and an AMD64 environment value alone
+# do not distinguish a native x64 process from WOW or ARM64 emulation.
+$nativeAmd64Runner = $false
+try {
+    . (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
+    Assert-PaRuXNativeWindowsAmd64
+    $nativeAmd64Runner = $true
+    $record.nativeTests = 'NOT RUN'
+} catch {
+    # Diagnostic only. Do not copy exception messages or claim native readiness.
 }
 
 # Do not fingerprint the host: omit machine/user name, versions of installed apps, serials,
@@ -34,9 +46,17 @@ if (-not $isWindowsHost) {
 $computer = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
 $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
 $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$reportedArchitecture = switch ($arch) {
+    'AMD64' { 'AMD64' }
+    'ARM64' { 'ARM64' }
+    'x86' { 'x86' }
+    default { $null }
+}
 $record.windows = [ordered]@{
     version = $os.Version
-    architecture = $arch
+    architecture = if ($nativeAmd64Runner) { 'AMD64' } else { $null }
+    reportedArchitecture = $reportedArchitecture
+    nativeAmd64Runner = if ($nativeAmd64Runner) { 'OBSERVED NATIVE AMD64' } else { 'NOT VERIFIED OR UNSUPPORTED' }
     logicalCores = [Environment]::ProcessorCount
     ramGiB = $(if ($computer.TotalPhysicalMemory -gt 0) { [Math]::Round($computer.TotalPhysicalMemory / 1GB, 1) })
     isolatedCleanTestHost = 'NOT VERIFIED'
