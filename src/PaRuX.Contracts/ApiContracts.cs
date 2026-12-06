@@ -343,6 +343,9 @@ public sealed class RecommendedModel
     /// estimate; a value is still provisional and must not be treated as a measured fit unless its
     /// exact file/runtime/configuration evidence is available.</summary>
     public double? EstimatedRuntimeMemoryFactor { get; set; }
+    /// <summary>Bytes of <see cref="EstimatedSizeBytes"/> that the runtime reads on demand from disk (a quantisation-independent embedding
+    /// or n-gram table), so they are not held in VRAM or RAM. Zero for ordinary models. Fit is judged on size minus this.</summary>
+    public long OnDemandBytes { get; set; }
     /// <summary>"installed" | "curated" | "discovered" | "builtin_engine".</summary>
     public string SourceKind { get; set; } = "curated";
     public string? DeclaredLicense { get; set; }

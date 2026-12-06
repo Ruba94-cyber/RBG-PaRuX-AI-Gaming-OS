@@ -361,7 +361,7 @@ public static class FirstModelAdvisor
     {
         double runtimeMemoryFactor = RuntimeMemoryFactorFor(model);
         ModelSuitability suitability = Classify(
-            model.EstimatedSizeBytes, vram, ram, runtimeMemoryFactor, sharedMemoryPrimary, usableSystemRamOverride);
+            ResidentBytes(model, ram), vram, ram, runtimeMemoryFactor, sharedMemoryPrimary, usableSystemRamOverride);
 
         (string confidence, string basis, string confReason) = EstimateReliability(
             model, vram, ram, sharedMemoryPrimary, isLocalFile);
@@ -1011,6 +1011,15 @@ public static class FirstModelAdvisor
         return generalPurpose ? baseRank + 20 : baseRank;
     }
 
+    /// <summary>Bytes that must be held in memory: the file minus any block the runtime only reads on demand.</summary>
+    /// <summary>The on-demand table only stays on disk if the OS can keep its hot pages cached: the discount needs the table plus 4 GiB
+    /// of installed RAM. Below that the whole file is treated as resident (the conservative answer).</summary>
+    private static long ResidentBytes(RecommendedModel model, long installedRamBytes) =>
+        model.OnDemandBytes > 0 && model.OnDemandBytes < model.EstimatedSizeBytes
+            && installedRamBytes >= model.OnDemandBytes + 4L * 1024 * 1024 * 1024
+            ? model.EstimatedSizeBytes - model.OnDemandBytes
+            : model.EstimatedSizeBytes;
+
     private static double RuntimeMemoryFactorFor(RecommendedModel model) =>
         model.EstimatedRuntimeMemoryFactor is > 1.0 and <= 2.0
             ? model.EstimatedRuntimeMemoryFactor.Value
@@ -1055,9 +1064,12 @@ public static class FirstModelAdvisor
         ModelSuitability suitability, RecommendedModel model, long vram, long ram, string gpuName,
         double runtimeMemoryFactor, bool sharedMemoryPrimary, long usableSystemRamBytes, long? liveAvailableRamBytes)
     {
-        string size = Gb(model.EstimatedSizeBytes);
+        long resident = ResidentBytes(model, ram);
+        string size = resident < model.EstimatedSizeBytes
+            ? Gb(resident) + " of weights held in memory (" + Gb(model.EstimatedSizeBytes - resident) + " more is a table read on demand from disk)"
+            : Gb(model.EstimatedSizeBytes);
         string gpu = string.IsNullOrWhiteSpace(gpuName) ? "your GPU" : gpuName;
-        string needed = Gb(RuntimeMemoryBytes(model.EstimatedSizeBytes, runtimeMemoryFactor));
+        string needed = Gb(RuntimeMemoryBytes(resident, runtimeMemoryFactor));
 
         return suitability switch
         {

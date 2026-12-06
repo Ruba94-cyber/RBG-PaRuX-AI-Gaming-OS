@@ -177,6 +177,23 @@ internal sealed class RealCodingProduct : IDisposable
         return response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
     }
 
+    /// <summary>Authenticated Core POST through the app's own bootstrap. Setup only (for example registering a folder whose
+    /// native folder picker cannot be driven reliably); the behaviour under test is always exercised through the UI.</summary>
+    internal string CorePost(string path, string jsonBody)
+    {
+        using JsonDocument boot = JsonDocument.Parse(File.ReadAllText(Path.Combine(DataRoot, "server", "bootstrap.json")));
+        string endpoint = boot.RootElement.GetProperty("endpoint").GetString()!;
+        string token = boot.RootElement.GetProperty("token").GetString()!;
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(60) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint.TrimEnd('/') + path)
+        { Content = new StringContent(jsonBody, System.Text.Encoding.UTF8, "application/json") };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using HttpResponseMessage response = http.Send(request);
+        string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Core POST " + path + " -> " + (int)response.StatusCode + ": " + body);
+        return body;
+    }
+
     internal AutomationElement[] FindAllById(string automationId) =>
         MainWindow.FindAllDescendants(cf => cf.ByAutomationId(automationId));
 

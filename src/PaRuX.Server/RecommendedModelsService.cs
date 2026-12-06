@@ -1,4 +1,4 @@
-using PaRuX.Contracts;
+﻿using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -192,6 +192,19 @@ public static class RecommendedModelsService
         },
 
         // ---- 16 GB VRAM Tier ----
+        new()
+        {
+            Id = "qwen4-35b-a3b", Title = "Qwen4-35B-A3B (MoE)", Category = "General chat & reasoning (MoE, 16 GB+ GPU)",
+            Description = "Mixture-of-experts candidate: 35B parameters in total, about 3B active per token, with its own MTP draft head. The right file depends on the PC. On an RTX 5080 16 GB the 2-bit Dynamic UD-IQ2_M kept its weights inside the GPU and measured 139 tokens/s (llama.cpp b13035), while the 3-bit UD-Q3_K_XL spilled into system RAM and measured 7.8 tokens/s. Needs a llama.cpp build that lists the qwen4exp architecture. Local measurements, not a quality guarantee.",
+            HuggingFaceRepoId = "unsloth/Qwen4-35B-A3B-GGUF", ApproxParams = "35B (A3B active)", QuantHint = "UD-IQ2_M for a 16 GB GPU (14.1 GiB held in memory, a 10.7 GiB table is read from disk); larger files only with more VRAM",
+            CapabilityIds = new() { ModelCapabilityIds.GeneralChat, ModelCapabilityIds.Reasoning, ModelCapabilityIds.Coding, ModelCapabilityIds.DocumentsRag },
+            EstimatedSizeBytes = 26_620_000_000,
+            OnDemandBytes = 11_520_000_000,
+            // Measured: 14.06 GiB of weights used 14.56 GiB of VRAM at an 8k context (factor 1.04); 1.06 keeps a margin.
+            EstimatedRuntimeMemoryFactor = 1.06,
+            DeclaredLicense = "apache-2.0", SizeBasis = "exact_hf_listing", RecommendedContextLength = 32768, RequiredBackend = "text",
+            Architecture = "qwen4exp"
+        },
         new()
         {
             Id = "qwen3-8-27b", Title = "Qwen3.8-27B", Category = "General chat (flagship)",
@@ -501,6 +514,7 @@ public static class RecommendedModelsService
             ["deepseek-r1-distill-qwen-14b"] = new("14B step-by-step reasoning", "Ragionamento passo-passo 14B", "12-16 GB VRAM complex problem solving", "Problemi complessi su 12-16 GB VRAM"),
             ["phi-4-reasoning-plus"] = new("MIT-licensed 14B math and logic reasoning", "Ragionamento logico-matematico 14B (MIT)", "12+ GB VRAM structured analysis", "Analisi strutturata su 12+ GB VRAM"),
             ["qwen3-14b-abliterated"] = new("Uncensored 14B chat and reasoning", "Chat e ragionamento 14B senza censure", "12-16 GB VRAM unfiltered responses", "Risposte senza filtri su 12-16 GB VRAM"),
+            ["qwen4-35b-a3b"] = new("Fast 35B MoE chat, reasoning and coding", "Chat, ragionamento e codice MoE 35B veloce", "16 GB GPU: fast replies with the 2-bit Dynamic file", "GPU 16 GB: risposte veloci con il file Dynamic a 2 bit"),
             ["qwen3-8-27b"] = new("Flagship 27B chat, reasoning, and vision", "Chat, ragionamento e visione flagship 27B", "16 GB VRAM high-capability assistant", "Assistente completo su 16 GB VRAM"),
             ["qwen3-8-27b-uncensored"] = new("Uncensored 27B chat, reasoning, vision & RAG", "Chat, ragionamento, visione e RAG 27B senza censure", "16+ GB VRAM unfiltered flagship", "Flagship senza filtri su 16+ GB VRAM"),
             ["gemma-4-26b-a4b"] = new("Fast MoE multimodal chat & reasoning", "Chat multimodale MoE veloce", "16+ GB VRAM throughput-focused tasks", "Risposte rapide su 16+ GB VRAM"),

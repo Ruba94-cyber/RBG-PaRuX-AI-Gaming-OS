@@ -1,4 +1,4 @@
-using PaRuX.Contracts;
+﻿using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
 
@@ -103,7 +103,10 @@ public sealed class FirstModelAdvisorTests
         FirstModelAdvice advice = FirstModelAdvisor.Advise(16 * Gb, 32 * Gb, "NVIDIA GeForce RTX 5080");
 
         Assert.NotNull(advice.RecommendedId);
-        Assert.Equal("qwen3-8-27b", advice.RecommendedId);
+        // Measured on this exact class of PC (RTX 5080 16 GB): Qwen4-35B-A3B UD-IQ2_M runs fully on the GPU at 139 tokens/s; the 27B stays a
+        // fitting alternative. The advice still says "fit estimate, not a task-quality winner".
+        Assert.Equal("qwen4-35b-a3b", advice.RecommendedId);
+        Assert.Contains(advice.Candidates, c => c.Model.Id == "qwen3-8-27b" && c.Suitability == nameof(ModelSuitability.FitsOnGpu));
         Assert.True(advice.GpuDetected);
         Assert.Contains("RTX 5080", advice.HardwareSummary, StringComparison.Ordinal);
         Assert.Contains("RTX 5080", advice.Headline, StringComparison.Ordinal);
@@ -111,7 +114,7 @@ public sealed class FirstModelAdvisorTests
         FirstModelCandidate best = advice.Candidates.First();
         Assert.Equal(advice.RecommendedId, best.Model.Id);
         Assert.Equal(nameof(ModelSuitability.FitsOnGpu), best.Suitability);
-        Assert.Contains("13.26 GiB", best.Model.QuantHint, StringComparison.Ordinal);
+        Assert.Contains("UD-IQ2_M", best.Model.QuantHint, StringComparison.Ordinal);
         Assert.Contains("fit estimate, not a task-quality winner", advice.Headline, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -637,4 +640,18 @@ public sealed class FirstModelAdvisorTests
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
         }
     }
-}
+
+    [Fact]
+    public void An_on_demand_table_only_counts_as_disk_backed_when_the_pc_has_the_ram_to_cache_it()
+    {
+        // Qwen4-35B-A3B keeps a 10.7 GiB n-gram table on disk. That is only true with RAM to cache its hot pages.
+        FirstModelAdvice roomy = FirstModelAdvisor.Advise(16 * Gb, 32 * Gb, "NVIDIA GeForce RTX 5080");
+        FirstModelCandidate onRoomy = roomy.Candidates.Single(c => c.Model.Id == "qwen4-35b-a3b");
+        Assert.Equal(nameof(ModelSuitability.FitsOnGpu), onRoomy.Suitability);
+        Assert.Contains("read on demand from disk", onRoomy.Reason, StringComparison.Ordinal);
+
+        FirstModelAdvice tight = FirstModelAdvisor.Advise(16 * Gb, 8 * Gb, "NVIDIA GeForce RTX 5080");
+        FirstModelCandidate onTight = tight.Candidates.Single(c => c.Model.Id == "qwen4-35b-a3b");
+        Assert.NotEqual(nameof(ModelSuitability.FitsOnGpu), onTight.Suitability);
+        Assert.DoesNotContain("read on demand from disk", onTight.Reason, StringComparison.Ordinal);
+    }}
