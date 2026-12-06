@@ -41,7 +41,7 @@ internal sealed class RealCodingProduct : IDisposable
             : throw new InvalidOperationException(
                 "This opt-in real-model test needs " + name + ". It never falls back to an installed PaRuX or the user's data.");
 
-    internal RealCodingProduct(string artifactDirectory, string workspaceRoot)
+    internal RealCodingProduct(string artifactDirectory, string workspaceRoot, bool studioMode = false)
     {
         string appPath = Path.GetFullPath(RequireVariable(AppVariable));
         string envRoot = Path.GetFullPath(RequireVariable(EnvRootVariable));
@@ -57,7 +57,7 @@ internal sealed class RealCodingProduct : IDisposable
         File.WriteAllText(Path.Combine(DataRoot, "settings.json"), JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["OnboardingCompleted"] = true,
-            ["StudioModeEnabled"] = false,
+            ["StudioModeEnabled"] = studioMode,
             ["BubbleMode"] = "Disabled",
             ["AgentCodingWorkspaceRoot"] = workspaceRoot
         }));

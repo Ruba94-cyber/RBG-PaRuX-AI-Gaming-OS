@@ -101,10 +101,17 @@ build and acceptance; MSI build, signature and lifecycle (see section 4); `tools
 
 **Goal-driven automation (PRX-AUTO-001…005, owner priority; section "Goal-driven Automations" below).** Unit/contract
 coverage exists (`GoalResearch*`, `GoalAutomationDraftTests`, `GoalModeV2VerifierTests`, in the full server suite). Live
-acceptance is **NOT RUN**: PRX-AUTO-004 (real public sources + local model: 3D-print trend research with ten ranked,
-sourced ideas when evidence supports them, then a second run producing social-post drafts that are never published),
-PRX-AUTO-002 (per-step real model routing, no cloud fallback), PRX-AUTO-003 (scheduled run, Stop, Gaming pause,
-interrupted-run recovery) and PRX-AUTO-005 (paired phone). Drafting must never authorise publishing.
+acceptance, through the real WinUI app with a local Qwen3.5-4B and the real Internet
+(`RealGoalAutomationUiTests`, opt-in, 1 h 2 m): **flow PASS, trend acceptance BLOCKED-EXTERNAL.** Verified on screen:
+Internet switch, goal preview (four steps, two with a local model, "No websites were opened"), owner-approved source scope,
+saved local-draft approval, schedule review ("Nothing is published"), enabling, and a real scheduled run one interval later
+that saved its observation and reported "Last run: no usable result / Not enough usable evidence for a draft": no ideas were
+invented. NOT achieved: ten sourced ideas and social-post drafts from real trend evidence, because keyless public search
+returned no usable pages from this network (DuckDuckGo anti-bot challenge, Marginalia error; `all3dp.com` and
+`www.printables.com` answer 403 to automated clients; `hackaday.com`/`www.tomshardware.com` answer 200 but no leads reached
+them). Needs a working search provider (Brave key or a local SearXNG) to close PRX-AUTO-004. PRX-AUTO-002 (per-step real model
+routing evidence), PRX-AUTO-003 (Stop, Gaming pause, interrupted-run recovery) and PRX-AUTO-005 (paired phone) remain NOT RUN.
+Drafting must never authorise publishing.
 
 **Real local-model behaviour on the Standard edition (NOT RUN; Corporate chat/RAG passed on its own package).** Chat,
 document RAG with citations and abstention, and the coding agent with real models (Qwen3.5-4B / Qwen3-4B are on the
