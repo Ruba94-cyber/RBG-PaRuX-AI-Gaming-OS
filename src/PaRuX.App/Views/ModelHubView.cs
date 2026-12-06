@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -4575,7 +4575,9 @@ namespace PaRuX.Views
                 ModelHubQuantAdvice.Advice quantAdvice = ModelHubQuantAdvice.Build(
                     choices, _hardware, PaRuX.Intelligence.QuantTask.Technical,
                     System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it",
-                    pinnedSetName: fromFirstModelSetup ? null : manualSetName);
+                    pinnedSetName: fromFirstModelSetup ? null : manualSetName,
+                    kind: ModelHubQuantAdvice.LooksLikeMixtureOfExperts(repo.RepoId)
+                        ? PaRuX.Intelligence.QuantModelKind.MixtureOfExperts : PaRuX.Intelligence.QuantModelKind.Dense);
                 if (!fromFirstModelSetup && quantAdvice.PreferredIndex is int advised
                     && advised >= 0 && advised < choices.Count && choices[advised].CanDownload)
                     preferred = advised;

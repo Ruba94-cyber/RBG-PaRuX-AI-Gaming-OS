@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace PaRuX.Intelligence;
 
@@ -16,7 +16,26 @@ public enum QuantTask
 /// <param name="SizeBytes">Total bytes of all parts. Zero or negative = size not published = not selectable.</param>
 /// <param name="Complete">False when a split set is missing parts.</param>
 /// <param name="Name">File or set name; only used to recognise Unsloth Dynamic ("UD-") and imatrix files.</param>
-public sealed record QuantCandidate(string Id, string Quantization, long SizeBytes, bool Complete = true, string? Name = null);
+public sealed record QuantCandidate(string Id, string Quantization, long SizeBytes, bool Complete = true, string? Name = null, long OnDemandBytes = 0)
+{
+    /// <summary>Bytes that must be resident in VRAM or RAM. A block the runtime only reads on demand from disk (an embedding or
+    /// n-gram table that is byte-identical in every quantisation of the model) is not counted against the memory budget.</summary>
+    public long ResidentBytes => Math.Max(0, SizeBytes - Math.Max(0, OnDemandBytes));
+}
+
+/// <summary>Dense models are sized by their whole file; Mixture-of-Experts models activate a few experts per token and keep far more
+/// of their quality at low bit-widths when the quantisation is dynamic.</summary>
+public enum QuantModelKind
+{
+    Dense,
+    MixtureOfExperts
+}
+
+/// <summary>A result measured on THIS PC with THIS runtime for one candidate. Measured beats estimated.</summary>
+/// <param name="CandidateId">The <see cref="QuantCandidate.Id"/> it was measured for.</param>
+/// <param name="GenerationTokensPerSecond">Median generation speed of the real run.</param>
+/// <param name="Source">Where the number comes from (benchmark job, local probe), shown to the user.</param>
+public sealed record QuantEvidence(string CandidateId, double GenerationTokensPerSecond, string Source);
 
 /// <summary>Memory the chosen file may use. All values are bytes; unknown = 0.</summary>
 /// <param name="GpuFreeBytes">Free dedicated VRAM of the GPU that will run the model; 0 = no usable GPU.</param>
@@ -82,6 +101,11 @@ public static class QuantLadderPolicy
     internal const double TechnicalFloorScore = 4.80;   // Q4_K_M is 4.89 nominal
     internal const double GeneralFloorScore = 4.20;     // IQ4_XS is 4.25 nominal
     internal const double DynamicBonus = 0.35;
+    /// <summary>Quality floor (effective score) for an Unsloth Dynamic file of a Mixture-of-Experts model: about 3-bit class.</summary>
+    public const double MoeDynamicGeneralFloorScore = 3.00;
+    public const double MoeDynamicTechnicalFloorScore = 3.40;
+    /// <summary>A measured generation speed below this is too slow for interactive chat on this PC.</summary>
+    public const double MinUsableTokensPerSecond = 20.0;
     internal const double ImatrixBonus = 0.12;
 
     // Nominal bits per weight of the llama.cpp quantisation types (published figures, rounded).
@@ -94,7 +118,7 @@ public static class QuantLadderPolicy
         ["Q8_0"] = 8.50, ["Q8_K_XL"] = 8.80,
         ["Q3_K_S"] = 3.50, ["Q3_K_M"] = 3.89, ["Q3_K_L"] = 4.27, ["Q3_K_XL"] = 4.30,
         ["IQ3_XXS"] = 3.06, ["IQ3_XS"] = 3.30, ["IQ3_S"] = 3.44, ["IQ3_M"] = 3.66,
-        ["Q2_K"] = 2.96, ["IQ2_XXS"] = 2.06, ["IQ2_XS"] = 2.31, ["IQ2_S"] = 2.50, ["IQ2_M"] = 2.70,
+        ["Q2_K"] = 2.96, ["Q2_K_XL"] = 3.00, ["IQ2_XXS"] = 2.06, ["IQ2_XS"] = 2.31, ["IQ2_S"] = 2.50, ["IQ2_M"] = 2.70,
         ["IQ1_S"] = 1.56, ["IQ1_M"] = 1.75
     };
 
@@ -126,9 +150,19 @@ public static class QuantLadderPolicy
 
     public static double FloorScore(QuantTask task) => task == QuantTask.Technical ? TechnicalFloorScore : GeneralFloorScore;
 
+    /// <summary>Floor for one file. A Mixture-of-Experts model with a Dynamic quantisation keeps its sensitive layers at high precision
+    /// and only a few experts run per token, so its floor is the 3-bit class instead of the 4-bit class used for dense models.</summary>
+    public static double FloorFor(QuantCandidate candidate, QuantTask task, QuantModelKind kind) =>
+        kind == QuantModelKind.MixtureOfExperts && IsDynamic(candidate)
+            ? (task == QuantTask.Technical ? MoeDynamicTechnicalFloorScore : MoeDynamicGeneralFloorScore)
+            : FloorScore(task);
+
     /// <param name="userChoiceId">Id of a file the user pinned, or null for the automatic choice.</param>
+    /// <param name="kind">Mixture-of-Experts models get the 3-bit dynamic floor; dense models are unchanged.</param>
+    /// <param name="evidence">Speeds measured on this PC. When present for a candidate they decide between files of the same class.</param>
     public static QuantDecision Decide(
-        IReadOnlyList<QuantCandidate> candidates, QuantBudget budget, QuantTask task, string? userChoiceId = null)
+        IReadOnlyList<QuantCandidate> candidates, QuantBudget budget, QuantTask task, string? userChoiceId = null,
+        QuantModelKind kind = QuantModelKind.Dense, IReadOnlyList<QuantEvidence>? evidence = null)
     {
         ArgumentNullException.ThrowIfNull(candidates);
         ArgumentNullException.ThrowIfNull(budget);
@@ -158,14 +192,45 @@ public static class QuantLadderPolicy
                 false, false);
         }
 
-        var aboveFloor = usable.Where(c => EffectiveScore(c)!.Value >= floor).ToList();
-        string floorName = task == QuantTask.Technical ? "Q4_K_M" : "IQ4_XS";
+        var aboveFloor = usable.Where(c => EffectiveScore(c)!.Value >= FloorFor(c, task, kind)).ToList();
+        string floorName = kind == QuantModelKind.MixtureOfExperts && usable.Any(IsDynamic)
+            ? (task == QuantTask.Technical ? "a 3.4-bit Dynamic file" : "a 3-bit Dynamic file")
+            : task == QuantTask.Technical ? "Q4_K_M" : "IQ4_XS";
+
+        // 2b. Measured on this PC beats every estimate: among files at or above the floor that were actually run here, take the best
+        //     quality that is fast enough for chat; if none is, the fastest one, said plainly.
+        if (evidence is { Count: > 0 })
+        {
+            var measured = aboveFloor
+                .Select(c => (Candidate: c, Tps: evidence.Where(e => string.Equals(e.CandidateId, c.Id, StringComparison.Ordinal))
+                    .Select(e => e.GenerationTokensPerSecond).DefaultIfEmpty(double.NaN).Max()))
+                .Where(x => !double.IsNaN(x.Tps) && x.Tps > 0)
+                .ToList();
+            if (measured.Count > 0)
+            {
+                var fastEnough = measured.Where(x => x.Tps >= MinUsableTokensPerSecond).ToList();
+                var best = fastEnough.Count > 0
+                    ? fastEnough.OrderByDescending(x => EffectiveScore(x.Candidate)!.Value).ThenByDescending(x => x.Tps).ThenBy(x => x.Candidate.Id, StringComparer.Ordinal).First()
+                    : measured.OrderByDescending(x => x.Tps).ThenBy(x => x.Candidate.Id, StringComparer.Ordinal).First();
+                string source = evidence.First(e => string.Equals(e.CandidateId, best.Candidate.Id, StringComparison.Ordinal)).Source;
+                QuantPlacementPlan measuredPlacement = !hasGpu ? QuantPlacementPlan.CpuOnly
+                    : best.Candidate.ResidentBytes <= gpuBudget ? QuantPlacementPlan.FullGpu : QuantPlacementPlan.GpuPlusRam;
+                string tpsText = best.Tps.ToString("0", CultureInfo.InvariantCulture);
+                string slowEn = fastEnough.Count > 0 ? string.Empty : " It is the fastest file measured, but still below " + MinUsableTokensPerSecond.ToString("0", CultureInfo.InvariantCulture) + " tokens/s: expect slow replies; a smaller model may suit this PC better.";
+                string slowIt = fastEnough.Count > 0 ? string.Empty : " È il file più veloce misurato, ma resta sotto " + MinUsableTokensPerSecond.ToString("0", CultureInfo.InvariantCulture) + " token/s: aspettati risposte lente; un modello più piccolo potrebbe adattarsi meglio a questo PC.";
+                bool belowDense = EffectiveScore(best.Candidate)!.Value < floor;
+                return new QuantDecision(QuantDecisionStatus.Selected, best.Candidate, measuredPlacement,
+                    Label(best.Candidate) + " chosen from a measurement on this PC: about " + tpsText + " tokens/s (" + source + ")." + slowEn + (belowDense ? LowBitNoteEn : string.Empty) + " You can pick another file.",
+                    Label(best.Candidate) + " scelto da una misura su questo PC: circa " + tpsText + " token/s (" + source + ")." + slowIt + (belowDense ? LowBitNoteIt : string.Empty) + " Puoi scegliere un altro file.",
+                    belowDense, false);
+            }
+        }
 
         // 3. Step-up on the GPU, with headroom required for each bigger class.
         if (hasGpu && gpuBudget > 0)
         {
             QuantCandidate? onGpu = aboveFloor
-                .Where(c => c.SizeBytes <= gpuBudget * HeadroomFraction(c, cpuOnly: false))
+                .Where(c => c.ResidentBytes <= gpuBudget * HeadroomFraction(c, cpuOnly: false))
                 .OrderByDescending(c => EffectiveScore(c)!.Value)
                 .ThenBy(c => c.SizeBytes)
                 .ThenBy(c => c.Id, StringComparer.Ordinal)
@@ -183,17 +248,17 @@ public static class QuantLadderPolicy
         {
             // CPU-only: highest quality up to Q5-class that leaves headroom, else the smallest file at/above the floor.
             spilled = aboveFloor
-                .Where(c => c.SizeBytes <= ramBudget * HeadroomFraction(c, cpuOnly: true))
+                .Where(c => c.ResidentBytes <= ramBudget * HeadroomFraction(c, cpuOnly: true))
                 .OrderByDescending(c => EffectiveScore(c)!.Value)
                 .ThenBy(c => c.SizeBytes)
                 .ThenBy(c => c.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
-            spilled ??= aboveFloor.Where(c => c.SizeBytes <= ramBudget)
+            spilled ??= aboveFloor.Where(c => c.ResidentBytes <= ramBudget)
                 .OrderBy(c => c.SizeBytes).ThenBy(c => c.Id, StringComparer.Ordinal).FirstOrDefault();
         }
         else
         {
-            spilled = aboveFloor.Where(c => c.SizeBytes <= overflowBudget)
+            spilled = aboveFloor.Where(c => c.ResidentBytes <= overflowBudget)
                 .OrderBy(c => c.SizeBytes).ThenBy(c => c.Id, StringComparer.Ordinal).FirstOrDefault();
         }
         if (spilled is not null)
@@ -214,6 +279,9 @@ public static class QuantLadderPolicy
     }
 
     /// <summary>Share of the device budget a file of this class may take. The floor class (below Q5) may use all of it.</summary>
+    private const string LowBitNoteEn = " This is below the 4-bit class used for dense models: for a Mixture-of-Experts model with a Dynamic file it is a deliberate trade for speed, but check important answers.";
+    private const string LowBitNoteIt = " È sotto la classe a 4 bit usata per i modelli densi: per un modello Mixture-of-Experts con file Dynamic è uno scambio voluto a favore della velocità, ma controlla le risposte importanti.";
+
     internal static double HeadroomFraction(QuantCandidate candidate, bool cpuOnly)
     {
         double bpw = NominalBitsPerWeight(candidate.Quantization) ?? 0;
@@ -255,6 +323,13 @@ public static class QuantLadderPolicy
                 break;
         }
 
+        if (pick.OnDemandBytes > 0)
+        {
+            whereEn += "; " + Gib(pick.OnDemandBytes) + " of it is a table read on demand from disk, so only " + Gib(pick.ResidentBytes) + " must be held in memory";
+            whereIt += "; " + Gib(pick.OnDemandBytes) + " sono una tabella letta su richiesta dal disco, quindi in memoria ne servono solo " + Gib(pick.ResidentBytes);
+        }
+        bool belowDense = (EffectiveScore(pick) ?? 0) < FloorScore(task);
+
         string whyEn = stepUp
             ? "there is spare memory, so a higher-precision file is used for better accuracy"
             : "it is the best balance of accuracy and speed for this PC; a bigger file would slow generation without much accuracy gain";
@@ -265,9 +340,9 @@ public static class QuantLadderPolicy
         string dynIt = dyn ? " È un file Unsloth Dynamic, che mantiene i livelli sensibili a precisione più alta." : IsImatrix(pick) ? " È stato creato con una importance matrix, che migliora l'accuratezza a pochi bit." : string.Empty;
 
         return new QuantDecision(QuantDecisionStatus.Selected, pick, placement,
-            label + " chosen for " + taskEn + ": " + whereEn + "; " + whyEn + "." + dynEn + " Quality never goes below " + floorName + " automatically. You can pick another file.",
-            label + " scelto per " + taskIt + ": " + whereIt + "; " + whyIt + "." + dynIt + " La qualità non scende mai sotto " + floorName + " in automatico. Puoi scegliere un altro file.",
-            false, false);
+            label + " chosen for " + taskEn + ": " + whereEn + "; " + whyEn + "." + dynEn + (belowDense ? LowBitNoteEn : string.Empty) + " Quality never goes below " + floorName + " automatically. You can pick another file.",
+            label + " scelto per " + taskIt + ": " + whereIt + "; " + whyIt + "." + dynIt + (belowDense ? LowBitNoteIt : string.Empty) + " La qualità non scende mai sotto " + floorName + " in automatico. Puoi scegliere un altro file.",
+            belowDense, false);
     }
 
     private static QuantDecision DescribeUserChoice(

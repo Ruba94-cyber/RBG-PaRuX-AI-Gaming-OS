@@ -1,4 +1,4 @@
-namespace PaRuX.Contracts;
+﻿namespace PaRuX.Contracts;
 
 // ---- In-app Model Manager: search Hugging Face for GGUF models, download with
 // ---- progress and a hard 700GB AI-storage-budget check before every download.
@@ -48,6 +48,11 @@ public sealed class ModelQuantChoice
     public long SizeBytes { get; set; }
     /// <summary>Repository paths of the parts, in index order.</summary>
     public List<string> FilePaths { get; set; } = new();
+    /// <summary>Published size of each part, in the same order as <see cref="FilePaths"/>; empty when not known.</summary>
+    public List<long> PartSizeBytes { get; set; } = new();
+    /// <summary>Published SHA-256 of each part (lower-case hex), same order; null entries when not published. A block whose hash is
+    /// identical in every quantisation of the model is quantisation-independent (for example an embedding table).</summary>
+    public List<string?> PartSha256 { get; set; } = new();
 }
 
 public sealed class ModelFileOption

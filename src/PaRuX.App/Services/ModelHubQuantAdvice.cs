@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using PaRuX.Contracts;
@@ -70,20 +70,59 @@ namespace PaRuX.Services
             return new QuantBudget(gpuFree, ramFree, DefaultReserveBytes, alreadyUsableBudget);
         }
 
+        private static readonly System.Text.RegularExpressions.Regex ActiveParamsName = new(
+            @"(^|[-_/ ])A\d+(\.\d+)?B([-_. ]|$)|moe", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        /// <summary>True for repositories that name their active parameters ("35B-A3B", "26B-A4B") or say MoE: the publisher's own words.</summary>
+        public static bool LooksLikeMixtureOfExperts(string? repoId) =>
+            !string.IsNullOrWhiteSpace(repoId) && ActiveParamsName.IsMatch(repoId);
+
+        /// <summary>
+        /// Per option, the bytes the runtime does not have to keep resident: parts that are byte-identical (same published SHA-256) in at
+        /// least three of the listed quantisations and at least 512 MiB. A block that does not change with the quantisation is a table
+        /// (embeddings, n-grams) the runtime reads by row from disk, not weights that must be held in memory to generate.
+        /// </summary>
+        internal static long[] OnDemandBytesPerOption(IReadOnlyList<ModelHubSplitSetPresentation.QuantChoiceOption> options)
+        {
+            const long MinBlock = 512L * MiB;
+            var sets = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var option in options)
+            {
+                ModelQuantChoice c = option.Choice;
+                foreach (string hash in c.PartSha256.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h!).Distinct(StringComparer.OrdinalIgnoreCase))
+                    sets[hash] = sets.TryGetValue(hash, out int n) ? n + 1 : 1;
+            }
+            var result = new long[options.Count];
+            for (int i = 0; i < options.Count; i++)
+            {
+                ModelQuantChoice c = options[i].Choice;
+                if (!c.IsSplit || c.PartSha256.Count != c.PartSizeBytes.Count) continue;
+                for (int part = 0; part < c.PartSha256.Count; part++)
+                    if (c.PartSha256[part] is { Length: > 0 } hash && sets.TryGetValue(hash, out int count) && count >= 3
+                        && c.PartSizeBytes[part] >= MinBlock)
+                        result[i] += c.PartSizeBytes[part];
+            }
+            return result;
+        }
+
         /// <param name="options">The listed files as built by <see cref="ModelHubSplitSetPresentation.BuildQuantChoiceOptions"/>.</param>
         /// <param name="pinnedSetName">Set name the user chose by hand, or null for the automatic choice.</param>
+        /// <param name="kind">Mixture-of-Experts models use the 3-bit Dynamic floor and may keep a quantisation-independent table on disk.</param>
+        /// <param name="evidence">Speeds measured on this PC for these options (by option index as a string); they decide before any estimate.</param>
         public static Advice Build(
             IReadOnlyList<ModelHubSplitSetPresentation.QuantChoiceOption> options,
-            RuntimeManagerHardwareStatus? hardware, QuantTask task, bool italian, string? pinnedSetName = null)
+            RuntimeManagerHardwareStatus? hardware, QuantTask task, bool italian, string? pinnedSetName = null,
+            QuantModelKind kind = QuantModelKind.Dense, IReadOnlyList<QuantEvidence>? evidence = null)
         {
             ArgumentNullException.ThrowIfNull(options);
             var candidates = new List<QuantCandidate>(options.Count);
+            long[] onDemand = OnDemandBytesPerOption(options);
             for (int i = 0; i < options.Count; i++)
             {
                 ModelQuantChoice c = options[i].Choice;
                 // The index is the identity: two files can share a quantisation label.
                 candidates.Add(new QuantCandidate(i.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    c.Quantization, c.SizeBytes, c.Complete, c.SetName));
+                    c.Quantization, c.SizeBytes, c.Complete, c.SetName, onDemand[i]));
             }
             string? pinnedId = null;
             if (pinnedSetName != null)
@@ -134,7 +173,7 @@ namespace PaRuX.Services
                 return new Advice(null, italian ? unknown.ReasonIt : unknown.ReasonEn, unknown);
             }
 
-            QuantDecision decision = QuantLadderPolicy.Decide(candidates, budget, task, pinnedId);
+            QuantDecision decision = QuantLadderPolicy.Decide(candidates, budget, task, pinnedId, kind, evidence);
             if (hardware.AcceleratorProfile is { AcceleratorEligible: true, SharedMemoryPrimary: true }
                 && decision.Placement == QuantPlacementPlan.CpuOnly)
             {

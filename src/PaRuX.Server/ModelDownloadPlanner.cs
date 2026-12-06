@@ -1,4 +1,4 @@
-using PaRuX.Contracts;
+﻿using PaRuX.Contracts;
 using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
@@ -119,7 +119,9 @@ public static class ModelDownloadPlanner
                 PartCount = group.PartCount,
                 Complete = group.Complete,
                 SizeBytes = group.TotalBytes,
-                FilePaths = group.Parts.Select(part => part.Path).ToList()
+                FilePaths = group.Parts.Select(part => part.Path).ToList(),
+                PartSizeBytes = group.Parts.Select(part => part.SizeBytes).ToList(),
+                PartSha256 = group.Parts.Select(part => part.Sha256).ToList()
             })
             .OrderBy(choice => choice.Quantization, StringComparer.Ordinal)
             .ThenBy(choice => choice.SetName, StringComparer.Ordinal)
