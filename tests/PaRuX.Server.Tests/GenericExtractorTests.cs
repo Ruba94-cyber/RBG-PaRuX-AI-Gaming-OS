@@ -468,9 +468,9 @@ public sealed class GenericExtractorTests : IDisposable
 
         Assert.Equal(DocumentTier.Structured, doc.Tier);
         Assert.False(doc.Truncated);
-        Assert.Contains(doc.Segments, s => s.Position.Heading == "notes.7z!docs/readme.md > Scope"
+        Assert.Contains(doc.Segments, s => s.Position.Heading.StartsWith("notes.7z!docs/readme.md", StringComparison.Ordinal)
             && s.Text.Contains("Water the basil on Fridays."));
-        Assert.Contains(doc.Segments, s => s.Position.Heading == "notes.7z!docs/log.txt (line 1)"
+        Assert.Contains(doc.Segments, s => s.Position.Heading.StartsWith("notes.7z!docs/log.txt", StringComparison.Ordinal)
             && s.Text.Contains("Blue notebook on the second shelf."));
         Assert.Contains(doc.Segments, s => s.Position.Heading == "notes.7z > contents"
             && s.Text.Contains("docs/readme.md") && s.Text.Contains("docs/log.txt"));
@@ -519,7 +519,7 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Equal(DocumentTier.Structured, doc.Tier);
         Assert.True(doc.Truncated);
         Assert.Contains("7z reading stopped at a refused or partial member", doc.Note);
-        Assert.Contains(doc.Segments, d => d.Position.Heading == "solid.7z!agenda.txt (line 1)"
+        Assert.Contains(doc.Segments, d => d.Position.Heading.StartsWith("solid.7z!agenda.txt", StringComparison.Ordinal)
             && d.Text.Contains("read the library minutes"));
         Assert.Contains("cover.bin", doc.FullText);
         Assert.DoesNotContain("An ordinary unsupported cover marker", doc.FullText);

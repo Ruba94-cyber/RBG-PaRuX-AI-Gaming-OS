@@ -97,12 +97,136 @@ internal sealed class ArchiveExtractor : StreamExtractor
         }
     }
 
-    public override void Read(Stream stream, string fileName, ExtractionSink sink)
+    private static readonly ArchiveWorkerSupervisor SolidSevenZipSupervisor = new();
+
+    internal static ExtractedDocument ExtractSevenZipBytesInWorker(ReadOnlyMemory<byte> archiveBytes, CancellationToken ct)
+    {
+        using var stream = new MemoryStream(archiveBytes.ToArray(), writable: false);
+        var sink = new ExtractionSink(new ExtractionLimits(), ct);
+        new ArchiveExtractor().ReadInternal(stream, "archive.7z", sink, inContainedWorker: true);
+        return sink.Build("archive.7z", CurrentName);
+    }
+
+    public override void Read(Stream stream, string fileName, ExtractionSink sink) =>
+        ReadInternal(stream, fileName, sink, inContainedWorker: false);
+
+    private void ReadInternal(Stream stream, string fileName, ExtractionSink sink, bool inContainedWorker)
     {
         if (sink.ArchiveDepth == 0 && sink.Prefix == null && sink.ArchiveMemberPath.IsDefaultOrEmpty &&
             stream.CanSeek && IsSmallZipCandidate(fileName, stream.Length) && TryReadLegacySlides(stream, fileName, sink))
             return;
+        if (!inContainedWorker && fileName.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) &&
+            TryHandleSolidSevenZipInContainedWorker(stream, fileName, sink))
+            return;
         ReadMembers(fileName, sink, visit => Walk(stream, fileName, sink, visit));
+    }
+
+    private static bool TryHandleSolidSevenZipInContainedWorker(Stream stream, string fileName, ExtractionSink sink)
+    {
+        if (!stream.CanSeek) return false;
+        long savedPos = stream.Position;
+        bool isSolid = false;
+        var headerEntries = new List<(string SafeName, long Size)>();
+        try
+        {
+            stream.Position = 0;
+            using IArchive archive = ArchiveFactory.OpenArchive(stream);
+            if (archive is not SevenZipArchive || !archive.IsSolid)
+            {
+                stream.Position = savedPos;
+                return false;
+            }
+            isSolid = true;
+            foreach (IArchiveEntry entry in archive.Entries)
+            {
+                if (entry.IsDirectory) continue;
+                string? safe = Normalize(entry.Key ?? "");
+                if (safe == null) continue;
+                if (headerEntries.Count < MaxListed)
+                    headerEntries.Add((safe, entry.Size));
+                else
+                    break;
+            }
+        }
+        catch (Exception)
+        {
+            stream.Position = savedPos;
+            return false;
+        }
+        if (!isSolid) return false;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            sink.Truncated = true;
+            sink.Note = Join(sink.Note, "Solid 7z archive requires Windows contained worker.");
+            return true;
+        }
+        if (stream.Length <= 0 || stream.Length > ArchiveWorkerRequest.MaxCompressedBytes)
+        {
+            sink.Truncated = true;
+            sink.Note = Join(sink.Note, "Solid 7z archive exceeds contained worker size limit.");
+            return true;
+        }
+
+        string? savedPrefix = sink.Prefix;
+        var savedMemberPath = sink.ArchiveMemberPath;
+        try
+        {
+            stream.Position = 0;
+            int length = checked((int)stream.Length);
+            ArchiveWorkerSupervisorResult result = Task.Run(() =>
+                SolidSevenZipSupervisor.RunFromSourceAsync(WindowsContainedArchiveWorkerLauncher.Shared, stream, length, sink.Ct))
+                .GetAwaiter().GetResult();
+            if (result.Status == ArchiveWorkerSupervisorStatus.Published)
+            {
+                var extractedMembers = new HashSet<string>(StringComparer.Ordinal);
+                foreach (ArchiveWorkerText record in result.Records)
+                {
+                    extractedMembers.Add(record.MemberPath.Member);
+                    sink.ArchiveMemberPath = record.MemberPath.NestedMember is { } nested
+                        ? [record.MemberPath.Member, nested]
+                        : [record.MemberPath.Member];
+                    sink.Prefix = record.MemberPath.NestedMember is { } n
+                        ? fileName + "!" + record.MemberPath.Member + "!" + n
+                        : fileName + "!" + record.MemberPath.Member;
+                    sink.Line(record.Text);
+                }
+                sink.Section(null);
+
+                bool truncated = result.WorkerStatus == ArchiveWorkerStatus.Truncated;
+                if (truncated)
+                {
+                    sink.Truncated = true;
+                    sink.Note = Join(sink.Note, "Archive: 7z reading stopped at a refused or partial member; later entries were not read.");
+                }
+
+                if (headerEntries.Count > 0)
+                {
+                    sink.ArchiveMemberPath = [];
+                    sink.Prefix = savedPrefix ?? fileName;
+                    sink.Section("contents");
+                    foreach ((string safe, long size) in headerEntries)
+                    {
+                        bool legacyPpt = Path.GetExtension(safe).Equals(".ppt", StringComparison.OrdinalIgnoreCase);
+                        sink.Line(legacyPpt || size < 0 ? safe : safe + " (" + size + " bytes)");
+                        if (truncated && !extractedMembers.Contains(safe))
+                            break;
+                    }
+                    sink.Section(null);
+                }
+            }
+            else
+            {
+                sink.Truncated = true;
+                sink.Note = Join(sink.Note, "Solid 7z archive could not be extracted in a contained worker.");
+            }
+        }
+        finally
+        {
+            sink.Prefix = savedPrefix;
+            sink.ArchiveMemberPath = savedMemberPath;
+        }
+        return true;
     }
 
     private static bool TryReadLegacySlides(Stream stream, string fileName, ExtractionSink sink)

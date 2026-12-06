@@ -21,6 +21,12 @@ using PaRuX.Server.Workflow;
 using PaRuX.Server.CapabilityProfiler;
 using PaRuX.Intelligence;
 
+if (args is ["--archive-worker"])
+{
+    Environment.ExitCode = await PaRuX.Server.Knowledge.ArchiveWorkerHost.RunAsync(CancellationToken.None);
+    return;
+}
+
 StartupTrace.Mark("main-entered");
 PaRuX.Contracts.CorporateNetworkGuard.ApplyIfCorporate();   // Corporate Lite: fail closed on any stray outbound HTTP
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
