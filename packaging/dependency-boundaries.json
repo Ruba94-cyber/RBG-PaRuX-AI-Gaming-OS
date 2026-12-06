@@ -26,7 +26,8 @@
       "SharpCompress": "0.50.4",
       "PdfPig": "0.1.16",
       "MonoTorrent": "3.0.2",
-      "System.Drawing.Common": "10.0.15"
+      "System.Drawing.Common": "10.0.15",
+      "LiteDB": "5.0.21"
     }
   },
   "vendored_license_files": [
