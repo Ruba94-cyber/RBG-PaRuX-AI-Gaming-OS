@@ -117,6 +117,8 @@ public static class RuntimeHardwareEndpointExtensions
                 TextLaunchTrace = shaped.TextLaunchTrace,
                 CorporateMemoryFallbackNotice = shaped.CorporateMemoryFallbackNotice,
                 CorporateMemoryFallbackNoticeIt = shaped.CorporateMemoryFallbackNoticeIt,
+                CorporateMemoryBusyNotice = shaped.CorporateMemoryBusyNotice,
+                CorporateMemoryBusyNoticeIt = shaped.CorporateMemoryBusyNoticeIt,
                 TextLoad = shaped.TextLoad,
                 GpuAdapters = gpu.Adapters,
                 GpuDedicatedVideoMemoryTotalBytes = gpu.TotalDedicatedVideoMemoryBytes,
@@ -173,6 +175,8 @@ public static class RuntimeHardwareEndpointExtensions
         TextLaunchTrace = status.TextLaunchTrace,
         CorporateMemoryFallbackNotice = status.CorporateMemoryFallbackNotice,
         CorporateMemoryFallbackNoticeIt = status.CorporateMemoryFallbackNoticeIt,
+        CorporateMemoryBusyNotice = status.CorporateMemoryBusyNotice,
+        CorporateMemoryBusyNoticeIt = status.CorporateMemoryBusyNoticeIt,
         TextLoad = status.TextLoad
     };
 

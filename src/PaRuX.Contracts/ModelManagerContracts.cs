@@ -854,6 +854,11 @@ public sealed class RuntimeManagerStatus
     public string? CorporateMemoryFallbackNotice { get; set; }
     /// <summary>Italian text of <see cref="CorporateMemoryFallbackNotice"/>.</summary>
     public string? CorporateMemoryFallbackNoticeIt { get; set; }
+    /// <summary>Corporate only, and only while the running model was admitted "busy": it fits only because Windows can page idle
+    /// programs out. English text; null otherwise. No program was closed and saved settings are unchanged.</summary>
+    public string? CorporateMemoryBusyNotice { get; set; }
+    /// <summary>Italian text of <see cref="CorporateMemoryBusyNotice"/>.</summary>
+    public string? CorporateMemoryBusyNoticeIt { get; set; }
     /// <summary>Observed offloaded layers / device memory from the running text runtime's own load log, with the requested
     /// <c>--gpu-layers</c> kept separate and labelled as a request. Null while no text runtime is resident.</summary>
     public RuntimeTextLoadReport? TextLoad { get; set; }

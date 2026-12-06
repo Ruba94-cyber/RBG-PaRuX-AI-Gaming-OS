@@ -156,6 +156,9 @@ public sealed class LocalAiProcessManager
     /// was applied. Empty before any start. Every speed statement in it is labelled unmeasured.
     /// </summary>
     public string LastLaunchPlanExplanation => _lastLaunchPlanExplanation;
+    private volatile bool _corporateBusyAdmission;
+    /// <summary>True while the resident Corporate text model was admitted "busy" (it fits only because Windows can page idle programs out).</summary>
+    internal bool CorporateBusyAdmission => _corporateBusyAdmission;
 
     private static string? _lastTextRequestedGpuLayers;
 
@@ -2280,6 +2283,8 @@ public sealed class LocalAiProcessManager
                 + "-token context (instead of 4096) to keep the selected model within the configured RAM limit."
             : string.Empty;
         if (result.Success && memory.Busy) contextNotice += " " + CorporateMemoryMessages.Busy;
+        // Keep the busy admission observable (runtime status) for as long as this model stays resident, not only in the load message.
+        _corporateBusyAdmission = result.Success && memory.Busy;
         if (result.Success && idleUnloadSeconds < CorporateIdleUnloadSeconds)
             contextNotice += " The CPU engine was configured to release its idle model after "
                 + idleUnloadSeconds + " seconds to reduce PaRuX RAM use between requests.";

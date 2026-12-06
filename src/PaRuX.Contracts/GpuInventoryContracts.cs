@@ -103,6 +103,11 @@ public sealed class RuntimeManagerHardwareStatus
     public string? CorporateMemoryFallbackNotice { get; set; }
     /// <summary>Italian text of <see cref="CorporateMemoryFallbackNotice"/>.</summary>
     public string? CorporateMemoryFallbackNoticeIt { get; set; }
+    /// <summary>Corporate memory notice (English) while the default model runs only because Windows can page idle programs out
+    /// ("busy" admission); null otherwise. Nothing was closed and saved settings are unchanged.</summary>
+    public string? CorporateMemoryBusyNotice { get; set; }
+    /// <summary>Italian text of <see cref="CorporateMemoryBusyNotice"/>.</summary>
+    public string? CorporateMemoryBusyNoticeIt { get; set; }
     /// <summary>Observed offload/VRAM report from the running text runtime's load log; the requested layer count is labelled as such.</summary>
     public RuntimeTextLoadReport? TextLoad { get; set; }
 

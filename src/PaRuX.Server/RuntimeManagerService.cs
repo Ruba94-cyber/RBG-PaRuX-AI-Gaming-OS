@@ -183,6 +183,11 @@ public sealed class RuntimeManagerService
             result.CorporateMemoryFallbackNotice = smallModelNotice.English;
             result.CorporateMemoryFallbackNoticeIt = smallModelNotice.Italian;
         }
+        if (textResident && CorporateMode.IsActive && _process.CorporateBusyAdmission)
+        {
+            result.CorporateMemoryBusyNotice = CorporateMemoryMessages.BusyEnglish;
+            result.CorporateMemoryBusyNoticeIt = CorporateMemoryMessages.BusyItalian;
+        }
         // Measure what the CURRENT Corporate profile allows without stealing
         // memory from Outlook/Teams or crediting PaRuX processes that are still
         // serving requests. This is a status observation, not the admission
@@ -335,6 +340,12 @@ public sealed class RuntimeManagerService
                 {
                     Severity = "info",
                     Message = status.CorporateMemoryFallbackNoticeIt + " / " + status.CorporateMemoryFallbackNotice
+                });
+            if (status.CorporateMemoryBusyNotice is not null)
+                issues.Add(new RuntimeDiagnosticIssue
+                {
+                    Severity = "info",
+                    Message = status.CorporateMemoryBusyNoticeIt + " / " + status.CorporateMemoryBusyNotice
                 });
             return new RuntimeDiagnosticsReport { Issues = issues, CheckedUtc = DateTime.UtcNow };
         }
