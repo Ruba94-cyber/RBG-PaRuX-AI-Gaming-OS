@@ -326,7 +326,7 @@ public sealed class CorporateGpuBackendTests : IDisposable
         Assert.Equal(1, samplesAfterFailure);
         Assert.True(IsVulkan(Assert.Single(launches))); // no second launch of any kind
         Assert.Contains("CPU fallback was not started", result.Message, StringComparison.Ordinal);
-        Assert.Contains(unknownAfterVulkan ? "could not be measured safely" : "Not enough free memory",
+        Assert.Contains(unknownAfterVulkan ? "could not be measured safely" : "Not enough available memory",
             result.Message, StringComparison.Ordinal);
         Assert.Contains(manager.LastTextLaunchTrace, line => line.Contains("Vulkan0: failed", StringComparison.Ordinal));
         Assert.Contains(manager.LastTextLaunchTrace, line => line == "Corporate CPU: not started (fresh memory admission failed)");

@@ -54,6 +54,9 @@ public sealed class MobileRuntimeDocumentEndpointTests : IClassFixture<ApiSecuri
         // Safety of the fixture: the module has isolated the data root from any real profile.
         string root = Path.GetFullPath(PaRuXDataRoot.Path);
         Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), root, StringComparison.OrdinalIgnoreCase);
+        PaRuX.Server.Knowledge.LocalFileProtection.RestrictToCurrentUser(root);
+        string inbox = Path.Combine(root, MobileRuntimeDocumentEndpoints.InboxFolderName);
+        if (Directory.Exists(inbox)) PaRuX.Server.Knowledge.LocalFileProtection.RestrictToCurrentUser(inbox);
         string fileName = "mobile-fixture-" + Guid.NewGuid().ToString("N") + ".txt";
         byte[] first = Encoding.UTF8.GetBytes("Inert first document for a temporary fixture.");
         byte[] second = Encoding.UTF8.GetBytes("Inert second document for a temporary fixture.");

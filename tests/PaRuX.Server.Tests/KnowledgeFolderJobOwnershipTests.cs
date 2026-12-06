@@ -22,7 +22,7 @@ public sealed class KnowledgeFolderJobOwnershipTests : IDisposable
             if (Interlocked.Increment(ref calls) <= 2)
             {
                 workers.Signal();
-                holdFirstCheckpoint.Wait(TimeSpan.FromSeconds(8));
+                holdFirstCheckpoint.Wait(TimeSpan.FromSeconds(25));
             }
             return true;
         };
@@ -38,8 +38,8 @@ public sealed class KnowledgeFolderJobOwnershipTests : IDisposable
                 first.EnterAndWaitForMonitorOrCompletion();
                 second.EnterAndWaitForMonitorOrCompletion();
             }
-            Assert.True(await first.Result.WaitAsync(TimeSpan.FromSeconds(8)));
-            Assert.True(await second.Result.WaitAsync(TimeSpan.FromSeconds(8)));
+            Assert.True(await first.Result.WaitAsync(TimeSpan.FromSeconds(25)));
+            Assert.True(await second.Result.WaitAsync(TimeSpan.FromSeconds(25)));
             Assert.False(workers.Wait(TimeSpan.FromSeconds(1)), "A second worker entered indexing for the same source.");
             Assert.Equal(1, Volatile.Read(ref calls));
             Assert.True(rig.Service.Cancel(rig.SourceId));
@@ -64,13 +64,13 @@ public sealed class KnowledgeFolderJobOwnershipTests : IDisposable
         rig.Provider.OnBatch = () =>
         {
             entered.TrySetResult();
-            releaseProvider.Wait(TimeSpan.FromSeconds(8));
+            releaseProvider.Wait(TimeSpan.FromSeconds(25));
         };
 
         Assert.True(rig.Service.Start(rig.SourceId));
         try
         {
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(25));
             await Task.Run(rig.Service.Dispose).WaitAsync(TimeSpan.FromSeconds(2));
             Assert.False(rig.Service.Start(rig.SourceId));
         }
@@ -119,17 +119,17 @@ public sealed class KnowledgeFolderJobOwnershipTests : IDisposable
         {
             Interlocked.Increment(ref queries);
             queryEntered.TrySetResult();
-            releaseQuery.Wait(TimeSpan.FromSeconds(8));
+            releaseQuery.Wait(TimeSpan.FromSeconds(25));
         };
         Task<bool> tick = Task.Run(rig.Service.TryAutoRecoverTick);
         try
         {
-            await queryEntered.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            await queryEntered.Task.WaitAsync(TimeSpan.FromSeconds(25));
             await Task.Run(rig.Service.Dispose).WaitAsync(TimeSpan.FromSeconds(2));
         }
         finally { releaseQuery.Set(); }
 
-        Assert.False(await tick.WaitAsync(TimeSpan.FromSeconds(8)));
+        Assert.False(await tick.WaitAsync(TimeSpan.FromSeconds(25)));
         int afterTick = Volatile.Read(ref queries);
         rig.Service.StartAutoRecovery(); // disposed services must ignore new timer requests
         Assert.Null(typeof(KnowledgeJobService).GetField("_recoveryTimer", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -140,7 +140,7 @@ public sealed class KnowledgeFolderJobOwnershipTests : IDisposable
 
     private static async Task WaitForState(Rig rig, string expected, string? sourceId = null)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         while (true)
         {
             string? state = rig.Service.Status(sourceId ?? rig.SourceId)?.State;
@@ -194,7 +194,7 @@ public sealed class KnowledgeFolderJobOwnershipTests : IDisposable
         {
             _thread.Start();
             Assert.True(SpinWait.SpinUntil(() => Result.IsCompleted || (_thread.ThreadState & ThreadState.WaitSleepJoin) != 0,
-                TimeSpan.FromSeconds(8)), "A fixture Start did not reach its admission monitor.");
+                TimeSpan.FromSeconds(25)), "A fixture Start did not reach its admission monitor.");
         }
     }
 

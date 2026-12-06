@@ -10,6 +10,11 @@ public sealed class MobileInboxPublicationTests : IDisposable
     private string Inbox => Path.Combine(_root, MobileRuntimeDocumentEndpoints.InboxFolderName);
     private string Staging => Path.Combine(_root, MobileRuntimeDocumentEndpoints.StagingFolderName);
 
+    public MobileInboxPublicationTests()
+    {
+        PaRuX.Server.Knowledge.LocalFileProtection.RestrictToCurrentUser(_root);
+    }
+
     [Theory]
     [InlineData("POST", "/api/v2/mobile/documents", true)]
     [InlineData("GET", "/api/v2/mobile/documents/inbox-id/status", true)]

@@ -58,10 +58,10 @@ public sealed class CorporateIdleRetrievalReclamationTests
         Assert.Contains("if (released > 0)", launch);
         Assert.Contains("CorporateRamSnapshot { get; set; } = ExecutionResourceGuard.TryGetSystemRamSnapshot", launch);
         Assert.Contains("ram = CorporateRamSnapshot()", launch);
-        Assert.Contains("results.All(candidate => candidate.HardwareCompatible != true)", router);
+        Assert.Contains("RoutingRetrievalMemoryRecovery.WaitForFreshFitAsync(", router);
         Assert.Contains("ReleaseIdleRetrievalModelsForMemoryPressure()", router);
         Assert.Contains("corporateRam = _runtimeManager.SampleCorporateAutoRam()", router);
-        Assert.Contains("candidate.HardwareCompatible = refreshed?.Compatible", router);
+        Assert.Contains("candidate.HardwareCompatible = ResolveCandidateCompatibility(candidate.IsCurrentlyLoaded, refreshed?.Compatible);", router);
         Assert.Contains("CorporateCpuMemoryPlanner.ForModel(model, ram, memoryCeiling)", launch);
         Assert.Contains("Task.Delay(TimeSpan.FromMilliseconds(150), ct)", launch);
         Assert.Contains("MayReclaimIdleRetrieval(CorporateMode.IsActive,\n                !_jobs.IsEmpty)", knowledge);
@@ -82,6 +82,6 @@ public sealed class CorporateIdleRetrievalReclamationTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln")))
             root = root.Parent;
         Assert.NotNull(root);
-        return File.ReadAllText(Path.Combine(new[] { root!.FullName }.Concat(relative).ToArray()));
+        return File.ReadAllText(Path.Combine(new[] { root!.FullName }.Concat(relative).ToArray())).Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 }
