@@ -1193,16 +1193,25 @@ public sealed class GameDownloadManager : IGamingResumable, IDisposable
         if (_nativeRecovery is null) return;
         try
         {
-            var items = _entries.Where(x => !GameDownloadStates.IsTerminal(x.State)
-                && x.ChosenTransport == _nativeTorrent
-                && x.Kind is GameDownloadKinds.Magnet or GameDownloadKinds.TorrentFile)
-                .Take(200)
-                .Select(x => new NativeTorrentRecoveryStore.Entry(
+            var items = new List<NativeTorrentRecoveryStore.Entry>();
+            foreach (GameDownloadJob x in _entries)
+            {
+                if (GameDownloadStates.IsTerminal(x.State)
+                    || x.ChosenTransport != _nativeTorrent
+                    || x.Kind is not (GameDownloadKinds.Magnet or GameDownloadKinds.TorrentFile))
+                {
+                    continue;
+                }
+                items.Add(new NativeTorrentRecoveryStore.Entry(
                     x.Id, x.Kind, x.Target, x.Source, x.FileName, x.Directory,
                     x.InfoHash ?? string.Empty, x.ExpectedSha256,
-                    x.Priority, x.CreatedUtc, x.BytesDone, x.TotalBytes))
-                .ToArray();
-            _nativeRecovery.Save(items);
+                    x.Priority, x.CreatedUtc, x.BytesDone, x.TotalBytes));
+                if (items.Count >= 200)
+                {
+                    break;
+                }
+            }
+            _nativeRecovery.Save(items.ToArray());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             InvalidDataException or InvalidOperationException or

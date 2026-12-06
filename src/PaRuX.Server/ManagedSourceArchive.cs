@@ -19,7 +19,7 @@ public static class ManagedSourceArchive
     {
         if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any()) return;
         PaRuX.Contracts.StoreEditionPolicy.RequireExecutableDownloads();
-        if (!SafeSlug(owner) || !SafeSlug(repository) || commitSha.Length != 40 || commitSha.Any(c => !Uri.IsHexDigit(c)))
+        if (!SafeSlug(owner) || !SafeSlug(repository) || !IsHexCommitSha(commitSha))
             throw new InvalidDataException("Managed source archive identity is invalid.");
 
         string parent = Path.GetDirectoryName(destination)
@@ -120,4 +120,14 @@ public static class ManagedSourceArchive
 
     private static bool SafeSlug(string value) => !string.IsNullOrWhiteSpace(value)
         && value.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.');
+
+    private static bool IsHexCommitSha(string sha)
+    {
+        if (sha.Length != 40) return false;
+        foreach (char c in sha)
+        {
+            if (!Uri.IsHexDigit(c)) return false;
+        }
+        return true;
+    }
 }

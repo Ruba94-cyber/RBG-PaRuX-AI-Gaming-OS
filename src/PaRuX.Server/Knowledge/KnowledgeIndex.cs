@@ -590,7 +590,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if ((attributes & FileAttributes.Directory) != 0)
             {
                 if (_options.ExcludedFolderNames.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
-                if (_options.ProtectedFolders.Any(f => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(f)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry)), StringComparison.OrdinalIgnoreCase)))
+                if (IsProtectedFolder(entry))
                 { policySkips.Add((Rel(root, entry), "Skipped: PaRuX's own data folder.")); continue; }
                 SensitiveFinding sensitiveDir = SensitivePathPolicy.EvaluateEntry(Rel(root, entry), true);
                 if (sensitiveDir.Verdict == SensitiveVerdict.Blocked) { policySkips.Add((Rel(root, entry), sensitiveDir.Reason ?? "Skipped by policy.")); continue; }
@@ -608,6 +608,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 if (!hiddenOrSystem) files.Add(entry);
             }
         }
+    }
+
+    private bool IsProtectedFolder(string entry)
+    {
+        string normalizedEntry = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry));
+        foreach (string f in _options.ProtectedFolders)
+        {
+            if (string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(f)), normalizedEntry, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private static string Rel(string root, string path) => Path.GetRelativePath(root, path);
@@ -866,7 +877,10 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
             {
                 IReadOnlyList<float[]?> v = _embedder.TryEmbedBatch(batch);
                 if (v.Count != batch.Count) v = batch.Select(_ => (float[]?)null).ToList();
-                result.AddRange(v.Select(x => x != null && x.Length == _embedder.Identity.Dimensions && x.All(float.IsFinite) ? x : null));
+                foreach (float[]? x in v)
+                {
+                    result.Add(x != null && x.Length == _embedder.Identity.Dimensions && x.All(float.IsFinite) ? x : null);
+                }
             }
             catch (Exception) { result.AddRange(batch.Select(_ => (float[]?)null)); }
         }
