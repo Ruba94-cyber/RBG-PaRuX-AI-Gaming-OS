@@ -1,4 +1,4 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace PaRuX.Contracts;
 
@@ -354,6 +354,9 @@ public sealed class RecommendedModel
     /// <summary>"text" | "comfyui" | "speech" | "onnx-retrieval".</summary>
     public string? RequiredBackend { get; set; }
     public bool IsFixedEngineModel { get; set; }
+    /// <summary>GGUF architecture of the recommended file (for example "qwen4exp"), when known. It lets the installed runtime be asked
+    /// whether it can load the family before anything is downloaded. Null for older entries.</summary>
+    public string? Architecture { get; set; }
 }
 
 /// <summary>

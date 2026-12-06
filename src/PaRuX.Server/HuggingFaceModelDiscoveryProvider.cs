@@ -1,4 +1,4 @@
-using System.Buffers;
+﻿using System.Buffers;
 using System.Net;
 using System.Text.Json;
 using PaRuX.Contracts;
@@ -170,6 +170,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             : new List<string>();
         string? license = ExtractLicense(root, tags);
         string? pipeline = ReadString(root, "pipeline_tag", 128);
+        string? architecture = root.TryGetProperty("gguf", out JsonElement ggufMeta) && ggufMeta.ValueKind == JsonValueKind.Object
+            ? ReadString(ggufMeta, "architecture", 64) : null;
+        if (architecture is not null && !System.Text.RegularExpressions.Regex.IsMatch(architecture, "^[a-z0-9][a-z0-9._-]{1,63}$")) architecture = null;
         if (required && (root.TryGetProperty("cardData", out JsonElement card) &&
                 (card.ValueKind != JsonValueKind.Object || !IsOptionalLicense(card))
             || !IsOptionalString(root, "pipeline_tag", 128)
@@ -205,7 +208,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 Key = ModelDiscoveryIdentity.Key(repoId, revision, path),
                 RepoId = repoId, Revision = revision, RepoFilePath = path,
                 PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repoId, revision, path),
-                DeclaredLicense = license, DeclaredPipelineTag = pipeline, DeclaredTags = tags.ToList(),
+                DeclaredLicense = license, DeclaredPipelineTag = pipeline, DeclaredArchitecture = architecture, DeclaredTags = tags.ToList(),
                 DeclaredSizeBytes = size, DeclaredSha256 = ModelDiscoveryIdentity.NormalizeSha256(oid)
             });
         }

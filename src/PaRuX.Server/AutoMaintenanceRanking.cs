@@ -1,4 +1,4 @@
-using PaRuX.Contracts;
+﻿using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -23,7 +23,7 @@ internal static class InstalledRuntimeResolver
         foreach ((string id, string backend) in Order)
         {
             ComponentStatus? c = components.FirstOrDefault(x => x.Id == id && x.Detected);
-            if (c is not null) return new ResolvedTextRuntime(backend, new InstalledRuntime(activeTag(backend), c.Ownership));
+            if (c is not null) return new ResolvedTextRuntime(backend, new InstalledRuntime(activeTag(backend), c.Ownership, c.Path));
         }
         return null;
     }
@@ -89,7 +89,8 @@ internal static class MaintenanceCandidateRanker
         foreach (var s in ranked)
         {
             ModelRuntimeAssessment rt = ModelRuntimeRequirements.Evaluate(
-                s.C.RepoId, null, runtime?.BuildTag, runtime?.Ownership ?? ComponentOwnership.SYSTEM_DETECTED);
+                s.C.RepoId, s.C.DeclaredArchitecture, runtime?.BuildTag, runtime?.Ownership ?? ComponentOwnership.SYSTEM_DETECTED,
+                runtime?.Directory);
             bool needsRuntime = rt.Verdict is RuntimeRequirementVerdict.NeedsRuntimeUpdate or RuntimeRequirementVerdict.NeedsUserAction;
             string reason = needsRuntime ? s.Reason + " Needs runtime update before use: " + rt.Message : s.Reason;
             result.Add(new MaintenanceProposal

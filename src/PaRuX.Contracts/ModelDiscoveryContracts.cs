@@ -1,4 +1,4 @@
-namespace PaRuX.Contracts;
+﻿namespace PaRuX.Contracts;
 
 /// <summary>Desktop-only explicit discovery input. Repository IDs are validated again by Core;
 /// publisher URLs, revisions, files and credentials are never client-selected here.</summary>
@@ -22,6 +22,9 @@ public sealed class ModelDiscoveryCandidate
     public string Disposition { get; set; } = "active";
     public string? DeclaredLicense { get; set; }
     public string? DeclaredPipelineTag { get; set; }
+    /// <summary>GGUF architecture name the publisher metadata declares (for example "qwen4exp"); untrusted, used only to ask the
+    /// installed runtime whether it can load the family. Null when not declared.</summary>
+    public string? DeclaredArchitecture { get; set; }
     public List<string> DeclaredTags { get; set; } = new();
     public long? DeclaredSizeBytes { get; set; }
     public string? DeclaredSha256 { get; set; }

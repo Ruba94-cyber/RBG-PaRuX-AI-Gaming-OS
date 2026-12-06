@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using PaRuX.Contracts;
 using PaRuX.Intelligence;
 
@@ -533,8 +533,8 @@ public static class FirstModelAdvisor
         FirstModelCandidate candidate, InstalledRuntime? runtime, bool isStoreEdition)
     {
         ModelRuntimeAssessment a = ModelRuntimeRequirements.Evaluate(
-            candidate.Model.HuggingFaceRepoId, null, runtime?.BuildTag,
-            runtime?.Ownership ?? ComponentOwnership.SYSTEM_DETECTED);
+            candidate.Model.HuggingFaceRepoId, candidate.Model.Architecture, runtime?.BuildTag,
+            runtime?.Ownership ?? ComponentOwnership.SYSTEM_DETECTED, runtime?.Directory);
         if (a.Verdict == RuntimeRequirementVerdict.NotApplicable) return candidate;
 
         candidate.RuntimeRequirementState = a.Verdict.ToString();

@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -11,7 +11,7 @@ namespace PaRuX.Server;
 public sealed record ModelRuntimeRequirement(string Architecture, Regex RepoPattern, int MinimumBuild, string Provenance, string DisplayName);
 
 /// <summary>The installed text runtime as far as a suitability check needs it.</summary>
-public sealed record InstalledRuntime(string? BuildTag, ComponentOwnership Ownership);
+public sealed record InstalledRuntime(string? BuildTag, ComponentOwnership Ownership, string? Directory = null);
 
 public enum RuntimeRequirementVerdict
 {
@@ -72,11 +72,28 @@ public static class ModelRuntimeRequirements
     }
 
     public static ModelRuntimeAssessment Evaluate(
-        string? repoId, string? architecture, string? installedBuildTag, ComponentOwnership ownership)
+        string? repoId, string? architecture, string? installedBuildTag, ComponentOwnership ownership,
+        string? runtimeDirectory = null)
     {
+        // The installed build itself is the best evidence: it lists every architecture it can load, so this works
+        // for model families that appear after this table was written.
+        RuntimeArchitectureSupport dynamic = LlamaRuntimeArchitectureSupport.Check(runtimeDirectory, architecture);
         ModelRuntimeRequirement? req = Find(repoId, architecture);
+        if (dynamic == RuntimeArchitectureSupport.Listed)
+            return new ModelRuntimeAssessment(RuntimeRequirementVerdict.Satisfied, string.Empty, false, req?.MinimumBuild,
+                "the installed runtime lists the " + architecture!.Trim() + " architecture");
         if (req is null)
-            return new ModelRuntimeAssessment(RuntimeRequirementVerdict.NotApplicable, string.Empty, false);
+        {
+            if (dynamic != RuntimeArchitectureSupport.NotListed)
+                return new ModelRuntimeAssessment(RuntimeRequirementVerdict.NotApplicable, string.Empty, false);
+            string provenance = "the " + architecture!.Trim() + " architecture is not listed in the installed runtime files";
+            string text = "This model family (" + architecture.Trim() + ") is newer than the installed llama.cpp runtime: it does not list that architecture, so the model cannot load. ";
+            return ownership == ComponentOwnership.PARUX_MANAGED
+                ? new ModelRuntimeAssessment(RuntimeRequirementVerdict.NeedsRuntimeUpdate,
+                    text + "PaRuX can propose updating its managed runtime; nothing changes until you approve it.", true, null, provenance)
+                : new ModelRuntimeAssessment(RuntimeRequirementVerdict.NeedsUserAction,
+                    text + "This runtime is not managed by PaRuX, so it will not be modified. Update it yourself or choose a PaRuX-managed runtime.", false, null, provenance);
+        }
 
         int? installed = TryParseBuild(installedBuildTag);
         if (installed is int have && have >= req.MinimumBuild)
