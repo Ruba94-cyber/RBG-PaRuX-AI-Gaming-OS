@@ -118,7 +118,13 @@ public sealed class ExternalProviderChatUiTests
             UiWait.For(() => Text(status).Contains("Fake server", StringComparison.Ordinal), "the backend is chosen", TimeSpan.FromSeconds(60));
 
             // The page is honest about what this does: a comparison target, not a redirect of chat.
-            var description = app.MainWindow.FindAllDescendants().FirstOrDefault(e => Text(e).Contains("comparison target for benchmarks", StringComparison.Ordinal));
+            // The page re-lays out after "Use"; poll instead of taking a single snapshot of the UIA tree.
+            AutomationElement? description = null;
+            UiWait.For(() =>
+            {
+                description = app.MainWindow.FindAllDescendants().FirstOrDefault(e => Text(e).Contains("comparison target for benchmarks", StringComparison.Ordinal));
+                return description != null;
+            }, "the comparison-target description", TimeSpan.FromSeconds(20));
             Assert.NotNull(description);
             Assert.Contains("Chat keeps using PaRuX's own local model", Text(description!), StringComparison.Ordinal);
 

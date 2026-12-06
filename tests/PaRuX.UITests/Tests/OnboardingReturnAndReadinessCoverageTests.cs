@@ -82,7 +82,11 @@ public sealed class OnboardingReturnAndReadinessCoverageTests
 
             var installButton = page.FirstModelInstallButton;
             Assert.NotNull(installButton);
-            Assert.Contains("in Model Hub", installButton.Name, StringComparison.OrdinalIgnoreCase);
+            // The recommended model is offered as "Get the recommended model"; any other candidate says it opens Model Hub.
+            Assert.True(
+                installButton.Name.Contains("Get the recommended model", StringComparison.OrdinalIgnoreCase)
+                || installButton.Name.Contains("in Model Hub", StringComparison.OrdinalIgnoreCase),
+                $"Unexpected first-model action label: {installButton.Name}");
 
             page.TriggerModelHubHandoff();
 
