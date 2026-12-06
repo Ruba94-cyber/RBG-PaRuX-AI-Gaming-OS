@@ -1,0 +1,20 @@
+# Archive-worker managed transport: cleanup and operation settlement
+
+PRX-RAG-ARCHIVE-DUPLEX-DRAIN is an internal prerequisite for PRX-RAG-008. The future-worker supervisor makes the
+managed request, reply and exit-observation lifetimes visible alongside the
+exact process lease. Process cleanup can start as soon as the attempt is
+cancelled or the transport fails. It does not itself settle an asynchronous
+managed operation. Reuse now requires both, as well as a drained cancellation
+dispatch, within the original deadline. A non-settled operation at the
+deadline permanently quarantines the instance. Its cancellation token stays
+valid until tracked work settles; a late completion does not reopen the gate.
+
+45 source-linked managed Linux cases passed in three network-disabled Release
+runs. All six added ordinary task-lifecycle controls failed against the
+previous code: request completion, output reading, and exit observation,
+each settling either before or after the cleanup deadline. Tests use inert
+streams and fake lease responses; no decoder, hostile data, network port,
+runtime installation or native process was started. The separate output-only
+admission retains its earlier lease policy. The production 7z path, real
+worker executable, native Job/AppContainer limits and Windows package
+validation are not completed by this change.

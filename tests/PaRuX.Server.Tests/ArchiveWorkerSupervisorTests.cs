@@ -298,6 +298,76 @@ public sealed class ArchiveWorkerSupervisorTests
         }
     }
 
+    [Theory]
+    [InlineData("request", true)]
+    [InlineData("request", false)]
+    [InlineData("reply", true)]
+    [InlineData("reply", false)]
+    [InlineData("exit", true)]
+    [InlineData("exit", false)]
+    public async Task Confirmed_process_cleanup_is_not_proof_that_managed_operations_have_ended(
+        string operation, bool settledBeforeDeadline)
+    {
+        using var caller = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleaned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stalledReply = new StalledSource();
+        var supervisor = new ArchiveWorkerSupervisor(TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(250));
+        byte[] reply = await OrdinaryReply();
+        Task<int> Hold() { entered.TrySetResult(); return release.Task; }
+        void Release()
+        {
+            release.TrySetResult(0);
+            stalledReply.Finish.TrySetResult(0);
+        }
+
+        var launcher = new InertLauncher((identity, handoff, work, _) =>
+        {
+            var lease = new InertLease(identity, reply, (stop, _) =>
+            {
+                Assert.True(stop);
+                Assert.True(work.IsCancellationRequested);
+                cleaned.TrySetResult();
+                return Task.CompletedTask;
+            }, finishRequest: operation == "request" ? _ => Hold() : null,
+                outputPipe: operation == "reply" ? stalledReply : null,
+                exit: operation == "exit" ? _ => Hold() : null);
+            Assert.True(handoff.TryTransfer(lease));
+            return Task.FromResult(ArchiveWorkerLaunchOutcome.Transferred);
+        });
+        var retry = new InertLauncher((_, _, _, _) => Task.FromResult(ArchiveWorkerLaunchOutcome.RefusedCleanly));
+        var pending = supervisor.RunAsync(launcher, Fixture, caller.Token);
+        try
+        {
+            await (operation == "reply" ? stalledReply.Entered.Task : entered.Task).WaitAsync(TestDeadline);
+            caller.Cancel();
+            await cleaned.Task.WaitAsync(TestDeadline);
+            if (settledBeforeDeadline)
+            {
+                Assert.False(pending.IsCompleted);
+                Assert.Equal(ArchiveWorkerSupervisorStatus.Rejected,
+                    (await supervisor.RunAsync(retry, Fixture, default)).Status);
+                Release();
+            }
+
+            var result = await pending.WaitAsync(TestDeadline);
+            Assert.Equal(settledBeforeDeadline ? ArchiveWorkerSupervisorStatus.Discarded
+                : ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed, result.Status);
+            Assert.Empty(result.Records);
+            Release();
+            var next = await supervisor.RunAsync(retry, Fixture, default);
+            Assert.Equal(settledBeforeDeadline ? ArchiveWorkerSupervisorStatus.Discarded
+                : ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed, next.Status);
+            Assert.Equal(settledBeforeDeadline ? 1 : 0, retry.Calls);
+        }
+        finally
+        {
+            Release();
+            await pending.WaitAsync(TestDeadline);
+        }
+    }
+
     [Fact]
     public async Task Cleanup_failure_discards_even_an_exact_complete_reply_and_blocks_another_launch()
     {
@@ -444,11 +514,12 @@ public sealed class ArchiveWorkerSupervisorTests
     }
 
     private sealed class InertLease(Guid identity, byte[] reply, Func<bool, CancellationToken, Task>? clean = null,
-        Func<CancellationToken, Task>? finishRequest = null, int exitCode = 0) : IArchiveWorkerDuplexLease
+        Func<CancellationToken, Task>? finishRequest = null, int exitCode = 0, Stream? outputPipe = null,
+        Func<CancellationToken, Task<int>>? exit = null) : IArchiveWorkerDuplexLease
     {
         private readonly InertWritePipe _request = new();
         public Guid Identity { get; } = identity;
-        public Stream Output { get; } = new MemoryStream(reply, writable: false);
+        public Stream Output { get; } = outputPipe ?? new MemoryStream(reply, writable: false);
         public Stream Request => _request;
         internal byte[] RequestBytes => _request.Bytes;
         internal int CleanupCalls { get; private set; }
@@ -461,7 +532,7 @@ public sealed class ArchiveWorkerSupervisorTests
             CompletedRequest = true;
         }
 
-        public Task<int> WaitForExitAsync(CancellationToken cancellationToken) => Task.FromResult(exitCode);
+        public Task<int> WaitForExitAsync(CancellationToken cancellationToken) => exit?.Invoke(cancellationToken) ?? Task.FromResult(exitCode);
 
         public async Task StopAndDisposeAsync(bool stop, CancellationToken cancellationToken)
         {

@@ -64,7 +64,8 @@ internal sealed class ArchiveWorkerAdmission
             work.CancelAfter(_workTimeout);
             try
             {
-                (output, cleanExit) = await ReadAndConfirmExitAsync(lease, work.Token).ConfigureAwait(false);
+                (output, cleanExit) = await ObserveAsync(ReadAndConfirmExitAsync(lease, work.Token), work.Token)
+                    .ConfigureAwait(false);
             }
             catch (Exception ex) when (IsTransportFailure(ex))
             {
@@ -96,19 +97,18 @@ internal sealed class ArchiveWorkerAdmission
     }
 
     // Transport-only adapter: the managed supervisor owns the absolute deadline, request side
-    // and exact-lease cleanup. The standalone entrance above retains its own lease/gate contract.
+    // and exact-lease cleanup. Do not mask incomplete I/O with an inner WaitAsync:
+    // owners bound their waits separately and can track when the transport actually ends.
     internal static async Task<(ArchiveWorkerOutput? Output, bool CleanExit)> ReadAndConfirmExitAsync(
         IArchiveWorkerLease lease, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Stream pipe = lease.Output;
         if (!pipe.CanRead || pipe.CanWrite) return (null, false);
-        ArchiveWorkerOutput output = await ObserveAsync(ArchiveWorkerProtocol.ReadAsync(pipe, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
+        ArchiveWorkerOutput output = await ArchiveWorkerProtocol.ReadAsync(pipe, cancellationToken).ConfigureAwait(false);
         // Consume output first; EOF alone is never proof of process exit.
         cancellationToken.ThrowIfCancellationRequested();
-        int exitCode = await ObserveAsync(lease.WaitForExitAsync(cancellationToken), cancellationToken)
-            .ConfigureAwait(false);
+        int exitCode = await lease.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return (output, exitCode == 0);
     }

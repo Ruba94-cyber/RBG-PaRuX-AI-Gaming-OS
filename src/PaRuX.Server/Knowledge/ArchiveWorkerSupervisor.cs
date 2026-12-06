@@ -85,6 +85,8 @@ internal sealed class ArchiveWorkerSupervisor
     {
         private readonly CancellationTokenSource _source = CancellationTokenSource.CreateLinkedTokenSource(deadline, caller);
         private Task? _dispatch;
+        private Task? _transport;
+        private Task? _drain;
 
         internal CancellationToken Token => _source.Token;
         internal bool IsCancellationRequested => _source.IsCancellationRequested;
@@ -98,28 +100,47 @@ internal sealed class ArchiveWorkerSupervisor
             ObserveLateFault(_dispatch);
         }
 
-        internal async Task<bool> IsDispatchDrainedAsync(CancellationToken deadlineToken)
+        internal void TrackTransport(Task transport) => _transport = transport;
+
+        private Task Drain => _drain ??= (_dispatch, _transport) switch
         {
-            if (_dispatch is not { } dispatch) return true;
-            try { await dispatch.WaitAsync(deadlineToken).ConfigureAwait(false); }
+            (null, null) => Task.CompletedTask,
+            ({ } dispatch, null) => dispatch,
+            (null, { } transport) => transport,
+            ({ } dispatch, { } transport) => Task.WhenAll(dispatch, transport)
+        };
+
+        internal async Task<bool> IsDrainedAsync(CancellationToken deadlineToken)
+        {
+            Task drain = Drain;
+            try { await drain.WaitAsync(deadlineToken).ConfigureAwait(false); }
             catch (Exception)
             {
-                // A throwing callback is observed. A callback still running at
-                // the absolute deadline is different: keep this gate quarantined.
+                // A failed operation that ended is settled. A still-running
+                // callback or I/O operation retains the retired transport.
             }
-            return dispatch.IsCompleted && !deadlineToken.IsCancellationRequested;
+            return drain.IsCompleted && !deadlineToken.IsCancellationRequested;
         }
 
         public void Dispose()
         {
-            // A timed-out dispatch owns the source until its callbacks unwind.
-            // Neither waiting for them here nor disposing concurrently is safe.
-            if (_dispatch is { IsCompleted: false } pending)
+            Task drain = Drain;
+            if (drain.IsCompleted)
             {
-                _ = pending.ContinueWith(static (_, source) => ((CancellationTokenSource)source!).Dispose(),
-                    _source, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                _ = drain.Exception;
+                _source.Dispose();
             }
-            else _source.Dispose();
+            else
+            {
+                // A quarantined transport may still hold the token or request.
+                // Keep its source alive without blocking the supervisor; the
+                // quarantine is permanent even after this disposal runs.
+                _ = drain.ContinueWith(static (settled, source) =>
+                {
+                    _ = settled.Exception;
+                    ((CancellationTokenSource)source!).Dispose();
+                }, _source, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
         }
     }
 
@@ -212,7 +233,7 @@ internal sealed class ArchiveWorkerSupervisor
                 if (outcome == ArchiveWorkerLaunchOutcome.Transferred && owned is not null &&
                     owned.Identity == identity && !work.IsCancellationRequested)
                 {
-                    (output, cleanExit) = await ExchangeAsync(owned, requestBytes, work.Token)
+                    (output, cleanExit) = await ExchangeAsync(owned, requestBytes, work)
                         .ConfigureAwait(false);
                     completedWork = !work.IsCancellationRequested;
                 }
@@ -234,8 +255,8 @@ internal sealed class ArchiveWorkerSupervisor
             // The closed handoff means any newly discovered lease is still launcher-owned.
             if (outcome == ArchiveWorkerLaunchOutcome.Unconfirmed)
                 outcome = await ObserveLaunchAsync(launch, deadline.Token).ConfigureAwait(false);
-            bool dispatchDrained = await work.IsDispatchDrainedAsync(deadline.Token).ConfigureAwait(false);
-            safeToRelease = !deadline.IsCancellationRequested && cleaned && dispatchDrained &&
+            bool transportDrained = await work.IsDrainedAsync(deadline.Token).ConfigureAwait(false);
+            safeToRelease = !deadline.IsCancellationRequested && cleaned && transportDrained &&
                 (owned is null ? outcome == ArchiveWorkerLaunchOutcome.RefusedCleanly
                     : outcome == ArchiveWorkerLaunchOutcome.Transferred);
             if (!safeToRelease) return Unconfirmed;
@@ -280,10 +301,12 @@ internal sealed class ArchiveWorkerSupervisor
     }
 
     private static async Task<(ArchiveWorkerOutput? Output, bool CleanExit)> ExchangeAsync(
-        IArchiveWorkerDuplexLease lease, ReadOnlyMemory<byte> bytes, CancellationToken work)
+        IArchiveWorkerDuplexLease lease, ReadOnlyMemory<byte> bytes, WorkCancellation owner)
     {
+        CancellationToken work = owner.Token;
         Task send = SendRequestAsync(lease, bytes, work);
         Task<(ArchiveWorkerOutput?, bool)> receive = ArchiveWorkerAdmission.ReadAndConfirmExitAsync(lease, work);
+        owner.TrackTransport(Task.WhenAll(send, receive));
         try
         {
             // Read output concurrently with writing the request; neither pipe can hold up the
