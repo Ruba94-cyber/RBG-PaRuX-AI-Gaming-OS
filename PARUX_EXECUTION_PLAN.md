@@ -18,7 +18,7 @@ A mock, a simulator, a skipped test or a compile-only change is never DONE; a si
 **PARTIAL — active software gaps; PHYSICAL_PC_ACCEPTANCE_REQUIRED**
 
 - **Published:** `v4.10.0` (signed). It certifies nothing about later `main` commits.
-- **In progress:** 4.11.0 candidate. Nothing is signed, tagged or published for it. No candidate-wide evidence exists
+- **In progress:** 5.0.0 candidate (owner, 2026-12-06: move to 5.0.0 if appropriate; adopted because the changes since 4.10.0 are broad). Nothing is signed, tagged or published for it. No candidate-wide evidence exists
   yet: every gate below must be re-run on the exact final clean commit.
 - **Reference PC for real evidence:** Windows 11, RTX 5080 16 GB + Radeon 780M, 26 GB RAM, USB4, one physical HID
   controller, Playnite with the Aniki ReMake theme (AnikiHelper not on disk). No Windows Sandbox/Hyper-V (Home edition),
@@ -130,16 +130,28 @@ Re-check each against current code before working on it; the archive entry has t
 - Abliteration of models: legal review first, no implementation before it.
 - Platform scope not started: Linux/macOS, physical 2+ GPU training host.
 
-### 6. Owner decisions pending (work stops at these; do not decide silently)
+### 6. Owner decisions (work stops at the pending ones; do not decide silently)
 
-1. Corporate low-memory behaviour: automatic fall-back to the small bundled model, or admit the default model "busy"
-   with a visible notice (see section 2).
+**Decided 2026-12-06 (owner, in session):**
+- Corporate low-memory: admit the default model "busy" with a visible notice; do not fall back automatically. The
+  acceptance stage must therefore require chat 200 **and** an explicit user-visible busy notice, and must still require the
+  small-model fall-back path to work when the planner actually refuses (e.g. commit exhaustion). Code and
+  `tests/corporate/measure-corporate-lite.ps1` follow this.
+- Target version is 5.0.0 (not 4.11.0). `v4.10.0` is the published baseline for the MSI upgrade test.
+- Goal-driven automation live probe may read public pages only from `all3dp.com`, `hackaday.com`, `www.printables.com`
+  and `www.tomshardware.com`; Internet is switched on only inside the isolated probe server. Drafting never publishes.
+- MSI lifecycle may run on the reference PC with a prior copy of the PaRuX local data folder and a full uninstall at the
+  end; Playnite, HidHide and other user-managed components are never touched.
+- Gaming benchmark game: chosen by the assistant from the Playnite library and announced before it is launched.
+
+**Still pending:**
+
 2. The five owner decisions of `docs/GAMING_REMOVAL_MAP_2026-11-22.md` (native Gaming/Console removal steps) and whether
    any SUPERSEDED native-library item should return.
 3. Connectors UAI-08…UAI-19: cloud accounts versus local-first.
 4. Which public hosts the owner approves as default research sources for goal-driven automation, and the scope of
    anything outward-facing (drafting never authorises publishing).
-5. Tagging and publishing 4.11.0 (needs explicit confirmation in the session).
+5. Tagging and publishing 5.0.0 (needs explicit confirmation in the session).
 
 ## Active competitive-gap backlog — 2026-09-10
 
@@ -265,7 +277,7 @@ Then execute the produced binaries and acceptance matrix on that same PC. The ru
 
 Promote the reference status to `REFERENCE_VERIFIED` only when the active software backlog and all applicable acceptance rows are closed with evidence for the exact candidate commit/configuration. An explicitly unsupported hardware profile is not a passed profile, and publication credentials are assessed separately. Until those conditions are met, retain an honest PARTIAL/BLOCKED-EXTERNAL item status and **PHYSICAL_PC_ACCEPTANCE_REQUIRED** for the remaining Windows acceptance; do not restore the blanket software-complete conclusion from historical text or descriptor tests.
 
-## Release 4.11.0 runbook
+## Release 5.0.0 runbook
 
 Not started for publication. Follow this order and stop at the first failing gate.
 

@@ -796,7 +796,14 @@ while (-not (Test-Path '$hogStop')) { Start-Sleep -Milliseconds 500 }
         $serverPids2 = @(& $ours | Where-Object { $_.ProcessName -like "llama-server*" } | ForEach-Object { $_.Id })
         $stage.second_chat_http_status = $r2.Status
         $stage.llama_server_reused = [bool]($serverPids1.Count -gt 0 -and (($serverPids1 -join ",") -eq ($serverPids2 -join ",")))
-        $stage.pass = [bool]($r.Status -eq 200 -and $stage.active_model -like "Qwen3-0.6B*" -and $stage.fallback_notice_en -like "Not enough memory for*" -and $stage.fallback_notice_it -like "Memoria insufficiente per*" -and $r2.Status -eq 200 -and $stage.llama_server_reused)
+        # Owner decision 2026-12-06: under pressure the default model may run "busy" with a visible notice, OR the planner
+        # refuses it and the small bundled model answers with its own notice. Either is a PASS only with its notice visible.
+        $stage.busy_notice_visible = [bool]($st.Text -match 'Your PC is busy|Il PC (è|è) molto occupato')
+        $stage.runtime_status_fields = if ($st.Json) { (@($st.Json.PSObject.Properties.Name) -join ',') } else { '' }
+        $fallbackPass = [bool]($stage.active_model -like "Qwen3-0.6B*" -and $stage.fallback_notice_en -like "Not enough memory for*" -and $stage.fallback_notice_it -like "Memoria insufficiente per*")
+        $busyPass = [bool]($stage.active_model -like "Qwen3-4B*" -and $stage.busy_notice_visible)
+        $stage.mode = if ($fallbackPass) { "small-model-fallback" } elseif ($busyPass) { "default-model-busy-notice" } elseif ($stage.active_model -like "Qwen3-4B*") { "default-model-without-notice" } else { "other" }
+        $stage.pass = [bool]($r.Status -eq 200 -and ($fallbackPass -or $busyPass) -and $r2.Status -eq 200 -and $stage.llama_server_reused)
     } catch { $stage.error = $_.Exception.Message; $stage.pass = $false }
     finally {
         try { "stop" | Set-Content $hogStop; if ($hog) { $null = $hog.WaitForExit(15000); if (-not $hog.HasExited) { $hog.Kill() } } } catch {}
