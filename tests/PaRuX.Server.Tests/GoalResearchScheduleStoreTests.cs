@@ -34,6 +34,25 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
     }
 
     [Fact]
+    public void Unwired_draft_cannot_be_enabled_by_desktop_or_phone_or_claimed_as_collection()
+    {
+        string revision = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
+            new(1, "Private draft goal", 3), true).Revision;
+        var store = Open();
+        Assert.Throws<InvalidGoalResearchRequestException>(() => store.SetEnabled(revision, true));
+        Assert.Null(store.Read(revision));
+        string device = Guid.NewGuid().ToString("N");
+        store.SetPhoneGrant(revision, device, default);
+        Assert.Throws<InvalidGoalResearchRequestException>(() => store.SetEnabledFromPhone(revision, device, true, default));
+        var state = store.Read(revision)! with { Enabled = true, NextDueUtc = _clock.Now.AddMinutes(-1) };
+        string path = Path.Combine(ScheduleDirectory, revision + ".json");
+        string bytes = System.Text.Json.JsonSerializer.Serialize(state);
+        File.WriteAllText(path, bytes);
+        Assert.Null(store.TryClaim(revision));
+        Assert.Equal(bytes, File.ReadAllText(path));
+    }
+
+    [Fact]
     public void First_due_time_is_inclusive_and_retrying_enable_does_not_defer_it()
     {
         var revision = Approve().Revision;

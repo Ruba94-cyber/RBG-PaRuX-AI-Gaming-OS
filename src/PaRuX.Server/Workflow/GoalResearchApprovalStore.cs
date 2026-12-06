@@ -10,7 +10,7 @@ internal sealed class GoalResearchApprovalStore
 {
     internal const int MinIntervalMinutes = 60;
     internal const int MaxIntervalMinutes = 30 * 24 * 60;
-    private const int MaximumReceiptBytes = 8192;
+    private const int MaximumReceiptBytes = 16_384;
     internal const int MaximumApprovals = 64;
     private readonly string _directory;
     private readonly object _gate = new();
@@ -18,25 +18,44 @@ internal sealed class GoalResearchApprovalStore
     public GoalResearchApprovalStore() : this(Path.Combine(ServerState.StateDirectory, "goal-research-approvals")) { }
     internal GoalResearchApprovalStore(string directory) => _directory = Path.GetFullPath(directory);
 
-    internal GoalResearchScopeApproval Approve(ApproveGoalResearchScopeRequest? request)
+    // Only the private server-side receipt carries the goal. The existing public-scope
+    // projection is shared with the page collector and paired-phone routes.
+    private sealed record StoredApproval(string Revision, GoalResearchScope Scope, int IntervalMinutes,
+        DateTimeOffset ApprovedUtc, GoalResearchDraftRecipe? Recipe = null)
+    {
+        internal GoalResearchScopeApproval ToPublicScope() => new(Revision, Scope, IntervalMinutes, ApprovedUtc);
+    }
+
+    internal GoalResearchScopeApproval Approve(ApproveGoalResearchScopeRequest? request) =>
+        ApproveCore(request, null).ToPublicScope();
+
+    internal GoalResearchScopeApproval ApproveDraft(ApproveGoalResearchScopeRequest? request,
+        GoalResearchDraftRecipe recipe, bool confirmLocalDraft)
+    {
+        if (!confirmLocalDraft)
+            throw new InvalidGoalResearchRequestException("Review the private goal and local-only draft before saving.");
+        return ApproveCore(request, ValidateRecipe(recipe)).ToPublicScope();
+    }
+
+    private StoredApproval ApproveCore(ApproveGoalResearchScopeRequest? request, GoalResearchDraftRecipe? recipe)
     {
         if (request is not { ConfirmStandingScope: true }
             || request.IntervalMinutes is < MinIntervalMinutes or > MaxIntervalMinutes)
             throw new InvalidGoalResearchRequestException("Confirm the standing source scope and an interval from one hour to thirty days.");
         GoalResearchScope scope = GoalResearchBatch.ValidateScope(request.Scope);
         int intervalMinutes = request.IntervalMinutes;
-        string revision = ComputeRevision(scope, intervalMinutes);
-        var approval = new GoalResearchScopeApproval(revision, scope, intervalMinutes, DateTimeOffset.UtcNow);
+        string revision = ComputeRevision(scope, intervalMinutes, recipe);
+        var approval = new StoredApproval(revision, scope, intervalMinutes, DateTimeOffset.UtcNow, recipe);
         string destination = ReceiptPath(revision);
         lock (_gate)
         {
-            var extant = Read(revision);
+            var extant = ReadStored(revision);
             if (extant is not null) return extant;
             Directory.CreateDirectory(_directory);
             if (!CheckDirectory()) throw InvalidReceipt();
             using var lease = AcquireLease();
             // The on-disk lease serializes the cap and create across Core instances.
-            extant = Read(revision);
+            extant = ReadStored(revision);
             if (extant is not null) return extant;
             if (Directory.EnumerateFiles(_directory, "*.json").Take(MaximumApprovals).Count() >= MaximumApprovals)
                 throw new InvalidOperationException("The saved approval limit was reached.");
@@ -47,7 +66,10 @@ internal sealed class GoalResearchApprovalStore
                 using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     owned = true;
-                    JsonSerializer.Serialize(stream, approval);
+                    byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(approval);
+                    if (bytes.Length > MaximumReceiptBytes)
+                        throw new InvalidGoalResearchRequestException("The approved scope and private goal are too large to store.");
+                    stream.Write(bytes);
                     stream.Flush(flushToDisk: true);
                 }
                 File.Move(temporary, destination, overwrite: false);
@@ -82,7 +104,11 @@ internal sealed class GoalResearchApprovalStore
         return files.Select(Path.GetFileNameWithoutExtension).OfType<string>().Where(IsRevision).ToArray();
     }
 
-    internal GoalResearchScopeApproval? Read(string revision)
+    internal GoalResearchScopeApproval? Read(string revision) => ReadStored(revision)?.ToPublicScope();
+
+    internal GoalResearchDraftRecipe? ReadDraftRecipe(string revision) => ReadStored(revision)?.Recipe;
+
+    private StoredApproval? ReadStored(string revision)
     {
         if (!IsRevision(revision))
             throw new InvalidGoalResearchRequestException("Invalid approval revision.");
@@ -102,12 +128,13 @@ internal sealed class GoalResearchApprovalStore
 
         try
         {
-            GoalResearchScopeApproval approval = JsonSerializer.Deserialize<GoalResearchScopeApproval>(bytes) ?? throw InvalidReceipt();
+            StoredApproval approval = JsonSerializer.Deserialize<StoredApproval>(bytes) ?? throw InvalidReceipt();
+            GoalResearchDraftRecipe? recipe = approval.Recipe is null ? null : ValidateRecipe(approval.Recipe);
             GoalResearchScope scope = GoalResearchBatch.ValidateScope(approval.Scope);
             if (approval.ApprovedUtc == default || approval.IntervalMinutes is < MinIntervalMinutes or > MaxIntervalMinutes
-                || revision != approval.Revision || revision != ComputeRevision(scope, approval.IntervalMinutes))
+                || revision != approval.Revision || revision != ComputeRevision(scope, approval.IntervalMinutes, recipe))
                 throw InvalidReceipt();
-            return approval with { Scope = scope };
+            return approval with { Scope = scope, Recipe = recipe };
         }
         catch (Exception ex) when (ex is JsonException or InvalidGoalResearchRequestException)
         { throw InvalidReceipt(); }
@@ -141,7 +168,38 @@ internal sealed class GoalResearchApprovalStore
     private static InvalidOperationException InvalidReceipt() =>
         new("The saved research approval could not be verified and was not changed.");
 
-    private static string ComputeRevision(GoalResearchScope scope, int intervalMinutes) =>
-        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new { Version = 1, Scope = scope, IntervalMinutes = intervalMinutes }))).ToLowerInvariant();
+    private static GoalResearchDraftRecipe ValidateRecipe(GoalResearchDraftRecipe? recipe)
+    {
+        if (recipe is null || recipe.Version != GoalResearchDraftRecipe.CurrentVersion
+            || string.IsNullOrWhiteSpace(recipe.PrivateGoal) || recipe.PrivateGoal.Length > 1024
+            || recipe.MaximumIdeas is < 1 or > 10
+            || recipe.PrivateGoal.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
+            throw new InvalidGoalResearchRequestException("Use a supported local draft with 1 to 10 ideas and a private goal up to 1024 characters.");
+        // Reject unpaired surrogates rather than collapsing distinct goals to replacement characters
+        // in JSON. Exact authored text, including whitespace, is bound by the approved revision.
+        for (int i = 0; i < recipe.PrivateGoal.Length; i++)
+        {
+            if (!char.IsSurrogate(recipe.PrivateGoal[i])) continue;
+            if (i + 1 >= recipe.PrivateGoal.Length || !char.IsSurrogatePair(recipe.PrivateGoal, i))
+                throw new InvalidGoalResearchRequestException("The private goal contains unsupported text.");
+            i++;
+        }
+        return recipe;
+    }
+
+    private static string ComputeRevision(GoalResearchScope scope, int intervalMinutes,
+        GoalResearchDraftRecipe? recipe)
+    {
+        // Preserve the exact digest format of existing collection-only approvals.
+        byte[] bytes = recipe is null
+            ? JsonSerializer.SerializeToUtf8Bytes(new { Version = 1, Scope = scope, IntervalMinutes = intervalMinutes })
+            : JsonSerializer.SerializeToUtf8Bytes(new { Version = 2, Scope = scope, IntervalMinutes = intervalMinutes, Recipe = recipe });
+        return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    }
+}
+
+/// <summary>Private input for a fixed read-only local drafting flow. It cannot grant permissions.</summary>
+internal sealed record GoalResearchDraftRecipe(int Version, string PrivateGoal, int MaximumIdeas)
+{
+    internal const int CurrentVersion = 1;
 }

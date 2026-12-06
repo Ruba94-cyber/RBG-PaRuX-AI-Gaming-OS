@@ -101,6 +101,8 @@ internal sealed class GoalResearchScheduleStore
         GoalResearchScheduleState state, bool enabled, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (enabled && _approvals.ReadDraftRecipe(approval.Revision) is not null)
+            throw new InvalidGoalResearchRequestException("Local drafting is not available in the scheduler yet.");
         if (state.Enabled == enabled) return state; // Retrying enable must not move the next due time.
         var changed = state with
         {
@@ -118,6 +120,9 @@ internal sealed class GoalResearchScheduleStore
             if (state is null) return null;
             var now = _clock.GetUtcNow();
             bool due = state.Enabled && state.NextDueUtc <= now;
+            // Do not mistake a different approval purpose for a collection-only run,
+            // even if an enabled state file is already present.
+            if (due && _approvals.ReadDraftRecipe(approval.Revision) is not null) return null;
             if (!due && state.ActiveRun is null) return null;
 
             // Unlike the short state lock, this separate lease stays open during the entire
