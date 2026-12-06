@@ -1,5 +1,15 @@
 # PaRuX execution plan
 
+## 2026-12-06 (evening) — 4.11.0 validation run on the reference PC (PARTIAL; NOT RELEASED)
+
+Source `44c32031` plus local commits (not pushed, no tag, nothing signed or published). Evidence is real unless marked.
+
+- **Full server xUnit (`verify-main-local -FullSuite -SandboxSmoke`)**: 19,900 passed / 1 failed / 68 skipped of 19,969; `focused` 909/0/6 and AppContainer smoke PASS. The one failure was a test race (live FileSystemWatcher event re-armed the fake-clock debounce; 3/40 in isolation), fixed in the test, 0/60 afterwards. **The full suite has not been re-run on the final candidate.**
+- **WinUI/FlaUI full suite**: first run used a stale 1 Dec Debug app (invalid). The harness needs the **Debug** app (test-only hooks), a `PaRuX.Server\` publish beside it (`robocopy src\PaRuX.Server\bin\Release\net10.0\win-x64` after `dotnet build -r win-x64 --self-contained true`) and `artifacts\xinput-shim` built by `scripts\build-xinput-shim.ps1`. Clean run: 308 pass / 21 fail / 3 skip of 332.
+- **Fixed from that run** (each re-run green): SYSTEM_DETECTED shown raw in onboarding Console components; provider credential form wrongly "dirty" on load (WinUI async TextChanged); real HID pad could never save a mapping (control characters in `NonRoamableId`; now canonicalised in `WindowsRawGamepadSource`; the store contract is unchanged); stale tests for hidden Cancel install, first-model label, provider description, Games install-stage navigation, NumberBox mapping, 20 wizard steps, shim DLL release, Resume flow.
+- **Real hardware on this PC**: physical HID controller attached - `RealDevicesAndGamesUiTests` 4/4 (detect, live view, guided mapping, display modes/HidHide read-only, driverless Xbox shim with real read/vibration/remove). RTX 5080 + Radeon 780M, USB4 present. Playnite installed with Aniki ReMake 3.6.0 selected (AnikiHelper not on disk); read-only probe: 19 importable games, 1 skipped.
+- **Still failing / open**: `SignInAppListUiTests` (Space and mouse click do not change the row checkbox; cause not found) and `ManualGameModInventoryUiTests` (focus return) - input/focus dependent, **unverified, not claimed as environment**. Not yet run: Corporate acceptance, 8 GB profile, MSI lifecycle/upgrade from 4.10.0, gaming <2% benchmark, real-model chat/RAG/automation, Android pairing, signing. Simulated results are never counted as PASS.
+
 ## 2026-12-06 — Handoff at owner-requested pause (NOT READY)
 
 Development and automated recovery are paused. This handoff reconciles the
