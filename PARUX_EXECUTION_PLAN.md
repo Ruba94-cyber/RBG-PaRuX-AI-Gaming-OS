@@ -99,12 +99,47 @@ build and acceptance; MSI build, signature and lifecycle (see section 4); `tools
 
 ### 4. Needs real evidence (code exists)
 
+**Goal-driven automation (PRX-AUTO-001…005, owner priority; section "Goal-driven Automations" below).** Unit/contract
+coverage exists (`GoalResearch*`, `GoalAutomationDraftTests`, `GoalModeV2VerifierTests`, in the full server suite). Live
+acceptance is **NOT RUN**: PRX-AUTO-004 (real public sources + local model: 3D-print trend research with ten ranked,
+sourced ideas when evidence supports them, then a second run producing social-post drafts that are never published),
+PRX-AUTO-002 (per-step real model routing, no cloud fallback), PRX-AUTO-003 (scheduled run, Stop, Gaming pause,
+interrupted-run recovery) and PRX-AUTO-005 (paired phone). Drafting must never authorise publishing.
+
+**Real local-model behaviour on the Standard edition (NOT RUN; Corporate chat/RAG passed on its own package).** Chat,
+document RAG with citations and abstention, and the coding agent with real models (Qwen3.5-4B / Qwen3-4B are on the
+reference PC): per-phase model choice, no silent cloud fallback, dated and de-duplicated sources, visible evidence and
+uncertainty, owner-approved scope, nothing published automatically. Measure first-token latency and tokens/s on the RTX 5080
+and on CPU, with and without the eGPU path where it applies.
+
 MSI install / upgrade from 4.10.0 / downgrade block / repair / uninstall on a clean PC; gaming regression < 2 % with and
 without PaRuX under identical conditions; HDR/VRR and TV display switching; eGPU behaviour including hot-unplug;
 sleep/resume; Android on a physical phone and the pairing path; managed corporate PC and the 8 GB profile; NPU/WinML;
 network capture proving no outbound traffic; same-hardware competitor comparisons for every performance claim.
 Evidence that cannot be produced because hardware is missing is recorded as NOT RUN with the exact remaining
 procedure; a simulator may be used to exercise code paths but is labelled SIMULATED and never promoted to PASS.
+
+### 5. Carried forward from the archive (checked 2026-12-06: not tracked in the gap register or matrix)
+
+Re-check each against current code before working on it; the archive entry has the original context.
+
+- Support apps (XOutput, pad bridge) are not stopped when Console ends unless `stopWithConsole` is set per app.
+- Opt-in Internet tunnel for paired phones: the named-tunnel token path was never run against a real Cloudflare account,
+  and the tunnel was never exercised from a physical phone or the Corporate package.
+- Xbox Game Bar: only the opt-in HKCU block exists; Win+G itself is not blocked.
+- Abliteration of models: legal review first, no implementation before it.
+- Platform scope not started: Linux/macOS, physical 2+ GPU training host.
+
+### 6. Owner decisions pending (work stops at these; do not decide silently)
+
+1. Corporate low-memory behaviour: automatic fall-back to the small bundled model, or admit the default model "busy"
+   with a visible notice (see section 2).
+2. The five owner decisions of `docs/GAMING_REMOVAL_MAP_2026-11-22.md` (native Gaming/Console removal steps) and whether
+   any SUPERSEDED native-library item should return.
+3. Connectors UAI-08…UAI-19: cloud accounts versus local-first.
+4. Which public hosts the owner approves as default research sources for goal-driven automation, and the scope of
+   anything outward-facing (drafting never authorises publishing).
+5. Tagging and publishing 4.11.0 (needs explicit confirmation in the session).
 
 ## Active competitive-gap backlog — 2026-09-10
 
