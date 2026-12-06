@@ -978,3 +978,9 @@ and [historical Windows runs](QA_EVIDENCE.md) for their separate scopes.
 - A private draft recipe can now be stored only with explicit source-scope and local-draft confirmation. The revision covers the exact private goal, fixed recipe version, idea limit, public query, domains, page limit and cadence. Existing collection-only revisions remain unchanged. Reading the collection projection does not expose the private goal.
 - Missing or edited recipe fields cannot turn a draft revision into a collection-only approval. The scheduler rejects enabling these drafts or claiming them as ordinary collection while local synthesis is not connected.
 - 98/98 focused source-linked Linux checks passed in five isolated runs; private approval/reload, legacy compatibility, invalid approvals, modified receipts and desktop/phone schedule refusal were tested. No new public endpoint, phone control or live local draft execution was verified.
+
+## 2026-12-06: local research drafts use only traceable excerpts
+
+- Added a two-stage internal draft pipeline. Extraction selects bounded, verbatim quotes from the exact collected excerpt. Synthesis receives only those validated quote rows with numbered identifiers, not the remaining page text or model-generated links. Each proposed idea needs at least one valid evidence ID and an explicit uncertainty note.
+- Invalid, missing or ambiguous citations, too many ideas, cancellation and unavailable models do not produce a draft. The pipeline does not establish whether an idea is factually correct or sources are independent; it ties suggestions to evidence for human review and never publishes.
+- 133/133 focused source-linked Linux checks passed in five isolated runs, including both real source paths compiled with runtime adapters and the two-stage pipeline tested with controlled model replies. The schedule, native model calls and Android draft display remain NOT RUN or not wired.
