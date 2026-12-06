@@ -20,26 +20,36 @@ def verify_method_branch_counts(report, covered, total):
     current_covered = current_total = 0
     # Coverlet also copies method lines into class-level summaries. Summing
     # both representations would double the denominator and numerator.
-    for line in report.iterfind("packages/package/classes/class/methods/method/lines/line"):
-        branch = line.get("branch", "").lower()
-        fraction = line.get("condition-coverage")
-        if branch == "false" and fraction is None:
-            continue
-        match = BRANCH_FRACTION.fullmatch(fraction or "")
-        if branch != "true" or match is None:
-            raise ValueError("invalid Cobertura method-level branch counts")
-        hit, count = map(int, match.groups())
-        if not 0 <= hit <= count or not 0 < count:
-            raise ValueError("invalid Cobertura method-level branch counts")
-        current_covered += hit
-        current_total += count
-        if current_covered > covered or current_total > total:
-            raise ValueError("Cobertura method-level branch counts do not match report totals")
+    inventory = []
+    for package in report.iterfind("packages/package"):
+        for cls in package.iterfind("classes/class"):
+            class_total = 0
+            for line in cls.iterfind("methods/method/lines/line"):
+                branch = line.get("branch", "").lower()
+                fraction = line.get("condition-coverage")
+                if branch == "false" and fraction is None:
+                    continue
+                match = BRANCH_FRACTION.fullmatch(fraction or "")
+                if branch != "true" or match is None:
+                    raise ValueError("invalid Cobertura method-level branch counts")
+                hit, count = map(int, match.groups())
+                if not 0 <= hit <= count or not 0 < count:
+                    raise ValueError("invalid Cobertura method-level branch counts")
+                class_total += count
+                current_covered += hit
+                current_total += count
+                if current_covered > covered or current_total > total:
+                    raise ValueError("Cobertura method-level branch counts do not match report totals")
+            if class_total:
+                inventory.append({"package": package.get("name", ""), "class": cls.get("name", ""),
+                                  "file": cls.get("filename", ""), "branches": class_total})
     if (current_covered, current_total) != (covered, total):
         raise ValueError("Cobertura method-level branch counts do not match report totals")
 
+    return inventory
 
-def evaluate(cobertura, minimum=90, *, require_branch_details=False):
+
+def evaluate(cobertura, minimum=90, *, require_branch_details=False, include_inventory=False):
     if type(minimum) is not int or not 1 <= minimum <= 100:
         raise ValueError("the threshold must be a whole percentage from 1 to 100")
     if len(cobertura) > 16 * 1024 * 1024:
@@ -60,15 +70,17 @@ def evaluate(cobertura, minimum=90, *, require_branch_details=False):
         raise ValueError("invalid Cobertura evidence") from error
     if not 0 < total or not 0 <= covered <= total:
         raise ValueError("invalid or empty branch denominator")
-    if require_branch_details:
-        verify_method_branch_counts(report, covered, total)
+    inventory = None
+    if require_branch_details or include_inventory:
+        inventory = verify_method_branch_counts(report, covered, total)
     # Report a lower bound at two decimals; never show the threshold for a
     # failure, or 100% for incomplete coverage. Use exact integer arithmetic.
     hundredths = covered * 10_000 // total
     return {
         "reportSha256": sha256(cobertura).hexdigest(),
         "scope": "numeric branch coverage only",
-        "branchDetails": "MATCHED METHOD COUNTS" if require_branch_details else "NOT CHECKED",
+        "branchDetails": "MATCHED METHOD COUNTS" if inventory is not None else "NOT CHECKED",
+        **({"branchInventory": inventory} if include_inventory else {}),
         "branchesCovered": covered,
         "branchesTotal": total,
         "percent": f"{hundredths // 100}.{hundredths % 100:02d}",
@@ -83,11 +95,13 @@ def main():
     parser.add_argument("--minimum", type=int, default=90)
     parser.add_argument("--require-branch-details", action="store_true",
                         help="Require Coverlet method lines to match the report counters")
+    parser.add_argument("--emit-inventory", action="store_true",
+                        help="Emit branch-bearing package/class/file rows for independent scope review")
     args = parser.parse_args()
     try:
         with args.cobertura.open("rb") as source:
             result = evaluate(source.read(16 * 1024 * 1024 + 1), args.minimum,
-                              require_branch_details=args.require_branch_details)
+                              require_branch_details=args.require_branch_details, include_inventory=args.emit_inventory)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

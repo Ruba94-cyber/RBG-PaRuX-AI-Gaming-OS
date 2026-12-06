@@ -46,18 +46,24 @@ def scope_for_fixture(ledger):
     ]}
 
 
+def branch_scope(total=10):
+    return {"scopeVersion": 1, "candidateCommit": SHA,
+            "classes": [{"package": "Fixture", "class": "Core", "file": "Core.cs", "branches": total}]}
+
+
 def evaluate(ledger):
     catalog = scope_for_fixture(ledger)
     record = ledger.get("criticalBranchCoverage")
     if record and type(record.get("covered")) is int and type(record.get("total")) is int:
         raw = coverage_fixture(record["covered"], record["total"])
         return evaluate_raw({**ledger, "criticalBranchCoverage": {**record, "reportSha256": hashlib.sha256(raw).hexdigest()}},
-                            catalog, raw)
+                            catalog, raw, branch_scope(record["total"]))
     return evaluate_raw(ledger, catalog)
 
 
 class ReadinessDashboardTests(unittest.TestCase):
-    def run_ledger_cli(self, content, catalog=None, expected_hash=None, coverage=coverage_fixture()):
+    def run_ledger_cli(self, content, catalog=None, expected_hash=None, coverage=coverage_fixture(),
+                       include_branch_scope=True, branch_scope_hash=None):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "ledger.json"
             path.write_text(content, encoding="utf-8")
@@ -72,6 +78,12 @@ class ReadinessDashboardTests(unittest.TestCase):
                 report = Path(tmp) / "coverage.xml"
                 report.write_bytes(coverage)
                 command.extend(["--critical-coverage-report", str(report)])
+                if include_branch_scope:
+                    branch = Path(tmp) / "branches.json"
+                    scope_bytes = json.dumps(branch_scope()).encode("utf-8")
+                    branch.write_bytes(scope_bytes)
+                    command.extend(["--critical-coverage-scope", str(branch), "--critical-coverage-scope-sha256",
+                                    branch_scope_hash or hashlib.sha256(scope_bytes).hexdigest()])
             return subprocess.run(command, capture_output=True, text=True, check=False)
 
     def test_frozen_ledger_cannot_certify_itself_without_catalog(self):
@@ -106,6 +118,44 @@ class ReadinessDashboardTests(unittest.TestCase):
         result = self.run_ledger_cli(encoded, changed, expected)
         self.assertEqual(2, result.returncode)
         self.assertIn("SHA-256 does not match", result.stderr)
+
+    def test_cli_requires_reviewed_class_scope_even_with_original_report(self):
+        ledger = complete()
+        result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger), include_branch_scope=False)
+        self.assertEqual(1, result.returncode, result.stderr)
+        verdict = json.loads(result.stdout)
+        self.assertEqual("NOT READY", verdict["releaseReadiness"])
+        self.assertEqual("NOT SUPPLIED", verdict["criticalBranchCoverage"]["scopeBinding"])
+
+    def test_cli_refuses_changed_branch_scope_bytes(self):
+        ledger = complete()
+        result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger), branch_scope_hash="0" * 64)
+        self.assertEqual(2, result.returncode)
+        self.assertIn("SHA-256 does not match", result.stderr)
+
+    def test_equivalent_counts_from_other_class_or_file_are_not_candidate_evidence(self):
+        ledger = complete()
+        for source, other in [(b'name="Fixture"', b'name="Another"'), (b'name="Core"', b'name="Different"'),
+                              (b'filename="Core.cs"', b'filename="Different.cs"')]:
+            data = coverage_fixture().replace(source, other)
+            ledger["criticalBranchCoverage"]["reportSha256"] = hashlib.sha256(data).hexdigest()
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "classes or denominators"):
+                evaluate_raw(ledger, scope_for_fixture(ledger), data, branch_scope())
+
+    def test_candidate_scope_cannot_drop_classes_or_change_per_class_denominators(self):
+        ledger = complete()
+        row = branch_scope()["classes"][0]
+        other = {**row, "class": "Additional", "branches": 1}
+        for rows, reason in [
+            ([{**row, "branches": 9}, other], "classes or denominators"),
+            ([{**row, "branches": 11}], "classes or denominators"),
+            ([row, row], "duplicate"),
+        ]:
+            with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, reason):
+                evaluate_raw(ledger, scope_for_fixture(ledger), coverage_fixture(), {**branch_scope(), "classes": rows})
+        with self.assertRaisesRegex(ValueError, "candidate commit"):
+            evaluate_raw(ledger, scope_for_fixture(ledger), coverage_fixture(),
+                         {**branch_scope(), "candidateCommit": "2" * 40})
 
     def test_cli_missing_original_report_blocks_candidate_coverage(self):
         ledger = complete()

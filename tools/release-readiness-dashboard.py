@@ -130,12 +130,28 @@ def critical_coverage(record, candidate):
         "evidence": evidence,
     }
 
-def candidate_coverage(record, candidate, coverage_bytes):
+def branch_inventory(rows):
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("critical coverage scope requires a nonempty class inventory")
+    result = {}
+    for item in rows:
+        if not isinstance(item, dict) or set(item) != {"package", "class", "file", "branches"}:
+            raise ValueError("invalid critical coverage scope row")
+        key = tuple(item[field] for field in ("package", "class", "file"))
+        branches = item["branches"]
+        if (any(not isinstance(value, str) or not value.strip() for value in key)
+                or key in result or type(branches) is not int or branches <= 0):
+            raise ValueError("invalid or duplicate critical coverage scope row")
+        result[key] = branches
+    return result
+
+
+def candidate_coverage(record, candidate, coverage_bytes, coverage_scope):
     """Credit candidate counts only when the exact original report was parsed."""
     computed = critical_coverage(record, candidate)
     if record is None:
-        if coverage_bytes is not None:
-            raise ValueError("coverage report supplied without a candidate coverage record")
+        if coverage_bytes is not None or coverage_scope is not None:
+            raise ValueError("coverage inputs supplied without a candidate coverage record")
         return computed
     if coverage_bytes is None:
         return {**computed, "status": "BLOCKED", "reportBinding": "NOT SUPPLIED"}
@@ -145,12 +161,22 @@ def candidate_coverage(record, candidate, coverage_bytes):
     if hashlib.sha256(coverage_bytes).hexdigest() != expected:
         raise ValueError("coverage report SHA-256 does not match the candidate ledger")
     checker = runpy.run_path(str(Path(__file__).with_name("validation-runs") / "check-branch-coverage.py"))
-    actual = checker["evaluate"](coverage_bytes, MINIMUM_CRITICAL_BRANCH_PERCENT, require_branch_details=True)
+    actual = checker["evaluate"](coverage_bytes, MINIMUM_CRITICAL_BRANCH_PERCENT, require_branch_details=True,
+                                 include_inventory=True)
     if (actual["branchesCovered"], actual["branchesTotal"]) != (computed["covered"], computed["total"]):
         raise ValueError("coverage report branch counts do not match the candidate ledger")
+    if coverage_scope is None:
+        return {**computed, "status": "BLOCKED", "reportBinding": "MATCHED SUPPLIED REPORT",
+                "scopeBinding": "NOT SUPPLIED"}
+    if (not isinstance(coverage_scope, dict) or set(coverage_scope) != {"scopeVersion", "candidateCommit", "classes"}
+            or type(coverage_scope["scopeVersion"]) is not int or coverage_scope["scopeVersion"] != 1
+            or coverage_scope["candidateCommit"] != candidate):
+        raise ValueError("reviewed critical coverage scope does not bind to the candidate commit")
+    if branch_inventory(coverage_scope["classes"]) != branch_inventory(actual["branchInventory"]):
+        raise ValueError("coverage report classes or denominators do not match the reviewed critical coverage scope")
     return {**computed, "status": actual["status"], "percent": float(actual["percent"]),
             "reportSha256": expected, "reportBinding": "MATCHED SUPPLIED REPORT",
-            "branchDetails": actual["branchDetails"]}
+            "scopeBinding": "MATCHED CLASS DENOMINATORS", "branchDetails": actual["branchDetails"]}
 
 
 
@@ -212,7 +238,7 @@ def reviewed_scope(catalog):
     return result
 
 
-def evaluate(ledger, catalog=None, coverage_bytes=None):
+def evaluate(ledger, catalog=None, coverage_bytes=None, coverage_scope=None):
     if not isinstance(ledger, dict):
         raise ValueError("evidence ledger must be an object")
     candidate = ledger.get("candidateCommit")
@@ -272,7 +298,7 @@ def evaluate(ledger, catalog=None, coverage_bytes=None):
     for gate, row in gates.items():
         row["verified"] = frozen and row["eligible"] > 0 and row["eligible"] == row["passed"]
     mandatory = gates["mandatory_tests"]
-    coverage = candidate_coverage(ledger.get("criticalBranchCoverage"), candidate, coverage_bytes)
+    coverage = candidate_coverage(ledger.get("criticalBranchCoverage"), candidate, coverage_bytes, coverage_scope)
     mandatory["verified"] = mandatory["verified"] and coverage["status"] == "PASS"
     # A pass rate among executed tests is not the fraction of all required tests executed.
     mandatory["executionPercent"] = percentage(mandatory["executed"], mandatory["eligible"]) if frozen else None
@@ -300,6 +326,8 @@ def main():
     parser.add_argument("--scope-catalog", type=Path, help="Separately reviewed check catalog for frozen scope")
     parser.add_argument("--scope-sha256", help="Approved lower-case SHA-256 of exact catalog bytes")
     parser.add_argument("--critical-coverage-report", type=Path, help="Original candidate Cobertura XML file")
+    parser.add_argument("--critical-coverage-scope", type=Path, help="Reviewed candidate branch-class inventory")
+    parser.add_argument("--critical-coverage-scope-sha256", help="Approved SHA-256 of exact coverage scope bytes")
     args = parser.parse_args()
     try:
         if (args.scope_catalog is None) != (args.scope_sha256 is None):
@@ -314,7 +342,15 @@ def main():
                 coverage_bytes = source.read(MAX_LEDGER_BYTES + 1)
             if len(coverage_bytes) > MAX_LEDGER_BYTES:
                 raise ValueError("coverage evidence exceeds 16 MiB")
-        dashboard = evaluate(ledger, catalog, coverage_bytes)
+        if (args.critical_coverage_scope is None) != (args.critical_coverage_scope_sha256 is None):
+            raise ValueError("reviewed critical coverage scope and SHA-256 must be supplied together")
+        if args.critical_coverage_scope_sha256 is not None and not SHA256.fullmatch(args.critical_coverage_scope_sha256):
+            raise ValueError("reviewed critical coverage scope SHA-256 must be 64 lower-case hexadecimal digits")
+        coverage_scope = (read_ledger(args.critical_coverage_scope, args.critical_coverage_scope_sha256)
+                          if args.critical_coverage_scope is not None else None)
+        dashboard = evaluate(ledger, catalog, coverage_bytes, coverage_scope)
+        if dashboard["criticalBranchCoverage"].get("scopeBinding") == "MATCHED CLASS DENOMINATORS":
+            dashboard["criticalBranchCoverage"]["reviewedScopeSha256"] = args.critical_coverage_scope_sha256
         if dashboard["scopeFrozen"]:
             dashboard["reviewedScopeSha256"] = args.scope_sha256
     except OSError:

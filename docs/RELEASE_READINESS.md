@@ -46,8 +46,18 @@ report blocks the gate; wrong bytes, invalid XML or mismatched branch counts are
 invalid evidence. Candidate validation also recounts the integer branch fractions
 from the individual method lines in the [pinned Coverlet reporter](https://github.com/coverlet-coverage/coverlet/blob/v10.1.0/src/coverlet.core/Reporters/CoberturaReporter.cs).
 A summary-only XML cannot satisfy the gate, even with matching bytes and totals.
-This checks internal consistency, not the authenticity of the producer or coverage
-scope. An exact ratio below 90% fails; rounding cannot pass it.
+The unchanged report must also match a separate, SHA-256-pinned critical
+branch scope for that candidate. Its version 1 JSON has `scopeVersion`,
+`candidateCommit`, and `classes`. Each class row is the exact Cobertura
+`package`, `class`, `file`, and positive integer `branches` denominator.
+To prepare a proposed inventory, run
+`python3 tools/validation-runs/check-branch-coverage.py coverage.cobertura.xml --emit-inventory`
+and review its `branchInventory` against the full intended critical scope
+before approval. An absent scope blocks the gate; missing, additional,
+duplicate or mismatched class rows cannot be credited. This verifies the
+reported class set and denominators, not producer authenticity or whether
+the independent review chose the right code. An exact ratio below 90%
+fails; rounding cannot pass it.
 The optional `linuxDiagnostics` section shows actual development runs with
 their own commits and counts. It does not fill candidate coverage, count
 toward candidate gates or certify a native result, even on the same SHA.
@@ -61,7 +71,9 @@ unreviewed or regenerated file at evaluation time):
 ```sh
 python3 tools/release-readiness-dashboard.py candidate-evidence.json \
   --scope-catalog reviewed-scope.json --scope-sha256 "$APPROVED_SCOPE_SHA256" \
-  --critical-coverage-report coverage.cobertura.xml
+  --critical-coverage-report coverage.cobertura.xml \
+  --critical-coverage-scope reviewed-branch-scope.json \
+  --critical-coverage-scope-sha256 "$APPROVED_BRANCH_SCOPE_SHA256"
 ```
 
 The version 1 catalog has a `scopeVersion` of 1 and a `checks` array. Every entry
