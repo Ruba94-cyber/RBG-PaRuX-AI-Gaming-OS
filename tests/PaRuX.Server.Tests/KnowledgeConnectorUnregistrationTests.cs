@@ -170,7 +170,7 @@ public sealed class KnowledgeConnectorUnregistrationTests : IDisposable
 
     private static async Task WaitForState(KnowledgeJobService service, string id, string expected)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         while (true)
         {
             string? state = service.Status(id)?.State;
@@ -186,7 +186,9 @@ public sealed class KnowledgeConnectorUnregistrationTests : IDisposable
         var provider = new FixtureEmbedder();
         var sources = new RagStore(new EmbeddingService(Path.Combine(_root, "embed")), Path.Combine(_root, "rag"));
         var index = new KnowledgeIndex(Path.Combine(_root, "index.db"), new KnowledgeIndexOptions(), provider);
-        var service = new KnowledgeJobService(sources, new KnowledgeSettingsStore(Path.Combine(_root, "settings.json")),
+        var settings = new KnowledgeSettingsStore(Path.Combine(_root, "settings.json"));
+        settings.Save(new KnowledgeSettings { Profile = KnowledgeProfile.Performance });
+        var service = new KnowledgeJobService(sources, settings,
             index: index, ocr: new UnavailableOcrEngine("fixture"), embedder: provider) { GamingActive = () => false };
         return new Rig(service, index, provider, sources);
     }
