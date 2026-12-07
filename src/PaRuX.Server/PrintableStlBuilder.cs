@@ -78,7 +78,9 @@ internal static class PrintableStlBuilder
         Vector3 size = max - min;
         if (size.Z <= 0) return (null, "the object is entirely below the bed");
         if (size.X > MaximumSizeMm + 1 || size.Y > MaximumSizeMm + 1 || size.Z > MaximumSizeMm + 1)
-            return (null, $"larger than {MaximumSizeMm} mm");
+            // The size and the usual cause tell the model how to fix it on the next attempt.
+            return (null, FormattableString.Invariant(
+                $"the object measures {size.X:0} x {size.Y:0} x {size.Z:0} mm, larger than {MaximumSizeMm} mm on a side; make it smaller, or for a pair or set of identical pieces design only one piece"));
 
         float step = Math.Clamp(MathF.Max(size.X, MathF.Max(size.Y, size.Z)) / 170f, 0.4f, 1.2f);
         // The odd offset keeps flat faces off the sample points.

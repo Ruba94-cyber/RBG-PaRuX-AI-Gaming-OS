@@ -24,7 +24,9 @@ public sealed class PrintableDesignService
         (upright), cylinder_x, cylinder_y or sphere. First think about how the object is used, then place every part so that
         it works: slots wide enough for what they hold, walls and plates at least 2 mm, added shapes overlapping each other
         so the object is one piece, a wide flat base on the bed, as little overhang as possible, nothing over 200 mm.
-        Use the sizes the request gives. Write title and use in the language of the request.
+        Use the sizes the request gives. They are the outside sizes of the whole object, not of one solid block: build its
+        real form inside them (base plates, walls, backs, slots), never a single box filling them. For a pair or set of identical pieces (bookends, feet, clips) design only one piece:
+        it is printed as many times as needed. Write title and use in the language of the request.
         Example, a desk tray with two compartments: {"title":"Desk tray","use":"Holds small items in two compartments.",
         "parts":[{"op":"add","shape":"rounded_box","x":0,"y":0,"z":0,"width":120,"depth":80,"height":30,"rx":0,"ry":0,"rz":0},
         {"op":"cut","shape":"box","x":-29,"y":0,"z":3,"width":54,"depth":74,"height":30,"rx":0,"ry":0,"rz":0},

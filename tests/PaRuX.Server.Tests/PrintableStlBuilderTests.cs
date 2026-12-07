@@ -73,6 +73,17 @@ public sealed class PrintableStlBuilderTests
     }
 
     [Fact]
+    public void A_pair_laid_side_by_side_is_refused_with_its_size_and_the_fix()
+    {
+        // A bookend pair placed side by side: 240 mm wide.
+        var (mesh, problem) = PrintableStlBuilder.Build([Add(-70, 0, 0, 100, 50, 150), Add(70, 0, 0, 100, 50, 150)]);
+
+        Assert.Null(mesh);
+        Assert.Contains("240 x 50 x 150 mm", problem, StringComparison.Ordinal);
+        Assert.Contains("design only one piece", problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_large_thin_walled_box_still_meshes()
     {
         var (mesh, problem) = PrintableStlBuilder.Build([Add(0, 0, 0, 190, 190, 150), Cut(0, 0, 3, 184, 184, 160)]);

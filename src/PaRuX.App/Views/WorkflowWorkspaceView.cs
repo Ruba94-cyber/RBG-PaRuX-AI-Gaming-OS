@@ -575,11 +575,16 @@ namespace PaRuX.Views
                 + (draft.ExtractionUsedFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty)
                 + "\n" + T("Draft model: ", "Modello per la bozza: ") + draft.SynthesisModel
                 + (draft.SynthesisUsedFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty));
+            // A printing draft names the ideas that got no STL, so a missing file is never silent.
+            bool printing = ideas.Any(idea => idea.StlPath is not null);
             foreach (var idea in ideas)
             {
                 add(idea.Idea + "\n" + T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
                 if (idea.StlPath is { } stl)
                     add(T("Printable STL (check it in your slicer first): ", "STL stampabile (controllalo prima nello slicer): ") + stl);
+                else if (printing)
+                    add(T("No STL for this idea: the local model's design was not printable or did not finish in time.",
+                        "Nessun STL per questa idea: il progetto del modello locale non era stampabile o non è finito in tempo."));
                 foreach (int id in idea.EvidenceIds)
                     if (id > 0 && id <= evidence.Count)
                     {
