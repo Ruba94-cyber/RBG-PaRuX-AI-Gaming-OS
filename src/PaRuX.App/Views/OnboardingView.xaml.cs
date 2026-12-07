@@ -662,7 +662,13 @@ namespace PaRuX.Views
                 ReadinessAssessment assessment = _stateMachine.EvaluateReadiness(evidence);
                 ApplyReadinessAssessment(assessment);
                 // Only real evidence counts: without a model-roles answer the model state is unknown, not absent.
-                ReconcileAutoSetupWithModelEvidence(roles != null ? modelAvailable : (bool?)null);
+                // The saved Ready was earned by the Standard (chat) role: a small "fast" or helper model that is still present
+                // (for example Create's prompt assistant) does not keep it true once the Standard model's file is gone.
+                bool standardChatAvailable = roles != null && roles.Any(r =>
+                    string.Equals(r.Kind, "text", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(r.Role, "standard", StringComparison.OrdinalIgnoreCase)
+                    && (r.FileExists || !string.IsNullOrWhiteSpace(r.LoadedModelPath)));
+                ReconcileAutoSetupWithModelEvidence(roles != null ? standardChatAvailable : (bool?)null);
             }
             catch (Exception ex)
             {
