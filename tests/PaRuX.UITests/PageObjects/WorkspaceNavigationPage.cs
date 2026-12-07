@@ -336,7 +336,7 @@ internal sealed class WorkspaceNavigationPage
         try
         {
             item.Focus();
-            Keyboard.Press(VirtualKeyShort.SPACE);
+            Keyboard.Type(VirtualKeyShort.SPACE);
             return;
         }
         catch { /* Fall back to mouse click */ }

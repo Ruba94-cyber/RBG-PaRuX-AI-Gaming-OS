@@ -39,6 +39,8 @@ A mock, a simulator, a skipped test or a compile-only change is never DONE; a si
 | Playnite read-only probe | PASS: detected, Fullscreen present, Aniki ReMake 3.6.0 selected; 19 games importable, 1 skipped | read-only, on a copy of the library |
 | Corporate Lite acceptance (`measure-corporate-lite.ps1`) | chat grounded 4/4 + abstention, Unicode path, read-only `PaRuXData`, hard-kill recovery, clean exit PASS; **low-memory stage not PASS** (see open work) | package built from `44c32031` |
 | Model advice per PC (2026-12-07) | Server tests PASS (809 related + new `PerPcQuantChoice`/`AnyModelQuantChoice`) | For ANY repository: the advisor builds quantisation variants from the repository's real file listing (`QuantVariantBuilder`: complete sets only, quantisation-independent table found by identical SHA in ≥3 sets), picks the file with `QuantLadderPolicy` from detected VRAM/RAM, MoE from the publisher's naming, and checks the installed llama.cpp lists the architecture. Catalog entries need no hand list (Qwen4 keeps one only as an offline fallback). NOT yet: measured local speed feeding the Model Hub choice; a "trending" discovery cohort |
+| Server xUnit in throttled batches (2026-12-07) | 20,023 total: 19,957 passed / 65 skipped / 1 failed, the failure fixed (shim unmap) and its batch re-run PASS | `b6c8f90e` + `2320e61e`; AppContainer smoke and coverage NOT re-run |
+| Audits, SBOM, Android release (2026-12-07) | PASS: dependency, IT/EN, license, notices, public-safety, NuGet 0 vulnerable; CycloneDX 223 components; Android 183 tests, lint, unsigned APK | `2320e61e` |
 | Android Companion release | 183 unit tests, 0 lint errors, unsigned APK, 12/12 native libs 16 KiB aligned | `44c32031`; no device |
 
 **Bugs found by this run and fixed (each with a test that fails without the fix):** raw `SYSTEM_DETECTED` shown in the
@@ -75,12 +77,11 @@ build and acceptance; MSI build, signature and lifecycle (see section 4); `tools
 
 ### 2. Open test and harness findings
 
-- `SignInAppListUiTests.Disabled_sign_in_list_adds_edits_and_removes_an_inert_fixture`: neither Space nor a mouse click
-  changes the row's Skip checkbox (focus is correct, saved file stays `skipInConsole:false`). Reproduced 2026-12-07 02:05 while the
-  workstation was locked (`LogonUI` running): injected keyboard/mouse input cannot reach the app then, so this is NOT a product verdict.
-  Product handler checked (Click saves). Rerun on an unlocked desktop. UNVERIFIED.
-- `ManualGameModInventoryUiTests.PaRuX_mods_opens_a_scoped_empty_inventory_and_close_returns_focus`: focus does not
-  return to the card action. Same locked-session condition when rerun 2026-12-07; rerun on an unlocked desktop. UNVERIFIED.
+- Closed 2026-12-07: `SignInAppListUiTests` and `ManualGameModInventoryUiTests` PASS. Root cause was the tests: FlaUI
+  `Keyboard.Press` only holds a key down (CheckBox and Button act on release) and left keys logically held; 30 single
+  presses in 16 files now use `Keyboard.Type`. The earlier "locked workstation" explanation was wrong.
+- The PC powered off unexpectedly on 2026-12-07 03:46 (Kernel-Power 41, no bugcheck; 3 similar events in the previous
+  9 days). Cause unknown. Run the server suite with `toolsalidation-runsun-server-tests-throttled.ps1`.
 - Corporate low-memory stage: the harness expects an automatic fall-back to the bundled Qwen3-0.6B at ~3.3 GiB free.
   Since the 2026-11-28 commit-headroom admission (`AdmitBusy`) the same Qwen3-4B is admitted and answers (chat 200,
   no fall-back notice) even at 2.3 GiB free. Decide with the owner whether the guarantee is "fall back" or "admit busy

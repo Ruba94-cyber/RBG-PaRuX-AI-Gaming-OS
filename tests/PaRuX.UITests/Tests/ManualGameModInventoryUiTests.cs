@@ -68,7 +68,7 @@ public sealed class ManualGameModInventoryUiTests
             Assert.True(close.Properties.IsKeyboardFocusable.ValueOrDefault);
             close.Focus();
             UiWait.For(() => close.Properties.HasKeyboardFocus.ValueOrDefault, "inventory Close receives keyboard focus");
-            Keyboard.Press(VirtualKeyShort.RETURN);
+            Keyboard.Type(VirtualKeyShort.RETURN);
             UiWait.ForStable(() =>
                 window.FindFirstDescendant(cf => cf.ByAutomationId(closeId)) == null &&
                 window.FindFirstDescendant(cf => cf.ByAutomationId(statusId)) == null &&

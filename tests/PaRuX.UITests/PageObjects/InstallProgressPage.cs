@@ -184,7 +184,7 @@ internal sealed class InstallProgressPage
         try
         {
             element.Focus();
-            Keyboard.Press(VirtualKeyShort.SPACE);
+            Keyboard.Type(VirtualKeyShort.SPACE);
             return;
         }
         catch { }

@@ -351,7 +351,7 @@ internal sealed class ProjectsWorkspacePage
                 Keyboard.Press(VirtualKeyShort.KEY_A);
                 Keyboard.Release(VirtualKeyShort.KEY_A);
                 Keyboard.Release(VirtualKeyShort.CONTROL);
-                Keyboard.Press(VirtualKeyShort.BACK);
+                Keyboard.Type(VirtualKeyShort.BACK);
                 if (!string.IsNullOrEmpty(goal))
                 {
                     Keyboard.Type(goal);
@@ -443,7 +443,7 @@ internal sealed class ProjectsWorkspacePage
         try
         {
             element.Focus();
-            Keyboard.Press(VirtualKeyShort.SPACE);
+            Keyboard.Type(VirtualKeyShort.SPACE);
             return;
         }
         catch { }

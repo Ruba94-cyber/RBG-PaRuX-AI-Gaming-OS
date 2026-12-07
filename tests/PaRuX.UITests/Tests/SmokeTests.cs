@@ -749,16 +749,16 @@ public sealed class SmokeTests
                 "Projects receives keyboard focus before Up-arrow navigation");
             AutomationElement createWorkspace = UiWait.ById(
                 app.MainWindow, "Navigation_Create_Item", ControlType.ListItem);
-            SafeKeyPress(() => Keyboard.Press(VirtualKeyShort.UP), () => createWorkspace.Focus());
+            SafeKeyPress(() => Keyboard.Type(VirtualKeyShort.UP), () => createWorkspace.Focus());
             UiWait.For(() => createWorkspace.Properties.HasKeyboardFocus.ValueOrDefault,
                 "Create receives keyboard focus by Up-arrow navigation from Projects");
-            SafeKeyPress(() => Keyboard.Press(VirtualKeyShort.DOWN), () => firstWorkspace.Focus());
+            SafeKeyPress(() => Keyboard.Type(VirtualKeyShort.DOWN), () => firstWorkspace.Focus());
             UiWait.For(() => firstWorkspace.Properties.HasKeyboardFocus.ValueOrDefault,
                 "Projects receives keyboard focus by Down-arrow navigation from Create");
-            SafeKeyPress(() => Keyboard.Press(VirtualKeyShort.UP), () => createWorkspace.Focus());
+            SafeKeyPress(() => Keyboard.Type(VirtualKeyShort.UP), () => createWorkspace.Focus());
             UiWait.For(() => createWorkspace.Properties.HasKeyboardFocus.ValueOrDefault,
                 "Create receives keyboard focus again by Up-arrow navigation from Projects");
-            SafeKeyPress(() => Keyboard.Press(VirtualKeyShort.SPACE), () => createWorkspace.Patterns.SelectionItem.PatternOrDefault?.Select());
+            SafeKeyPress(() => Keyboard.Type(VirtualKeyShort.SPACE), () => createWorkspace.Patterns.SelectionItem.PatternOrDefault?.Select());
             UiWait.For(() => createWorkspace.Patterns.SelectionItem.PatternOrDefault?.IsSelected == true,
                 "Create workspace activated with Space after keyboard focus");
             AutomationElement? createWorkspaceStatus = null;
@@ -779,7 +779,7 @@ public sealed class SmokeTests
                 string workspaceId = workspaceIds[index];
                 AutomationElement? nextTarget = app.MainWindow.FindFirstDescendant(cf =>
                     cf.ByAutomationId(workspaceId).And(cf.ByControlType(ControlType.ListItem)));
-                SafeKeyPress(() => Keyboard.Press(VirtualKeyShort.DOWN), () => nextTarget?.Focus());
+                SafeKeyPress(() => Keyboard.Type(VirtualKeyShort.DOWN), () => nextTarget?.Focus());
                 UiWait.For(() =>
                 {
                     AutomationElement? current = app.MainWindow.FindFirstDescendant(cf =>
@@ -793,7 +793,7 @@ public sealed class SmokeTests
                 string workspaceId = workspaceIds[index];
                 AutomationElement? prevTarget = app.MainWindow.FindFirstDescendant(cf =>
                     cf.ByAutomationId(workspaceId).And(cf.ByControlType(ControlType.ListItem)));
-                SafeKeyPress(() => Keyboard.Press(VirtualKeyShort.UP), () => prevTarget?.Focus());
+                SafeKeyPress(() => Keyboard.Type(VirtualKeyShort.UP), () => prevTarget?.Focus());
                 UiWait.For(() =>
                 {
                     AutomationElement? current = app.MainWindow.FindFirstDescendant(cf =>
@@ -989,7 +989,7 @@ public sealed class SmokeTests
             text = el?.Properties.Name.ValueOrDefault ?? string.Empty;
             return text.Length > 0;
         }, "Hardware details dialog text");
-        FlaUI.Core.Input.Keyboard.Press(FlaUI.Core.WindowsAPI.VirtualKeyShort.ESCAPE);
+        FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.ESCAPE);
         UiWait.For(() => app.FindRawDescendant(app.MainWindow, e =>
             (e.Properties.Name.ValueOrDefault ?? string.Empty).StartsWith("Hardware fit source:", StringComparison.Ordinal)) == null,
             "Hardware details dialog closed");

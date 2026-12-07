@@ -67,7 +67,7 @@ public sealed class DocumentSkillsAndRagWipeUiTests
     }
 
     private static void CloseFlyout(UiTestApplication app) =>
-        UiWait.InputUntil(() => { if (FlyoutOpen(app)) Keyboard.Press(VirtualKeyShort.ESCAPE); }, () => !FlyoutOpen(app), "the Documents flyout closing");
+        UiWait.InputUntil(() => { if (FlyoutOpen(app)) Keyboard.Type(VirtualKeyShort.ESCAPE); }, () => !FlyoutOpen(app), "the Documents flyout closing");
 
     private static ToggleState DocumentsSwitch(AutomationElement toggle) => toggle.Patterns.Toggle.Pattern.ToggleState.Value;
 
@@ -137,7 +137,7 @@ public sealed class DocumentSkillsAndRagWipeUiTests
         UiWait.InputUntil(() => Keyboard.Type("spec_v1.txt"), () => chat.Prompt.Text.Contains("spec_v1.txt", StringComparison.Ordinal),
             "typing the first name straight after the skill button");
         Assert.Equal("/diff spec_v1.txt |  ", chat.Prompt.Text);
-        UiWait.InputUntil(() => { Keyboard.Press(VirtualKeyShort.END); Keyboard.Type("spec_v2.txt"); },
+        UiWait.InputUntil(() => { Keyboard.Type(VirtualKeyShort.END); Keyboard.Type("spec_v2.txt"); },
             () => chat.Prompt.Text.EndsWith("spec_v2.txt", StringComparison.Ordinal), "typing the second name");
         Assert.Equal("/diff spec_v1.txt |  spec_v2.txt", chat.Prompt.Text);
         chat.Send.Patterns.Invoke.Pattern.Invoke();
@@ -188,7 +188,7 @@ public sealed class DocumentSkillsAndRagWipeUiTests
 
         // 2. Escape is a cancel as well (the dialog's default button is Cancel, never Delete).
         OpenWipeDialog(app);
-        UiWait.InputUntil(() => Keyboard.Press(VirtualKeyShort.ESCAPE), () => !DialogOpen(app), "Escape closing the dialog");
+        UiWait.InputUntil(() => Keyboard.Type(VirtualKeyShort.ESCAPE), () => !DialogOpen(app), "Escape closing the dialog");
         Assert.Equal(new[] { id }, core.SourceIds());
         Assert.Equal(noteBefore, UiWait.ById(app.MainWindow, "Settings_Rag_DeleteEverything_Note", ControlType.Text).Name);
 

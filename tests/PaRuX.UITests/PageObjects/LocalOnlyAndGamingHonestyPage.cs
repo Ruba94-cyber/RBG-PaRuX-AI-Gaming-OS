@@ -52,7 +52,7 @@ internal sealed class LocalOnlyAndGamingHonestyPage
         try
         {
             button.Focus();
-            Keyboard.Press(VirtualKeyShort.SPACE);
+            Keyboard.Type(VirtualKeyShort.SPACE);
             return;
         }
         catch { }

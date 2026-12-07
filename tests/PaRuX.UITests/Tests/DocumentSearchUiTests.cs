@@ -145,7 +145,7 @@ public sealed class DocumentSearchUiTests
         UiWait.ById(app.MainWindow, "DocSearch_Remove_" + id, ControlType.Button).AsButton().Invoke();
         UiWait.For(() => app.MainWindow.FindFirstDescendant(
             cf => cf.ByAutomationId("DocSearch_RemoveConfirm_Dialog")) != null, "remove confirmation");
-        Keyboard.Press(VirtualKeyShort.ESCAPE);
+        Keyboard.Type(VirtualKeyShort.ESCAPE);
         Assert.Contains(id, core.SourceIds());
         Assert.True(File.Exists(Path.Combine(folder, "maintenance.md")));
     });
@@ -248,7 +248,7 @@ public sealed class DocumentSearchUiTests
         UiWait.ById(app.MainWindow, "Chat_Documents_Button", ControlType.Button).AsButton().Invoke();
         var toggle = UiWait.ById(app.MainWindow, "Chat_Documents_Switch", ControlType.Button);
         UiWait.For(() => { if (toggle.Patterns.Toggle.Pattern.ToggleState.Value != ToggleState.On) toggle.Patterns.Toggle.Pattern.Toggle(); return toggle.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On; }, "Documents switch on");
-        Keyboard.Press(VirtualKeyShort.ESCAPE);
+        Keyboard.Type(VirtualKeyShort.ESCAPE);
     }
 
     [Fact, Trait("Category", "DocSearch"), Trait("Category", "Chat")]

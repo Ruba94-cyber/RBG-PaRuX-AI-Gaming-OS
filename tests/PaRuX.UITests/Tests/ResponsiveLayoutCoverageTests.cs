@@ -395,7 +395,7 @@ public sealed class ResponsiveLayoutCoverageTests
             catch
             {
                 item.Focus();
-                Keyboard.Press(VirtualKeyShort.SPACE);
+                Keyboard.Type(VirtualKeyShort.SPACE);
             }
         }
 

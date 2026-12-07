@@ -111,11 +111,11 @@ public sealed class ModelRoutingRolesCoverageTests
                 "initial role explanation");
 
             rolePicker.Focus();
-            Keyboard.Press(VirtualKeyShort.F4);
+            Keyboard.Type(VirtualKeyShort.F4);
             UiWait.For(() => rolePicker.Patterns.ExpandCollapse.Pattern.ExpandCollapseState == ExpandCollapseState.Expanded,
                 "role picker opened by keyboard");
-            Keyboard.Press(VirtualKeyShort.DOWN);
-            Keyboard.Press(VirtualKeyShort.RETURN);
+            Keyboard.Type(VirtualKeyShort.DOWN);
+            Keyboard.Type(VirtualKeyShort.RETURN);
 
             UiWait.For(() => string.Equals(ReadText(rolePicker.AsComboBox().SelectedItem), nextRole, StringComparison.Ordinal),
                 "keyboard-selected role");
@@ -147,10 +147,10 @@ public sealed class ModelRoutingRolesCoverageTests
                 "fixture model available and selected in the picker");
 
             installedPicker.Focus();
-            Keyboard.Press(VirtualKeyShort.F4);
+            Keyboard.Type(VirtualKeyShort.F4);
             UiWait.For(() => installedPicker.Patterns.ExpandCollapse.Pattern.ExpandCollapseState == ExpandCollapseState.Expanded,
                 "installed-model picker opened by keyboard");
-            Keyboard.Press(VirtualKeyShort.ESCAPE);
+            Keyboard.Type(VirtualKeyShort.ESCAPE);
             UiWait.For(() => installedPicker.Patterns.ExpandCollapse.Pattern.ExpandCollapseState == ExpandCollapseState.Collapsed,
                 "installed-model picker cancelled by keyboard");
 

@@ -40,7 +40,7 @@ internal sealed class MainWindowPage
             // WinUI NavigationViewItem does not reliably provide a clickable point to UIA.
             // Keyboard activation is deterministic and keeps this test independent of screen coordinates.
             element.Focus();
-            Keyboard.Press(VirtualKeyShort.SPACE);
+            Keyboard.Type(VirtualKeyShort.SPACE);
             return;
         }
         catch { /* Fall through only for controls that cannot be keyboard focused. */ }

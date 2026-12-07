@@ -82,7 +82,7 @@ public sealed class ExplicitDiscoveryTests
             UiWait.For(() => input.Properties.HasKeyboardFocus.ValueOrDefault, "repository text box keyboard focus");
             try
             {
-                Keyboard.Press(VirtualKeyShort.ESCAPE);
+                Keyboard.Type(VirtualKeyShort.ESCAPE);
             }
             catch (System.ComponentModel.Win32Exception)
             {

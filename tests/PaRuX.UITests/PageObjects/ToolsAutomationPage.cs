@@ -293,7 +293,7 @@ internal sealed class ToolsAutomationPage
         try
         {
             element.Focus();
-            Keyboard.Press(VirtualKeyShort.SPACE);
+            Keyboard.Type(VirtualKeyShort.SPACE);
             return;
         }
         catch { }

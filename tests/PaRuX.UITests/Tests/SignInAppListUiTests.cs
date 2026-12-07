@@ -52,7 +52,7 @@ public sealed class SignInAppListUiTests
             AutomationElement skip = Find(app, "Skip_0");
             app.MainWindow.SetForeground();
             skip.Focus();
-            Keyboard.Press(VirtualKeyShort.SPACE);
+            Keyboard.Type(VirtualKeyShort.SPACE);
             UiWait.For(() => SavedListMatches(store, flagFile, skipConsole: true), "saving the row's Console skip flag");
             UiWait.For(() =>
                 app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId(Prefix + "Skip_0"))

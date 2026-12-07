@@ -99,7 +99,7 @@ public sealed class SettingsOwnerRecordsUiTests
 
             var chatItem = UiWait.ById(app.MainWindow, "Navigation_Chat_Item");
             chatItem.Focus();
-            FlaUI.Core.Input.Keyboard.Press(FlaUI.Core.WindowsAPI.VirtualKeyShort.SPACE);
+            FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.SPACE);
             new InstallProgressPage(app).Invoke(UiWait.ById(app.MainWindow, "Chat_Generation_Button"));
             UiWait.ById(app.MainWindow, "Chat_Generation_Preset_ComboBox");
             UiWait.ById(app.MainWindow, "Chat_Generation_SavePreset_Button");
