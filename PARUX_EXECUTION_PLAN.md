@@ -75,9 +75,11 @@ build and acceptance; MSI build, signature and lifecycle (see section 4); `tools
 ### 2. Open test and harness findings
 
 - `SignInAppListUiTests.Disabled_sign_in_list_adds_edits_and_removes_an_inert_fixture`: neither Space nor a mouse click
-  changes the row's Skip checkbox (focus is correct, saved file stays `skipInConsole:false`). Cause not found. UNVERIFIED.
+  changes the row's Skip checkbox (focus is correct, saved file stays `skipInConsole:false`). Reproduced 2026-12-07 02:05 while the
+  workstation was locked (`LogonUI` running): injected keyboard/mouse input cannot reach the app then, so this is NOT a product verdict.
+  Product handler checked (Click saves). Rerun on an unlocked desktop. UNVERIFIED.
 - `ManualGameModInventoryUiTests.PaRuX_mods_opens_a_scoped_empty_inventory_and_close_returns_focus`: focus does not
-  return to the card action. Cause not found. UNVERIFIED.
+  return to the card action. Same locked-session condition when rerun 2026-12-07; rerun on an unlocked desktop. UNVERIFIED.
 - Corporate low-memory stage: the harness expects an automatic fall-back to the bundled Qwen3-0.6B at ~3.3 GiB free.
   Since the 2026-11-28 commit-headroom admission (`AdmitBusy`) the same Qwen3-4B is admitted and answers (chat 200,
   no fall-back notice) even at 2.3 GiB free. Decide with the owner whether the guarantee is "fall back" or "admit busy
