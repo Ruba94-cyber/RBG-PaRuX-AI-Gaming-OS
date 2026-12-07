@@ -51,7 +51,9 @@ public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmE
 
 public sealed record GoalResearchSavedCollection(Guid RunId, DateTimeOffset SavedUtc, GoalResearchBatchResult Result);
 
-public sealed record GoalResearchDraftIdeaView(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds);
+/// <summary>StlPath is a printable file on the PC; it is sent to the Desktop owner only.</summary>
+public sealed record GoalResearchDraftIdeaView(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds,
+    string? StlPath = null);
 public sealed record GoalResearchDraftQuoteView(int SourceIndex, string Quote);
 public sealed record GoalResearchSavedDraft(Guid RunId, string Outcome, IReadOnlyList<GoalResearchDraftQuoteView>? Evidence = null,
     IReadOnlyList<GoalResearchDraftIdeaView>? Ideas = null, string? ExtractionModel = null, string? SynthesisModel = null,

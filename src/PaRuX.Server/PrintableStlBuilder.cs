@@ -1,0 +1,371 @@
+using System.Numerics;
+
+namespace PaRuX.Server;
+
+/// <summary>One solid of a printable object. The box that contains it is Width (X), Depth (Y), Height (Z) in millimetres;
+/// X and Y are its centre, Z its underside (the bed is Z=0). Rx, Ry, Rz turn it in degrees about the box centre.</summary>
+internal sealed record PrintablePart(string Op, string Shape, double X, double Y, double Z,
+    double Width, double Depth, double Height, double Rx = 0, double Ry = 0, double Rz = 0);
+
+/// <summary>A closed mesh ready for a slicer, with the facts the owner needs before printing it.</summary>
+internal sealed record PrintableMesh(byte[] Stl, double WidthMm, double DepthMm, double HeightMm, double VolumeCm3,
+    int Triangles, bool NeedsSupports);
+
+/// <summary>
+/// Turns a list of solids into one watertight STL: "add" parts are united, "cut" parts removed, everything below the bed
+/// trimmed. The solids are sampled on a grid and meshed with marching tetrahedra, so the surface is closed by construction.
+/// No model-written code runs; the input is numbers only.
+/// </summary>
+internal static class PrintableStlBuilder
+{
+    internal const int MaximumParts = 40;
+    internal const double MaximumSizeMm = 200;
+    internal static readonly string[] Shapes = ["box", "rounded_box", "cylinder_z", "cylinder_x", "cylinder_y", "sphere"];
+
+    // Six tetrahedra around the cube diagonal 0-7 (corner bits are x, y, z). Neighbouring cubes split shared faces alike.
+    private static readonly int[][] Tetrahedra =
+        [[0, 1, 3, 7], [0, 3, 2, 7], [0, 2, 6, 7], [0, 6, 4, 7], [0, 4, 5, 7], [0, 5, 1, 7]];
+
+    private sealed class Solid
+    {
+        public required string Shape;
+        public required bool Cut;
+        public Vector3 Centre, Half;
+        public Quaternion Inverse;
+        public Vector3 Min, Max;
+
+        public float Distance(Vector3 point)
+        {
+            Vector3 p = Vector3.Transform(point - Centre, Inverse);
+            switch (Shape)
+            {
+                case "sphere": return Ellipse((p / Half).Length(), Half);
+                case "cylinder_z": return Cylinder(p.X / Half.X, p.Y / Half.Y, MathF.Min(Half.X, Half.Y), MathF.Abs(p.Z) - Half.Z);
+                case "cylinder_x": return Cylinder(p.Y / Half.Y, p.Z / Half.Z, MathF.Min(Half.Y, Half.Z), MathF.Abs(p.X) - Half.X);
+                case "cylinder_y": return Cylinder(p.X / Half.X, p.Z / Half.Z, MathF.Min(Half.X, Half.Z), MathF.Abs(p.Y) - Half.Y);
+                default:
+                    float round = Shape == "rounded_box" ? MathF.Min(3f, MathF.Min(Half.X, MathF.Min(Half.Y, Half.Z)) * 0.8f) : 0f;
+                    Vector3 q = Vector3.Abs(p) - (Half - new Vector3(round));
+                    return Vector3.Max(q, Vector3.Zero).Length() + MathF.Min(MathF.Max(q.X, MathF.Max(q.Y, q.Z)), 0) - round;
+            }
+        }
+
+        private static float Ellipse(float scaled, Vector3 half) => (scaled - 1) * MathF.Min(half.X, MathF.Min(half.Y, half.Z));
+
+        private static float Cylinder(float u, float v, float radius, float cap) =>
+            MathF.Max((MathF.Sqrt(u * u + v * v) - 1) * radius, cap);
+    }
+
+    /// <summary>The mesh, or a short reason why these parts do not make one printable object.</summary>
+    internal static (PrintableMesh? Mesh, string? Problem) Build(IReadOnlyList<PrintablePart> parts, CancellationToken ct = default)
+    {
+        if (parts is not { Count: > 0 and <= MaximumParts }) return (null, "no parts");
+        var solids = new List<Solid>(parts.Count);
+        foreach (PrintablePart part in parts)
+        {
+            if (part is null || part.Op is not ("add" or "cut") || !Shapes.Contains(part.Shape)
+                || !Within(part.X, -500, 500) || !Within(part.Y, -500, 500) || !Within(part.Z, -500, 500)
+                || !Within(part.Width, 0.5, 500) || !Within(part.Depth, 0.5, 500) || !Within(part.Height, 0.5, 500)
+                || !Within(part.Rx, -360, 360) || !Within(part.Ry, -360, 360) || !Within(part.Rz, -360, 360))
+                return (null, "a part has values outside the allowed range");
+            solids.Add(ToSolid(part));
+        }
+
+        Solid[] adds = solids.Where(s => !s.Cut).ToArray(), cuts = solids.Where(s => s.Cut).ToArray();
+        if (adds.Length == 0) return (null, "nothing is added");
+        Vector3 min = adds.Select(s => s.Min).Aggregate(Vector3.Min), max = adds.Select(s => s.Max).Aggregate(Vector3.Max);
+        min.Z = MathF.Max(min.Z, 0);
+        Vector3 size = max - min;
+        if (size.Z <= 0) return (null, "the object is entirely below the bed");
+        if (size.X > MaximumSizeMm + 1 || size.Y > MaximumSizeMm + 1 || size.Z > MaximumSizeMm + 1)
+            return (null, $"larger than {MaximumSizeMm} mm");
+
+        float step = Math.Clamp(MathF.Max(size.X, MathF.Max(size.Y, size.Z)) / 220f, 0.35f, 1.0f);
+        // The odd offset keeps flat faces off the sample points.
+        Vector3 origin = min - new Vector3(step * 1.637f);
+        int nx = (int)MathF.Ceiling(size.X / step) + 5, ny = (int)MathF.Ceiling(size.Y / step) + 5,
+            nz = (int)MathF.Ceiling(size.Z / step) + 5;
+        var field = new float[checked(nx * ny * nz)];
+        Parallel.For(0, nz, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, k =>
+        {
+            for (int j = 0; j < ny; j++)
+                for (int i = 0; i < nx; i++)
+                {
+                    Vector3 p = origin + new Vector3(i, j, k) * step;
+                    float d = float.MaxValue;
+                    foreach (Solid s in adds) d = MathF.Min(d, s.Distance(p));
+                    foreach (Solid s in cuts) d = MathF.Max(d, -s.Distance(p));
+                    d = MathF.Max(d, -p.Z);
+                    bool edge = i == 0 || j == 0 || k == 0 || i == nx - 1 || j == ny - 1 || k == nz - 1;
+                    field[i + nx * (j + ny * k)] = edge ? MathF.Max(d, step) : d;
+                }
+        });
+
+        // A later shape that the cuts all but erase (a hook post inside its own slot) is a design mistake, not an object.
+        for (int a = 1; a < adds.Length; a++)
+        {
+            long within = 0, left = 0;
+            for (int k = 0; k < nz; k++)
+                for (int j = 0; j < ny; j++)
+                    for (int i = 0; i < nx; i++)
+                    {
+                        Vector3 p = origin + new Vector3(i, j, k) * step;
+                        if (p.Z <= 0 || adds[a].Distance(p) >= 0) continue;
+                        within++;
+                        if (field[i + nx * (j + ny * k)] <= 0) left++;
+                    }
+            if (within > 0 && left < within / 10)
+                return (null, $"the cuts remove almost all of added shape number {parts.Where(x => x.Op == "add").Take(a + 1).Count()}");
+        }
+
+        var vertices = new List<Vector3>();
+        var triangles = new List<(int A, int B, int C)>();
+        var onEdge = new Dictionary<long, int>();
+        var corner = new int[8];
+        Span<int> inside = stackalloc int[4], outside = stackalloc int[4];
+
+        Vector3 Position(int index) => origin + new Vector3(index % nx, index / nx % ny, index / (nx * ny)) * step;
+
+        int Cross(int a, int b)
+        {
+            if (a > b) (a, b) = (b, a);
+            long key = (long)a * field.Length + b;
+            if (onEdge.TryGetValue(key, out int found)) return found;
+            float t = Math.Clamp(field[a] / (field[a] - field[b]), 0.02f, 0.98f);
+            vertices.Add(Vector3.Lerp(Position(a), Position(b), t));
+            return onEdge[key] = vertices.Count - 1;
+        }
+
+        // Orientation is decided on the edge midpoints, which never collapse, so the winding is consistent everywhere.
+        void Face((int In, int Out) a, (int In, int Out) b, (int In, int Out) c)
+        {
+            Vector3 ma = Position(a.In) + Position(a.Out), mb = Position(b.In) + Position(b.Out), mc = Position(c.In) + Position(c.Out);
+            bool flip = Vector3.Dot(Vector3.Cross(mb - ma, mc - ma), Position(a.Out) - Position(a.In)) < 0;
+            int va = Cross(a.In, a.Out), vb = Cross(b.In, b.Out), vc = Cross(c.In, c.Out);
+            triangles.Add(flip ? (va, vc, vb) : (va, vb, vc));
+        }
+
+        for (int k = 0; k < nz - 1; k++)
+        {
+            ct.ThrowIfCancellationRequested();
+            for (int j = 0; j < ny - 1; j++)
+                for (int i = 0; i < nx - 1; i++)
+                {
+                    int below = 0;
+                    for (int c = 0; c < 8; c++)
+                    {
+                        corner[c] = i + (c & 1) + nx * (j + ((c >> 1) & 1) + ny * (k + ((c >> 2) & 1)));
+                        if (field[corner[c]] <= 0) below++;
+                    }
+                    if (below is 0 or 8) continue;
+                    foreach (int[] tet in Tetrahedra)
+                    {
+                        int n = 0, m = 0;
+                        foreach (int c in tet)
+                            if (field[corner[c]] <= 0) inside[n++] = corner[c]; else outside[m++] = corner[c];
+                        if (n == 1) Face((inside[0], outside[0]), (inside[0], outside[1]), (inside[0], outside[2]));
+                        else if (n == 3) Face((inside[0], outside[0]), (inside[1], outside[0]), (inside[2], outside[0]));
+                        else if (n == 2)
+                        {
+                            var a = (inside[0], outside[0]);
+                            var b = (inside[0], outside[1]);
+                            var c = (inside[1], outside[1]);
+                            var d = (inside[1], outside[0]);
+                            Face(a, b, c);
+                            Face(a, c, d);
+                        }
+                    }
+                    if (triangles.Count > 2_000_000) return (null, "too detailed to mesh");
+                }
+        }
+        return Finish(vertices, triangles);
+    }
+
+    private static (PrintableMesh?, string?) Finish(List<Vector3> vertices, List<(int A, int B, int C)> triangles)
+    {
+        if (triangles.Count == 0) return (null, "nothing is left after the cuts");
+        var parent = Enumerable.Range(0, vertices.Count).ToArray();
+        int Root(int v)
+        {
+            while (parent[v] != v) v = parent[v] = parent[parent[v]];
+            return v;
+        }
+        foreach (var (a, b, c) in triangles)
+        {
+            parent[Root(b)] = Root(a);
+            parent[Root(c)] = Root(a);
+        }
+        var volumes = new Dictionary<int, double>();
+        foreach (var (a, b, c) in triangles)
+        {
+            int root = Root(a);
+            volumes[root] = volumes.GetValueOrDefault(root)
+                + Vector3.Dot(vertices[a], Vector3.Cross(vertices[b], vertices[c])) / 6.0;
+        }
+        // Slivers a cubic millimetre or two big are grid noise; a second real body or a sealed cavity is not one object.
+        var bodies = volumes.Where(v => Math.Abs(v.Value) >= 5).ToList();
+        if (bodies.Count == 0 || bodies.Max(v => v.Value) < 50) return (null, "too small to print");
+        if (bodies.Count > 1) return (null, "it falls apart into separate pieces");
+        var kept = Simplify(vertices, triangles.Where(t => Root(t.A) == bodies[0].Key).ToList());
+
+        Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        foreach (var (a, b, c) in kept)
+            foreach (Vector3 v in new[] { vertices[a], vertices[b], vertices[c] })
+            {
+                min = Vector3.Min(min, v);
+                max = Vector3.Max(max, v);
+            }
+        var shift = new Vector3((min.X + max.X) / 2, (min.Y + max.Y) / 2, min.Z);
+
+        double overhang = 0, bed = 0;
+        using var output = new MemoryStream(84 + kept.Count * 50);
+        using (var writer = new BinaryWriter(output))
+        {
+            writer.Write(new byte[80]);
+            writer.Write(kept.Count);
+            foreach (var (a, b, c) in kept)
+            {
+                Vector3 va = vertices[a] - shift, vb = vertices[b] - shift, vc = vertices[c] - shift;
+                Vector3 cross = Vector3.Cross(vb - va, vc - va);
+                float area = cross.Length() / 2;
+                Vector3 normal = area > 0 ? Vector3.Normalize(cross) : Vector3.UnitZ;
+                if (normal.Z < -0.72f)
+                {
+                    if ((va.Z + vb.Z + vc.Z) / 3 < 1.2f) bed += area; else overhang += area;
+                }
+                foreach (Vector3 v in new[] { normal, va, vb, vc })
+                {
+                    writer.Write(v.X);
+                    writer.Write(v.Y);
+                    writer.Write(v.Z);
+                }
+                writer.Write((ushort)0);
+            }
+        }
+        if (bed < 20) return (null, "no flat face to stand on the bed");
+        Vector3 size = max - min;
+        return (new PrintableMesh(output.ToArray(), Math.Round(size.X, 1), Math.Round(size.Y, 1), Math.Round(size.Z, 1),
+            Math.Round(bodies[0].Value / 1000, 1), kept.Count, overhang > 100), null);
+    }
+
+    // The grid gives hundreds of thousands of triangles, mostly on flat faces. Edges are collapsed while the surface moves
+    // less than a twentieth of a millimetre; the shared-neighbour test keeps the mesh closed.
+    private static List<(int A, int B, int C)> Simplify(List<Vector3> vertices, List<(int A, int B, int C)> mesh)
+    {
+        const double tolerance = 0.05 * 0.05;
+        var faces = mesh.Select(t => new[] { t.A, t.B, t.C }).ToArray();
+        var around = new List<int>?[vertices.Count];
+        var quadric = new double[vertices.Count][];
+        for (int f = 0; f < faces.Length; f++)
+        {
+            int[] face = faces[f];
+            Vector3 normal = Vector3.Cross(vertices[face[1]] - vertices[face[0]], vertices[face[2]] - vertices[face[0]]);
+            normal = normal.LengthSquared() > 0 ? Vector3.Normalize(normal) : Vector3.Zero;
+            double a = normal.X, b = normal.Y, c = normal.Z, d = -Vector3.Dot(normal, vertices[face[0]]);
+            double[] plane = [a * a, a * b, a * c, a * d, b * b, b * c, b * d, c * c, c * d, d * d];
+            foreach (int v in face)
+            {
+                (around[v] ??= new List<int>(8)).Add(f);
+                quadric[v] ??= new double[10];
+                for (int i = 0; i < 10; i++) quadric[v][i] += plane[i];
+            }
+        }
+
+        double Cost(int u, int v, Vector3 p)
+        {
+            double x = p.X, y = p.Y, z = p.Z;
+            double Q(int i) => quadric[u][i] + quadric[v][i];
+            return Q(0) * x * x + 2 * Q(1) * x * y + 2 * Q(2) * x * z + 2 * Q(3) * x + Q(4) * y * y + 2 * Q(5) * y * z
+                + 2 * Q(6) * y + Q(7) * z * z + 2 * Q(8) * z + Q(9);
+        }
+
+        var seenU = new HashSet<int>();
+        var common = new HashSet<int>();
+        bool Collapse(int u, int v)
+        {
+            Vector3 middle = (vertices[u] + vertices[v]) / 2;
+            Vector3 target = middle;
+            double best = Cost(u, v, middle);
+            foreach (Vector3 candidate in new[] { vertices[u], vertices[v] })
+                if (Cost(u, v, candidate) is var cost && cost < best) (best, target) = (cost, candidate);
+            if (best > tolerance) return false;
+
+            seenU.Clear();
+            common.Clear();
+            foreach (int f in around[u]!)
+                foreach (int w in faces[f])
+                    if (w != u && w != v) seenU.Add(w);
+            foreach (int f in around[v]!)
+                foreach (int w in faces[f])
+                    if (seenU.Contains(w)) common.Add(w);
+            if (common.Count != 2) return false;
+
+            foreach (int end in new[] { u, v })
+                foreach (int f in around[end]!)
+                {
+                    int[] face = faces[f];
+                    if (face.Contains(u) && face.Contains(v)) continue;
+                    Vector3 P(int w) => w == u || w == v ? target : vertices[w];
+                    Vector3 before = Vector3.Cross(vertices[face[1]] - vertices[face[0]], vertices[face[2]] - vertices[face[0]]);
+                    Vector3 after = Vector3.Cross(P(face[1]) - P(face[0]), P(face[2]) - P(face[0]));
+                    if (after.LengthSquared() < 1e-10f || Vector3.Dot(before, after) < 0.3f * before.Length() * after.Length())
+                        return false;
+                }
+
+            vertices[u] = target;
+            for (int i = 0; i < 10; i++) quadric[u][i] += quadric[v][i];
+            foreach (int f in around[v]!.ToArray())
+            {
+                int[] face = faces[f];
+                if (face.Contains(u))
+                {
+                    foreach (int w in face)
+                        if (w != v) around[w]!.Remove(f);
+                    faces[f] = [];
+                }
+                else
+                {
+                    face[Array.IndexOf(face, v)] = u;
+                    around[u]!.Add(f);
+                }
+            }
+            around[v] = null;
+            return true;
+        }
+
+        for (int pass = 0; pass < 8; pass++)
+        {
+            int collapsed = 0;
+            for (int f = 0; f < faces.Length; f++)
+                for (int e = 0; e < 3 && faces[f].Length == 3; e++)
+                    if (Collapse(faces[f][e], faces[f][(e + 1) % 3])) collapsed++;
+            if (collapsed < faces.Length / 500) break;
+        }
+        return faces.Where(face => face.Length == 3).Select(face => (face[0], face[1], face[2])).ToList();
+    }
+
+    private static bool Within(double value, double min, double max) => double.IsFinite(value) && value >= min && value <= max;
+
+    private static Solid ToSolid(PrintablePart part)
+    {
+        var half = new Vector3((float)part.Width, (float)part.Depth, (float)part.Height) / 2;
+        var centre = new Vector3((float)part.X, (float)part.Y, (float)part.Z + half.Z);
+        const float radians = MathF.PI / 180;
+        Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, (float)part.Rz * radians)
+            * Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)part.Ry * radians)
+            * Quaternion.CreateFromAxisAngle(Vector3.UnitX, (float)part.Rx * radians);
+        Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        for (int c = 0; c < 8; c++)
+        {
+            var local = new Vector3((c & 1) == 0 ? -half.X : half.X, (c & 2) == 0 ? -half.Y : half.Y, (c & 4) == 0 ? -half.Z : half.Z);
+            Vector3 world = centre + Vector3.Transform(local, turn);
+            min = Vector3.Min(min, world);
+            max = Vector3.Max(max, world);
+        }
+        return new Solid
+        {
+            Shape = part.Shape, Cut = part.Op == "cut", Centre = centre, Half = half,
+            Inverse = Quaternion.Inverse(turn), Min = min, Max = max
+        };
+    }
+}

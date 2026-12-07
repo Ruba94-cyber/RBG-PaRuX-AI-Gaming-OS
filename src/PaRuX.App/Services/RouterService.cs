@@ -82,6 +82,21 @@ namespace PaRuX.Services
             return it > EnglishWordsRx.Matches(input).Count;
         }
 
+        // A printable object: a creation verb together with STL, "3D model" or "to 3D print". Questions about printers, ideas or
+        // advice, scripts that write STL files and pictures of 3D models stay on their usual routes.
+        private static readonly Regex PrintableVerbRx = new Regex(
+            @"\b(?:crea\w*|crei|genera\w*|fammi|fai|farmi|fare|progett\w+|disegn\w+|modella(?:mi|re)?|prepara\w*|voglio|vorrei|mi\s+serve|dammi"
+          + @"|create|generate|make|design|model\s+me|need|want|give\s+me)\b", Opts);
+        private static readonly Regex PrintableObjectRx = new Regex(
+            @"\b(?:stl|modell[oi]\s+3d|3d\s+model|3d[\s-]?printable|3d[\s-]?printed|(?:to|can)\s+3d[\s-]?print"
+          + @"|(?:da\s+stampare|stampare|stampabile|stamparlo|stamparla)\s+(?:in|con\s+la\s+stampante)\s+3d)\b", Opts);
+        private static readonly Regex PrintableOtherRx = new Regex(
+            @"\b(?:immagine|image|picture|foto|photo|video|script|codice|code|python|openscad|idee|idea|ideas|consigli\w*|advice|tips)\b", Opts);
+
+        internal static bool IsPrintableModelRequest(string text) =>
+            PrintableVerbRx.IsMatch(text) && PrintableObjectRx.IsMatch(text) && !PrintableOtherRx.IsMatch(text)
+            && !CodeDiscussionRx.IsMatch(text) && !MediaPhrasing.IsNotARequest(text);
+
         private static readonly Regex VideoRx = new Regex(
             @"\b(genera(mi)?\s+(un\s+)?video|crea(mi)?\s+(un\s+)?video|fai\s+(un\s+)?video"
           + @"|generate\s+(a\s+)?video|create\s+(a\s+)?video|make\s+(me\s+)?(a\s+)?video"
@@ -263,6 +278,7 @@ namespace PaRuX.Services
             // /code is an execution command, not a prompt-shaping Skill. Keep it ahead of every
             // content heuristic so the text after the command cannot accidentally route elsewhere.
             if (IsNativeCodeCommand(text)) return RouteKind.CodeHandoff;
+            if (IsPrintableModelRequest(text) && !IsRepositoryChangeRequest(text)) return RouteKind.PrintableModel;
             MediaPhrasing.Kind phrased = MediaPhrasing.Detect(text);
             bool howTo = MediaPhrasing.IsNotARequest(text);
             if (phrased == MediaPhrasing.Kind.Music) return RouteKind.Music;
@@ -336,6 +352,7 @@ namespace PaRuX.Services
             "Image edit" => "Modifica immagine",
             "Video" => "Video",
             "Music" => "Musica",
+            "3D model" => "Modello 3D",
             "Code" => "Codice",
             _ => label
         };
@@ -356,6 +373,7 @@ namespace PaRuX.Services
                 case RouteKind.ImageEdit: return "Image edit";
                 case RouteKind.Video: return "Video";
                 case RouteKind.Music: return "Music";
+                case RouteKind.PrintableModel: return "3D model";
                 case RouteKind.CodeHandoff: return "Code";
                 default: return "Normal";
             }

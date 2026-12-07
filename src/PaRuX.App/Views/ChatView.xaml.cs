@@ -1876,12 +1876,12 @@ namespace PaRuX.Views
             {
                 StorageFile file = await StorageFile.GetFileFromPathAsync(image.LocalPath);
                 if (!await Launcher.LaunchFileAsync(file))
-                    ShowTransientStatus(T("No app is available to open this image.", "Nessuna app disponibile per aprire questa immagine."));
+                    ShowTransientStatus(T("No app is available to open this file.", "Nessuna app disponibile per aprire questo file."));
             }
             catch (Exception ex)
             {
                 Log.Write("Open image failed: " + ex.Message);
-                ShowTransientStatus(T("Couldn't open the image.", "Impossibile aprire l'immagine."));
+                ShowTransientStatus(T("Couldn't open the file.", "Impossibile aprire il file."));
             }
         }
 

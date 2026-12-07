@@ -21,6 +21,7 @@ namespace PaRuX.Services
         public static string GeneratedImagesDir => Path.Combine(PaRuXRoot, "generated", "images");
         public static string GeneratedVideosDir => Path.Combine(PaRuXRoot, "generated", "videos");
         public static string GeneratedAudioDir => Path.Combine(PaRuXRoot, "generated", "audio");
+        public static string GeneratedModelsDir => Path.Combine(PaRuXRoot, "generated", "3d");
         public static string GeneratedThreedDir => Path.Combine(PaRuXRoot, "generated", "3d");
         public static string GeneratedPresentationsDir => Path.Combine(PaRuXRoot, "generated", "presentations");
         public static string ChatBackgroundsDir => Path.Combine(PaRuXRoot, "chat-backgrounds");
@@ -93,6 +94,7 @@ namespace PaRuX.Services
             Directory.CreateDirectory(GeneratedImagesDir);
             Directory.CreateDirectory(GeneratedVideosDir);
             Directory.CreateDirectory(GeneratedAudioDir);
+            Directory.CreateDirectory(GeneratedModelsDir);
             Directory.CreateDirectory(GeneratedThreedDir);
             Directory.CreateDirectory(GeneratedPresentationsDir);
             Directory.CreateDirectory(BackupsDir);

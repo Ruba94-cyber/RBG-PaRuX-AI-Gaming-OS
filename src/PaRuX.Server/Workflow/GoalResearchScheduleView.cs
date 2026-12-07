@@ -16,14 +16,16 @@ internal static class GoalResearchScheduleView
 
     internal static GoalResearchScheduleDetails? Read(GoalResearchApprovalStore approvals,
         GoalResearchScheduleStore schedules, string revision) =>
-        approvals.Read(revision) is { } approval ? Details(approval, schedules.Read(revision), approvals.ReadDraftRecipe(revision)) : null;
+        approvals.Read(revision) is { } approval
+            ? Details(approval, schedules.Read(revision), approvals.ReadDraftRecipe(revision), schedules.ObjectsDirectory(revision)) : null;
 
     internal static GoalResearchScheduleDetails? SetEnabled(GoalResearchApprovalStore approvals,
         GoalResearchScheduleStore schedules, string revision, SetGoalResearchScheduleRequest? request)
     {
         if (request?.Enabled is not { } enabled || enabled && !request.ConfirmEnable)
             throw new InvalidGoalResearchRequestException("Review the exact saved revision before enabling its schedule.");
-        return approvals.Read(revision) is { } approval ? Details(approval, schedules.SetEnabled(revision, enabled), approvals.ReadDraftRecipe(revision)) : null;
+        return approvals.Read(revision) is { } approval
+            ? Details(approval, schedules.SetEnabled(revision, enabled), approvals.ReadDraftRecipe(revision), schedules.ObjectsDirectory(revision)) : null;
     }
 
     internal static IReadOnlyList<MobileGoalResearchOverview> ListForPhone(GoalResearchApprovalStore approvals,
@@ -67,16 +69,17 @@ internal static class GoalResearchScheduleView
             }, state?.ActiveRun?.RunId, state?.StopRequestedRunId is not null, state?.LastSettledRun?.RunId, localDraft);
 
     private static GoalResearchScheduleDetails Details(GoalResearchScopeApproval approval,
-        GoalResearchScheduleState? state, GoalResearchDraftRecipe? recipe = null)
+        GoalResearchScheduleState? state, GoalResearchDraftRecipe? recipe = null, string? objectsFolder = null)
     {
         var result = state?.LastCollection;
         var ownerDraft = recipe is null ? null : new GoalResearchOwnerDraft(recipe.PrivateGoal, recipe.MaximumIdeas,
-            ProjectDraft(result));
+            ProjectDraft(result, objectsFolder));
         return new(Overview(approval, state, recipe is not null),
             result is null ? null : new(result.Run.RunId, result.SavedUtc, result.Result), ownerDraft);
     }
 
-    private static GoalResearchSavedDraft? ProjectDraft(GoalResearchCollectionReceipt? latest)
+    // The folder is given for the Desktop owner only: a phone never receives paths of this PC.
+    private static GoalResearchSavedDraft? ProjectDraft(GoalResearchCollectionReceipt? latest, string? objectsFolder = null)
     {
         if (latest?.DraftResult is not { } result) return null;
         var draft = result.Draft;
@@ -88,7 +91,9 @@ internal static class GoalResearchScheduleView
             _ => "rejected"
         },
         draft?.Evidence.Select(quote => new GoalResearchDraftQuoteView(quote.SourceIndex, quote.Quote)).ToArray(),
-        draft?.Ideas.Select(idea => new GoalResearchDraftIdeaView(idea.Idea, idea.Uncertainty, idea.EvidenceIds)).ToArray(),
+        draft?.Ideas.Select(idea => new GoalResearchDraftIdeaView(idea.Idea, idea.Uncertainty, idea.EvidenceIds,
+            objectsFolder is not null && idea.StlFile is { } file && File.Exists(Path.Combine(objectsFolder, file))
+                ? Path.Combine(objectsFolder, file) : null)).ToArray(),
         draft?.ExtractionModel, draft?.SynthesisModel, draft?.ExtractionUsedFallback ?? false, draft?.SynthesisUsedFallback ?? false);
     }
 }

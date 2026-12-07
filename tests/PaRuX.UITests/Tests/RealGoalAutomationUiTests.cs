@@ -207,10 +207,11 @@ public sealed class RealGoalAutomationUiTests
 
             // 5. Wait for the scheduled run to settle, reading the screen like an owner would.
             string last = string.Empty;
-            var deadline = DateTime.UtcNow.AddMinutes(80);
+            var deadline = DateTime.UtcNow.AddMinutes(130);
             while (DateTime.UtcNow < deadline)
             {
                 Thread.Sleep(TimeSpan.FromMinutes(2));
+                OpenWorkflows(product);                       // someone using the PC may have switched page meanwhile
                 Invoke(Button(product, "Workflows_ResearchSchedules_Button"));
                 UiWait.ById(product.MainWindow, "Workflows_ResearchSchedules_List")
                     .FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem))!.Patterns.SelectionItem.Pattern.Select();

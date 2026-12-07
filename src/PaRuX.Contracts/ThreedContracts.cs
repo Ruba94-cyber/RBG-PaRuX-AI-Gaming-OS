@@ -67,6 +67,29 @@ public sealed class ThreedExportRequest
     public string? OutputFileName { get; set; }
 }
 
+public sealed class PrintableModelRequest
+{
+    public string Prompt { get; set; } = string.Empty;
+}
+
+/// <summary>A designed object ready for a slicer, or why there is none (ErrorCode: invalid_request, model_unavailable,
+/// needs_larger_model, not_printable).</summary>
+public sealed class PrintableModelResponse
+{
+    public string Title { get; set; } = string.Empty;
+    public string Use { get; set; } = string.Empty;
+    public string StlBase64 { get; set; } = string.Empty;
+    public string PreviewPngBase64 { get; set; } = string.Empty;
+    public double WidthMm { get; set; }
+    public double DepthMm { get; set; }
+    public double HeightMm { get; set; }
+    public double VolumeCm3 { get; set; }
+    public bool NeedsSupports { get; set; }
+    public string ModelFile { get; set; } = string.Empty;
+    public string ErrorCode { get; set; } = string.Empty;
+    public string Error { get; set; } = string.Empty;
+}
+
 public sealed class ThreedExportResponse
 {
     public string Format { get; set; } = string.Empty;

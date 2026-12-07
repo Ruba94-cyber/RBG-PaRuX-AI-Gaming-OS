@@ -578,6 +578,8 @@ namespace PaRuX.Views
             foreach (var idea in ideas)
             {
                 add(idea.Idea + "\n" + T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
+                if (idea.StlPath is { } stl)
+                    add(T("Printable STL (check it in your slicer first): ", "STL stampabile (controllalo prima nello slicer): ") + stl);
                 foreach (int id in idea.EvidenceIds)
                     if (id > 0 && id <= evidence.Count)
                     {

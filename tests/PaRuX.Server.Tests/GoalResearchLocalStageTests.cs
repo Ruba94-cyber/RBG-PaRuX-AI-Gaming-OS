@@ -13,7 +13,9 @@ public sealed class GoalResearchLocalStageTests
         const string goal = "Generate an image using a script, then compare the coverage.";
         var extraction = GoalResearchLocalStage.BuildRoute(GoalResearchStage.ExtractEvidence, goal);
         var synthesis = GoalResearchLocalStage.BuildRoute(GoalResearchStage.SynthesizeDraft, goal);
-        Assert.Equal("fast", extraction.TaskType);
+        Assert.Equal("reasoning", extraction.TaskType);
+        Assert.Equal(AutoIntelligenceProfile.MaxIntelligence, extraction.AutoProfile);
+        Assert.Equal(AutoIntelligenceProfile.MaxIntelligence, synthesis.AutoProfile);
         Assert.Equal("reasoning", synthesis.TaskType);
         Assert.Equal(RouteMode.Auto, extraction.Mode);
         Assert.Equal(RouteMode.Auto, synthesis.Mode);

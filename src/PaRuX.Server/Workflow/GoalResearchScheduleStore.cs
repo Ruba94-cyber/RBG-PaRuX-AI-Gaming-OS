@@ -36,6 +36,10 @@ internal sealed class GoalResearchScheduleStore
         _clock = clock;
     }
 
+    /// <summary>Printable files of the latest draft of each approval, beside the schedule records and never inside them.</summary>
+    internal string ObjectsDirectory(string revision) =>
+        Path.Combine(Path.GetDirectoryName(_directory)!, "goal-research-objects", revision);
+
     internal IReadOnlyList<string> ListRevisions()
     {
         if (!GoalResearchApprovalStore.CheckDirectory(_directory, InvalidState)) return [];

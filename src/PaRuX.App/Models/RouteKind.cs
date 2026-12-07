@@ -28,6 +28,8 @@ namespace PaRuX.Models
         Video,
         /// <summary>Local music generation (ACE-Step) from a natural request such as "compose a song about the sea".</summary>
         Music,
+        /// <summary>A printable object designed by the local model and saved as STL ("create an STL phone stand").</summary>
+        PrintableModel,
         CodeHandoff
     }
 }

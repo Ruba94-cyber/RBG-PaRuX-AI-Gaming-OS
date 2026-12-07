@@ -16,21 +16,25 @@ internal sealed class GoalResearchHostedService : BackgroundService
     private readonly TimeSpan _timeout;
     private readonly ILogger<GoalResearchHostedService> _log;
     private readonly GoalResearchDraftPipeline? _drafts;
+    private readonly Func<string, CancellationToken, Task<PrintableModelResponse>>? _design;
     private readonly SemaphoreSlim _tick = new(1, 1);
 
     public GoalResearchHostedService(GoalResearchScheduleStore schedules, LocalRuntimeService runtime, InternetSettingsService internet,
-        AutomationEngine automations, WebSearchService web, SmartRouterService router, ILogger<GoalResearchHostedService> log)
+        AutomationEngine automations, WebSearchService web, SmartRouterService router, PrintableDesignService designer,
+        ILogger<GoalResearchHostedService> log)
         : this(schedules, () => !runtime.GamingMode && !GamingHardOffWatch.MarkerActive() && internet.GetEnabled() && !automations.IsPaused,
             () => (runtime.GamingCancellationToken, internet.SwitchOffToken, automations.PauseCancellationToken),
             web.SearchAsync, web.ReadApprovedGoalPageAsync, TimeProvider.System, TimeSpan.FromSeconds(90), log,
-            new GoalResearchDraftPipeline(new GoalResearchLocalStage(router, runtime))) { }
+            new GoalResearchDraftPipeline(new GoalResearchLocalStage(router, runtime)), designer.DesignAsync) { }
 
     internal GoalResearchHostedService(GoalResearchScheduleStore schedules, Func<bool> available,
         Func<(CancellationToken Gaming, CancellationToken Internet, CancellationToken Stop)> capture,
         Func<string, int, CancellationToken, Task<List<WebSearchResult>>> search,
         Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>> read, TimeProvider clock, TimeSpan timeout,
-        ILogger<GoalResearchHostedService> log, GoalResearchDraftPipeline? drafts = null)
+        ILogger<GoalResearchHostedService> log, GoalResearchDraftPipeline? drafts = null,
+        Func<string, CancellationToken, Task<PrintableModelResponse>>? design = null)
     {
+        _design = design;
         _schedules = schedules;
         _available = available;
         _capture = capture;
@@ -116,9 +120,18 @@ internal sealed class GoalResearchHostedService : BackgroundService
 
             // Keep the exact claim and the same Stop/Gaming/Internet/host gates
             // while extending the budget for two bounded local steps.
-            cancellation.CancelAfter(TimeSpan.FromMinutes(3));
+            cancellation.CancelAfter(TimeSpan.FromMinutes(12));
             var draft = await _drafts!.RunAsync(recipe, result, ct, () => CheckAvailable(run, cancellation)).ConfigureAwait(false);
             CheckAvailable(run, cancellation);
+            if (_design is not null && draft.Draft is { } body && GoalResearchObjects.Wanted(recipe.PrivateGoal))
+            {
+                // Printable files take minutes each; running out of that time keeps the ideas and the files already made.
+                cancellation.CancelAfter(GoalResearchObjects.Budget + TimeSpan.FromMinutes(2));
+                body = await GoalResearchObjects.AddAsync(body, _schedules.ObjectsDirectory(run.Approval.Revision), _design,
+                    () => CheckAvailable(run, cancellation), GoalResearchObjects.Budget, ct).ConfigureAwait(false);
+                draft = draft with { Draft = body };
+                CheckAvailable(run, cancellation);
+            }
             if (!run.TrySaveDraft(result, draft, ct)) WarnState();
         }
         catch (Exception ex) when (ex is OperationCanceledException or InternetAccessDisabledException)

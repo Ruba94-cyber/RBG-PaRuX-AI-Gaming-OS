@@ -1,0 +1,49 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using PaRuX.Contracts;
+
+namespace PaRuX.Services
+{
+    /// <summary>Asks PaRuX Core to design a printable object with a local model and saves the STL with its preview.</summary>
+    public sealed class PrintableModelClient
+    {
+        public static PrintableModelClient Current { get; } = new PrintableModelClient();
+        private static readonly HttpClient Http = PaRuXServerController.CreateControlPlaneClient(Timeout.InfiniteTimeSpan);
+        private PrintableModelClient() { }
+
+        public async Task<PrintableModelResponse> DesignAsync(string prompt, CancellationToken ct)
+        {
+            ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
+            using var message = new HttpRequestMessage(HttpMethod.Post, server.Endpoint.TrimEnd('/') + "/api/v1/threed/printable")
+            {
+                Content = JsonContent.Create(new PrintableModelRequest { Prompt = prompt })
+            };
+            message.Headers.Add("X-PaRuX-Token", server.Token);
+            using HttpResponseMessage response = await Http.SendAsync(message, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                throw new LocalAiException("3D design failed (" + (int)response.StatusCode + ").");
+            return await response.Content.ReadFromJsonAsync<PrintableModelResponse>(cancellationToken: ct).ConfigureAwait(false)
+                ?? throw new LocalAiException("PaRuX Core returned no 3D design.");
+        }
+
+        public static async Task<(string Stl, string Preview)> SaveAsync(PrintableModelResponse model, CancellationToken ct)
+        {
+            byte[] stl = Convert.FromBase64String(model.StlBase64), png = Convert.FromBase64String(model.PreviewPngBase64);
+            AppPaths.EnsureCreated();
+            StorageQuotaService.EnsureCapacity(stl.LongLength + png.LongLength);
+            // The title comes from the model, so only letters and digits reach the file name.
+            string name = new string((model.Title ?? string.Empty).ToLowerInvariant()
+                .Select(c => char.IsLetterOrDigit(c) ? c : '-').Take(40).ToArray()).Trim('-');
+            string stem = Path.Combine(AppPaths.GeneratedModelsDir,
+                (name.Length == 0 ? "object" : name) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            await File.WriteAllBytesAsync(stem + ".stl", stl, ct).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(stem + ".png", png, ct).ConfigureAwait(false);
+            return (stem + ".stl", stem + ".png");
+        }
+    }
+}

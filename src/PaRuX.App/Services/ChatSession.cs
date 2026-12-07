@@ -1020,7 +1020,7 @@ namespace PaRuX.Services
                 return;
             }
 
-            if (!RouterService.IsChatRoute(route) && route != RouteKind.Image && route != RouteKind.Video && route != RouteKind.ImageEdit && route != RouteKind.Music)
+            if (!RouterService.IsChatRoute(route) && route != RouteKind.Image && route != RouteKind.Video && route != RouteKind.ImageEdit && route != RouteKind.Music && route != RouteKind.PrintableModel)
             {
                 var deferred = new ChatMessage
                 {
@@ -1265,6 +1265,49 @@ namespace PaRuX.Services
                         FileName = song.FileName, LocalPath = songPath, MediaType = song.MediaType, SizeBytes = new FileInfo(songPath).Length
                     }, reply.MediaJobId ?? Guid.NewGuid().ToString("N"),
                     T("Composed locally · ", "Composto localmente · ") + "ACE-Step 1.5 · " + song.DurationSeconds.ToString("0") + "s · seed " + song.Seed);
+                    Persist();
+                }
+                else if (route == RouteKind.PrintableModel)
+                {
+                    ChatMessage request = Conversation.Messages.Last(m => m.Role == "user");
+                    Status = T("Designing your 3D object locally… this can take a few minutes.",
+                        "Progettazione dell'oggetto 3D in corso localmente… può richiedere qualche minuto.");
+                    RaiseState();
+                    PaRuX.Contracts.PrintableModelResponse model =
+                        await PrintableModelClient.Current.DesignAsync(request.Content, cts.Token).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(model.ErrorCode))
+                    {
+                        reply.Content = model.ErrorCode switch
+                        {
+                            "needs_larger_model" => T(model.Error, "Per progettare oggetti stampabili serve un modello locale grande (circa 9 GB o più, per esempio Qwen3.8-27B). Scaricalo dal Model Hub e riprova."),
+                            "model_unavailable" => T(model.Error, "Il modello locale non ha risposto. Controlla che sia in esecuzione e riprova."),
+                            "not_printable" => T(model.Error, "Il modello non ha prodotto un oggetto stampabile. Riprova descrivendo la forma e le misure."),
+                            _ => model.Error
+                        };
+                        reply.IsError = true;
+                    }
+                    else
+                    {
+                        var (stlPath, previewPath) = await PrintableModelClient.SaveAsync(model, cts.Token).ConfigureAwait(false);
+                        string jobId = Guid.NewGuid().ToString("N");
+                        reply.Attachments.Add(new ChatAttachment
+                        {
+                            FileName = Path.GetFileName(previewPath), LocalPath = previewPath, MediaType = "image/png",
+                            SizeBytes = new FileInfo(previewPath).Length
+                        });
+                        string size = FormattableString.Invariant($"{model.WidthMm:0.#} × {model.DepthMm:0.#} × {model.HeightMm:0.#} mm · {model.VolumeCm3:0.#} cm³");
+                        ChatMediaJobReconciler.ApplyCompleted(reply, new ChatAttachment
+                        {
+                            FileName = Path.GetFileName(stlPath), LocalPath = stlPath, MediaType = "model/stl",
+                            SizeBytes = new FileInfo(stlPath).Length
+                        }, jobId, "**" + model.Title + "** · " + size + "\n\n" + model.Use + "\n\n"
+                            + (model.NeedsSupports
+                                ? T("Turn on supports in your slicer: parts of it overhang.", "Attiva i supporti nello slicer: alcune parti sporgono.")
+                                : T("It should print without supports.", "Dovrebbe stampare senza supporti."))
+                            + " " + T("It was designed by a local AI: check shape and sizes in the preview and in your slicer before printing.",
+                                "È progettato da un'AI locale: controlla forma e misure nell'anteprima e nello slicer prima di stampare.")
+                            + "\n\n" + T("STL file: ", "File STL: ") + stlPath + "\n" + T("Model: ", "Modello: ") + model.ModelFile);
+                    }
                     Persist();
                 }
                 else if (route != RouteKind.Image)

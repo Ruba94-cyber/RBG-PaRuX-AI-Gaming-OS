@@ -1,0 +1,66 @@
+using PaRuX.Contracts;
+using PaRuX.Server.Workflow;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class GoalResearchObjectsTests : IDisposable
+{
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "parux-objects-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_folder)) Directory.Delete(_folder, true);
+    }
+
+    private static GoalResearchDraft Draft(params string[] ideas) => new([new(1, "a quoted passage from a source")],
+        ideas.Select(idea => new GoalResearchDraftIdea(idea, "demand unknown", [1])).ToArray(), "m.gguf", "m.gguf", false, false);
+
+    private static PrintableModelResponse Made() => new() { StlBase64 = "c3Rs", PreviewPngBase64 = "cG5n" };
+
+    [Theory]
+    [InlineData("Propose ten 3D-printable product ideas", true)]
+    [InlineData("Idee da stampare in 3D", true)]
+    [InlineData("Give me the STL of each idea", true)]
+    [InlineData("Summarise what is new about local AI models", false)]
+    public void Only_goals_about_3d_printing_get_files(string goal, bool wanted) =>
+        Assert.Equal(wanted, GoalResearchObjects.Wanted(goal));
+
+    [Fact]
+    public async Task Each_idea_that_can_be_designed_gets_its_own_file_and_the_others_stay_text()
+    {
+        var draft = await GoalResearchObjects.AddAsync(Draft("hook", "cloud", "tray"), _folder,
+            (idea, _) => Task.FromResult(idea == "cloud" ? new PrintableModelResponse { ErrorCode = "not_printable" } : Made()),
+            () => { }, TimeSpan.FromMinutes(1), default);
+
+        Assert.Equal(["idea-1.stl", null, "idea-3.stl"], draft.Ideas.Select(idea => idea.StlFile));
+        Assert.All(draft.Ideas.Where(idea => idea.StlFile is not null), idea => Assert.True(GoalResearchObjects.IsFileName(idea.StlFile!)));
+        Assert.True(File.Exists(Path.Combine(_folder, "idea-3.png")));
+    }
+
+    [Fact]
+    public async Task Without_a_large_model_the_ideas_are_kept_and_nothing_else_is_tried()
+    {
+        int calls = 0;
+        var draft = await GoalResearchObjects.AddAsync(Draft("hook", "tray"), _folder,
+            (_, _) => { calls++; return Task.FromResult(new PrintableModelResponse { ErrorCode = "needs_larger_model" }); },
+            () => { }, TimeSpan.FromMinutes(1), default);
+
+        Assert.Equal(1, calls);
+        Assert.Equal(2, draft.Ideas.Count);
+        Assert.All(draft.Ideas, idea => Assert.Null(idea.StlFile));
+    }
+
+    [Fact]
+    public async Task Running_out_of_time_keeps_the_files_already_made_but_a_stop_cancels_the_run()
+    {
+        var draft = await GoalResearchObjects.AddAsync(Draft("hook", "tray"), _folder,
+            async (idea, ct) => { if (idea == "tray") await Task.Delay(Timeout.Infinite, ct); return Made(); },
+            () => { }, TimeSpan.FromSeconds(1), default);
+        Assert.Equal(["idea-1.stl", null], draft.Ideas.Select(idea => idea.StlFile));
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => GoalResearchObjects.AddAsync(Draft("hook"), _folder,
+            async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return Made(); }, () => { }, TimeSpan.FromMinutes(1), stop.Token));
+    }
+}

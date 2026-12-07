@@ -394,6 +394,7 @@ builder.Services.AddSingleton<GroupChatService>();
 builder.Services.AddSingleton<ThreedService>();
 builder.Services.AddSingleton<ThreedExportService>();
 builder.Services.AddSingleton<ThreedTextTo3dPipeline>();
+builder.Services.AddSingleton<PrintableDesignService>();
 builder.Services.AddSingleton<CutoutService>();
 builder.Services.AddSingleton<MusicService>();
 builder.Services.AddSingleton<TaskStore>();
@@ -4633,6 +4634,20 @@ app.MapPost("/api/v1/threed/generate", async (ThreedGenerateRequest request, Thr
         return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 });
+
+app.MapPost("/api/v1/threed/printable", async (PrintableModelRequest request, PrintableDesignService designer, LocalRuntimeService runtime, CancellationToken ct) =>
+{
+    try
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runtime.GamingCancellationToken);
+        return Results.Ok(await designer.DesignAsync(request.Prompt, linked.Token));
+    }
+    catch (UnavailableDuringGamingException gaming) { return GamingHardOff.Conflict(gaming); }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+    {
+        return Results.Conflict(new { error = "Gaming Mode activated; the 3D design was stopped." });
+    }
+}).RequireDesktopOwner();
 
 app.MapPost("/api/v1/threed/text-to-3d", async (ThreedTextTo3dRequest request, ThreedTextTo3dPipeline pipeline, LocalRuntimeService runtime, CancellationToken ct) =>
 {

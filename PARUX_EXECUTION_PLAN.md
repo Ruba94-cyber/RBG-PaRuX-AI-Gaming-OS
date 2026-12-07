@@ -115,6 +115,16 @@ clients. Social-post drafts are NOT implemented by this flow. PRX-AUTO-002 (per-
 PRX-AUTO-003 (Stop, Gaming pause, interrupted-run recovery) and PRX-AUTO-005 (paired phone) remain NOT RUN. Drafting must
 never authorise publishing.
 
+Since the next commit, goal stages ask for the strongest installed model (reasoning role, maximum intelligence) and a
+goal about 3D printing also designs an STL per drafted idea (40 minute budget): tests only, real UI run PENDING.
+
+**Printable objects (STL) from Chat: PARTIAL.** A request for an STL or a 3D-printable object is designed by a large local
+model (9 GB or more; verified Qwen3.8-27B IQ4_XS) as solids that PaRuX turns into a closed STL with a preview; no model-written
+code runs. `RealPrintableModelUiTests` PASSED once on the real app (4-compartment box, correct on the preview). Shape quality
+is NOT reliable: in direct probes simple objects came out right, a desk cable clip and a phone stand came out wrong.
+Letting the model reason first gave no answer within 10 minutes. NOT RUN: printing a file, follow-up edits ("make it taller")
+are not supported.
+
 **Real local-model behaviour on the Standard edition: PARTIAL.** `RealChatAndDocumentsUiTests` (real UI, Qwen3.5-4B on the
 RTX 5080, about 75-84 tok/s): plain chat and a document answer with the right code and owner PASSED 7 consecutive times on
 `3a4a764d`. Two earlier runs the same morning answered "not enough information" with the document indexed; the cause is

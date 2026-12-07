@@ -7,7 +7,8 @@ namespace PaRuX.Server.Workflow;
 internal enum GoalResearchDraftOutcome { Ready, NoEvidence, ModelUnavailable, RejectedOutput }
 
 internal sealed record GoalResearchDraftQuote(int SourceIndex, string Quote);
-internal sealed record GoalResearchDraftIdea(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds);
+internal sealed record GoalResearchDraftIdea(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds,
+    string? StlFile = null);
 internal sealed record GoalResearchDraft(
     IReadOnlyList<GoalResearchDraftQuote> Evidence, IReadOnlyList<GoalResearchDraftIdea> Ideas,
     string ExtractionModel, string SynthesisModel, bool ExtractionUsedFallback, bool SynthesisUsedFallback);
@@ -116,7 +117,8 @@ internal sealed class GoalResearchDraftPipeline
             if (row is null || !Text(row.Idea, 1, 360) || !ideas.Add(row.Idea)
                 || !Text(row.Uncertainty, 1, 240) || row.EvidenceIds is not { Count: >= 1 and <= 4 }
                 || row.EvidenceIds.Any(id => id < 1 || id > draft.Evidence.Count)
-                || row.EvidenceIds.Distinct().Count() != row.EvidenceIds.Count)
+                || row.EvidenceIds.Distinct().Count() != row.EvidenceIds.Count
+                || row.StlFile is not null && !GoalResearchObjects.IsFileName(row.StlFile))
                 return false;
         }
         return true;

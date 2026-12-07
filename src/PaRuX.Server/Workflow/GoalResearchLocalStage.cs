@@ -6,13 +6,25 @@ using PaRuX.Server.Orchestration;
 
 namespace PaRuX.Server.Workflow;
 
-internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft }
+internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject }
 
 /// <summary>Local text inference for a single research step. No tools, provider fallback or public requests.</summary>
 internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRuntimeService runtime)
 {
-    internal async Task<GoalResearchStageOutput?> RunAsync(GoalResearchStage stage, string goal,
-        string systemInstruction, string prompt, CancellationToken ct)
+    /// <summary>A model smaller than this does not design usable objects; it is not asked.</summary>
+    internal const long MinimumDesignModelBytes = 9L * 1000 * 1000 * 1000;
+
+    internal Task<GoalResearchStageOutput?> RunAsync(GoalResearchStage stage, string goal,
+        string systemInstruction, string prompt, CancellationToken ct) =>
+        RunCoreAsync(stage, goal, systemInstruction, prompt, 0, TimeSpan.FromMinutes(5), ct);
+
+    /// <summary>An object design; empty content means the routed model is too small for it.</summary>
+    internal Task<GoalResearchStageOutput?> RunDesignAsync(string systemInstruction, string prompt, CancellationToken ct) =>
+        RunCoreAsync(GoalResearchStage.DesignObject, "Design a printable 3D object.", systemInstruction, prompt,
+            MinimumDesignModelBytes, TimeSpan.FromMinutes(5), ct);
+
+    private async Task<GoalResearchStageOutput?> RunCoreAsync(GoalResearchStage stage, string goal,
+        string systemInstruction, string prompt, long minimumModelBytes, TimeSpan timeLimit, CancellationToken ct)
     {
         if (runtime.UsesExternalProvider || !CanRun() || string.IsNullOrWhiteSpace(goal)
             || string.IsNullOrWhiteSpace(systemInstruction) || systemInstruction.Length > 4096
@@ -20,7 +32,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             return null;
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct, runtime.GamingCancellationToken);
-        limit.CancelAfter(TimeSpan.FromSeconds(90));
+        limit.CancelAfter(timeLimit);
         CancellationToken token = limit.Token;
         try
         {
@@ -29,6 +41,9 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             // lease afterwards, then verify the exact routed file still serves this process.
             RouteDecisionDto route = await router.ResolveAsync(BuildRoute(stage, goal), token).ConfigureAwait(false);
             if (!route.Success || !CanRun() || runtime.UsesExternalProvider) return null;
+            if (minimumModelBytes > 0 && !string.IsNullOrWhiteSpace(route.ModelPath) && File.Exists(route.ModelPath)
+                && new FileInfo(route.ModelPath).Length < minimumModelBytes)
+                return new(string.Empty, Path.GetFileName(route.ModelPath), route.ResolvedRole, route.FellBackToStandard);
             await using MediaExecutionCoordinator.Lease lease =
                 await runtime.AcquireTextInferenceAsync("goal-research:local-stage", token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -69,27 +84,30 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     private bool CanRun() => !runtime.GamingMode && !runtime.IsGamingEpochClosed && !GamingHardOffWatch.MarkerActive();
 
-    internal static RouteRequest BuildRoute(GoalResearchStage stage, string goal) =>
-        AgentStepRouteRequest.Create(stage switch
-        {
-            GoalResearchStage.ExtractEvidence => "fast",
-            GoalResearchStage.SynthesizeDraft => "reasoning",
-            _ => throw new ArgumentOutOfRangeException(nameof(stage))
-        }, goal);
+    // Goal work runs unattended, so it takes the strongest installed model that fits this PC, not the quickest one:
+    // every stage asks for the reasoning role at maximum intelligence, which also avoids swapping models between stages.
+    internal static RouteRequest BuildRoute(GoalResearchStage stage, string goal)
+    {
+        if (!Enum.IsDefined(stage)) throw new ArgumentOutOfRangeException(nameof(stage));
+        RouteRequest request = AgentStepRouteRequest.Create("reasoning", goal);
+        request.AutoProfile = AutoIntelligenceProfile.MaxIntelligence;
+        return request;
+    }
 
     // Low temperature and a JSON grammar: without them the 4B model wrapped answers in code fences or drifted from
     // the shape the pipeline accepts. The pipeline still validates every field.
     internal static object BuildBody(GoalResearchStage stage, string alias, string systemInstruction, string prompt)
     {
         bool picking = stage == GoalResearchStage.ExtractEvidence;
+        string schema = picking ? PickSchema : stage == GoalResearchStage.DesignObject ? DesignSchema : IdeaSchema;
         return new
         {
-            model = alias, stream = false, max_tokens = picking ? 256 : 2560,
+            model = alias, stream = false, max_tokens = picking ? 256 : stage == GoalResearchStage.DesignObject ? 4096 : 2560,
             temperature = picking ? 0.2 : 0.4,
             response_format = new
             {
                 type = "json_schema",
-                json_schema = new { name = "rows", schema = JsonSerializer.Deserialize<JsonElement>(picking ? PickSchema : IdeaSchema) }
+                json_schema = new { name = "rows", schema = JsonSerializer.Deserialize<JsonElement>(schema) }
             },
             chat_template_kwargs = new { enable_thinking = false },
             messages = new[] { new { role = "system", content = systemInstruction },
@@ -104,6 +122,17 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
           "idea":{"type":"string","minLength":1,"maxLength":360},
           "uncertainty":{"type":"string","minLength":1,"maxLength":240},
           "evidence":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"integer","minimum":1,"maximum":12}}}}}
+        """;
+
+    private const string DesignSchema = """
+        {"type":"object","additionalProperties":false,"required":["title","use","parts"],"properties":{
+         "title":{"type":"string","minLength":1,"maxLength":60},"use":{"type":"string","minLength":1,"maxLength":200},
+         "parts":{"type":"array","minItems":1,"maxItems":30,"items":{"type":"object","additionalProperties":false,
+          "required":["op","shape","x","y","z","width","depth","height","rx","ry","rz"],"properties":{
+           "op":{"enum":["add","cut"]},"shape":{"enum":["box","rounded_box","cylinder_z","cylinder_x","cylinder_y","sphere"]},
+           "x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"},"width":{"type":"number"},
+           "depth":{"type":"number"},"height":{"type":"number"},"rx":{"type":"number"},"ry":{"type":"number"},
+           "rz":{"type":"number"}}}}}}
         """;
 
     internal static bool TryAdmit(RouteDecisionDto route, TextLaunchBinding? launch, out string alias)
