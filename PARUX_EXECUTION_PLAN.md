@@ -84,8 +84,7 @@ build and acceptance; MSI build, signature and lifecycle (see section 4); `tools
   `Keyboard.Press` only holds a key down (CheckBox and Button act on release) and left keys logically held; 30 single
   presses in 16 files now use `Keyboard.Type`. The earlier "locked workstation" explanation was wrong.
 - The PC powered off unexpectedly on 2026-12-07 03:46 (Kernel-Power 41, no bugcheck; 3 similar events in the previous
-  9 days). Cause unknown. Run the server suite with `toolsalidation-runs
-un-server-tests-throttled.ps1`.
+  9 days). Cause unknown. Run the server suite with `tools\validation-runs\run-server-tests-throttled.ps1`.
 - Closed 2026-12-07: Corporate low-memory stage follows the owner decision (admit busy with a visible notice) and PASSES.
 
 ### 3. Missing code (priority proposal, confirm with the owner)
