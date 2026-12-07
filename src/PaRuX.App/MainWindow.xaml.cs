@@ -421,9 +421,7 @@ namespace PaRuX
                     item.Content = contentGrid;
                     // The content is a Grid, so without an explicit name screen readers (and UI
                     // automation) only announce "NavigationViewItem" for every conversation.
-                    AutomationProperties.SetName(item, title
-                        + (c.IsFavorite ? T(", favourite", ", preferita") : string.Empty)
-                        + (isWorking ? T(", working", ", in elaborazione") : string.Empty));
+                    AutomationProperties.SetName(item, HistoryItemAccessibleName(title, c.IsFavorite, isWorking));
                     AutomationProperties.SetAutomationId(item, "History_Conversation_Item");
 
                     NavView.MenuItems.Add(item);
@@ -480,6 +478,11 @@ namespace PaRuX
                 Log.Write("RefreshHistory failed: " + ex.Message);
             }
         }
+
+        private static string HistoryItemAccessibleName(string title, bool favourite, bool working) =>
+            title
+            + (favourite ? T(", favourite", ", preferita") : string.Empty)
+            + (working ? T(", working", ", in elaborazione") : string.Empty);
 
         private bool IsConversationWorking(Conversation c)
         {
@@ -564,6 +567,10 @@ namespace PaRuX
                         {
                             bool isWorking = IsConversationWorking(conv);
                             grid.Children[1].Visibility = isWorking ? Visibility.Visible : Visibility.Collapsed;
+                            // The accessible name carries the same state as the badge; without this a screen reader kept
+                            // announcing "working" after the answer had arrived (seen live on 2026-12-07).
+                            if (grid.Children[0] is TextBlock titleBlock)
+                                AutomationProperties.SetName(nvi, HistoryItemAccessibleName(titleBlock.Text, conv.IsFavorite, isWorking));
                         }
                     }
                 }

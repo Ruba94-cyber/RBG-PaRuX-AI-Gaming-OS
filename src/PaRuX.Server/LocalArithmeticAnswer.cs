@@ -13,8 +13,43 @@ public static partial class LocalArithmeticAnswer
     private const int MaximumExpressionLength = 128;
     private const double MaximumAbsoluteResult = 1e100;
 
-    [GeneratedRegex(@"^\s*(?:(?:quanto\s+fa|calcola|calculate|what\s+is)\s+)?(?<expression>[0-9\s.,+\-*/()×÷]+)\s*\??\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*(?:(?:quanto\s+fa|quanto\s+è|quant['’]\s*è|calcola|calculate|what\s+is|what['’]s)\s+)?(?<expression>[0-9\s.,+\-*/()×÷]+)\s*\??\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExplicitExpression();
+
+    // "Quanto fa 17 per 23? Rispondi solo con il numero." reached a small model, which read "per" as a division (live, 2026-12-07).
+    // Only an instruction that asks for the bare result is dropped; anything else (e.g. "ragiona passo passo") still falls through.
+    [GeneratedRegex(@"(?<=[?.!])\s*(?:rispondi\s+(?:solo|soltanto)\s+con\s+(?:il|un)\s+(?:numero|risultato)|(?:answer|reply)\s+(?:only\s+)?with\s+(?:just\s+|only\s+)?(?:the|a)\s+(?:number|result)|(?:solo|soltanto)\s+il\s+(?:numero|risultato)|(?:just|only)\s+the\s+(?:number|result))\s*[.!]?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BareResultInstruction();
+
+    [GeneratedRegex(@"^\s*(?:quanto\s+fa|quanto\s+è|quant['’]\s*è|calcola)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ItalianCue();
+
+    // Word operators only between two operands. "per" means "times" only in an Italian question: in English it is a rate.
+    [GeneratedRegex(@"(?<=[\d)])\s+(?:moltiplicato\s+per|volte|x|times|multiplied\s+by)\s+(?=[\d(+\-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MultiplyWord();
+
+    [GeneratedRegex(@"(?<=[\d)])\s+per\s+(?=[\d(+\-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ItalianPer();
+
+    [GeneratedRegex(@"(?<=[\d)])\s+(?:diviso(?:\s+per)?|divided\s+by)\s+(?=[\d(+\-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DivideWord();
+
+    [GeneratedRegex(@"(?<=[\d)])\s+(?:più|piu|plus)\s+(?=[\d(+\-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PlusWord();
+
+    [GeneratedRegex(@"(?<=[\d)])\s+(?:meno|minus)\s+(?=[\d(+\-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MinusWord();
+
+    private static string NormalizeWords(string prompt)
+    {
+        string text = BareResultInstruction().Replace(prompt, string.Empty);
+        bool italian = ItalianCue().IsMatch(text);
+        text = DivideWord().Replace(text, " / ");
+        text = MultiplyWord().Replace(text, " * ");
+        if (italian) text = ItalianPer().Replace(text, " * ");
+        text = PlusWord().Replace(text, " + ");
+        return MinusWord().Replace(text, " - ");
+    }
 
     [GeneratedRegex(@"^\d{4}-\d{1,2}-\d{1,2}$", RegexOptions.CultureInvariant)]
     private static partial Regex IsoDate();
@@ -24,7 +59,7 @@ public static partial class LocalArithmeticAnswer
         answer = string.Empty;
         if (string.IsNullOrWhiteSpace(prompt) || prompt.Length > MaximumExpressionLength) return false;
 
-        Match match = ExplicitExpression().Match(prompt);
+        Match match = ExplicitExpression().Match(NormalizeWords(prompt));
         if (!match.Success) return false;
         string expression = match.Groups["expression"].Value.Trim();
         if (IsoDate().IsMatch(expression) || !expression.Any(c => "+-*/×÷".Contains(c))) return false;

@@ -10,6 +10,14 @@ public sealed class LocalArithmeticAnswerTests
     [InlineData("what is 12 × 8?", "96")]
     [InlineData("calcola 7,5 / 2", "3.75")]
     [InlineData("-3 + 10", "7")]
+    [InlineData("Quanto fa 17 per 23? Rispondi solo con il numero.", "391")]
+    [InlineData("quanto fa 17 per 23?", "391")]
+    [InlineData("Quant'è 100 diviso 8?", "12.5")]
+    [InlineData("calcola 9 diviso per 3 più 2 meno 1", "4")]
+    [InlineData("Quanto fa 6 volte 7?", "42")]
+    [InlineData("what is 6 times 7? Answer with just the number.", "42")]
+    [InlineData("what's 20 divided by 4 plus 1", "6")]
+    [InlineData("12 x 3", "36")]
     public void Explicit_bounded_arithmetic_is_answered_locally(string prompt, string expected)
     {
         Assert.True(LocalArithmeticAnswer.TryCreate(prompt, out string answer));
@@ -30,6 +38,10 @@ public sealed class LocalArithmeticAnswerTests
     [InlineData("123")]
     [InlineData("Quanto fa 47 volte 89? Ragiona passo passo")]
     [InlineData("(2+3")]
+    [InlineData("what is 17 per 23?")]
+    [InlineData("100 km per 2 ore")]
+    [InlineData("Quanto fa 17 per 23? Spiegami il procedimento.")]
+    [InlineData("Quanto fa 17 per 23 euro?")]
     public void Ambiguous_or_unsupported_text_falls_through_to_normal_routing(string prompt)
     {
         Assert.False(LocalArithmeticAnswer.TryCreate(prompt, out _));
