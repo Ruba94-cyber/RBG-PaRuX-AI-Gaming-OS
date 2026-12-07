@@ -49,13 +49,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
                 connectedPeerCheck: ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy)));
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(uri, "/v1/chat/completions"))
             {
-                Content = JsonContent.Create(new
-                {
-                    model = alias, stream = false, max_tokens = 1536,
-                    chat_template_kwargs = new { enable_thinking = false },
-                    messages = new[] { new { role = "system", content = systemInstruction },
-                        new { role = "user", content = prompt } }
-                })
+                Content = JsonContent.Create(BuildBody(stage, alias, systemInstruction, prompt))
             };
             using HttpResponseMessage response =
                 await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
@@ -82,6 +76,35 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             GoalResearchStage.SynthesizeDraft => "reasoning",
             _ => throw new ArgumentOutOfRangeException(nameof(stage))
         }, goal);
+
+    // Low temperature and a JSON grammar: without them the 4B model wrapped answers in code fences or drifted from
+    // the shape the pipeline accepts. The pipeline still validates every field.
+    internal static object BuildBody(GoalResearchStage stage, string alias, string systemInstruction, string prompt)
+    {
+        bool picking = stage == GoalResearchStage.ExtractEvidence;
+        return new
+        {
+            model = alias, stream = false, max_tokens = picking ? 256 : 2560,
+            temperature = picking ? 0.2 : 0.4,
+            response_format = new
+            {
+                type = "json_schema",
+                json_schema = new { name = "rows", schema = JsonSerializer.Deserialize<JsonElement>(picking ? PickSchema : IdeaSchema) }
+            },
+            chat_template_kwargs = new { enable_thinking = false },
+            messages = new[] { new { role = "system", content = systemInstruction },
+                new { role = "user", content = prompt } }
+        };
+    }
+
+    private const string PickSchema = """{"type":"array","maxItems":12,"items":{"type":"integer","minimum":1}}""";
+    private const string IdeaSchema = """
+        {"type":"array","maxItems":10,"items":{"type":"object","additionalProperties":false,
+         "required":["idea","uncertainty","evidence"],"properties":{
+          "idea":{"type":"string","minLength":1,"maxLength":360},
+          "uncertainty":{"type":"string","minLength":1,"maxLength":240},
+          "evidence":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"integer","minimum":1,"maximum":12}}}}}
+        """;
 
     internal static bool TryAdmit(RouteDecisionDto route, TextLaunchBinding? launch, out string alias)
     {

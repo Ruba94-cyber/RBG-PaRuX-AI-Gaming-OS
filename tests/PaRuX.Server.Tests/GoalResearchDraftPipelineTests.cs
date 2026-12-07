@@ -7,7 +7,7 @@ namespace PaRuX.Server.Tests;
 public sealed class GoalResearchDraftPipelineTests
 {
     private const string Passage = "The museum tested lightweight replica mounts.";
-    private const string ValidEvidence = """[{"source":1,"quote":"The museum tested lightweight replica mounts."}]""";
+    private const string ValidEvidence = "[1]";
     private const string ValidIdea = """[{"idea":"Try a lightweight mount.","uncertainty":"The report does not measure popularity.","evidence":[1]}]""";
     private static readonly GoalResearchDraftRecipe Recipe = new(1, "Develop museum display ideas.", 1);
     private static readonly GoalResearchBatchResult Collection = new(
@@ -46,11 +46,12 @@ public sealed class GoalResearchDraftPipelineTests
     }
 
     [Theory]
-    [InlineData("""[{"source":1,"quote":"The museum sold a million 3D prints."}]""")]
-    [InlineData("""[{"source":2,"quote":"The museum tested lightweight replica mounts."}]""")]
-    [InlineData("""[{"source":1,"source":2,"quote":"The museum tested lightweight replica mounts."}]""")]
-    [InlineData("""[{"source":1,"link":"https://unknown.example.com","quote":"The museum tested lightweight replica mounts."}]""")]
-    [InlineData("""[{"source":1,"quote":"The museum tested lightweight replica mounts."},{"source":1,"quote":"The museum tested lightweight replica mounts."}]""")]
+    [InlineData("[99]")]
+    [InlineData("[0]")]
+    [InlineData("[1,1]")]
+    [InlineData("""["The museum sold a million 3D prints."]""")]
+    [InlineData("""[{"source":1,"quote":"The museum tested lightweight replica mounts."}]""")]
+    [InlineData("```json\n[1]\n```")]
     public async Task Fabricated_or_ambiguous_evidence_stops_before_synthesis(string output)
     {
         int calls = 0;
@@ -96,6 +97,32 @@ public sealed class GoalResearchDraftPipelineTests
         Assert.Equal(1, calls);
         var unavailable = new GoalResearchDraftPipeline((_, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(null));
         Assert.Equal(GoalResearchDraftOutcome.ModelUnavailable, (await unavailable.RunAsync(Recipe, Collection, default)).Outcome);
+    }
+
+    [Fact]
+    public async Task Passages_are_exact_bounded_pieces_of_the_sources_interleaved_between_them()
+    {
+        string longSentence = "Vendors showed " + string.Join(", ", Enumerable.Repeat("a faster enclosed printer", 14)) + ".";
+        var collection = new GoalResearchBatchResult(
+            [new("https://one.example.com/a", "A", longSentence + " Ok.\nMakers ask for quieter fans in small rooms.", false, DateTimeOffset.UtcNow),
+             new("https://two.example.com/b", "B", "Weighted supports held the glass objects! " + new string('x', 300), false, DateTimeOffset.UtcNow)],
+            2, 0, 0, 0);
+        string prompt = "";
+        var pipeline = new GoalResearchDraftPipeline((_, _, _, input, _) =>
+        {
+            prompt = input;
+            return Task.FromResult<GoalResearchStageOutput?>(new("[]", "small.gguf", "fast", false));
+        });
+        await pipeline.RunAsync(Recipe, collection, default);
+
+        using var sent = System.Text.Json.JsonDocument.Parse(prompt);
+        string[] texts = sent.RootElement.GetProperty("passages").EnumerateArray()
+            .Select(row => row.GetProperty("text").GetString()!).ToArray();
+        Assert.All(texts, text => Assert.InRange(text.Length, 20, 240));
+        Assert.All(texts, text => Assert.Contains(collection.Pages, page => page.Excerpt.Contains(text, StringComparison.Ordinal)));
+        Assert.StartsWith("Vendors showed", texts[0], StringComparison.Ordinal);
+        Assert.Equal("Weighted supports held the glass objects!", texts[1]);
+        Assert.Contains("Makers ask for quieter fans in small rooms.", texts);
     }
 
     [Theory]

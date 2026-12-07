@@ -240,7 +240,7 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
 
     private const string DraftGoal = "Private brief for an exhibition.";
     private const string Passage = "The museum tested lightweight replica mounts.";
-    private const string Evidence = """[{"source":1,"quote":"The museum tested lightweight replica mounts."}]""";
+    private const string Evidence = "[1]";
     private const string Idea = """[{"idea":"Try a lightweight mount.","uncertainty":"Weight has not been measured here.","evidence":[1]}]""";
 
     private string ApproveDraft()

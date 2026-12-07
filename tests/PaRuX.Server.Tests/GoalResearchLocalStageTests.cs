@@ -21,6 +21,20 @@ public sealed class GoalResearchLocalStageTests
     }
 
     [Theory]
+    [InlineData(false, "integer", 256)]
+    [InlineData(true, "uncertainty", 2560)]
+    public void Each_stage_asks_for_its_own_JSON_shape_at_low_temperature(bool synthesis, string shape, int tokens)
+    {
+        var stage = synthesis ? GoalResearchStage.SynthesizeDraft : GoalResearchStage.ExtractEvidence;
+        string body = JsonSerializer.Serialize(GoalResearchLocalStage.BuildBody(stage, "local-compare", "system", "user"));
+        using JsonDocument document = JsonDocument.Parse(body);
+        JsonElement root = document.RootElement;
+        Assert.InRange(root.GetProperty("temperature").GetDouble(), 0.0, 0.5);
+        Assert.Equal(tokens, root.GetProperty("max_tokens").GetInt32());
+        Assert.Contains(shape, root.GetProperty("response_format").GetProperty("json_schema").GetProperty("schema").GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(true, "same", "local-compare", true)]
     [InlineData(false, "same", "local-compare", false)]
     [InlineData(true, "different", "local-compare", false)]
