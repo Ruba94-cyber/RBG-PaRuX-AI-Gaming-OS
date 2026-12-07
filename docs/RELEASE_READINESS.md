@@ -1,3 +1,5 @@
+> **Reference, not a plan.** The only plan and the current status are in [PARUX_EXECUTION_PLAN.md](../PARUX_EXECUTION_PLAN.md); where this file disagrees, the plan wins. This file is kept as dated detail and history.
+
 ## Current development checkpoint (2026-12-04)
 
 **Not release-ready.** An unsigned Android technical build was produced, not a complete candidate set. Windows acceptance has not run on this source.

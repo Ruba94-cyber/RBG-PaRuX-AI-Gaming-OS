@@ -1,3 +1,5 @@
+> **Reference, not a plan.** The only plan and the current status are in [PARUX_EXECUTION_PLAN.md](../PARUX_EXECUTION_PLAN.md); where this file disagrees, the plan wins. This file is kept as dated detail and history.
+
 # PARUX_EXECUTION_PLAN.md — full status audit (2026-12-01)
 
 Every PARTIAL / MISSING / BLOCKED / "not verified" entry of `PARUX_EXECUTION_PLAN.md` (4,904 lines at audit time) was re-checked

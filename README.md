@@ -140,7 +140,7 @@ MSI: open **Updates** (Advanced interface) and choose **Download & install verif
 
 ## Project status
 
-**PARTIAL — v4.1.0 beta published; later source changes still require native Windows validation and PHYSICAL_PC_ACCEPTANCE_REQUIRED.** The canonical status and the open work (the BIC-01 to BIC-17 backlog) live in [PARUX_EXECUTION_PLAN.md](PARUX_EXECUTION_PLAN.md). Earlier "software complete" markers in the documentation are dated historical evidence, not the status of the current code. The Release build and the test classes touched in the latest fixes pass; the full xUnit suite and the FlaUI UI tests were NOT RUN for this statement.
+**PARTIAL — v4.10.0 published, 5.0.0 being released; the owner-only physical checks (games, MSI lifecycle, phone, TV, clean/corporate PC) are NOT RUN and PHYSICAL_PC_ACCEPTANCE_REQUIRED.** The single plan, with what is implemented, what is missing and what is only waiting for a real test, is [PARUX_EXECUTION_PLAN.md](PARUX_EXECUTION_PLAN.md). Earlier "software complete" markers in the documentation are dated historical evidence, not the status of the current code.
 
 ## Historical validation matrix (5 November 2026 — superseded by the 10 November 4.1.0 evidence)
 

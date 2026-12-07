@@ -1,3 +1,5 @@
+> **Reference, not a plan.** The only plan and the current status are in [PARUX_EXECUTION_PLAN.md](../PARUX_EXECUTION_PLAN.md); where this file disagrees, the plan wins. This file is kept as dated detail and history.
+
 # Current release validation plan
 
 The [traceability matrix](REQUIREMENTS_TRACEABILITY_MATRIX.md) owns requirements and evidence
