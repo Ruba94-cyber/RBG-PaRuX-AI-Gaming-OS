@@ -39,6 +39,11 @@ public static class RuntimeLaunchOptimizer
     /// <param name="gpuInventory">
     /// The adapter inventory the launch is planned against. Null reads DXGI; tests pass a fake inventory.
     /// </param>
+    /// <param name="reclaimableDedicatedBytes">
+    /// VRAM still held by the PaRuX-managed text runtime this launch is about to replace. It is added to the measured free
+    /// VRAM, because that process is stopped before the new one starts: planning against the card while the old process
+    /// still holds ~13 GB concluded that the model no longer fits and planned a CPU or partial-offload launch.
+    /// </param>
     public static async Task<RuntimeLaunchOptimization> ResolveAsync(
         string modelPath,
         string workload,
@@ -49,7 +54,8 @@ public static class RuntimeLaunchOptimizer
         CancellationToken ct,
         GpuInventoryStatus? gpuInventory = null,
         bool planLaunch = true,
-        LaunchPlanContext? planContext = null)
+        LaunchPlanContext? planContext = null,
+        long reclaimableDedicatedBytes = 0)
     {
         workload = RuntimePerformanceTuner.NormalizeWorkload(workload);
         string backend = hasCuda ? "text-cuda" : "text-vulkan";
@@ -66,7 +72,7 @@ public static class RuntimeLaunchOptimizer
             // A profile measured on an idle GPU must still fit the VRAM that is free now: with a game open
             // (measured: 12.3 GB profile + a 4 GB game saturated 16 GB) the launch planner shrinks it.
             LaunchPlanContext? tunedPlan = planLaunch
-                ? planContext ?? await BuildPlanContextAsync(modelPath, hasCuda, inventory, await ResolveLiveFreeDedicatedBytesAsync(inventory, ct).ConfigureAwait(false), runtimeTag, ct).ConfigureAwait(false)
+                ? planContext ?? await BuildPlanContextAsync(modelPath, hasCuda, inventory, WithReclaimable(await ResolveLiveFreeDedicatedBytesAsync(inventory, ct).ConfigureAwait(false), reclaimableDedicatedBytes, inventory), runtimeTag, ct).ConfigureAwait(false)
                 : null;
             return Finalize(
                 modelPath,
@@ -128,7 +134,7 @@ public static class RuntimeLaunchOptimizer
             // identical decode throughput. See RuntimeLaunchOptimizerParallelTests.
             profile.ParallelSlots = 0;
             LaunchPlanContext? vulkanPlan = planLaunch
-                ? planContext ?? await BuildPlanContextAsync(modelPath, hasCuda, inventory, await ResolveLiveFreeDedicatedBytesAsync(inventory, ct).ConfigureAwait(false), runtimeTag, ct).ConfigureAwait(false)
+                ? planContext ?? await BuildPlanContextAsync(modelPath, hasCuda, inventory, WithReclaimable(await ResolveLiveFreeDedicatedBytesAsync(inventory, ct).ConfigureAwait(false), reclaimableDedicatedBytes, inventory), runtimeTag, ct).ConfigureAwait(false)
                 : null;
             return Finalize(modelPath, profile, "adaptive-default", workload, backend, runtimeTag, hardwareKey, vulkanPlan,
                 deviceChoice.Reason, deviceChoice.CpuFallback);
@@ -146,7 +152,9 @@ public static class RuntimeLaunchOptimizer
         {
             profile.MainGpu = strongest.Index;
             // A measured 0 MiB free is a real reading (the card is full), not "unknown".
-            if (strongest.MemoryFreeMib is >= 0) freeDedicatedBytes = (long)strongest.MemoryFreeMib.Value * MiB;
+            if (strongest.MemoryFreeMib is >= 0)
+                freeDedicatedBytes = WithReclaimable((long)strongest.MemoryFreeMib.Value * MiB, reclaimableDedicatedBytes,
+                    (long)strongest.MemoryTotalMib!.Value * MiB);
             long estimated = EstimateLoadedBytes(modelSize);
             long comfortable = (long)(strongest.MemoryTotalMib!.Value * MiB * 0.85);
             profile.LoadMode = RecommendLoadMode(modelSize, (long)strongest.MemoryTotalMib!.Value * MiB);
@@ -221,6 +229,21 @@ public static class RuntimeLaunchOptimizer
         profile.SpeculativeType = "none";
         profile.SpeculativeDraftMax = 0;
     }
+
+    /// <summary>
+    /// Free VRAM as it will be once the runtime being replaced has exited: the measured free figure plus what that
+    /// runtime holds, never more than the card's dedicated capacity. An unknown free figure stays unknown, and no
+    /// reclaimable memory leaves the figure exactly as measured.
+    /// </summary>
+    internal static long? WithReclaimable(long? freeBytes, long reclaimableBytes, long capacityBytes)
+    {
+        if (freeBytes is not long free || reclaimableBytes <= 0) return freeBytes;
+        long sum = free + reclaimableBytes;
+        return capacityBytes > 0 ? Math.Min(sum, capacityBytes) : sum;
+    }
+
+    private static long? WithReclaimable(long? freeBytes, long reclaimableBytes, GpuInventoryStatus inventory) =>
+        WithReclaimable(freeBytes, reclaimableBytes, inventory.Available ? inventory.LargestDedicatedVideoMemoryBytes : 0);
 
     /// <summary>
     /// Live free dedicated memory of a discrete non-NVIDIA adapter (DXGI budget minus system-wide usage), measured

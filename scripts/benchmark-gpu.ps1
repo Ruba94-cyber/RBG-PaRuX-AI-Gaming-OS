@@ -142,7 +142,16 @@ function Get-RuntimeStatus { Invoke-Core -Path '/api/v1/runtime/status' }
 
 function Invoke-RuntimeAction {
     param([Parameter(Mandatory)][string]$Action)
-    Invoke-Core -Path '/api/v1/runtime/actions' -Method Post -Body @{ action = $Action }
+    # 409 is the server's honest refusal (success=false plus a message, for example "File not found" for a profile whose
+    # model is not installed). It is an answer to report, not a transport failure, so it is returned instead of thrown.
+    try { Invoke-Core -Path '/api/v1/runtime/actions' -Method Post -Body @{ action = $Action } }
+    catch {
+        $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+        if ($status -ne 409) { throw }
+        $message = "HTTP 409"
+        try { $message = [string](($_.ErrorDetails.Message | ConvertFrom-Json).message) } catch { }
+        [pscustomobject]@{ success = $false; message = $message }
+    }
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -597,6 +606,13 @@ function Invoke-SwitchPhase {
     foreach ($action in @('Uncensored', 'Standard')) {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         $result = Invoke-RuntimeAction -Action $action
+        if (-not $result.success -and $action -eq 'Uncensored') {
+            # The server refused the switch (typically the uncensored model is not installed): there is nothing to time.
+            # Put the starting profile back so the later phases measure the same runtime as before.
+            Invoke-RuntimeAction -Action 'Standard' | Out-Null
+            return New-PhaseResult -Phase 'Model switch' -Status 'skipped' `
+                -Detail "The server refused the Uncensored profile: $($result.message)"
+        }
         $healthy = Wait-TextHealthy
         $watch.Stop()
         $timings["switch.to$($action)Ms"] = [int]$watch.Elapsed.TotalMilliseconds

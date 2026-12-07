@@ -191,7 +191,7 @@ public sealed class LocalAiProcessManager
     private TextLaunchSnapshot? _lastTextLaunch;
 
     private sealed record TextLaunchSnapshot(string ModelPath, string Executable, string RuntimeDirectory,
-        IReadOnlyList<string> Arguments, string ProfileLabel, LlamaPerformanceProfileDto? LaunchProfile);
+        IReadOnlyList<string> Arguments, string ProfileLabel, LlamaPerformanceProfileDto? LaunchProfile, long VramHeldBytes = 0);
 
     /// <summary>Client for the output sanity probe. It has no timeout of its own because the probe bounds itself.</summary>
     private static readonly HttpClient OutputSanityHttp = new(ManagedRuntimePeers.CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
@@ -1703,10 +1703,22 @@ public sealed class LocalAiProcessManager
 
             // A resident runtime that will not stop keeps its VRAM. Launching beside it would orphan it, so the start stops here.
             // An explicit profile request defers this until its launch is built, to compare it with the resident first.
-            if (intent == TextStartIntent.Ensure && ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server") && !StopText())
-                return new RuntimeResult(false, "The previous text runtime did not stop, so the requested model was not started.");
+            if (intent == TextStartIntent.Ensure && ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server"))
+            {
+                if (!StopText())
+                    return new RuntimeResult(false, "The previous text runtime did not stop, so the requested model was not started.");
+                await WaitForReplacedTextVramReleaseAsync(ct).ConfigureAwait(false);
+            }
 
-            string exe = Path.Combine(runtime, LocalAiPaths.LlamaServerExecutable);
+            // An explicit profile request is planned while the resident is still alive and still holds its VRAM. That
+            // memory is about to be released by the stop below, so the planner must count it as free; otherwise a
+            // 27B model that fit a moment ago "no longer fits" and the launch is planned onto the CPU (measured: 13.6 GB
+            // resident, 2 tok/s after the second Standard).
+            long reclaimableVramBytes = intent != TextStartIntent.Ensure
+                ? await MeasureResidentTextVramBytesAsync(ct).ConfigureAwait(false)
+                : 0;
+
+            string exe =Path.Combine(runtime, LocalAiPaths.LlamaServerExecutable);
             if (!File.Exists(exe)) return new RuntimeResult(false, "File not found: " + exe);
             if (!File.Exists(model)) return new RuntimeResult(false, "File not found: " + model);
             string? portRefusal = ChooseTextPortForLaunch();
@@ -1718,7 +1730,8 @@ public sealed class LocalAiProcessManager
             bool cudaRuntime = heavyCuda && File.Exists(Path.Combine(LocalAiPaths.RuntimeCudaPath, LocalAiPaths.LlamaServerExecutable));
             (fallbackBatch, fallbackUbatch) = DefaultBatchSizes(cudaRuntime, fallbackBatch, fallbackUbatch);
             RuntimeLaunchOptimization optimization = await RuntimeLaunchOptimizer.ResolveAsync(
-                model, "chat", cudaRuntime, fallbackBatch, fallbackUbatch, fallbackCache, ct, inventory).ConfigureAwait(false);
+                model, "chat", cudaRuntime, fallbackBatch, fallbackUbatch, fallbackCache, ct, inventory,
+                reclaimableDedicatedBytes: reclaimableVramBytes).ConfigureAwait(false);
             // Every GPU device failed its health probe: launch CPU arguments directly rather than a device that is known bad.
             if (optimization.DeviceCpuFallback) cpuOnly = true;
 
@@ -1820,6 +1833,8 @@ public sealed class LocalAiProcessManager
                 if (GamingActive) return new RuntimeResult(false, "A game is currently active; local AI start is blocked.");
                 if (!StopText())
                     return new RuntimeResult(false, "The text runtime did not stop, so the requested model was not started.");
+                // llama.cpp's --fit also measures free VRAM at launch: let the driver finish releasing the old process first.
+                await WaitForReplacedTextVramReleaseAsync(ct).ConfigureAwait(false);
             }
             if (optimization.Plan is { Applied: true } appliedPlan)
                 _lastLaunchPlanExplanation = appliedPlan.Explain();
@@ -1827,6 +1842,9 @@ public sealed class LocalAiProcessManager
             if (!string.IsNullOrWhiteSpace(optimization.DeviceReason))
                 _lastLaunchPlanExplanation = (_lastLaunchPlanExplanation + " GPU device: " + optimization.DeviceReason).Trim();
             var trace = new List<string>();
+            // Card usage with no PaRuX text runtime on it: the baseline that tells, once the launch is healthy, how much VRAM it holds.
+            // nvidia-smi cannot say per process under WDDM ("[N/A]"), so the difference of two card readings is the only figure there is.
+            int? usedMibBeforeLaunch = await CardUsedMibProbe(ct).ConfigureAwait(false);
             string primaryRuntimeDirectory = cudaRuntime ? LocalAiPaths.RuntimeCudaPath : LocalAiPaths.RuntimeVulkanPath;
             int plannedRungCount = rungs.Count;
             TextLaunchEngineMemory.Remembered? rememberedRung = TextLaunchEngineMemory.Shared.Recall(primaryRuntimeDirectory, model);
@@ -1862,7 +1880,10 @@ public sealed class LocalAiProcessManager
                     VulkanDeviceSelector.ClearFailed(); // a healthy launch proves the devices work again
                     _lastTextLaunchTrace = trace.ToArray();
                     try { File.WriteAllText(LocalAiPaths.ActiveRoleFile, choice == "UNCENSORED" ? "uncensored" : "standard"); } catch { }
-                    _lastTextLaunch = new TextLaunchSnapshot(model, rungExe, rungRuntime, rungArguments, rungProfile, optimization.Profile);
+                    int? usedMibAfterLaunch = usedMibBeforeLaunch is null ? null : await CardUsedMibProbe(ct).ConfigureAwait(false);
+                    long heldBytes = usedMibBeforeLaunch is int before && usedMibAfterLaunch is int after && after > before
+                        ? (long)(after - before) * 1024L * 1024L : 0;
+                    _lastTextLaunch = new TextLaunchSnapshot(model, rungExe, rungRuntime, rungArguments, rungProfile, optimization.Profile, heldBytes);
                     GamingTextMemory.Clear(); // a model is serving again, so nothing is waiting to be reloaded
                     TryRecordExactTextModelIdentityFromMetadata(model);
                     if (deferSanityToBackground && sanityProbe is null
@@ -1933,6 +1954,45 @@ public sealed class LocalAiProcessManager
             return new RuntimeResult(false, failure + " The previous text runtime (" + previous.ProfileLabel + ") was restored.");
         }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>Test seam: VRAM in MiB held by a process id, or null when unknown (WDDM reports "[N/A]" per process).</summary>
+    internal Func<int, CancellationToken, Task<long?>> ProcessVramMibProbe { get; set; } = static (pid, token) =>
+        NvidiaSmiProbe.ComputeAppMemoryMibAsync(NvidiaSmiProbe.RunProcessAsync, pid, NvidiaSmiProbe.Timeout, token);
+
+    /// <summary>Test seam: used VRAM of the whole card in MiB, or null when unknown.</summary>
+    internal Func<CancellationToken, Task<int?>> CardUsedMibProbe { get; set; } = GpuMemoryReleaseWaiter.SampleUsedMibAsync;
+
+    /// <summary>
+    /// Bytes of VRAM held right now by PaRuX's own tracked llama-server, 0 when there is none or the figure is unknown.
+    /// Only that process is counted: memory held by any other application stays occupied for the launch planner.
+    /// The per-process figure from nvidia-smi is preferred; under WDDM it is "[N/A]", so the amount this process added to the
+    /// card when it became healthy (recorded in its launch snapshot) is used instead, never more than the card uses now.
+    /// </summary>
+    internal async Task<long> MeasureResidentTextVramBytesAsync(CancellationToken ct)
+    {
+        int? pid = GetTextProcessId();
+        if (pid is null) return 0;
+        try
+        {
+            if (await GetVramMibAsync(ct).ConfigureAwait(false) <= 0) return 0;
+            long? mib = await ProcessVramMibProbe(pid.Value, ct).ConfigureAwait(false);
+            if (mib is > 0) return mib.Value * 1024L * 1024L;
+            long recorded = _lastTextLaunch?.VramHeldBytes ?? 0;
+            if (recorded <= 0) return 0;
+            int? usedNow = await CardUsedMibProbe(ct).ConfigureAwait(false);
+            return usedNow is int used ? Math.Min(recorded, (long)used * 1024L * 1024L) : 0;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { return 0; }
+    }
+
+    /// <summary>Bounded wait for the driver to finish releasing the VRAM of the process that was just stopped. Never fails a launch.</summary>
+    private static async Task WaitForReplacedTextVramReleaseAsync(CancellationToken ct)
+    {
+        try { await GpuMemoryReleaseWaiter.WaitForSettledAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { }
     }
 
     /// <summary>Seconds of idleness after which the Corporate Lite model is unloaded from RAM (llama-server reloads it on the next request).</summary>
