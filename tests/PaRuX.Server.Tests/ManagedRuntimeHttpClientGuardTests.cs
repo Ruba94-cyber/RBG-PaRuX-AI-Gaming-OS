@@ -29,7 +29,7 @@ public sealed class ManagedRuntimeHttpClientGuardTests
         ("Program.cs", "/* ComfyUI-GGUF pinned archive */",
             "Downloads one pinned GitHub archive (fixed https codeload URL, SHA-256 verified before extraction, explicit consent) for the ComfyUI-GGUF node; never contacts a managed runtime endpoint and carries no prompt content."),
         ("TextInferenceQuiescence.cs", "private static readonly HttpClient Http = new()",
-            "Prompt-free /slots and /v1/models probes, including llama.cpp router child ports owned by descendants of the launched runtime."),
+            "Prompt-free /slots, /props and /v1/models probes, including llama.cpp router child ports owned by descendants of the launched runtime."),
     };
 
     private static string ServerSourceRoot()

@@ -79,6 +79,73 @@ public sealed class MediaTextSwapWithoutSlotStateTests
         await TextInferenceQuiescence.WaitForIdleAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
     }
 
+    private static HttpListener ServeProps(int port, string propsJson, List<string> requested)
+    {
+        var listener = new HttpListener();
+        listener.Prefixes.Add("http://127.0.0.1:" + port + "/");
+        listener.Start();
+        _ = Task.Run(async () =>
+        {
+            while (listener.IsListening)
+            {
+                try
+                {
+                    HttpListenerContext ctx = await listener.GetContextAsync();
+                    string path = ctx.Request.Url!.AbsolutePath;
+                    lock (requested) requested.Add(path);
+                    if (path == "/props")
+                    {
+                        byte[] body = System.Text.Encoding.UTF8.GetBytes(propsJson);
+                        ctx.Response.ContentType = "application/json";
+                        await ctx.Response.OutputStream.WriteAsync(body);
+                    }
+                    else if (path == "/slots")
+                    {
+                        byte[] body = System.Text.Encoding.UTF8.GetBytes("[{\"id\":0,\"is_processing\":false}]");
+                        ctx.Response.ContentType = "application/json";
+                        await ctx.Response.OutputStream.WriteAsync(body);
+                    }
+                    else ctx.Response.StatusCode = 404;
+                    ctx.Response.Close();
+                }
+                catch { break; }
+            }
+        });
+        return listener;
+    }
+
+    [Fact]
+    public async Task A_sleeping_text_server_is_idle_and_is_not_woken_by_the_media_takeover()
+    {
+        // Live 2026-12-07: llama-server slept after 10 idle minutes; /slots woke it, the 2.3 s model reload outran the 2 s
+        // probe and Create > Edit was refused. A sleeping server holds no request, so /props alone must settle it.
+        int port = FreePort();
+        using IDisposable portScope = LocalAiPaths.UseTextPortForTests(port);
+        var requested = new List<string>();
+        using HttpListener server = ServeProps(port, "{\"is_sleeping\":true,\"total_slots\":1}", requested);
+
+        TextInferenceQuiescence.SlotProbe probe = await TextInferenceQuiescence.ProbeAsync(CancellationToken.None);
+        await TextInferenceQuiescence.WaitForIdleAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Equal(TextInferenceQuiescence.SlotState.Idle, probe.State);
+        lock (requested) Assert.DoesNotContain("/slots", requested);
+    }
+
+    [Fact]
+    public async Task An_awake_text_server_is_still_judged_by_its_slots()
+    {
+        int port = FreePort();
+        using IDisposable portScope = LocalAiPaths.UseTextPortForTests(port);
+        var requested = new List<string>();
+        using HttpListener server = ServeProps(port, "{\"is_sleeping\":false,\"total_slots\":1}", requested);
+
+        TextInferenceQuiescence.SlotProbe probe = await TextInferenceQuiescence.ProbeAsync(CancellationToken.None);
+
+        Assert.Equal(TextInferenceQuiescence.SlotState.Idle, probe.State);
+        Assert.Equal(1, probe.Slots);
+        lock (requested) Assert.Contains("/slots", requested);
+    }
+
     [Fact]
     public async Task Ram_preflight_failure_is_reported_before_the_media_runtime_is_started()
     {

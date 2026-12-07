@@ -110,6 +110,12 @@ public static class TextInferenceQuiescence
 
     internal static async Task<SlotProbe> ProbeAsync(CancellationToken cancellationToken)
     {
+        // llama.cpp --sleep-idle-seconds: a sleeping server has unloaded its model and holds no request. /props reports
+        // that without waking it, while /slots wakes it and reloads the model onto the GPU media is about to take. Live on
+        // 2026-12-07 that reload took 2.3 s, past the slot probe's 2 s timeout, and Create > Edit was refused.
+        if (await IsSleepingAsync(cancellationToken).ConfigureAwait(false))
+            return new SlotProbe(SlotState.Idle, 0, 0, ServerResponded: true);
+
         SlotProbe primary = await ProbeSlotsEndpointAsync(
             ProviderEndpoint + "/slots", TextPort, cancellationToken).ConfigureAwait(false);
         if (primary.State != SlotState.Unsupported) return primary;
@@ -228,6 +234,26 @@ public static class TextInferenceQuiescence
         }
     }
 
+    /// <summary>True only on an explicit <c>"is_sleeping": true</c> from the managed text port's /props. Anything else
+    /// (no answer, 401, router without the field, unparsable body) is not evidence and the slot probe decides.</summary>
+    private static async Task<bool> IsSleepingAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(2));
+            using HttpResponseMessage response = await GetSlotsAsync(ProviderEndpoint + "/props", TextPort, timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return false;
+            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("is_sleeping", out JsonElement sleeping)
+                && sleeping.ValueKind == JsonValueKind.True;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { return false; }
+    }
+
+    /// <summary>GET on a managed runtime endpoint (/slots, /props): keyed when the port has a recorded runtime key.</summary>
     private static async Task<HttpResponseMessage> GetSlotsAsync(string endpoint, int port, CancellationToken token)
     {
         if (port == TextPort && ManagedRuntimeCredentials.TryGetForPort(port, out _))
