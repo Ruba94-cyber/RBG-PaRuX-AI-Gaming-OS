@@ -17,7 +17,12 @@ all release gates must be re-run on the exact final clean commit.
 | Real coding task through the UI (Qwen3.8-27B at 8192 tokens) | `68a87730` → `4290d465` | FAILED first: the agent's last result never reached the prompt (0 evidence budget), fixed in `4290d465`; then PASS in 2 m 21 s (read, fix, sandboxed verify, apply) |
 | Real hardware UI tests (Bluetooth pad, Xbox shim, guided mapping, display/HidHide) | `68a87730` | 4 of 4 PASS |
 | GPU benchmark, RTX 5080 eGPU (`scripts/benchmark-gpu.ps1`, isolated Core) | `4290d465` | Detection, cold load 6.2 s, unload 100 %, Game Mode hard-off PASS. FOUND: re-requesting the active profile restarted the model (warm 13.6 s) and it then ran on the CPU (2 tok/s): the restart was planned against the VRAM the old process still held. Fixed in the next commit: warm 0.25 s "Already running", 66/66 layers, decode 51.5 tok/s, TTFT p50 127 ms. The switch 409 was a correct refusal (no Uncensored model installed); the script now reports it as skipped |
-| Gaming FPS with/without PaRuX | — | NOT RUN: no game installed on this PC (PresentMon from NVIDIA FrameView is present) |
+| Gaming FPS with/without PaRuX | — | NOT RUN: games are installed (Playnite lists them), but every install carries third-party crack/repack files, so Claude does not launch them. The owner must start a game; then `tools/validation-runs/capture-gaming-fps.ps1` (PresentMon from NVIDIA FrameView) measures it by PID |
+| Server tests, throttled | `0146b985` | 20,096 total, 1 failed: the window-sweep test's copy of powershell.exe hit "access denied" (antivirus on a fresh executable). Passed 3 of 3 alone; the copy now retries (`48bcf006`), 34/34 |
+| Italian UI text (Create status, size presets, help catalog, guided tour) + 2 UI tests | `48bcf006` | Help replays the tour and opens shortcuts; size presets incl. Portrait/480p/720p: 2 of 2 PASS |
+| Windows UI suite (FlaUI, real UI, whole project) | `48bcf006` | 335 total: 329 passed, 0 failed, 6 skipped (opt-in real-model tests, run separately on earlier commits). Regression 272/272 in 32 min, the rest 57/57 in 5 min |
+| Signed MSI dry run (`scripts/build-msi.ps1 -Version 5.0.0 -Release`) | `0146b985` | Authenticode valid on every PE and the MSI. Stale for release: rebuild on the final commit |
+| Stadia pad (18D1:9400) on this PC | — | User settings only (not in the repo): Guide hold opens Playnite Fullscreen (`playniteConsole`), tap pause/resume; Assistant mini agent; Capture menu. Physical press NOT RUN (owner away) |
 | Critical branch coverage / AppContainer smoke | `401193d2` | 90.18 % (5,203 / 5,769); smoke 3 of 3 passed |
 
 Product code changed after those gates, so they are all stale:
