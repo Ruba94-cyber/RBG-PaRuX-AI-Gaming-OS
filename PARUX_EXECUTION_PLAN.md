@@ -42,6 +42,7 @@ A mock, a simulator, a skipped test or a compile-only change is never DONE; a si
 | Server xUnit in throttled batches (2026-12-07) | 20,023 total: 19,957 passed / 65 skipped / 1 failed, the failure fixed (shim unmap) and its batch re-run PASS | `b6c8f90e` + `2320e61e`; AppContainer smoke and coverage NOT re-run |
 | Audits, SBOM, Android release (2026-12-07) | PASS: dependency, IT/EN, license, notices, public-safety, NuGet 0 vulnerable; CycloneDX 223 components; Android 183 tests, lint, unsigned APK | `2320e61e` |
 | WinUI/FlaUI full suite, 5.0.0 (2026-12-07) | 327 passed / 1 failed / 5 skipped of 333 in 36 min; the failure was a test race (dialog button not yet in the tree), fixed and its class passed 3 times | `6063a7e1` + that test fix |
+| Corporate Lite acceptance, 5.0.0 (2026-12-07) | PASS, all stages (offline chat/RAG, Unicode path, read-only data root, low memory at 3.33 GiB with the busy notice, hard-kill recovery). ZIP SHA-256 `D8BC7839B92EFE3914448095AA55F046DE1D5E8AB752CCCC59E2A8823B4C379D`, unsigned shell, llama.cpp CPU b12283 | `69f5ffea`; found and fixed: no busy notice when the GPU engine started. Not a clean-machine or 30,000-page certification |
 | Android Companion release | 183 unit tests, 0 lint errors, unsigned APK, 12/12 native libs 16 KiB aligned | `44c32031`; no device |
 
 **Bugs found by this run and fixed (each with a test that fails without the fix):** raw `SYSTEM_DETECTED` shown in the
@@ -84,11 +85,7 @@ build and acceptance; MSI build, signature and lifecycle (see section 4); `tools
 - The PC powered off unexpectedly on 2026-12-07 03:46 (Kernel-Power 41, no bugcheck; 3 similar events in the previous
   9 days). Cause unknown. Run the server suite with `toolsalidation-runs
 un-server-tests-throttled.ps1`.
-- Corporate low-memory stage: the harness expects an automatic fall-back to the bundled Qwen3-0.6B at ~3.3 GiB free.
-  Since the 2026-11-28 commit-headroom admission (`AdmitBusy`) the same Qwen3-4B is admitted and answers (chat 200,
-  no fall-back notice) even at 2.3 GiB free. Decide with the owner whether the guarantee is "fall back" or "admit busy
-  with a visible notice", then make code and `tests/corporate/measure-corporate-lite.ps1` agree. The harness now takes
-  `-LowMemoryExtraGiB` (default 1.8, the old contract) to probe the real refusal point.
+- Closed 2026-12-07: Corporate low-memory stage follows the owner decision (admit busy with a visible notice) and PASSES.
 
 ### 3. Missing code (priority proposal, confirm with the owner)
 
