@@ -41,6 +41,23 @@ public sealed class MediaSetupPlannerTests
         Assert.Equal("GPL-3.0", plan.Steps.Single(s => s.Id == "comfyui").License);
     }
 
+    [Theory]
+    [InlineData(8, 32)]
+    [InlineData(15.6, 25.8)]
+    [InlineData(24, 64)]
+    public void Guided_setup_never_installs_an_uncensored_model_by_default(double vramGb, double ramGb)
+    {
+        foreach (string type in new[] { "image", "edit", "video" })
+        {
+            MediaSetupStep checkpoint = MediaSetupPlanner.Plan(MediaCatalogue.Shipped, Hw(vramGb, ramGb), Facts(), NoSpeed, type)
+                .Steps.Single(s => s.Id == type + "-checkpoint");
+            if (checkpoint.State != MediaSetupStepState.Pending) continue;
+            MediaCatalogueVariant variant = MediaCatalogue.Shipped.Families.SelectMany(f => f.Variants)
+                .First(v => string.Equals(v.FileName, checkpoint.FileName, StringComparison.OrdinalIgnoreCase));
+            Assert.True(variant.Lane == "standard", $"{type} on {vramGb} GB proposed {variant.Id} ({variant.Lane})");
+        }
+    }
+
     [Fact]
     public void Installed_pieces_are_reported_done_and_the_plan_is_ready_when_all_three_exist()
     {

@@ -184,8 +184,10 @@ internal static class MediaSetupPlanner
             return new(checkpointId, title, MediaSetupStepState.Done, 0, installed.Variant.Title + " is installed.", installed.Variant.FileName,
                 License: installed.Variant.License);
 
+        // Guided setup installs the standard lane only: an uncensored variant is never the default a user gets by
+        // pressing "Set up"; it stays an explicit choice in Model Hub.
         MediaEvaluatedVariant? pick = selection.Ranked.FirstOrDefault(v =>
-            v.Selectable && v.Variant.ListingVerified && !v.Variant.Bundled && v.Variant.DownloadUrl is not null
+            v.Variant.Lane == "standard" && v.Selectable && v.Variant.ListingVerified && !v.Variant.Bundled && v.Variant.DownloadUrl is not null
             && v.Variant.Sha256 is not null);
         if (pick is null)
             return new(checkpointId, title, MediaSetupStepState.Blocked, 0,
