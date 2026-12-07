@@ -217,6 +217,8 @@ namespace PaRuX.Views
                     "Questa prova cerca la frase pubblica e legge fino a quattro pagine dei domini sotto, senza chiedere conferma per ogni link. Non pubblica né pianifica nulla."),
                 TextWrapping = TextWrapping.Wrap
             });
+            // The search engine is a dependency of this research, so its setup sits where the search is asked for.
+            panel.Children.Add(new PaRuX.Controls.SearchEngineSetupPanel());
             panel.Children.Add(phrase);
             panel.Children.Add(domains);
             panel.Children.Add(interval);

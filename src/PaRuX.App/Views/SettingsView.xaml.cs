@@ -2288,6 +2288,7 @@ namespace PaRuX.Views
         private async Task RefreshSearchProvidersAsync()
         {
             if (SearxngUrlBox == null) return;
+            SearchEngineHost.Content ??= new PaRuX.Controls.SearchEngineSetupPanel();
             try
             {
                 ApplySearchProviders(await InternetClient.Current.GetSearchProvidersAsync(CancellationToken.None));

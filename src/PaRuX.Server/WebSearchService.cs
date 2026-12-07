@@ -65,6 +65,9 @@ public class WebSearchService
     private readonly HttpClient _http;
     private readonly WebSearchSettingsService? _settings;
     private readonly HttpClient _searxngHttp;
+    private readonly ManagedSearxngService? _managed;
+    // The managed engine asks several sites at once (3 s each at most), so it gets more room than a stopped self-hosted one.
+    private readonly HttpClient _managedHttp = CreateManagedClient();
     private readonly object _statusGate = new();
     private readonly Dictionary<string, (string State, string Detail, DateTimeOffset At)> _status = new();
     private string _lastProvider = string.Empty;
@@ -73,9 +76,20 @@ public class WebSearchService
     public WebSearchService(InternetSettingsService internet)
         : this(internet, CreateValidatedHandler(ValidatedRemoteConnector.SystemResolver)) { }
 
-    /// <summary>Production constructor with the Settings-backed provider choices (DI picks this one).</summary>
+    /// <summary>Production constructor with the Settings-backed provider choices.</summary>
     public WebSearchService(InternetSettingsService internet, WebSearchSettingsService settings)
         : this(internet, CreateValidatedHandler(ValidatedRemoteConnector.SystemResolver), settings) { }
+
+    /// <summary>Production constructor with the engine PaRuX can install (DI picks this one).</summary>
+    public WebSearchService(InternetSettingsService internet, WebSearchSettingsService settings, ManagedSearxngService managed)
+        : this(internet, CreateValidatedHandler(ValidatedRemoteConnector.SystemResolver), settings) => _managed = managed;
+
+    private static HttpClient CreateManagedClient()
+    {
+        HttpClient client = SearxngSearchProvider.CreateClient();
+        client.Timeout = TimeSpan.FromSeconds(10);
+        return client;
+    }
 
     /// <summary>Test seam: supplies the transport so response handling can be exercised with no network.</summary>
     internal WebSearchService(InternetSettingsService internet, HttpMessageHandler handler,
@@ -190,7 +204,22 @@ public class WebSearchService
         return Uri.TryCreate(configured, UriKind.Absolute, out Uri? uri)
             && LocalSearxngSearchProvider.IsAllowedConfiguredEndpoint(uri)
             ? new SearxngSearchProvider(uri, _searxngHttp)
-            : null;
+            : _managed?.IsInstalled == true ? new ManagedSearxngProvider(_managed, _managedHttp, _internet) : null;
+    }
+
+    /// <summary>The installed engine: started on first use, stopped as soon as the Internet switch goes OFF.</summary>
+    private sealed class ManagedSearxngProvider(ManagedSearxngService engine, HttpClient http, InternetSettingsService internet)
+        : IWebSearchProvider
+    {
+        public string Id => WebSearchSettingsService.SearxngId;
+        public string DisplayName => "SearXNG (installed by PaRuX)";
+
+        public async Task<List<WebSearchResult>> SearchAsync(string query, int maxResults, CancellationToken ct)
+        {
+            Uri endpoint = await engine.EnsureRunningAsync(ct).ConfigureAwait(false);
+            using CancellationTokenRegistration stop = internet.SwitchOffToken.Register(engine.Stop);
+            return await new SearxngSearchProvider(endpoint, http).SearchAsync(query, maxResults, ct).ConfigureAwait(false);
+        }
     }
 
     private void Record(string id, string state, string detail, bool answered)
@@ -227,6 +256,7 @@ public class WebSearchService
                 InternetEnabled = _internet.GetEnabled(),
                 SearxngUrl = snap.SearxngUrl,
                 LastProvider = _lastProvider,
+                ManagedEngine = _managed?.GetStatus(),
                 Providers = new List<WebSearchProviderInfo>
                 {
                     Make(WebSearchSettingsService.SearxngId, "SearXNG (self-hosted)", searxngConfigured, searxngConfigured),

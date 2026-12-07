@@ -453,8 +453,10 @@ public static class LocalAiPaths
     // These must remain properties rather than static readonly paths: tests scope Root per logical
     // call context, and capturing ModelsPath during type initialization can pin a later isolated
     // runtime start to the developer's real LocalAI model directory.
-    private static string DefaultStandardModel => DefaultBundledModelPath("standard");
-    private static string DefaultUncensoredModel => DefaultBundledModelPath("uncensored");
+    // The shipped profile files. StandardModel below may resolve to a smaller installed fallback instead, so a label that
+    // names the profile's flagship must compare against these, never against the resolved property.
+    internal static string DefaultStandardModel => DefaultBundledModelPath("standard");
+    internal static string DefaultUncensoredModel => DefaultBundledModelPath("uncensored");
 
     private static string DefaultBundledModelPath(string role)
     {

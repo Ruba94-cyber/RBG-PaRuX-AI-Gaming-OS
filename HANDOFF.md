@@ -13,6 +13,11 @@ all release gates must be re-run on the exact final clean commit.
 | Corporate Lite acceptance, CPU runtime b12283 | `69f5ffea` | PASS. Unsigned ZIP SHA-256 `D8BC7839B92EFE3914448095AA55F046DE1D5E8AB752CCCC59E2A8823B4C379D`. Not a clean-machine or 30k-page certification. |
 | Critical branch coverage / AppContainer smoke | `401193d2` | 90.18 % (5,203 / 5,769); smoke 3 of 3 passed |
 
+Uncommitted work (07:10 on 2026-12-07): managed SearXNG dependency for research
+(`ManagedSearxngService`, installed through the real UI), model label fix, page
+text extraction fix for large pages, two real UI tests updated. The real goal
+automation run is in progress; the chat and documents test must be re-run.
+
 Not done: signed MSI and its lifecycle (needs the owner's UAC consent), signed APK,
 gaming overhead benchmark, eGPU tests. NOT RUN (hardware not available):
 Android phone, clean corporate PC, TV/HDR.

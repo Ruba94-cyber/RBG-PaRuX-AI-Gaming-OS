@@ -95,6 +95,25 @@ public sealed class RealGoalAutomationUiTests
         }
     }
 
+    /// <summary>The search engine is set up where the search is asked for: press Install in the scope dialog and wait.</summary>
+    private static void InstallSearchEngine(RealCodingProduct p)
+    {
+        UiWait.For(() => p.TryFindById("SearchEngine_Install_Button") is not null, "the search engine setup offers Install",
+            TimeSpan.FromSeconds(30));
+        File.AppendAllText(Path.Combine(p.ArtifactDirectory, "observations.txt"),
+            "== Search engine before ==\n" + Text(UiWait.ById(p.MainWindow, "SearchEngine_Status_Text")) + "\n\n");
+        Invoke(Button(p, "SearchEngine_Install_Button"));
+        string state = string.Empty;
+        UiWait.For(() =>
+        {
+            state = Text(UiWait.ById(p.MainWindow, "SearchEngine_Status_Text"));
+            return state.Contains("is installed", StringComparison.Ordinal) || state.Contains("failed", StringComparison.Ordinal);
+        }, "the search engine installation to finish", TimeSpan.FromMinutes(12));
+        File.AppendAllText(Path.Combine(p.ArtifactDirectory, "observations.txt"), "== Search engine after ==\n" + state + "\n\n");
+        p.Capture("02b-search-engine");
+        Assert.Contains("is installed", state, StringComparison.Ordinal);
+    }
+
     private static void OpenPreviewToScope(RealCodingProduct p)
     {
         Invoke(Button(p, "Workflows_PreviewGoal_Button"));
@@ -132,6 +151,7 @@ public sealed class RealGoalAutomationUiTests
             OpenWorkflows(product);
             OpenPreviewToScope(product);
             product.Capture("02-scope-dialog");
+            InstallSearchEngine(product);
 
             // 3. One reviewed collection from the approved public hosts (read-only).
             FillScope(product, localDraft: false);

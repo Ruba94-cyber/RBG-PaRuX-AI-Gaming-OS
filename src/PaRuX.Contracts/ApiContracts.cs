@@ -902,6 +902,20 @@ public sealed class WebSearchProvidersStatus
     public string SearxngUrl { get; set; } = string.Empty;
     public string LastProvider { get; set; } = string.Empty;
     public List<WebSearchProviderInfo> Providers { get; set; } = new();
+    /// <summary>The local search engine PaRuX can install (PARUX_MANAGED); null from a server without it.</summary>
+    public ManagedSearxngStatus? ManagedEngine { get; set; }
+}
+
+public sealed class ManagedSearxngStatus
+{
+    /// <summary>not_installed, installing, installed, running or failed.</summary>
+    public string State { get; set; } = "not_installed";
+    /// <summary>While installing: download, extract, python, packages or verify.</summary>
+    public string Step { get; set; } = string.Empty;
+    public string Error { get; set; } = string.Empty;
+    public string Version { get; set; } = string.Empty;
+    public bool CanInstall { get; set; }
+    public bool CanRemove { get; set; }
 }
 
 public sealed class WebSearchProvidersRequest

@@ -29,4 +29,18 @@ public sealed class ProfileLabelHonestyTests
     [InlineData("x.gguf", " ")]
     public void Missing_paths_are_not_the_default_model(string? resolved, string? profileDefault) =>
         Assert.False(LocalAiProcessManager.IsProfileDefaultModel(resolved, profileDefault));
+
+    [Fact]
+    public void The_flagship_name_is_compared_with_the_shipped_profile_file_not_with_the_resolved_fallback()
+    {
+        // Seen in the real UI: the header said "Qwen3.8-27B" while Qwen3.5-4B answered, because the resolved Standard
+        // model was the installed fallback and the label compared that file with itself.
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "Directory.Build.props"))) root = root.Parent;
+        string source = File.ReadAllText(Path.Combine(root!.FullName, "src", "PaRuX.Server", "LocalAiProcessManager.cs"));
+
+        Assert.Contains("IsProfileDefaultModel(model, LocalAiPaths.DefaultStandardModel)", source, StringComparison.Ordinal);
+        Assert.Contains("IsProfileDefaultModel(model, LocalAiPaths.DefaultUncensoredModel)", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("IsProfileDefaultModel(model, LocalAiPaths.StandardModel)", source, StringComparison.Ordinal);
+    }
 }

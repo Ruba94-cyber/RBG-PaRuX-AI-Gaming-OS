@@ -1648,7 +1648,7 @@ public sealed class LocalAiProcessManager
                     ? LocalAiPaths.UncensoredVision
                     : LocalAiPaths.GetBundledVisionProjectorForModel("uncensored", modelPathOverride);
                 runtime = LocalAiPaths.ResolveGpuTextRuntimePath(heavyCuda);
-                profile = modelPathOverride != null || LocalAiPaths.GetRoleOverride("uncensored") != null || !IsProfileDefaultModel(model, LocalAiPaths.UncensoredModel)
+                profile = modelPathOverride != null || LocalAiPaths.GetRoleOverride("uncensored") != null || !IsProfileDefaultModel(model, LocalAiPaths.DefaultUncensoredModel)
                     ? Path.GetFileNameWithoutExtension(model) + " Uncensored GPU" : "Qwen3.8-27B Uncensored GPU";
                 fallbackBatch = 256; fallbackUbatch = 64; fallbackCache = "q8_0";
                 reasoning = ["--reasoning-effort", "medium", "--reasoning-preserve"];
@@ -1661,7 +1661,7 @@ public sealed class LocalAiProcessManager
                     ? LocalAiPaths.StandardVision
                     : LocalAiPaths.GetBundledVisionProjectorForModel("standard", modelPathOverride);
                 runtime = LocalAiPaths.ResolveGpuTextRuntimePath(heavyCuda);
-                profile = modelPathOverride != null || LocalAiPaths.GetRoleOverride("standard") != null || !IsProfileDefaultModel(model, LocalAiPaths.StandardModel)
+                profile = modelPathOverride != null || LocalAiPaths.GetRoleOverride("standard") != null || !IsProfileDefaultModel(model, LocalAiPaths.DefaultStandardModel)
                     ? Path.GetFileNameWithoutExtension(model) + " Standard GPU" : "Qwen3.8-27B Standard GPU";
                 fallbackBatch = 512; fallbackUbatch = 128; fallbackCache = "q8_0";
                 reasoning = ["--reasoning-effort", "medium", "--reasoning-preserve"];

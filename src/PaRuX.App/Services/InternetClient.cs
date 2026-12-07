@@ -30,6 +30,12 @@ namespace PaRuX.Services
         public Task<WebSearchProvidersStatus> SetSearchProvidersAsync(WebSearchProvidersRequest request, CancellationToken ct) =>
             SendAsync<WebSearchProvidersStatus>(HttpMethod.Post, "/api/v1/internet/search-providers", request, ct);
 
+        public Task<WebSearchProvidersStatus> InstallSearchEngineAsync(CancellationToken ct) =>
+            SendAsync<WebSearchProvidersStatus>(HttpMethod.Post, "/api/v1/internet/search-engine/install", null, ct);
+
+        public Task<WebSearchProvidersStatus> RemoveSearchEngineAsync(CancellationToken ct) =>
+            SendAsync<WebSearchProvidersStatus>(HttpMethod.Post, "/api/v1/internet/search-engine/remove", null, ct);
+
         /// <summary>Reads the switch only from a server that is already running. Unlike GetStatusAsync it never starts a
         /// server, so a background watch cannot start one. It throws when that server does not answer.</summary>
         public async Task<InternetStatus> GetStatusIfRunningAsync(CancellationToken ct)

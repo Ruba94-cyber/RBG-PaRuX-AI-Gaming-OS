@@ -234,6 +234,7 @@ builder.Services.AddSingleton<PaRuX.Server.Knowledge.WebKnowledgeSources>(sp =>
 });
 builder.Services.AddSingleton<BackupService>();
 builder.Services.AddSingleton<WebSearchSettingsService>();
+builder.Services.AddSingleton<ManagedSearxngService>();
 builder.Services.AddSingleton<WebSearchService>();
 builder.Services.AddSingleton<InternetSettingsService>();
 builder.Services.AddSingleton(sp => new ComfyGgufNodeService(new ComfyGgufNodeOptions(
@@ -1565,6 +1566,21 @@ app.MapPost("/api/v1/internet/search-providers", (WebSearchProvidersRequest requ
         return Results.BadRequest(new { error = ex.Message });
     }
     AuditLogService.TryRecord("internet.search_providers", "updated");
+    return Results.Ok(web.GetProvidersStatus());
+}).RequireDesktopOwner();
+
+app.MapPost("/api/v1/internet/search-engine/install", (ManagedSearxngService engine, WebSearchService web) =>
+{
+    try { engine.BeginInstall(); }
+    catch (InvalidOperationException ex) { return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status409Conflict); }
+    return Results.Ok(web.GetProvidersStatus());
+}).RequireDesktopOwner();
+
+app.MapPost("/api/v1/internet/search-engine/remove", async (ManagedSearxngService engine, WebSearchService web, CancellationToken ct) =>
+{
+    try { await engine.RemoveAsync(ct); }
+    catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+    { return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status409Conflict); }
     return Results.Ok(web.GetProvidersStatus());
 }).RequireDesktopOwner();
 

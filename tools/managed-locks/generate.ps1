@@ -47,6 +47,9 @@ try {
             --no-emit-package opencv-contrib-python --no-emit-package opencv-python-headless -c $closure -o "$out\avatar.lock.txt"
     } finally { Remove-Item $closure -ErrorAction SilentlyContinue }
 
+    # Local web search engine (no torch): its own venv, constrained by nothing else.
+    uv pip compile searxng.in @common -o "$out\searxng.lock.txt"
+
     # 4. Hashed build requirements for source distributions (passed as --build-constraints by ManagedRequirementLocks).
     uv pip compile build-constraints.in @common -o "$out\build-constraints.lock.txt"
 } finally { Pop-Location }

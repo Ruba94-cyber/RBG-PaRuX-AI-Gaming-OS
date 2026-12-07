@@ -19,6 +19,7 @@ public static class WebReadability
     public const int MaxInputChars = 600_000;
     private const int MaxNodes = 40_000;
     private const int MaxDepth = 120;
+    private const int TooShortChars = 250;
 
     private static readonly HashSet<string> Void = new(StringComparer.OrdinalIgnoreCase)
     { "br", "hr", "img", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr" };
@@ -54,15 +55,64 @@ public static class WebReadability
     public static ReadableArticle Extract(string html)
     {
         if (string.IsNullOrWhiteSpace(html)) return new ReadableArticle(string.Empty, string.Empty, false);
+        // Scripts, styles and comments go first: counted against the limit, they pushed the whole article of a real news page
+        // (800,000 characters of head) past the cut, leaving only "<!DOCTYPE html>" as its text.
+        html = StripOpaque(html);
         if (html.Length > MaxInputChars) html = html[..MaxInputChars];
-        try { return ExtractCore(html); }
+        try
+        {
+            ReadableArticle article = ExtractCore(html, skipUnlikely: true);
+            if (article.Text.Length >= TooShortChars) return article;
+            // Some sites wrap the whole story in blocks named like furniture ("widget-area"). When almost nothing is left,
+            // read again without judging by class names, first inside the <article> element so that a promotion elsewhere
+            // on the page does not win. Scripts, navigation and hidden elements (a paywalled remainder) are still dropped.
+            string? story = ArticleElement(html);
+            ReadableArticle lenient = ExtractCore(story ?? html, skipUnlikely: false);
+            bool better = story != null ? lenient.Text.Length > 0 : lenient.Text.Length > article.Text.Length;
+            return better ? lenient with { Title = article.Title } : article;
+        }
         catch (RegexMatchTimeoutException) { return new ReadableArticle(string.Empty, string.Empty, false); }
     }
 
-    private static ReadableArticle ExtractCore(string html)
+    private static string? ArticleElement(string html)
+    {
+        int start = html.IndexOf("<article", StringComparison.OrdinalIgnoreCase);
+        int end = html.LastIndexOf("</article>", StringComparison.OrdinalIgnoreCase);
+        return start >= 0 && end > start ? html[start..(end + "</article>".Length)] : null;
+    }
+
+    private static readonly (string Open, string Close)[] Opaque =
+        { ("<script", "</script"), ("<style", "</style"), ("<!--", "-->"), ("<!", ">") };
+
+    /// <summary>One linear pass that removes script and style elements, comments and declarations.</summary>
+    private static string StripOpaque(string html)
+    {
+        var kept = new StringBuilder(Math.Min(html.Length, MaxInputChars));
+        int pos = 0;
+        while (pos < html.Length && kept.Length < MaxInputChars)
+        {
+            int open = html.IndexOf('<', pos);
+            if (open < 0) { kept.Append(html, pos, html.Length - pos); break; }
+            kept.Append(html, pos, open - pos);
+            ReadOnlySpan<char> rest = html.AsSpan(open);
+            string? close = null;
+            foreach ((string start, string end) in Opaque)
+                if (rest.StartsWith(start, StringComparison.OrdinalIgnoreCase)) { close = end; break; }
+            if (close == null) { kept.Append('<'); pos = open + 1; continue; }
+            int found = html.IndexOf(close, open + 2, StringComparison.OrdinalIgnoreCase);
+            if (found < 0) break; // unterminated: nothing readable follows
+            int after = close.EndsWith('>') ? found + close.Length - 1 : html.IndexOf('>', found + close.Length);
+            if (after < 0) break;
+            kept.Append(' ');
+            pos = after + 1;
+        }
+        return kept.ToString();
+    }
+
+    private static ReadableArticle ExtractCore(string html, bool skipUnlikely)
     {
         string title = FindTitle(html);
-        Node root = Parse(html);
+        Node root = Parse(html, skipUnlikely);
         var candidates = new List<Node>();
         Score(root, candidates);
         foreach (Node c in candidates) c.Score *= 1.0 - LinkDensity(c);
@@ -88,7 +138,7 @@ public static class WebReadability
         return t.Length > 200 ? t[..200] : t;
     }
 
-    private static Node Parse(string html)
+    private static Node Parse(string html, bool skipUnlikely)
     {
         var root = new Node { Name = "#root" };
         Node cur = root;
@@ -122,7 +172,7 @@ public static class WebReadability
             bool hiddenAttr = HiddenAttr.IsMatch(attrs)
                 || attrs.Replace(" ", string.Empty).Contains("display:none", StringComparison.OrdinalIgnoreCase)
                 || attrs.Contains("aria-hidden=\"true\"", StringComparison.OrdinalIgnoreCase);
-            bool unlikely = hint.Length > 0 && Unlikely.IsMatch(hint) && !Likely.IsMatch(hint) && name is not ("body" or "html" or "article" or "main");
+            bool unlikely = skipUnlikely && hint.Length > 0 && Unlikely.IsMatch(hint) && !Likely.IsMatch(hint) && name is not ("body" or "html" or "article" or "main");
             if (Drop.Contains(name) || hiddenAttr || unlikely)
             {
                 if (!selfClosed) { skipDepth = 1; skipName = name; }

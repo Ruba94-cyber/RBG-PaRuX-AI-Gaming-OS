@@ -49,8 +49,9 @@ public sealed class ExplicitApiInferenceTransport
                    !(a == 169 && b == 254) &&
                    !(a == 172 && b >= 16 && b <= 31) &&
                    !(a == 192 && b == 168) &&
-                   !(a == 192 && b == 0) &&
-                   !(a == 192 && b == 0 && bytes[2] == 2) &&
+                   // Only 192.0.0.0/24 (protocol assignments) and 192.0.2.0/24 (documentation) are reserved; the rest of
+                   // 192.0.x.x is public (192.0.64.0/18 hosts WordPress.com sites such as hackaday.com).
+                   !(a == 192 && b == 0 && (bytes[2] == 0 || bytes[2] == 2)) &&
                    !(a == 198 && (b == 18 || b == 19)) &&
                    !(a == 198 && b == 51 && bytes[2] == 100) &&
                    !(a == 203 && b == 0 && bytes[2] == 113);

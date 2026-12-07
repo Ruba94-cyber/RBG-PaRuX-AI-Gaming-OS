@@ -21,6 +21,7 @@ public sealed class CorporateEgressSourceContractTests
         ["src/PaRuX.Server/Orchestration/Gaming/Downloads/ExternalTorrentClientTransport.cs"] = "BaseAddress is 127.0.0.1; /api/v1/gaming is refused in Corporate",
         ["src/PaRuX.Server/Orchestration/OpenCodeLocalProbe.cs"] = "explicit IPv4 loopback root URLs only",
         ["src/PaRuX.Server/Orchestration/OpenCodeSessionObserver.cs"] = "explicit IPv4 loopback root URLs only",
+        ["src/PaRuX.Server/ManagedSearxngService.cs"] = "health check of the 127.0.0.1 port it just opened; install is refused in Corporate",
         ["src/PaRuX.Server/ValidatedRemoteConnector.cs"] = "connect-time rule refuses non-loopback addresses when CorporateMode is active",
         ["src/PaRuX.Server/WebSearchProviders.cs"] = "only used by WebSearchService, which throws while the Internet switch is off (always off in Corporate)",
     };

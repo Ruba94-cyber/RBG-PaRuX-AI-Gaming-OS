@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using PaRuX.UITests.Infrastructure;
@@ -98,6 +98,8 @@ public sealed class RealChatAndDocumentsUiTests
             var toggle = UiWait.ById(product.MainWindow, "Chat_Documents_Switch");
             if (toggle.Patterns.Toggle.Pattern.ToggleState.Value != ToggleState.On) toggle.Patterns.Toggle.Pattern.Toggle();
             product.Capture("03-documents-on");
+            // The documents panel covers the composer until it is closed.
+            FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.ESCAPE);
             chat = new PageObjects.ChatPage(product.MainWindow);
             chat.SendPrompt("Qual è il codice interno del progetto Aurora e chi è il responsabile? Rispondi in una frase.");
             WaitForText(product, t => t.Contains(Code, StringComparison.Ordinal) && !t.Contains("Qual è il codice", StringComparison.Ordinal),
