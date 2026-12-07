@@ -1,4 +1,4 @@
-﻿# PaRuX execution plan
+# PaRuX execution plan
 
 The single operational plan. Read it with [CLAUDE.md](CLAUDE.md) (contract and rules), [HANDOFF.md](HANDOFF.md)
 (latest session state), [docs/MASTER_GAP_REGISTER.md](docs/MASTER_GAP_REGISTER.md) and
@@ -39,7 +39,8 @@ A mock, a simulator, a skipped test or a compile-only change is never DONE; a si
 | Playnite read-only probe | PASS: detected, Fullscreen present, Aniki ReMake 3.6.0 selected; 19 games importable, 1 skipped | read-only, on a copy of the library |
 | Corporate Lite acceptance (`measure-corporate-lite.ps1`) | chat grounded 4/4 + abstention, Unicode path, read-only `PaRuXData`, hard-kill recovery, clean exit PASS; **low-memory stage not PASS** (see open work) | package built from `44c32031` |
 | Model advice per PC (2026-12-07) | Server tests PASS (809 related + new `PerPcQuantChoice`/`AnyModelQuantChoice`) | For ANY repository: the advisor builds quantisation variants from the repository's real file listing (`QuantVariantBuilder`: complete sets only, quantisation-independent table found by identical SHA in ≥3 sets), picks the file with `QuantLadderPolicy` from detected VRAM/RAM, MoE from the publisher's naming, and checks the installed llama.cpp lists the architecture. Catalog entries need no hand list (Qwen4 keeps one only as an offline fallback). NOT yet: measured local speed feeding the Model Hub choice; a "trending" discovery cohort |
-| Server xUnit in throttled batches (2026-12-07) | 20,023 total: 19,957 passed / 65 skipped / 1 failed, the failure fixed (shim unmap) and its batch re-run PASS | `b6c8f90e` + `2320e61e`; AppContainer smoke and coverage NOT re-run |
+| Server xUnit in throttled batches (2026-12-07) | 20,023 total: 19,957 passed / 65 skipped / 1 failed, the failure fixed (shim unmap) and its batch re-run PASS | `b6c8f90e` + `2320e61e` |
+| Critical branch coverage and AppContainer smoke (2026-12-07) | PASS 90.18 % (5,203 / 5,769; 2,882 passed / 13 skipped / 0 failed); AppContainer smoke 3 / 3 executed | `401193d2`; re-run on the final commit |
 | Audits, SBOM, Android release (2026-12-07) | PASS: dependency, IT/EN, license, notices, public-safety, NuGet 0 vulnerable; CycloneDX 223 components; Android 183 tests, lint, unsigned APK | `2320e61e` |
 | WinUI/FlaUI full suite, 5.0.0 (2026-12-07) | 327 passed / 1 failed / 5 skipped of 333 in 36 min; the failure was a test race (dialog button not yet in the tree), fixed and its class passed 3 times | `6063a7e1` + that test fix |
 | Corporate Lite acceptance, 5.0.0 (2026-12-07) | PASS, all stages (offline chat/RAG, Unicode path, read-only data root, low memory at 3.33 GiB with the busy notice, hard-kill recovery). ZIP SHA-256 `D8BC7839B92EFE3914448095AA55F046DE1D5E8AB752CCCC59E2A8823B4C379D`, unsigned shell, llama.cpp CPU b12283 | `69f5ffea`; found and fixed: no busy notice when the GPU engine started. Not a clean-machine or 30,000-page certification |

@@ -1,3 +1,25 @@
+## 2026-12-07 — 5.0.0 gates on the Windows PC (NOT READY, nothing pushed or tagged)
+
+Work is local on `main`, ahead of `origin/main`. Version is 5.0.0 (Android
+versionCode 34). Each result below holds for the commit named, not for HEAD:
+all release gates must be re-run on the exact final clean commit.
+
+| Gate | Commit | Outcome |
+|---|---|---|
+| Server tests, throttled (`tools/validation-runs/run-server-tests-throttled.ps1`) | `b6c8f90e` | 20,023 total: 19,957 passed, 65 skipped, 1 failed. The failure was fixed in `2320e61e` and its batch re-run passed. |
+| Dependency, notices, license, IT/EN, public-safety audits; NuGet; SBOM (223 components) | `2320e61e` | PASS, 0 vulnerable packages |
+| Android unit tests (183), lint, unsigned APK | `2320e61e` | PASS |
+| Windows UI suite (FlaUI, real UI) | `6063a7e1` | 327 passed, 1 failed, 5 skipped of 333. The failure was a test race, fixed in `5ecb565a` and passed 3 times. |
+| Corporate Lite acceptance, CPU runtime b12283 | `69f5ffea` | PASS. Unsigned ZIP SHA-256 `D8BC7839B92EFE3914448095AA55F046DE1D5E8AB752CCCC59E2A8823B4C379D`. Not a clean-machine or 30k-page certification. |
+| Critical branch coverage / AppContainer smoke | `401193d2` | 90.18 % (5,203 / 5,769); smoke 3 of 3 passed |
+
+Not done: signed MSI and its lifecycle (needs the owner's UAC consent), signed APK,
+gaming overhead benchmark, eGPU tests. NOT RUN (hardware not available):
+Android phone, clean corporate PC, TV/HDR.
+
+The PC has powered off without a bugcheck during heavy runs (cause unknown;
+Kernel-Power 41). Keep test runs throttled and sequential.
+
 ## 2026-12-06 — Paused handoff (NOT READY)
 
 The owner stopped development and the automatic resume schedule. This
