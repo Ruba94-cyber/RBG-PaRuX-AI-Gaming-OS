@@ -70,12 +70,8 @@ namespace PaRuX.Services
             return new QuantBudget(gpuFree, ramFree, DefaultReserveBytes, alreadyUsableBudget);
         }
 
-        private static readonly System.Text.RegularExpressions.Regex ActiveParamsName = new(
-            @"(^|[-_/ ])A\d+(\.\d+)?B([-_. ]|$)|moe", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-        /// <summary>True for repositories that name their active parameters ("35B-A3B", "26B-A4B") or say MoE: the publisher's own words.</summary>
-        public static bool LooksLikeMixtureOfExperts(string? repoId) =>
-            !string.IsNullOrWhiteSpace(repoId) && ActiveParamsName.IsMatch(repoId);
+        /// <summary>True for repositories that name their active parameters ("35B-A3B") or say MoE: the publisher's own words.</summary>
+        public static bool LooksLikeMixtureOfExperts(string? repoId) => PaRuX.Intelligence.MixtureOfExpertsNaming.LooksLike(repoId);
 
         /// <summary>
         /// Per option, the bytes the runtime does not have to keep resident: parts that are byte-identical (same published SHA-256) in at

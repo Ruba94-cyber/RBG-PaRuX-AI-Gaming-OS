@@ -239,8 +239,26 @@ public static class FirstModelAdvisor
         }
 
         // 2. Curated seeds.
-        foreach (RecommendedModel model in context?.Catalog ?? RecommendedModelsService.List)
+        Dictionary<string, List<ModelDiscoveryCandidate>> discoveredByRepo = (context?.DiscoveryCatalog?.Candidates ?? new List<ModelDiscoveryCandidate>())
+            .Where(c => c.Disposition == "active" && c.DeclaredSizeBytes is > 0)
+            .GroupBy(c => c.RepoId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var catalogRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (RecommendedModel catalogModel in context?.Catalog ?? RecommendedModelsService.List)
         {
+            RecommendedModel model = catalogModel;
+            if (!string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)) catalogRepos.Add(model.HuggingFaceRepoId);
+            // Any catalog model gets the same per-PC choice once the repository's real files are known (live listing).
+            if (model.QuantVariants.Count == 0 && model.RequiredBackend == "text" && !model.IsFixedEngineModel
+                && discoveredByRepo.TryGetValue(model.HuggingFaceRepoId ?? string.Empty, out List<ModelDiscoveryCandidate>? files))
+            {
+                List<RecommendedModelQuantVariant> live = ListingVariants(files);
+                if (live.Count > 0)
+                {
+                    model = model.Clone();
+                    model.QuantVariants = live;
+                }
+            }
             string quantKey = model.HuggingFaceRepoId + "|" + GgufFileNaming.QuantizationOrUnknown(model.QuantHint);
             seenRepoAndQuant.Add(quantKey);
             candidates.Add(BuildCandidate(
@@ -255,39 +273,38 @@ public static class FirstModelAdvisor
             // Evaluate every active cached candidate before ranking. A popularity/RepoId pre-slice
             // can hide a newer or less popular model that is the only one fitting this machine.
             // The discovery catalog is already bounded by ModelDiscoveryCatalogStore.
-            foreach (ModelDiscoveryCandidate disc in context.DiscoveryCatalog.Candidates
-                         .Where(c => c.Disposition == "active" && c.DeclaredSizeBytes is > 0))
+            foreach ((string repoId, List<ModelDiscoveryCandidate> files) in discoveredByRepo)
             {
-                string quant = GgufFileNaming.QuantizationOrUnknown(disc.RepoFilePath);
-                if (string.Equals(quant, "unknown", StringComparison.OrdinalIgnoreCase)) continue;
-                // Keep reasonable quants for candidate discovery (IQ4_XS..Q6_K)
-                if (QuantLadderPolicy.NominalBitsPerWeight(quant) is < 4.2 or > 7.0) continue;
-                string key = disc.RepoId + "|" + quant;
-                if (!seenRepoAndQuant.Add(key)) continue;
+                if (catalogRepos.Contains(repoId)) continue;      // a catalog model already advises this repository
+                List<RecommendedModelQuantVariant> variants = ListingVariants(files);
+                variants = variants.Where(v => !seenRepoAndQuant.Contains(repoId + "|" + v.Label)).ToList();
+                if (variants.Count == 0) continue;
 
-                List<string> caps = InferCapabilities(disc.RepoFilePath, null, disc.RepoId, disc.DeclaredTags);
-                string lane = ModelLaneClassifier.Assign(disc.RepoId, disc.RepoFilePath, disc.DeclaredTags).Lane;
-                string shortName = disc.RepoId.Split('/').Last().Replace("-GGUF", string.Empty, StringComparison.OrdinalIgnoreCase);
+                ModelDiscoveryCandidate disc = files.OrderByDescending(f => f.DeclaredSizeBytes).First();
+                List<string> caps = InferCapabilities(disc.RepoFilePath, null, repoId, disc.DeclaredTags);
+                string lane = ModelLaneClassifier.Assign(repoId, disc.RepoFilePath, disc.DeclaredTags).Lane;
+                string shortName = repoId.Split('/').Last().Replace("-GGUF", string.Empty, StringComparison.OrdinalIgnoreCase);
 
                 RecommendedModel rec = new()
                 {
                     Id = "disc:" + disc.Key[..Math.Min(12, disc.Key.Length)],
-                    Title = shortName + " (" + quant + ")",
+                    Title = shortName,
                     Category = "Discovered Hugging Face candidate",
-                    Description = "Discovered via Hugging Face (" + string.Join(", ", disc.DiscoveryCohorts) + "). Verify licence and run local evaluation before promoting.",
-                    HuggingFaceRepoId = disc.RepoId,
+                    Description = "Discovered via Hugging Face (" + string.Join(", ", files.SelectMany(f => f.DiscoveryCohorts).Distinct()) + "). Verify licence and run local evaluation before promoting.",
+                    HuggingFaceRepoId = repoId,
                     ApproxParams = ExtractParamHint(disc.RepoFilePath),
-                    QuantHint = quant,
+                    QuantHint = "chosen for this PC",
                     CapabilityIds = caps,
                     ContentProfileId = lane,
-                    EstimatedSizeBytes = disc.DeclaredSizeBytes!.Value,
+                    EstimatedSizeBytes = variants.Min(v => v.TotalBytes),
                     SourceKind = "discovered",
                     DeclaredLicense = disc.DeclaredLicense,
-                    // Discovery intentionally excludes mmproj companion files; a vision tag alone
-                    // cannot prove that the paired projector is available.
                     HasVisionProjector = false,
                     SizeBasis = "exact_hf_listing",
-                    RequiredBackend = "text"
+                    RequiredBackend = "text",
+                    Architecture = files.Select(f => f.DeclaredArchitecture).FirstOrDefault(a => !string.IsNullOrWhiteSpace(a)),
+                    MixtureOfExperts = MixtureOfExpertsNaming.LooksLike(repoId),
+                    QuantVariants = variants
                 };
 
                 candidates.Add(BuildCandidate(
@@ -1012,6 +1029,9 @@ public static class FirstModelAdvisor
         return generalPurpose ? baseRank + 20 : baseRank;
     }
 
+    private static List<RecommendedModelQuantVariant> ListingVariants(IEnumerable<ModelDiscoveryCandidate> files) =>
+        QuantVariantBuilder.FromListing(files.Select(f => new GgufSplitSetGrouper.Entry(f.RepoFilePath, f.DeclaredSizeBytes ?? 0, f.DeclaredSha256)));
+
     private const long QuantReserveBytes = 1536L * 1024 * 1024;
     private const long OnDemandRamMarginBytes = 4L * 1024 * 1024 * 1024;
 
@@ -1037,7 +1057,7 @@ public static class FirstModelAdvisor
         }
         var budget = new QuantBudget(sharedMemoryPrimary ? 0 : Math.Max(0, vram), usableRam, QuantReserveBytes, RamAlreadyUsableBudget: true);
         QuantDecision decision = QuantLadderPolicy.Decide(candidates, budget, QuantTask.General, null,
-            model.MixtureOfExperts ? QuantModelKind.MixtureOfExperts : QuantModelKind.Dense);
+            model.MixtureOfExperts || MixtureOfExpertsNaming.LooksLike(model.HuggingFaceRepoId) ? QuantModelKind.MixtureOfExperts : QuantModelKind.Dense);
 
         RecommendedModelQuantVariant chosen = decision.Selected is not null && int.TryParse(decision.Selected.Id, out int index)
             ? variants[index]
@@ -1045,19 +1065,13 @@ public static class FirstModelAdvisor
         string basis = decision.Selected is not null
             ? "chosen for this PC from the repository's files"
             : "no file fits this PC at the quality floor; the smallest is shown";
-        return new RecommendedModel
-        {
-            Id = model.Id, Title = model.Title, Category = model.Category, Description = model.Description,
-            HuggingFaceRepoId = model.HuggingFaceRepoId, ApproxParams = model.ApproxParams,
-            QuantHint = chosen.SetName.Length > 0 ? chosen.SetName + " (" + basis + ")" : chosen.Label + " (" + basis + ")",
-            CapabilityIds = model.CapabilityIds, ContentProfileId = model.ContentProfileId,
-            EstimatedSizeBytes = chosen.TotalBytes, OnDemandBytes = chosen.OnDemandBytes,
-            EstimatedRuntimeMemoryFactor = model.EstimatedRuntimeMemoryFactor, SourceKind = model.SourceKind,
-            DeclaredLicense = model.DeclaredLicense, IsGated = model.IsGated, HasVisionProjector = model.HasVisionProjector,
-            RecommendedContextLength = model.RecommendedContextLength, SizeBasis = model.SizeBasis, RequiredBackend = model.RequiredBackend,
-            IsFixedEngineModel = model.IsFixedEngineModel, Architecture = model.Architecture,
-            MixtureOfExperts = model.MixtureOfExperts, QuantVariants = model.QuantVariants, ChosenQuant = chosen.Label
-        };
+        RecommendedModel sized = model.Clone();
+        sized.QuantHint = chosen.SetName.Length > 0 ? chosen.SetName + " (" + basis + ")" : chosen.Label + " (" + basis + ")";
+        sized.EstimatedSizeBytes = chosen.TotalBytes;
+        sized.OnDemandBytes = chosen.OnDemandBytes;
+        sized.ChosenQuant = chosen.Label;
+        if (string.Equals(model.SourceKind, "discovered", StringComparison.Ordinal)) sized.Title = model.Title + " (" + chosen.Label + ")";
+        return sized;
     }
 
     /// <summary>Bytes that must be held in memory: the file minus any block the runtime only reads on demand.</summary>

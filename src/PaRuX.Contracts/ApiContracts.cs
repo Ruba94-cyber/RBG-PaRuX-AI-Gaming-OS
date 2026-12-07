@@ -368,6 +368,8 @@ public sealed class RecommendedModel
     /// <summary>GGUF architecture of the recommended file (for example "qwen4exp"), when known. It lets the installed runtime be asked
     /// whether it can load the family before anything is downloaded. Null for older entries.</summary>
     public string? Architecture { get; set; }
+    /// <summary>A shallow copy; the advisor sizes the copy for one PC without touching the shared catalog entry.</summary>
+    public RecommendedModel Clone() => (RecommendedModel)MemberwiseClone();
 }
 
 /// <summary>One downloadable quantisation of a catalog model: facts about the files, never a judgement about a PC.</summary>
