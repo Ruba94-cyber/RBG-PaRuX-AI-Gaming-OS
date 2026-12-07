@@ -133,6 +133,8 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 CheckAvailable(run, cancellation);
             }
             if (!run.TrySaveDraft(result, draft, ct)) WarnState();
+            else if (draft.Draft is { } saved && saved.Ideas.Any(idea => idea.StlFile is not null))
+                GoalResearchObjects.Prune(_schedules.ObjectsDirectory(run.Approval.Revision), saved);
         }
         catch (Exception ex) when (ex is OperationCanceledException or InternetAccessDisabledException)
         {

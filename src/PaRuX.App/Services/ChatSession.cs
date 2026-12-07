@@ -1280,7 +1280,7 @@ namespace PaRuX.Services
                         reply.Content = model.ErrorCode switch
                         {
                             "needs_larger_model" => T(model.Error, "Per progettare oggetti stampabili serve un modello locale grande (circa 9 GB o più, per esempio Qwen3.8-27B). Scaricalo dal Model Hub e riprova."),
-                            "model_unavailable" => T(model.Error, "Il modello locale non ha risposto. Controlla che sia in esecuzione e riprova."),
+                            "model_unavailable" => T(model.Error, "Il modello locale non ha finito il progetto in tempo o non è in esecuzione. Riprova, o descrivi un oggetto più semplice."),
                             "not_printable" => T(model.Error, "Il modello non ha prodotto un oggetto stampabile. Riprova descrivendo la forma e le misure."),
                             _ => model.Error
                         };

@@ -55,7 +55,8 @@ public sealed class PrintableDesignService
                 : new { request = text, previousAttemptFailedBecause = problem });
             GoalResearchStageOutput? output = await _design(prompt, ct).ConfigureAwait(false);
             if (output is null)
-                return Fail("model_unavailable", "The local model did not answer. Check that it is running and try again.");
+                return Fail("model_unavailable",
+                    "The local model did not finish the design in time or is not running. Try again, or describe a simpler object.");
             if (output.Content.Length == 0)
                 return Fail("needs_larger_model",
                     "Designing printable objects needs a large local model (about 9 GB or more, for example Qwen3.8-27B). "

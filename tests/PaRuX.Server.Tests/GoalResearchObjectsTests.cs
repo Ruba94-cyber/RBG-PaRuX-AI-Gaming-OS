@@ -33,9 +33,42 @@ public sealed class GoalResearchObjectsTests : IDisposable
             (idea, _) => Task.FromResult(idea == "cloud" ? new PrintableModelResponse { ErrorCode = "not_printable" } : Made()),
             () => { }, TimeSpan.FromMinutes(1), default);
 
-        Assert.Equal(["idea-1.stl", null, "idea-3.stl"], draft.Ideas.Select(idea => idea.StlFile));
+        Assert.Equal([true, false, true], draft.Ideas.Select(idea => idea.StlFile is not null));
         Assert.All(draft.Ideas.Where(idea => idea.StlFile is not null), idea => Assert.True(GoalResearchObjects.IsFileName(idea.StlFile!)));
-        Assert.True(File.Exists(Path.Combine(_folder, "idea-3.png")));
+        Assert.True(File.Exists(Path.Combine(_folder, Path.ChangeExtension(draft.Ideas[2].StlFile!, ".png"))));
+        Assert.StartsWith("idea-3-", draft.Ideas[2].StlFile);
+    }
+
+    [Fact]
+    public async Task A_new_run_keeps_the_saved_drafts_files_until_it_is_saved_itself()
+    {
+        var first = await GoalResearchObjects.AddAsync(Draft("hook"), _folder, (_, _) => Task.FromResult(Made()), () => { }, TimeSpan.FromMinutes(1), default);
+        var second = await GoalResearchObjects.AddAsync(Draft("tray"), _folder, (_, _) => Task.FromResult(Made()), () => { }, TimeSpan.FromMinutes(1), default);
+
+        Assert.True(File.Exists(Path.Combine(_folder, first.Ideas[0].StlFile!)));
+        GoalResearchObjects.Prune(_folder, second);
+        Assert.False(File.Exists(Path.Combine(_folder, first.Ideas[0].StlFile!)));
+        Assert.True(File.Exists(Path.Combine(_folder, second.Ideas[0].StlFile!)));
+    }
+
+    [Theory]
+    [InlineData("idea-1.stl", true)]
+    [InlineData("idea-10-0a1b2c3d.stl", true)]
+    [InlineData("idea-1.stl\n", false)]
+    [InlineData("..\\idea-1.stl", false)]
+    public void Only_plain_idea_file_names_are_accepted(string name, bool ok)
+    {
+        Assert.Equal(ok, GoalResearchObjects.IsFileName(name));
+    }
+
+    [Fact]
+    public async Task A_design_that_runs_out_of_time_does_not_stop_the_next_ideas()
+    {
+        var draft = await GoalResearchObjects.AddAsync(Draft("hook", "tray"), _folder,
+            (idea, _) => Task.FromResult(idea == "hook" ? new PrintableModelResponse { ErrorCode = "model_unavailable" } : Made()),
+            () => { }, TimeSpan.FromMinutes(1), default);
+
+        Assert.Equal([false, true], draft.Ideas.Select(idea => idea.StlFile is not null));
     }
 
     [Fact]
@@ -57,7 +90,7 @@ public sealed class GoalResearchObjectsTests : IDisposable
         var draft = await GoalResearchObjects.AddAsync(Draft("hook", "tray"), _folder,
             async (idea, ct) => { if (idea == "tray") await Task.Delay(Timeout.Infinite, ct); return Made(); },
             () => { }, TimeSpan.FromSeconds(1), default);
-        Assert.Equal(["idea-1.stl", null], draft.Ideas.Select(idea => idea.StlFile));
+        Assert.Equal([true, false], draft.Ideas.Select(idea => idea.StlFile is not null));
 
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => GoalResearchObjects.AddAsync(Draft("hook"), _folder,

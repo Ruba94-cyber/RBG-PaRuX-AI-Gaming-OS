@@ -93,8 +93,16 @@ namespace PaRuX.Services
         private static readonly Regex PrintableOtherRx = new Regex(
             @"\b(?:immagine|image|picture|foto|photo|video|script|codice|code|python|openscad|idee|idea|ideas|consigli\w*|advice|tips)\b", Opts);
 
+        // Work on a file the owner already has, or a question about STL, is not a request for a new object.
+        private static readonly Regex PrintableExistingRx = new Regex(
+            @"\b(?:ridimension\w*|ripar\w*|apri\w*|convert\w*|slic\w*|affett\w*|modific\w*|ottimizz\w*|significa|sapere"
+          + @"|resize|repair|fix|open|convert|slice|edit|optimi[sz]e|mean|means|know|faster|più\s+veloce)\b"
+          + @"|\b(?:my|mio|mia|this|questo|questa|il\s+mio|la\s+mia)\s+(?:file\s+)?(?:stl|modello\s+3d|3d\s+model)\b"
+          + @"|\b(?:ho|have)\s+(?:un|a)\s+(?:file\s+)?stl\b", Opts);
+
         internal static bool IsPrintableModelRequest(string text) =>
             PrintableVerbRx.IsMatch(text) && PrintableObjectRx.IsMatch(text) && !PrintableOtherRx.IsMatch(text)
+            && !PrintableExistingRx.IsMatch(text)
             && !CodeDiscussionRx.IsMatch(text) && !MediaPhrasing.IsNotARequest(text);
 
         private static readonly Regex VideoRx = new Regex(

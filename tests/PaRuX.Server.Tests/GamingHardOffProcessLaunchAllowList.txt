@@ -37,6 +37,7 @@ ManagedDiffusersImageEngine.cs|1|CALLER-GATED|RunPythonAsync|ManagedDiffusersIma
 ManagedDiffusersResidentSession.cs|1|CALLER-GATED|StartWorkerAsync|-|Resident session registers a Gaming cancellation callback (GamingCancellationToken.Register) that stops the child; start refuses while Gaming.
 ManagedPythonRuntime.cs|1|STOPPED-BY-HARDOFF|RunUvAsync|-|RunUvAsync (every uv/pip install in the product) goes through GamingChildGate.StartOwned: refused while Gaming, killed on Gaming start, typed error; installers record success only after final verification, so an interrupted install is a failure that a re-run repairs.
 ManagedRuntimeUpdateHost.cs|1|NOT-AI|BinaryOnlyAsync|-|Bounded "llama-server --version" startup check when no small model exists; loads no model and uses no GPU. The measured smoke path (MeasureAsync) is deferred while Gaming is active (RuntimeUpdateDeferredException).
+ManagedSearxngService.cs|1|STOPPED-BY-HARDOFF|StartCoreAsync|-|The local search engine starts through GamingChildGate.StartOwned and keeps its lease while running: refused while Gaming, killed on Gaming start.
 ModelBenchmarkService.cs|1|CALLER-GATED|RunAsync|-|Refuses while Gaming is active and runs under GamingHardOffWatch, which kills llama-bench.
 NvidiaSmiProbe.cs|1|NOT-AI|RunProcessAsync|-|Shared read-only nvidia-smi runner for VRAM and GPU field/topology telemetry; bounded pipes and owned child cleanup on cancellation.
 Orchestration/AgentRepositoryReadTools.cs|1|NOT-AI|RunGitAsync|-|Read-only repository tools (git/search) for the agent; not an AI inference child.

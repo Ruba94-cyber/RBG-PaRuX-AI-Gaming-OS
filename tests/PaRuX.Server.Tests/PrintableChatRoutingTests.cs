@@ -24,6 +24,11 @@ public sealed class PrintableChatRoutingTests
     [InlineData("Scrivimi uno script Python che crea un file STL")]
     [InlineData("Analizza questo file STL")]
     [InlineData("Crea un documento da stampare")]
+    [InlineData("Voglio ridimensionare il mio file STL")]
+    [InlineData("I need to repair my STL")]
+    [InlineData("Ho un file STL, vorrei aprirlo")]
+    [InlineData("I want to know what STL means")]
+    [InlineData("Make my STL print faster")]
     public void Questions_ideas_pictures_and_code_keep_their_own_route(string text) =>
         Assert.NotEqual(RouteKind.PrintableModel, RouterService.Classify(text));
 }
