@@ -180,7 +180,7 @@ public sealed class DocumentSkillsAndRagWipeUiTests
 
         // 1. Cancel with the button: the dialog closes, nothing is removed.
         OpenWipeDialog(app);
-        app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("CloseButton"))!.Patterns.Invoke.Pattern.Invoke();
+        UiWait.ById(app.MainWindow, "CloseButton", ControlType.Button).Patterns.Invoke.Pattern.Invoke();
         UiWait.For(() => !DialogOpen(app), "the dialog closing on Cancel");
         Assert.Equal(new[] { id }, core.SourceIds());
         Assert.Equal(noteBefore, UiWait.ById(app.MainWindow, "Settings_Rag_DeleteEverything_Note", ControlType.Text).Name);
@@ -194,7 +194,7 @@ public sealed class DocumentSkillsAndRagWipeUiTests
 
         // 3. Confirm: the index and every folder entry are gone, the person's documents are not touched.
         OpenWipeDialog(app);
-        app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("PrimaryButton"))!.Patterns.Invoke.Pattern.Invoke();
+        UiWait.ById(app.MainWindow, "PrimaryButton", ControlType.Button).Patterns.Invoke.Pattern.Invoke();
         UiWait.For(() => !DialogOpen(app), "the dialog closing on Delete");
         UiWait.For(() => UiWait.ById(app.MainWindow, "Settings_Rag_DeleteEverything_Note", ControlType.Text).Name != noteBefore,
             "the result line replacing the warning", TimeSpan.FromSeconds(60));
