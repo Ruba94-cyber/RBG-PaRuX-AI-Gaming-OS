@@ -107,8 +107,20 @@ public sealed class RuntimeOptimizationService
         }
     }
 
+    /// <summary>Stops a serving chat model before isolated measurement servers start. Returns whether one was serving, so the
+    /// caller restores it afterwards. A model that will not stop fails the run: measuring beside it would record wrong numbers.</summary>
+    internal static async Task<bool> ReleaseResidentTextAsync(
+        Func<CancellationToken, Task<bool>> isTextHealthy, Func<bool> stopText, CancellationToken cancellationToken)
+    {
+        bool serving = await isTextHealthy(cancellationToken).ConfigureAwait(false);
+        if (!stopText())
+            throw new InvalidOperationException("The resident chat model did not stop, so the isolated measurement was not started.");
+        return serving;
+    }
+
     private async Task ExecuteAsync(Entry entry)
     {
+        bool restoreText = false;
         bool acquired = false;
         IAsyncDisposable? performanceLane = null;
         try
@@ -146,6 +158,12 @@ public sealed class RuntimeOptimizationService
 
             if (quick.Status != "completed" || quick.Winner == null)
                 throw new InvalidOperationException(quick.Error ?? "Quick tuning did not produce a valid winner.");
+
+            // The quick step puts the resident chat model back when it ends. The isolated servers below must not share the GPU
+            // with it: live on 2026-12-07 a second Qwen3.8-27B sat beside the probe at 15.8 of 16.3 GB, so every row was
+            // measured on a nearly full card. It comes back in the finally below.
+            restoreText = await ReleaseResidentTextAsync(
+                _process.IsTextHealthyAsync, _process.StopText, entry.Cancellation.Token).ConfigureAwait(false);
 
             LlamaPerformanceProfileDto quickProfile = RuntimePerformanceProfileCopy.Copy(quick.Winner);
             quickProfile.SpeculativeType = "none";
@@ -346,6 +364,11 @@ public sealed class RuntimeOptimizationService
         }
         finally
         {
+            if (restoreText)
+            {
+                try { await _process.RestoreTextProfileAsync(CancellationToken.None).ConfigureAwait(false); }
+                catch (Exception ex) { Trace.TraceWarning("The chat model did not come back after optimization: " + ex.Message); }
+            }
             if (performanceLane != null) await performanceLane.DisposeAsync().ConfigureAwait(false);
             if (acquired) _gate.Release();
             entry.Cancellation.Dispose();
