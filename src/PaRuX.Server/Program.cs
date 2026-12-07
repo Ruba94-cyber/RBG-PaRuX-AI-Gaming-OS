@@ -155,6 +155,7 @@ builder.Services.AddSingleton<IModalityChatBackend, ModalityChatBackend>();
 builder.Services.AddSingleton<ChatProxyService>();
 builder.Services.AddSingleton<MediaGenerationService>();
 builder.Services.AddSingleton<MediaPrewarmService>();
+builder.Services.AddSingleton<MediaIdleReleaseService>();
 // Media job intent and status survive a Core restart in the local state folder (see MediaJobService.RecoverAsync).
 builder.Services.AddSingleton<MediaJobStore>(_ => new MediaJobStore(Path.Combine(LocalAiPaths.StateDir, "media-jobs")));
 builder.Services.AddSingleton<MediaJobService>(services =>
@@ -1143,6 +1144,7 @@ app.MapPost("/api/v1/images/generations", async (
 // Starts ComfyUI ahead of the first media job (Create opened, or a chat message asking for an image/video). Never blocks: the
 // response is the current honest state (starting / warm / skipped / failed / cancelled). Gaming Mode and a busy GPU refuse.
 _ = app.Services.GetRequiredService<MediaPrewarmService>(); // eager: it listens for the end of a media burst
+_ = app.Services.GetRequiredService<MediaIdleReleaseService>(); // eager: it listens for the end of every media job
 app.MapPost("/api/v1/media/prewarm", (MediaPrewarmService prewarm, string? reason) =>
     Results.Accepted("/api/v1/media/prewarm", prewarm.Request(reason))).RequireDesktopOwner();
 app.MapGet("/api/v1/media/prewarm", (MediaPrewarmService prewarm) => Results.Ok(prewarm.Snapshot())).RequireDesktopOwner();

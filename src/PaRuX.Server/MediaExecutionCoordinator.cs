@@ -85,6 +85,16 @@ public sealed class MediaExecutionCoordinator
 
     internal MediaExecutionCoordinator() { }
 
+    /// <summary>Raised (outside the gate) when an exclusive media lease is granted (<c>acquired</c> true) or released, with its owner label.
+    /// Lets the idle-release timer re-arm after a job and cancel when the next one starts without touching the generation code.</summary>
+    internal event Action<string, bool>? MediaLeaseChanged;
+
+    private void RaiseMediaLeaseChanged(string owner, bool acquired)
+    {
+        try { MediaLeaseChanged?.Invoke(owner, acquired); }
+        catch (Exception) { /* an observer must never break GPU arbitration */ }
+    }
+
     public async ValueTask<Lease> AcquireAsync(string owner, CancellationToken cancellationToken)
     {
         string normalized = ValidateOwner(owner);
@@ -99,9 +109,10 @@ public sealed class MediaExecutionCoordinator
         }
 
         bool acquired = false;
+        Lease? granted = null;
         try
         {
-            while (true)
+            while (granted == null)
             {
                 Task signal;
                 lock (_gate)
@@ -115,12 +126,15 @@ public sealed class MediaExecutionCoordinator
                         _activeMediaSinceUtc = DateTime.UtcNow;
                         acquired = true;
                         SignalStateChangedUnderLock();
-                        return lease;
+                        granted = lease;
+                        break;
                     }
                     signal = _stateChanged.Task;
                 }
                 await signal.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
+            RaiseMediaLeaseChanged(normalized, true);
+            return granted!;
         }
         finally
         {
@@ -245,6 +259,13 @@ public sealed class MediaExecutionCoordinator
 
     private void Release(Lease lease, ContextScope? scope, int parked)
     {
+        bool mediaReleased = false;
+        try { ReleaseCore(lease, scope, parked, ref mediaReleased); }
+        finally { if (mediaReleased) RaiseMediaLeaseChanged(lease.Name, false); }
+    }
+
+    private void ReleaseCore(Lease lease, ContextScope? scope, int parked, ref bool mediaReleased)
+    {
         lock (_gate)
         {
             if (lease.Kind == LeaseKind.Media)
@@ -253,6 +274,7 @@ public sealed class MediaExecutionCoordinator
                 _activeMediaLease = null;
                 _activeMediaSinceUtc = null;
                 RestoreReader(scope, parked);
+                mediaReleased = true;
             }
             else
             {
