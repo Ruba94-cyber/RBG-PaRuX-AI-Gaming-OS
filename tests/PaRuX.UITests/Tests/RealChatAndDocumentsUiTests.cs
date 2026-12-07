@@ -102,16 +102,19 @@ public sealed class RealChatAndDocumentsUiTests
             FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.ESCAPE);
             chat = new PageObjects.ChatPage(product.MainWindow);
             chat.SendPrompt("Qual è il codice interno del progetto Aurora e chi è il responsabile? Rispondi in una frase.");
-            WaitForText(product, t => t.Contains(Code, StringComparison.Ordinal) && !t.Contains("Qual è il codice", StringComparison.Ordinal),
-                "a grounded answer that contains the document's code", TimeSpan.FromMinutes(8));
+            WaitForText(product, t => t.StartsWith("Not enough information", StringComparison.Ordinal)
+                    || (t.Contains(Code, StringComparison.Ordinal) && !t.Contains("Qual è il codice", StringComparison.Ordinal)),
+                "an answer from the documents", TimeSpan.FromMinutes(8));
             string answer = string.Join("\n", AllTexts(product).Where(t => t.Contains(Code, StringComparison.Ordinal)).Distinct());
             File.AppendAllText(obs, "== Grounded answer ==\n" + answer + "\n");
             product.Capture("04-grounded-answer");
+            Assert.Contains(Code, answer, StringComparison.Ordinal);
             Assert.Contains(Owner.Split(' ')[1], string.Join("\n", AllTexts(product)), StringComparison.Ordinal);
         }
         catch (Exception ex)
         {
             product.Capture("failure");
+            try { File.AppendAllText(obs, "== Texts on screen at failure ==\n" + string.Join("\n", AllTexts(product)) + "\n"); } catch (Exception) { }
             File.AppendAllText(obs, "== FAILURE ==\n" + ex + "\n");
             throw;
         }
