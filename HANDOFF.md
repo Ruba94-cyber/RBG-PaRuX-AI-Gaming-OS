@@ -21,6 +21,7 @@ all release gates must be re-run on the exact final clean commit.
 | Server tests, throttled | `0146b985` | 20,096 total, 1 failed: the window-sweep test's copy of powershell.exe hit "access denied" (antivirus on a fresh executable). Passed 3 of 3 alone; the copy now retries (`48bcf006`), 34/34 |
 | Italian UI text (Create status, size presets, help catalog, guided tour) + 2 UI tests | `48bcf006` | Help replays the tour and opens shortcuts; size presets incl. Portrait/480p/720p: 2 of 2 PASS |
 | Windows UI suite (FlaUI, real UI, whole project) | `48bcf006` | 335 total: 329 passed, 0 failed, 6 skipped (opt-in real-model tests, run separately on earlier commits). Regression 272/272 in 32 min, the rest 57/57 in 5 min |
+| Real music / video generation through Create | — | NOT RUN: the ComfyUI runtime is present but holds no image, video or audio model, and nothing has been generated yet. Running it needs a model download of several GB, which waits for the owner's go-ahead |
 | Signed MSI dry run (`scripts/build-msi.ps1 -Version 5.0.0 -Release`) | `0146b985` | Authenticode valid on every PE and the MSI. Stale for release: rebuild on the final commit |
 | Stadia pad (18D1:9400) on this PC | — | User settings only (not in the repo): Guide hold opens Playnite Fullscreen (`playniteConsole`), tap pause/resume; Assistant mini agent; Capture menu. Physical press NOT RUN (owner away) |
 | Critical branch coverage / AppContainer smoke | `401193d2` | 90.18 % (5,203 / 5,769); smoke 3 of 3 passed |
