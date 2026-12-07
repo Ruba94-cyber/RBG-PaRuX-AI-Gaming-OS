@@ -11,6 +11,8 @@ all release gates must be re-run on the exact final clean commit.
 | Android unit tests (183), lint, unsigned APK | `2320e61e` | PASS |
 | Windows UI suite (FlaUI, real UI) | `6063a7e1` | 327 passed, 1 failed, 5 skipped of 333. The failure was a test race, fixed in `5ecb565a` and passed 3 times. |
 | Corporate Lite acceptance, CPU runtime b12283 | `69f5ffea` | PASS. Unsigned ZIP SHA-256 `D8BC7839B92EFE3914448095AA55F046DE1D5E8AB752CCCC59E2A8823B4C379D`. Not a clean-machine or 30k-page certification. |
+| Server tests, throttled | `ca5057b3` | All batches passed except G: 1 failure (search engine launch not in the Gaming launch inventory), fixed in `8a5bb0ca` and its tests passed |
+| Windows UI suite (FlaUI, real UI, Regression) | `8a5bb0ca` | 327 passed, 1 failed, 1 skipped of 329 (37 min). The failure was a scroll timing race in a Settings test: passed 3 of 3 alone, made robust and passed again |
 | Critical branch coverage / AppContainer smoke | `401193d2` | 90.18 % (5,203 / 5,769); smoke 3 of 3 passed |
 
 Product code changed after those gates, so they are all stale:

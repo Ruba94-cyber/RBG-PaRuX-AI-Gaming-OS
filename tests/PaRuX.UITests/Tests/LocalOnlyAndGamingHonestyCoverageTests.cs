@@ -40,12 +40,14 @@ public sealed class LocalOnlyAndGamingHonestyCoverageTests
         }
         if (scroll == null) return;
 
+        // A second, slower sweep: in the full suite the page sometimes laid out after the 400 ms window had passed.
+        foreach (int wait in new[] { 400, 1500 })
         for (int percent = 0; percent <= 100; percent += 5)
         {
             scroll.SetScrollPercent(-1, percent);
             try
             {
-                UiWait.For(isOnScreen, description, TimeSpan.FromMilliseconds(400));
+                UiWait.For(isOnScreen, description, TimeSpan.FromMilliseconds(wait));
                 return;
             }
             catch (TimeoutException)
