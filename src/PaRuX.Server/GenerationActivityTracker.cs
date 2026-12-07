@@ -71,6 +71,41 @@ internal sealed class GenerationActivityTracker
         return true;
     }
 
+    private readonly object _mediaJobGate = new();
+    private string? _mediaJobOwner;
+    private IDisposable? _mediaJobLease;
+
+    /// <summary>
+    /// Counts a user's media job (an exclusive lease owned by <c>media:*</c>) as an active generation for its whole run. Media
+    /// work does not pass through the chat routes, so live on 2026-12-07 automatic tuning started a 27B probe (18.8 GB RAM)
+    /// while Create &gt; Edit was running and the edit was refused by RAM admission. Internal leases (idle release, media
+    /// engine optimisation) are not user work and are ignored.
+    /// </summary>
+    internal void ObserveMediaJobs(MediaExecutionCoordinator coordinator) => coordinator.MediaLeaseChanged += OnMediaLeaseChanged;
+
+    internal void OnMediaLeaseChanged(string owner, bool acquired)
+    {
+        if (!owner.StartsWith("media:", StringComparison.OrdinalIgnoreCase)) return;
+        IDisposable? release = null;
+        lock (_mediaJobGate)
+        {
+            if (acquired)
+            {
+                release = _mediaJobLease;
+                _mediaJobOwner = owner;
+                _mediaJobLease = TryBegin(out IDisposable? lease) ? lease : null;
+            }
+            else if (string.Equals(_mediaJobOwner, owner, StringComparison.OrdinalIgnoreCase))
+            {
+                release = _mediaJobLease;
+                _mediaJobLease = null;
+                _mediaJobOwner = null;
+            }
+        }
+        release?.Dispose();
+        Touch();
+    }
+
     /// <summary>Records activity seen by another signal (for example a busy GPU sample) and wakes the listeners.</summary>
     internal void Touch()
     {
