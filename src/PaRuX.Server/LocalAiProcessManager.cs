@@ -2212,7 +2212,10 @@ public sealed class LocalAiProcessManager
                         CorporateSmallModelFallback.ClearPublished();
                     }
                     _lastTextLaunchTrace = launchTrace.ToArray();
+                    // The busy verdict is about this PC's system RAM, so it is reported for the GPU engine too, not only for CPU.
+                    _corporateBusyAdmission = memory.Busy;
                     return new RuntimeResult(true, gpuResult.Message + gpuNotice + fallbackNotice
+                        + (memory.Busy ? " " + CorporateMemoryMessages.Busy : string.Empty)
                         + (fallbackReported && smallModelNotice is not null ? " " + smallModelNotice.Combined : string.Empty));
                 }
                 // Cancellation (or a runtime that would not stop) is not a GPU fault: no CPU launch behind the caller's back.
