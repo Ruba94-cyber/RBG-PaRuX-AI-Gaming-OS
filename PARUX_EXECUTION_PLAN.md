@@ -102,25 +102,24 @@ build and acceptance; MSI build, signature and lifecycle (see section 4); `tools
 
 ### 4. Needs real evidence (code exists)
 
-**Goal-driven automation (PRX-AUTO-001…005, owner priority; section "Goal-driven Automations" below).** Unit/contract
-coverage exists (`GoalResearch*`, `GoalAutomationDraftTests`, `GoalModeV2VerifierTests`, in the full server suite). Live
-acceptance, through the real WinUI app with a local Qwen3.5-4B and the real Internet
-(`RealGoalAutomationUiTests`, opt-in, 1 h 2 m): **flow PASS, trend acceptance BLOCKED-EXTERNAL.** Verified on screen:
-Internet switch, goal preview (four steps, two with a local model, "No websites were opened"), owner-approved source scope,
-saved local-draft approval, schedule review ("Nothing is published"), enabling, and a real scheduled run one interval later
-that saved its observation and reported "Last run: no usable result / Not enough usable evidence for a draft": no ideas were
-invented. NOT achieved: ten sourced ideas and social-post drafts from real trend evidence, because keyless public search
-returned no usable pages from this network (DuckDuckGo anti-bot challenge, Marginalia error; `all3dp.com` and
-`www.printables.com` answer 403 to automated clients; `hackaday.com`/`www.tomshardware.com` answer 200 but no leads reached
-them). Needs a working search provider (Brave key or a local SearXNG) to close PRX-AUTO-004. PRX-AUTO-002 (per-step real model
-routing evidence), PRX-AUTO-003 (Stop, Gaming pause, interrupted-run recovery) and PRX-AUTO-005 (paired phone) remain NOT RUN.
-Drafting must never authorise publishing.
+**Goal-driven automation (PRX-AUTO-001…005, owner priority; section "Goal-driven Automations" below): PARTIAL.** Live
+acceptance through the real WinUI app with a local Qwen3.5-4B and the real Internet (`RealGoalAutomationUiTests`, opt-in,
+about 1 h). Verified on screen: Internet switch, goal preview, owner-approved source scope, saved local-draft approval,
+schedule review ("Nothing is published"), enabling, a real scheduled run one interval later, nothing published. Search no
+longer blocks it: PaRuX installs its own local SearXNG on request (`f7d838d1`) and the real collection read 4 of 4 pages.
+That run still produced no draft; cause found and fixed in `3a4a764d` (the 4B model answered `[]` or copied quotes that
+failed the exact-text check; it now picks numbered passages). The fix is verified by replaying the real excerpts on the
+model (11 of 11 drafts, off-topic goal 0 of 4) and by tests; the real UI run on the fixed build is PENDING. Limits seen:
+often fewer than ten ideas from the 4B model; "trend" searches also return old articles; all3dp.com refuses automated
+clients. Social-post drafts are NOT implemented by this flow. PRX-AUTO-002 (per-step real model routing evidence),
+PRX-AUTO-003 (Stop, Gaming pause, interrupted-run recovery) and PRX-AUTO-005 (paired phone) remain NOT RUN. Drafting must
+never authorise publishing.
 
-**Real local-model behaviour on the Standard edition (NOT RUN; Corporate chat/RAG passed on its own package).** Chat,
-document RAG with citations and abstention, and the coding agent with real models (Qwen3.5-4B / Qwen3-4B are on the
-reference PC): per-phase model choice, no silent cloud fallback, dated and de-duplicated sources, visible evidence and
-uncertainty, owner-approved scope, nothing published automatically. Measure first-token latency and tokens/s on the RTX 5080
-and on CPU, with and without the eGPU path where it applies.
+**Real local-model behaviour on the Standard edition: PARTIAL.** `RealChatAndDocumentsUiTests` (real UI, Qwen3.5-4B on the
+RTX 5080, about 75-84 tok/s): plain chat and a document answer with the right code and owner PASSED 7 consecutive times on
+`3a4a764d`. Two earlier runs the same morning answered "not enough information" with the document indexed; the cause is
+not established. Since `957c3aaf` a search that fails says so instead of claiming the documents lack the answer. NOT RUN:
+abstention and citations checks, the coding agent with real models on this build, CPU speed, with/without eGPU.
 
 MSI install / upgrade from 4.10.0 / downgrade block / repair / uninstall on a clean PC; gaming regression < 2 % with and
 without PaRuX under identical conditions; HDR/VRR and TV display switching; eGPU behaviour including hot-unplug;

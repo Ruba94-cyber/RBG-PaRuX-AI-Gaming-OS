@@ -13,10 +13,13 @@ all release gates must be re-run on the exact final clean commit.
 | Corporate Lite acceptance, CPU runtime b12283 | `69f5ffea` | PASS. Unsigned ZIP SHA-256 `D8BC7839B92EFE3914448095AA55F046DE1D5E8AB752CCCC59E2A8823B4C379D`. Not a clean-machine or 30k-page certification. |
 | Critical branch coverage / AppContainer smoke | `401193d2` | 90.18 % (5,203 / 5,769); smoke 3 of 3 passed |
 
-Uncommitted work (07:10 on 2026-12-07): managed SearXNG dependency for research
-(`ManagedSearxngService`, installed through the real UI), model label fix, page
-text extraction fix for large pages, two real UI tests updated. The real goal
-automation run is in progress; the chat and documents test must be re-run.
+Product code changed after those gates, so they are all stale:
+`f7d838d1` (managed local SearXNG, model label, page text extraction, a public
+address range wrongly blocked), `3a4a764d` (goal drafts were always empty),
+`957c3aaf` (a failed document search was reported as missing evidence).
+Chat with documents passed 7 times through the real UI on `3a4a764d`; two earlier
+failures are unexplained. The real goal automation run on the fixed build is
+pending.
 
 Not done: signed MSI and its lifecycle (needs the owner's UAC consent), signed APK,
 gaming overhead benchmark, eGPU tests. NOT RUN (hardware not available):
