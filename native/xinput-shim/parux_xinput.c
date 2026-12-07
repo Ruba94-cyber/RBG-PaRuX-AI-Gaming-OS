@@ -193,7 +193,10 @@ __declspec(dllexport) DWORD WINAPI XInputGetAudioDeviceIds(DWORD idx, LPWSTR r, 
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
 {
-    (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) DisableThreadLibraryCalls(h);
+    /* An explicit FreeLibrary (reserved == NULL) must not leave the section mapped in the host; at process exit Windows does it. */
+    if (reason == DLL_PROCESS_DETACH && reserved == NULL && g_section) {
+        UnmapViewOfFile(g_section); CloseHandle(g_map); g_section = NULL; g_map = NULL;
+    }
     return TRUE;
 }

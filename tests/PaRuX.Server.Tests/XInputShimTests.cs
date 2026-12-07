@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using PaRuX.Server.Orchestration.Gaming.Providers.VirtualPad;
 using Xunit;
 
@@ -127,6 +127,9 @@ public sealed class XInputShimTests
         }
     }
 
+    // A loaded shim keeps the shared section mapped; without unloading it, the next shared-state test sees the section as owned.
+    private static void ReleaseShim(IntPtr module) => System.Runtime.InteropServices.NativeLibrary.Free(module);
+
     private static string RequireShim(bool sharedState = true)
     {
         string? dll = ShimPath();
@@ -203,6 +206,7 @@ public sealed class XInputShimTests
         var after = new XState();
         Assert.True(getState(0, ref after) is Success or NotConnected);
         Assert.NotEqual(0xFFFFFFFFu, after.Packet);
+        ReleaseShim(module);
     }
 
     [ShimDllFact]
@@ -244,7 +248,7 @@ public sealed class XInputShimTests
             Assert.Equal(0, felt.Lt);                      // below the trigger threshold
             Assert.InRange((int)felt.Rt, 1, 199);          // above it: rescaled from the threshold, not passed through
         }
-        finally { pad.Dispose(); }
+        finally { pad.Dispose(); ReleaseShim(module); }
     }
 
     [ShimDllFact(sharedState: false)]
@@ -256,6 +260,7 @@ public sealed class XInputShimTests
         var getStateRaw = Marshal.GetDelegateForFunctionPointer<NullStateFn>(GetProcAddress(module, "XInputGetState"));
         Assert.Equal(160u, getStateRaw(0, IntPtr.Zero));   // ERROR_BAD_ARGUMENTS, the answer real XInput gives
         Assert.NotNull(getKey);
+        ReleaseShim(module);
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate uint NullStateFn(uint index, IntPtr state);
