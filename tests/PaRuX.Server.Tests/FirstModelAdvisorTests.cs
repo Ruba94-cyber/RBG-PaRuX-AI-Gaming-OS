@@ -541,16 +541,16 @@ public sealed class FirstModelAdvisorTests
     };
 
     [Fact]
-    public void Locally_available_models_are_ranked_higher_than_uninstalled_seed_downloads()
+    public void A_fairly_sized_installed_model_is_ranked_higher_than_uninstalled_seed_downloads()
     {
         var localModels = new List<ManagedModelInfo>
         {
             new()
             {
-                FileName = "qwen2.5-7b-instruct-q4_k_m.gguf",
-                FilePath = "C:\\fake\\models\\qwen2.5-7b-instruct-q4_k_m.gguf",
-                SizeBytes = 4L * Gb,
-                Quantization = "Q4_K_M"
+                FileName = "qwen3-14b-instruct-q6_k.gguf",
+                FilePath = "C:\\fake\\models\\qwen3-14b-instruct-q6_k.gguf",
+                SizeBytes = 11L * Gb,
+                Quantization = "Q6_K"
             }
         };
 
@@ -559,7 +559,31 @@ public sealed class FirstModelAdvisorTests
         Assert.NotNull(advice.RecommendedId);
         Assert.StartsWith("local:", advice.RecommendedId);
         Assert.Contains("Locally available model ready to use", advice.Headline);
-        Assert.Contains(advice.Candidates, c => c.Model.Id == "local:qwen2.5-7b-instruct-q4_k_m" && c.Rank >= 100);
+    }
+
+    [Fact]
+    public void A_small_helper_model_installed_for_another_job_does_not_stop_a_far_better_download()
+    {
+        // Seen live on an RTX 5080: Create's 2.6 GB Qwen3.5-4B prompt assistant was recommended as the chat model.
+        var localModels = new List<ManagedModelInfo>
+        {
+            new()
+            {
+                FileName = "Qwen3.5-4B-Q4_K_M.gguf",
+                FilePath = "C:\\fake\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+                SizeBytes = 2_740_937_888,
+                Quantization = "Q4_K_M"
+            }
+        };
+
+        FirstModelAdvice advice = FirstModelAdvisor.Advise(16 * Gb, 32 * Gb, "NVIDIA GeForce RTX 5080", localModels);
+
+        Assert.NotNull(advice.RecommendedId);
+        Assert.False(advice.RecommendedId!.StartsWith("local:", StringComparison.Ordinal), advice.RecommendedId);
+        FirstModelCandidate recommended = Assert.Single(advice.Candidates, c => c.Model.Id == advice.RecommendedId);
+        Assert.True(recommended.Model.EstimatedSizeBytes > 2 * 2_740_937_888L);
+        // The installed model is still offered, just not as the default.
+        Assert.Contains(advice.Candidates, c => c.Model.Id == "local:Qwen3.5-4B-Q4_K_M" && c.IsInstalled);
     }
 
     [Fact]

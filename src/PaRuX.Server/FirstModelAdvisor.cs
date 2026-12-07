@@ -233,7 +233,7 @@ public static class FirstModelAdvisor
                     rec, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
                     installedContext.Runtime, storage, isStore, true, isAssigned, assignedRole,
                     measuredTps, isLocalFile: true, installedContext);
-                if (candidate.Rank > 0) candidate.Rank += 1000;
+                // The installed bonus is decided once every downloadable candidate is known (see below).
                 candidates.Add(candidate);
             }
         }
@@ -314,6 +314,8 @@ public static class FirstModelAdvisor
             }
         }
 
+        ApplyInstalledPreference(candidates);
+
         List<FirstModelCandidate> ordered = candidates
             .OrderByDescending(c => c.Rank)
             .ThenByDescending(c => c.Model.EstimatedSizeBytes)
@@ -357,6 +359,32 @@ public static class FirstModelAdvisor
             CapabilityGroups = groups,
             Alternatives = generalAlternatives
         };
+    }
+
+    /// <summary>An installed model that is not much smaller than the best download keeps PaRuX from downloading anything.</summary>
+    internal const double InstalledPreferenceMinimumSizeRatio = 0.40;
+    internal const int InstalledPreferenceBonus = 1000;
+
+    /// <summary>
+    /// Installed models are preferred (no download needed) only when they are a fair match for this PC: at least
+    /// <see cref="InstalledPreferenceMinimumSizeRatio"/> of the size of the best downloadable starter the hardware runs at the
+    /// same or a better fit. A small helper model installed for another job (for example Create's 4B prompt assistant on a
+    /// 16 GB card) no longer outranks a far better chat model; it stays listed as installed and usable.
+    /// </summary>
+    internal static void ApplyInstalledPreference(List<FirstModelCandidate> candidates)
+    {
+        foreach (FirstModelCandidate local in candidates.Where(c => c.IsInstalled && c.Model.SourceKind == "installed" && c.Rank > 0).ToList())
+        {
+            FirstModelCandidate? bestDownload = candidates
+                .Where(c => !c.IsInstalled && c.Rank >= local.Rank && FirstModelStarterEligibility.CanRecommend(c))
+                .OrderByDescending(c => c.Rank).ThenByDescending(c => c.Model.EstimatedSizeBytes)
+                .FirstOrDefault();
+            if (bestDownload is null || bestDownload.Model.EstimatedSizeBytes <= 0
+                || local.Model.EstimatedSizeBytes >= bestDownload.Model.EstimatedSizeBytes * InstalledPreferenceMinimumSizeRatio)
+            {
+                local.Rank += InstalledPreferenceBonus;
+            }
+        }
     }
 
     private static FirstModelCandidate BuildCandidate(
