@@ -103,4 +103,58 @@ public sealed class CodingAgentGenerationReserveTests
             CodingAgentPromptBudgetPolicy.RepositoryCharacters(
                 32_768, 96_000, 1_200, FixedPromptCharacters, 7_000));
     }
+
+    /// <summary>
+    /// Real run (Qwen 27B, n_ctx 8,192): the 4,864-token reserve plus the 5,912-character protocol left
+    /// 0 characters of evidence, so read_file's result never reached the next prompt (1592 -> 1608 tokens)
+    /// and the agent repeated the read until the run halted.
+    /// </summary>
+    [Fact]
+    public void An_8k_window_keeps_positive_evidence_budget_with_the_real_protocol_size()
+    {
+        const int protocol = 5_912;
+        int reserve = CodingAgentPromptBudgetPolicy.GenerationReserveTokens(CodingReasoningBudget, 8_192);
+        Assert.True(reserve < 8_192 / 2);
+        int evidence = CodingAgentPromptBudgetPolicy.RecentEvidenceCharacters(8_192, 2_500, protocol, 1_200, reserve);
+        Assert.True(evidence >= 900, "evidence budget " + evidence);
+
+        // Even with the old (unscaled) reserve the floor keeps the working memory from reaching 0.
+        int oldReserve = CodingAgentPromptBudgetPolicy.GenerationReserveTokens(CodingReasoningBudget);
+        Assert.True(CodingAgentPromptBudgetPolicy.RecentEvidenceCharacters(8_192, 2_500, protocol, 1_200, oldReserve)
+            >= CodingAgentPromptBudgetPolicy.SmallWindowMinimumRecentEvidenceCharacters);
+    }
+
+    [Fact]
+    public void The_latest_400_character_observation_reaches_the_next_prompt_even_with_a_zero_budget()
+    {
+        string observation = "read_file src/inventory.py ok: " + new string('x', 400);
+        var log = new System.Collections.Generic.List<string> { observation };
+        foreach (int budget in new[] { 0, 100, 512, 4_000 })
+        {
+            var (recent, _) = CodingAgentPromptBuilder.SelectEvidence(log, 12, budget, string.Empty);
+            Assert.Single(recent);
+            Assert.Equal(observation, recent[0]);
+        }
+    }
+
+    [Fact]
+    public void An_oversized_latest_observation_is_truncated_not_dropped()
+    {
+        var log = new System.Collections.Generic.List<string> { "old", new string('y', 5_000) };
+        var (recent, _) = CodingAgentPromptBuilder.SelectEvidence(log, 12, 0, string.Empty);
+        Assert.Single(recent);
+        Assert.True(recent[0].Length <= CodingAgentPromptBuilder.LatestObservationFloorCharacters);
+    }
+
+    [Fact]
+    public void Large_windows_keep_the_unscaled_reserve_and_budget()
+    {
+        Assert.Equal(
+            CodingAgentPromptBudgetPolicy.GenerationReserveTokens(CodingReasoningBudget),
+            CodingAgentPromptBudgetPolicy.GenerationReserveTokens(CodingReasoningBudget, 32_768));
+        Assert.Equal(4_864, CodingAgentPromptBudgetPolicy.GenerationReserveTokens(CodingReasoningBudget, 16_384));
+        Assert.Equal(
+            CodingAgentPromptBudgetPolicy.GenerationReserveTokens(CodingReasoningBudget),
+            CodingAgentPromptBudgetPolicy.GenerationReserveTokens(CodingReasoningBudget, 0));
+    }
 }

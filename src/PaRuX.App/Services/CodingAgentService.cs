@@ -370,7 +370,7 @@ namespace PaRuX.Services
                     // reasoning consumes the same window as the answer. Reserving only the
                     // default overfilled the context and the model returned empty actions.
                     int generationReserve = CodingAgentPromptBudgetPolicy.GenerationReserveTokens(
-                        CodingAgentReasoningBudget);
+                        CodingAgentReasoningBudget, promptContextTokens);
                     int fixedPromptCharacters = systemPrompt.Length + actionSchema.Length;
                     int recentEvidenceCharacters = CodingAgentPromptBudgetPolicy.RecentEvidenceCharacters(
                         promptContextTokens, MinimumRecentEvidenceCharsInPrompt,
@@ -480,6 +480,8 @@ namespace PaRuX.Services
                             continuationEnabled, contextBudget.ContextTokens, mcpTools);
                         promptContextTokens = contextBudget.ContextTokens;
                         promptMaximumCharacters = contextBudget.MaxCharacters;
+                        generationReserve = CodingAgentPromptBudgetPolicy.GenerationReserveTokens(
+                            CodingAgentReasoningBudget, promptContextTokens);
                         fixedPromptCharacters = systemPrompt.Length + actionSchema.Length;
                         recentEvidenceCharacters = CodingAgentPromptBudgetPolicy.RecentEvidenceCharacters(
                             contextBudget.ContextTokens, MinimumRecentEvidenceCharsInPrompt,

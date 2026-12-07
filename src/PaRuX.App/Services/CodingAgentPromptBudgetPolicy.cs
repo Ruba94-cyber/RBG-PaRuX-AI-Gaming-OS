@@ -61,11 +61,16 @@ namespace PaRuX.Services
                 - Math.Max(0, taskCharacters)
                 - minimumRepository
                 - 2_000;
-            int available = (int)Math.Clamp(remaining, 0, MaximumRecentEvidenceCharacters);
-
             int effectiveFloor = contextTokens <= SmallWindowContextTokens
                 ? Math.Min(floorCharacters, SmallWindowMinimumRecentEvidenceCharacters)
                 : floorCharacters;
+            // The protocol, task and repository slice may use up everything in a small window, which
+            // used to leave 0 characters of evidence: the result of the agent's last action never
+            // reached the next prompt and it repeated the same read until the run halted. A small
+            // window always keeps the minimum working-memory slice; IsContextTooSmall still reports
+            // honestly when that overfills the window.
+            int available = (int)Math.Clamp(remaining, 0, MaximumRecentEvidenceCharacters);
+            if (contextTokens <= SmallWindowContextTokens) available = Math.Max(available, effectiveFloor);
             long scaled = (long)Math.Max(0, contextTokens - DefaultGenerationReserveTokens) * 3 / 4;
             int target = (int)Math.Clamp(Math.Max(scaled, effectiveFloor), 0, MaximumRecentEvidenceCharacters);
             return Math.Min(target, available);
@@ -95,8 +100,21 @@ namespace PaRuX.Services
         /// action schema ~2,500, repository evidence 6,600 and working memory 4,600 left roughly
         /// 1,800 tokens for output against a 4,096-token reasoning budget. The agent returned
         /// "invalid action protocol - missing action (model returned an empty response)" twice in
-        /// a row and the run died.
+        /// a row and the run died. See the unscaled overload below.
         /// </summary>
+        /// <remarks>
+        /// Window-aware reserve. A 4,096-token reasoning budget plus the visible answer is 4,864
+        /// tokens: 59% of an 8,192 window, which left no room for the protocol's own evidence and
+        /// dropped every observation from the next prompt. A coding step is one short JSON action,
+        /// so a small window never withholds more than 40% of itself (never below the default).
+        /// </remarks>
+        public static int GenerationReserveTokens(int reasoningBudgetTokens, int contextTokens)
+        {
+            int reserve = GenerationReserveTokens(reasoningBudgetTokens);
+            if (contextTokens <= 0 || contextTokens > SmallWindowContextTokens) return reserve;
+            return Math.Min(reserve, Math.Max(DefaultGenerationReserveTokens, contextTokens * 2 / 5));
+        }
+
         public static int GenerationReserveTokens(int reasoningBudgetTokens)
         {
             // The visible answer is small - one JSON action - but it must not share the reserve

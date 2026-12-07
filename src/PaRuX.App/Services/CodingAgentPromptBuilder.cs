@@ -168,6 +168,8 @@ namespace PaRuX.Services
             sb.Append("\n\n(").Append(totalObservations).Append(" total observation(s) so far.)");
         }
 
+        public const int LatestObservationFloorCharacters = 900;
+
         public static (System.Collections.Generic.IReadOnlyList<string> Recent, string DurableMemory) SelectEvidence(
             System.Collections.Generic.IReadOnlyList<string> log,
             int maxEntries,
@@ -175,7 +177,10 @@ namespace PaRuX.Services
             string durableMemory)
         {
             durableMemory ??= string.Empty;
+            // The result of the latest action must always reach the next prompt (compacted to
+            // LatestObservationFloorCharacters at most), whatever the window left for evidence.
             int budget = System.Math.Max(0, recentEvidenceCharacters);
+            if (log.Count > 0) budget = System.Math.Max(budget, LatestObservationFloorCharacters);
             var recent = CodingAgentObservationPolicy.Recent(log, maxEntries, budget);
             if (string.IsNullOrWhiteSpace(durableMemory) || log.Count == 0) return (recent, durableMemory);
             if (recent.Count == log.Count) return (recent, string.Empty);
