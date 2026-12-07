@@ -2409,7 +2409,7 @@ namespace PaRuX.Views
                 if (!analysis.Valid) { ShowTransientStatus(VoiceMessages.InvalidAudio(analysis.Problem)); return; }
                 if (analysis.IsSilent) { ShowTransientStatus(VoiceMessages.Silent()); return; }
 
-                ShowPersistentVoiceStatus("Transcribing locally… (the first use loads the speech model and can take about a minute)");
+                ShowPersistentVoiceStatus(T("Transcribing locally… (the first use loads the speech model and can take about a minute)", "Trascrizione in locale… (il primo uso carica il modello vocale e può richiedere circa un minuto)"));
                 string header = BitConverter.ToString(wav, 0, Math.Min(48, wav.Length));
                 Log.Write("Voice: " + wav.Length + " bytes, " + analysis.DurationSeconds.ToString("0.00")
                     + " s, peak " + analysis.Peak.ToString("0.0000") + ", rms " + analysis.Rms.ToString("0.0000")
@@ -2421,7 +2421,7 @@ namespace PaRuX.Views
                 {
                     ShowPersistentVoiceStatus("Loading the local speech model (first use only, up to two minutes)…");
                     await Task.WhenAny(warming, Task.Delay(VoiceMessages.ModelLoadWait));
-                    ShowPersistentVoiceStatus("Transcribing locally…");
+                    ShowPersistentVoiceStatus(T("Transcribing locally…", "Trascrizione in locale…"));
                 }
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 string text;

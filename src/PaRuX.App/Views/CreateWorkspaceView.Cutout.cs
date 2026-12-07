@@ -34,7 +34,7 @@ namespace PaRuX.Views
                 _status.Text = T("Choose a source image first (PNG, JPEG or WebP).", "Scegli prima un'immagine di origine (PNG, JPEG o WebP).");
                 return;
             }
-            CreateOperationTicket? ticket = BeginOperation("Removing the background locally… (a few seconds to a minute on the CPU)");
+            CreateOperationTicket? ticket = BeginOperation(T("Removing the background locally… (a few seconds to a minute on the CPU)", "Rimozione dello sfondo in locale… (da pochi secondi a un minuto sulla CPU)"));
             if (ticket == null) return;
             try
             {
@@ -47,10 +47,10 @@ namespace PaRuX.Views
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path);
                 SetProvenance(new MediaProvenanceRecord { EngineFamily = "Local Cutout Engine", Model = "BiRefNet-lite (ONNX, MIT)", IsLocal = true });
-                FinishOperation(ticket, "Background removed locally; the transparent PNG is registered in Artifact Workspace.");
+                FinishOperation(ticket, T("Background removed locally; the transparent PNG is registered in Artifact Workspace.", "Sfondo rimosso in locale; il PNG trasparente è registrato nell'area di lavoro degli artefatti."));
             }
-            catch (OperationCanceledException) { FinishOperation(ticket, "Background removal cancelled."); }
-            catch (Exception ex) { FinishOperation(ticket, "Background removal failed: " + ex.Message); }
+            catch (OperationCanceledException) { FinishOperation(ticket, T("Background removal cancelled.", "Rimozione dello sfondo annullata.")); }
+            catch (Exception ex) { FinishOperation(ticket, T("Background removal failed: ", "Rimozione dello sfondo non riuscita: ") + ex.Message); }
         }
     }
 }

@@ -52,10 +52,10 @@ namespace PaRuX.Views
         private async Task GenerateMusicAsync()
         {
             string prompt;
-            try { prompt = RequireText(_musicPrompt.Text, "Describe the music first."); }
+            try { prompt = RequireText(_musicPrompt.Text, T("Describe the music first.", "Descrivi prima la musica.")); }
             catch (Exception ex) { _status.Text = ex.Message; return; }
 
-            CreateOperationTicket? ticket = BeginOperation("Composing music locally… (a 30 s song takes about half a minute once the model is loaded)");
+            CreateOperationTicket? ticket = BeginOperation(T("Composing music locally… (a 30 s song takes about half a minute once the model is loaded)", "Composizione della musica in locale… (un brano di 30 s richiede circa mezzo minuto dopo il caricamento del modello)"));
             if (ticket == null) return;
             try
             {
@@ -76,10 +76,10 @@ namespace PaRuX.Views
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path);
                 SetProvenance(new MediaProvenanceRecord { EngineFamily = "Local Media Engine", Model = "ACE-Step 1.5 turbo", IsLocal = true });
-                FinishOperation(ticket, "Music composed locally and registered in Artifact Workspace.");
+                FinishOperation(ticket, T("Music composed locally and registered in Artifact Workspace.", "Musica composta in locale e registrata nell'area di lavoro degli artefatti."));
             }
-            catch (OperationCanceledException) { FinishOperation(ticket, "Music generation cancelled."); }
-            catch (Exception ex) { FinishOperation(ticket, "Music generation failed: " + ex.Message); }
+            catch (OperationCanceledException) { FinishOperation(ticket, T("Music generation cancelled.", "Generazione della musica annullata.")); }
+            catch (Exception ex) { FinishOperation(ticket, T("Music generation failed: ", "Generazione della musica non riuscita: ") + ex.Message); }
         }
     }
 }

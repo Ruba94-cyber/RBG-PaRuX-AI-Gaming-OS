@@ -184,7 +184,7 @@ namespace PaRuX.Views
                     string source = _editSourcePath ?? throw new InvalidOperationException("This workflow needs a source image. Choose one in the Image edit section first.");
                     request.SourceImageBase64 = Convert.ToBase64String(await File.ReadAllBytesAsync(source));
                 }
-                ticket = BeginOperation("Running imported workflow…");
+                ticket = BeginOperation(T("Running imported workflow…", "Esecuzione del workflow importato…"));
                 if (ticket == null) return;
                 var progress = new Progress<MediaJobStatus>(job =>
                 {
@@ -195,10 +195,10 @@ namespace PaRuX.Views
                 string path = await SaveMediaAssetAsync(asset, info.Type == "video" ? "video" : "image", ticket.Token);
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path);
-                FinishOperation(ticket, "Imported workflow completed locally and registered in Artifact Workspace.");
+                FinishOperation(ticket, T("Imported workflow completed locally and registered in Artifact Workspace.", "Workflow importato completato in locale e registrato nell'area di lavoro degli artefatti."));
             }
-            catch (OperationCanceledException) { FinishOperation(ticket, "Generation cancelled."); }
-            catch (Exception ex) { FinishOperation(ticket, "Generation failed: " + ex.Message); }
+            catch (OperationCanceledException) { FinishOperation(ticket, T("Generation cancelled.", "Generazione annullata.")); }
+            catch (Exception ex) { FinishOperation(ticket, T("Generation failed: ", "Generazione non riuscita: ") + ex.Message); }
         }
 
         // ---- LoRA ------------------------------------------------------------------------------------------------

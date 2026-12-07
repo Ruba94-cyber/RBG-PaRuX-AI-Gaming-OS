@@ -228,14 +228,14 @@ namespace PaRuX.Views
         }
 
         /// <summary>One-click aspect-ratio presets that fill the width and height boxes.</summary>
-        private static UIElement SizePresets(string idPrefix, NumberBox width, NumberBox height, params (string Label, int W, int H)[] presets)
+        private static UIElement SizePresets(string idPrefix, NumberBox width, NumberBox height, params (string Key, string Label, int W, int H)[] presets)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             row.Children.Add(new TextBlock { Text = T("Size", "Dimensione"), FontSize = 12, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center });
-            foreach ((string label, int w, int h) in presets)
+            foreach ((string key, string label, int w, int h) in presets)
             {
                 var button = new Button { Content = label + " " + w + "×" + h, Padding = new Thickness(10, 3, 10, 3), FontSize = 12 };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, idPrefix + "_" + label);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, idPrefix + "_" + key);
                 int pw = w, ph = h;
                 button.Click += (_, _) => { width.Value = pw; height.Value = ph; };
                 row.Children.Add(button);
@@ -279,7 +279,8 @@ namespace PaRuX.Views
             panel.Children.Add(dimensions);
             panel.Children.Add(BuildLoraStackPanel());
             panel.Children.Add(SizePresets("Create_Image_Size", _imageWidth, _imageHeight,
-                ("Square", 1024, 1024), ("Portrait", 896, 1152), ("Landscape", 1344, 768), ("Phone", 768, 1344)));
+                ("Square", T("Square", "Quadrato"), 1024, 1024), ("Portrait", T("Portrait", "Verticale"), 896, 1152),
+                ("Landscape", T("Landscape", "Orizzontale"), 1344, 768), ("Phone", T("Phone", "Telefono"), 768, 1344)));
             var run = new Button { Content = T("Generate image", "Genera l'immagine") };
             run.Click += async (_, _) => await GenerateMediaAsync("image");
             _runButtons.Add(run);
@@ -328,7 +329,7 @@ namespace PaRuX.Views
             row.Children.Add(Labeled("Width", _videoWidth, ControlHelpIds.MediaWidth));
             row.Children.Add(Labeled("Height", _videoHeight, ControlHelpIds.MediaHeight));
             panel.Children.Add(SizePresets("Create_Video_Size", _videoWidth, _videoHeight,
-                ("Fast 480p", 832, 480), ("HD 720p", 1280, 720), ("Vertical", 480, 832)));
+                ("Fast480p", T("Fast 480p", "Veloce 480p"), 832, 480), ("HD720p", "HD 720p", 1280, 720), ("Vertical", T("Vertical", "Verticale"), 480, 832)));
             row.Children.Add(Labeled("Seconds", _videoDuration, ControlHelpIds.MediaSeconds));
             panel.Children.Add(row);
             // Smoothness and steps are technical: folded away, still one click and fully keyboard reachable.
@@ -637,7 +638,7 @@ namespace PaRuX.Views
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
                 if (type == "image")
                 {
-                    request.Prompt = RequireText(_imagePrompt.Text, "An image prompt is required.");
+                    request.Prompt = RequireText(_imagePrompt.Text, T("An image prompt is required.", "Serve una descrizione dell'immagine."));
                     if (!await ApplyPromptEnhancementAsync(_enhanceImage, request, "image")) return;
                     request.Width = IntValue(_imageWidth, 1024);
                     request.Height = IntValue(_imageHeight, 1024);
@@ -645,7 +646,7 @@ namespace PaRuX.Views
                 }
                 else if (type == "video")
                 {
-                    request.Prompt = RequireText(_videoPrompt.Text, "A video prompt is required.");
+                    request.Prompt = RequireText(_videoPrompt.Text, T("A video prompt is required.", "Serve una descrizione del video."));
                     if (!await ApplyPromptEnhancementAsync(_enhanceVideo, request, "video")) return;
                     request.Width = IntValue(_videoWidth, 1280);
                     request.Height = IntValue(_videoHeight, 720);
@@ -669,7 +670,7 @@ namespace PaRuX.Views
                 }
                 else throw new InvalidOperationException("Unknown media generation mode.");
 
-                ticket = BeginOperation(type == "video" ? "Generating video…" : type == "image" ? "Generating image…" : type == "inpaint" ? "Repainting masked area…" : "Editing image…");
+                ticket = BeginOperation(type == "video" ? T("Generating video…", "Generazione del video…") : type == "image" ? T("Generating image…", "Generazione dell'immagine…") : type == "inpaint" ? T("Repainting masked area…", "Ridipintura dell'area mascherata…") : T("Editing image…", "Modifica dell'immagine…"));
                 if (ticket == null) return;
                 MediaJobProvenance? jobProvenance = null;
                 var jobClock = System.Diagnostics.Stopwatch.StartNew();
@@ -699,9 +700,9 @@ namespace PaRuX.Views
                 _pendingEnhancementDetails = null;
                 FinishOperation(ticket);
             }
-            catch (OperationCanceledException) { FinishOperation(ticket, "Generation cancelled."); }
-            catch (MediaDependencyJobException ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine("Generation failed: ", ex.Message, PaRuX.Services.UiText.IsItalian)); }
-            catch (Exception ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine("Generation failed: ", ex.Message, PaRuX.Services.UiText.IsItalian)); }
+            catch (OperationCanceledException) { FinishOperation(ticket, T("Generation cancelled.", "Generazione annullata.")); }
+            catch (MediaDependencyJobException ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
+            catch (Exception ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
         }
 
         private async Task<MediaAsset> RunWithCompanionConsentAsync(
@@ -952,7 +953,7 @@ namespace PaRuX.Views
         private async Task SynthesizeAsync()
         {
             string text;
-            try { text = RequireText(_ttsText.Text, "Enter text to synthesize."); }
+            try { text = RequireText(_ttsText.Text, T("Enter text to synthesize.", "Inserisci il testo da sintetizzare.")); }
             catch (Exception ex) { _status.Text = ex.Message; return; }
 
             string runningMessage = SpeechTimingPresenter.FormatGenerating();
@@ -997,7 +998,7 @@ namespace PaRuX.Views
         {
             string source = _sttSourcePath ?? string.Empty;
             if (source.Length == 0) { _status.Text = T("Choose an audio file first.", "Scegli prima un file audio."); return; }
-            CreateOperationTicket? ticket = BeginOperation("Transcribing locally…");
+            CreateOperationTicket? ticket = BeginOperation(T("Transcribing locally…", "Trascrizione in locale…"));
             if (ticket == null) return;
             try
             {
@@ -1010,8 +1011,8 @@ namespace PaRuX.Views
                 _lastOutput.Text = T("Transcribed: ", "Trascritto: ") + Path.GetFileName(source) + " · " + result.DurationSeconds.ToString("0.0") + "s";
                 FinishOperation(ticket);
             }
-            catch (OperationCanceledException) { FinishOperation(ticket, "Transcription cancelled."); }
-            catch (Exception ex) { FinishOperation(ticket, "Transcription failed: " + ex.Message); }
+            catch (OperationCanceledException) { FinishOperation(ticket, T("Transcription cancelled.", "Trascrizione annullata.")); }
+            catch (Exception ex) { FinishOperation(ticket, T("Transcription failed: ", "Trascrizione non riuscita: ") + ex.Message); }
         }
 
         /// <summary>

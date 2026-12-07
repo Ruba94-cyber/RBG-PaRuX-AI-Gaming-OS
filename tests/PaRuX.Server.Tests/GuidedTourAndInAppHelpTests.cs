@@ -232,6 +232,23 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public void InAppHelpCatalog_Italian_has_the_same_topics_in_italian()
+        {
+            var english = InAppHelpCatalog.Default.GetAllTopics();
+            var italian = InAppHelpCatalog.ForLanguage(italian: true).GetAllTopics();
+
+            Assert.Equal(english.Select(t => t.Id), italian.Select(t => t.Id));
+            Assert.True(italian.Single(t => t.Id == "tour").SupportsReplayTour);
+            foreach (InAppHelpTopic topic in italian)
+                Assert.DoesNotContain(english, e => e.Title == topic.Title || e.Content == topic.Content);
+            string markdown = InAppHelpCatalog.Italian.GenerateHelpSummaryMarkdown();
+            Assert.Contains("Rivedi la visita guidata", markdown);
+            Assert.DoesNotContain("Welcome to", markdown);
+            Assert.NotEmpty(InAppHelpCatalog.Italian.Search("shortcuts"));
+            Assert.Same(InAppHelpCatalog.Default, InAppHelpCatalog.ForLanguage(italian: false));
+        }
+
+        [Fact]
         public void InAppHelpCatalog_TourTopicSupportsReplay()
         {
             InAppHelpTopic? tourTopic = InAppHelpCatalog.Default.GetTopic("tour");

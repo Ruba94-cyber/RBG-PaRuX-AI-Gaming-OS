@@ -62,45 +62,44 @@ namespace PaRuX
         private List<TourStep> BuildTourSteps() => new()
         {
             new(ChatNavItem,
-                "Chat is your home workspace",
-                "Chat is always listed first and is one click away from any workspace. "
-                + "Returning from another workspace keeps your open conversation and unsent draft intact."),
+                T("Chat is your home workspace", "Chat è la tua area principale"),
+                T("Chat is always listed first and is one click away from any workspace. Returning from another workspace keeps your open conversation and unsent draft intact.",
+                    "Chat è sempre la prima voce ed è a un clic da ogni altra area. Tornando da un'altra area ritrovi la conversazione aperta e la bozza non inviata.")),
 
             new(NewChatButton,
-                "Start a new conversation",
-                "Click New chat whenever you want a fresh conversation with clean context. "
-                + "Every conversation is saved in the list below and can be reopened."),
+                T("Start a new conversation", "Inizia una nuova conversazione"),
+                T("Click New chat whenever you want a fresh conversation with clean context. Every conversation is saved in the list below and can be reopened.",
+                    "Fai clic su Nuova chat quando vuoi una conversazione nuova, con un contesto pulito. Ogni conversazione resta salvata nell'elenco qui sotto e si può riaprire.")),
 
             new(ModelHubNavItem,
-                "Model Hub is where models come from",
-                "PaRuX needs at least one model file. Model Hub finds them, tells you which ones your "
-                + "graphics card can actually run, and downloads them. You can have several and switch."),
+                T("Model Hub is where models come from", "Model Hub è da dove arrivano i modelli"),
+                T("PaRuX needs at least one model file. Model Hub finds them, tells you which ones your graphics card can actually run, and downloads them. You can have several and switch.",
+                    "PaRuX ha bisogno di almeno un file di modello. Model Hub li trova, ti dice quali la tua scheda video può davvero far girare e li scarica. Puoi averne diversi e cambiarli.")),
 
             new(CreateNavItem,
-                "Create makes images, video and speech",
-                "The same idea as chat, for pictures, short video, voice and 3D - all generated on this "
-                + "PC. It needs its own models, which PaRuX will offer to install the first time."),
+                T("Create makes images, video and speech", "Crea genera immagini, video e voce"),
+                T("The same idea as chat, for pictures, short video, voice and 3D - all generated on this PC. It needs its own models, which PaRuX will offer to install the first time.",
+                    "La stessa idea della chat, per immagini, brevi video, voce e 3D, tutto generato su questo PC. Servono modelli dedicati, che PaRuX ti propone di installare la prima volta.")),
 
             new(ProjectsNavItem,
-                "Projects give the AI your material",
-                "Point a Project at folders, documents or notes and PaRuX will answer from them, "
-                + "citing the file. Good for a codebase, a contract, or a year of research."),
+                T("Projects give the AI your material", "I Progetti danno all'IA il tuo materiale"),
+                T("Point a Project at folders, documents or notes and PaRuX will answer from them, citing the file. Good for a codebase, a contract, or a year of research.",
+                    "Collega un Progetto a cartelle, documenti o note e PaRuX risponderà partendo da lì, citando il file. Utile per un codice sorgente, un contratto o un anno di ricerche.")),
 
             new(StudioModeToggle,
-                "Advanced shows the rest of PaRuX",
-                "Simple keeps the sidebar short. Switch to Advanced and you get model routing, the "
-                + "runtime, the training lab, workflows, tools and observability. It changes what you "
-                + "can see, never how PaRuX answers - flip it any time."),
+                T("Advanced shows the rest of PaRuX", "Avanzata mostra il resto di PaRuX"),
+                T("Simple keeps the sidebar short. Switch to Advanced and you get model routing, the runtime, the training lab, workflows, tools and observability. It changes what you can see, never how PaRuX answers - flip it any time.",
+                    "Semplice tiene corta la barra laterale. Con Avanzata ottieni instradamento dei modelli, runtime, laboratorio di addestramento, workflow, strumenti e osservabilità. Cambia ciò che vedi, mai come risponde PaRuX: puoi passare da una all'altra quando vuoi.")),
 
             new(SettingsNavItem,
-                "Settings holds the connections",
-                "Connect your notes, mail, calendar and documents so PaRuX can answer from them, and "
-                + "set the optional cloud fallback for when local inference cannot run."),
+                T("Settings holds the connections", "Le Impostazioni contengono i collegamenti"),
+                T("Connect your notes, mail, calendar and documents so PaRuX can answer from them, and set the optional cloud fallback for when local inference cannot run.",
+                    "Collega note, posta, calendario e documenti perché PaRuX possa rispondere partendo da lì, e imposta il ripiego cloud facoltativo per quando l'IA locale non può funzionare.")),
 
             new(HelpNavItem,
-                "Help and guided tour replay",
-                "Access in-app guides, documentation topics, keyboard shortcuts, or replay this tour anytime from Help. "
-                + "You are done - ask your first question whenever you like.")
+                T("Help and guided tour replay", "Guida e visita guidata"),
+                T("Access in-app guides, documentation topics, keyboard shortcuts, or replay this tour anytime from Help. You are done - ask your first question whenever you like.",
+                    "Dalla Guida trovi le istruzioni, gli argomenti di aiuto, le scorciatoie da tastiera e puoi rivedere questa visita quando vuoi. Hai finito: fai la tua prima domanda quando vuoi."))
         };
 
         private void ShowCurrentTourStep()
@@ -129,8 +128,8 @@ namespace PaRuX
             _tourTip.Target = step.Target;
             _tourTip.Title = step.Title;
             _tourTip.Subtitle = step.Body;
-            _tourTip.ActionButtonContent = last ? "Finish" : "Next";
-            _tourTip.CloseButtonContent = last ? "Close" : "Skip";
+            _tourTip.ActionButtonContent = last ? T("Finish", "Fine") : T("Next", "Avanti");
+            _tourTip.CloseButtonContent = last ? T("Close", "Chiudi") : T("Skip", "Salta");
             _tourTip.IsOpen = true;
         }
 
@@ -205,7 +204,7 @@ namespace PaRuX
 
             try
             {
-                string markdown = InAppHelpCatalog.Default.GenerateHelpSummaryMarkdown();
+                string markdown = InAppHelpCatalog.ForLanguage(UiText.IsItalian).GenerateHelpSummaryMarkdown();
                 var dialog = new ContentDialog
                 {
                     Title = T("PaRuX Help & Guided Tour", "Guida e visita guidata di PaRuX"),

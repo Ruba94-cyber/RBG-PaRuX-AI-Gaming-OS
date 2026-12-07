@@ -312,6 +312,51 @@ public sealed class KeyboardTraversalCoverageTests
                 "Invoking navigation control must regain keyboard focus after Escape.");
         });
 
+    [Fact, Trait("Category", "Regression"), Trait("Category", "Accessibility")]
+    public void Help_replays_the_guided_tour_and_opens_the_keyboard_shortcuts() => Run(
+        nameof(Help_replays_the_guided_tour_and_opens_the_keyboard_shortcuts), app =>
+        {
+            var page = new KeyboardTraversalPage(app.MainWindow, app);
+            const string dialogId = "MainWindow_InAppHelp_Dialog";
+            void OpenHelp()
+            {
+                AutomationElement helpButton = UiWait.ById(app.MainWindow, "Chat_Header_Help_Button", ControlType.Button);
+                helpButton.Patterns.Invoke.Pattern.Invoke();
+                UiWait.For(() => page.FindDialog(dialogId) is not null, "Help dialog opened");
+            }
+            AutomationElement Find(Func<AutomationElement?> find, string what)
+            {
+                AutomationElement? found = null;
+                UiWait.For(() => (found = find()) is not null, what);
+                return found!;
+            }
+            AutomationElement DialogButton(string name) =>
+                Find(() => page.FindDialog(dialogId)?.FindFirstDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByName(name))),
+                    "Help button " + name);
+            bool TextVisible(string text) => app.MainWindow.FindFirstDescendant(cf => cf.ByName(text)) is not null;
+
+            // Replay Guided Tour starts the walkthrough at its first step; Skip ends it.
+            OpenHelp();
+            DialogButton("Replay Guided Tour").Patterns.Invoke.Pattern.Invoke();
+            UiWait.For(() => page.FindDialog(dialogId) is null, "Help closed for the tour");
+            UiWait.For(() => TextVisible("Chat is your home workspace"), "first guided tour step shown");
+            AutomationElement next = Find(() => app.MainWindow.FindFirstDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Next"))), "tour Next");
+            next.Patterns.Invoke.Pattern.Invoke();
+            UiWait.For(() => TextVisible("Start a new conversation"), "second guided tour step shown");
+            AutomationElement skip = Find(() => app.MainWindow.FindFirstDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Skip"))), "tour Skip");
+            skip.Patterns.Invoke.Pattern.Invoke();
+            UiWait.For(() => !TextVisible("Start a new conversation"), "guided tour ended");
+
+            // Keyboard Shortcuts opens the cheat sheet.
+            OpenHelp();
+            DialogButton("Keyboard Shortcuts").Patterns.Invoke.Pattern.Invoke();
+            UiWait.For(() => page.FindDialog(dialogId) is null, "Help closed for the shortcuts");
+            UiWait.For(() => app.MainWindow.FindAllDescendants(cf => cf.ByName("Keyboard Shortcuts")).Length > 0
+                && TextVisible("Close"), "keyboard shortcuts sheet shown");
+            page.Tap(VirtualKeyShort.ESCAPE);
+            UiWait.For(() => !TextVisible("Keyboard Shortcuts"), "keyboard shortcuts sheet closed");
+        });
+
     [Fact, Trait("Category", "Regression"), Trait("Category", "Accessibility"), Trait("Category", "Chat")]
     public void Escape_returns_focus_to_the_chat_help_button_that_opened_the_dialog() => Run(
         nameof(Escape_returns_focus_to_the_chat_help_button_that_opened_the_dialog), app =>

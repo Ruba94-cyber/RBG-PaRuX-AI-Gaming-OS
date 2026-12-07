@@ -245,7 +245,13 @@ public sealed class IdleCpuAdaptivePollingTests : IDisposable
         string host = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         if (!File.Exists(host)) return;
         string copy = Path.Combine(_dir, "ParuxProbeWindowApp.exe");   // a uniquely named image that owns a top-level WinForms window
-        File.Copy(host, copy, true);
+        // A freshly copied executable can be held briefly by the antivirus scan ("access denied", seen once in a full run).
+        for (int attempt = 1; ; attempt++)
+        {
+            try { File.Copy(host, copy, true); break; }
+            catch (UnauthorizedAccessException) when (attempt < 5) { Thread.Sleep(500); }
+            catch (IOException) when (attempt < 5) { Thread.Sleep(500); }
+        }
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ParuxProbeWindowApp" };
         var source = new WindowsProcessSnapshotSource();
         Assert.False(source.AnyProcessNamed(names));   // full sweep: not running yet

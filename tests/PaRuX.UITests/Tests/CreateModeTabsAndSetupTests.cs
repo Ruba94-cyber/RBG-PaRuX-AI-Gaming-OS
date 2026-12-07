@@ -134,6 +134,10 @@ public sealed class CreateModeTabsAndSetupTests
             UiWait.For(() => ReadNumber(page, "Create_Image_Width_Box") == 768 && ReadNumber(page, "Create_Image_Height_Box") == 1344,
                 "Phone preset sets 768x1344");
 
+            page.ClickById("Create_Image_Size_Portrait", ControlType.Button);
+            UiWait.For(() => ReadNumber(page, "Create_Image_Width_Box") == 896 && ReadNumber(page, "Create_Image_Height_Box") == 1152,
+                "Portrait preset sets 896x1152");
+
             page.ClickById("Create_Image_Size_Square", ControlType.Button);
             UiWait.For(() => ReadNumber(page, "Create_Image_Width_Box") == 1024 && ReadNumber(page, "Create_Image_Height_Box") == 1024,
                 "Square preset restores 1024x1024");
@@ -143,6 +147,12 @@ public sealed class CreateModeTabsAndSetupTests
             page.ClickById("Create_Video_Size_Vertical", ControlType.Button);
             UiWait.For(() => ReadNumber(page, "Create_Video_Width_Box") == 480 && ReadNumber(page, "Create_Video_Height_Box") == 832,
                 "Vertical video preset sets 480x832");
+            page.ClickById("Create_Video_Size_Fast480p", ControlType.Button);
+            UiWait.For(() => ReadNumber(page, "Create_Video_Width_Box") == 832 && ReadNumber(page, "Create_Video_Height_Box") == 480,
+                "Fast 480p video preset sets 832x480");
+            page.ClickById("Create_Video_Size_HD720p", ControlType.Button);
+            UiWait.For(() => ReadNumber(page, "Create_Video_Width_Box") == 1280 && ReadNumber(page, "Create_Video_Height_Box") == 720,
+                "HD 720p video preset restores 1280x720");
         });
 
     private static string UiWaitImagePrompt(UiTestApplication app)
