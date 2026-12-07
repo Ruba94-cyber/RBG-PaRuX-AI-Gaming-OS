@@ -80,7 +80,7 @@ internal static class PrintableStlBuilder
         if (size.X > MaximumSizeMm + 1 || size.Y > MaximumSizeMm + 1 || size.Z > MaximumSizeMm + 1)
             return (null, $"larger than {MaximumSizeMm} mm");
 
-        float step = Math.Clamp(MathF.Max(size.X, MathF.Max(size.Y, size.Z)) / 220f, 0.35f, 1.0f);
+        float step = Math.Clamp(MathF.Max(size.X, MathF.Max(size.Y, size.Z)) / 170f, 0.4f, 1.2f);
         // The odd offset keeps flat faces off the sample points.
         Vector3 origin = min - new Vector3(step * 1.637f);
         int nx = (int)MathF.Ceiling(size.X / step) + 5, ny = (int)MathF.Ceiling(size.Y / step) + 5,
@@ -175,7 +175,7 @@ internal static class PrintableStlBuilder
                             Face(a, c, d);
                         }
                     }
-                    if (triangles.Count > 2_000_000) return (null, "too detailed to mesh");
+                    if (triangles.Count > 3_000_000) return (null, "too detailed to mesh");
                 }
         }
         return Finish(vertices, triangles);

@@ -572,9 +572,9 @@ namespace PaRuX.Views
             });
             if (draft.Outcome != "ready" || draft.Ideas is not { } ideas || draft.Evidence is not { } evidence) return;
             add(T("Extraction model: ", "Modello per l’estrazione: ") + draft.ExtractionModel
-                + (draft.ExtractionUsedFallback ? T(" (fallback)", " (riserva)") : string.Empty)
+                + (draft.ExtractionUsedFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty)
                 + "\n" + T("Draft model: ", "Modello per la bozza: ") + draft.SynthesisModel
-                + (draft.SynthesisUsedFallback ? T(" (fallback)", " (riserva)") : string.Empty));
+                + (draft.SynthesisUsedFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty));
             foreach (var idea in ideas)
             {
                 add(idea.Idea + "\n" + T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);

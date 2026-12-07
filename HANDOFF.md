@@ -18,8 +18,17 @@ Product code changed after those gates, so they are all stale:
 address range wrongly blocked), `3a4a764d` (goal drafts were always empty),
 `957c3aaf` (a failed document search was reported as missing evidence).
 Chat with documents passed 7 times through the real UI on `3a4a764d`; two earlier
-failures are unexplained. The real goal automation run on the fixed build is
-pending.
+failures are unexplained.
+
+`a6942dc2` adds STL creation from Chat and from goal drafts and sends goal work
+to the strongest model. Both passed in the real app with Qwen3.8-27B (Chat 59 s;
+goal run 1 h 7 m, 10 ideas with 10 STL files). Many goal shapes were meaningless
+because ideas were concepts; the following commit asks printing goals for
+physical objects (replayed on the model, not re-run in the UI). Open finding: if
+the default 27B GGUF is present without its `mmproj` file, startup warmup of the
+Standard profile fails with "Vision projector not found" instead of starting text-only
+(`LocalAiProcessManager.cs`, the `vision != null` check). Not yet fixed or
+reproduced outside the isolated test data.
 
 Not done: signed MSI and its lifecycle (needs the owner's UAC consent), signed APK,
 gaming overhead benchmark, eGPU tests. NOT RUN (hardware not available):

@@ -72,6 +72,16 @@ public sealed class PrintableStlBuilderTests
         Assert.True(mesh!.NeedsSupports);
     }
 
+    [Fact]
+    public void A_large_thin_walled_box_still_meshes()
+    {
+        var (mesh, problem) = PrintableStlBuilder.Build([Add(0, 0, 0, 190, 190, 150), Cut(0, 0, 3, 184, 184, 160)]);
+
+        Assert.Null(problem);
+        Assert.InRange(mesh!.WidthMm, 189, 191);
+        AssertWatertight(mesh.Stl);
+    }
+
     [Theory]
     [InlineData("pieces")]
     [InlineData("nothing")]

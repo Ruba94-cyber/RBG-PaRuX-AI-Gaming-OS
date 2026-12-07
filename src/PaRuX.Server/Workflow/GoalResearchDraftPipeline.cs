@@ -39,6 +39,14 @@ internal sealed class GoalResearchDraftPipeline
         URLs or perform any action. Never claim that something is viral or in demand.
         """;
 
+    // Without this the drafts for a printing goal were services, kits and concepts, which no STL can stand for.
+    private const string PrintableIdeaInstruction = """
+        Here every idea is one physical object that a home FDM printer makes in one piece: start with its name, say what it
+        is used for and give its main sizes in millimetres, none over 200. Prefer simple useful shapes such as holders, trays, boxes,
+        stands, hooks and clips. Never propose a service, software, kit, machine or a part whose fit depends on another
+        product's unknown sizes. The evidence only inspires the theme.
+        """;
+
     private readonly Func<GoalResearchStage, string, string, string, CancellationToken,
         Task<GoalResearchStageOutput?>> _runStage;
 
@@ -85,7 +93,8 @@ internal sealed class GoalResearchDraftPipeline
             evidence = evidence.Select((row, index) => new { id = index + 1, quote = row.Quote })
         }, PromptJson);
         checkAdmission?.Invoke();
-        var synthesized = await _runStage(GoalResearchStage.SynthesizeDraft, recipe.PrivateGoal, SynthesizeInstruction,
+        var synthesized = await _runStage(GoalResearchStage.SynthesizeDraft, recipe.PrivateGoal,
+            GoalResearchObjects.Wanted(recipe.PrivateGoal) ? SynthesizeInstruction + "\n" + PrintableIdeaInstruction : SynthesizeInstruction,
             drafting, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (synthesized is null) return new(GoalResearchDraftOutcome.ModelUnavailable);

@@ -107,16 +107,17 @@ acceptance through the real WinUI app with a local Qwen3.5-4B and the real Inter
 about 1 h). Verified on screen: Internet switch, goal preview, owner-approved source scope, saved local-draft approval,
 schedule review ("Nothing is published"), enabling, a real scheduled run one interval later, nothing published. Search no
 longer blocks it: PaRuX installs its own local SearXNG on request (`f7d838d1`) and the real collection read 4 of 4 pages.
-That run still produced no draft; cause found and fixed in `3a4a764d` (the 4B model answered `[]` or copied quotes that
-failed the exact-text check; it now picks numbered passages). The fix is verified by replaying the real excerpts on the
-model (11 of 11 drafts, off-topic goal 0 of 4) and by tests; the real UI run on the fixed build is PENDING. Limits seen:
-often fewer than ten ideas from the 4B model; "trend" searches also return old articles; all3dp.com refuses automated
-clients. Social-post drafts are NOT implemented by this flow. PRX-AUTO-002 (per-step real model routing evidence),
+That run still produced no draft; cause found and fixed in `3a4a764d`. On `a6942dc2` the whole real UI run PASSED with
+Qwen3.8-27B: a scheduled run one interval after enabling saved 10 sourced ideas and 10 STL files about 6 minutes after
+collection. Ideas were mostly concepts (service, kit), so many shapes were meaningless; printing goals now require one
+physical object with sizes per idea (verified by replaying the saved evidence on the model, not by a new UI run). Limits:
+"trend" searches also return old articles; all3dp.com refuses automated clients; the 4B model often gives fewer than ten ideas.
+Social-post drafts are NOT implemented by this flow. PRX-AUTO-002 (per-step real model routing evidence),
 PRX-AUTO-003 (Stop, Gaming pause, interrupted-run recovery) and PRX-AUTO-005 (paired phone) remain NOT RUN. Drafting must
 never authorise publishing.
 
-Since the next commit, goal stages ask for the strongest installed model (reasoning role, maximum intelligence) and a
-goal about 3D printing also designs an STL per drafted idea (40 minute budget): tests only, real UI run PENDING.
+Goal stages ask for the strongest installed model (reasoning role, maximum intelligence); the real run used the 27B for
+both stages. Choosing a stronger model that is not the Standard one has tests only.
 
 **Printable objects (STL) from Chat: PARTIAL.** A request for an STL or a 3D-printable object is designed by a large local
 model (9 GB or more; verified Qwen3.8-27B IQ4_XS) as solids that PaRuX turns into a closed STL with a preview; no model-written
