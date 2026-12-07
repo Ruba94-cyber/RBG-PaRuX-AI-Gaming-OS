@@ -105,6 +105,13 @@ public sealed class RealChatAndDocumentsUiTests
             WaitForText(product, t => t.StartsWith("Not enough information", StringComparison.Ordinal)
                     || (t.Contains(Code, StringComparison.Ordinal) && !t.Contains("Qual è il codice", StringComparison.Ordinal)),
                 "an answer from the documents", TimeSpan.FromMinutes(8));
+            // The code arrives before the rest of the sentence: wait for the streamed answer to name the owner too.
+            try
+            {
+                WaitForText(product, t => t.Contains(Code, StringComparison.Ordinal) && t.Contains(Owner.Split(' ')[1], StringComparison.Ordinal),
+                    "the whole grounded answer", TimeSpan.FromMinutes(2));
+            }
+            catch (TimeoutException) { }
             string answer = string.Join("\n", AllTexts(product).Where(t => t.Contains(Code, StringComparison.Ordinal)).Distinct());
             File.AppendAllText(obs, "== Grounded answer ==\n" + answer + "\n");
             product.Capture("04-grounded-answer");

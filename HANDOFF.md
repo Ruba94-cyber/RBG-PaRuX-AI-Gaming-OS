@@ -13,6 +13,7 @@ all release gates must be re-run on the exact final clean commit.
 | Corporate Lite acceptance, CPU runtime b12283 | `69f5ffea` | PASS. Unsigned ZIP SHA-256 `D8BC7839B92EFE3914448095AA55F046DE1D5E8AB752CCCC59E2A8823B4C379D`. Not a clean-machine or 30k-page certification. |
 | Server tests, throttled | `ca5057b3` | All batches passed except G: 1 failure (search engine launch not in the Gaming launch inventory), fixed in `8a5bb0ca` and its tests passed |
 | Windows UI suite (FlaUI, real UI, Regression) | `8a5bb0ca` | 327 passed, 1 failed, 1 skipped of 329 (37 min). The failure was a scroll timing race in a Settings test: passed 3 of 3 alone, made robust and passed again |
+| Real-model UI runs (Qwen3.8-27B, isolated root) | `4660d642` | Chat STL PASS; goal automation PASS (draft ready, 27B both stages, 10 concrete ideas, 9 STL files, 1 missing); Chat + documents PASS after a test fix (it asserted while the answer was still streaming) |
 | Critical branch coverage / AppContainer smoke | `401193d2` | 90.18 % (5,203 / 5,769); smoke 3 of 3 passed |
 
 Product code changed after those gates, so they are all stale:
@@ -26,7 +27,7 @@ failures are unexplained.
 to the strongest model. Both passed in the real app with Qwen3.8-27B (Chat 59 s;
 goal run 1 h 7 m, 10 ideas with 10 STL files). Many goal shapes were meaningless
 because ideas were concepts; the following commit asks printing goals for
-physical objects (replayed on the model, not re-run in the UI). A default model
+physical objects, confirmed by the real UI run on `4660d642` above. A default model
 whose `mmproj` file is missing now starts text-only instead of failing (tests).
 
 Not done: signed MSI and its lifecycle (needs the owner's UAC consent), signed APK,

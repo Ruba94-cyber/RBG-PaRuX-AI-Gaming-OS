@@ -110,7 +110,9 @@ longer blocks it: PaRuX installs its own local SearXNG on request (`f7d838d1`) a
 That run still produced no draft; cause found and fixed in `3a4a764d`. On `a6942dc2` the whole real UI run PASSED with
 Qwen3.8-27B: a scheduled run one interval after enabling saved 10 sourced ideas and 10 STL files about 6 minutes after
 collection. Ideas were mostly concepts (service, kit), so many shapes were meaningless; printing goals now require one
-physical object with sizes per idea (verified by replaying the saved evidence on the model, not by a new UI run). Limits:
+physical object with sizes per idea. Re-run through the real UI on `4660d642` (2026-12-07): draft ready, both stages on
+Qwen3.8-27B, 10 concrete objects with sizes (organizer, stands, trays, bookends…) and 9 STL files with sensible shapes; one
+idea (bookends) got no STL. Limits:
 "trend" searches also return old articles; all3dp.com refuses automated clients; the 4B model often gives fewer than ten ideas.
 Social-post drafts are NOT implemented by this flow. PRX-AUTO-002 (per-step real model routing evidence),
 PRX-AUTO-003 (Stop, Gaming pause, interrupted-run recovery) and PRX-AUTO-005 (paired phone) remain NOT RUN. Drafting must
