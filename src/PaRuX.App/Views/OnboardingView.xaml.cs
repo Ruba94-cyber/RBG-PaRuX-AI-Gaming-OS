@@ -661,6 +661,8 @@ namespace PaRuX.Views
 
                 ReadinessAssessment assessment = _stateMachine.EvaluateReadiness(evidence);
                 ApplyReadinessAssessment(assessment);
+                // Only real evidence counts: without a model-roles answer the model state is unknown, not absent.
+                ReconcileAutoSetupWithModelEvidence(roles != null ? modelAvailable : (bool?)null);
             }
             catch (Exception ex)
             {

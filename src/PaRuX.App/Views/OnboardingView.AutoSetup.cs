@@ -21,6 +21,19 @@ namespace PaRuX.Views
         private OnboardingAutoSetupService? _autoSetup;
         private CancellationTokenSource? _autoSetupCts;
 
+        /// <summary>Last observed "a chat model exists" answer from the readiness check; null = unknown.</summary>
+        private bool? _lastChatModelEvidence;
+
+        /// <summary>A saved Ready must not outlive the model it verified: withdraw it when readiness evidence
+        /// shows no chat model is installed. Unknown evidence never invalidates.</summary>
+        private void ReconcileAutoSetupWithModelEvidence(bool? chatModelAvailable)
+        {
+            _lastChatModelEvidence = chatModelAvailable;
+            if (chatModelAvailable == null || _autoSetup == null || _autoSetupCts != null) return;
+            if (_autoSetup.InvalidateStaleReady(chatModelAvailable.Value))
+                ApplyAutoSetup(new AutoSetupSnapshot { State = _autoSetup.State });
+        }
+
         private async Task InitializeAutoSetupAsync()
         {
             if (_autoSetup != null || AutoSetupHeadlineText == null) return;
@@ -35,6 +48,8 @@ namespace PaRuX.Views
             _autoSetup = new OnboardingAutoSetupService(new AutoSetupHost(this), store);
             _autoSetup.Changed += snapshot => _dispatcher.TryEnqueue(() => ApplyAutoSetup(snapshot));
             ApplyAutoSetup(new AutoSetupSnapshot { State = _autoSetup.State });
+            // The first readiness refresh may have finished before this service existed.
+            ReconcileAutoSetupWithModelEvidence(_lastChatModelEvidence);
 
             // A previous process stopped mid-run (restart, crash, sleep): carry on from the saved step.
             if (_autoSetup.IsResumable) await RunAutoSetupAsync();

@@ -303,6 +303,67 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public void StaleReady_WithModelMissing_IsWithdrawn_Named_AndPersisted()
+        {
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Ready, ModelTitle = "Qwen3.8-27B", Quantization = "IQ3_XXS",
+                Message = "Verified: a local model answered the one-time code. PaRuX is ready.",
+                Attempts = new Dictionary<string, int> { ["Downloading"] = 1 }
+            });
+            var service = Make(new FakeHost(), store);
+
+            Assert.True(service.InvalidateStaleReady(chatModelAvailable: false));
+
+            Assert.Equal(AutoSetupPhase.NotStarted, service.State.Phase);
+            Assert.Contains("Qwen3.8-27B", service.State.Message);
+            Assert.Equal(1, service.State.Attempts["Downloading"]);
+            AutoSetupState reloaded = store.Load()!;
+            Assert.Equal(AutoSetupPhase.NotStarted, reloaded.Phase);
+            Assert.Contains("Qwen3.8-27B", reloaded.Message);
+            AutoSetupViewModel en = OnboardingAutoSetupPresenter.Present(reloaded, italian: false);
+            AutoSetupViewModel it = OnboardingAutoSetupPresenter.Present(reloaded, italian: true);
+            Assert.Equal("Set up automatically", en.PrimaryLabel);
+            Assert.Contains("Qwen3.8-27B", en.Detail);
+            Assert.Contains("Qwen3.8-27B", it.Detail);
+            Assert.Contains("non è più installato", it.Detail);
+            Assert.False(service.InvalidateStaleReady(false)); // idempotent once withdrawn
+        }
+
+        [Fact]
+        public void StaleReady_WithModelPresent_IsUnchanged()
+        {
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState { Phase = AutoSetupPhase.Ready, ModelTitle = "M", Message = "ok" });
+            var service = Make(new FakeHost(), store);
+
+            Assert.False(service.InvalidateStaleReady(chatModelAvailable: true));
+
+            Assert.Equal(AutoSetupPhase.Ready, service.State.Phase);
+            Assert.Equal("ok", service.State.Message);
+        }
+
+        [Theory]
+        [InlineData(AutoSetupPhase.NotStarted)]
+        [InlineData(AutoSetupPhase.Downloading)]
+        [InlineData(AutoSetupPhase.Failed)]
+        [InlineData(AutoSetupPhase.Cancelled)]
+        [InlineData(AutoSetupPhase.Skipped)]
+        [InlineData(AutoSetupPhase.NoModelFits)]
+        public void NonReadyStates_AreNeverTouchedByInvalidateStaleReady(AutoSetupPhase phase)
+        {
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState { Phase = phase, Message = "keep" });
+            var service = Make(new FakeHost(), store);
+
+            Assert.False(service.InvalidateStaleReady(chatModelAvailable: false));
+
+            Assert.Equal(phase, service.State.Phase);
+            Assert.Equal("keep", service.State.Message);
+        }
+
+        [Fact]
         public void Ready_state_offers_start_chatting_not_set_up_again()
         {
             AutoSetupViewModel vm = OnboardingAutoSetupPresenter.Present(

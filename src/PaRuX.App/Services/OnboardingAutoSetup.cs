@@ -42,6 +42,8 @@ namespace PaRuX.Services
         public string? RuntimeNote { get; set; }
         /// <summary>Why a recommended model was skipped in favour of a smaller one that fits.</summary>
         public string? ModelNote { get; set; }
+        /// <summary>True when a persisted Ready was withdrawn because the verified model is gone.</summary>
+        public bool ReadyWithdrawn { get; set; }
         public string? RepoId { get; set; }
         public string? ModelTitle { get; set; }
         public string? Quantization { get; set; }
@@ -57,7 +59,7 @@ namespace PaRuX.Services
         public AutoSetupState Clone() => new()
         {
             Version = Version, Phase = Phase, FailedPhase = FailedPhase, Message = Message, RuntimeNote = RuntimeNote,
-            ModelNote = ModelNote,
+            ModelNote = ModelNote, ReadyWithdrawn = ReadyWithdrawn,
             RepoId = RepoId, ModelTitle = ModelTitle, Quantization = Quantization, SetName = SetName,
             Directory = Directory, PartCount = PartCount, Revision = Revision, TotalBytes = TotalBytes,
             DownloadIds = new List<string>(DownloadIds), Attempts = new Dictionary<string, int>(Attempts),
@@ -359,6 +361,25 @@ namespace PaRuX.Services
             _state.Attempts[key] = used + 1;
             _state.Phase = _state.FailedPhase == AutoSetupPhase.NotStarted ? AutoSetupPhase.CheckingHardware : _state.FailedPhase;
             _state.Message = null;
+            Persist();
+            return true;
+        }
+
+        /// <summary>
+        /// A persisted Ready is a claim about an earlier moment. When real readiness evidence later shows no chat
+        /// model is installed, withdraw it so the card stops reporting success. Returns true when it changed.
+        /// Callers must only pass evidence they actually observed (never "unknown").
+        /// </summary>
+        public bool InvalidateStaleReady(bool chatModelAvailable)
+        {
+            if (_state.Phase != AutoSetupPhase.Ready || chatModelAvailable) return false;
+            string model = string.IsNullOrWhiteSpace(_state.ModelTitle) ? "the model" : _state.ModelTitle!;
+            _state.Phase = AutoSetupPhase.NotStarted;
+            _state.FailedPhase = AutoSetupPhase.NotStarted;
+            _state.ReadyWithdrawn = true;
+            _state.DownloadIds.Clear();
+            _state.Message = "The model verified earlier (" + model + ") is no longer installed. "
+                + "Set up again or choose a model below.";
             Persist();
             return true;
         }

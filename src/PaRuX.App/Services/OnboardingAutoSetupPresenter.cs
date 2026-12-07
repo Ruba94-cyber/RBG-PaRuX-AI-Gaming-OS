@@ -25,6 +25,8 @@ namespace PaRuX.Services
 
             return state.Phase switch
             {
+                AutoSetupPhase.NotStarted when state.ReadyWithdrawn => new AutoSetupViewModel(
+                    "Setup needs to run again", message, "Set up automatically", true, false, false, false, false),
                 AutoSetupPhase.NotStarted => new AutoSetupViewModel(
                     "Set up PaRuX in one step",
                     "PaRuX checks your PC, picks an AI model that fits it and tries a first chat to make sure everything works. "
@@ -71,6 +73,11 @@ namespace PaRuX.Services
 
             return state.Phase switch
             {
+                AutoSetupPhase.NotStarted when state.ReadyWithdrawn => new AutoSetupViewModel(
+                    "La configurazione va rifatta",
+                    "Il modello verificato in precedenza (" + (string.IsNullOrWhiteSpace(state.ModelTitle) ? "modello locale" : state.ModelTitle)
+                    + ") non è più installato. Configura di nuovo oppure scegli un modello qui sotto.",
+                    "Configura automaticamente", true, false, false, false, false),
                 AutoSetupPhase.NotStarted => new AutoSetupViewModel(
                     "Configura PaRuX in un passaggio",
                     "PaRuX controlla il tuo PC, sceglie un modello IA adatto e prova una prima chat per assicurarsi che tutto funzioni. "
