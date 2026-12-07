@@ -87,6 +87,17 @@ public sealed class VisionProjectorLaunchPathTests : IDisposable
         Assert.DoesNotContain("--mmproj", arguments);
     }
 
+    [Fact]
+    public async Task StartTextAsync_starts_text_only_when_the_bundled_projector_is_missing()
+    {
+        File.Delete(LocalAiPaths.StandardVision!);
+
+        IReadOnlyList<string> arguments = await CaptureLaunchAsync("STANDARD");
+
+        Assert.Equal(LocalAiPaths.StandardModel, ValueOf(arguments, "--model"));
+        Assert.DoesNotContain("--mmproj", arguments);
+    }
+
     private async Task<IReadOnlyList<string>> CaptureLaunchAsync(string profile, string? modelPathOverride = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(LocalAiPaths.TextProfileFile)!);

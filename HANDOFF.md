@@ -24,11 +24,8 @@ failures are unexplained.
 to the strongest model. Both passed in the real app with Qwen3.8-27B (Chat 59 s;
 goal run 1 h 7 m, 10 ideas with 10 STL files). Many goal shapes were meaningless
 because ideas were concepts; the following commit asks printing goals for
-physical objects (replayed on the model, not re-run in the UI). Open finding: if
-the default 27B GGUF is present without its `mmproj` file, startup warmup of the
-Standard profile fails with "Vision projector not found" instead of starting text-only
-(`LocalAiProcessManager.cs`, the `vision != null` check). Not yet fixed or
-reproduced outside the isolated test data.
+physical objects (replayed on the model, not re-run in the UI). A default model
+whose `mmproj` file is missing now starts text-only instead of failing (tests).
 
 Not done: signed MSI and its lifecycle (needs the owner's UAC consent), signed APK,
 gaming overhead benchmark, eGPU tests. NOT RUN (hardware not available):

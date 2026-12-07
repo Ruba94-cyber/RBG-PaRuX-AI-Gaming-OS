@@ -1773,9 +1773,10 @@ public sealed class LocalAiProcessManager
                 }
                 catch (InvalidDataException) { baselineArgs = null; }
             }
-            if (vision != null)
+            // A missing projector (a model copied by hand, a half-finished download) costs image input only, never text chat:
+            // the launch records no projector, so vision requests see that this model cannot take pictures.
+            if (vision != null && File.Exists(vision))
             {
-                if (!File.Exists(vision)) return new RuntimeResult(false, "Vision projector not found: " + vision);
                 string mediaInput = Path.Combine(LocalAiPaths.Root, "media-input");
                 Directory.CreateDirectory(mediaInput);
                 // Let llama.cpp's --fit policy place the projector. Forcing the multimodal
