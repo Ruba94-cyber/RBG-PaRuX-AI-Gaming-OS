@@ -440,6 +440,33 @@ public sealed class VideoFamilyContractTests
         Assert.Equal(MediaFitClass.Fits, fit.Class);
     }
 
+    [Fact]
+    public void A_sixteen_gigabyte_card_is_offered_wan_5b_not_the_weaker_ltx_for_a_one_gigabyte_spill()
+    {
+        // The owner's RTX 5080 eGPU as PaRuX detects it: 15.6 GB of video memory, 25.8 GB of system RAM.
+        var hw = new MediaHardware((long)(15.6 * 1024 * 1024 * 1024), (long)(25.8 * 1024 * 1024 * 1024));
+        MediaSelection selection = MediaSelectionEngine.Select(
+            MediaCatalogue.Shipped, "video.generate", "standard", hw, new HashSet<string>(), _ => null);
+
+        MediaEvaluatedVariant wan = selection.Ranked.Single(v => v.Variant.Id == "wan2.2-ti2v-5b-fp16");
+        Assert.Equal(MediaFitClass.Offload, wan.Fit.Class);
+        Assert.True(wan.Fit.IsLightOffload, wan.Fit.Reason);
+        Assert.Equal("wan2.2-ti2v-5b-fp16", selection.Recommended?.Variant.Id);
+    }
+
+    [Fact]
+    public void A_heavy_spill_still_ranks_below_a_model_that_fits()
+    {
+        var heavy = new MediaFitResult(MediaFitClass.Offload, 30L << 30, 20L << 30, "", SpillBytes: 12L << 30);
+        var light = new MediaFitResult(MediaFitClass.Offload, 15L << 30, 9L << 30, "", SpillBytes: 1L << 30);
+        var fits = new MediaFitResult(MediaFitClass.Fits, 10L << 30, 6L << 30, "");
+        Assert.Equal(0, fits.Rank);
+        Assert.Equal(0, light.Rank);
+        Assert.Equal(1, heavy.Rank);
+        // A 1.5 GB spill on 4 GB of weights is more than a quarter of them: not light.
+        Assert.False(new MediaFitResult(MediaFitClass.Offload, 8L << 30, 4L << 30, "", SpillBytes: 3L << 29).IsLightOffload);
+    }
+
     // ---- job record ----
 
     [Fact]

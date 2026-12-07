@@ -194,14 +194,9 @@ internal static class MediaModelRouter
         return (ordered.FirstOrDefault(c => c.ExcludedBecause is null)?.Evaluated, ordered);
     }
 
-    private static int FitRank(MediaFitClass c) => c switch
-    {
-        MediaFitClass.Fits => 0, MediaFitClass.Offload => 1, MediaFitClass.Unknown => 2, _ => 3
-    };
-
     private static int CompareUsable(MediaEvaluatedVariant a, int scoreA, MediaEvaluatedVariant b, int scoreB)
     {
-        int c = FitRank(a.Fit.Class).CompareTo(FitRank(b.Fit.Class));
+        int c = a.Fit.Rank.CompareTo(b.Fit.Rank);
         if (c != 0) return c;
         c = scoreB.CompareTo(scoreA);
         if (c != 0) return c;

@@ -24,8 +24,26 @@ internal sealed record MediaFitInput(
     string CapabilityId, string Precision, double ParametersBillion, long? ListedWeightBytes,
     long TextEncoderBytes, long VaeBytes, double Megapixels, int Frames, double Seconds);
 
-internal sealed record MediaFitResult(MediaFitClass Class, long RequiredVramBytes, long WeightBytes, string Reason)
+internal sealed record MediaFitResult(MediaFitClass Class, long RequiredVramBytes, long WeightBytes, string Reason, long SpillBytes = 0)
 {
+    /// <summary>The most a "light" offload may spill: a little of the weights waits in system RAM, the job still runs at near GPU speed.</summary>
+    internal const long LightSpillMaxBytes = 2L * 1024 * 1024 * 1024;
+    internal const double LightSpillMaxWeightFraction = 0.25;
+
+    /// <summary>An offload so small (at most 2 GB and a quarter of the weights) that it must not cost a better model its place.</summary>
+    internal bool IsLightOffload => Class == MediaFitClass.Offload && SpillBytes > 0
+        && SpillBytes <= LightSpillMaxBytes && SpillBytes <= WeightBytes * LightSpillMaxWeightFraction;
+
+    /// <summary>Ranking used everywhere a media model is chosen: fits or light offload, then offload, then unknown, never too large.
+    /// The quality tier decides between models of the same rank, so a light spill never hands the choice to a weaker model.</summary>
+    internal int Rank => Class switch
+    {
+        MediaFitClass.Fits => 0,
+        MediaFitClass.Offload => IsLightOffload ? 0 : 1,
+        MediaFitClass.Unknown => 2,
+        _ => 3
+    };
+
     internal string Code => Class switch
     {
         MediaFitClass.Fits => "fits",
@@ -112,7 +130,7 @@ internal static class MediaFitEstimator
         double spill = required - usable;
         double ramUsable = Math.Max(0, hw.RamBytes.Value - RamReserveBytes) * RamUsableFraction;
         if (spill + input.TextEncoderBytes <= ramUsable)
-            return new MediaFitResult(MediaFitClass.Offload, required, weights, $"Needs about {Gb(required)}; about {Gb((long)spill)} would spill to system RAM, so it runs but slower.");
+            return new MediaFitResult(MediaFitClass.Offload, required, weights, $"Needs about {Gb(required)}; about {Gb((long)spill)} would spill to system RAM, so it runs but slower.", (long)spill);
         return new MediaFitResult(MediaFitClass.TooLarge, required, weights, $"Needs about {Gb(required)}; video memory plus usable system RAM (~{Gb((long)(usable + ramUsable))}) is not enough.");
     }
 

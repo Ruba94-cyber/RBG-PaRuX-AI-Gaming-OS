@@ -19,7 +19,8 @@ internal sealed record MediaSelection(
     string Explanation);
 
 /// <summary>
-/// Chooses the best media model per capability for this PC. Order: fit class (Fits, Offload, Unknown; TooLarge never), then the
+/// Chooses the best media model per capability for this PC. Order: fit rank (Fits or a light offload of at most 2 GB, then a
+/// heavier Offload, then Unknown; TooLarge never), then the
 /// catalogue's DECLARED quality tier (not a measurement), then installed locally, then the faster last measured job time when both
 /// have one, then smaller size. Pure: every input is passed in, so the matrix is testable without disk or GPU.
 /// </summary>
@@ -54,11 +55,6 @@ internal static class MediaSelectionEngine
         return fit;
     }
 
-    private static int FitRank(MediaFitClass c) => c switch
-    {
-        MediaFitClass.Fits => 0, MediaFitClass.Offload => 1, MediaFitClass.Unknown => 2, _ => 3
-    };
-
     internal static int Compare(MediaEvaluatedVariant a, MediaEvaluatedVariant b)
     {
         int c = a.Selectable.CompareTo(b.Selectable) * -1;
@@ -67,7 +63,7 @@ internal static class MediaSelectionEngine
         // family that can run the capability's default job; it is still listed and runnable when chosen explicitly.
         c = b.Family.AutoSelect.CompareTo(a.Family.AutoSelect);
         if (c != 0) return c;
-        c = FitRank(a.Fit.Class).CompareTo(FitRank(b.Fit.Class));
+        c = a.Fit.Rank.CompareTo(b.Fit.Rank);
         if (c != 0) return c;
         c = b.Variant.Tier.CompareTo(a.Variant.Tier);
         if (c != 0) return c;

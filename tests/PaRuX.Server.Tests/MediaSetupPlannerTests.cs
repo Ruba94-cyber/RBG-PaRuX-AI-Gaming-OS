@@ -84,7 +84,8 @@ public sealed class MediaSetupPlannerTests
 
     [Theory]
     [InlineData("video", "video.generate", "wan2.2_ti2v_5B_fp16.safetensors")]
-    [InlineData("edit", "image.edit", "flux-2-klein-4b.safetensors")]
+    // On 24 GB the tier-5 Qwen-Image-Edit fp8 spills under 2 GB (a light offload), so it beats the smaller FLUX.2 Klein 4B.
+    [InlineData("edit", "image.edit", "qwen_image_edit_fp8_e4m3fn.safetensors")]
     public void Video_and_edit_plans_download_their_own_default_checkpoint_with_type_specific_step_ids(string type, string capability, string file)
     {
         MediaSetupPlan plan = MediaSetupPlanner.Plan(MediaCatalogue.Shipped, Hw(24, 64), Facts(), NoSpeed, type);

@@ -56,11 +56,9 @@ internal static class MediaDiscoveryCatalogue
 /// then recency. It is an ordering of publisher-declared numbers, not a measurement of quality.</summary>
 internal static class MediaDiscoveryRanking
 {
-    private static int FitRank(MediaFitClass c) => c switch { MediaFitClass.Fits => 0, MediaFitClass.Offload => 1, MediaFitClass.Unknown => 2, _ => 3 };
-
     internal static int Compare(MediaEvaluatedVariant a, MediaEvaluatedVariant b)
     {
-        int c = FitRank(a.Fit.Class).CompareTo(FitRank(b.Fit.Class));
+        int c = a.Fit.Rank.CompareTo(b.Fit.Rank);
         if (c != 0) return c;
         long da = a.Variant.Discovery?.Downloads ?? 0, db = b.Variant.Discovery?.Downloads ?? 0;
         c = db.CompareTo(da);
@@ -100,7 +98,7 @@ internal static class MediaDiscoveryProposals
                 .OrderBy(v => v, Comparer<MediaEvaluatedVariant>.Create(MediaSelectionEngine.Compare)).FirstOrDefault();
             // Popularity is not comparable with an installed model's tier, so a discovered model is only proposed when nothing
             // usable is installed in this lane or it fits this PC strictly better than what is installed.
-            if (current is not null && MediaFitRank(best.Fit.Class) >= MediaFitRank(current.Fit.Class)) continue;
+            if (current is not null && best.Fit.Rank >= current.Fit.Rank) continue;
 
             MediaDiscoveryMeta d = best.Variant.Discovery!;
             string why = current is null
@@ -119,7 +117,6 @@ internal static class MediaDiscoveryProposals
         return result;
     }
 
-    private static int MediaFitRank(MediaFitClass c) => c switch { MediaFitClass.Fits => 0, MediaFitClass.Offload => 1, MediaFitClass.Unknown => 2, _ => 3 };
     private static string Describe(MediaFitClass c) => c switch
     {
         MediaFitClass.Fits => "fit this GPU", MediaFitClass.Offload => "run with offloading", MediaFitClass.Unknown => "have unknown fit", _ => "be too large"

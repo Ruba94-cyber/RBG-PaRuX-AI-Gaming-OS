@@ -30,7 +30,7 @@ internal static class MediaMaintenanceProposals
             else
             {
                 bool better = MediaSelectionEngine.Compare(best, current) < 0
-                    && (FitRank(best.Fit.Class) < FitRank(current.Fit.Class) || best.Variant.Tier > current.Variant.Tier);
+                    && (best.Fit.Rank < current.Fit.Rank || best.Variant.Tier > current.Variant.Tier);
                 if (!better) continue;
                 reason = $"Criterion: hardware fit, then declared tier. {best.Variant.Title} is estimated to {Describe(best.Fit.Class)} (declared tier {best.Variant.Tier}), better than installed {current.Variant.Title} ({Describe(current.Fit.Class)}, declared tier {current.Variant.Tier}).";
             }
@@ -70,7 +70,6 @@ internal static class MediaMaintenanceProposals
     private static bool IsDiscoveredKey(MediaCatalogue catalogue, string key) =>
         catalogue.Families.SelectMany(f => f.Variants).Any(v => v.Id == key && v.IsDiscovered);
 
-    private static int FitRank(MediaFitClass c) => c switch { MediaFitClass.Fits => 0, MediaFitClass.Offload => 1, MediaFitClass.Unknown => 2, _ => 3 };
     private static string Describe(MediaFitClass c) => c switch
     {
         MediaFitClass.Fits => "fit this GPU",
