@@ -21,7 +21,8 @@ internal static class MediaDiscoveryCatalogue
                      .GroupBy(c => (c.RepoId, c.RegistryFamilyId, c.Capability)))
         {
             RegistryFamily? reg = registry.Families.FirstOrDefault(f => f.Id == group.Key.RegistryFamilyId);
-            if (reg is null || !reg.IsSupported || shipped.CapabilityOf(group.Key.Capability) is null) continue;
+            if (reg is null || !reg.IsSupported || !MediaDiscoveryPolicy.IsSingleFileDiscoverable(reg.Id)
+                || shipped.CapabilityOf(group.Key.Capability) is null) continue;
             var variants = group.Select(c => ToVariant(c, reg)).ToList();
             string id = "hf-" + Hash(group.Key.RepoId + "|" + group.Key.RegistryFamilyId + "|" + group.Key.Capability);
             families.Add(new MediaCatalogueFamily(

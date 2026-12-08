@@ -1,3 +1,8 @@
+## 2026-12-08 — Admit only compatible selected graphs for start-image video
+
+- This commit (base `912c812`) refuses a text-only or unsupported selected video graph when a start image was supplied, before queue admission and again before exclusive media/GPU use. The generator passes that exact admitted graph to the runner rather than selecting a different model. Discovery excludes unpaired Wan A14B offers, including old cached candidates, while keeping the explicit curated paired T2V entry and its limits.
+- Linux Release xUnit: 161 passed, 0 failed, 3 opt-in public checks skipped; the separate existing start-image payload regression passed 9 more cases, zero failures or skips. The admission fixture does not run inference. Native Create/ComfyUI image-to-video, extended Wan 14B, S2V, and production resident Diffusers video remain NOT RUN or open.
+
 ## 2026-12-08 — Attach a local narration WAV to the exact scene from normal Chat
 
 - This commit (base `b50ae46`) adds explicit `/character story narration N` and `/character story narration-clear N` actions for the current saved chat. The file picker accepts bounded fixed local PCM WAV audio and stores a normalized copy without source names, paths, or metadata. Playback verifies the exact digest and current scene revision; the input and marker are not model context and cannot follow a fork. The Windows intake checks attributes and the resolved path on the same held file handle before reading. This is not a network sandbox. Nothing is uploaded or synthesized.

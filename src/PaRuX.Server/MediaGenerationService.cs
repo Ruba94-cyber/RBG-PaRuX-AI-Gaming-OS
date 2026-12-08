@@ -99,6 +99,11 @@ public sealed class MediaGenerationService
         MediaCheckpointEffective? selected = MediaJobModelSelection.Resolve(type, request.MediaModelId);
         if (MediaNegativePrompt.Normalize(request.NegativePrompt) != null)
             MediaNegativePrompt.ValidateForImage(selected ?? MediaCheckpointResolution.ResolveForJob("image"), request.NegativePrompt);
+        // A queued request may have outlived a route change; repeat admission
+        // before grabbing GPU resources, then pass that exact choice to the runner.
+        MediaCheckpointEffective? startImageCheckpoint = type == "video" && !string.IsNullOrWhiteSpace(request.SourceImageBase64)
+            ? VideoFamilyContracts.RequireStartImageCheckpoint(selected ?? MediaCheckpointResolution.ResolveForJob("video"))
+            : null;
         progress?.Report(("Waiting for exclusive media GPU", 1, null));
         await using MediaExecutionCoordinator.Lease executionLease = await MediaExecutionCoordinator.Current
             .AcquireAsync("media:" + type, ct).ConfigureAwait(false);
@@ -158,11 +163,12 @@ public sealed class MediaGenerationService
             ComfyWorkflowRunner.MediaResult result = type switch
             {
                 "image" => await _comfy.RunImageAsync(request.Prompt.Trim(), seed, width, height, runCt, liveProgress, skipPromptRefinement: request.PromptAlreadyReviewed, loras: request.Loras, negativePrompt: request.NegativePrompt, mediaModelId: request.MediaModelId),
-                "video" => await _comfy.RunVideoAsync(request.Prompt.Trim(), seed, width, height, duration, fps, steps, runCt, liveProgress,
+                "video" => await _comfy.RunVideoWithCheckpointAsync(request.Prompt.Trim(), seed, width, height, duration, fps, steps, runCt, liveProgress,
                     skipPromptRefinement: request.PromptAlreadyReviewed,
                     startImage: string.IsNullOrWhiteSpace(request.SourceImageBase64)
                         ? null
-                        : MediaStartImageValidator.DecodePayload(request.SourceImageBase64), mediaModelId: request.MediaModelId),
+                        : MediaStartImageValidator.DecodePayload(request.SourceImageBase64), mediaModelId: request.MediaModelId,
+                    startImageCheckpoint: startImageCheckpoint),
                 "edit" => await _comfy.RunEditAsync(request.Prompt.Trim(), seed,
                     Convert.FromBase64String(request.SourceImageBase64), "source.png", runCt, mediaModelId: request.MediaModelId),
                 "img2img" => await _comfy.RunImg2ImgAsync(request.Prompt.Trim(), seed,

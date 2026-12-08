@@ -213,6 +213,8 @@ public sealed class MediaJobService
             throw new ArgumentOutOfRangeException(nameof(reattachPollInterval), "The reattach poll interval must be positive.");
     }
 
+    internal Func<MediaCheckpointEffective>? VideoStartImageCheckpointOverride { get; init; }
+
     /// <summary>Set at startup by Character Studio: resolves a character id (or "active") for jobs that ask for a character's look.</summary>
     internal static Func<string, PaRuX.Contracts.CharacterProfile?>? CharacterLookup { get; set; }
 
@@ -267,6 +269,13 @@ public sealed class MediaJobService
             MediaStartImageValidator.ValidateForVideo(startImage,
                 MediaGenerationService.NormalizeDimension(request.Width, 1280),
                 MediaGenerationService.NormalizeDimension(request.Height, 720));
+            using var routing = MediaRoutingContext.Begin(request.Prompt);
+            try
+            {
+                VideoFamilyContracts.RequireStartImageCheckpoint(selected
+                    ?? (VideoStartImageCheckpointOverride ?? (() => MediaCheckpointResolution.ResolveForJob("video")))());
+            }
+            catch (MediaRoutingRefusedException ex) { throw new InvalidDataException(ex.Message, ex); }
             if (storyBinding != null)
                 storyClip = new StoryCoreClip(storyBinding,
                     Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(startImage)), null);

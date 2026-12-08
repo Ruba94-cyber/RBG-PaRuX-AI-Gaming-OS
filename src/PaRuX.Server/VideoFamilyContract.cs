@@ -231,6 +231,28 @@ internal static class VideoFamilyContracts
             ?? throw new InvalidOperationException("PaRuX has no video runner contract for " + family.DisplayName + ".");
     }
 
+    /// <summary>Refuses an incompatible selected graph without attempting a different model.</summary>
+    internal static MediaCheckpointEffective RequireStartImageCheckpoint(MediaCheckpointEffective effective)
+    {
+        VideoFamilyContract contract;
+        try
+        {
+            if (effective.FamilyId is null && effective.IsOverridden)
+                throw new InvalidOperationException("The selected video checkpoint's family is unverified.");
+            contract = For(effective);
+            if (effective.FamilyId != null && !string.Equals(effective.FamilyId, contract.FamilyId, StringComparison.Ordinal))
+                throw new InvalidOperationException("The selected video checkpoint's family is not supported.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidDataException("A verified image-to-video workflow is required for the selected video checkpoint.", ex);
+        }
+        if (contract.StartImageMode == VideoStartImageMode.None)
+            throw new InvalidDataException("The selected video model (" + contract.FamilyId
+                + ") is text-to-video only and cannot start from an image. Remove the start image or select an image-to-video model.");
+        return effective;
+    }
+
     internal static RegistryFamily RegistryFamilyOf(VideoFamilyContract contract) =>
         MediaCompanionRegistry.Shipped.FindFamily(contract.FamilyId)
         ?? throw new InvalidOperationException("The registry has no family " + contract.FamilyId + ".");

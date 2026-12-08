@@ -114,8 +114,15 @@ internal static class MediaDiscoveryPolicy
 
     /// <summary>The capability a registry family runs for a repository's pipeline tag, or null when the family does not run that kind
     /// of job (for example an edit-only family in a text-to-image repository).</summary>
+    internal static bool IsSingleFileDiscoverable(string? familyId) =>
+        // The curated Wan 14B entry has two reviewed experts, its native
+        // hardware floor and an explicit-only policy. A generic discovered
+        // file has none of that pair evidence and must not enter this graph.
+        familyId != VideoFamilyContracts.Wan14B.FamilyId;
+
     internal static string? ResolveCapability(RegistryFamily family, string? pipelineTag)
     {
+        if (!IsSingleFileDiscoverable(family.Id)) return null;
         foreach (string capability in CapabilitiesForPipelineTag(pipelineTag))
         {
             string? pipeline = MediaCatalogue.PipelineOf(capability);

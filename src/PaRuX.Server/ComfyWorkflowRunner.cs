@@ -296,8 +296,17 @@ public sealed class ComfyWorkflowRunner
         finally { TriggerBackgroundTextRestore(); }
     }
 
-    public async Task<MediaResult> RunVideoAsync(string prompt, long seed, int width, int height, double durationSeconds, int fps, int steps, CancellationToken ct, IProgress<int>? progressPercent = null, byte[]? startImage = null, bool skipPromptRefinement = false, string? mediaModelId = null)
+    public Task<MediaResult> RunVideoAsync(string prompt, long seed, int width, int height, double durationSeconds, int fps, int steps, CancellationToken ct, IProgress<int>? progressPercent = null, byte[]? startImage = null, bool skipPromptRefinement = false, string? mediaModelId = null) =>
+        RunVideoWithCheckpointAsync(prompt, seed, width, height, durationSeconds, fps, steps, ct, progressPercent,
+            startImage, skipPromptRefinement, mediaModelId, startImageCheckpoint: null);
+
+    internal async Task<MediaResult> RunVideoWithCheckpointAsync(string prompt, long seed, int width, int height,
+        double durationSeconds, int fps, int steps, CancellationToken ct, IProgress<int>? progressPercent,
+        byte[]? startImage, bool skipPromptRefinement, string? mediaModelId, MediaCheckpointEffective? startImageCheckpoint)
     {
+        if (startImage != null)
+            startImageCheckpoint = VideoFamilyContracts.RequireStartImageCheckpoint(startImageCheckpoint
+                ?? MediaJobModelSelection.Resolve("video", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("video"));
         await EnsureMediaReadyAsync(ct);
         string frameTempDir = Path.Combine(MediaTempRoot, Guid.NewGuid().ToString("N"));
         var paths = new List<string>();
@@ -310,7 +319,8 @@ public sealed class ComfyWorkflowRunner
         {
             string refinedPrompt = await RefineUnlessReviewedAsync(skipPromptRefinement, prompt, RefinePromptAsync, ct);
             // One resolution per job picks the checkpoint AND the video family of that checkpoint (its graph and node contract).
-            MediaCheckpointEffective effective = MediaJobModelSelection.Resolve("video", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("video");
+            MediaCheckpointEffective effective = startImageCheckpoint
+                ?? MediaJobModelSelection.Resolve("video", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("video");
             VideoFamilyContract contract = ResolveVideoContract(effective);
             RegistryFamily videoFamily = ResolveVideoRegistryFamily(effective, contract);
             (width, height) = contract.FitSize(width, height);
