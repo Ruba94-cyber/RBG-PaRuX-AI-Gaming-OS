@@ -67,6 +67,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Normal Chat, bounded sequential story render | Native WinUI/RTX, Stop and Gaming handoff NOT RUN for this command | Render missing scenes in order, verify preserved clips on repeat, and interrupt one run before rerendering only missing work |
 | Normal Chat, local story montage | Native Windows file picker, FFmpeg output, playback and cancellation NOT RUN | Provision the exact verified Windows x64 wheel in Chat, generate two different verified clips, reorder and assemble, then play the silent MP4; check Stop and corrupt-clip refusal |
 | Printable STL topology and explicit revisions | Native WinUI and real material tolerances NOT RUN | Generate the cable clip and phone stand from Chat and inspect parts/dimensions/base. Follow up on the immediately preceding STL with a height change or an explicitly centered bore; verify a positionless request asks rather than guessing |
+| Candidate download publisher pin (BIC-16) | Live approved download and native Model Hub NOT RUN | Confirm an official candidate exposes exact publisher SHA-256 and length before transfer, refuses contradictory metadata, and does not reuse differently verified old bytes |
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
 | Model Hub on-demand verified speed (BIC-16) | Actual WinUI control and reference-PC measurement NOT RUN | Check an installed eligible file with existing evidence, verify both dates, then refresh/switch tabs and observe invalidation |
 | Model Hub measured shortlist (BIC-16) | Native WinUI and physical comparable cohort NOT RUN | Select an installed eligible challenger, verify historical shortlist versus the attested incumbent and a visible NoWinner when proof is absent, stale or tied |
@@ -113,7 +114,7 @@ regression tests, production integration, failure/recovery and real evidence.
 
 | ID | Priority | Status | Deliverable | What is left |
 |---|---|---|---|---|
-| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; validate the exact measured-speed and paired comparison controls; validate the explicit measured shortlist and add multi-challenger selection; validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
+| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; validate the exact measured-speed and paired comparison controls; validate the explicit measured shortlist and add multi-challenger selection; move regular onboarding/planned and Android online transfers to exact publisher pins; validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
 | BIC-01 | P1 | DONE | Correct active ledger state beyond 1,000 events | — |
 | BIC-02 | P1 | DONE | Immutable benchmark start and complete edit-scope audit | — |
 | BIC-03 | P1 | PARTIAL | Representative independent evaluation and valid winner rules | Complete multi-provider matrix |

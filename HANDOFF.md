@@ -1,3 +1,8 @@
+## 2026-12-08 — Require exact publisher pins throughout Candidate downloads
+
+- This commit (base `fb8aa945`) requires the discovered publisher's exact length and SHA-256 before a Candidate can transfer. Missing or contradictory authoritative HEAD evidence fails closed, including on an owner-only loopback resume. Completed reuse requires matching current verified provenance and a fresh exact hash. Candidate partials remain isolated; publication is atomic create-only, preserving unknown or newly arrived files and declining automatic replacement of a different existing revision. Existing generic/manual and Android paths retain their separate policy and are not claimed verified by this change.
+- Linux Release xUnit after the final authority and publication guards: 95 passed, 0 failed, 0 skipped (actual synthetic transfer fixtures, exact reuse/resume, paired denial and no-overwrite race, active-plan contract). Real publisher weight download, NTFS and native Model Hub remain NOT RUN.
+
 ## 2026-12-08 — Bound resident Diffusers benchmark I/O and worker recovery
 
 - This commit (base `e6d291e1`) hardens the existing image-only warm benchmark. On Windows the launched worker must bind to its Job Object before processing requests. Commands, responses, cancellation and shutdown are bounded. The exact GPU writer remains quarantined after uncertain exit; only exit of the original owned worker and drain of its request may restore admission. The image benchmark does not become a production video engine.

@@ -66,6 +66,9 @@ public sealed class ModelDownloadServiceTests : IDisposable
         _createdPaths.Add(Path.Combine(ModelsDir, name) + ".partial");
         _createdPaths.Add(Path.Combine(ModelsDir, name) + ".partial.source.json");
         _createdPaths.Add(Path.Combine(ModelsDir, name) + ".partial.source.json.tmp");
+        foreach (string suffix in new[] { ".candidate-part", ".candidate-part.source.json",
+            ".candidate-part.source.json.tmp", ".candidate-part.validator" })
+            _createdPaths.Add(Path.Combine(ModelsDir, name) + suffix);
         return name;
     }
 
@@ -88,7 +91,7 @@ public sealed class ModelDownloadServiceTests : IDisposable
         DownloadUrl = "https://huggingface.co/test/repo/resolve/main/" + fileName
     };
 
-    private static ModelDiscoveryCandidate CandidateFor(string fileName, DateTime observedUtc, long declaredSize)
+    private static ModelDiscoveryCandidate CandidateFor(string fileName, DateTime observedUtc, byte[] payload)
     {
         const string repoId = "test/candidate-repo";
         string revision = new('a', 40);
@@ -101,7 +104,8 @@ public sealed class ModelDownloadServiceTests : IDisposable
             RepoFilePath = path,
             PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repoId, revision, path),
             DeclaredLicense = "MIT",
-            DeclaredSizeBytes = declaredSize,
+            DeclaredSizeBytes = payload.Length,
+            DeclaredSha256 = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant(),
             FirstSeenUtc = observedUtc,
             LastSeenUtc = observedUtc
         };
@@ -284,13 +288,13 @@ public sealed class ModelDownloadServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Pinned_candidate_download_uses_core_size_and_does_not_trigger_automatic_benchmark()
+    public async Task Pinned_candidate_download_verifies_publisher_size_and_does_not_trigger_automatic_benchmark()
     {
         byte[] content = new byte[4096];
         new Random(23).NextBytes(content);
         DateTime observedUtc = DateTime.UtcNow;
         string fileName = NewTrackedFileName();
-        ModelDiscoveryCandidate candidate = CandidateFor(fileName, observedUtc, declaredSize: 1);
+        ModelDiscoveryCandidate candidate = CandidateFor(fileName, observedUtc, content);
         ModelDownloadLicenseEvidence evidence = LicenseEvidenceFor(candidate, observedUtc);
         var completion = new RecordingCompletionHandler();
         int getCount = 0;
@@ -325,25 +329,132 @@ public sealed class ModelDownloadServiceTests : IDisposable
         Assert.Empty(completion.Paths);
         Assert.Equal(1, getCount);
         Assert.Single(service.List(), job => job.FileName == fileName);
-
-        await File.WriteAllBytesAsync(completed.LocalPath!, Enumerable.Repeat((byte)0x5a, content.Length).ToArray());
-        ModelDownloadStatus repairedStart = await service.CreateCandidateDownloadAsync(
+        ModelDownloadStatus reused = await service.CreateCandidateDownloadAsync(
             candidate, evidence, observedUtc, CancellationToken.None);
-        ModelDownloadStatus repaired = await WaitForTerminalAsync(service, repairedStart.Id, TestTimeouts.JobCompletion);
-        Assert.NotEqual(completed.Id, repaired.Id);
-        Assert.Equal("completed", repaired.Status);
-        Assert.Equal(content, await File.ReadAllBytesAsync(repaired.LocalPath!));
-        Assert.Equal(2, getCount);
+        Assert.Equal(completed.Id, reused.Id);
+        Assert.Equal("verified", reused.VerificationStatus);
+        Assert.Equal(1, getCount);
+
+        var writeTime = File.GetLastWriteTimeUtc(completed.LocalPath!);
+        await File.WriteAllBytesAsync(completed.LocalPath!, Enumerable.Repeat((byte)0x5a, content.Length).ToArray());
+        File.SetLastWriteTimeUtc(completed.LocalPath!, writeTime);
+        ModelDownloadStatus refused = await service.CreateCandidateDownloadAsync(
+            candidate, evidence, observedUtc, CancellationToken.None);
+        Assert.NotEqual(completed.Id, refused.Id);
+        Assert.Equal("failed", refused.Status);
+        Assert.Equal(Enumerable.Repeat((byte)0x5a, content.Length).ToArray(), await File.ReadAllBytesAsync(completed.LocalPath!));
+        Assert.Equal(1, getCount);
     }
 
-    [Fact]
-    public async Task Pinned_candidate_retry_does_not_reuse_completion_with_missing_license_evidence()
+    [Theory]
+    [InlineData("missing-hash")]
+    [InlineData("missing-size")]
+    [InlineData("head-hash")]
+    [InlineData("head-size")]
+    [InlineData("redirect-digest")]
+    [InlineData("get-bytes")]
+    public async Task Candidate_refuses_missing_or_contradictory_publisher_evidence(string mismatch)
+    {
+        byte[] content = { 1, 2, 3, 4 };
+        DateTime observed = DateTime.UtcNow;
+        string file = NewTrackedFileName();
+        ModelDiscoveryCandidate candidate = CandidateFor(file, observed, content);
+        if (mismatch == "missing-hash") candidate.DeclaredSha256 = null;
+        if (mismatch == "missing-size") candidate.DeclaredSizeBytes = null;
+        int heads = 0, gets = 0;
+        var handler = new FakeHandler
+        {
+            OnSend = (request, _) =>
+            {
+                if (request.Method == HttpMethod.Head)
+                {
+                    Interlocked.Increment(ref heads);
+                    bool redirect = mismatch == "redirect-digest" && heads == 1;
+                    var head = new HttpResponseMessage(redirect ? HttpStatusCode.Found : HttpStatusCode.OK)
+                        { Content = new ByteArrayContent(Array.Empty<byte>()) };
+                    head.Content.Headers.ContentLength = mismatch == "head-size" ? content.Length + 1 : content.Length;
+                    if (redirect)
+                        head.Headers.Location = new Uri("https://huggingface.co/test/candidate-repo/resolve/" + candidate.Revision + "/nested/" + file);
+                    if (mismatch == "head-hash" || (mismatch == "redirect-digest" && !redirect))
+                        head.Headers.TryAddWithoutValidation("X-Linked-ETag", new string('f', 64));
+                    return Task.FromResult(head);
+                }
+                Interlocked.Increment(ref gets);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = new ByteArrayContent(new byte[] { 4, 3, 2, 1 }) });
+            }
+        };
+        var service = new ModelDownloadService(new HttpClient(handler), new HttpClient(handler));
+        Task<ModelDownloadStatus> start = service.CreateCandidateDownloadAsync(
+            candidate, LicenseEvidenceFor(candidate, observed), observed, CancellationToken.None);
+        if (mismatch == "get-bytes")
+        {
+            ModelDownloadStatus started = await start;
+            ModelDownloadStatus failed = await WaitForTerminalAsync(service, started.Id, TestTimeouts.JobCompletion);
+            Assert.Equal("failed", failed.Status);
+            Assert.Equal("failed", failed.VerificationStatus);
+            Assert.Equal(1, gets);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => start);
+            Assert.Empty(service.List());
+            Assert.Equal(0, gets);
+            if (mismatch.StartsWith("missing", StringComparison.Ordinal)) Assert.Equal(0, heads);
+            if (mismatch == "redirect-digest") Assert.Equal(2, heads);
+        }
+        Assert.False(File.Exists(Path.Combine(ModelsDir, file)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Candidate_preserves_untracked_or_late_arriving_destination(bool arrivesAfterHead)
+    {
+        byte[] body = { 1, 2, 3 };
+        byte[] existing = { 4, 5, 6 };
+        DateTime observed = DateTime.UtcNow;
+        string file = NewTrackedFileName();
+        string destination = Path.Combine(ModelsDir, file);
+        if (!arrivesAfterHead) await File.WriteAllBytesAsync(destination, existing);
+        ModelDiscoveryCandidate candidate = CandidateFor(file, observed, body);
+        int gets = 0;
+        var handler = new FakeHandler
+        {
+            OnSend = (request, _) =>
+            {
+                if (request.Method == HttpMethod.Head)
+                {
+                    var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Array.Empty<byte>()) };
+                    head.Content.Headers.ContentLength = body.Length;
+                    return Task.FromResult(head);
+                }
+                Interlocked.Increment(ref gets);
+                File.WriteAllBytes(destination, existing);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) });
+            }
+        };
+        var service = new ModelDownloadService(new HttpClient(handler), new HttpClient(handler));
+        ModelDownloadStatus start = await service.CreateCandidateDownloadAsync(
+            candidate, LicenseEvidenceFor(candidate, observed), observed, CancellationToken.None);
+        ModelDownloadStatus failed = await WaitForTerminalAsync(service, start.Id, TestTimeouts.JobCompletion);
+        Assert.Equal("failed", failed.Status);
+        Assert.Equal(arrivesAfterHead ? 1 : 0, gets);
+        Assert.Equal(existing, await File.ReadAllBytesAsync(destination));
+        Assert.Null(ModelDownloadProvenanceManifestStore.Get(ModelsDir, file));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Pinned_candidate_retry_does_not_reuse_completion_with_stale_provenance(bool missingHash, bool differentHash)
     {
         byte[] content = new byte[2048];
         new Random(29).NextBytes(content);
         DateTime observedUtc = DateTime.UtcNow;
         string fileName = NewTrackedFileName();
-        ModelDiscoveryCandidate candidate = CandidateFor(fileName, observedUtc, declaredSize: content.Length);
+        ModelDiscoveryCandidate candidate = CandidateFor(fileName, observedUtc, content);
         ModelDownloadLicenseEvidence evidence = LicenseEvidenceFor(candidate, observedUtc);
         int getCount = 0;
         var handler = new FakeHandler
@@ -370,33 +481,42 @@ public sealed class ModelDownloadServiceTests : IDisposable
         Assert.Equal("completed", completed.Status);
 
         ModelDownloadProvenance provenance = ModelDownloadProvenanceManifestStore.Get(ModelsDir, fileName)!;
-        provenance.LicenseMetadataStatus = ModelLicenseMetadataStatus.NotProvided;
-        provenance.PublisherDeclaredLicense = null;
-        provenance.MetadataObservedUtc = null;
-        provenance.ReviewRequired = false;
-        provenance.ReviewAcknowledged = false;
-        provenance.ReviewAcknowledgedUtc = null;
+        if (missingHash)
+        {
+            provenance.ExpectedSha256 = null;
+            provenance.IntegrityStatus = "unavailable";
+        }
+        else if (differentHash)
+        {
+            provenance.ExpectedSha256 = provenance.ComputedSha256 = new string('f', 64);
+        }
+        else
+        {
+            provenance.LicenseMetadataStatus = ModelLicenseMetadataStatus.NotProvided;
+            provenance.PublisherDeclaredLicense = null;
+            provenance.MetadataObservedUtc = null;
+            provenance.ReviewRequired = false;
+            provenance.ReviewAcknowledged = false;
+            provenance.ReviewAcknowledgedUtc = null;
+        }
         ModelDownloadProvenanceManifestStore.Upsert(ModelsDir, fileName, provenance);
 
         ModelDownloadStatus retry = await service.CreateCandidateDownloadAsync(
             candidate, evidence, observedUtc, CancellationToken.None);
-        ModelDownloadStatus repaired = await WaitForTerminalAsync(service, retry.Id, TestTimeouts.JobCompletion);
-
         Assert.NotEqual(first.Id, retry.Id);
-        Assert.Equal("completed", repaired.Status);
-        Assert.Equal(2, getCount);
-        Assert.Equal(ModelLicenseMetadataStatus.Declared,
-            ModelDownloadProvenanceManifestStore.Get(ModelsDir, fileName)!.LicenseMetadataStatus);
+        Assert.Equal("failed", retry.Status);
+        Assert.Equal(1, getCount);
+        Assert.Equal(content, await File.ReadAllBytesAsync(completed.LocalPath!));
     }
 
     [Fact]
-    public async Task Candidate_resume_keeps_exact_size_for_quota_admission_when_head_is_unavailable()
+    public async Task Candidate_resume_requires_authoritative_head_then_reuses_only_exact_pinned_partial()
     {
         byte[] content = new byte[1024];
         new Random(31).NextBytes(content);
         DateTime observedUtc = DateTime.UtcNow;
         string fileName = NewTrackedFileName();
-        ModelDiscoveryCandidate candidate = CandidateFor(fileName, observedUtc, declaredSize: 3);
+        ModelDiscoveryCandidate candidate = CandidateFor(fileName, observedUtc, content);
         ModelDownloadLicenseEvidence evidence = LicenseEvidenceFor(candidate, observedUtc);
         int headCount = 0;
         var completion = new RecordingCompletionHandler();
@@ -406,7 +526,7 @@ public sealed class ModelDownloadServiceTests : IDisposable
             {
                 if (request.Method == HttpMethod.Head)
                 {
-                    if (Interlocked.Increment(ref headCount) > 1)
+                    if (Interlocked.Increment(ref headCount) == 2)
                         throw new HttpRequestException("simulated HEAD outage during resume");
                     var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Array.Empty<byte>()) };
                     head.Content.Headers.ContentLength = content.Length;
@@ -437,11 +557,16 @@ public sealed class ModelDownloadServiceTests : IDisposable
         Assert.True(service.Cancel(started.Id));
         Assert.Equal("cancelled", (await WaitForTerminalAsync(service, started.Id, TestTimeouts.JobCompletion)).Status);
 
+        string partial = Path.Combine(ModelsDir, fileName) + ".candidate-part";
+        byte[] before = await File.ReadAllBytesAsync(partial);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateDownloadAsync(
+            new ModelDownloadRequest { ResumeFromDownloadId = started.Id }, CancellationToken.None));
+        Assert.Equal(before, await File.ReadAllBytesAsync(partial));
         ModelDownloadStatus resumed = await service.CreateDownloadAsync(
             new ModelDownloadRequest { ResumeFromDownloadId = started.Id }, CancellationToken.None);
         ModelDownloadStatus completed = await WaitForTerminalAsync(service, resumed.Id, TestTimeouts.JobCompletion);
 
-        Assert.Equal(2, headCount);
+        Assert.Equal(3, headCount);
         Assert.Equal(content.Length, resumed.TotalBytes);
         Assert.Equal("completed", completed.Status);
         Assert.Equal(content, await File.ReadAllBytesAsync(completed.LocalPath!));

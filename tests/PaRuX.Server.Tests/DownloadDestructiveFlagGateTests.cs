@@ -135,6 +135,47 @@ public sealed class DownloadDestructiveFlagGateTests
         Assert.Equal(OriginalPayload, await File.ReadAllBytesAsync(filePath));
     }
 
+    [Fact]
+    public async Task Paired_candidate_resume_is_refused_before_transport_even_without_destructive_flags()
+    {
+        using DownloadGateFixture fixture = await DownloadGateFixture.CreateAsync();
+        string file = "gate-candidate-" + Guid.NewGuid().ToString("N") + ".gguf";
+        const string repo = "alice/selected-model";
+        string revision = new('a', 40);
+        DateTime observed = DateTime.UtcNow;
+        fixture.Transport.Payload = ReplacementPayload;
+        fixture.Transport.FailTransferWith = HttpStatusCode.NotFound;
+        var candidate = new ModelDiscoveryCandidate
+        {
+            Key = ModelDiscoveryIdentity.Key(repo, revision, file), RepoId = repo, Revision = revision,
+            RepoFilePath = file, PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repo, revision, file),
+            DeclaredLicense = "MIT", DeclaredSizeBytes = ReplacementPayload.Length,
+            DeclaredSha256 = Convert.ToHexString(SHA256.HashData(ReplacementPayload)).ToLowerInvariant(),
+            FirstSeenUtc = observed, LastSeenUtc = observed
+        };
+        var evidence = new ModelDownloadLicenseEvidence
+        {
+            MetadataStatus = ModelLicenseMetadataStatus.Declared, PublisherDeclaredLicense = "MIT",
+            MetadataObservedUtc = observed
+        };
+        ModelDownloadStatus failed;
+        using (ModelDownloadService.UseModelsDirectoryForTests(fixture.ModelsDirectory))
+        {
+            failed = await fixture.Downloads.CreateCandidateDownloadAsync(candidate, evidence, observed, CancellationToken.None);
+            Assert.Equal("failed", (await WaitForTerminalAsync(fixture.Downloads, failed.Id)).Status);
+        }
+        fixture.Transport.Reset();
+        fixture.Transport.FailTransferWith = null;
+        var resume = new ModelDownloadRequest { ResumeFromDownloadId = failed.Id };
+        using HttpResponseMessage refused = await fixture.Paired.PostAsJsonAsync("/api/v1/models/downloads", resume);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equal(0, fixture.Transport.RequestCount);
+        using HttpResponseMessage accepted = await fixture.Desktop.PostAsJsonAsync("/api/v1/models/downloads", resume);
+        ModelDownloadStatus completed = await fixture.ReadCompletedDownloadAsync(accepted);
+        Assert.Equal("verified", completed.VerificationStatus);
+        Assert.Equal(ReplacementPayload, await File.ReadAllBytesAsync(Path.Combine(fixture.ModelsDirectory, file)));
+    }
+
     private static ModelDownloadRequest Request(
         string fileName,
         string repoId,

@@ -3598,8 +3598,16 @@ app.MapGet("/api/v1/models/downloads/{id}", (string id, ModelDownloadService mod
     return status != null ? Results.Ok(status) : Results.NotFound(new { error = "Download not found" });
 });
 
-app.MapPost("/api/v1/models/downloads", async (ModelDownloadRequest request, ModelDownloadService models, CancellationToken ct) =>
+app.MapPost("/api/v1/models/downloads", async (ModelDownloadRequest request, ModelDownloadService models,
+    LocalRuntimeService runtime, HttpContext context, CancellationToken ct) =>
 {
+    if (models.IsCandidateDownload(request.ResumeFromDownloadId))
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (runtime.GamingMode)
+            return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
+    }
     if (PaRuX.Contracts.CorporateMode.IsActive
         && !CorporateModelDownloadPolicy.IsTextGgufRequest(request, id => models.Get(id)?.FileName))
         return Results.BadRequest(new { error = "Corporate Lite accepts only explicitly selected GGUF text model downloads." });

@@ -1131,8 +1131,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         }
     }
 
-    private static string ModelPartialPath(string finalPath, bool createOnlyPublication) =>
-        finalPath + (createOnlyPublication ? ".guided-part" : ".partial");
+    private static string ModelPartialPath(string finalPath, bool createOnlyPublication, string? candidateKey) =>
+        finalPath + (candidateKey is not null ? ".candidate-part" : createOnlyPublication ? ".guided-part" : ".partial");
 
     private static FileAttributes? TryReadGuidedPathAttributes(string path)
     {
@@ -1248,6 +1248,9 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         };
     }
 
+    internal bool IsCandidateDownload(string? id) => !string.IsNullOrEmpty(id)
+        && _jobs.TryGetValue(id, out Entry? entry) && entry.CandidateKey is not null;
+
     public async Task<ModelDownloadStatus> CreateDownloadAsync(ModelDownloadRequest request, CancellationToken ct)
     {
         Entry? resumedEntry;
@@ -1256,7 +1259,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             resumedEntry?.TriggerCompletionHandler ?? true,
             resumedEntry?.CandidateKey,
             resumedEntry?.ExactSizeBytes,
-            requireAuthoritativeSize: false,
+            requireAuthoritativeSize: resumedEntry?.CandidateKey is not null,
             splitSet: resumedEntry?.SplitSet,
             allowUnclassifiedSafetensors: resumedEntry?.AllowUnclassifiedSafetensors ?? false,
             requiredSha256: resumedEntry?.DeferGuidedMediaPlacement == true ? resumedEntry.Status.Sha256 : null,
@@ -1319,6 +1322,14 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             Candidates = new List<ModelDiscoveryCandidate> { candidate }
         });
 
+        if (candidate.DeclaredSizeBytes is not > 0
+            || !VerifiedDownload.IsValidSha256(candidate.DeclaredSha256))
+            throw new InvalidDataException("The publisher did not provide an exact Candidate size and SHA-256. Nothing was downloaded.");
+        long publisherSize = candidate.DeclaredSizeBytes.Value;
+        string publisherSha = candidate.DeclaredSha256!;
+        if (publisherSize > _maximumSingleDownloadBytes)
+            throw new InvalidDataException("The model exceeds PaRuX's maximum single-download size.");
+
         ModelDownloadLicenseEvidence capturedLicense = ValidateCandidateLicenseEvidence(
             candidate, licenseEvidence, metadataObservedUtc);
         string key = candidate.Key;
@@ -1330,9 +1341,16 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                 && _jobs.TryGetValue(existingId, out Entry? existing))
             {
                 ModelDownloadStatus existingStatus = Snapshot(existing);
-                if (existingStatus.Status is not ("failed" or "cancelled")
-                    && (existingStatus.Status != "completed"
-                        || await IsCurrentCandidateArtifactAsync(candidate, capturedLicense, existingStatus.FileName, ct)))
+                bool samePin = existing.ExactSizeBytes == publisherSize
+                    && string.Equals(existing.Request.ExpectedSha256, publisherSha, StringComparison.Ordinal);
+                if (existingStatus.Status is not ("failed" or "cancelled" or "completed"))
+                {
+                    if (!samePin)
+                        throw new InvalidOperationException("A Candidate transfer with another publisher pin is still active.");
+                    return existingStatus;
+                }
+                if (existingStatus.Status == "completed" && samePin
+                    && await IsCurrentCandidateArtifactAsync(candidate, capturedLicense, existingStatus.FileName, ct))
                     return existingStatus;
             }
 
@@ -1343,19 +1361,39 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                 Revision = candidate.Revision,
                 FileName = fileName,
                 DownloadUrl = candidate.PinnedUrl,
-                // DeclaredSizeBytes is publisher metadata. The server obtains an authoritative
-                // transfer size below and never uses the publisher's claim for quota admission.
-                SizeBytes = 0,
-                // Replacement is never a default for a candidate. Only an update of the same repository
-                // file may replace its completed managed copy; any other source is refused unchanged.
-                ReplaceExisting = IsUpdateOfSameManagedFile(candidate, fileName),
+                SizeBytes = publisherSize,
+                ExpectedSha256 = publisherSha,
                 LicenseEvidence = capturedLicense
             };
+            string destination = Path.Combine(ModelsDirectory, fileName);
+            if (TryReadGuidedPathAttributes(destination) is not null)
+            {
+                if (!await IsCurrentCandidateArtifactAsync(candidate, capturedLicense, fileName, ct))
+                {
+                    ModelDownloadFailure refusal = GetCompletedFileReplacementFailure(request) is { } sourceConflict
+                        ? new(sourceConflict.FailureClass, sourceConflict.Message, CandidateDestinationOccupied().Remediation)
+                        : CandidateDestinationOccupied();
+                    return RecordRejectedDownload(request, refusal, triggerCompletionHandler: false,
+                        candidateKey: key, exactSizeBytes: publisherSize);
+                }
+                DateTime now = DateTime.UtcNow;
+                var verified = new ModelDownloadStatus
+                {
+                    Id = Guid.NewGuid().ToString("N"), FileName = fileName, Revision = candidate.Revision,
+                    Status = "completed", TotalBytes = publisherSize, BytesDownloaded = publisherSize, LocalPath = destination,
+                    Sha256 = publisherSha, VerificationStatus = "verified", CreatedUtc = now, UpdatedUtc = now
+                };
+                _jobs[verified.Id] = new Entry(verified, request, triggerCompletionHandler: false, key,
+                    publisherSize, allowUnclassifiedSafetensors: false) { CreateOnlyPublication = true };
+                _candidateDownloadJobs[key] = verified.Id;
+                return verified;
+            }
             ModelDownloadStatus started = await CreateDownloadCoreAsync(request, ct,
                 triggerCompletionHandler: false,
                 candidateKey: key,
-                exactSizeBytes: null,
-                requireAuthoritativeSize: true);
+                exactSizeBytes: publisherSize,
+                requireAuthoritativeSize: true,
+                createOnlyPublication: true);
             _candidateDownloadJobs[key] = started.Id;
             return started;
         }
@@ -1388,6 +1426,9 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             && !string.Equals(requiredSha256, request.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Conflicting pinned SHA-256 values were supplied for this download.");
         requiredSha256 ??= request.ExpectedSha256;
+        if (candidateKey is not null && (exactSizeBytes is not > 0 || !VerifiedDownload.IsValidSha256(requiredSha256)
+            || !createOnlyPublication || request.DiscardPartial || request.ReplaceExisting))
+            throw new InvalidDataException("Candidate downloads require their exact publisher pin and cannot discard or replace existing files.");
         ModelDownloadProvenanceManifestStore.AssertWritable(ModelsDirectory);
 
         if (!request.ReplaceExisting && GetCompletedFileReplacementFailure(request) is { } replacementFailure)
@@ -1411,6 +1452,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                 throw new InvalidOperationException(headResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
                     ? "Token required or licence not accepted: this Candidate repository is gated or private. Add a Hugging Face access token in Model Hub settings and accept the licence on huggingface.co."
                     : "The repository did not return metadata for the pinned Candidate file.");
+            if (candidateKey is not null) ValidateCandidateHeadPin(headResponse, exactSizeBytes!.Value, requiredSha256!);
             sha256 = ExtractSha256FromHeaders(headResponse);
             // Only a 200 names the whole file: a 206 Content-Length is the length of a range, not the total.
             if (headResponse.StatusCode == HttpStatusCode.OK)
@@ -1432,6 +1474,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                     using HttpResponseMessage followed = await _metadataProbe.SendAsync(followHead, ct);
                     if (requireAuthoritativeSize && !followed.IsSuccessStatusCode)
                         throw new InvalidOperationException("The repository did not return metadata for the pinned Candidate file.");
+                    if (candidateKey is not null) ValidateCandidateHeadPin(followed, exactSizeBytes!.Value, requiredSha256!);
                     if (followed.StatusCode == HttpStatusCode.OK)
                     {
                         long followedSize = ExtractLinkedSize(followed) ?? followed.Content.Headers.ContentLength ?? 0;
@@ -1442,6 +1485,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (InvalidDataException) when (candidateKey is not null) { throw; }
         catch (Exception) when (!requireAuthoritativeSize) { }
         catch (Exception exception) when (requireAuthoritativeSize && exception is not InvalidOperationException)
         {
@@ -1455,6 +1499,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             sha256 = requiredSha256;
         }
 
+        if (candidateKey is not null && probedDeclaredSize > 0 && probedDeclaredSize != exactSizeBytes)
+            throw new InvalidDataException("The repository size does not match the Candidate publisher pin.");
         if (requireAuthoritativeSize && knownSize <= 0)
             throw new InvalidOperationException("The pinned Candidate file size could not be verified by the repository.");
         if (knownSize > _maximumSingleDownloadBytes)
@@ -1466,7 +1512,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             && TryAnswerFromVerifiedFile(request, sha256, probedDeclaredSize) is { } inPlace)
             return inPlace;
 
-        long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication);
+        long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication, candidateKey);
         long additionalBytes = AdmissionBytes(knownSize, alreadyOnDisk, TransferPolicy);
 
         // Admission only needs the shared managed-storage quota. Avoid probing physical drive
@@ -1797,8 +1843,11 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         try
         {
             ModelDownloadProvenance? provenance = ModelDownloadProvenanceManifestStore.Get(ModelsDirectory, fileName);
-            if (provenance is null || provenance.SizeBytes <= 0 || provenance.ComputedSha256 is null
-                || ModelDiscoveryIdentity.NormalizeSha256(provenance.ComputedSha256) != provenance.ComputedSha256
+            if (provenance is null || provenance.SizeBytes <= 0
+                || provenance.SizeBytes != candidate.DeclaredSizeBytes || provenance.IntegrityStatus != "verified"
+                || !VerifiedDownload.IsValidSha256(candidate.DeclaredSha256)
+                || provenance.ExpectedSha256 != candidate.DeclaredSha256
+                || provenance.ComputedSha256 != candidate.DeclaredSha256
                 || provenance.RepoId != candidate.RepoId || provenance.Revision != candidate.Revision
                 || provenance.RepoFilePath != candidate.RepoFilePath
                 || provenance.PinnedSourceUrl != candidate.PinnedUrl
@@ -1854,9 +1903,9 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
     /// this sidecar; their main-branch rows remain resumable for compatibility, but an untracked
     /// partial is never appended to a newly revision-pinned download.
     /// </summary>
-    private static long GetReusablePartialLength(ModelDownloadRequest request, bool createOnlyPublication)
+    private static long GetReusablePartialLength(ModelDownloadRequest request, bool createOnlyPublication, string? candidateKey)
     {
-        string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, request.FileName), createOnlyPublication);
+        string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, request.FileName), createOnlyPublication, candidateKey);
         string identityPath = partialPath + ".source.json";
         try
         {
@@ -1929,7 +1978,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                             identityCouldBeVerified
                                 ? "The existing partial belongs to a different model source and was preserved."
                                 : "The existing partial source identity could not be verified, so it was preserved.",
-                            "Resume the original source, or explicitly retry with DiscardPartial=true to delete this partial and start over.");
+                            createOnlyPublication ? "Review or move the existing staging file yourself, then retry the reviewed download."
+                        : "Resume the original source, or explicitly retry with DiscardPartial=true to delete this partial and start over.");
 
                     try { File.Delete(partialPath); }
                     catch (Exception ex)
@@ -1965,15 +2015,9 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         && string.Equals(existing.FileName, request.FileName, StringComparison.OrdinalIgnoreCase)
         && string.Equals(existing.DownloadUrl, request.DownloadUrl, StringComparison.Ordinal);
 
-    /// <summary>True only when the completed managed file at <paramref name="fileName"/> was downloaded from the
-    /// same Hugging Face repository file as the candidate, so the candidate may update that copy in place.</summary>
-    private static bool IsUpdateOfSameManagedFile(ModelDiscoveryCandidate candidate, string fileName)
-    {
-        ModelDownloadProvenance? existing = ModelDownloadProvenanceManifestStore.Get(ModelsDirectory, fileName);
-        return existing is not null
-            && string.Equals(existing.RepoId, candidate.RepoId, StringComparison.Ordinal)
-            && string.Equals(existing.RepoFilePath, candidate.RepoFilePath, StringComparison.Ordinal);
-    }
+    private static ModelDownloadFailure CandidateDestinationOccupied() => new(ModelDownloadFailureClass.Permanent,
+        "An existing Candidate destination could not be verified and was left unchanged.",
+        "Review or move the existing file yourself, then retry from Model Hub.");
 
     private static ModelDownloadFailure? GetCompletedFileReplacementFailure(ModelDownloadRequest request)
     {
@@ -2019,7 +2063,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             UpdatedUtc = now
         };
         var entry = new Entry(status, request, triggerCompletionHandler, candidateKey, exactSizeBytes,
-            allowUnclassifiedSafetensors: false);
+            allowUnclassifiedSafetensors: false) { CreateOnlyPublication = candidateKey is not null };
         _jobs[status.Id] = entry;
         if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
         return Snapshot(entry);
@@ -2221,7 +2265,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         if (!destinationSlot.Wait(TimeSpan.FromSeconds(5))) return false;
         try
         {
-            string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, entry.Request.FileName), entry.CreateOnlyPublication);
+            string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, entry.Request.FileName),
+                entry.CreateOnlyPublication, entry.CandidateKey);
             if (!_jobs.TryRemove(id, out _)) return false;
             if (PartialBelongsToSource(partialPath, entry.Request)) DeletePartialArtifacts(partialPath);
         }
@@ -2285,12 +2330,13 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         }
         Directory.CreateDirectory(ModelsDirectory);
         string finalPath = Path.Combine(ModelsDirectory, request.FileName);
-        string partialPath = ModelPartialPath(finalPath, entry.CreateOnlyPublication);
+        string partialPath = ModelPartialPath(finalPath, entry.CreateOnlyPublication, entry.CandidateKey);
         if (entry.CreateOnlyPublication && TryReadGuidedPathAttributes(finalPath) is not null)
         {
-            MarkTerminal(entry, "failed", ModelDownloadFailureClass.Permanent,
-                "A file already occupies the guided model destination and was left unchanged.",
-                "Refresh guided setup to verify the existing file.", null);
+            ModelDownloadFailure occupied = entry.CandidateKey is not null ? CandidateDestinationOccupied()
+                : new(ModelDownloadFailureClass.Permanent, "A file already occupies the guided model destination and was left unchanged.",
+                    "Refresh guided setup to verify the existing file.");
+            MarkTerminal(entry, "failed", occupied.FailureClass, occupied.Message, occupied.Remediation, occupied.HttpStatusCode);
             return;
         }
         ModelDownloadTransferPolicy policy = TransferPolicy;
@@ -2446,8 +2492,9 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
     private async Task<string> RunTransferAttemptAsync(Entry entry, ModelDownloadRequest request, string partialPath, CancellationToken ct)
     {
         string? hubToken = ResolveHubToken();
-        long alreadyDownloaded = PreparePartialForSource(request, partialPath, entry.CreateOnlyPublication ? entry.ExactSizeBytes : entry.DeclaredSizeBytes,
-            entry.Status.Sha256, entry.CreateOnlyPublication);
+        bool pinnedStaging = entry.CreateOnlyPublication || entry.CandidateKey is not null;
+        long alreadyDownloaded = PreparePartialForSource(request, partialPath,
+            pinnedStaging ? entry.ExactSizeBytes : entry.DeclaredSizeBytes, entry.Status.Sha256, pinnedStaging);
         if (alreadyDownloaded > _maximumSingleDownloadBytes
             || entry.ExactSizeBytes is long exactPartialSize && alreadyDownloaded > exactPartialSize)
         {
@@ -2989,6 +3036,23 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         if (parts.Length != 2 || parts.Any(part => !IsSafeRepoPart(part))) return null;
         return "https://huggingface.co/" + Uri.EscapeDataString(parts[0]) + "/" + Uri.EscapeDataString(parts[1])
             + "/tree/" + normalizedRevision;
+    }
+
+    private static void ValidateCandidateHeadPin(HttpResponseMessage response, long expectedSize, string expectedSha256)
+    {
+        if (response.StatusCode != HttpStatusCode.OK && !IsRedirect(response.StatusCode)) return;
+        // Linked metadata also describes the artifact on an HF redirect; the redirect's own
+        // Content-Length is not a model length. Validate every usable digest/linked-length claim.
+        if (response.Headers.TryGetValues("X-Linked-ETag", out IEnumerable<string>? digests)
+            && digests.Select(value => value.Trim().Trim('"')).Any(value => VerifiedDownload.IsValidSha256(value)
+                && !string.Equals(value, expectedSha256, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("The repository digest does not match the Candidate publisher pin.");
+        if (response.Headers.TryGetValues("X-Linked-Size", out IEnumerable<string>? sizes)
+            && sizes.Any(value => long.TryParse(value, out long size) && size > 0 && size != expectedSize))
+            throw new InvalidDataException("The repository size does not match the Candidate publisher pin.");
+        if (response.StatusCode == HttpStatusCode.OK
+            && response.Content.Headers.ContentLength is > 0 and var contentLength && contentLength != expectedSize)
+            throw new InvalidDataException("The repository size does not match the Candidate publisher pin.");
     }
 
     private static string? ExtractSha256FromHeaders(HttpResponseMessage response)

@@ -218,6 +218,7 @@ public sealed class ModelDownloadProvenanceIntegrationTests : IDisposable
             PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repoId, revision, repoFilePath),
             DeclaredLicense = "MIT",
             DeclaredSizeBytes = newPayload.Length,
+            DeclaredSha256 = Convert.ToHexString(SHA256.HashData(newPayload)).ToLowerInvariant(),
             FirstSeenUtc = observedUtc,
             LastSeenUtc = observedUtc
         };
@@ -244,7 +245,7 @@ public sealed class ModelDownloadProvenanceIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task Hugging_Face_candidate_update_of_the_same_repository_file_replaces_the_managed_copy()
+    public async Task Hugging_Face_candidate_update_leaves_existing_managed_copy_unchanged()
     {
         using var scope = ModelDownloadService.UseModelsDirectoryForTests(_directory);
         const string repoId = "org/selected-model";
@@ -269,6 +270,7 @@ public sealed class ModelDownloadProvenanceIntegrationTests : IDisposable
             PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repoId, revision, repoFilePath),
             DeclaredLicense = "MIT",
             DeclaredSizeBytes = newPayload.Length,
+            DeclaredSha256 = Convert.ToHexString(SHA256.HashData(newPayload)).ToLowerInvariant(),
             FirstSeenUtc = observedUtc,
             LastSeenUtc = observedUtc
         };
@@ -283,14 +285,12 @@ public sealed class ModelDownloadProvenanceIntegrationTests : IDisposable
 
         ModelDownloadStatus selected = await updateService.CreateCandidateDownloadAsync(
             candidate, licenseEvidence, observedUtc, CancellationToken.None);
-        ModelDownloadStatus completed = await WaitForTerminalAsync(updateService, selected.Id);
-
-        Assert.Equal("completed", completed.Status);
-        Assert.Equal(newPayload, await File.ReadAllBytesAsync(Path.Combine(_directory, _fileName)));
+        Assert.Equal("failed", selected.Status);
+        Assert.Equal(oldPayload, await File.ReadAllBytesAsync(Path.Combine(_directory, _fileName)));
         ModelDownloadProvenance provenance = Assert.IsType<ModelDownloadProvenance>(
             Assert.Single(updateService.ListManagedModels()).Provenance);
         Assert.Equal(repoId, provenance.RepoId);
-        Assert.Equal(revision, provenance.Revision);
+        Assert.Equal(oldRequest.Revision, provenance.Revision);
         Assert.Equal(repoFilePath, provenance.RepoFilePath);
     }
 
