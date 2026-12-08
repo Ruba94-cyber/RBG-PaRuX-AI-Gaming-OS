@@ -93,7 +93,7 @@ namespace PaRuX.Services
                     "Configurazione...", false, true, false, false, true),
                 AutoSetupPhase.Ready => new AutoSetupViewModel(
                     "PaRuX è pronto",
-                    "La verifica della chat locale è stata completata. Puoi iniziare.",
+                    "La chat locale ha risposto al codice di prova. Il test non identifica il modello o il runtime che ha risposto.",
                     "Apri la chat", true, false, false, false, false),
                 AutoSetupPhase.NoModelFits => new AutoSetupViewModel(
                     "Nessun modello consigliato è adatto a questo PC",
@@ -106,7 +106,9 @@ namespace PaRuX.Services
                     SetupErrorExplainer.RedactForDetails(state.Message)),
                 AutoSetupPhase.Cancelled => new AutoSetupViewModel(
                     "Configurazione annullata",
-                    "La verifica non è completa. Puoi riprendere manualmente oppure ricominciare.",
+                    state.DownloadAdmissionUnconfirmed
+                        ? "Core non ha confermato il download. Controlla Model Hub > Download prima di riprovare. Nulla è contrassegnato come pronto."
+                        : "La verifica non è completa. Puoi riprendere manualmente oppure ricominciare.",
                     "Configura automaticamente", true, false, false, true, false),
                 AutoSetupPhase.Skipped => new AutoSetupViewModel(
                     "Configurazione saltata",

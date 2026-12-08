@@ -941,28 +941,13 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
     }
 
     /// <summary>
-    /// Starts every part of a split set into the one managed folder. It refuses before any transfer
-    /// when the set is incomplete, has no pinned commit, or does not fit the storage budget. Parts
-    /// already present at the expected size are not fetched again. If a part cannot be started, the
-    /// parts already started for this request are cancelled.
+    /// Starts a reviewed plan in the managed library. Exact publisher pins are mandatory for all
+    /// selected parts and the projector. A successful empty result means all bytes were verified
+    /// in place. If a transfer cannot be queued, jobs already queued by this request are cancelled.
     /// </summary>
     public async Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanAsync(
         string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
         string? setName = null, string? expectedRevision = null, string? directory = null, int? partCount = null)
-        => await StartPlannedDownloadsAsync(repoId, quantization, licenseEvidence, ct,
-            setName, expectedRevision, directory, partCount, requirePublisherPins: false);
-
-    /// <summary>Guided official downloads require an immutable reviewed revision and publisher pins
-    /// on every part, including a projector if selected by the planner.</summary>
-    internal Task<IReadOnlyList<ModelDownloadStatus>> StartVerifiedModelDownloadPlanAsync(
-        string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
-        string? expectedRevision)
-        => StartPlannedDownloadsAsync(repoId, quantization, licenseEvidence, ct,
-            null, expectedRevision, null, null, requirePublisherPins: true);
-
-    private async Task<IReadOnlyList<ModelDownloadStatus>> StartPlannedDownloadsAsync(
-        string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
-        string? setName, string? expectedRevision, string? directory, int? partCount, bool requirePublisherPins)
     {
         if (!ModelRevisionIdentity.IsValid(expectedRevision))
             throw new InvalidDataException("A valid reviewed repository revision is required before downloading this set.");
@@ -984,14 +969,14 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         if (CorporateMode.IsActive && (!CorporateMode.ModelDownloadsAllowed
             || files.Any(file => !CorporateModelDownloadPolicy.IsTextGgufFileName(file.FileName))))
             throw new InvalidDataException("Corporate Lite can download text GGUF models only when the model-download launcher is enabled. Vision projectors/media are not supported.");
-        if (requirePublisherPins && (files.Count == 0
+        if (files.Count == 0
             || files.Any(file => !ModelDownloadProvenanceManifestStore.IsSafeFileName(file.FileName)
-                || file.SizeBytes <= 0 || !VerifiedDownload.IsValidSha256(file.Sha256))
-            || files.Select(file => file.FileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count))
-            throw new InvalidDataException("Every guided model file requires a distinct safe name, exact size and publisher SHA-256. Nothing was downloaded.");
+                || file.SizeBytes <= 0 || file.SizeBytes > _maximumSingleDownloadBytes
+                || !VerifiedDownload.IsValidSha256(file.Sha256))
+            || files.Select(file => file.FileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count)
+            throw new InvalidDataException("Every planned model file requires a distinct safe name, a supported exact size and publisher SHA-256. Nothing was downloaded.");
 
-        // Never join an unpinned legacy transfer, even when it targets the same planned filenames.
-        string planKey = CreatePlanDownloadKey(plan, files) + (requirePublisherPins ? ":verified" : string.Empty);
+        string planKey = CreatePlanDownloadKey(plan, files) + ":verified";
         PlanStartSlot startSlot = AcquirePlanStartSlot(planKey);
         try
         {
@@ -1000,7 +985,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             {
                 if (FindInFlightPlanJobs(planKey) is { } existingJobs) return existingJobs;
                 _planDownloadJobs.TryRemove(planKey, out _);
-                return await StartModelDownloadPlanCoreAsync(plan, files, planKey, licenseEvidence, ct, requirePublisherPins);
+                return await StartModelDownloadPlanCoreAsync(plan, files, planKey, licenseEvidence, ct);
             }
             finally { startSlot.Gate.Release(); }
         }
@@ -1044,28 +1029,18 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
 
     private async Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanCoreAsync(
         ModelDownloadPlan plan, IReadOnlyList<ModelDownloadPlanFile> files, string planKey,
-        ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct, bool requirePublisherPins)
+        ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct)
     {
-        var toFetch = new List<ModelDownloadPlanFile>();
-        var alreadyLanded = new List<string>();
-        if (requirePublisherPins) EnsureGuidedLibraryIsNotLinked();
-        foreach (ModelDownloadPlanFile file in files)
+        List<ModelDownloadPlanFile> toFetch;
+        IReadOnlyList<string> alreadyLanded;
+        using (PlannedModelReadSet reuse = await ReadPlannedModelSetAsync(files, allowMissing: true, ct)
+            .ConfigureAwait(false))
         {
-            ct.ThrowIfCancellationRequested();
-            string destination = Path.Combine(ModelsDirectory, file.FileName);
-            if (requirePublisherPins)
-            {
-                if (!await IsVerifiedPlannedFilePresentAsync(destination, file, ct))
-                { toFetch.Add(file); continue; }
-            }
-            else if (!File.Exists(destination)) { toFetch.Add(file); continue; }
-            if (!requirePublisherPins && new FileInfo(destination).Length != file.SizeBytes)
-                throw new InvalidOperationException("A different " + file.FileName + " is already in the Managed Model Library. Remove it before downloading this model.");
-            alreadyLanded.Add(file.FileName);
+            reuse.RequireCurrentPaths();
+            if (reuse.Missing.Count == 0) return Array.Empty<ModelDownloadStatus>();
+            toFetch = reuse.Missing;
+            alreadyLanded = reuse.ExistingNames;
         }
-        if (requirePublisherPins && toFetch.Count == 0) return Array.Empty<ModelDownloadStatus>();
-        if (toFetch.Count == 0)
-            throw new InvalidOperationException("Every file of this model is already in the Managed Model Library.");
 
         long additionalBytes = toFetch.Sum(p => p.SizeBytes);
         AiStorageBudgetStatus budget = await AiStorageBudget.GetStatusAsync(additionalBytes);
@@ -1073,6 +1048,12 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             throw new InvalidOperationException(
                 "Downloading this model (" + AiStorageBudget.FormatBytes(additionalBytes) + ") would exceed the 700 GB AI storage budget "
                 + "(currently using " + AiStorageBudget.FormatBytes(budget.UsedBytes) + "). Free up space or choose a smaller model.");
+
+        // A contradiction on the last shard or projector must be caught before the first
+        // weight transfer is queued. Missing optional HEAD fields do not erase the API pins.
+        string? token = ResolveHubToken();
+        foreach (ModelDownloadPlanFile part in toFetch)
+            await CheckPlannedFileHeadAsync(part, token, ct).ConfigureAwait(false);
 
         // One callback for the whole set, fired when its last started file lands, naming the first part. A set
         // with a file that never lands (failed or cancelled) never fires it, so a partial set is not a model.
@@ -1084,7 +1065,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         // the managed library so a set that partly landed before Core restarted still completes
         // once the remaining parts land.
         var setCompletion = new SplitSetCompletionTracker(
-            files.Select(file => file.FileName), alreadyLanded,
+            files, alreadyLanded,
             Path.Combine(ModelsDirectory, firstPart.FileName), label);
 
         var started = new List<ModelDownloadStatus>();
@@ -1092,6 +1073,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         {
             foreach (ModelDownloadPlanFile part in toFetch)
             {
+                ct.ThrowIfCancellationRequested();
                 var request = new ModelDownloadRequest
                 {
                     RepoId = plan.RepoId,
@@ -1099,13 +1081,15 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                     FileName = part.FileName,
                     DownloadUrl = part.DownloadUrl,
                     SizeBytes = part.SizeBytes,
-                    ExpectedSha256 = requirePublisherPins ? part.Sha256 : null,
+                    ExpectedSha256 = part.Sha256,
                     LicenseEvidence = licenseEvidence
                 };
                 started.Add(await CreateDownloadCoreAsync(request, ct, triggerCompletionHandler: false,
-                    candidateKey: null, exactSizeBytes: requirePublisherPins ? part.SizeBytes : null,
-                    requireAuthoritativeSize: false, splitSet: setCompletion, createOnlyPublication: requirePublisherPins));
+                    candidateKey: null, exactSizeBytes: part.SizeBytes,
+                    requireAuthoritativeSize: false, splitSet: setCompletion, createOnlyPublication: true,
+                    plannedHeadPreflight: true));
             }
+            ct.ThrowIfCancellationRequested();
         }
         catch
         {
@@ -1114,6 +1098,31 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         }
         _planDownloadJobs[planKey] = started.Select(status => status.Id).ToArray();
         return started;
+    }
+
+    private async Task CheckPlannedFileHeadAsync(ModelDownloadPlanFile part, string? token, CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Head, part.DownloadUrl);
+            AttachHubAuthorization(request, token);
+            using HttpResponseMessage response = await _metadataProbe.SendAsync(request, ct).ConfigureAwait(false);
+            ValidatePublisherHeadPin(response, part.SizeBytes, part.Sha256!);
+            if (IsRedirect(response.StatusCode) && response.Headers.Location is { } location)
+            {
+                Uri target = location.IsAbsoluteUri ? location : new Uri(request.RequestUri!, location);
+                if (!ModelDownloadHostPolicy.IsAllowedTransferHost(target))
+                    throw new InvalidDataException("The selected model plan redirected outside trusted model hosts.");
+                using var redirected = new HttpRequestMessage(HttpMethod.Head, target);
+                AttachHubAuthorization(redirected, token);
+                using HttpResponseMessage followed = await _metadataProbe.SendAsync(redirected, ct).ConfigureAwait(false);
+                ValidatePublisherHeadPin(followed, part.SizeBytes, part.Sha256!);
+            }
+        }
+        // Some publishers do not provide HEAD; exact API pins still protect every byte.
+        catch (HttpRequestException) when (!ct.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        ct.ThrowIfCancellationRequested();
     }
 
     private static void EnsureGuidedLibraryIsNotLinked()
@@ -1141,25 +1150,98 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    private static async Task<bool> IsVerifiedPlannedFilePresentAsync(
-        string destination, ModelDownloadPlanFile file, CancellationToken ct)
+    private sealed class PlannedModelReadSet : IDisposable
     {
-        FileAttributes attributes;
-        try { attributes = File.GetAttributes(destination); }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-        if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
-            throw new IOException("An existing guided model path is not a regular managed file and was left unchanged.");
-        var before = new FileInfo(destination);
-        long beforeLength = before.Length;
-        DateTime beforeWrite = before.LastWriteTimeUtc;
-        if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(destination, file.SizeBytes, file.Sha256!, ct))
-            throw new IOException("An existing guided model path changed during verification.");
-        var after = new FileInfo(destination);
-        if (!after.Exists || IsReparsePoint(after.Attributes)
-            || after.Length != beforeLength || after.LastWriteTimeUtc != beforeWrite)
-            throw new IOException("An existing guided model path changed during verification.");
-        return true;
+        private readonly List<(ModelDownloadPlanFile Pin, string Path, FileStream Stream, DateTime WriteUtc)> _leases = new();
+        internal List<ModelDownloadPlanFile> Missing { get; } = new();
+        internal IReadOnlyList<string> ExistingNames => _leases.Select(lease => lease.Pin.FileName).ToArray();
+
+        internal void Open(ModelDownloadPlanFile file, bool allowMissing)
+        {
+            string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(ModelsDirectory, file.FileName));
+            FileAttributes? attributes = TryReadGuidedPathAttributes(path);
+            if (attributes is null && allowMissing) { Missing.Add(file); return; }
+            if (attributes is null || (attributes.Value & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                throw new IOException("A planned model file is missing or is not a regular managed file.");
+            DateTime stamp = File.GetLastWriteTimeUtc(path);
+            var handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            _leases.Add((file, path, handle, stamp));
+        }
+
+        internal async Task VerifyBytesAsync(CancellationToken ct)
+        {
+            foreach (var lease in _leases)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (lease.Stream.Length != lease.Pin.SizeBytes)
+                    throw new IOException("A planned model file has a different size and was left unchanged.");
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                byte[] buffer = new byte[128 * 1024];
+                long remaining = lease.Pin.SizeBytes;
+                while (remaining > 0)
+                {
+                    int read = await lease.Stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct)
+                        .ConfigureAwait(false);
+                    if (read == 0) throw new IOException("A planned model file changed while being verified.");
+                    hash.AppendData(buffer, 0, read);
+                    remaining -= read;
+                }
+                if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(lease.Pin.Sha256!)))
+                    throw new IOException("A planned model file does not match the pinned SHA-256 and was left unchanged.");
+            }
+        }
+
+        internal void RequireCurrentPaths()
+        {
+            EnsureGuidedLibraryIsNotLinked();
+            foreach (var lease in _leases)
+            {
+                FileInfo info = new(lease.Path);
+                if (!info.Exists || IsReparsePoint(info.Attributes) || info.Length != lease.Pin.SizeBytes
+                    || lease.Stream.Length != lease.Pin.SizeBytes || info.LastWriteTimeUtc != lease.WriteUtc)
+                    throw new IOException("A planned model path changed while its set was verified.");
+                if (OperatingSystem.IsLinux())
+                {
+                    // Linux allows renaming/unlinking an open file. Prove the read descriptor
+                    // still names this path rather than accepting an orphaned same-sized inode.
+                    string fd = "/proc/self/fd/" + lease.Stream.SafeFileHandle.DangerousGetHandle().ToInt64()
+                        .ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (!string.Equals(new FileInfo(fd).LinkTarget, lease.Path, StringComparison.Ordinal))
+                        throw new IOException("A planned model file was replaced while its set was verified.");
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var lease in _leases) lease.Stream.Dispose();
+        }
+    }
+
+    private static async Task<PlannedModelReadSet> ReadPlannedModelSetAsync(
+        IReadOnlyList<ModelDownloadPlanFile> files, bool allowMissing, CancellationToken ct)
+    {
+        EnsureGuidedLibraryIsNotLinked();
+        var set = new PlannedModelReadSet();
+        try
+        {
+            // Open every handle first so no already-verified file is released while later shards are read.
+            foreach (ModelDownloadPlanFile file in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                set.Open(file, allowMissing);
+            }
+            await set.VerifyBytesAsync(ct).ConfigureAwait(false);
+            set.RequireCurrentPaths();
+            ct.ThrowIfCancellationRequested();
+            return set;
+        }
+        catch
+        {
+            set.Dispose();
+            throw;
+        }
     }
 
     private static string CreatePlanDownloadKey(ModelDownloadPlan plan, IReadOnlyCollection<ModelDownloadPlanFile> files)
@@ -1196,7 +1278,12 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             if (status.Status is not ("completed" or "failed" or "cancelled")) hasInFlightJob = true;
         }
 
-        if (hasInFlightJob) return existing;
+        if (hasInFlightJob)
+        {
+            if (existing.Count != ids.Length || existing.Any(job => job.Status is "failed" or "cancelled"))
+                throw new InvalidOperationException("The selected set is incomplete while another file is still transferring. Wait for it or cancel the remaining jobs, then retry the reviewed plan.");
+            return existing;
+        }
         _planDownloadJobs.TryRemove(planKey, out _);
         return null;
     }
@@ -1412,7 +1499,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         string? requiredSha256 = null,
         bool loraLane = false,
         bool deferGuidedMediaPlacement = false,
-        bool createOnlyPublication = false)
+        bool createOnlyPublication = false,
+        bool plannedHeadPreflight = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (CorporateMode.IsActive && (!CorporateMode.ModelDownloadsAllowed
@@ -1442,7 +1530,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         long probedDeclaredSize = 0;
         // The LoRA lane skips the metadata probe: the plan the user confirmed already fixes size and SHA-256,
         // and the transfer is judged against exactly those.
-        if (!loraLane)
+        if (!loraLane && !plannedHeadPreflight)
         try
         {
             using var head = new HttpRequestMessage(HttpMethod.Head, request.DownloadUrl);
@@ -1452,7 +1540,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                 throw new InvalidOperationException(headResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
                     ? "Token required or licence not accepted: this Candidate repository is gated or private. Add a Hugging Face access token in Model Hub settings and accept the licence on huggingface.co."
                     : "The repository did not return metadata for the pinned Candidate file.");
-            if (candidateKey is not null) ValidateCandidateHeadPin(headResponse, exactSizeBytes!.Value, requiredSha256!);
+            if (candidateKey is not null || createOnlyPublication) ValidatePublisherHeadPin(headResponse, exactSizeBytes!.Value, requiredSha256!);
             sha256 = ExtractSha256FromHeaders(headResponse);
             // Only a 200 names the whole file: a 206 Content-Length is the length of a range, not the total.
             if (headResponse.StatusCode == HttpStatusCode.OK)
@@ -1474,7 +1562,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                     using HttpResponseMessage followed = await _metadataProbe.SendAsync(followHead, ct);
                     if (requireAuthoritativeSize && !followed.IsSuccessStatusCode)
                         throw new InvalidOperationException("The repository did not return metadata for the pinned Candidate file.");
-                    if (candidateKey is not null) ValidateCandidateHeadPin(followed, exactSizeBytes!.Value, requiredSha256!);
+                    if (candidateKey is not null || createOnlyPublication) ValidatePublisherHeadPin(followed, exactSizeBytes!.Value, requiredSha256!);
                     if (followed.StatusCode == HttpStatusCode.OK)
                     {
                         long followedSize = ExtractLinkedSize(followed) ?? followed.Content.Headers.ContentLength ?? 0;
@@ -1485,7 +1573,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (InvalidDataException) when (candidateKey is not null) { throw; }
+        catch (InvalidDataException) when (candidateKey is not null || createOnlyPublication) { throw; }
         catch (Exception) when (!requireAuthoritativeSize) { }
         catch (Exception exception) when (requireAuthoritativeSize && exception is not InvalidOperationException)
         {
@@ -1500,7 +1588,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         }
 
         if (candidateKey is not null && probedDeclaredSize > 0 && probedDeclaredSize != exactSizeBytes)
-            throw new InvalidDataException("The repository size does not match the Candidate publisher pin.");
+            throw new InvalidDataException("The repository size does not match the reviewed publisher pin.");
         if (requireAuthoritativeSize && knownSize <= 0)
             throw new InvalidOperationException("The pinned Candidate file size could not be verified by the repository.");
         if (knownSize > _maximumSingleDownloadBytes)
@@ -1555,6 +1643,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             DeferGuidedMediaPlacement = deferGuidedMediaPlacement,
             CreateOnlyPublication = createOnlyPublication
         };
+        ct.ThrowIfCancellationRequested();
         _jobs[status.Id] = entry;
         if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
         _ = Task.Run(() => DispatchDownloadAsync(entry, request));
@@ -2401,7 +2490,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                 }
                 if (!request.ReplaceExisting && GetCompletedFileReplacementFailure(request) is { } replacementFailure)
                     throw replacementFailure;
-                PublishCompletedDownload(entry, request, finalPath, partialPath, computedSha256);
+                await PublishCompletedDownloadAsync(entry, request, finalPath, partialPath, computedSha256, ct)
+                    .ConfigureAwait(false);
                 return;
             }
             catch (OperationCanceledException) when (entry.Cancellation.IsCancellationRequested)
@@ -2914,7 +3004,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         }
     }
 
-    private void PublishCompletedDownload(Entry entry, ModelDownloadRequest request, string finalPath, string partialPath, string computedSha256)
+    private async Task PublishCompletedDownloadAsync(Entry entry, ModelDownloadRequest request, string finalPath,
+        string partialPath, string computedSha256, CancellationToken ct)
     {
         string verificationStatus = string.IsNullOrEmpty(entry.Status.Sha256) ? "unavailable" : "verified";
 
@@ -2956,8 +3047,6 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         if (entry.TriggerCompletionHandler && !partOfMultiPartSet
             && finalPath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
             _completionHandler?.OnGgufDownloaded(finalPath, Path.GetFileNameWithoutExtension(finalPath));
-        else if (entry.SplitSet is { } completedSet && completedSet.TryMarkLanded(entry.Status.FileName))
-            _completionHandler?.OnGgufDownloaded(completedSet.FirstPartPath, completedSet.Label);
 
         var finalInfo = new FileInfo(finalPath);
         long finalLength = finalInfo.Length;
@@ -3003,6 +3092,19 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             CompletedUtc = DateTime.UtcNow
         };
         ModelDownloadProvenanceManifestStore.Upsert(ModelsDirectory, request.FileName, provenance);
+        // Individual transfers authenticate their own bytes. Only the final group member may
+        // report group completion, and then only while exact read leases pin every plan member.
+        // On refusal the new bytes are preserved; the final job never reports completed.
+        SplitSetCompletionTracker? completeSet = entry.SplitSet is { } group && group.TryMarkLanded(entry.Status.FileName)
+            ? group : null;
+        using PlannedModelReadSet? finalProof = completeSet is null ? null
+            : await ReadPlannedModelSetAsync(completeSet.Files, allowMissing: false, ct).ConfigureAwait(false);
+        if (completeSet is not null)
+        {
+            finalProof!.RequireCurrentPaths();
+            ct.ThrowIfCancellationRequested();
+            _completionHandler?.OnGgufDownloaded(completeSet.FirstPartPath, completeSet.Label);
+        }
         lock (entry.Gate)
         {
             entry.Status.Status = "completed";
@@ -3038,7 +3140,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             + "/tree/" + normalizedRevision;
     }
 
-    private static void ValidateCandidateHeadPin(HttpResponseMessage response, long expectedSize, string expectedSha256)
+    private static void ValidatePublisherHeadPin(HttpResponseMessage response, long expectedSize, string expectedSha256)
     {
         if (response.StatusCode != HttpStatusCode.OK && !IsRedirect(response.StatusCode)) return;
         // Linked metadata also describes the artifact on an HF redirect; the redirect's own
@@ -3046,13 +3148,13 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         if (response.Headers.TryGetValues("X-Linked-ETag", out IEnumerable<string>? digests)
             && digests.Select(value => value.Trim().Trim('"')).Any(value => VerifiedDownload.IsValidSha256(value)
                 && !string.Equals(value, expectedSha256, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("The repository digest does not match the Candidate publisher pin.");
+            throw new InvalidDataException("The repository digest does not match the reviewed publisher pin.");
         if (response.Headers.TryGetValues("X-Linked-Size", out IEnumerable<string>? sizes)
             && sizes.Any(value => long.TryParse(value, out long size) && size > 0 && size != expectedSize))
-            throw new InvalidDataException("The repository size does not match the Candidate publisher pin.");
+            throw new InvalidDataException("The repository size does not match the reviewed publisher pin.");
         if (response.StatusCode == HttpStatusCode.OK
             && response.Content.Headers.ContentLength is > 0 and var contentLength && contentLength != expectedSize)
-            throw new InvalidDataException("The repository size does not match the Candidate publisher pin.");
+            throw new InvalidDataException("The repository size does not match the reviewed publisher pin.");
     }
 
     private static string? ExtractSha256FromHeaders(HttpResponseMessage response)

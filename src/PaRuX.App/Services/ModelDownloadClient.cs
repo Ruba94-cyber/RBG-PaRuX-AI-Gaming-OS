@@ -77,7 +77,7 @@ namespace PaRuX.Services
                 + "&partCount=" + partCount, null, ct);
 
         public Task<List<ModelDownloadStatus>> StartDownloadPlanAsync(ModelDownloadPlanRequest request, CancellationToken ct) =>
-            SendAsync<List<ModelDownloadStatus>>(HttpMethod.Post, "/api/v1/models/download-plan/start", request, ct);
+            SendAsync<List<ModelDownloadStatus>>(HttpMethod.Post, "/api/v1/models/download-plan/start-verified", request, ct);
 
         /// <summary>Curated "which text model should I get" picks.</summary>
         public Task<List<RecommendedModel>> GetRecommendedAsync(CancellationToken ct) =>

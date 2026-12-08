@@ -59,9 +59,9 @@ public sealed class ModelDownloadPlanDedupeTests
             Assert.Equal(1, handler.TransferCount("split-Q4_K_M-00002-of-00002.gguf"));
 
             int existingJobs = service.List().Count;
-            InvalidOperationException alreadyPresent = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.StartModelDownloadPlanAsync("acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision));
-            Assert.Contains("Every file of this model is already in the Managed Model Library", alreadyPresent.Message, StringComparison.Ordinal);
+            IReadOnlyList<ModelDownloadStatus> alreadyVerified = await service.StartModelDownloadPlanAsync(
+                "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision);
+            Assert.Empty(alreadyVerified);
             Assert.Equal(existingJobs, service.List().Count);
             Assert.Equal(1, handler.TransferCount("split-Q4_K_M-00001-of-00002.gguf"));
             Assert.Equal(1, handler.TransferCount("split-Q4_K_M-00002-of-00002.gguf"));
@@ -112,11 +112,9 @@ public sealed class ModelDownloadPlanDedupeTests
             Assert.Equal("cancelled", (await WaitForTerminalAsync(service, cancelledPart.Id)).Status);
             Assert.True(service.Remove(cancelledPart.Id));
 
-            IReadOnlyList<ModelDownloadStatus> repeated = await service.StartModelDownloadPlanAsync(
-                "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision).WaitAsync(TimeSpan.FromSeconds(10));
-            ModelDownloadStatus reused = Assert.Single(repeated);
-            Assert.Equal(livePart.Id, reused.Id);
-            Assert.Single(service.List());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartModelDownloadPlanAsync(
+                "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision).WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Equal(livePart.Id, Assert.Single(service.List()).Id);
         }
         finally
         {
@@ -198,7 +196,7 @@ public sealed class ModelDownloadPlanDedupeTests
         ModelDownloadPlan observed = await service.PlanModelDownloadAsync("acme/split", "Q4_K_M", CancellationToken.None);
         Assert.Equal(projector, observed.Projector?.FileName);
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            service.StartVerifiedModelDownloadPlanAsync("acme/split", "Q4_K_M", null, CancellationToken.None, Revision));
+            service.StartModelDownloadPlanAsync("acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision));
         Assert.Empty(service.List());
         Assert.Equal(0, handler.TransferCount(model));
         Assert.Equal(0, handler.TransferCount(projector));
@@ -221,7 +219,7 @@ public sealed class ModelDownloadPlanDedupeTests
         var service = new ModelDownloadService(client, client);
 
         Task<IReadOnlyList<ModelDownloadStatus>> start =
-            service.StartVerifiedModelDownloadPlanAsync("acme/split", "Q4_K_M", null, CancellationToken.None, Revision);
+            service.StartModelDownloadPlanAsync("acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision);
         if (matching) Assert.Empty(await start);
         else await Assert.ThrowsAsync<IOException>(() => start);
         Assert.Equal(existing, File.ReadAllBytes(destination));
@@ -249,8 +247,8 @@ public sealed class ModelDownloadPlanDedupeTests
         ModelDownloadStatus? started = null;
         try
         {
-            started = Assert.Single(await service.StartVerifiedModelDownloadPlanAsync(
-                "acme/split", "Q4_K_M", null, CancellationToken.None, Revision));
+            started = Assert.Single(await service.StartModelDownloadPlanAsync(
+                "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision));
             await handler.FirstTransferPerPartStarted.WaitAsync(TimeSpan.FromSeconds(10));
             if (scenario == "destination-race") File.WriteAllBytes(destination, different);
             release.TrySetResult();
@@ -269,6 +267,57 @@ public sealed class ModelDownloadPlanDedupeTests
             release.TrySetResult();
             if (started is not null) await WaitForTerminalAsync(service, started.Id);
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_contradiction_on_the_last_shard_blocks_every_transfer(bool mismatchedHash)
+    {
+        using var library = new IsolatedLibrary();
+        const string firstName = "split-Q4_K_M-00001-of-00002.gguf";
+        const string secondName = "split-Q4_K_M-00002-of-00002.gguf";
+        byte[] first = { 1, 2, 3 };
+        byte[] second = { 4, 5, 6 };
+        var handler = new PlanTransferHandler(Listing(new[] { (firstName, first), (secondName, second) }),
+            new Dictionary<string, byte[]> { [firstName] = first, [secondName] = second },
+            Task.CompletedTask, expectedListings: 1)
+        {
+            HeadMismatchFile = secondName,
+            MismatchHash = mismatchedHash
+        };
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.StartModelDownloadPlanAsync(
+            "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision));
+        Assert.Equal(0, handler.TransferCount(firstName));
+        Assert.Equal(0, handler.TransferCount(secondName));
+        Assert.Empty(service.List());
+    }
+
+    [Fact]
+    public async Task Cancellation_before_all_head_preflight_finishes_queues_no_weights()
+    {
+        using var library = new IsolatedLibrary();
+        byte[] first = { 1, 2, 3 };
+        byte[] second = { 4, 5, 6 };
+        const string firstName = "split-Q4_K_M-00001-of-00002.gguf";
+        const string secondName = "split-Q4_K_M-00002-of-00002.gguf";
+        var handler = new PlanTransferHandler(Listing(new[] { (firstName, first), (secondName, second) }),
+            new Dictionary<string, byte[]> { [firstName] = first, [secondName] = second },
+            Task.CompletedTask, expectedListings: 1) { HeadBlockedFile = secondName };
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+        using var stop = new CancellationTokenSource();
+        Task<IReadOnlyList<ModelDownloadStatus>> work = service.StartModelDownloadPlanAsync(
+            "acme/split", "Q4_K_M", null, stop.Token, expectedRevision: Revision);
+        await handler.BlockedHeadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => work.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Empty(service.List());
+        Assert.Equal(0, handler.TransferCount(firstName));
+        Assert.Equal(0, handler.TransferCount(secondName));
     }
 
     private static async Task<ModelDownloadStatus> WaitForTerminalAsync(ModelDownloadService service, string id)
@@ -309,6 +358,10 @@ public sealed class ModelDownloadPlanDedupeTests
         private int _listingCount;
 
         public Task FirstTransferPerPartStarted => _firstTransferPerPart.Task;
+        public string? HeadMismatchFile { get; set; }
+        public bool MismatchHash { get; set; }
+        public string? HeadBlockedFile { get; set; }
+        public TaskCompletionSource BlockedHeadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public int TransferCount(string fileName) => _transferCounts.TryGetValue(fileName, out int count) ? count : 0;
 
@@ -331,11 +384,18 @@ public sealed class ModelDownloadPlanDedupeTests
 
             if (request.Method == HttpMethod.Head)
             {
+                if (fileName == HeadBlockedFile)
+                {
+                    BlockedHeadStarted.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                }
                 var head = new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new ByteArrayContent(Array.Empty<byte>())
                 };
-                head.Content.Headers.ContentLength = body.Length;
+                bool contradicts = fileName == HeadMismatchFile;
+                head.Content.Headers.ContentLength = contradicts && !MismatchHash ? body.Length + 1 : body.Length;
+                if (contradicts && MismatchHash) head.Headers.TryAddWithoutValidation("X-Linked-ETag", new string('f', 64));
                 return head;
             }
 

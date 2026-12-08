@@ -373,7 +373,7 @@ public sealed class GgufSplitSetTests
         });
 
         // Simulate the first Core session landing part 1 before it is restarted.
-        library.Write("split-Q4_K_M-00001-of-00002.gguf", first.Length);
+        File.WriteAllBytes(Path.Combine(library.Root, "split-Q4_K_M-00001-of-00002.gguf"), first);
         var completions = new RecordingCompletionHandler();
         var restartedService = new ModelDownloadService(
             new HttpClient(SplitRepoHandler(listing, first, second, secondPartServed: true)),
@@ -387,6 +387,50 @@ public sealed class GgufSplitSetTests
         (string Path, string Label) call = Assert.Single(completions.Calls);
         Assert.Equal(Path.Combine(library.Root, "split-Q4_K_M-00001-of-00002.gguf"), call.Path);
         Assert.Equal("split-Q4_K_M", call.Label);
+    }
+
+    [Fact]
+    public async Task A_reused_shard_changed_during_transfer_makes_final_group_proof_fail()
+    {
+        using var library = new IsolatedLibrary();
+        const string firstName = "split-Q4_K_M-00001-of-00002.gguf";
+        const string secondName = "split-Q4_K_M-00002-of-00002.gguf";
+        byte[] first = { 1, 2, 3 };
+        byte[] second = { 4, 5, 6 };
+        byte[] changed = { 7, 8, 9 };
+        string firstPath = Path.Combine(library.Root, firstName);
+        File.WriteAllBytes(firstPath, first);
+        DateTime stamp = File.GetLastWriteTimeUtc(firstPath);
+        string listing = Listing(new (string Path, long Size, string? Sha)[]
+        { (firstName, first.Length, Sha(first)), (secondName, second.Length, Sha(second)) });
+        var completions = new RecordingCompletionHandler();
+        var handler = new FakeHandler
+        {
+            OnSend = (request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath.StartsWith("/api/models/", StringComparison.Ordinal))
+                    return Task.FromResult(Json(listing));
+                Assert.EndsWith(secondName, request.RequestUri.AbsolutePath, StringComparison.Ordinal);
+                if (request.Method == HttpMethod.Head)
+                {
+                    var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Array.Empty<byte>()) };
+                    head.Content.Headers.ContentLength = second.Length;
+                    return Task.FromResult(head);
+                }
+                File.WriteAllBytes(firstPath, changed);
+                File.SetLastWriteTimeUtc(firstPath, stamp);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(second) });
+            }
+        };
+        var service = new ModelDownloadService(new HttpClient(handler), new HttpClient(handler), completions);
+        ModelDownloadStatus job = Assert.Single(await service.StartModelDownloadPlanAsync(
+            "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision));
+        Assert.Equal("failed", (await WaitForTerminalAsync(service, job.Id)).Status);
+        Assert.Empty(completions.Calls);
+        Assert.Equal(changed, File.ReadAllBytes(firstPath));
+        Assert.Equal(second, File.ReadAllBytes(Path.Combine(library.Root, secondName)));
+        await Assert.ThrowsAsync<IOException>(() => service.StartModelDownloadPlanAsync(
+            "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision));
     }
 
     [Fact]

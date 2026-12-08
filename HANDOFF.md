@@ -1,3 +1,8 @@
+## 2026-12-08 — Verify the complete reviewed Model Hub or onboarding download plan
+
+- This commit (base `410c2997`) requires exact publisher size and SHA-256 for every planned shard/projector and checks for contradictory metadata before any weight transfer. It never writes over a conflicting destination. The all-present shortcut rehashes the exact set with simultaneous read leases; the final downloader also re-attests the whole mixed reused/new set before reporting it complete. The new desktop route has no fallback to older permissive Core. Onboarding Stop reaches preflight and uncertain queue admission is disclosed. Its chat smoke proves only that chat responds, not that a particular selected model/runtime was loaded.
+- Linux Release xUnit: 236 passed, 0 failed, 0 skipped (mixed/stale shard proof, queue and cancellation, onboarding, setup, endpoint and plan contracts). Five App files passed Roslyn syntax checking. Real Windows install/reuse, a live model download and exact runtime selection remain NOT RUN. Generic direct downloads, Android and runtime-specific SDK ingress still require separate integrity work.
+
 ## 2026-12-08 — Keep competitor capability accounting honest
 
 - This commit (base `3fec7b53`) reports a result for each requested provider and capability, separates not run, unsupported, failure and inconclusive from valid diagnostic data, and scores only complete finite nonzero vectors of the same dimension. The diagnostic wrapper does not establish a competitive verdict or promote a model.

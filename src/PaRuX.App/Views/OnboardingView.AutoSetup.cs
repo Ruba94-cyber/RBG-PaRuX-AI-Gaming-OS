@@ -319,14 +319,6 @@ namespace PaRuX.Views
                     string.IsNullOrWhiteSpace(choice.Quantization) || choice.Quantization == "unknown" ? null : choice.Quantization,
                     choice.SetName, choice.Directory, choice.PartCount, ct);
 
-            public async Task<bool> IsPlanInstalledAsync(ModelDownloadPlan plan, CancellationToken ct)
-            {
-                List<ManagedModelInfo> installed = await ModelDownloadClient.Current.ListManagedModelsAsync(ct);
-                return plan.Parts.Count > 0 && plan.Parts.All(part => installed.Any(m =>
-                    string.Equals(m.FileName, part.FileName, StringComparison.OrdinalIgnoreCase)
-                    && (part.SizeBytes <= 0 || m.SizeBytes == part.SizeBytes)));
-            }
-
             public Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(
                 ModelDownloadPlan plan, ModelQuantChoice choice, CancellationToken ct) =>
                 _view.OnUiAsync<IReadOnlyList<string>?>(async () =>
@@ -355,6 +347,7 @@ namespace PaRuX.Views
                         decision, plan.Revision,
                         async (_, evidence) =>
                         {
+                            ct.ThrowIfCancellationRequested();
                             List<ModelDownloadStatus> started = await ModelDownloadClient.Current.StartDownloadPlanAsync(
                                 new ModelDownloadPlanRequest
                                 {
@@ -365,7 +358,7 @@ namespace PaRuX.Views
                                     PartCount = choice.PartCount,
                                     Revision = plan.Revision,
                                     LicenseEvidence = evidence
-                                }, CancellationToken.None);
+                                }, ct);
                             ids.AddRange(started.Select(s => s.Id));
                         });
                     return queued ? ids : null;

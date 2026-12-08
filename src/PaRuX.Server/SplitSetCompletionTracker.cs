@@ -1,3 +1,5 @@
+using PaRuX.Contracts;
+
 namespace PaRuX.Server;
 
 /// <summary>
@@ -12,14 +14,14 @@ internal sealed class SplitSetCompletionTracker
     private bool _completionClaimed;
 
     public SplitSetCompletionTracker(
-        IEnumerable<string> expectedFileNames,
+        IReadOnlyList<ModelDownloadPlanFile> files,
         IEnumerable<string> alreadyLandedFileNames,
         string firstPartPath,
         string label)
     {
-        _expected = new HashSet<string>(expectedFileNames.Where(name => !string.IsNullOrWhiteSpace(name)),
-            StringComparer.OrdinalIgnoreCase);
-        if (_expected.Count == 0) throw new ArgumentException("A split-set tracker requires at least one planned file.", nameof(expectedFileNames));
+        Files = files.ToArray();
+        _expected = new HashSet<string>(Files.Select(file => file.FileName), StringComparer.OrdinalIgnoreCase);
+        if (_expected.Count == 0) throw new ArgumentException("A split-set tracker requires at least one planned file.", nameof(files));
         _landed = new HashSet<string>(alreadyLandedFileNames.Where(_expected.Contains), StringComparer.OrdinalIgnoreCase);
         FirstPartPath = firstPartPath;
         Label = label;
@@ -28,6 +30,7 @@ internal sealed class SplitSetCompletionTracker
     /// <summary>The path a runtime opens: the first part, which reads the rest from the same folder.</summary>
     public string FirstPartPath { get; }
     public string Label { get; }
+    internal IReadOnlyList<ModelDownloadPlanFile> Files { get; }
 
     /// <summary>True once, when this member makes every planned file present.</summary>
     public bool TryMarkLanded(string fileName)

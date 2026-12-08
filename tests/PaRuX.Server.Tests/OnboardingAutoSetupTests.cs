@@ -25,7 +25,7 @@ namespace PaRuX.Server.Tests
                 Choice("Q8_0", 8 * Gb), Choice("Q4_K_M", 4 * Gb), Choice("Q2_K", 2 * Gb)
             };
             public Func<long, AutoSetupFit> Fit = bytes => bytes <= 6 * Gb ? AutoSetupFit.Fits : AutoSetupFit.TooBig;
-            public bool PlanInstalled;
+            public bool VerifiedAlreadyInstalled;
             public bool BundledStarter;
             public bool FailQuantLookup;
             public int QuantLookupCalls;
@@ -33,6 +33,7 @@ namespace PaRuX.Server.Tests
             public Queue<List<ModelDownloadStatus>> Polls = new();
             public List<ModelDownloadStatus> LastPoll = new();
             public Func<CancellationToken, Task>? OnPoll;
+            public Func<CancellationToken, Task>? OnStart;
             public RoleAutoAssignResponse Roles = new() { Success = true, Summary = "ok" };
             public string? VerifyFailure;
             public ModelQuantChoice? ChosenForPlan;
@@ -62,11 +63,11 @@ namespace PaRuX.Server.Tests
                     Parts = new List<ModelDownloadPlanFile> { new() { Index = 1, FileName = choice.SetName + ".gguf", SizeBytes = choice.SizeBytes } }
                 });
             }
-            public Task<bool> IsPlanInstalledAsync(ModelDownloadPlan plan, CancellationToken ct) => Task.FromResult(PlanInstalled);
-            public Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice, CancellationToken ct)
+            public async Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice, CancellationToken ct)
             {
                 LicenceCalls++;
-                return Task.FromResult<IReadOnlyList<string>?>(LicenceAccepted ? new[] { "dl-1" } : null);
+                if (OnStart is not null) await OnStart(ct);
+                return !LicenceAccepted ? null : VerifiedAlreadyInstalled ? Array.Empty<string>() : new[] { "dl-1" };
             }
             public async Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct)
             {
@@ -109,7 +110,8 @@ namespace PaRuX.Server.Tests
 
         private static ModelDownloadStatus Dl(string status, long done, long total, string? error = null) => new()
         {
-            Id = "dl-1", Status = status, FileName = "m.gguf", BytesDownloaded = done, TotalBytes = total, Error = error
+            Id = "dl-1", Status = status, FileName = "m.gguf", BytesDownloaded = done, TotalBytes = total, Error = error,
+            VerificationStatus = status == "completed" ? "verified" : null
         };
 
         private static OnboardingAutoSetupService Make(FakeHost host, IAutoSetupStateStore? store = null) =>
@@ -196,7 +198,7 @@ namespace PaRuX.Server.Tests
         [Fact]
         public async Task ChatVerificationFailure_IsNeverReady_AndRetryResumesAtVerification()
         {
-            var host = new FakeHost { PlanInstalled = true, VerifyFailure = "The local model did not repeat the verification code." };
+            var host = new FakeHost { VerifiedAlreadyInstalled = true, VerifyFailure = "The local model did not repeat the verification code." };
             var service = Make(host);
 
             AutoSetupState first = await service.RunAsync(CancellationToken.None);
@@ -211,6 +213,42 @@ namespace PaRuX.Server.Tests
             Assert.Equal(AutoSetupPhase.Ready, second.Phase);
             Assert.Equal(1, host.AssignCalls);   // not repeated: retry resumed at the failed step
             Assert.Equal(2, host.VerifyCalls);
+        }
+
+        [Fact]
+        public async Task Stop_during_plan_admission_marks_download_unconfirmed_without_assigning_roles()
+        {
+            using var stop = new CancellationTokenSource();
+            var host = new FakeHost { OnStart = ct =>
+                {
+                    Assert.Equal(stop.Token, ct);
+                    stop.Cancel();
+                    ct.ThrowIfCancellationRequested();
+                    return Task.CompletedTask;
+                }
+            };
+            AutoSetupState result = await Make(host).RunAsync(stop.Token);
+            Assert.Equal(AutoSetupPhase.Cancelled, result.Phase);
+            Assert.True(result.DownloadAdmissionUnconfirmed);
+            Assert.Empty(result.DownloadIds);
+            Assert.Contains("Check Model Hub > Downloads", result.Message);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
+        }
+
+        [Fact]
+        public async Task Legacy_unverified_completion_does_not_assign_roles_or_verify_chat()
+        {
+            var host = new FakeHost();
+            ModelDownloadStatus legacy = Dl("completed", 4 * Gb, 4 * Gb);
+            legacy.VerificationStatus = "unavailable";
+            host.Polls.Enqueue(new() { legacy });
+            AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
+
+            Assert.Equal(AutoSetupPhase.Failed, result.Phase);
+            Assert.Equal(AutoSetupPhase.Downloading, result.FailedPhase);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
         }
 
         [Fact]
@@ -235,7 +273,7 @@ namespace PaRuX.Server.Tests
         [Fact]
         public async Task Retries_AreBoundedPerPhase()
         {
-            var host = new FakeHost { PlanInstalled = true, VerifyFailure = "nope" };
+            var host = new FakeHost { VerifiedAlreadyInstalled = true, VerifyFailure = "nope" };
             var service = Make(host);
             await service.RunAsync(CancellationToken.None);
 
@@ -443,7 +481,7 @@ namespace PaRuX.Server.Tests
         [Fact]
         public async Task UserManagedRuntime_IsNeverOfferedAnythingOrChanged()
         {
-            var host = new FakeHost { PlanInstalled = true };
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
             host.Runtime = new AutoSetupRuntimeInfo
             {
                 Detected = true, ComponentId = "llama-server-cuda", Ownership = "USER_MANAGED",
@@ -463,14 +501,14 @@ namespace PaRuX.Server.Tests
         {
             var offer = new AutoSetupRuntimeOffer { ComponentId = "llama-server-cuda", Title = "CUDA runtime", Reason = "NVIDIA GPU" };
 
-            var declined = new FakeHost { PlanInstalled = true, ConfirmRuntime = false };
+            var declined = new FakeHost { VerifiedAlreadyInstalled = true, ConfirmRuntime = false };
             declined.Runtime = new AutoSetupRuntimeInfo { Detected = true, Ownership = "PARUX_MANAGED", Offer = offer };
             AutoSetupState keep = await Make(declined).RunAsync(CancellationToken.None);
             Assert.Equal(AutoSetupPhase.Ready, keep.Phase);
             Assert.Equal(1, declined.RuntimeConfirmCalls);
             Assert.Equal(0, declined.RuntimeInstallCalls);
 
-            var accepted = new FakeHost { PlanInstalled = true, ConfirmRuntime = true };
+            var accepted = new FakeHost { VerifiedAlreadyInstalled = true, ConfirmRuntime = true };
             accepted.Runtime = new AutoSetupRuntimeInfo { Detected = true, Ownership = "PARUX_MANAGED", Offer = offer };
             await Make(accepted).RunAsync(CancellationToken.None);
             Assert.Equal(1, accepted.RuntimeInstallCalls);
@@ -540,22 +578,23 @@ namespace PaRuX.Server.Tests
                 Phase = AutoSetupPhase.Downloading, ModelTitle = "Fixture 7B", TotalBytes = 4 * Gb,
                 DownloadIds = new List<string> { "gone" }
             });
-            var host = new FakeHost { PlanInstalled = true };   // file finished before Core restarted
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };   // file finished before Core restarted
 
             AutoSetupState result = await Make(host, store).RunAsync(CancellationToken.None);
 
             Assert.Equal(AutoSetupPhase.Ready, result.Phase);
-            Assert.Equal(0, host.LicenceCalls);
+            Assert.Equal(1, host.LicenceCalls);
+            Assert.Empty(result.DownloadIds);
         }
 
         [Fact]
         public async Task PersistedFailedState_SurvivesRestart_AndCanBeRetried()
         {
             var store = new InMemoryAutoSetupStateStore();
-            var host = new FakeHost { PlanInstalled = true, VerifyFailure = "bad" };
+            var host = new FakeHost { VerifiedAlreadyInstalled = true, VerifyFailure = "bad" };
             await Make(host, store).RunAsync(CancellationToken.None);
 
-            var restarted = Make(new FakeHost { PlanInstalled = true }, store);
+            var restarted = Make(new FakeHost { VerifiedAlreadyInstalled = true }, store);
             Assert.Equal(AutoSetupPhase.Failed, restarted.State.Phase);
             Assert.True(restarted.TryPrepareRetry());
             Assert.Equal(AutoSetupPhase.Ready, (await restarted.RunAsync(CancellationToken.None)).Phase);
@@ -592,7 +631,7 @@ namespace PaRuX.Server.Tests
         [Fact]
         public async Task RoleAssignmentFailure_IsReported_AndNotReady()
         {
-            var host = new FakeHost { PlanInstalled = true, Roles = new RoleAutoAssignResponse { Success = false, Summary = "no text model" } };
+            var host = new FakeHost { VerifiedAlreadyInstalled = true, Roles = new RoleAutoAssignResponse { Success = false, Summary = "no text model" } };
             AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
 
             Assert.Equal(AutoSetupPhase.Failed, result.Phase);

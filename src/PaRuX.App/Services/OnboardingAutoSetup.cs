@@ -52,6 +52,7 @@ namespace PaRuX.Services
         public int PartCount { get; set; }
         public string? Revision { get; set; }
         public long TotalBytes { get; set; }
+        public bool DownloadAdmissionUnconfirmed { get; set; }
         public List<string> DownloadIds { get; set; } = new();
         public Dictionary<string, int> Attempts { get; set; } = new();
         public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
@@ -62,7 +63,7 @@ namespace PaRuX.Services
             ModelNote = ModelNote, ReadyWithdrawn = ReadyWithdrawn,
             RepoId = RepoId, ModelTitle = ModelTitle, Quantization = Quantization, SetName = SetName,
             Directory = Directory, PartCount = PartCount, Revision = Revision, TotalBytes = TotalBytes,
-            DownloadIds = new List<string>(DownloadIds), Attempts = new Dictionary<string, int>(Attempts),
+            DownloadAdmissionUnconfirmed = DownloadAdmissionUnconfirmed, DownloadIds = new List<string>(DownloadIds), Attempts = new Dictionary<string, int>(Attempts),
             UpdatedUtc = UpdatedUtc
         };
     }
@@ -122,7 +123,6 @@ namespace PaRuX.Services
         Task<AutoSetupFit> EstimateFitAsync(long totalBytes, CancellationToken ct);
         Task<ModelDownloadPlan> GetPlanAsync(string repoId, ModelQuantChoice choice, CancellationToken ct);
         /// <summary>True when every file of the plan is already in managed storage.</summary>
-        Task<bool> IsPlanInstalledAsync(ModelDownloadPlan plan, CancellationToken ct);
         /// <summary>Runs the existing licence review (ModelLicenseConsentPrompt) and, only if the user
         /// agrees, starts the pinned plan. Returns the download ids, or null when the user declined.</summary>
         Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice, CancellationToken ct);
@@ -561,15 +561,10 @@ namespace PaRuX.Services
             _state.Revision = plan.Revision;
             _state.TotalBytes = plan.TotalBytes;
 
-            if (await _host.IsPlanInstalledAsync(plan, ct).ConfigureAwait(false))
-            {
-                _state.DownloadIds.Clear();
-                Move(AutoSetupPhase.AssigningRoles, candidate.Model.Title + " is already downloaded. Assigning roles...");
-                return;
-            }
-
+            _state.DownloadAdmissionUnconfirmed = true;
             Move(AutoSetupPhase.SelectingModel, "Review the licence for " + candidate.Model.Title + " to start the download...");
             IReadOnlyList<string>? ids = await _host.ReviewLicenceAndStartAsync(plan, choice, ct).ConfigureAwait(false);
+            _state.DownloadAdmissionUnconfirmed = false;
             if (ids == null)
             {
                 _state.Phase = AutoSetupPhase.Cancelled;
@@ -579,7 +574,11 @@ namespace PaRuX.Services
             }
 
             if (ids.Count == 0)
-                throw new InvalidOperationException("The download did not start: Core returned no transfer.");
+            {
+                _state.DownloadIds.Clear();
+                Move(AutoSetupPhase.AssigningRoles, "The existing model set was verified. Assigning roles...");
+                return;
+            }
             _state.DownloadIds = ids.ToList();
             Move(AutoSetupPhase.Downloading, "Downloading " + candidate.Model.Title + "...");
         }
@@ -624,9 +623,9 @@ namespace PaRuX.Services
                         ? "The download " + failed.Status + "."
                         : failed.Error);
                 ModelDownloadStatus? unverified = mine.FirstOrDefault(s =>
-                    s.Status == "completed" && string.Equals(s.VerificationStatus, "failed", StringComparison.OrdinalIgnoreCase));
+                    s.Status == "completed" && !string.Equals(s.VerificationStatus, "verified", StringComparison.OrdinalIgnoreCase));
                 if (unverified != null)
-                    throw new InvalidOperationException("The downloaded file failed its integrity check and cannot be used.");
+                    throw new InvalidOperationException("The downloaded file has no confirmed publisher checksum and cannot be used in setup.");
 
                 if (mine.Count >= _state.DownloadIds.Count && mine.All(s => s.Status == "completed"))
                 {
@@ -676,7 +675,7 @@ namespace PaRuX.Services
             }
             if (failure != null) throw new InvalidOperationException(failure);
             _state.Phase = AutoSetupPhase.Ready;
-            _state.Message = "Verified: a local model answered the one-time code. PaRuX is ready.";
+            _state.Message = "Local Chat answered the one-time code. This checks basic Chat operation, not which runtime or model served the reply.";
             Persist();
         }
 
@@ -693,7 +692,9 @@ namespace PaRuX.Services
 
             _state.DownloadIds.Clear();
             _state.Phase = AutoSetupPhase.Cancelled;
-            _state.Message = "Automatic setup was cancelled. Nothing is marked ready. Start it again or use the manual steps.";
+            _state.Message = _state.DownloadAdmissionUnconfirmed
+                ? "Setup was cancelled before Core confirmed the download. Check Model Hub > Downloads before retrying. Nothing is marked ready."
+                : "Automatic setup was cancelled. Nothing is marked ready. Start it again or use the manual steps.";
             Persist();
         }
 

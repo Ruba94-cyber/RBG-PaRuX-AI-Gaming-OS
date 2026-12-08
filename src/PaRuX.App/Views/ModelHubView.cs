@@ -4784,6 +4784,7 @@ namespace PaRuX.Views
 
             ModelLicenseConsentPolicy.Decision licenseDecision =
                 ModelLicenseConsentPolicy.Evaluate(details?.License, detailsRetrieved);
+            int jobsStarted = 0;
             bool queued = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
                 XamlRoot,
                 repoId,
@@ -4793,7 +4794,7 @@ namespace PaRuX.Views
                 async (_, licenseEvidence) =>
                 {
                     SetBusy(true, "Starting " + plan.SetName + "…");
-                    await ModelDownloadClient.Current.StartDownloadPlanAsync(new ModelDownloadPlanRequest
+                    jobsStarted = (await ModelDownloadClient.Current.StartDownloadPlanAsync(new ModelDownloadPlanRequest
                     {
                         RepoId = repoId,
                         Quantization = choice.Quantization,
@@ -4802,7 +4803,7 @@ namespace PaRuX.Views
                         PartCount = choice.PartCount,
                         Revision = plan.Revision,
                         LicenseEvidence = licenseEvidence
-                    }, CancellationToken.None);
+                    }, CancellationToken.None)).Count;
                 });
             if (!queued)
             {
@@ -4810,7 +4811,9 @@ namespace PaRuX.Views
                 return;
             }
 
-            _status.Text = T("Queued the complete ", "Messo in coda l'intero set ") + plan.SetName + T(" set.", ".");
+            _status.Text = jobsStarted == 0
+                ? T("The existing set was verified. No download was needed.", "Il set esistente è stato verificato. Nessun download necessario.")
+                : T("Queued the missing files for ", "Messi in coda i file mancanti per ") + plan.SetName + ".";
             await RefreshAllAsync();
         }
 

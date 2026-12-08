@@ -3624,14 +3624,20 @@ app.MapGet("/api/v1/models/download-plan", async (string repoId, string? quantiz
     catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
 });
 
-app.MapPost("/api/v1/models/download-plan/start", async (ModelDownloadPlanRequest request, ModelDownloadService models, CancellationToken ct) =>
+// The explicit verified alias lets newer Desktop clients refuse older Core versions
+// instead of accidentally falling back to their checksum-optional plan start.
+foreach (string route in new[] { "/api/v1/models/download-plan/start", "/api/v1/models/download-plan/start-verified" })
 {
-    try { return Results.Ok(await models.StartModelDownloadPlanAsync(
-        request.RepoId, request.Quantization, request.LicenseEvidence, ct,
-        request.SetName, request.Revision, request.Directory, request.PartCount)); }
-    catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
-    catch (InvalidOperationException exception) { return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status409Conflict); }
-});
+    app.MapPost(route, async (ModelDownloadPlanRequest request, ModelDownloadService models, CancellationToken ct) =>
+    {
+        try { return Results.Ok(await models.StartModelDownloadPlanAsync(
+            request.RepoId, request.Quantization, request.LicenseEvidence, ct,
+            request.SetName, request.Revision, request.Directory, request.PartCount)); }
+        catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException)
+        { return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status409Conflict); }
+    });
+}
 
 // Incomplete split sets are listed here, not in /api/v1/models/library, so the library keeps offering
 // only models that can be loaded while the UI is still being taught to show the missing parts.
