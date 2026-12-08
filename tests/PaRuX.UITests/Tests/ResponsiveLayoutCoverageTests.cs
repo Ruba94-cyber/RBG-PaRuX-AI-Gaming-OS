@@ -156,6 +156,9 @@ public sealed class ResponsiveLayoutCoverageTests
                 var themeCombo = UiWait.ById(app.MainWindow, "Settings_Theme_ComboBox", ControlType.ComboBox);
                 var startupToggle = UiWait.ById(app.MainWindow, "Settings_Startup_Toggle", ControlType.Button);
 
+                // The previous size scrolled the page down to reach the startup switch; a resize keeps that offset, so return to
+                // the top (where the theme row lives) before checking it, as a user would.
+                ScrollPageToTop(themeCombo);
                 AssertInsideWindow(app.MainWindow, themeCombo, $"Settings theme combo at {label}");
                 // The General page scrolls (the accent picker sits above this row), so a short window legitimately has the row
                 // below the fold: scroll it into view the way a user (or a screen reader) would before checking its bounds.
@@ -521,6 +524,19 @@ public sealed class ResponsiveLayoutCoverageTests
                 try { scroll.SetScrollPercent(FlaUI.Core.Patterns.ScrollPatternConstants.NoScroll, percent); } catch { }
                 if (Visible(element)) return;
             }
+        }
+    }
+
+    /// <summary>Scrolls the nearest vertically scrollable ancestor of <paramref name="element"/> back to its top.</summary>
+    private static void ScrollPageToTop(AutomationElement element)
+    {
+        for (var parent = element.Parent; parent != null; parent = parent.Parent)
+        {
+            var scroll = parent.Patterns.Scroll.PatternOrDefault;
+            if (scroll == null || !scroll.VerticallyScrollable.ValueOrDefault) continue;
+            try { scroll.SetScrollPercent(FlaUI.Core.Patterns.ScrollPatternConstants.NoScroll, 0); } catch { }
+            UiWait.For(() => scroll.VerticalScrollPercent.ValueOrDefault <= 0.5, "Settings page scrolled to the top", TimeSpan.FromSeconds(3));
+            return;
         }
     }
 
