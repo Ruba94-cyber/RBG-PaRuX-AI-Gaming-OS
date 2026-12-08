@@ -50,7 +50,17 @@ public sealed partial class ChatView
                 return LocalGlbPreview.Read(bytes);
             });
             if (XamlRoot != null && !GamingManager.Current.IsActive && ReferenceEquals(owner, ChatSession.Current.Conversation))
-                await ShowPrintableViewportAsync(null, scene);
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = XamlRoot,
+                    Title = T("Inspect GLB", "Esamina GLB"),
+                    Content = LocalGlbPreviewPanel.Create(scene, T, "Chat_GLB_Local"),
+                    CloseButtonText = T("Done", "Fine"),
+                    DefaultButton = ContentDialogButton.Close
+                };
+                await dialog.ShowAsync();
+            }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException
             or InvalidOperationException or FormatException or OverflowException or System.Text.Json.JsonException
@@ -61,41 +71,37 @@ public sealed partial class ChatView
         }
     }
 
-    private async Task ShowPrintableViewportAsync(ChatMessage? message, PrintableStlViewport? openedGlb = null)
+    private async Task ShowPrintableViewportAsync(ChatMessage message)
     {
         ChatSession session = ChatSession.Current;
         Conversation owner = session.Conversation;
-        bool editable = openedGlb == null;
-        string? receipt = message?.PrintableStlSha256, recipe = message?.PrintableRecipeJson;
-        string actualSha = "";
+        if (session.IsBusy || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
+        ChatAttachment[] meshes = message.Attachments.Where(a => a.MediaType == "model/stl").Take(2).ToArray();
+        if (meshes.Length != 1) return;
+
+        string? receipt = message.PrintableStlSha256;
+        string? recipe = message.PrintableRecipeJson;
         PrintableStlViewport scene;
-        if (openedGlb != null) scene = openedGlb;
-        else
+        string actualSha;
+        try
         {
-            if (session.IsBusy || message == null || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
-            ChatAttachment[] meshes = message.Attachments.Where(a => a.MediaType == "model/stl").Take(2).ToArray();
-            if (meshes.Length != 1) return;
-            try
-            {
-                (scene, actualSha) = await Task.Run(() => ReadGeneratedViewport(meshes[0].LocalPath));
-            }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                ShowTransientStatus(T("This STL cannot be opened in the local preview.", "Impossibile aprire questo STL nell’anteprima locale."));
-                return;
-            }
+            (scene, actualSha) = await Task.Run(() => ReadGeneratedViewport(meshes[0].LocalPath));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            ShowTransientStatus(T("This STL cannot be opened in the local preview.", "Impossibile aprire questo STL nell’anteprima locale."));
+            return;
         }
 
         if (!ReferenceEquals(owner, session.Conversation) || XamlRoot == null
-            || (editable && (message == null || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)))) return;
+            || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
 
         const int width = 420, height = 288;
         var bitmap = new WriteableBitmap(width, height);
         var frame = new byte[width * height * 4];
         var image = new Image { Width = width, Height = height, Source = bitmap, Stretch = Stretch.Fill };
         AutomationProperties.SetAutomationId(image, "Chat_Printable_Viewport");
-        AutomationProperties.SetName(image, editable ? T("Interactive STL wireframe", "Anteprima STL interattiva a reticolo")
-            : T("Interactive GLB wireframe", "Anteprima GLB interattiva a reticolo"));
+        AutomationProperties.SetName(image, T("Interactive STL wireframe", "Anteprima STL interattiva a reticolo"));
         var viewport = new Viewbox { MaxWidth = width, MaxHeight = height, Stretch = Stretch.Uniform, Child = image };
         var yaw = SliderFor("Chat_Printable_Yaw", T("Rotation", "Rotazione"), -180, 180, 35, 1);
         var pitch = SliderFor("Chat_Printable_Pitch", T("Tilt", "Inclinazione"), -89, 89, 55, 1);
@@ -114,7 +120,7 @@ public sealed partial class ChatView
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         toolbar.Children.Add(reset);
         toolbar.Children.Add(top);
-        if (editable) toolbar.Children.Add(pick);
+        toolbar.Children.Add(pick);
 
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(viewport);
@@ -123,8 +129,7 @@ public sealed partial class ChatView
         content.Children.Add(yaw);
         content.Children.Add(pitch);
         content.Children.Add(zoom);
-        string size = editable ? FormattableString.Invariant($"{scene.SizeMm.X:0.#} × {scene.SizeMm.Y:0.#} × {scene.SizeMm.Z:0.#} mm")
-            : T("GLB geometry only", "Solo geometria GLB");
+        string size = FormattableString.Invariant($"{scene.SizeMm.X:0.#} × {scene.SizeMm.Y:0.#} × {scene.SizeMm.Z:0.#} mm");
         content.Children.Add(new TextBlock
         {
             Text = size + " · " + T("Drag to rotate. The local wireframe is for inspection; the original stays unchanged.",
@@ -134,10 +139,10 @@ public sealed partial class ChatView
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = editable ? T("Inspect and edit this STL", "Esamina e modifica questo STL") : T("Inspect GLB", "Esamina GLB"),
+            Title = T("Inspect and edit this STL", "Esamina e modifica questo STL"),
             Content = content,
-            PrimaryButtonText = editable ? T("Add a hole…", "Aggiungi un foro…") : "",
-            SecondaryButtonText = editable ? T("Make taller…", "Aumenta l’altezza…") : "",
+            PrimaryButtonText = T("Add a hole…", "Aggiungi un foro…"),
+            SecondaryButtonText = T("Make taller…", "Aumenta l’altezza…"),
             CloseButtonText = T("Done", "Fine"),
             DefaultButton = ContentDialogButton.Close
         };
@@ -215,7 +220,7 @@ public sealed partial class ChatView
         }
         finally { closed = true; }
 
-        if (!editable || message == null || !ReferenceEquals(owner, session.Conversation) || session.IsBusy
+        if (!ReferenceEquals(owner, session.Conversation) || session.IsBusy
             || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
         if (choice == ContentDialogResult.Primary)
         {

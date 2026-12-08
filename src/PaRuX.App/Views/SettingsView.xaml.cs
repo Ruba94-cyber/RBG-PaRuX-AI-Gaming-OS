@@ -5572,6 +5572,8 @@ namespace PaRuX.Views
             ThreedGenerateProgress.IsActive = true;
             ThreedGenerateProgress.Visibility = Visibility.Visible;
             ThreedResultText.Text = T("Generating locally (can take a few minutes)…", "Generazione in locale (può richiedere qualche minuto)…");
+            ThreedViewer.Children.Clear();
+            ThreedViewer.Visibility = Visibility.Collapsed;
             ThreedActionsPanel.Visibility = Visibility.Collapsed;
             try
             {
@@ -5595,65 +5597,26 @@ namespace PaRuX.Views
             }
         }
 
-        /// <summary>
-        /// Best-effort inline preview via WebView2 + the &lt;model-viewer&gt; web component, whose
-        /// script is fetched from a public CDN.
-        ///
-        /// That fetch is now gated on PaRuX's own Internet toggle. It previously ran
-        /// unconditionally: generating a 3D model reached out to unpkg.com even with Internet
-        /// switched off, which is exactly the consent gate InternetSettingsService exists to be -
-        /// and it told a third party that this user was using the 3D feature. The generation
-        /// itself is entirely local; only this optional preview ever needed the network.
-        ///
-        /// When the preview cannot be shown the reason is stated instead of the viewer silently
-        /// collapsing, because "nothing appeared" is indistinguishable from a failed generation.
-        /// Save and Open in Blender are unaffected and work fully offline either way.
-        /// </summary>
+        /// <summary>Renders bounded local GLB geometry without contacting a component host or asset URL.</summary>
         private async Task ShowThreedPreviewAsync(byte[] glbBytes)
         {
+            ThreedViewer.Children.Clear();
             ThreedViewer.Visibility = Visibility.Collapsed;
-
-            bool internetAllowed;
             try
             {
-                InternetStatus status = await InternetClient.Current.GetStatusAsync(CancellationToken.None);
-                internetAllowed = status.Enabled;
-            }
-            catch (Exception ex)
-            {
-                // Unable to read the toggle is not permission to ignore it.
-                Log.Write("3D preview: could not read the Internet setting, assuming off: " + ex.Message);
-                internetAllowed = false;
-            }
-
-            if (!internetAllowed)
-            {
-                ThreedResultText.Text = ThreedResultText.Text
-                    + T("\nThe model was generated locally. The inline 3D preview needs a web component ", "\nIl modello è stato generato in locale. L'anteprima 3D incorporata richiede un componente web ")
-                    + T("downloaded from the internet, which is currently switched off - use Save or ", "scaricato da Internet, che al momento è disattivato: usa Salva o ")
-                    + T("Open in Blender, which work offline.", "Apri in Blender, che funzionano offline.");
-                return;
-            }
-
-            try
-            {
-                await ThreedViewer.EnsureCoreWebView2Async();
-                string base64 = Convert.ToBase64String(glbBytes);
-                string html = "<!DOCTYPE html><html><head><meta charset='utf-8'>" +
-                    "<script type='module' src='https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js'></script>" +
-                    "<style>body{margin:0;background:#1a1a1a;}model-viewer{width:100%;height:100vh;}</style></head><body>" +
-                    "<model-viewer src='data:model/gltf-binary;base64," + base64 + "' camera-controls auto-rotate shadow-intensity='1'></model-viewer>" +
-                    "</body></html>";
-                ThreedViewer.NavigateToString(html);
-                ThreedViewer.Height = 320;
+                PrintableStlViewport scene = await Task.Run(() => LocalGlbPreview.Read(glbBytes));
+                if (!ReferenceEquals(glbBytes, _threedLastGlbBytes) || !IsLoaded || GamingManager.Current.IsActive) return;
+                ThreedViewer.Children.Add(LocalGlbPreviewPanel.Create(scene, T, "Settings_3D_Local"));
                 ThreedViewer.Visibility = Visibility.Visible;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+                or ArgumentException or FormatException or OverflowException or JsonException
+                or System.Runtime.InteropServices.COMException or NotSupportedException)
             {
-                Log.Write("3D preview failed (non-fatal, Save/Open in Blender still work): " + ex.Message);
-                ThreedViewer.Visibility = Visibility.Collapsed;
-                ThreedResultText.Text = ThreedResultText.Text
-                    + T("\nThe model was generated locally, but the inline 3D preview could not load.", "\nIl modello è stato generato in locale, ma l'anteprima 3D incorporata non si è potuta caricare.");
+                if (!ReferenceEquals(glbBytes, _threedLastGlbBytes)) return;
+                Log.Write("Local 3D preview unavailable: " + ex.GetType().Name);
+                ThreedResultText.Text += T("\nThe model was generated locally, but its geometry is outside this preview’s supported format or size. Save it or open it in Blender.",
+                    "\nIl modello è stato generato in locale, ma formato o dimensioni non sono supportati dall’anteprima. Salvalo o aprilo in Blender.");
             }
         }
 

@@ -2283,7 +2283,7 @@
                         <ProgressRing x:Name="ThreedGenerateProgress" IsActive="False" Visibility="Collapsed" HorizontalAlignment="Left" Width="20" Height="20" />
                         <TextBlock x:Name="ThreedResultText" Style="{StaticResource PaRuXCaptionTextStyle}" TextWrapping="Wrap" />
 
-                        <WebView2 x:Name="ThreedViewer" Height="0" Visibility="Collapsed" />
+                        <StackPanel x:Name="ThreedViewer" HorizontalAlignment="Left" Visibility="Collapsed" />
                         <StackPanel x:Name="ThreedActionsPanel" Orientation="Horizontal" Spacing="{StaticResource PaRuXSpaceS}" Visibility="Collapsed">
                             <Button Content="Save .glb…" loc:Loc.ItContent="Salva .glb…" Click="ThreedSave_Click" />
                             <Button x:Name="ThreedOpenBlenderButton" Content="Open in Blender" loc:Loc.ItContent="Apri in Blender" Click="ThreedOpenBlender_Click" />

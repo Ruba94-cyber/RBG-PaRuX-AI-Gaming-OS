@@ -1,3 +1,8 @@
+## 2026-12-08 — Remove the Settings 3D preview's Web component dependency
+
+- This commit (base `e55f1af`) puts the same native offline GLB wireframe in Settings and Chat. Settings no longer loads a WebView preview script or contacts a component host when previewing a generated GLB. The optional preview is geometry-only with explicit unsupported-format/size feedback; Save and Open in Blender remain available.
+- Linux Release xUnit: 64 passed, 0 failed, 0 skipped, including actual bounded GLB projection, URI refusal, native-holder/source contract and release contract. Four C# sources and Settings XAML parsed. Native Settings controls, playback/display, textured appearance and live local model generation are NOT RUN.
+
 ## 2026-12-08 — Inspect a local GLB directly from normal Chat
 
 - This commit (base `4ec61d6`) adds an explicit GLB picker that never attaches or sends the file. A bounded self-contained GLB uses the existing local decoder and an offline sampled wireframe with rotate, zoom, top view, reset and keyboard sliders. Network paths and linked assets are refused. This inspects geometry only: no textures, scene playback, geometry edit or original file replacement.

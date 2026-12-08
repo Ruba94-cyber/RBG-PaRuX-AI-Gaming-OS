@@ -35,6 +35,25 @@ public sealed class AdaptiveWorkspaceUiContractTests
     }
 
     [Fact]
+    public void Settings_GLB_has_a_native_local_preview_without_a_web_component()
+    {
+        XDocument doc = XDocument.Load(SourcePath("SettingsView.xaml"));
+        XNamespace ui = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var holder = Assert.Single(doc.Descendants(), element => (string?)element.Attribute(x + "Name") == "ThreedViewer");
+        Assert.Equal(ui + "StackPanel", holder.Name);
+        string code = File.ReadAllText(SourcePath("SettingsView.xaml.cs"));
+        int from = code.IndexOf("private async Task ShowThreedPreviewAsync", StringComparison.Ordinal);
+        int to = code.IndexOf("private async void ThreedSave_Click", StringComparison.Ordinal);
+        Assert.True(from >= 0 && to > from);
+        string preview = code[from..to];
+        Assert.Contains("LocalGlbPreview.Read(glbBytes)", preview, StringComparison.Ordinal);
+        Assert.Contains("LocalGlbPreviewPanel.Create", preview, StringComparison.Ordinal);
+        Assert.DoesNotContain("WebView", preview, StringComparison.Ordinal);
+        Assert.DoesNotContain("://", preview, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Settings_switches_category_without_eagerly_refreshing_hidden_panels()
     {
         string code = File.ReadAllText(SourcePath("SettingsView.xaml.cs"));
