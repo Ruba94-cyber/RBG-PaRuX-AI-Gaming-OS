@@ -191,6 +191,19 @@ public sealed class FirstModelAdvisorTests
     }
 
     [Fact]
+    public void A_small_below_floor_file_is_visible_but_never_preselected_for_setup()
+    {
+        ModelDiscoveryCandidate file = PublishedRow("fixture/llama-8b", 'a');
+        file.RepoFilePath = "llama-8b.Q2_K.gguf";
+        file.DeclaredSizeBytes = Gb;
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(file));
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal("Q2_K", candidate.Model.ChosenQuant);
+        Assert.Equal(0, candidate.Rank);
+        Assert.Null(advice.RecommendedId);
+    }
+
+    [Fact]
     public void Incomplete_or_ambiguous_newest_pins_do_not_fall_back_to_old_files_or_seeds()
     {
         var old = PublishedRow("fixture/llama-8b", 'a');

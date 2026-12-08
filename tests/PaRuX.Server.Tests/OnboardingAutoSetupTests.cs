@@ -750,6 +750,35 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public async Task Discovery_picker_does_not_substitute_a_different_or_ambiguous_quant()
+        {
+            FirstModelCandidate candidate = MakeAdvice("FitsOnGpu").Candidates[0];
+            candidate.Model.SourceKind = "discovered";
+            candidate.Model.ChosenQuant = "Q4_K_M";
+            candidate.LicenseStatus = "permissive";
+            ModelQuantChoice wrong = Choice("Q5_K_M", 4 * Gb);
+            ModelQuantChoice changed = Choice("Q4_K_M", 5 * Gb);
+            ModelQuantChoice exact = Choice("Q4_K_M", 4 * Gb);
+            static Task<AutoSetupFit> Fit(long _) => Task.FromResult(AutoSetupFit.Fits);
+
+            Assert.Null(await AutoSetupModelPicker.PickQuantAsync([wrong, changed], candidate, Fit));
+            Assert.Same(exact, await AutoSetupModelPicker.PickQuantAsync([wrong, exact], candidate, Fit));
+            Assert.Null(await AutoSetupModelPicker.PickQuantAsync([exact, Choice("Q4_K_M", 4 * Gb)], candidate, Fit));
+        }
+
+        [Fact]
+        public void Setup_uses_the_higher_core_rank_for_unpinned_equally_fitting_alternatives()
+        {
+            FirstModelAdvice advice = MakeAdvice("FitsOnGpu");
+            advice.RecommendedId = null;
+            FirstModelCandidate higher = MakeAdvice("FitsOnGpu").Candidates[0];
+            higher.Rank = 100;
+            higher.Model.HuggingFaceRepoId = "fixture/alternative";
+            advice.Candidates.Add(higher);
+            Assert.Same(higher, AutoSetupModelPicker.PickCandidate(advice));
+        }
+
+        [Fact]
         public void Picker_ExcludesUncensoredAndRuntimeBlockedCandidates()
         {
             FirstModelAdvice advice = MakeAdvice("FitsOnGpu");

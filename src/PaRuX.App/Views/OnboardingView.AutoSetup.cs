@@ -290,7 +290,7 @@ namespace PaRuX.Views
                 ModelSearchResult? repo = results.FirstOrDefault(r =>
                     string.Equals(r.RepoId, repoId, StringComparison.OrdinalIgnoreCase));
                 if (repo == null || repo.QuantChoices.Count == 0)
-                    throw new InvalidOperationException(repoId + " did not list any GGUF files. Choose a model in Model Hub instead.");
+                    return Array.Empty<ModelQuantChoice>();
                 // Search results carry no file sizes (Hugging Face never returns them from the list
                 // endpoint), so every choice is unsized. Fill them from the repository details, which is
                 // what the Model Hub does; without this the setup discards every choice and never picks a model.

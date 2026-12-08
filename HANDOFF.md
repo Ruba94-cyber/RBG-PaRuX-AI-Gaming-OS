@@ -1,3 +1,8 @@
+## 2026-12-08 — Keep the exact eligible quantization in automatic first setup
+
+- This commit (base `7672cc3`) lets automatic setup review only the unique complete set at the hardware advisor's chosen public quantization and size; mismatches stay unselected. Eligible alternatives of the same fit use the higher Core rank and the usual immutable publisher plan still follows. The Core keeps small below-floor display variants available to manual review but no longer ranks them for automatic setup; the floor is the existing quantization policy, not a new speed or quality measurement.
+- Offline setup remains local and its browse button is labeled accordingly. Linux Release xUnit final suite: 163 passed, 0 failed, 0 skipped. The three App files passed Roslyn syntax checking. Native first setup, exact reviewed transfer and runtime start on the reference PC remain NOT RUN.
+
 ## 2026-12-08 — Preserve publisher LFS SHA-256 through verified GGUF plans
 
 - This commit (base `685202a`) carries the current Hugging Face LFS `sha256` into every reviewed GGUF plan member, while still accepting the legacy `oid`. It refuses a different repository identity and makes conflicting digest or length evidence unusable without silently choosing another file. Existing complete-set, immutable revision, publisher checksum and licence checks remain required before any transfer.

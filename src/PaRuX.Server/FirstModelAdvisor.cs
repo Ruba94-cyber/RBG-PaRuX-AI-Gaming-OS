@@ -420,7 +420,7 @@ public static class FirstModelAdvisor
         bool isLocalFile,
         FirstModelAdvisorContext? context)
     {
-        model = ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride);
+        model = ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride, out bool floorAdmitted);
         double runtimeMemoryFactor = RuntimeMemoryFactorFor(model);
         ModelSuitability suitability = Classify(
             ResidentBytes(model, ram), vram, ram, runtimeMemoryFactor, sharedMemoryPrimary, usableSystemRamOverride);
@@ -442,6 +442,11 @@ public static class FirstModelAdvisor
 
         int rank = RankOf(suitability, model);
         if (diskStatus is "not_enough_space" or "quota_exceeded") rank = Math.Min(rank, 50);
+        if (context?.DiscoveryFirst == true && model.SourceKind == "discovered" && !floorAdmitted)
+        {
+            rank = 0;
+            reason += " No listed quantization fits at the automatic quality floor; this is a manual review only.";
+        }
 
         var candidate = new FirstModelCandidate
         {
@@ -1113,8 +1118,13 @@ public static class FirstModelAdvisor
     /// variants, or when nothing fits at the quality floor, the entry is judged exactly as before (smallest variant when nothing fits).
     /// </summary>
     internal static RecommendedModel ChooseQuantForThisPc(
-        RecommendedModel model, long vram, long ram, bool sharedMemoryPrimary, long? usableSystemRamOverride)
+        RecommendedModel model, long vram, long ram, bool sharedMemoryPrimary, long? usableSystemRamOverride) =>
+        ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride, out _);
+
+    private static RecommendedModel ChooseQuantForThisPc(
+        RecommendedModel model, long vram, long ram, bool sharedMemoryPrimary, long? usableSystemRamOverride, out bool floorAdmitted)
     {
+        floorAdmitted = false;
         if (model.QuantVariants is not { Count: > 0 } variants) return model;
 
         long usableRam = usableSystemRamOverride ?? RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ram);
@@ -1131,10 +1141,11 @@ public static class FirstModelAdvisor
         QuantDecision decision = QuantLadderPolicy.Decide(candidates, budget, QuantTask.General, null,
             model.MixtureOfExperts || MixtureOfExpertsNaming.LooksLike(model.HuggingFaceRepoId) ? QuantModelKind.MixtureOfExperts : QuantModelKind.Dense);
 
-        RecommendedModelQuantVariant chosen = decision.Selected is not null && int.TryParse(decision.Selected.Id, out int index)
-            ? variants[index]
-            : variants.OrderBy(v => v.TotalBytes).First();
-        string basis = decision.Selected is not null
+        int index = -1;
+        floorAdmitted = decision.Selected is not null && int.TryParse(decision.Selected.Id, out index)
+            && index >= 0 && index < variants.Count;
+        RecommendedModelQuantVariant chosen = floorAdmitted ? variants[index] : variants.OrderBy(v => v.TotalBytes).First();
+        string basis = floorAdmitted
             ? "chosen for this PC from the repository's files"
             : "no file fits this PC at the quality floor; the smallest is shown";
         RecommendedModel sized = model.Clone();

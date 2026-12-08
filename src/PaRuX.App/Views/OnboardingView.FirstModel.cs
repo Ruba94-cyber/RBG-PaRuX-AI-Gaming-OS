@@ -257,9 +257,11 @@ namespace PaRuX.Views
                 if (FirstModelInstallButton != null)
                     FirstModelInstallButton.Content = selected.IsInstalled
                         ? T("Choose a local Chat model", "Scegli un modello locale per Chat")
-                        : selectedIsRecommended
-                            ? T("Get the recommended model", "Scarica il modello consigliato")
-                            : T("Open selected model in Model Hub", "Apri il modello selezionato nel Model Hub");
+                        : advice.OfflineMode
+                            ? T("Browse local models", "Sfoglia i modelli locali")
+                            : selectedIsRecommended
+                                ? T("Get the recommended model", "Scarica il modello consigliato")
+                                : T("Open selected model in Model Hub", "Apri il modello selezionato nel Model Hub");
             }
             else
             {

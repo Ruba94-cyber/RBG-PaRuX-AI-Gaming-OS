@@ -205,14 +205,16 @@ namespace PaRuX.Services
         public static IReadOnlyList<FirstModelCandidate> RankedCandidates(FirstModelAdvice? advice)
         {
             if (advice == null || advice.OfflineMode) return Array.Empty<FirstModelCandidate>();
-            var eligible = advice.Candidates.Where(c =>
-                    c.Suitability is "FitsOnGpu" or "SplitWithRam" or "CpuOnly"
-                    && !string.IsNullOrWhiteSpace(c.Model.HuggingFaceRepoId)
-                    && c.Model.ContentProfileId == ModelContentProfileIds.Standard
-                    && (c.Model.CapabilityIds.Count == 0 || c.Model.CapabilityIds.Contains(ModelCapabilityIds.GeneralChat))
-                    && c.RuntimeRequirementState is null or "Satisfied")
+            var ordered = advice.Candidates.Where(candidate =>
+                    FirstModelStarterEligibility.CanRecommend(candidate)
+                    && !candidate.IsInstalled && !candidate.Model.IsGated
+                    && !string.IsNullOrWhiteSpace(candidate.Model.HuggingFaceRepoId)
+                    && candidate.BackendAvailability is "ready" or "installable"
+                    && candidate.RuntimeRequirementState is null or "Satisfied"
+                    && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")
+                    && (candidate.Model.SourceKind != "discovered" || candidate.LicenseStatus == "permissive"))
+                .OrderBy(candidate => TierOf(candidate.Suitability)).ThenByDescending(candidate => candidate.Rank)
                 .ToList();
-            var ordered = eligible.OrderBy(c => TierOf(c.Suitability)).ThenBy(c => c.Rank).ToList();
             FirstModelCandidate? recommended = ordered.FirstOrDefault(c => c.Model.Id == advice.RecommendedId);
             if (recommended != null)
             {
@@ -234,6 +236,21 @@ namespace PaRuX.Services
             IEnumerable<ModelQuantChoice> choices, FirstModelCandidate candidate,
             Func<long, Task<AutoSetupFit>> estimateFit)
         {
+            if (candidate.Model.SourceKind == "discovered")
+            {
+                ModelQuantChoice[] exact = choices.Where(choice => choice.Complete && choice.SizeBytes > 0
+                    && !string.IsNullOrWhiteSpace(candidate.Model.ChosenQuant)
+                    && string.Equals(choice.Quantization, candidate.Model.ChosenQuant, StringComparison.OrdinalIgnoreCase)
+                    && choice.SizeBytes == candidate.Model.EstimatedSizeBytes).Take(2).ToArray();
+                if (exact.Length != 1) return null;
+                AutoSetupFit estimate = await estimateFit(exact[0].SizeBytes).ConfigureAwait(false);
+                // The Core's current exact CPU/offload fit can be tighter than the
+                // desktop estimator, which does not know the resident byte discount.
+                bool acceptable = estimate is AutoSetupFit.Fits or AutoSetupFit.Tight
+                    || (estimate == AutoSetupFit.TooBig && candidate.Suitability is "CpuOnly" or "SplitWithRam");
+                return acceptable ? exact[0] : null;
+            }
+
             var scored = new List<(ModelQuantChoice Choice, int Tier)>();
             foreach (ModelQuantChoice choice in choices)
             {
