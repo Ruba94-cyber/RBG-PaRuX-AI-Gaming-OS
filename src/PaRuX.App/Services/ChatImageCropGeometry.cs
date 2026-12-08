@@ -1,0 +1,41 @@
+using System;
+
+namespace PaRuX.Services;
+
+internal readonly record struct ChatImageCropBounds(int X, int Y, int Width, int Height);
+
+internal static class ChatImageCropGeometry
+{
+    internal const int MaximumPixels = 12_000_000;
+
+    internal static bool IsSupportedSize(int width, int height) =>
+        width is > 0 and <= 8192 && height is > 0 and <= 8192 && (long)width * height <= MaximumPixels;
+
+    internal static ChatImageCropBounds? Map(int width, int height, int previewWidth, int previewHeight,
+        double x0, double y0, double x1, double y1)
+    {
+        if (!IsSupportedSize(width, height) || previewWidth <= 0 || previewHeight <= 0
+            || !double.IsFinite(x0) || !double.IsFinite(y0) || !double.IsFinite(x1) || !double.IsFinite(y1))
+            return null;
+        double left = Math.Clamp(Math.Min(x0, x1), 0, previewWidth) * width / previewWidth;
+        double right = Math.Clamp(Math.Max(x0, x1), 0, previewWidth) * width / previewWidth;
+        double top = Math.Clamp(Math.Min(y0, y1), 0, previewHeight) * height / previewHeight;
+        double bottom = Math.Clamp(Math.Max(y0, y1), 0, previewHeight) * height / previewHeight;
+        if (right - left < 1 || bottom - top < 1) return null;
+        int x = (int)Math.Floor(left), y = (int)Math.Floor(top);
+        return new(x, y, (int)Math.Ceiling(right) - x, (int)Math.Ceiling(bottom) - y);
+    }
+
+    internal static byte[] CopyBgra(byte[] pixels, int width, int height, ChatImageCropBounds area)
+    {
+        if (!IsSupportedSize(width, height) || pixels.Length != width * height * 4
+            || area.X < 0 || area.Y < 0 || area.Width <= 0 || area.Height <= 0
+            || area.Width > width - area.X || area.Height > height - area.Y)
+            throw new ArgumentException("The selected area is outside the source image.");
+        int stride = area.Width * 4;
+        byte[] cropped = new byte[stride * area.Height];
+        for (int row = 0; row < area.Height; row++)
+            Buffer.BlockCopy(pixels, ((area.Y + row) * width + area.X) * 4, cropped, row * stride, stride);
+        return cropped;
+    }
+}

@@ -1,3 +1,8 @@
+## 2026-12-08 — Crop a local image as a new copy in the same Chat
+
+- This commit (base `276c481`) adds a drag rectangle to the local PNG/JPEG Chat viewer. Its visible preview and region mapping use the same decoded orientation. On explicit save, only the selected source pixels are encoded into a new PNG, then committed to the originating non-incognito conversation if the source and ownership still match. No inference, network transfer or replacement of the original is involved. Limits bound the file, decode dimensions and pixel count; redirected sources are refused.
+- Linux Release xUnit: 114 passed, 0 failed, 0 skipped. The managed tests cover reverse drag, exact pixel/row selection, invalid ranges, source immutability and neighboring inpaint, Chat character and viewport regressions. Four App sources passed Roslyn syntax checking. Native pointer, Windows bitmap decode/encode and same-chat appearance remain NOT RUN. AI mask editing and video controls remain open.
+
 ## 2026-12-08 — Pick the hole center directly in the STL preview
 
 - This commit (base `3cfd396`) records the SHA-256 of newly saved generated STL bytes beside the same-chat geometry recipe. A matching preview can enter top-view picking, map a click or touch to explicit X/Y at the current zoom, and review the position and diameter through the existing guarded edit before generating a new STL. An older or externally changed file cannot authorize point picking; the ordinary coordinate entry remains available for an editable recipe. The original is never overwritten.

@@ -1736,7 +1736,9 @@ namespace PaRuX.Views
                 return;
             }
 
-            List<ChatAttachment> images = ChatSession.Current.Conversation.Messages
+            Conversation cropOwner = ChatSession.Current.Conversation;
+            ChatAttachment? cropSource = null;
+            List<ChatAttachment> images = cropOwner.Messages
                 .Where(m => m.Attachments != null)
                 .SelectMany(m => m.Attachments)
                 .Where(a => a.MediaType != null
@@ -1807,6 +1809,9 @@ namespace PaRuX.Views
             fileRow.Children.Add(external);
             fileRow.Children.Add(folder);
             fileRow.Children.Add(pinCharacter);
+            var crop = new Button { Content = T("Crop copy…", "Ritaglia copia…") };
+            AutomationProperties.SetAutomationId(crop, "Chat_ImageViewer_CropCopy");
+            fileRow.Children.Add(crop);
             toolbar.Children.Add(navigationRow);
             toolbar.Children.Add(fileRow);
 
@@ -1825,6 +1830,7 @@ namespace PaRuX.Views
                 viewerImage.Stretch = Stretch.Uniform;
                 scroll.ChangeView(null, null, 1.0f, true);
                 caption.Text = current.FileName + "   ·   " + (index + 1) + " / " + images.Count;
+                crop.IsEnabled = IsChatCropSource(current) && ChatSession.Current.CanEditLocalImage(cropOwner, current);
                 previous.IsEnabled = index > 0;
                 next.IsEnabled = index < images.Count - 1;
             };
@@ -1865,7 +1871,18 @@ namespace PaRuX.Views
                 }
                 finally { pinCharacter.IsEnabled = true; }
             };
-            try { await dialog.ShowAsync(); }
+            crop.Click += (_, _) =>
+            {
+                ChatAttachment current = images[index];
+                if (!ChatSession.Current.CanEditLocalImage(cropOwner, current) || !IsChatCropSource(current)) return;
+                cropSource = current;
+                dialog.Hide();
+            };
+            try
+            {
+                await dialog.ShowAsync();
+                if (cropSource != null) await ShowChatImageCropAsync(cropOwner, cropSource);
+            }
             catch (Exception ex)
             {
                 Log.Write("Image viewer failed: " + ex.Message);
