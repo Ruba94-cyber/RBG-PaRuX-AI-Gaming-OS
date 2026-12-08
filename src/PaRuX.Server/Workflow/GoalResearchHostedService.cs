@@ -123,7 +123,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
             cancellation.CancelAfter(TimeSpan.FromMinutes(12));
             var draft = await _drafts!.RunAsync(recipe, result, ct, () => CheckAvailable(run, cancellation)).ConfigureAwait(false);
             CheckAvailable(run, cancellation);
-            if (_design is not null && draft.Draft is { } body && GoalResearchObjects.Wanted(recipe.PrivateGoal))
+            if (!recipe.IsSocial && _design is not null && draft.Draft is { } body && GoalResearchObjects.Wanted(recipe.PrivateGoal))
             {
                 // Printable files take minutes each; running out of that time keeps the ideas and the files already made.
                 cancellation.CancelAfter(GoalResearchObjects.Budget + TimeSpan.FromMinutes(2));

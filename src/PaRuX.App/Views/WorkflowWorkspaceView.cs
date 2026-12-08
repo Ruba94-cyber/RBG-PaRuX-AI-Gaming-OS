@@ -203,8 +203,18 @@ namespace PaRuX.Views
                 Minimum = 1, Maximum = 10, Value = 5, IsEnabled = false,
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
             };
-            localDraft.Checked += (_, _) => maximumIdeas.IsEnabled = true;
-            localDraft.Unchecked += (_, _) => maximumIdeas.IsEnabled = false;
+            var socialPost = new CheckBox
+            {
+                Content = new TextBlock
+                {
+                    Text = T("Draft social posts for review only (no publication)", "Prepara post social da rivedere (nessuna pubblicazione)"),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(socialPost, "Workflows_PublicSearch_SocialDraft");
+            localDraft.Checked += (_, _) => { maximumIdeas.IsEnabled = true; socialPost.IsEnabled = true; };
+            localDraft.Unchecked += (_, _) => { maximumIdeas.IsEnabled = false; socialPost.IsChecked = false; socialPost.IsEnabled = false; };
             AutomationProperties.SetAutomationId(localDraft, "Workflows_PublicSearch_LocalDraft");
             AutomationProperties.SetAutomationId(maximumIdeas, "Workflows_PublicSearch_MaximumIdeas");
             AutomationProperties.SetAutomationId(interval, "Workflows_PublicSearch_Interval");
@@ -229,6 +239,7 @@ namespace PaRuX.Views
             });
             panel.Children.Add(localDraft);
             panel.Children.Add(maximumIdeas);
+            panel.Children.Add(socialPost);
             panel.Children.Add(new TextBlock
             {
                 Text = T("New drafts use only sources with a declared publication date within 30 days of retrieval. Older or undated pages remain available in the source collection.",
@@ -282,9 +293,23 @@ namespace PaRuX.Views
                             _status.Text = T("Choose 1 to 10 ideas.", "Scegli da 1 a 10 proposte.");
                             return;
                         }
-                        approved = await WorkflowClient.Current.SaveGoalResearchDraftApprovalAsync(
-                            new(scope, (int)interval.Value, ConfirmStandingScope: true, PrivateGoal: privateGoal,
-                                MaximumIdeas: (int)maximumIdeas.Value, ConfirmLocalDraft: true), deadline.Token);
+                        var draftRequest = new ApproveGoalResearchDraftRequest(scope, (int)interval.Value,
+                            ConfirmStandingScope: true, PrivateGoal: privateGoal, MaximumIdeas: (int)maximumIdeas.Value,
+                            ConfirmLocalDraft: true, OutputFormat: socialPost.IsChecked == true
+                                ? ApproveGoalResearchDraftRequest.SocialPostFormat : null);
+                        approved = await WorkflowClient.Current.SaveGoalResearchDraftApprovalAsync(draftRequest, deadline.Token);
+                        if (draftRequest.OutputFormat is not null)
+                        {
+                            var saved = await WorkflowClient.Current.GetGoalResearchScheduleAsync(approved.Revision, deadline.Token);
+                            if (saved.OwnerDraft is not { } recipe || recipe.OutputFormat != draftRequest.OutputFormat
+                                || recipe.PrivateGoal != draftRequest.PrivateGoal || recipe.MaximumIdeas != draftRequest.MaximumIdeas
+                                || saved.Overview.Approval.Revision != approved.Revision)
+                            {
+                                _status.Text = T("The saved social format could not be verified. No schedule was changed.",
+                                    "Impossibile verificare il formato social salvato. Nessuna pianificazione modificata.");
+                                return;
+                            }
+                        }
                     }
                     else
                     {
@@ -469,8 +494,11 @@ namespace PaRuX.Views
                 if (details.OwnerDraft is { } recipe)
                 {
                     Add(T("Private goal: ", "Obiettivo privato: ") + recipe.PrivateGoal);
-                    Add(T($"Local draft with up to {recipe.MaximumIdeas} ideas.",
-                        $"Bozza locale con un massimo di {recipe.MaximumIdeas} proposte."));
+                    Add(recipe.OutputFormat == ApproveGoalResearchDraftRequest.SocialPostFormat
+                        ? T($"Up to {recipe.MaximumIdeas} local social-post drafts for review only. Never published by this workflow.",
+                            $"Fino a {recipe.MaximumIdeas} bozze social locali da rivedere. Questo workflow non le pubblica.")
+                        : T($"Local draft with up to {recipe.MaximumIdeas} ideas.",
+                            $"Bozza locale con un massimo di {recipe.MaximumIdeas} proposte."));
                 }
                 if (overview.NextDueUtc is { } due)
                     Add(T("Next eligible run: ", "Prossima esecuzione prevista: ") + due.ToLocalTime().ToString("g"));
@@ -597,6 +625,13 @@ namespace PaRuX.Views
                 Minimum = 1, Maximum = 10, Value = recipe.MaximumIdeas,
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
             };
+            var socialPost = new CheckBox
+            {
+                IsChecked = recipe.OutputFormat == ApproveGoalResearchDraftRequest.SocialPostFormat,
+                Content = T("Social post drafts (review only)", "Bozze per post social (solo revisione)")
+            };
+            AutomationProperties.SetAutomationId(socialPost, "Workflows_ResearchDraftRevision_SocialDraft");
+            string? Format() => socialPost.IsChecked == true ? ApproveGoalResearchDraftRequest.SocialPostFormat : null;
             var confirm = new CheckBox
             {
                 Content = new TextBlock
@@ -627,6 +662,7 @@ namespace PaRuX.Views
             });
             editor.Children.Add(goal);
             editor.Children.Add(maximumIdeas);
+            editor.Children.Add(socialPost);
             editor.Children.Add(confirm);
             var prompt = new ContentDialog
             {
@@ -642,10 +678,12 @@ namespace PaRuX.Views
                 && goal.Text.Length <= ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters
                 && double.IsFinite(maximumIdeas.Value) && maximumIdeas.Value is >= 1 and <= 10
                 && maximumIdeas.Value == Math.Truncate(maximumIdeas.Value)
-                && (goal.Text != recipe.PrivateGoal || maximumIdeas.Value != recipe.MaximumIdeas);
+                && (goal.Text != recipe.PrivateGoal || maximumIdeas.Value != recipe.MaximumIdeas || Format() != recipe.OutputFormat);
             void UpdateSave() => prompt.IsPrimaryButtonEnabled = CanSave();
             goal.TextChanged += (_, _) => UpdateSave();
             maximumIdeas.ValueChanged += (_, _) => UpdateSave();
+            socialPost.Checked += (_, _) => UpdateSave();
+            socialPost.Unchecked += (_, _) => UpdateSave();
             confirm.Checked += (_, _) => UpdateSave();
             confirm.Unchecked += (_, _) => UpdateSave();
             if (await prompt.ShowAsync() != ContentDialogResult.Primary || !CanSave()) return;
@@ -657,7 +695,7 @@ namespace PaRuX.Views
                 // only: it cannot enable, share, stop, replace or run any schedule.
                 var request = new ApproveGoalResearchDraftRequest(approval.Scope, approval.IntervalMinutes,
                     ConfirmStandingScope: true, PrivateGoal: goal.Text, MaximumIdeas: (int)maximumIdeas.Value,
-                    ConfirmLocalDraft: true);
+                    ConfirmLocalDraft: true, OutputFormat: Format());
                 var saved = await WorkflowClient.Current.CreateGoalResearchDraftRevisionAsync(request, deadline.Token);
                 if (!IsResearchDigest(saved.Revision) || saved.Revision == approval.Revision
                     || !MatchesReviewedScope(saved, approval))
@@ -668,7 +706,8 @@ namespace PaRuX.Views
                     || created.Overview.Enabled || created.Overview.Running || created.Overview.NextDueUtc != null
                     || created.Overview.LastOutcome != null || created.LastCollection != null
                     || !created.Overview.LocalDraft || created.OwnerDraft is not { LastDraft: null } savedRecipe
-                    || savedRecipe.PrivateGoal != request.PrivateGoal || savedRecipe.MaximumIdeas != request.MaximumIdeas)
+                    || savedRecipe.PrivateGoal != request.PrivateGoal || savedRecipe.MaximumIdeas != request.MaximumIdeas
+                    || savedRecipe.OutputFormat != request.OutputFormat)
                     throw new InvalidOperationException();
                 var grant = await WorkflowClient.Current.GetGoalResearchPhoneGrantAsync(saved.Revision, deadline.Token);
                 if (grant.DeviceId != null || grant.SharesDraft) throw new InvalidOperationException();
@@ -707,7 +746,16 @@ namespace PaRuX.Views
             bool printing = ideas.Any(idea => idea.StlPath is not null);
             foreach (var idea in ideas)
             {
-                add(idea.Idea + "\n" + T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
+                if (idea.SocialPost is { } post)
+                {
+                    add(T("Suggested copy only. Not a verified trend; nothing was published.",
+                        "Solo una proposta di testo. Non è una tendenza verificata; non è stato pubblicato nulla."));
+                    add(T("Hook: ", "Apertura: ") + post.Hook + "\n"
+                        + T("Body: ", "Testo: ") + post.Body + "\n"
+                        + T("Call to action: ", "Invito all’azione: ") + post.CallToAction);
+                    add(T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
+                }
+                else add(idea.Idea + "\n" + T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
                 if (idea.StlPath is { } stl)
                     add(T("Printable STL (check it in your slicer first): ", "STL stampabile (controllalo prima nello slicer): ") + stl);
                 else if (printing)

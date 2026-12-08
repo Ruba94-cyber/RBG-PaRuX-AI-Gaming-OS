@@ -1,6 +1,7 @@
 using PaRuX.Contracts;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PaRuX.Server.Workflow;
 
@@ -178,6 +179,8 @@ internal sealed class GoalResearchApprovalStore
 
     internal static GoalResearchDraftRecipe ValidateRecipe(GoalResearchDraftRecipe? recipe)
     {
+        if (recipe is { OutputFormat: not (null or ApproveGoalResearchDraftRequest.SocialPostFormat) })
+            throw new InvalidGoalResearchRequestException("Choose ideas or a local social-post draft.");
         if (recipe is null || recipe.Version != GoalResearchDraftRecipe.CurrentVersion
             || string.IsNullOrWhiteSpace(recipe.PrivateGoal) || recipe.PrivateGoal.Length > ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters
             || recipe.MaximumIdeas is < 1 or > 10
@@ -207,7 +210,9 @@ internal sealed class GoalResearchApprovalStore
 }
 
 /// <summary>Private input for a fixed read-only local drafting flow. It cannot grant permissions.</summary>
-internal sealed record GoalResearchDraftRecipe(int Version, string PrivateGoal, int MaximumIdeas)
+internal sealed record GoalResearchDraftRecipe(int Version, string PrivateGoal, int MaximumIdeas,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OutputFormat = null)
 {
     internal const int CurrentVersion = 1;
+    internal bool IsSocial => OutputFormat == ApproveGoalResearchDraftRequest.SocialPostFormat;
 }

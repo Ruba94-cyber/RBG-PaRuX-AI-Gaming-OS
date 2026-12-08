@@ -83,6 +83,33 @@ public sealed class GoalResearchApprovalStoreTests : IDisposable
         Assert.Equal(4, Directory.GetFiles(_root, "*.json").Length);
     }
 
+    [Fact]
+    public void Social_format_is_private_explicit_and_versioned_without_changing_legacy_digest()
+    {
+        GoalResearchApprovalStore store = new(_root);
+        var request = new ApproveGoalResearchScopeRequest(new("public trends", ["one.example.com"], 2), 60, true);
+        var legacy = new GoalResearchDraftRecipe(1, "Private goal", 3);
+        var previous = store.ApproveDraft(request, legacy, true);
+        var legacyBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Version = 2,
+            Scope = request.Scope,
+            IntervalMinutes = request.IntervalMinutes,
+            Recipe = new { legacy.Version, legacy.PrivateGoal, legacy.MaximumIdeas }
+        });
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(legacyBytes)).ToLowerInvariant(),
+            previous.Revision);
+        var social = legacy with { OutputFormat = ApproveGoalResearchDraftRequest.SocialPostFormat };
+        var saved = store.ApproveDraft(request, social, true);
+        Assert.NotEqual(previous.Revision, saved.Revision);
+        GoalResearchApprovalStore restarted = new(_root);
+        Assert.Equal(legacy, restarted.ReadDraftRecipe(previous.Revision));
+        Assert.Equal(social, restarted.ReadDraftRecipe(saved.Revision));
+        Assert.DoesNotContain("social-post", System.Text.Json.JsonSerializer.Serialize(restarted.Read(saved.Revision)));
+        Assert.Throws<InvalidGoalResearchRequestException>(() =>
+            store.ApproveDraft(request, legacy with { OutputFormat = "publish" }, true));
+    }
+
     [Theory]
     [InlineData(true, false, 1, 10)]
     [InlineData(false, true, 1, 10)]

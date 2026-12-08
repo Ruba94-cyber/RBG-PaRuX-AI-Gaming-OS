@@ -1,3 +1,8 @@
+## 2026-12-08 — Add optional local social-post drafts without publishing
+
+- This commit (base `7de5614`) lets the desktop owner choose a social draft format for an approved private-goal revision. Local stages produce a short hook, body and call to action, with exact cited evidence and explicit uncertainty. The text is a suggestion, not proof of popularity. Existing approval identities are preserved; the new format is bound into its own revision and verified on readback before enabling it. This adds no host, posting, schedule activation on save or external write permission. Already approved phone sharing receives the previous bounded text shape.
+- Linux Release xUnit: 179 passed, 0 failed, 0 skipped. The App view passed Roslyn syntax checking. Native WinUI, a real local drafting model, live source collection and paired phone display remain NOT RUN.
+
 ## 2026-12-08 — Edit generic immutable workflow steps without JSON
 
 - This commit (base `8e38521`) replaces the generic desktop new/revise JSON box with structured cards for name, goal, existing role and earlier-step dependencies. Removing a referenced step requires clearing its dependency links; retained links stay attached after indexes shift. Dependency controls are created only when opened. Saving a new version cannot run it, change a research schedule or publish. Unconfirmed saves require a refreshed list before retry.

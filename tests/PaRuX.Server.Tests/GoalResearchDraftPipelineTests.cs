@@ -83,6 +83,54 @@ public sealed class GoalResearchDraftPipelineTests
         Assert.Equal(2, calls);
     }
 
+    [Fact]
+    public async Task Social_draft_keeps_exact_source_and_matches_legacy_phone_text_projection()
+    {
+        var recipe = Recipe with { OutputFormat = ApproveGoalResearchDraftRequest.SocialPostFormat };
+        const string output = """[{"hook":"Looking for lighter mounts?","body":"A museum tested lightweight replica mounts.","callToAction":"What would you compare?","uncertainty":"The report does not measure popularity.","evidence":[1]}]""";
+        var pipeline = new GoalResearchDraftPipeline((stage, _, instruction, prompt, _) =>
+        {
+            if (stage == GoalResearchStage.SynthesizeDraft)
+            {
+                Assert.Contains("never claim popularity", instruction);
+                Assert.Contains("Do not publish", instruction);
+                Assert.Contains(Passage, prompt);
+            }
+            return Task.FromResult<GoalResearchStageOutput?>(
+                new(stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : output, "model.gguf", "standard", false));
+        });
+
+        var result = await pipeline.RunAsync(recipe, Collection, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        var saved = result.Draft!;
+        Assert.True(GoalResearchDraftPipeline.IsValidDraftReceipt(saved, recipe, Collection));
+        Assert.False(GoalResearchDraftPipeline.IsValidDraftReceipt(saved, Recipe, Collection));
+        Assert.Equal(Passage, Assert.Single(saved.Evidence).Quote);
+        var idea = Assert.Single(saved.Ideas);
+        Assert.Equal("What would you compare?", idea.SocialPost!.CallToAction);
+        Assert.Equal(idea.SocialPost.Hook + "\n" + idea.SocialPost.Body + "\n" + idea.SocialPost.CallToAction, idea.Idea);
+        Assert.False(GoalResearchDraftPipeline.IsValidDraftReceipt(saved with
+        {
+            Ideas = [idea with { Idea = "Changed text" }]
+        }, recipe, Collection));
+    }
+
+    [Theory]
+    [InlineData("""[{"hook":"Hook","body":"Body","callToAction":"Question?","uncertainty":"Unknown","evidence":[2]}]""")]
+    [InlineData("""[{"hook":"Hook","body":"Body","callToAction":"Visit https://example.com","uncertainty":"Unknown","evidence":[1]}]""")]
+    [InlineData("""[{"hook":"Hook","body":"Body","callToAction":"Ask","uncertainty":"Unknown","evidence":[1],"publish":true}]""")]
+    [InlineData("""[{"hook":"Hook","body":"Body","uncertainty":"Unknown","evidence":[1]}]""")]
+    [InlineData(ValidIdea)]
+    public async Task Social_draft_refuses_other_shapes_or_invented_citations(string output)
+    {
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(
+            new(stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : output, "model.gguf", "standard", false)));
+        var result = await pipeline.RunAsync(Recipe with { OutputFormat = ApproveGoalResearchDraftRequest.SocialPostFormat },
+            Collection, default);
+        Assert.Equal(GoalResearchDraftOutcome.RejectedOutput, result.Outcome);
+        Assert.Null(result.Draft);
+    }
+
     [Theory]
     [InlineData("[99]")]
     [InlineData("[0]")]

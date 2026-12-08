@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PaRuX.Contracts;
 
 /// <summary>Exact public search text and domain reviewed by the Desktop owner. No goal or private inputs.</summary>
@@ -33,9 +35,11 @@ public sealed record ApproveGoalResearchScopeRequest(GoalResearchScope Scope, in
 
 /// <summary>Desktop owner only. The private goal is never used as the public query.</summary>
 public sealed record ApproveGoalResearchDraftRequest(GoalResearchScope Scope, int IntervalMinutes,
-    bool ConfirmStandingScope, string PrivateGoal, int MaximumIdeas, bool ConfirmLocalDraft)
+    bool ConfirmStandingScope, string PrivateGoal, int MaximumIdeas, bool ConfirmLocalDraft,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OutputFormat = null)
 {
     public const int MaximumPrivateGoalCharacters = 1024;
+    public const string SocialPostFormat = "social-post";
 }
 
 public sealed record GoalResearchScopeApproval(string Revision, GoalResearchScope Scope,
@@ -52,13 +56,15 @@ public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmE
 public sealed record GoalResearchSavedCollection(Guid RunId, DateTimeOffset SavedUtc, GoalResearchBatchResult Result);
 
 /// <summary>StlPath is a printable file on the PC; it is sent to the Desktop owner only.</summary>
+public sealed record GoalResearchSocialPostView(string Hook, string Body, string CallToAction);
 public sealed record GoalResearchDraftIdeaView(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds,
-    string? StlPath = null);
+    string? StlPath = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchSocialPostView? SocialPost = null);
 public sealed record GoalResearchDraftQuoteView(int SourceIndex, string Quote);
 public sealed record GoalResearchSavedDraft(Guid RunId, string Outcome, IReadOnlyList<GoalResearchDraftQuoteView>? Evidence = null,
     IReadOnlyList<GoalResearchDraftIdeaView>? Ideas = null, string? ExtractionModel = null, string? SynthesisModel = null,
     bool ExtractionUsedFallback = false, bool SynthesisUsedFallback = false);
-public sealed record GoalResearchOwnerDraft(string PrivateGoal, int MaximumIdeas, GoalResearchSavedDraft? LastDraft);
+public sealed record GoalResearchOwnerDraft(string PrivateGoal, int MaximumIdeas, GoalResearchSavedDraft? LastDraft,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OutputFormat = null);
 public sealed record GoalResearchScheduleDetails(GoalResearchScheduleOverview Overview,
     GoalResearchSavedCollection? LastCollection, GoalResearchOwnerDraft? OwnerDraft = null);
 

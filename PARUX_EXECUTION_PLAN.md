@@ -86,7 +86,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 
 | Item | What is missing |
 |---|---|
-| Goal-driven automation (PRX-AUTO-001…004) | Private draft goals can be revised with reconfirmed scope, and new scheduled drafts use declared publication dates within 30 days; the generic editor revises step cards and earlier-step dependencies without JSON; richer social drafts and live editor/per-step local routing evidence remain open |
+| Goal-driven automation (PRX-AUTO-001…004) | Private draft goals can be revised with reconfirmed scope, and new scheduled drafts use declared publication dates within 30 days; the generic editor revises step cards and earlier-step dependencies without JSON; optional local social drafts include hook, text, call-to-action, citations and uncertainty without publishing; native editor and live per-step local routing evidence remain open |
 | STL from Chat | Final topology and deterministic height/centered-bore revisions are enforced from the selected STL or unambiguous immediate same-chat result. Real model choice of cable clip and phone-stand geometry, free-position edits and native UI evidence remain open |
 | Model choice | The explicit measured shortlist accepts one challenger in Model Hub (Core supports two). Add safe multiple selection and validate on real measurements; no estimated result is presented as measured |
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |

@@ -248,7 +248,7 @@ internal static class GoalResearchEndpoints
         context.Response.Headers.CacheControl = "no-store";
         return ScheduleResponse(() => Results.Ok(approvals.ApproveDraft(
             new(request.Scope, request.IntervalMinutes, request.ConfirmStandingScope),
-            new(GoalResearchDraftRecipe.CurrentVersion, request.PrivateGoal, request.MaximumIdeas),
+            new(GoalResearchDraftRecipe.CurrentVersion, request.PrivateGoal, request.MaximumIdeas, request.OutputFormat),
             request.ConfirmLocalDraft, acquireFreshScheduleLease)));
     }
 
