@@ -1,3 +1,11 @@
+## 2026-12-08 — Remove a scene from the current storyboard in Chat
+
+- An exact English or Italian request, or `/character story remove N`, removes the chosen scene from the
+  current pinned storyboard by stable scene ID and board scope. It retains generated assets and history,
+  changes no external service, and does not run while a storyboard job is active. The edit is local-only,
+  survives reopening and excludes the scene from render/export order.
+- Linux Release xUnit: 149 passed, zero failed, one opt-in FFmpeg montage NOT RUN; all 7 plan contracts and 6 new cases passed. A broader substring filter also exposed a pre-existing, out-of-slice September index contract expecting the old inline hash lambda; the test and indexed sources are unchanged from the parent. Native Windows Chat and real generated clip export remain NOT RUN.
+
 ## 2026-12-08 — Verify the saved STL before applying a Chat revision
 
 - Both explicit and immediate same-chat revisions reject interrupted or ambiguous STL targets. For outputs

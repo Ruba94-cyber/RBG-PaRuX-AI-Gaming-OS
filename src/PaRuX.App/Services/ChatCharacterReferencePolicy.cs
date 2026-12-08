@@ -23,6 +23,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string StoryScene = "story-scene";
     internal const string StoryEdit = "story-edit";
     internal const string StoryMove = "story-move";
+    internal const string StoryRemove = "story-remove";
     internal const string StorySummary = "story-summary";
     internal const string StoryNarration = "story-narration";
     internal const string StoryNarrationClear = "story-narration-clear";
@@ -71,10 +72,18 @@ internal static class ChatCharacterReferencePolicy
             || (hasPin && ShortCharacterEdit.IsMatch(trimmed)) ? (Edit, trimmed) : (null, trimmed);
     }
 
+    private static readonly Regex RemoveSceneFollowUp = new(
+        @"^(?:remove scene ([0-9]{1,2}) from the storyboard|rimuovi la scena ([0-9]{1,2}) dallo storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static string? TryExplicitStoryFollowUp(string text)
     {
         if (text.Length > 96) return null;
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match removal = RemoveSceneFollowUp.Match(text);
+        if (removal.Success && TrySceneNumber(removal.Groups[1].Success ? removal.Groups[1].Value : removal.Groups[2].Value,
+                out int scene))
+            return "remove " + scene.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return text.ToLowerInvariant() switch
         {
             "show the character storyboard" or "mostra lo storyboard del personaggio" => "show",
@@ -86,10 +95,10 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or Clear or Edit or Notice or Render or Video or VideoRender
-            or StoryStart or StoryScene or StoryEdit or StoryMove or StorySummary or StoryNarration or StoryNarrationClear;
+            or StoryStart or StoryScene or StoryEdit or StoryMove or StoryRemove or StorySummary or StoryNarration or StoryNarrationClear;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is StoryStart or StoryScene or StoryEdit or StoryMove or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
+        message.CharacterReferenceAction is StoryStart or StoryScene or StoryEdit or StoryMove or StoryRemove or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
@@ -193,7 +202,7 @@ internal static class ChatCharacterReferencePolicy
                 return new("move", string.Empty, source, destination);
             return new("invalid", string.Empty);
         }
-        if ((command is "image" or "video" or "narration" or "narration-clear") && TrySceneNumber(value, out int number))
+        if ((command is "image" or "video" or "narration" or "narration-clear" or "remove") && TrySceneNumber(value, out int number))
             return new(command, string.Empty, number);
         return new("invalid", string.Empty);
     }
@@ -228,10 +237,17 @@ internal static class ChatCharacterReferencePolicy
                 Scene? scene = ParseScene(message.MessageId!, message.Content);
                 if (scene != null) scenes.Add(scene);
             }
-            if (message.CharacterReferenceAction is not (StoryEdit or StoryMove)
+            if (message.CharacterReferenceAction is not (StoryEdit or StoryMove or StoryRemove)
                 || string.IsNullOrEmpty(message.CharacterStorySceneId)) continue;
             int index = scenes.FindIndex(scene => string.Equals(scene.Id, message.CharacterStorySceneId, StringComparison.Ordinal));
             if (index < 0) continue;
+            if (message.CharacterReferenceAction == StoryRemove)
+            {
+                if (scopeId != null && message.CharacterStoryScopeId == scopeId && message.Content == "remove")
+                    scenes.RemoveAt(index);
+                continue;
+            }
+
             Scene current = scenes[index];
             if (message.CharacterReferenceAction == StoryMove && TrySceneNumber(message.Content, out int destination)
                 && destination <= scenes.Count && destination != index + 1)
