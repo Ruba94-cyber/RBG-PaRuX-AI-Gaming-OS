@@ -3151,6 +3151,15 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         long finalLength = finalInfo.Length;
         DateTime finalWriteUtc = finalInfo.LastWriteTimeUtc;
         string publishedPath = finalPath;
+        MediaDependencyError? placementRefusal = null;
+        MediaDependencyError DestinationUnverified() => new()
+        {
+            Reason = "checkpoint_destination_identity_unverified",
+            Role = "checkpoint",
+            ExpectedFileName = request.FileName,
+            Message = "The download is complete, but an installed file with the same name was not verified as the same checkpoint. Neither file was replaced.",
+            NextAction = "Resolve the duplicate in the model library before using this checkpoint."
+        };
         if (!entry.DeferGuidedMediaPlacement && !string.IsNullOrWhiteSpace(request.MediaCheckpointType))
         {
             // A media checkpoint belongs in ComfyUI's model folder, whichever UI started the download. Place it now, so it is listed as
@@ -3159,12 +3168,34 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             try
             {
                 MediaPlacementResult placed = MediaCheckpointPlacement.PlaceMainModel(finalPath, forceMediaPlacement: true);
-                if (placed.Installed && File.Exists(placed.Path)) publishedPath = placed.Path;
-                else if (placed.Outcome == MediaPlacementOutcome.Failed) System.Diagnostics.Trace.TraceWarning("Media checkpoint placement: " + placed.Message);
+                if (placed.Outcome == MediaPlacementOutcome.AlreadyInPlace)
+                {
+                    // Equal size is not identity. With the verified new file still staged, do not
+                    // attribute the download or enqueue tuning against another file under this name.
+                    bool sameBytes;
+                    try
+                    {
+                        sameBytes = await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(placed.Path,
+                            finalLength, computedSha256, ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+                    {
+                        sameBytes = false;
+                    }
+                    if (sameBytes) publishedPath = placed.Path;
+                    else placementRefusal = DestinationUnverified();
+                }
+                else if (placed.Installed && File.Exists(placed.Path)) publishedPath = placed.Path;
+                else if (placed.Outcome == MediaPlacementOutcome.Failed)
+                {
+                    if (File.Exists(finalPath) && File.Exists(LocalAiPaths.MainModelPath(request.FileName)))
+                        placementRefusal = DestinationUnverified();
+                    System.Diagnostics.Trace.TraceWarning("Media checkpoint placement: " + placed.Message);
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Trace.TraceWarning("Media checkpoint placement failed: " + ex.Message); }
-            // Media checkpoints join the automatic "tuning for your PC" queue; a failing observer never fails the download.
-            NotifyVerifiedMediaCheckpointInstalled(publishedPath);
+            // A conflicting destination must not be benchmarked as the newly verified model.
+            if (placementRefusal is null) NotifyVerifiedMediaCheckpointInstalled(publishedPath);
         }
 
         ModelDownloadLicenseEvidence capturedLicense = request.LicenseEvidence ?? new ModelDownloadLicenseEvidence();
@@ -3208,6 +3239,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             entry.Status.Status = "completed";
             entry.Status.LocalPath = publishedPath;
+            entry.Status.ErrorDetail = placementRefusal;
             entry.Status.VerificationStatus = verificationStatus;
             entry.Status.Error = null;
             entry.Status.FailureClass = null;

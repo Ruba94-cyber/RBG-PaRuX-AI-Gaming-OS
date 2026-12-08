@@ -2030,7 +2030,7 @@ namespace PaRuX.Views
 
                     string capturedType = rec.Type, capturedFile = rec.FileName, capturedUrl = rec.DownloadUrl, capturedRepo = rec.HuggingFaceRepoId;
                     long capturedSize = rec.EstimatedSizeBytes;
-                    var downloadButton = new Button { Content = T("Download", "Download") };
+                    var downloadButton = new Button { Content = T("Download and activate", "Scarica e attiva") };
                     downloadButton.Click += async (s, e2) =>
                     {
                         downloadButton.IsEnabled = false;
@@ -2059,7 +2059,7 @@ namespace PaRuX.Views
                                 downloadButton.IsEnabled = true;
                                 return;
                             }
-                            if (started != null) _ = PollAndActivateCheckpointDownloadAsync(started.Id, capturedType, capturedFile);
+                            if (started != null) _ = PollAndActivateCheckpointDownloadAsync(started.Id, capturedType, rec);
                         }
                         catch (Exception ex)
                         {
@@ -2091,8 +2091,9 @@ namespace PaRuX.Views
         /// once the transfer finishes - moving the file into ComfyUI's diffusion_models folder and
         /// assigning it to Type is what actually makes it usable, matching what SetMediaCheckpointAsync
         /// does for a file that was already sitting in that folder.</summary>
-        private async Task PollAndActivateCheckpointDownloadAsync(string id, string type, string fileName)
+        private async Task PollAndActivateCheckpointDownloadAsync(string id, string type, RecommendedCheckpoint reviewed)
         {
+            string fileName = reviewed.FileName;
             var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2118,9 +2119,16 @@ namespace PaRuX.Views
                 label.Text += "  ⚠ Checksum mismatch - this file may be corrupt, re-download it";
             _ = RefreshModelBudgetAsync();
 
-            if (status.Status == "completed" && status.VerificationStatus != "failed")
+            if (status.Status == "completed")
             {
-                label.Text += "  ·  activating…";
+                if (status.ErrorDetail is not null) return;
+                if (!reviewed.MatchesVerifiedTransfer(id, status))
+                {
+                    label.Text += T(" · Not activated: the transfer did not verify the reviewed checkpoint.",
+                        " · Non attivato: il trasferimento non ha verificato il checkpoint esaminato.");
+                    return;
+                }
+                label.Text += T(" · activating…", " · attivazione…");
                 try
                 {
                     await MediaCheckpointsClient.Current.ActivateAsync(type, fileName, CancellationToken.None);

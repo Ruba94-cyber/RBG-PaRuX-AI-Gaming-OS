@@ -85,6 +85,66 @@ public sealed class MediaCheckpointDownloadTests : IDisposable
         Assert.True(File.Exists(status.LocalPath));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("job")]
+    [InlineData("file")]
+    [InlineData("revision")]
+    [InlineData("length")]
+    [InlineData("digest")]
+    [InlineData("unverified")]
+    [InlineData("placement")]
+    public void Recommendation_activation_requires_the_same_verified_transfer(string? mismatch)
+    {
+        var reviewed = new RecommendedCheckpoint
+        {
+            FileName = "reviewed.safetensors", Revision = new string('a', 40),
+            Sha256 = new string('b', 64), EstimatedSizeBytes = 1024
+        };
+        var status = new ModelDownloadStatus
+        {
+            Id = "reviewed-job", FileName = reviewed.FileName, Status = "completed",
+            VerificationStatus = "verified", BytesDownloaded = reviewed.EstimatedSizeBytes,
+            Revision = reviewed.Revision, Sha256 = reviewed.Sha256
+        };
+        switch (mismatch)
+        {
+            case "job": status.Id = "another-job"; break;
+            case "file": status.FileName = "another.safetensors"; break;
+            case "revision": status.Revision = new string('c', 40); break;
+            case "length": status.BytesDownloaded++; break;
+            case "digest": status.Sha256 = new string('d', 64); break;
+            case "unverified": status.VerificationStatus = "unavailable"; break;
+            case "placement": status.ErrorDetail = new MediaDependencyError { Reason = "checkpoint_destination_identity_unverified" }; break;
+        }
+
+        Assert.Equal(mismatch is null, reviewed.MatchesVerifiedTransfer("reviewed-job", status));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Equal_length_installed_checkpoint_is_reused_only_when_the_bytes_match(bool sameBytes)
+    {
+        string fileName = "parux-test-" + Guid.NewGuid().ToString("N") + ".safetensors";
+        byte[] payload = SafetensorsHeader(ZImageTensors);
+        byte[] installedPayload = (byte[])payload.Clone();
+        if (!sameBytes) installedPayload[^1] ^= 0x80;
+        string folder = LocalAiPaths.MainModelFolderPath("diffusion_models");
+        Directory.CreateDirectory(folder);
+        string installed = Path.Combine(folder, fileName);
+        await File.WriteAllBytesAsync(installed, installedPayload);
+
+        ModelDownloadStatus status = await DownloadAsync(fileName, "image", payload);
+
+        string staged = Path.Combine(ModelDownloadService.ModelsDirectory, fileName);
+        Assert.Equal("completed", status.Status);
+        Assert.Equal(sameBytes ? installed : staged, status.LocalPath);
+        Assert.Equal(sameBytes ? null : "checkpoint_destination_identity_unverified", status.ErrorDetail?.Reason);
+        Assert.Equal(installedPayload, await File.ReadAllBytesAsync(installed));
+        Assert.Equal(payload, await File.ReadAllBytesAsync(staged));
+    }
+
     [Fact]
     public async Task Recommended_checkpoint_type_is_derived_when_caller_omits_it()
     {

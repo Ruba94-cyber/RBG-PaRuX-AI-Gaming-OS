@@ -738,6 +738,16 @@ public sealed class RecommendedCheckpoint
     public string? Revision { get; set; }
     public string? Sha256 { get; set; }
     public string? License { get; set; }
+
+    /// <summary>Checks the completed transfer receipt against the exact review. It does not re-open the file.</summary>
+    public bool MatchesVerifiedTransfer(string downloadId, ModelDownloadStatus status) =>
+        !string.IsNullOrWhiteSpace(downloadId) && status.Id == downloadId
+        && EstimatedSizeBytes > 0 && status.BytesDownloaded == EstimatedSizeBytes
+        && status.Status == "completed" && status.VerificationStatus == "verified" && status.ErrorDetail is null
+        && string.Equals(status.FileName, FileName, StringComparison.Ordinal)
+        && ModelRevisionIdentity.IsValid(Revision) && string.Equals(status.Revision, Revision, StringComparison.OrdinalIgnoreCase)
+        && Sha256 is { Length: 64 } digest && digest.All(char.IsAsciiHexDigit)
+        && string.Equals(status.Sha256, digest, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>Second step after a recommended checkpoint finishes downloading into PaRuX's own
