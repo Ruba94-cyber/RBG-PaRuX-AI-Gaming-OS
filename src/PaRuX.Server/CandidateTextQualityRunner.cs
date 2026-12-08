@@ -208,12 +208,10 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
                 || after.Backend != spec.Backend
                 || !SameEnvironment(after.Environment, spec.Environment))
                 return await CommitAsync(record, "Failed", runCts.Token).ConfigureAwait(false);
-            record.PassCount = record.Cases.Count(c => c.Outcome == "pass");
-            record.FailCount = record.Cases.Count(c => c.Outcome == "fail");
-            record.InconclusiveCount = record.Cases.Count(c => c.Outcome == "inconclusive");
-            record.ErrorCount = record.Cases.Count(c => c.Outcome == "error");
-            record.Truncated = record.Cases.Any(c => c.Truncated);
-            string status = record.Cases.Count == record.ExpectedCaseCount ? "Completed" : "Failed";
+            // A runtime error on the last case still fills the case list. It must not be reported
+            // as a completed run. Ordinary wrong answers remain scored results, not runtime failures.
+            string status = record.Cases.Count == record.ExpectedCaseCount
+                && record.Cases.All(caseResult => caseResult.Outcome != "error") ? "Completed" : "Failed";
             return await CommitAsync(record, status, runCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!runCts.IsCancellationRequested)
@@ -646,10 +644,12 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
     {
         using JsonDocument doc = JsonDocument.Parse(bytes);
         JsonElement root = doc.RootElement;
-        if (!root.TryGetProperty("choices", out JsonElement choices) || choices.ValueKind != JsonValueKind.Array
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("choices", out JsonElement choices)
+            || choices.ValueKind != JsonValueKind.Array
             || choices.GetArrayLength() != 1) throw new InvalidDataException("Invalid local quality response.");
         JsonElement choice = choices[0];
-        if (!choice.TryGetProperty("message", out JsonElement message) || message.ValueKind != JsonValueKind.Object
+        if (choice.ValueKind != JsonValueKind.Object || !choice.TryGetProperty("message", out JsonElement message)
+            || message.ValueKind != JsonValueKind.Object
             || !message.TryGetProperty("content", out JsonElement content) || content.ValueKind != JsonValueKind.String
             || string.IsNullOrWhiteSpace(content.GetString())) throw new InvalidDataException("Empty local quality response.");
         string reason = choice.TryGetProperty("finish_reason", out JsonElement finish)

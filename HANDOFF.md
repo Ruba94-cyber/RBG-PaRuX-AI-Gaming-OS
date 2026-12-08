@@ -1,3 +1,12 @@
+## 2026-12-08 — Record a final quality transport error as a failed evaluation
+
+- The local quality parser classifies non-object responses or choices as invalid runtime data rather
+  than leaking an unexpected runtime exception. A final transport error records Failed even when
+  its accounting fills every case slot. A valid but wrong answer remains scored normally. Historical
+  ledger rows and existing eligibility/activation rules are unchanged; AUTO remains off.
+- Linux Release xUnit: 148 passed, zero failures or skips, including 7 plan contracts and 7 new
+  fixture cases. A native model failure, actual quality scores and reference-PC promotion remain NOT RUN.
+
 ## 2026-12-08 — Distinguish the 3D worker deadline from Gaming cancellation
 
 - The image-to-3D endpoint now reports a worker deadline as a timeout instead of a Gaming conflict.

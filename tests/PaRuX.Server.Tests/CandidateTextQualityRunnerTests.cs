@@ -75,6 +75,43 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
         Assert.Throws<InvalidDataException>(() => Parse("{\"choices\":[{\"message\":{\"content\":\" \"}}]}"));
     }
 
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{"choices":[null]}""")]
+    [InlineData("""{"choices":[[]]}""")]
+    [InlineData("""{"choices":[{"message":false}]}""")]
+    public void NonObjectResponsesAreInvalidRuntimeData(string json)
+    {
+        Assert.Throws<InvalidDataException>(() => LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes(json)));
+    }
+
+    [Theory]
+    [InlineData(true, "Failed", "error", "error")]
+    [InlineData(false, "Completed", "fail", "stop")]
+    public async Task LastCaseRuntimeErrorIsDistinctFromALastCaseWrongAnswer(
+        bool malformed, string expectedStatus, string expectedOutcome, string expectedFinish)
+    {
+        string finalCase = CandidateTextQualitySuite.Cases[^1].Id;
+        var runtime = new FakeRuntime((item, _) => Task.FromResult(item.Id != finalCase
+            ? new TextQualityCompletion(item.Expected, "stop")
+            : malformed
+                ? LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes("""{"choices":[null]}"""))
+                : new TextQualityCompletion("{}", "stop")));
+
+        CandidateTextQualityRunResult run = await Runner(runtime).RunAsync(_candidate.Key, "model.gguf", CancellationToken.None);
+
+        Assert.Equal(expectedStatus, run.Status);
+        Assert.True(run.Committed);
+        var evidence = Assert.Single(_ledger.Load().Quality);
+        Assert.Equal(expectedStatus, evidence.ExecutionStatus);
+        Assert.Equal(!malformed, evidence.Completed);
+        Assert.Equal(evidence.ExpectedCaseCount, evidence.Cases.Count);
+        Assert.Equal(expectedOutcome, evidence.Cases[^1].Outcome);
+        Assert.Equal(expectedFinish, evidence.Cases[^1].FinishReason);
+        Assert.Equal(malformed ? 1 : 0, evidence.ErrorCount);
+    }
+
     [Fact]
     public async Task AllStopResponsesCommitOnlyBoundedMetadataAndUseExactManagedPath()
     {
