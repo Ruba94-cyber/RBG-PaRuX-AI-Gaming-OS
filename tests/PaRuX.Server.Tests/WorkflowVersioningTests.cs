@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration;
 using PaRuX.Server.Workflow;
+using PaRuX.Services;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -47,6 +48,41 @@ public sealed class WorkflowVersioningTests : IDisposable
         Assert.Equal(2, persistedV2.VersionNumber);
         Assert.Equal(v1.Id, persistedV2.PreviousVersionId);
         Assert.Equal("Do {{input}}", persistedV1.Steps[0].Goal);
+    }
+
+    [Fact]
+    public void Reordering_a_draft_preserves_the_prior_version_and_its_successor_task_edges()
+    {
+        WorkflowService service = NewService();
+        var original = service.Create(new CreateWorkflowRequest
+        {
+            Name = "Read and summarize",
+            Steps =
+            [
+                new() { Name = "Read brief", Goal = "Read the brief", Role = "research" },
+                new() { Name = "Read notes", Goal = "Read the notes", Role = "review" },
+                new() { Name = "Summarize", Goal = "Summarize the brief", Role = "documentation", DependsOnStepIndexes = [0] }
+            ]
+        });
+        var draft = WorkflowStepEditor.Copy(original.Steps);
+        Assert.True(WorkflowStepEditor.TryMoveAdjacent(draft, 0, 1));
+        var revised = service.Create(new CreateWorkflowRequest
+        {
+            Name = original.Name, PreviousVersionId = original.Id, Steps = draft
+        });
+
+        WorkflowService reopened = NewService();
+        var storedOriginal = reopened.Get(original.Id)!;
+        Assert.Equal("Read brief", storedOriginal.Steps[0].Name);
+        Assert.Equal(new[] { 0 }, storedOriginal.Steps[2].DependsOnStepIndexes);
+        var storedRevision = reopened.Get(revised.Id)!;
+        Assert.Equal(new[] { "Read notes", "Read brief", "Summarize" }, storedRevision.Steps.Select(step => step.Name));
+        Assert.Equal(new[] { 1 }, storedRevision.Steps[2].DependsOnStepIndexes);
+
+        var run = reopened.Run(revised.Id, new RunWorkflowRequest());
+        var tasks = new TaskStore(_directory);
+        Assert.Equal("research", tasks.Get(run.CreatedTaskIds[1])!.Role);
+        Assert.Equal(run.CreatedTaskIds[1], Assert.Single(tasks.Get(run.CreatedTaskIds[2])!.DependsOnTaskIds));
     }
 
     [Fact]

@@ -46,6 +46,43 @@ public sealed class WorkflowStepEditorTests
         Assert.Null(WorkflowStepEditor.Validate("Example", draft, italian: false));
     }
 
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    public void Moving_independent_steps_preserves_the_exact_dependency_targets(int from, int to)
+    {
+        var first = new WorkflowStepTemplate { Goal = "Collect names", Role = "research" };
+        var second = new WorkflowStepTemplate { Goal = "Read supplied notes", Role = "review" };
+        var review = new WorkflowStepTemplate { Goal = "Summarize", DependsOnStepIndexes = [0, 1] };
+        var draft = new List<WorkflowStepTemplate> { first, second, review };
+
+        Assert.True(WorkflowStepEditor.TryMoveAdjacent(draft, from, to));
+        Assert.Same(second, draft[0]);
+        Assert.Same(first, draft[1]);
+        Assert.Same(review, draft[2]);
+        Assert.Equal(new[] { 1, 0 }, review.DependsOnStepIndexes);
+        Assert.Same(first, draft[review.DependsOnStepIndexes[0]]);
+        Assert.Same(second, draft[review.DependsOnStepIndexes[1]]);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    [InlineData(0, 2)]
+    [InlineData(2, 3)]
+    public void Refused_moves_leave_the_exact_draft_unchanged(int from, int to)
+    {
+        var first = new WorkflowStepTemplate { Goal = "Collect notes" };
+        var second = new WorkflowStepTemplate { Goal = "Review notes", DependsOnStepIndexes = [0] };
+        var third = new WorkflowStepTemplate { Goal = "Summarize", DependsOnStepIndexes = [0, 1] };
+        var draft = new List<WorkflowStepTemplate> { first, second, third };
+
+        Assert.False(WorkflowStepEditor.TryMoveAdjacent(draft, from, to));
+        Assert.Equal(new[] { first, second, third }, draft);
+        Assert.Equal(new[] { 0 }, second.DependsOnStepIndexes);
+        Assert.Equal(new[] { 0, 1 }, third.DependsOnStepIndexes);
+    }
+
     [Fact]
     public void Validation_locates_the_exact_invalid_step_without_changing_the_draft()
     {

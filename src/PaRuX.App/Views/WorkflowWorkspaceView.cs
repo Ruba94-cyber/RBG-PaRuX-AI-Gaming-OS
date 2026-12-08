@@ -1029,7 +1029,7 @@ namespace PaRuX.Views
             var add = new Button { Content = T("Add step", "Aggiungi passaggio") };
             AutomationProperties.SetAutomationId(add, "Workflows_AddStep_Button");
 
-            void RenderSteps()
+            void RenderSteps(int focusIndex = -1, int focusDirection = 0)
             {
                 cards.Children.Clear();
                 add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
@@ -1112,6 +1112,40 @@ namespace PaRuX.Views
                             dependencyEditor.Content = dependencies;
                         };
                         fields.Children.Add(dependencyEditor);
+                    }
+
+                    void MoveStep(int offset)
+                    {
+                        if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        int target = index + offset;
+                        if (!WorkflowStepEditor.TryMoveAdjacent(steps, index, target))
+                        {
+                            error.Text = T("That move would put a step before one it depends on. No steps were changed.",
+                                "Lo spostamento metterebbe un passaggio prima di una sua dipendenza. Nessun passaggio è stato modificato.");
+                            return;
+                        }
+                        error.Text = T("Step moved to position ", "Passaggio spostato in posizione ") + (target + 1) + ".";
+                        RenderSteps(target, offset);
+                    }
+
+                    var moveUp = new Button { Content = T("Move up", "Sposta su"), IsEnabled = i > 0 };
+                    var moveDown = new Button { Content = T("Move down", "Sposta giù"), IsEnabled = i + 1 < steps.Count };
+                    AutomationProperties.SetAutomationId(moveUp, "Workflows_MoveStepUp_" + i);
+                    AutomationProperties.SetAutomationId(moveDown, "Workflows_MoveStepDown_" + i);
+                    AutomationProperties.SetName(moveUp, T("Move step up: ", "Sposta su il passaggio ") + (i + 1));
+                    AutomationProperties.SetName(moveDown, T("Move step down: ", "Sposta giù il passaggio ") + (i + 1));
+                    moveUp.Click += (_, _) => MoveStep(-1);
+                    moveDown.Click += (_, _) => MoveStep(1);
+                    var moveActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    moveActions.Children.Add(moveUp);
+                    moveActions.Children.Add(moveDown);
+                    fields.Children.Add(moveActions);
+                    if (index == focusIndex)
+                    {
+                        Button preferred = focusDirection < 0 ? moveUp : moveDown;
+                        Button fallback = focusDirection < 0 ? moveDown : moveUp;
+                        Button focus = preferred.IsEnabled ? preferred : fallback;
+                        focus.Loaded += (_, _) => focus.Focus(FocusState.Programmatic);
                     }
 
                     var remove = new Button { Content = T("Remove step", "Rimuovi passaggio"), IsEnabled = steps.Count > 1 };

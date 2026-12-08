@@ -32,6 +32,37 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    // Swap adjacent cards only if the existing dependency graph remains in topological order.
+    // Validate every remapped edge first; a rejected move must leave the entire draft intact.
+    internal static bool TryMoveAdjacent(List<WorkflowStepTemplate> steps, int index, int target)
+    {
+        if (steps.Count is < 2 or > MaximumSteps || index < 0 || target < 0
+            || index >= steps.Count || target >= steps.Count || Math.Abs(target - index) != 1)
+            return false;
+
+        int Remap(int value) => value == index ? target : value == target ? index : value;
+
+        var remapped = new List<int>[steps.Count];
+        for (int old = 0; old < steps.Count; old++)
+        {
+            if (steps[old]?.DependsOnStepIndexes is not { } dependencies) return false;
+            int destination = Remap(old);
+            var revised = new List<int>(dependencies.Count);
+            foreach (int dependency in dependencies)
+            {
+                if (dependency < 0 || dependency >= old || Remap(dependency) >= destination)
+                    return false;
+                revised.Add(Remap(dependency));
+            }
+            remapped[destination] = revised;
+        }
+
+        (steps[index], steps[target]) = (steps[target], steps[index]);
+        for (int i = 0; i < steps.Count; i++)
+            steps[i].DependsOnStepIndexes = remapped[i];
+        return true;
+    }
+
     internal static string? Validate(string? name, IReadOnlyList<WorkflowStepTemplate> steps, bool italian)
     {
         string Text(string en, string it) => italian ? it : en;

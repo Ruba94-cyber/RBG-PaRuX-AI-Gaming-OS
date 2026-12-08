@@ -1,3 +1,13 @@
+## 2026-12-08 — Reorder workflow draft steps without rewriting dependencies
+
+- The card editor moves a step one position up or down. It remaps dependency indexes to the same
+  step cards and refuses any move that would place a dependent before its prerequisite. Moving
+  only edits the draft; saving still creates an immutable successor and does not start a run.
+- Linux Release xUnit: 77 passed, zero failures or skips, including 7 plan contracts and 7 new
+  editor/SQLite cases. The persisted successor produced the expected task edges without changing
+  its predecessor. C# syntax for the changed WinUI calls passed. Native clicks and focus, and
+  live execution with installed local models, remain NOT RUN.
+
 ## 2026-12-08 — Record a final quality transport error as a failed evaluation
 
 - The local quality parser classifies non-object responses or choices as invalid runtime data rather
