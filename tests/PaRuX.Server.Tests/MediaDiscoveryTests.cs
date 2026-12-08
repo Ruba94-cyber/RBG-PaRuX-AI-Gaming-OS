@@ -1016,7 +1016,10 @@ public sealed class MediaDiscoveryTests : IDisposable
             var range = req.Headers.Range!.Ranges.Single();
             byte[] all = prefix.Concat(json).ToArray();
             byte[] slice = all.Skip((int)range.From!.Value).Take((int)(range.To!.Value - range.From.Value + 1)).ToArray();
-            return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(slice) };
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(slice) };
+            response.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(
+                range.From!.Value, range.To!.Value, 10 * Gib);
+            return response;
         });
         var provider = new HuggingFaceMediaDiscoveryProvider(new HttpClient(handler), "https://huggingface.co");
         SafetensorsHeader header = await provider.ReadSafetensorsHeaderAsync("good/z-image-fine", Rev('a'), "split_files/z.safetensors", 10 * Gib, default);
@@ -1045,6 +1048,28 @@ public sealed class MediaDiscoveryTests : IDisposable
         var p2 = new HuggingFaceMediaDiscoveryProvider(new HttpClient(noRange), "https://huggingface.co");
         ex = await Assert.ThrowsAsync<MediaDiscoveryFetchException>(() => p2.ReadSafetensorsHeaderAsync("a/b", Rev('a'), "x.safetensors", 1000, default));
         Assert.Equal("range_not_supported", ex.Code);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("bytes 1-8/1000")]
+    [InlineData("bytes 0-7/2000")]
+    [InlineData("bytes 0-7/*")]
+    public async Task Provider_refuses_a_mislabeled_range_before_treating_bytes_as_a_model_header(string? label)
+    {
+        var handler = new StubHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+                { Content = new ByteArrayContent(new byte[8]) };
+            if (label != null) response.Content.Headers.TryAddWithoutValidation("Content-Range", label);
+            return response;
+        });
+        var provider = new HuggingFaceMediaDiscoveryProvider(new HttpClient(handler), "https://huggingface.co");
+        var ex = await Assert.ThrowsAsync<MediaDiscoveryFetchException>(() =>
+            provider.ReadSafetensorsHeaderAsync("a/b", Rev('a'), "x.safetensors", 1000, default));
+        Assert.Equal("bad_range_response", ex.Code);
+        Assert.Contains("published file size", ex.Message, StringComparison.Ordinal);
+        Assert.Single(handler.Requests);
     }
 
     [Fact]

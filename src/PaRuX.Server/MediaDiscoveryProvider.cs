@@ -134,12 +134,12 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
     public async Task<SafetensorsHeader> ReadSafetensorsHeaderAsync(string repoId, string revision, string path, long fileBytes, CancellationToken ct)
     {
         string url = _root + "/" + EscapePath(repoId) + "/resolve/" + Uri.EscapeDataString(revision) + "/" + EscapePath(path);
-        byte[] prefix = await RangeAsync(url, 0, 7, ct).ConfigureAwait(false);
+        byte[] prefix = await RangeAsync(url, 0, 7, fileBytes, ct).ConfigureAwait(false);
         if (prefix.Length != 8) throw new MediaDiscoveryFetchException("bad_range_response");
         ulong length = BinaryPrimitives.ReadUInt64LittleEndian(prefix);
         if (length == 0 || length > SafetensorsHeaderReader.MaxHeaderBytes)
             throw new InvalidDataException("The safetensors header length is outside the accepted range.");
-        byte[] header = await RangeAsync(url, 8, 8 + (long)length - 1, ct).ConfigureAwait(false);
+        byte[] header = await RangeAsync(url, 8, 8 + (long)length - 1, fileBytes, ct).ConfigureAwait(false);
         if ((ulong)header.Length != length) throw new MediaDiscoveryFetchException("bad_range_response");
         return ReadHeader(prefix, header, fileBytes);
     }
@@ -154,11 +154,17 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         return SafetensorsHeaderReader.Read(stream);
     }
 
-    private async Task<byte[]> RangeAsync(string url, long from, long to, CancellationToken ct)
+    private async Task<byte[]> RangeAsync(string url, long from, long to, long fileBytes, CancellationToken ct)
     {
+        if (from < 0 || from > to || to >= fileBytes)
+            throw new MediaDiscoveryFetchException("bad_range_response");
         using HttpResponseMessage response = await GetAsync(url, null, (from, to), ct).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.PartialContent)
             throw new MediaDiscoveryFetchException("range_not_supported", "The host did not honour a Range request, so the header was not read.");
+        var range = response.Content.Headers.ContentRange;
+        if (range == null || !string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase)
+            || range.From != from || range.To != to || range.Length != fileBytes)
+            throw new MediaDiscoveryFetchException("bad_range_response", "The header response did not match the requested bytes and published file size.");
         long expected = to - from + 1;
         if (response.Content.Headers.ContentLength is { } cl && cl != expected) throw new MediaDiscoveryFetchException("bad_range_response");
         using Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);

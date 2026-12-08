@@ -1,3 +1,8 @@
+## 2026-12-08 — Verify the publisher byte range before parsing a model header
+
+- This commit (base `c27a0cf`) requires each 206 model-header response to declare the exact requested offsets and the same total length as the published file listing. Wrong, missing and incomplete range evidence is refused before interpreting bytes. Discovery reads bounded header ranges only; this is not a full checkpoint download or inference result.
+- Linux Release xUnit: 115 passed, 0 failed, 3 opt-in live cases were not run in the default pass. A separate live public smoke on the same code passed: 50 catalogue entries, pinned Z-Image Turbo file metadata, and exact ranges for a 993-tensor NVFP4 header. Two C# sources parsed. Fresh Windows reference-PC discovery, full checkpoint download, RTX rendering and performance measurement are NOT RUN.
+
 ## 2026-12-08 — Record the submitted model for masked edits and image variation
 
 - This commit (base `3ee70ce`) extends exact submitted-loader provenance to completed inpaint and image-to-image jobs. Nonliteral loader inputs remain unknown instead of guessing the checkpoint, including in the rectangular normal-Chat edit. There is no model-routing or output-byte change.
