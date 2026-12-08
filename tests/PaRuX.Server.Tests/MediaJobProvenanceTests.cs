@@ -140,6 +140,32 @@ public sealed class MediaJobProvenanceTests : IDisposable
     }
 
     [Fact]
+    public async Task Completed_video_keeps_observed_experts_in_the_status_and_durable_job()
+    {
+        var proof = MediaJobProvenanceFactory.WithSubmittedVideoModels(
+            MediaJobProvenanceFactory.Create("ComfyUI", "runtime", "planned.safetensors"),
+            "high.safetensors", "low.safetensors");
+        var outcome = MediaGenerationOutcome.Success(new MediaAsset
+        {
+            FileName = "generated.mp4", MediaType = "video/mp4", Base64Data = "AQ=="
+        }, proof);
+        var store = new MediaJobStore(Path.Combine(_root, "video-state"));
+        var jobs = new MediaJobService(null!, store, generateOutcomeOverride: (_, _, _) => Task.FromResult(outcome));
+
+        MediaJobStatus created = jobs.Create(new MediaJobRequest { Type = "video", Prompt = "A fixture video." });
+        MediaJobStatus done = await WaitForTerminalAsync(jobs, created.Id);
+
+        Assert.Equal("completed", done.Status);
+        Assert.All(new[] { done.Provenance, Assert.Single(store.Load()).Provenance }, observed =>
+        {
+            Assert.NotNull(observed);
+            Assert.True(observed.VideoCheckpointsObserved);
+            Assert.Equal("high.safetensors", observed.ModelFileName);
+            Assert.Equal("low.safetensors", observed.SecondaryModelFileName);
+        });
+    }
+
+    [Fact]
     public void Race_fallback_reason_uses_explicit_preference_not_candidate_order()
     {
         var winner = new MediaEngineRaceMeasurement

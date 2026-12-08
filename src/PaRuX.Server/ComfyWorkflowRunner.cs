@@ -52,6 +52,7 @@ public sealed class ComfyWorkflowRunner
     public sealed record MediaResult(string Path, long Seed, int Width, int Height, double DurationSeconds, int Fps, int Steps)
     {
         internal string? SubmittedPrimaryModel { get; init; }
+        internal string? SubmittedSecondaryModel { get; init; }
     }
 
     /// <summary>Turns the user's raw chat message into a proper image/video-generation prompt
@@ -347,6 +348,7 @@ public sealed class ComfyWorkflowRunner
             string? startImageName = startImage == null ? null
                 : await UploadImageAsync(startImage, "parux-start-" + Guid.NewGuid().ToString("N") + MediaStartImageValidator.Inspect(startImage).Extension, ct);
             string? previousImageName = null;
+            var submittedModels = new VideoSubmissionModels();
             for (int i = 0; i < clipFrameCounts.Length; i++)
             {
                 int clipIndex = i;
@@ -362,7 +364,8 @@ public sealed class ComfyWorkflowRunner
                     ApplyGgufLoaderIfNeeded(request, effective);
                 }, saveNode: contract.OutputNode, timeout: TimeSpan.FromMinutes(25), ct, clipProgress,
                     (filename, subfolder) => ValidateOwnedWanClipOutput(filename, subfolder, jobId, i + 1),
-                    submittedClientIds: clientIds, mediaType: "video", videoClipIndex: i);
+                    submittedClientIds: clientIds, mediaType: "video", videoClipIndex: i,
+                    observeSubmission: request => submittedModels.Observe(request, contract));
                 paths.Add(clipPath);
                 VideoClipObserver.Value?.Invoke(i, null, null, clipPath);
 
@@ -380,7 +383,11 @@ public sealed class ComfyWorkflowRunner
 
             completed = true;
             progressPercent?.Report(100);
-            return new MediaResult(resultPath, seed, width, height, durationSeconds, fps, steps);
+            return new MediaResult(resultPath, seed, width, height, durationSeconds, fps, steps)
+            {
+                SubmittedPrimaryModel = submittedModels.Confirmed?.Primary,
+                SubmittedSecondaryModel = submittedModels.Confirmed?.Secondary
+            };
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested && clientIds.Count > 0 && ex is not ComfyCancellationException)
         {
@@ -902,7 +909,7 @@ public sealed class ComfyWorkflowRunner
         return name;
     }
 
-    internal async Task<string> SubmitAndWaitAsync(string templatePath, Action<JsonObject> mutate, string saveNode, TimeSpan timeout, CancellationToken ct, IProgress<int>? progressPercent = null, Func<string, string, string>? validateSavedOutput = null, List<string>? submittedClientIds = null, string? mediaType = null, int? videoClipIndex = null)
+    internal async Task<string> SubmitAndWaitAsync(string templatePath, Action<JsonObject> mutate, string saveNode, TimeSpan timeout, CancellationToken ct, IProgress<int>? progressPercent = null, Func<string, string, string>? validateSavedOutput = null, List<string>? submittedClientIds = null, string? mediaType = null, int? videoClipIndex = null, Action<JsonObject>? observeSubmission = null)
     {
         ConfigAssets.EnsureAll();
         if (!File.Exists(templatePath)) ConfigAssets.Ensure(Path.GetFileName(templatePath));
@@ -948,6 +955,7 @@ public sealed class ComfyWorkflowRunner
                 VideoClipObserver.Value?.Invoke(videoClipIndex.Value, clientId, null, null);
             SubmissionObserver.Value?.Invoke(clientId, null, saveNode);
             using var content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
+            observeSubmission?.Invoke(request);
             using HttpResponseMessage queueResponse = await Http.PostAsync(new Uri(CurrentComfyUiBaseAddress, "prompt"), content, ct);
             string queueBody = await queueResponse.Content.ReadAsStringAsync(ct);
             if (!queueResponse.IsSuccessStatusCode)

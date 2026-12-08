@@ -51,7 +51,8 @@ internal sealed record VideoFamilyContract(
     string? StartImageLoadNode,
     IReadOnlyList<VideoNodeInput>? StepSplit = null,
     int MaxPixels = 0,
-    int NativeFps = 0)
+    int NativeFps = 0,
+    VideoNodeInput? SecondaryCheckpoint = null)
 {
     /// <summary>The step at which a two-expert graph hands over from the first sampler to the second (half the steps, as in
     /// the official Wan 2.2 14B template). Written to every <see cref="StepSplit"/> input.</summary>
@@ -210,7 +211,8 @@ internal static class VideoFamilyContracts
         StartImageLoadNode: null,
         StepSplit: new[] { new VideoNodeInput("8", "end_at_step"), new VideoNodeInput("14", "start_at_step") },
         MaxPixels: 640 * 352,
-        NativeFps: 16);
+        NativeFps: 16,
+        SecondaryCheckpoint: new VideoNodeInput("12", "unet_name"));
 
     internal static IReadOnlyList<VideoFamilyContract> All { get; } = new[] { Wan, Ltx, Wan14B };
 

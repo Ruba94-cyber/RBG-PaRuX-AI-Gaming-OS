@@ -1,3 +1,8 @@
+## 2026-12-08 — Attribute managed video checkpoints to the final submitted graphs
+
+- This commit (base `76a580a`) reads checkpoint literals at the video submission boundary, after graph and companion rewrites, and publishes them only for a completed run whose clips all match. Wan A14B reports the high- and low-noise experts together. Missing, linked or differing loaders yield no checkpoint attribution, and Create does not present an output name or an older Core estimate as the model. This does not attest weight bytes, add restart evidence, alter model choice or raise the video hardware limits.
+- Linux Release xUnit: 76 passed, 0 failed, 0 skipped, including 7 release-status contracts and the durable completed-video projection. The Create view passed Roslyn syntax checking. Native Create, actual ComfyUI inference and the reference RTX are NOT RUN.
+
 ## 2026-12-08 — Admit only exact publisher identities before inspecting media files
 
 - This commit (base `efd4c69`) requires a valid publisher repository, exact commit revision and safe repository-relative file path before sending media metadata or header requests. The tree parser excludes non-admissible entries and reuses the shared SHA-256 normalization. No change starts a model download or enables AUTO authority.

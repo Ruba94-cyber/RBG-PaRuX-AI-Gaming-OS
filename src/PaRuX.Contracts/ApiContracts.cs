@@ -806,6 +806,12 @@ public sealed class MediaJobProvenance
     public string EngineFamily { get; set; } = string.Empty;
     public string RuntimeIdentityHash { get; set; } = string.Empty;
     public string? ModelFileName { get; set; }
+    /// <summary>Second expert checkpoint observed in a completed managed video graph, when applicable.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SecondaryModelFileName { get; set; }
+    /// <summary>True only when every managed video clip supplied a matching submitted loader set.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool VideoCheckpointsObserved { get; set; }
     public string Locality { get; set; } = "local";
     public string? FallbackReason { get; set; }
     /// <summary>Why the router chose this model for this request (short, no paths, no prompt text). Null when not routed.</summary>
