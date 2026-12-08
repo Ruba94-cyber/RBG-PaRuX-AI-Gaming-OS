@@ -1,3 +1,10 @@
+## 2026-12-08 — Preserve untouched line endings during selective code review
+
+- A selective review refuses source files that mix LF and CRLF or contain an unsupported lone CR. The
+  transactional apply rechecks the same preview rule even with explicit approval. It no longer normalizes
+  untouched lines as a side effect of accepting a hunk; uniform LF/CRLF behavior is unchanged.
+- Linux Release xUnit: 83 passed, zero failed, one native process-tree check NOT RUN; all 7 plan contracts and 2 new byte-preservation cases passed. Native Windows hunk review and a real editor session remain NOT RUN.
+
 ## 2026-12-08 — Validate the external provider finish signal before counting a clean EOF
 
 - Non-object choice or delta metadata is ignored without losing later valid text. A non-string or blank

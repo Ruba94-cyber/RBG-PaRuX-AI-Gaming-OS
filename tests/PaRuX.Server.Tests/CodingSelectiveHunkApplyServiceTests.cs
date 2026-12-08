@@ -66,6 +66,30 @@ public sealed class CodingSelectiveHunkApplyServiceTests : IDisposable
         Assert.Equal(preview.CandidateText, File.ReadAllText(Target));
     }
 
+    [Theory]
+    [InlineData("one\r\nold\r\nmiddle\nlast\r\n")]
+    [InlineData("one\nold\nmiddle\r\nlast\n")]
+    public void Mixed_newlines_are_not_normalized_by_selective_preview_or_apply(string original)
+    {
+        byte[] source = Encoding.UTF8.GetBytes(original);
+        File.WriteAllBytes(Target, source);
+        var hunks = CodingHunkReviewPlanner.Parse(Diff);
+        var decisions = new[]
+        {
+            new CodingReviewChoice(hunks[0].Id, CodingHunkDecision.Accept),
+            new CodingReviewChoice(hunks[1].Id, CodingHunkDecision.Reject)
+        };
+        var preview = CodingSelectiveHunkApplyService.PreparePreview(_root, "code.txt", Diff, decisions);
+        Assert.False(preview.Ready);
+        Assert.Null(preview.CandidateText);
+        Assert.Contains("Mixed or unsupported line endings", preview.Explanation);
+
+        var result = CodingSelectiveHunkApplyService.Apply(_root, "code.txt", Diff, decisions,
+            Sha(original), Sha("one\r\nnew\r\nmiddle\r\nlast\r\n"), explicitOneShotApproval: true);
+        Assert.False(result.Applied);
+        Assert.Equal(source, File.ReadAllBytes(Target));
+    }
+
     [Fact]
     public void Preview_refuses_file_changed_from_worktree_diff_and_invalid_utf8()
     {

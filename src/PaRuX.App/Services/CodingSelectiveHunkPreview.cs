@@ -36,7 +36,7 @@ namespace PaRuX.Services
                 return Refuse("Select one safe workspace-relative file path.");
             if (originalText.Length > MaximumSourceCharacters || hunks.Count > MaximumHunks)
                 return Refuse("File or diff is too large for a selective preview.");
-            if (originalText.Replace("\r\n", string.Empty, StringComparison.Ordinal).Contains('\r'))
+            if (!TrySelectNewline(originalText, out string newline))
                 return Refuse("Mixed or unsupported line endings need manual review.");
 
             CodingHunkApplyPlan plan = CodingHunkReviewPlanner.Plan(hunks, decisions);
@@ -45,7 +45,6 @@ namespace PaRuX.Services
                 return Refuse("A selective preview must contain changes for exactly one file.");
 
             bool trailingNewline = originalText.EndsWith("\n", StringComparison.Ordinal);
-            string newline = originalText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             string normalized = originalText.Replace("\r\n", "\n", StringComparison.Ordinal);
             var originalLines = normalized.Length == 0
                 ? new List<string>() : normalized.Split('\n').ToList();
@@ -96,6 +95,27 @@ namespace PaRuX.Services
                 return Refuse("Result exceeds the preview size limit.");
             return new(true, candidate, preimage, Hash(candidate),
                 "Preview only. Re-check the source hash and approval before a transactional write.");
+        }
+
+        // A reconstruction uses one delimiter. Do not normalize untouched
+        // lines of a mixed file as a side effect of accepting a single hunk.
+        private static bool TrySelectNewline(string text, out string newline)
+        {
+            newline = "\n";
+            bool seenLf = false, seenCrLf = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (text[i] == '\n') seenLf = true;
+                else if (text[i] == '\r')
+                {
+                    if (i + 1 == text.Length || text[i + 1] != '\n') return false;
+                    seenCrLf = true;
+                    i++;
+                }
+                if (seenLf && seenCrLf) return false;
+            }
+            if (seenCrLf) newline = "\r\n";
+            return true;
         }
 
         public static bool PreimageMatches(string? expectedSha256, string? actualText) =>
