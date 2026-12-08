@@ -16,6 +16,8 @@ internal static class ChatCharacterReferencePolicy
     internal const string Edit = "edit";
     internal const string Notice = "notice";
     internal const string Render = "render";
+    internal const string Video = "video";
+    internal const string VideoRender = "video-render";
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
     private static readonly Regex SameCharacter = new(
@@ -38,46 +40,90 @@ internal static class ChatCharacterReferencePolicy
             string prompt = trimmed[command.Length..].Trim();
             if (prompt.Equals(Pin, StringComparison.OrdinalIgnoreCase)) return (Pin, string.Empty);
             if (prompt.Equals(Clear, StringComparison.OrdinalIgnoreCase)) return (Clear, string.Empty);
+            if (prompt.Equals(Video, StringComparison.OrdinalIgnoreCase)) return (Video, string.Empty);
+            if (prompt.Length > Video.Length && char.IsWhiteSpace(prompt[Video.Length])
+                && prompt.StartsWith(Video, StringComparison.OrdinalIgnoreCase))
+                return (Video, prompt[Video.Length..].Trim());
             return (Edit, prompt);
         }
+
+        if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
 
         return ((ordinaryRoute is RouteKind.Image or RouteKind.ImageEdit) && SameCharacter.IsMatch(trimmed))
             || (hasPin && ShortCharacterEdit.IsMatch(trimmed)) ? (Edit, trimmed) : (null, trimmed);
     }
 
     internal static bool IsLocalTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is Pin or Clear or Edit or Notice or Render;
+        message.CharacterReferenceAction is Pin or Clear or Edit or Notice or Render or Video or VideoRender;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
 
     internal static bool CanRecoverMedia(Conversation chat, ChatMessage reply) =>
-        !IsLocalTurn(reply) || (reply.Role == "assistant" && reply.CharacterReferenceAction == Render
-            && IsOwnedBy(chat, reply) && reply.MediaJobKind == "edit" && !reply.MediaChainVideoPending
-            && chat.Messages.Contains(reply));
+        !IsLocalTurn(reply) || (reply.Role == "assistant" && IsOwnedBy(chat, reply)
+            && ((reply.CharacterReferenceAction == Render && reply.MediaJobKind == "edit")
+                || (reply.CharacterReferenceAction == VideoRender && reply.MediaJobKind == "video"))
+            && !reply.MediaChainVideoPending && chat.Messages.Contains(reply));
 
     internal static (ChatMediaRetryPlan? Plan, ChatAttachment? Source, string? Digest) PlanRenderRetry(
         Conversation chat, ChatMessage reply, long limit)
     {
-        if (reply.CharacterReferenceAction != Render || !CanRecoverMedia(chat, reply)
+        bool video = reply.CharacterReferenceAction == VideoRender;
+        if ((!video && reply.CharacterReferenceAction != Render) || !CanRecoverMedia(chat, reply)
             || reply.MediaJobState is not (ChatMediaJobReconciler.Failed or ChatMediaJobReconciler.Cancelled))
             return default;
 
         int index = chat.Messages.IndexOf(reply);
         if (index < 1) return default;
         ChatMessage request = chat.Messages[index - 1];
-        if (request.Role != "user" || request.CharacterReferenceAction != Edit || !IsOwnedBy(chat, request)
+        if (request.Role != "user" || request.CharacterReferenceAction != (video ? Video : Edit) || !IsOwnedBy(chat, request)
             || !IsDigest(request.CharacterReferenceDigest) || string.IsNullOrWhiteSpace(request.Content))
             return default;
 
-        ChatAttachment? source = SingleImage(request.Attachments, limit);
+        ChatAttachment? source = video ? SingleVideoStill(request.Attachments, limit) : SingleImage(request.Attachments, limit);
         if (source == null) return default;
-        return (new ChatMediaRetryPlan { RunEdit = true, EditType = "edit", Prompt = RenderPrompt(request.Content) },
+        return (video ? new ChatMediaRetryPlan { RunVideo = true, Prompt = VideoPrompt(request.Content) }
+            : new ChatMediaRetryPlan { RunEdit = true, EditType = "edit", Prompt = RenderPrompt(request.Content) },
             source, request.CharacterReferenceDigest);
     }
 
     internal static string RenderPrompt(string prompt) =>
         "Keep the same character's identity and distinctive visual features from the reference. " + prompt;
+
+    internal static string VideoPrompt(string prompt) =>
+        "Keep the same character's identity and distinctive visual features from the starting frame throughout this scene. " + prompt;
+
+    internal static (ChatAttachment? Still, string? Digest) ChooseVideoStill(Conversation chat, long limit)
+    {
+        ChatMessage? pin = LastPin(chat);
+        if (pin == null || !IsDigest(pin.CharacterReferenceDigest)) return default;
+        int pinIndex = chat.Messages.IndexOf(pin);
+        for (int i = chat.Messages.Count - 1; i > pinIndex + 1; i--)
+        {
+            ChatMessage render = chat.Messages[i];
+            ChatMessage request = chat.Messages[i - 1];
+            if (render.Role != "assistant" || render.IsError || render.IsStreaming
+                || render.CharacterReferenceAction != Render || !IsOwnedBy(chat, render)
+                || render.MediaJobKind != "edit" || render.MediaJobState != ChatMediaJobReconciler.Completed
+                || string.IsNullOrEmpty(render.MediaJobId)
+                || request.Role != "user" || request.CharacterReferenceAction != Edit || !IsOwnedBy(chat, request)
+                || !string.Equals(request.CharacterReferenceDigest, pin.CharacterReferenceDigest, StringComparison.OrdinalIgnoreCase))
+                continue;
+            // Do not jump to a different shot if this scene's image is malformed or missing.
+            ChatAttachment? still = SingleVideoStill(render.Attachments, limit);
+            return still?.MediaJobId == render.MediaJobId && IsDigest(render.CharacterReferenceDigest)
+                ? (still, render.CharacterReferenceDigest) : default;
+        }
+        return default;
+    }
+
+    internal static bool IsVideoOutput(string? mediaType) => mediaType?.ToLowerInvariant() is "video/mp4" or "video/webm";
+
+    internal static ChatAttachment? SingleVideoStill(IReadOnlyList<ChatAttachment>? input, long limit)
+    {
+        ChatAttachment? image = SingleImage(input, limit);
+        return (image?.MediaType?.ToLowerInvariant() is "image/png" or "image/jpeg" or "image/webp") ? image : null;
+    }
 
     internal static bool HasPin(Conversation chat) => LastPin(chat) != null;
 

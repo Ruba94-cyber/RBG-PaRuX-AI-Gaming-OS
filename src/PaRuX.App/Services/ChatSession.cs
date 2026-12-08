@@ -377,7 +377,7 @@ namespace PaRuX.Services
 
         private ChatAttachment? LastGeneratedImage()
         {
-            return RouterService.FindLastGeneratedImage(Conversation.Messages);
+            return RouterService.FindLastGeneratedImage(Conversation.Messages.Where(m => !ChatCharacterReferencePolicy.IsLocalTurn(m)).ToList());
         }
 
         private static readonly Regex StrengthRx = new(
@@ -521,10 +521,30 @@ namespace PaRuX.Services
                 RecordCharacterNotice(T("Character reference cleared in this chat.", "Riferimento del personaggio rimosso da questa chat."));
                 return;
             }
+            if (action == ChatCharacterReferencePolicy.Video)
+            {
+                if (string.IsNullOrWhiteSpace(prompt) || input is { Count: > 0 })
+                {
+                    RecordCharacterNotice(T("Send /character video followed by the movement, without attachments.",
+                        "Invia /character video seguito dal movimento, senza allegati."), error: true);
+                    return;
+                }
+                var (still, stillDigest) = ChatCharacterReferencePolicy.ChooseVideoStill(owner, CharacterImageLimit);
+                if (still == null || !IsManagedCharacterImage(still))
+                {
+                    RecordCharacterNotice(T("First pin the character and create a new still of this scene with /character. The video needs that still from this chat.",
+                        "Prima fissa il personaggio e crea una nuova immagine della scena con /character. Il video usa quell’immagine di questa chat."), error: true);
+                    return;
+                }
+                LastRoute = RouteKind.Video;
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.Video, prompt, still, stillDigest);
+                await RunTurnAsync(RouteKind.Video, oneShotSkillId: null, forcedModelRoute: null);
+                return;
+            }
             if (action != ChatCharacterReferencePolicy.Edit)
             {
-                RecordCharacterNotice(T("Attach one image and send /character pin. Then use /character followed by the new scene. To remove the reference, use /character clear.",
-                    "Allega un’immagine e invia /character pin. Poi scrivi /character seguito dalla nuova scena. Per rimuovere il riferimento, usa /character clear."));
+                RecordCharacterNotice(T("Attach one image and send /character pin. Then use /character followed by the new scene, or /character video followed by movement to animate the scene. To remove the reference, use /character clear.",
+                    "Allega un’immagine e invia /character pin. Poi scrivi /character seguito dalla nuova scena, oppure /character video seguito dal movimento per animarla. Per rimuovere il riferimento, usa /character clear."));
                 return;
             }
 
@@ -561,8 +581,8 @@ namespace PaRuX.Services
         private void RecordCharacterPin(ChatAttachment image, string digest)
         {
             AddCharacterMessage("user", ChatCharacterReferencePolicy.Pin, "/character pin", image, digest);
-            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. Use /character clear to remove it.",
-                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per rimuoverlo, usa /character clear."));
+            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. To animate the scene, use /character video followed by the movement. Use /character clear to remove it.",
+                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per animare la scena, usa /character video seguito dal movimento. Per rimuoverlo, usa /character clear."));
         }
 
         private void RecordCharacterNotice(string text, bool error = false)
@@ -576,7 +596,8 @@ namespace PaRuX.Services
             var message = new ChatMessage
             {
                 Role = role, Content = text, IsError = error,
-                Route = action == ChatCharacterReferencePolicy.Edit ? RouterService.Label(RouteKind.ImageEdit) : null,
+                Route = action == ChatCharacterReferencePolicy.Edit ? RouterService.Label(RouteKind.ImageEdit)
+                    : action == ChatCharacterReferencePolicy.Video ? RouterService.Label(RouteKind.Video) : null,
                 CharacterReferenceAction = action, CharacterReferenceOwnerId = Conversation.Id, CharacterReferenceDigest = digest
             };
             if (image != null) message.Attachments.Add(image);
@@ -1187,6 +1208,13 @@ namespace PaRuX.Services
                 reply.CharacterReferenceAction = ChatCharacterReferencePolicy.Render;
                 reply.CharacterReferenceOwnerId = turnConversation.Id;
             }
+            if (route == RouteKind.Video
+                && turnConversation.Messages.LastOrDefault(m => m.Role == "user")?.CharacterReferenceAction == ChatCharacterReferencePolicy.Video)
+            {
+                reply.CharacterReferenceAction = ChatCharacterReferencePolicy.VideoRender;
+                reply.CharacterReferenceOwnerId = turnConversation.Id;
+                reply.MediaJobKind = "video";
+            }
             Conversation.Messages.Add(reply);
             Action<ChatMessage>? addedReply = MessageAdded;
             if (addedReply != null) addedReply(reply);
@@ -1277,15 +1305,42 @@ namespace PaRuX.Services
 
                 if (route == RouteKind.Video || chainedVideoSourceBase64 != null)
                 {
-                    ChatMessage request = Conversation.Messages.Last(m => m.Role == "user");
+                    ChatMessage request = turnConversation.Messages.Last(m => m.Role == "user");
                     AppSettings settings = SettingsStore.Current.Data;
                     string videoSourceBase64 = chainedVideoSourceBase64 ?? string.Empty;
-                    ChatAttachment? videoSource = chainedVideoSourceBase64 != null ? null
-                        : request.Attachments?.FirstOrDefault(a =>
-                            a.MediaType != null && a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
-                            && !string.IsNullOrWhiteSpace(a.LocalPath) && File.Exists(a.LocalPath));
-                    if (videoSource != null)
-                        videoSourceBase64 = Convert.ToBase64String(await File.ReadAllBytesAsync(videoSource.LocalPath, cts.Token).ConfigureAwait(false));
+                    bool characterVideo = reply.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender;
+                    if (characterVideo)
+                    {
+                        if (!ReferenceEquals(turnConversation, Conversation))
+                            throw new OperationCanceledException(cts.Token);
+                        ChatAttachment? scene = ChatCharacterReferencePolicy.SingleVideoStill(request.Attachments, CharacterImageLimit);
+                        if (request.CharacterReferenceAction != ChatCharacterReferencePolicy.Video
+                            || !ChatCharacterReferencePolicy.IsOwnedBy(turnConversation, request)
+                            || scene == null || !IsManagedCharacterImage(scene))
+                            throw new LocalAiException(T("The original scene image is unavailable. The video was not started.",
+                                "L’immagine originale della scena non è disponibile. Il video non è stato avviato."));
+                        try
+                        {
+                            videoSourceBase64 = await ChatCharacterReferencePolicy.ReadSourceAsync(scene,
+                                request.CharacterReferenceDigest, CharacterImageLimit, cts.Token).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+                        {
+                            throw new LocalAiException(T("The original scene image changed or is unreadable. The video was not started.",
+                                "L’immagine originale della scena è cambiata o illeggibile. Il video non è stato avviato."));
+                        }
+                        if (!ReferenceEquals(turnConversation, Conversation))
+                            throw new OperationCanceledException(cts.Token);
+                    }
+                    else
+                    {
+                        ChatAttachment? videoSource = chainedVideoSourceBase64 != null ? null
+                            : request.Attachments?.FirstOrDefault(a =>
+                                a.MediaType != null && a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                                && !string.IsNullOrWhiteSpace(a.LocalPath) && File.Exists(a.LocalPath));
+                        if (videoSource != null)
+                            videoSourceBase64 = Convert.ToBase64String(await File.ReadAllBytesAsync(videoSource.LocalPath, cts.Token).ConfigureAwait(false));
+                    }
                     Status = T("Generating your video locally…", "Generazione del video in corso localmente…");
                     RaiseState();
                     var mediaProgress = new Progress<PaRuX.Contracts.MediaJobStatus>(job =>
@@ -1303,11 +1358,15 @@ namespace PaRuX.Services
                     PaRuX.Contracts.MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", chainedVideoSourceBase64 != null,
                         new PaRuX.Contracts.MediaJobRequest
                         {
-                            Type = "video", Prompt = request.Content, SourceImageBase64 = videoSourceBase64,
+                            Type = "video", Prompt = characterVideo ? ChatCharacterReferencePolicy.VideoPrompt(request.Content) : request.Content,
+                            SourceImageBase64 = videoSourceBase64,
                             Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = -1
                         }, mediaProgress, cts.Token).ConfigureAwait(false);
+                    if (characterVideo && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
+                        throw new LocalAiException(T("The local engine did not return a video for this scene.",
+                            "Il motore locale non ha restituito un video per questa scena."));
                     byte[] bytes = Convert.FromBase64String(video.Base64Data);
                     string outputFolder = string.IsNullOrWhiteSpace(settings.GeneratedVideosFolder)
                         ? AppPaths.GeneratedVideosDir : settings.GeneratedVideosFolder;
@@ -1402,6 +1461,8 @@ namespace PaRuX.Services
                         Directory.CreateDirectory(outputFolder);
                         string path = Path.Combine(outputFolder, Guid.NewGuid().ToString("N") + extension);
                         File.WriteAllBytes(path, bytes);
+                        if (characterEdit)
+                            reply.CharacterReferenceDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
                         ChatMediaJobReconciler.ApplyCompleted(reply, new ChatAttachment
                         {
                             FileName = edited.FileName, LocalPath = path,

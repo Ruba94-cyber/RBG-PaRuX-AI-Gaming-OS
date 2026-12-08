@@ -1,3 +1,8 @@
+## 2026-12-08 — Animate one owned character scene from Chat
+
+- This commit (base `a1e57264`) adds `/character video <movement>` and matching explicit same-character video phrasing. The request uses the latest completed, SHA-bound still for the current pin in the originating chat and never falls back to generic text-to-video or another image. Recovery and retries preserve the exact source; forks do not get character clips or job identifiers. A still generated before this change must be rendered again to capture its output digest.
+- Focused Linux Release xUnit (character, branching, routing, wire history, Chat media, video input and plan contract): 113 passed, 0 failed, 0 skipped. Four app files also passed Roslyn syntax checking. Native WinUI/RTX image-to-video generation and temporal identity, an ordered storyboard, narration and clip assembly remain NOT RUN.
+
 ## 2026-12-08 — Model Hub verifies existing speed on demand
 
 - This commit (base `8e29f02f`) lets the desktop user verify the saved fixed-workload speed for an exact, eligible installed file through the owner-only Core endpoint. The card distinguishes compatibility estimates, measured date and verification date; it discards results on refresh, search or navigation. No benchmark or activation is started, no automatic rank is changed, and AUTO remains unmodified. Computing comparable rankings and reference-PC behavior remain NOT RUN.

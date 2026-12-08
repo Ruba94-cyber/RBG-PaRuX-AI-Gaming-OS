@@ -21,6 +21,11 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     [InlineData("Mettigli una giacca rossa", RouteKind.ChatNormal, false, null, "Mettigli una giacca rossa")]
     [InlineData("A story about the same character", RouteKind.ChatNormal, true, null, "A story about the same character")]
     [InlineData("Draw a new character", RouteKind.Image, true, null, "Draw a new character")]
+    [InlineData("/character video", RouteKind.ChatNormal, true, "video", "")]
+    [InlineData("/character video walks away", RouteKind.ChatNormal, true, "video", "walks away")]
+    [InlineData("Make a video of the same character", RouteKind.Video, false, "video", "Make a video of the same character")]
+    [InlineData("Genera un video dello stesso personaggio", RouteKind.Video, true, "video", "Genera un video dello stesso personaggio")]
+    [InlineData("Make a video of a new character", RouteKind.Video, true, null, "Make a video of a new character")]
     [InlineData("/characterization", RouteKind.ChatNormal, true, null, "/characterization")]
     public void Only_explicit_commands_and_narrow_character_edits_are_claimed(
         string text, RouteKind route, bool hasPin, string? action, string prompt) =>
@@ -178,6 +183,86 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.False(ChatCharacterReferencePolicy.CanRecoverMedia(fork, importedForeignRender));
         importedForeignRender.MediaJobState = ChatMediaJobReconciler.Failed;
         Assert.Null(ChatCharacterReferencePolicy.PlanRenderRetry(fork, importedForeignRender, Limit).Plan);
+    }
+
+    [Fact]
+    public async Task Character_video_accepts_only_a_witnessed_completed_still_for_the_current_pin()
+    {
+        Conversation chat = new();
+        ChatAttachment pin = CreateImage();
+        string pinDigest = await ChatCharacterReferencePolicy.CaptureDigestAsync(pin, Limit, default);
+        ChatAttachment firstScene = CreateImage();
+        string sceneDigest = await ChatCharacterReferencePolicy.CaptureDigestAsync(firstScene, Limit, default);
+        chat.Messages.Add(Action(chat, "pin", pin, pinDigest));
+        chat.Messages.Add(Action(chat, "edit", pin, pinDigest));
+        chat.Messages.Add(CompletedStill(chat, firstScene, "one", sceneDigest));
+        chat.Messages.Add(new ChatMessage { Role = "assistant", Attachments = [CreateImage()] });
+        chat.Messages.Add(Action(chat, "edit", CreateImage(), new string('A', 64)));
+        chat.Messages.Add(CompletedStill(chat, CreateImage(), "different-override", sceneDigest));
+
+        var selected = ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit);
+        Assert.Equal(firstScene.Id, selected.Still?.Id);
+        Assert.Equal(sceneDigest, selected.Digest);
+        Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(ConversationBranching.Duplicate(chat), Limit).Still);
+
+        chat.Messages.Add(Action(chat, "edit", pin, pinDigest));
+        chat.Messages.Add(CompletedStill(chat, CreateImage(), "two", null)); // pre-feature or missing output evidence
+        Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit).Still);
+        chat.Messages.RemoveRange(chat.Messages.Count - 2, 2);
+
+        chat.Messages.Add(Action(chat, "pin", pin, pinDigest)); // new epoch even when the owner re-pins the same image
+        Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit).Still);
+        chat.Messages.Add(Action(chat, "clear"));
+        Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit).Still);
+    }
+
+    [Fact]
+    public async Task Video_retry_is_local_and_bound_to_the_original_still_not_a_later_scene()
+    {
+        Conversation chat = new();
+        ChatAttachment still = CreateImage();
+        string digest = await ChatCharacterReferencePolicy.CaptureDigestAsync(still, Limit, default);
+        ChatMessage request = Action(chat, "video", still, digest);
+        request.Content = "walk towards the station";
+        ChatMessage reply = Action(chat, "video-render", role: "assistant");
+        reply.MediaJobKind = "video";
+        reply.MediaJobState = ChatMediaJobReconciler.Failed;
+        reply.MediaJobId = "video-job";
+        chat.Messages.AddRange([request, reply, Action(chat, "pin", CreateImage(), digest),
+            CompletedStill(chat, CreateImage(), "later", digest)]);
+
+        var retry = ChatCharacterReferencePolicy.PlanRenderRetry(chat, reply, Limit);
+        Assert.NotNull(retry.Plan);
+        Assert.True(retry.Plan.RunVideo);
+        Assert.False(retry.Plan.RunImage);
+        Assert.False(retry.Plan.RunEdit);
+        Assert.Null(retry.Plan.SourceImagePath);
+        Assert.Equal(ChatCharacterReferencePolicy.VideoPrompt(request.Content), retry.Plan.Prompt);
+        Assert.Equal(still.Id, retry.Source?.Id);
+        Assert.Equal(digest, retry.Digest);
+        byte[] replacement = ImageHeader.ToArray();
+        replacement[^1]++;
+        File.WriteAllBytes(still.LocalPath, replacement);
+        await Assert.ThrowsAsync<IOException>(() => ChatCharacterReferencePolicy.ReadSourceAsync(retry.Source!, retry.Digest, Limit, default));
+
+        Assert.Empty(DesktopChatWireHistory.Select(chat.Messages, continueFinalMessage: false));
+        reply.MediaJobState = ChatMediaJobReconciler.Running;
+        Conversation fork = ConversationBranching.Duplicate(chat);
+        Assert.Null(fork.Messages[1].MediaJobId);
+        Assert.Null(fork.Messages[1].MediaJobState);
+        Assert.False(ChatCharacterReferencePolicy.CanRecoverMedia(fork, ConversationBranching.CloneMessage(reply)));
+        request.Attachments[0].MediaType = "image/bmp";
+        reply.MediaJobState = ChatMediaJobReconciler.Failed;
+        Assert.Null(ChatCharacterReferencePolicy.PlanRenderRetry(chat, reply, Limit).Plan);
+    }
+
+    private static ChatMessage CompletedStill(Conversation chat, ChatAttachment image, string jobId, string? digest)
+    {
+        ChatMessage render = Action(chat, "render", digest: digest, role: "assistant");
+        ChatMediaJobReconciler.BeginStep(render, "edit", chainVideoPending: false);
+        ChatMediaJobReconciler.SetJobId(render, jobId);
+        ChatMediaJobReconciler.ApplyCompleted(render, image, jobId, "scene");
+        return render;
     }
 
     private ChatAttachment CreateImage()

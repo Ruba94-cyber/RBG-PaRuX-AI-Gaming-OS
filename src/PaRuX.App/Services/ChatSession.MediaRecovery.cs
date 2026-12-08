@@ -27,14 +27,23 @@ namespace PaRuX.Services
                 ChatMediaJobReconciler.ReportProgress(reply, job);
                 progress.Report(job);
             });
-            return await MediaJobClient.Current.RunAsync(request, tracked, ct, id =>
+            try
             {
-                ChatMediaJobReconciler.SetJobId(reply, id);
-                Persist();
-            }).ConfigureAwait(false);
+                return await MediaJobClient.Current.RunAsync(request, tracked, ct, id =>
+                {
+                    ChatMediaJobReconciler.SetJobId(reply, id);
+                    Persist();
+                }).ConfigureAwait(false);
+            }
+            catch (LocalAiException ex) when (reply.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender
+                && string.IsNullOrEmpty(reply.MediaJobId))
+            {
+                throw new LocalAiException(T("The local engine could not start this video. Check that the scene and video have the same aspect ratio and that the selected model supports image-to-video. ",
+                    "Il motore locale non ha potuto avviare il video. Controlla che scena e video abbiano le stesse proporzioni e che il modello selezionato supporti la generazione da immagine. ") + ex.Message);
+            }
         }
 
-        private static ChatAttachment SaveMediaAsset(MediaAsset asset, bool video)
+        private static ChatAttachment SaveMediaAsset(MediaAsset asset, bool video, ChatMessage? trackedReply = null)
         {
             AppSettings settings = SettingsStore.Current.Data;
             byte[] bytes = !string.IsNullOrEmpty(asset.Base64Data)
@@ -51,6 +60,8 @@ namespace PaRuX.Services
             Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + extension);
             File.WriteAllBytes(path, bytes);
+            if (trackedReply?.CharacterReferenceAction == ChatCharacterReferencePolicy.Render)
+                trackedReply.CharacterReferenceDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
             return new ChatAttachment { FileName = asset.FileName, LocalPath = path, MediaType = asset.MediaType, SizeBytes = bytes.LongLength };
         }
 
@@ -121,6 +132,13 @@ namespace PaRuX.Services
                     await Task.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), cts.Token).ConfigureAwait(false);
                 }
 
+                if (m.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender && job != null
+                    && (job.Id != m.MediaJobId || job.Type != "video"))
+                {
+                    ChatMediaJobReconciler.ApplyFailure(m, T("The recovered job does not match this character video.",
+                        "Il lavoro recuperato non corrisponde al video di questo personaggio."));
+                    return;
+                }
                 ChatMediaReconcileAction action = ChatMediaJobReconciler.Reconcile(m, job, reachable);
                 if (action == ChatMediaReconcileAction.Defer)
                 {
@@ -162,9 +180,13 @@ namespace PaRuX.Services
         private void FinishAttachedAsset(ChatMessage m, MediaAsset asset)
         {
             bool video = asset.MediaType != null && asset.MediaType.StartsWith("video/", StringComparison.OrdinalIgnoreCase);
+            if (m.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender
+                && !ChatCharacterReferencePolicy.IsVideoOutput(asset.MediaType))
+                throw new LocalAiException(T("The local engine did not return a video for this scene.",
+                    "Il motore locale non ha restituito un video per questa scena."));
             string jobId = m.MediaJobId ?? Guid.NewGuid().ToString("N");
             if (m.Attachments.Any(a => a.MediaJobId == jobId)) { ChatMediaJobReconciler.ApplyCompleted(m, null!, jobId, m.Content); return; }
-            ChatAttachment saved = SaveMediaAsset(asset, video);
+            ChatAttachment saved = SaveMediaAsset(asset, video, m);
             ChatMediaJobReconciler.ApplyCompleted(m, saved, jobId,
                 DescribeAsset(asset, video, m.MediaJobKind is "edit" or "img2img"));
         }
@@ -202,8 +224,8 @@ namespace PaRuX.Services
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                     {
-                        throw new LocalAiException(T("The original character reference changed or is unreadable. The edit was not restarted.",
-                            "Il riferimento originale del personaggio è cambiato o non è leggibile. La modifica non è stata riavviata."));
+                        throw new LocalAiException(T("The original reference image changed or is unreadable. The job was not restarted.",
+                            "L’immagine originale di riferimento è cambiata o illeggibile. Il lavoro non è stato riavviato."));
                     }
                     if (!ReferenceEquals(owner, Conversation))
                         throw new OperationCanceledException(cts.Token);
@@ -241,7 +263,13 @@ namespace PaRuX.Services
 
                 if (plan.RunVideo)
                 {
-                    if (string.IsNullOrEmpty(sourceBase64) && !string.IsNullOrWhiteSpace(plan.SourceImagePath) && File.Exists(plan.SourceImagePath))
+                    if (character)
+                    {
+                        if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(cts.Token);
+                        if (string.IsNullOrEmpty(sourceBase64))
+                            throw new LocalAiException("The original scene image could not be verified.");
+                    }
+                    else if (string.IsNullOrEmpty(sourceBase64) && !string.IsNullOrWhiteSpace(plan.SourceImagePath) && File.Exists(plan.SourceImagePath))
                         sourceBase64 = Convert.ToBase64String(await File.ReadAllBytesAsync(plan.SourceImagePath, cts.Token).ConfigureAwait(false));
                     MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", plan.RunImage || ChatMediaJobReconciler.HasFinishedImage(reply),
                         new MediaJobRequest
@@ -251,6 +279,9 @@ namespace PaRuX.Services
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = plan.Seed
                         }, StatusProgress(reply), cts.Token).ConfigureAwait(false);
+                    if (character && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
+                        throw new LocalAiException(T("The local engine did not return a video for this scene.",
+                            "Il motore locale non ha restituito un video per questa scena."));
                     ChatMediaJobReconciler.ApplyCompleted(reply, SaveMediaAsset(video, true),
                         reply.MediaJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(video, true, false));
                 }
@@ -275,7 +306,7 @@ namespace PaRuX.Services
                         {
                             Type = plan.EditType, Prompt = plan.Prompt, SourceImageBase64 = src, Seed = plan.Seed, Strength = strength
                         }, StatusProgress(reply), cts.Token).ConfigureAwait(false);
-                    ChatMediaJobReconciler.ApplyCompleted(reply, SaveMediaAsset(edited, false),
+                    ChatMediaJobReconciler.ApplyCompleted(reply, SaveMediaAsset(edited, false, reply),
                         reply.MediaJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(edited, false, true));
                 }
             }
