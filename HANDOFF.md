@@ -1,3 +1,8 @@
+## 2026-12-08 — Bind guided ComfyUI model offers to the completed discovery batch
+
+- This commit (base `c727c90`) uses the same exact observation gate for guided image, video and edit checkpoint offers as the catalogue. An older popular file cannot displace a current verified candidate. Retained rows can still show their actual observation date, but do not change the pinned setup step or its consent token. Later explicit keyword observations do not borrow the previous full refresh offer. Existing installed choices and the shipped catalogue fallback are unchanged.
+- Linux Release xUnit: 163 passed, 0 failed, 3 opt-in public checks NOT RUN in this pass; all 7 release-status contracts passed. The managed presenter tests distinguish the historical model date from the latest catalogue refresh. Native Create, actual reference-PC refresh, publisher downloads and real RTX inference remain NOT RUN.
+
 ## 2026-12-08 — Refuse ambiguous model names in the merged media catalogue
 
 - This commit (base `0d5994f`) checks all discovered rows before merging, including collisions within one family. Curated rows retain priority. Competing discovered basenames, source paths or variant IDs are not resolved by insertion order or popularity; local automatic lookup and catalogue offers cannot select an ambiguous row. The explicit discovery search still returns individual immutable source pins for review, and no existing model is moved or replaced.

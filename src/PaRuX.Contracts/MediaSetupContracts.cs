@@ -21,6 +21,9 @@ public sealed class MediaSetupStatus
     public DateTime? DiscoveryLastSuccessUtc { get; set; }
     /// <summary>Historical display only; never used as a consent or download identifier.</summary>
     public string? HistoricalCheckpointName { get; set; }
+    /// <summary>Timestamp of that particular retained row, not the most recent catalogue refresh.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? HistoricalCheckpointObservedUtc { get; set; }
     public List<MediaSetupStepDto> Steps { get; set; } = new();
 }
 

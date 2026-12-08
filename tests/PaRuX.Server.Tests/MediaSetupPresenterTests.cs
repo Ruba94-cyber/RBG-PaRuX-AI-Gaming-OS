@@ -51,6 +51,11 @@ public sealed class MediaSetupPresenterTests
         Assert.Contains("old-model.safetensors", MediaSetupPresenter.DiscoveryCatalogueNote(status));
         Assert.Contains("Historical result, not available to download", MediaSetupPresenter.DiscoveryCatalogueNote(status));
         Assert.Contains("non scaricabile", MediaSetupPresenter.DiscoveryCatalogueNote(status, italian: true));
+        Assert.DoesNotContain(", observed ", MediaSetupPresenter.DiscoveryCatalogueNote(status));
+        status.HistoricalCheckpointObservedUtc = status.DiscoveryLastSuccessUtc.Value.AddDays(-1);
+        string bothDates = MediaSetupPresenter.DiscoveryCatalogueNote(status);
+        Assert.Contains("Last successful discovery: " + status.DiscoveryLastSuccessUtc.Value.ToLocalTime().ToString("g"), bothDates);
+        Assert.Contains(", observed " + status.HistoricalCheckpointObservedUtc.Value.ToLocalTime().ToString("g"), bothDates);
     }
 
     [Fact]

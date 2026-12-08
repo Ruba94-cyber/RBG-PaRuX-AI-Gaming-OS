@@ -11,7 +11,7 @@ internal sealed record MediaSetupStep(
     string? Sha256 = null, bool IsDiscovered = false, string? FamilyId = null);
 
 internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateTime? DiscoveryLastSuccessUtc = null,
-    string? HistoricalCheckpointName = null)
+    string? HistoricalCheckpointName = null, DateTime? HistoricalCheckpointObservedUtc = null)
 {
     internal string? CompanionInventoryStamp { get; init; }
     internal bool Ready => Steps.All(s => s.State == MediaSetupStepState.Done);
@@ -124,7 +124,7 @@ internal static class MediaSetupPlanner
         }
         bool historical = listed && !current;
         return new MediaSetupPlan(new[] { seed.Steps[0], step },
-            historical ? candidate!.LastSeenUtc : lastSuccess, historical ? candidate!.FileName : null);
+            lastSuccess, historical ? candidate!.FileName : null, historical ? candidate!.LastSeenUtc : null);
     }
 
     internal static string GuidedCheckpointStepId(string type) => type switch
@@ -199,7 +199,7 @@ internal static class MediaSetupPlanner
         }
         bool historical = listed && !current;
         return new MediaSetupPlan(new[] { seed.Steps[0], step },
-            historical ? candidate!.LastSeenUtc : lastSuccess, historical ? candidate!.FileName : null);
+            lastSuccess, historical ? candidate!.FileName : null, historical ? candidate!.LastSeenUtc : null);
     }
 
     internal const string SpeechLicense = "Apache-2.0 (Kokoro), CC-BY-4.0 (Parakeet), BSD-3 (PyTorch)";
@@ -208,7 +208,7 @@ internal static class MediaSetupPlanner
         MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type = "image", bool allowDiscovered = false, DateTime? discoveryLastSuccessUtc = null)
     {
         MediaSetupStep checkpoint = CheckpointStep(catalogue, hw, facts, lastJobSeconds, type,
-            allowDiscovered, discoveryLastSuccessUtc is not null, out string? historicalCheckpoint);
+            allowDiscovered, discoveryLastSuccessUtc, out MediaCatalogueVariant? historicalCheckpoint);
         var steps = new List<MediaSetupStep>
         {
             facts.ComfyInstalled
@@ -223,7 +223,8 @@ internal static class MediaSetupPlanner
             checkpoint
         };
         steps.Add(CompanionsStep(catalogue, hw, facts, steps[^1], type));
-        return new MediaSetupPlan(steps, discoveryLastSuccessUtc, historicalCheckpoint);
+        return new MediaSetupPlan(steps, discoveryLastSuccessUtc, historicalCheckpoint?.FileName,
+            historicalCheckpoint?.Discovery?.LastObservedUtc);
     }
 
     private static MediaSetupStep CompanionsStep(
@@ -251,7 +252,7 @@ internal static class MediaSetupPlanner
 
     private static MediaSetupStep CheckpointStep(
         MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type, bool allowDiscovered,
-        bool hasPreviousDiscovery, out string? historicalCheckpoint)
+        DateTime? batchObservedUtc, out MediaCatalogueVariant? historicalCheckpoint)
     {
         historicalCheckpoint = null;
         string title = type switch { "video" => "Video model", "edit" => "Image editing model", _ => "Image model" };
@@ -267,11 +268,19 @@ internal static class MediaSetupPlanner
 
         // Guided setup installs the standard lane only: an uncensored variant is never the default a user gets by
         // pressing "Set up"; it stays an explicit choice in Model Hub.
-        MediaEvaluatedVariant? discovered = (allowDiscovered || hasPreviousDiscovery)
-            ? MediaDiscoveryRanking.BestProposed(selection.Ranked.Where(IsGuidedDiscoveryOffer), "standard")
+        MediaEvaluatedVariant[] eligible = selection.Ranked.Where(IsGuidedDiscoveryOffer).ToArray();
+        MediaEvaluatedVariant? pick = allowDiscovered
+            ? MediaDiscoveryRanking.BestProposed(eligible.Where(v =>
+                MediaDiscoveryCatalogue.IsCurrentOffer(v.Variant, batchObservedUtc)), "standard")
             : null;
-        MediaEvaluatedVariant? pick = allowDiscovered ? discovered : null;
-        if (!allowDiscovered) historicalCheckpoint = discovered?.Variant.FileName;
+        if (pick is null && batchObservedUtc is { Kind: DateTimeKind.Utc } batch)
+        {
+            // A retained discovery is a dated reference, not a transfer option. A later
+            // explicit search cannot borrow the timestamp or authority of this full refresh.
+            historicalCheckpoint = MediaDiscoveryRanking.BestProposed(eligible.Where(v =>
+                v.Variant.Discovery?.LastObservedUtc is { Kind: DateTimeKind.Utc } seen
+                && seen != default && seen <= batch), "standard")?.Variant;
+        }
         pick ??= selection.Ranked.FirstOrDefault(v =>
             !v.Variant.IsDiscovered && v.Variant.Lane == "standard" && v.Selectable && v.Variant.ListingVerified && !v.Variant.Bundled
             && v.Variant.DownloadUrl is not null && VerifiedDownload.IsValidSha256(v.Variant.Sha256));

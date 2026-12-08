@@ -41,23 +41,37 @@ public sealed class MediaSetupPlannerTests
         Assert.Equal("GPL-3.0", plan.Steps.Single(s => s.Id == "comfyui").License);
     }
 
+    private static readonly DateTime DiscoveryObserved = new(2026, 12, 8, 8, 0, 0, DateTimeKind.Utc);
+
     private static MediaCatalogue DiscoveredCatalogue(string? sha, string lane = "standard", string license = "Apache-2.0",
-        string revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", long size = 3 * Gib)
+        string revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", long size = 3 * Gib, DateTime? seen = null,
+        bool addHistoricalCompetitor = false)
     {
         const string repo = "publisher/current-image";
         const string path = "weights/current-image.safetensors";
         return MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, new MediaDiscoveryCatalog
         {
-            Candidates = new()
+            Candidates = new List<MediaDiscoveredCandidate>
             {
                 new()
                 {
                     Key = MediaDiscoveredCandidate.MakeKey(repo, revision, path), RepoId = repo, Revision = revision,
                     Path = path, FileName = "current-image.safetensors", Sha256 = sha, SizeBytes = size,
                     Lane = lane, License = license, RegistryFamilyId = "z-image", Capability = "image.generate",
-                    ParametersBillion = 3, Precision = "fp16", Downloads = 100
+                    ParametersBillion = 3, Precision = "fp16", Downloads = 100,
+                    LastSeenUtc = seen ?? DiscoveryObserved
                 }
-            }
+            }.Concat(addHistoricalCompetitor ? new[]
+            {
+                new MediaDiscoveredCandidate
+                {
+                    Key = MediaDiscoveredCandidate.MakeKey("publisher/older-image", revision, "older.safetensors"),
+                    RepoId = "publisher/older-image", Revision = revision, Path = "older.safetensors", FileName = "older.safetensors",
+                    Sha256 = sha, SizeBytes = size, Lane = lane, License = license, RegistryFamilyId = "z-image",
+                    Capability = "image.generate", ParametersBillion = 3, Precision = "fp16", Downloads = 10000,
+                    LastSeenUtc = DiscoveryObserved.AddDays(-1)
+                }
+            } : Array.Empty<MediaDiscoveredCandidate>()).ToList()
         }, MediaCompanionRegistry.Shipped);
     }
 
@@ -65,7 +79,7 @@ public sealed class MediaSetupPlannerTests
     public void Fresh_verified_discovery_precedes_the_seed_and_pins_the_exact_publisher_file()
     {
         string sha = new('a', 64);
-        var catalogue = DiscoveredCatalogue(sha);
+        var catalogue = DiscoveredCatalogue(sha, addHistoricalCompetitor: true);
         DateTime observed = new(2026, 12, 8, 8, 0, 0, DateTimeKind.Utc);
         var plan = MediaSetupPlanner.Plan(catalogue, Hw(24, 64), Facts(), NoSpeed,
             allowDiscovered: true, discoveryLastSuccessUtc: observed);
@@ -77,7 +91,7 @@ public sealed class MediaSetupPlannerTests
         Assert.Equal(observed, plan.DiscoveryLastSuccessUtc);
         Assert.NotEqual(MediaSetupPlanner.CheckpointOfferToken(plan, "image"),
             MediaSetupPlanner.CheckpointOfferToken(
-                MediaSetupPlanner.Plan(DiscoveredCatalogue(new string('b', 64)), Hw(24, 64), Facts(), NoSpeed, allowDiscovered: true), "image"));
+                MediaSetupPlanner.Plan(DiscoveredCatalogue(new string('b', 64)), Hw(24, 64), Facts(), NoSpeed, allowDiscovered: true, discoveryLastSuccessUtc: observed), "image"));
     }
 
     [Fact]
@@ -92,7 +106,7 @@ public sealed class MediaSetupPlannerTests
             DiscoveredCatalogue(new string('a', 64), size: 40 * Gib),
         })
         {
-            var step = MediaSetupPlanner.Plan(catalogue, Hw(16, 64), Facts(), NoSpeed, allowDiscovered: true)
+            var step = MediaSetupPlanner.Plan(catalogue, Hw(16, 64), Facts(), NoSpeed, allowDiscovered: true, discoveryLastSuccessUtc: DiscoveryObserved)
                 .Steps.Single(s => s.Id == "image-checkpoint");
             Assert.False(step.IsDiscovered);
             Assert.NotEqual("current-image.safetensors", step.FileName);
@@ -113,7 +127,25 @@ public sealed class MediaSetupPlannerTests
         Assert.Equal(observed, cachedOnly.DiscoveryLastSuccessUtc);
         Assert.Equal(MediaSetupPlanner.CheckpointOfferToken(seed, "image"), MediaSetupPlanner.CheckpointOfferToken(cachedOnly, "image"));
         Assert.DoesNotContain(cachedOnly.Steps, step => step.FileName == cachedOnly.HistoricalCheckpointName);
-        Assert.Null(MediaSetupPlanner.Plan(catalogue, Hw(24, 64), Facts(), NoSpeed).HistoricalCheckpointName);
+        var witnessless = MediaSetupPlanner.Plan(catalogue, Hw(24, 64), Facts(), NoSpeed, allowDiscovered: true);
+        Assert.Null(witnessless.HistoricalCheckpointName);
+        Assert.Equal(MediaSetupPlanner.CheckpointOfferToken(seed, "image"), MediaSetupPlanner.CheckpointOfferToken(witnessless, "image"));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public void Online_guided_setup_does_not_inherit_a_full_refresh_offer_from_a_different_observation(int days)
+    {
+        DateTime seen = DiscoveryObserved.AddDays(days);
+        var plan = MediaSetupPlanner.Plan(DiscoveredCatalogue(new string('a', 64), seen: seen),
+            Hw(24, 64), Facts(), NoSpeed, allowDiscovered: true, discoveryLastSuccessUtc: DiscoveryObserved);
+        Assert.False(plan.Steps.Single(s => s.Id == "image-checkpoint").IsDiscovered);
+        Assert.Equal(days < 0 ? "current-image.safetensors" : null, plan.HistoricalCheckpointName);
+        Assert.Equal(DiscoveryObserved, plan.DiscoveryLastSuccessUtc);
+        Assert.Equal(days < 0 ? seen : (DateTime?)null, plan.HistoricalCheckpointObservedUtc);
+        Assert.Equal(MediaSetupPlanner.CheckpointOfferToken(Plan(Facts(), Hw(24, 64)), "image"),
+            MediaSetupPlanner.CheckpointOfferToken(plan, "image"));
     }
 
     [Theory]

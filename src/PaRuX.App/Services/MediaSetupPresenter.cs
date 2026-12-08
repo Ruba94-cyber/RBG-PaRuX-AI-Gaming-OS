@@ -61,12 +61,14 @@ namespace PaRuX.Services
         {
             if (status.DiscoveryLastSuccessUtc is not { } last)
                 return italian ? "Nessuna ricerca online valida salvata." : "No successful online discovery is saved.";
-            string date = last.ToLocalTime().ToString("g");
-            if (status.HistoricalCheckpointName is { } name)
-                return italian
-                    ? "Ultima ricerca valida (" + date + "): " + name + ". Risultato storico, non scaricabile."
-                    : "Last successful discovery (" + date + "): " + name + ". Historical result, not available to download.";
-            return (italian ? "Ultima ricerca valida: " : "Last successful discovery: ") + date + ".";
+            string catalogueDate = (italian ? "Ultima ricerca valida: " : "Last successful discovery: ")
+                + last.ToLocalTime().ToString("g") + ".";
+            if (status.HistoricalCheckpointName is not { } name) return catalogueDate;
+
+            string note = italian ? "Risultato storico, non scaricabile" : "Historical result, not available to download";
+            if (status.HistoricalCheckpointObservedUtc is { } observed)
+                note += (italian ? ", osservato il " : ", observed ") + observed.ToLocalTime().ToString("g");
+            return catalogueDate + " " + note + ": " + name + ".";
         }
 
         public static string DiscoveryRefreshFeedback(string outcome, bool italian = false) => (outcome, italian) switch

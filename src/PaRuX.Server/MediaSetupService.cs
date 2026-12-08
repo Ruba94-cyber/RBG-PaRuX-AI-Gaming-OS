@@ -237,6 +237,7 @@ public sealed class MediaSetupService
                 status.CheckpointOffer = MediaSetupPlanner.CheckpointOfferToken(plan, type);
                 status.DiscoveryLastSuccessUtc = plan.DiscoveryLastSuccessUtc;
                 status.HistoricalCheckpointName = plan.HistoricalCheckpointName;
+                status.HistoricalCheckpointObservedUtc = plan.HistoricalCheckpointObservedUtc;
                 if (status.CheckpointOffer is not null)
                 {
                     var checkpoint = plan.Steps.Single(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type));
