@@ -1,0 +1,82 @@
+using PaRuX.Contracts;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class PlayniteTvConnectionGateTests
+{
+    private const string Tv = "ABC1000-001122334455";
+    private const string Other = "ABC1000-BB1122334455";
+    private static GamingDisplayModeDto Display(string id, string stable) => new(id, false, 0, 0, 1920, 1080, 60) { StableId = stable };
+    private static GamingDisplaySnapshotDto Snapshot(params GamingDisplayModeDto[] tvs) =>
+        new(true, "", new[] { Display("desktop", "XYZ0123-000000000001") }.Concat(tvs).ToArray());
+    private static ConsoleTvEntry[] Select(params string[] ids) => ids.Select(i =>
+        new ConsoleTvEntry { StableId = i, Name = "Fixture", Selected = true }).ToArray();
+
+    [Fact]
+    public void Starts_once_only_after_two_matching_new_observations_and_rearms_after_disconnect()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Null(gate.Observe(true, selected, Snapshot(), true));
+            Assert.Null(gate.Observe(true, selected, connected, true));
+            Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
+            Assert.Null(gate.Observe(true, selected, connected, true));
+        }
+    }
+
+    [Fact]
+    public void Startup_toggle_or_selection_changes_while_already_connected_only_baseline()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        var connected = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(false, Select(Tv), connected, true));
+        Assert.Null(gate.Observe(true, Select(Tv), connected, true));
+        Assert.Null(gate.Observe(true, Select(Tv), connected, true));
+        Assert.Null(gate.Observe(true, Select(Tv, Other), connected, true));
+        Assert.Null(gate.Observe(true, Select(Tv, Other), connected, true));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Gaming_at_either_observation_never_retries_until_disconnected(bool firstIdle, bool secondIdle)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), true));
+        Assert.Null(gate.Observe(true, selected, connected, firstIdle));
+        Assert.Null(gate.Observe(true, selected, connected, secondIdle));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+    }
+
+    [Fact]
+    public void Unknown_topology_or_changed_display_name_cannot_confirm_the_candidate()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        Assert.Null(gate.Observe(true, selected, Snapshot(), true));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("tv", Tv)), true));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("new-name", Tv)), true));
+        Assert.Null(gate.Observe(true, selected, null, true));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("new-name", Tv)), true));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("new-name", Tv)), true));
+    }
+
+    [Fact]
+    public void Simultaneous_selected_displays_and_duplicate_hardware_identity_do_not_start()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv, Other);
+        Assert.Null(gate.Observe(true, selected, Snapshot(), true));
+        var both = Snapshot(Display("first", Tv), Display("second", Other));
+        Assert.Null(gate.Observe(true, selected, both, true));
+        Assert.Null(gate.Observe(true, selected, both, true));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("first", Tv), Display("second", Tv)), true));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("first", Tv)), true));
+    }
+}

@@ -125,7 +125,7 @@ public static class PlayniteEndpoints
         // A separate route ensures a newer App cannot fall back to the permissive legacy launch
         // behavior when connected to an older Core. Only the desktop owner can request it.
         app.MapPost(root + "/launch-connected-tv", (PlayniteConnectedTvLaunchRequest? request, PlayniteSessionService session,
-            PlayniteLauncher launcher, PlayniteSettingsStore settings, PaRuX.Server.LocalRuntimeService runtime) =>
+            PlayniteLauncher launcher, PlayniteSettingsStore settings, PaRuX.Server.LocalRuntimeService runtime, CancellationToken ct) =>
         {
             PlayniteLaunchResultDto? blocked = PlayniteForegroundAdmission.Check(session.GameRunning, runtime.GamingMode);
             if (blocked is not null) return Results.Conflict(blocked);
@@ -133,7 +133,8 @@ public static class PlayniteEndpoints
                 || !PlayniteLauncher.IsStrongDisplayId(request.StableDisplayId))
                 return Results.BadRequest(new { error = "An exact connected TV identity is required." });
             PlayniteLaunchResultDto result = launcher.LaunchForConnectedTv(
-                session.Component(true), settings.Get(), request.DisplayId, request.StableDisplayId);
+                session.Component(true), settings.Get(), request.DisplayId, request.StableDisplayId,
+                () => !ct.IsCancellationRequested && !session.GameRunningAtDispatch && !runtime.GamingMode);
             if (result.Outcome == "refused") return Results.Conflict(result);
             session.Boost();
             return Results.Ok(result);

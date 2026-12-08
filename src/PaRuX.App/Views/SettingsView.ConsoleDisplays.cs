@@ -44,6 +44,20 @@ public sealed partial class SettingsView
         SettingsStore.Current.Save();
     }
 
+    private void ConsoleStartOnTvConnectionSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_consoleTvSettingsInitialized || _syncingOwnedGameRouteSwitch) return;
+        var data = SettingsStore.Current.Data;
+        bool before = data.ConsoleStartOnTvConnection;
+        data.ConsoleStartOnTvConnection = ConsoleStartOnTvConnectionSwitch.IsOn;
+        if (SettingsStore.Current.TrySave()) return;
+        data.ConsoleStartOnTvConnection = before;
+        _syncingOwnedGameRouteSwitch = true;
+        try { ConsoleStartOnTvConnectionSwitch.IsOn = before; }
+        finally { _syncingOwnedGameRouteSwitch = false; }
+        ConsoleDisplaysStatus.Text = TvT("The TV connection preference could not be saved.", "Impossibile salvare la preferenza di collegamento TV.");
+    }
+
     private void ConsolePowerSwitch_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_consoleTvSettingsInitialized || _syncingOwnedGameRouteSwitch) return;
@@ -196,8 +210,8 @@ public sealed partial class SettingsView
             "Start PaRuX directly in TV mode when a chosen TV is on",
             "Avvia PaRuX direttamente in modalità TV quando una TV scelta è accesa");
         ConsoleStartOnTvExplanation.Text = TvT(
-            "When PaRuX starts and the TV chosen above is connected, it starts Console mode: Playnite Fullscreen (with your theme) on that TV, and PaRuX stays available for AI. If Playnite is missing or skipped, PaRuX simply opens in its normal window.",
-            "All'avvio, se la TV scelta sopra è collegata, PaRuX avvia la modalità Console: Playnite a schermo intero (con il tuo tema) su quella TV, e PaRuX resta disponibile per l'IA. Se Playnite manca o è stato saltato, PaRuX si apre semplicemente nella finestra normale.");
+            "When PaRuX starts with a selected TV connected, it can open Playnite Fullscreen. Playnite uses its own monitor and theme preferences. If Playnite is missing or skipped, PaRuX opens normally.",
+            "Se all'avvio è collegata una TV selezionata, PaRuX può aprire Playnite a schermo intero. Playnite usa le proprie preferenze per monitor e tema. Se Playnite manca o è stato saltato, PaRuX si apre normalmente.");
         ConsoleStartWithoutTvCombo.Header = TvT("When PaRuX starts (also at sign-in) and no chosen TV is connected, the window", "Quando PaRuX parte (anche all'accesso) e nessuna TV scelta è collegata, la finestra");
         ConsoleAutoReturnExplanation.Text = TvT(
             "Only a verified directly launched process exit and completed AI recovery can trigger this. Manual Return, store handoffs and unknown child processes are ignored. Windows may deny foreground activation.",
@@ -210,6 +224,7 @@ public sealed partial class SettingsView
             ConsoleAutoReturnHomeSwitch.IsOn =
                 SettingsStore.Current.Data.AutoShowConsoleAfterVerifiedGameExit;
             ConsoleStartOnTvSwitch.IsOn = SettingsStore.Current.Data.ConsoleStartOnTvWhenPresent;
+            ConsoleStartOnTvConnectionSwitch.IsOn = SettingsStore.Current.Data.ConsoleStartOnTvConnection;
             var gb = SettingsStore.Current.Data;
             GameBarBlockSwitch.IsOn = gb.BlockXboxGameBar;
             GameBarPermanentSwitch.IsOn = gb.GameBarBlockPermanent;

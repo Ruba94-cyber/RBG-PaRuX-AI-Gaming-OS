@@ -63,7 +63,7 @@ internal sealed class PlayniteSessionService : BackgroundService
     private DateTime _nextExitAttempt;
     private string? _lastError;
     private DateTime? _sessionStartedUtc, _lastEndedUtc;
-    private PlayniteTrackerResult? _last;
+    private volatile PlayniteTrackerResult? _last;
     private DateTime _boostUntil = DateTime.MinValue;
     private bool _lastTickFailed;
     private bool _snapshotUnavailable;
@@ -131,6 +131,10 @@ internal sealed class PlayniteSessionService : BackgroundService
 
     /// <summary>True while a detected game is running, independently of automatic AI yield.</summary>
     public bool GameRunning { get { lock (_gate) return _last?.GameActive ?? false; } }
+
+    // The automatic launch path already holds the launcher gate. Session readers
+    // use the opposite lock order, so only read the published snapshot here.
+    internal bool GameRunningAtDispatch => _last?.GameActive == true;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

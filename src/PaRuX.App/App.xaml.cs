@@ -397,7 +397,11 @@ namespace PaRuX
                 Hotkey.Dispose();
                 PadActionListener.Current.Stop();
                 if (BubbleWin != null) BubbleWin.PersistPosition();
-                if (MainWin != null) MainWin.DisposeTray();
+                if (MainWin != null)
+                {
+                    MainWin.StopPlayniteTvConnectionObserver();
+                    MainWin.DisposeTray();
+                }
             }
             catch (Exception ex)
             {

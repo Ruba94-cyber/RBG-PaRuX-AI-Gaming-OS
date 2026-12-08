@@ -54,20 +54,34 @@ public sealed partial class MainWindow
     /// No native PaRuX Gaming Home is constructed on success; no Playnite theme or
     /// controller files are altered. On failure the caller retains its safe legacy fallback.
     /// </summary>
-    internal async Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync(bool explicitRequest = false)
+    internal async Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync(bool explicitRequest = false,
+        PlayniteConnectedTvLaunchRequest? automaticTv = null, CancellationToken cancellationToken = default)
     {
         if (!_consoleLaunchAdmission.Wait(0)) return ConsolePlayniteStartResult.Unavailable;
         try
         {
             if (App.IsShuttingDown || _playniteConsoleHandoffActive)
                 return ConsolePlayniteStartResult.Unavailable;
-            var before = await PlayniteClient.Current.GetStatusAsync();
+            if (automaticTv != null && !MayLaunchForSelectedTv(automaticTv, cancellationToken))
+                return ConsolePlayniteStartResult.Unavailable;
+            var before = await PlayniteClient.Current.GetStatusAsync(cancellationToken);
             if (!before.Succeeded || before.Value is not { } status) return ConsolePlayniteStartResult.Unavailable;
-            // The TV's Windows display name may have moved since the last run; Console itself never depends on a TV being found.
-            RefreshTvSettingsFromSnapshot(await GamingCoreTopologyProvider.Provider.ReadAsync(default));
+            if (automaticTv == null)
+            {
+                // A manual or app-start Console request keeps its existing behavior and fallback policy.
+                RefreshTvSettingsFromSnapshot(await GamingCoreTopologyProvider.Provider.ReadAsync(default));
+            }
+            else if (!MayLaunchForSelectedTv(automaticTv, cancellationToken)
+                || status.Component.Running || status.Session.PlayniteRunning || status.Session.TrackedProcessCount != 0)
+                return ConsolePlayniteStartResult.Unavailable;
             if (!ConsoleModeReadiness.ShouldStartWithConsole(status.Settings, status.Component, explicitRequest)) return ConsolePlayniteStartResult.Unavailable;
 
-            var result = await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), default, explicitRequest);
+            var result = automaticTv == null
+                ? await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), default, explicitRequest)
+                : await PlayniteClient.Current.LaunchForConnectedTvAsync(automaticTv, cancellationToken);
+            if (automaticTv != null && (!result.Succeeded
+                || result.Value is not { Ok: true, Outcome: "started", Mode: PlayniteModes.Console }))
+                return ConsolePlayniteStartResult.Unavailable;
             Log.Write("Playnite-first Console handoff: " + (result.Value?.Outcome ?? result.Error ?? "no answer"));
             ConsolePlayniteStartResult outcome = result.Succeeded
                 ? ConsoleModeReadiness.ClassifyStart(result.Value)
@@ -85,7 +99,8 @@ public sealed partial class MainWindow
 
             _playniteConsoleHandoffActive = true;
             Interlocked.Increment(ref _playniteConsoleEpoch);
-            RaisePlayniteFullscreen();
+            // The automatic route never raises an unrelated Playnite window by process name.
+            if (automaticTv == null) RaisePlayniteFullscreen();
             _ = ApplyConsolePowerProfileAsync();
             _ = ApplyConsoleGameBarBlockAsync();
             ConsoleSupportAppLifecycle.Session? support = _consoleSupportApps.TryBegin(

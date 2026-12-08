@@ -128,15 +128,16 @@ internal sealed class PlayniteLauncher
     }
 
     public PlayniteLaunchResultDto Launch(PlayniteComponentDto component, PlayniteSettingsDto settings, string? requestedMode, string? requestedDisplay, bool explicitRequest = false) =>
-        LaunchCore(component, settings, requestedMode, requestedDisplay, explicitRequest, requireConnectedDisplay: false, stableDisplayId: null);
+        LaunchCore(component, settings, requestedMode, requestedDisplay, explicitRequest, requireConnectedDisplay: false, stableDisplayId: null, canDispatch: null);
 
     /// <summary>Automatic connection intent: never focus, switch or start Desktop when the exact target is absent.</summary>
     internal PlayniteLaunchResultDto LaunchForConnectedTv(PlayniteComponentDto component, PlayniteSettingsDto settings,
-        string? displayId, string? stableDisplayId) =>
-        LaunchCore(component, settings, PlayniteModes.Console, displayId, explicitRequest: false, requireConnectedDisplay: true, stableDisplayId);
+        string? displayId, string? stableDisplayId, Func<bool>? canDispatch = null) =>
+        LaunchCore(component, settings, PlayniteModes.Console, displayId, explicitRequest: false, requireConnectedDisplay: true,
+            stableDisplayId, canDispatch);
 
     private PlayniteLaunchResultDto LaunchCore(PlayniteComponentDto component, PlayniteSettingsDto settings,
-        string? requestedMode, string? requestedDisplay, bool explicitRequest, bool requireConnectedDisplay, string? stableDisplayId)
+        string? requestedMode, string? requestedDisplay, bool explicitRequest, bool requireConnectedDisplay, string? stableDisplayId, Func<bool>? canDispatch)
     {
         if (settings.Skipped) return Refused("Playnite is skipped. Choose it again in Settings before starting it.");
         if (requireConnectedDisplay && !settings.ConsoleStartsPlaynite)
@@ -200,6 +201,8 @@ internal sealed class PlayniteLauncher
                         return Refused("The selected TV is not connected; no Playnite process was started.");
                     if (!_env.CanProvePlayniteIsAbsent())
                         return Refused("No safe new Playnite session could be started; nothing was changed.");
+                    if (canDispatch?.Invoke() == false)
+                        return Refused("The automatic start is no longer available; nothing was changed.");
                 }
                 IOwnedPlayniteProcess? started = _host.Start(exe, component.Folder, minimized);
                 if (started is null) return Refused("Windows did not start Playnite.");
@@ -226,25 +229,10 @@ internal sealed class PlayniteLauncher
         }
     }
 
-    internal static bool IsStrongDisplayId(string? id)
-    {
-        if (!ConsoleMonitorIdentity.ValidStableId(id)) return false;
-        int separator = id!.IndexOf('-');
-        return separator is > 0 and <= 16 && id.Length - separator == 13
-            && id[..separator].All(char.IsAsciiLetterOrDigit)
-            && id[(separator + 1)..].All(char.IsAsciiHexDigit);
-    }
+    internal static bool IsStrongDisplayId(string? id) => PlayniteTvConnectionGate.IsStrongDisplayId(id);
 
-    internal static bool MatchesConnectedTv(GamingDisplaySnapshotDto? snapshot, string displayId, string stableDisplayId)
-    {
-        if (snapshot is not { Supported: true } || !ConsoleDisplaySelectionPolicy.ValidDisplayId(displayId)
-            || !IsStrongDisplayId(stableDisplayId)) return false;
-        GamingDisplayModeDto[] active = snapshot.Displays.Where(d => d.Width > 0 && d.Height > 0).ToArray();
-        GamingDisplayModeDto[] exact = active.Where(d =>
-            string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase)).ToArray();
-        return exact.Length == 1 && string.Equals(exact[0].StableId, stableDisplayId, StringComparison.OrdinalIgnoreCase)
-            && active.Count(d => string.Equals(d.StableId, stableDisplayId, StringComparison.OrdinalIgnoreCase)) == 1;
-    }
+    internal static bool MatchesConnectedTv(GamingDisplaySnapshotDto? snapshot, string displayId, string stableDisplayId) =>
+        PlayniteTvConnectionGate.Matches(snapshot, new(displayId, stableDisplayId));
 
     /// <summary>Console &lt;-&gt; Desktop. Only possible for a Playnite that PaRuX started and only while no game is running.</summary>
     public PlayniteLaunchResultDto Switch(PlayniteComponentDto component, PlayniteSettingsDto settings, bool gameRunning, string? displayId)

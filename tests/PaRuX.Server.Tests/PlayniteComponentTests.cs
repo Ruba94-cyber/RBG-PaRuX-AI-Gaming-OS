@@ -316,6 +316,21 @@ public sealed class PlayniteLauncherTests
     }
 
     [Fact]
+    public void Connected_tv_rechecks_cancellation_and_gaming_at_dispatch()
+    {
+        var (l, h, _, c, dir) = Make();
+        try
+        {
+            var result = l.LaunchForConnectedTv(c, new PlayniteSettingsDto(), "display:fixture",
+                "ABC1234-001122334455", canDispatch: () => false);
+            Assert.Equal("refused", result.Outcome);
+            Assert.Empty(h.Starts);
+            Assert.Empty(h.Focused);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
     public void Desktop_start_uses_the_install_folder_as_working_directory()
     {
         var (l, h, _, c, dir) = Make();

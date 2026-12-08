@@ -54,6 +54,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Android app on a physical phone, pairing, phone-driven automation (PRX-AUTO-005), Internet tunnel | No phone attached | Install the signed APK, pair from Settings |
 | Clean PC and managed corporate PC (AppLocker/EDR, 8 GB profile) | No such machine | Corporate Lite ZIP on that PC, `tests/corporate/measure-corporate-lite.ps1` |
 | TV, HDR/VRR switching, display modes on a TV | No TV attached | Console mode on the TV |
+| Playnite chosen-TV startup and hot-plug | Native Windows watcher, Playnite placement and controller behavior NOT RUN | With Playnite closed, test startup with the selected TV on, then enable the separate connection switch and attach the TV after PaRuX starts. Verify exactly one Fullscreen start, the Playnite-configured monitor, no focus/switch when Playnite or a game is already active, and unchanged controller access and return |
 | Native WinUI DPI matrix (BIC-06) | Owned-window DPI and bounds gate exists; native DPI remains NOT RUN | At each OS display scale (100/125/150 %), set `PARUX_BIC06_EXPECTED_DPI_SCALE` to that value and run `NavigationLayoutReachabilityTests` in the isolated native UI harness; an emulated or mismatched window is not acceptance |
 | Stadia pad Guide hold / tap | Physical press | Hold Guide: Playnite Fullscreen; tap: pause/resume |
 | eGPU hot-unplug, sleep/resume | Physical action | Unplug/resume during a chat and a media job |
@@ -155,10 +156,10 @@ The owner reaffirmed the five Gaming choices on 2026-12-08: Playnite provides th
 keeps the existing integrated launch/handoff, display switch/topology, controller setup/profiles/remapping/diagnostics and local
 game guide. Emulator registry/discovery remains backend-only. Hide only the obsolete native TV pad navigation editor; the stored
 overrides remain intact for rollback. Keep the chosen-TV startup preference for Playnite. Its existing presence gate does not
-prove Fullscreen opens on the chosen monitor. Core has an isolated owner-only automatic admission route that rechecks one exact
-connected monitor identity and refuses to switch/focus a running Playnite instance. This route does not change manual or startup
-behavior and has no automatic caller yet. The opt-in desktop watcher, native startup under hot-plug and Fullscreen placement
-on the selected monitor remain open.
+prove Fullscreen opens on the chosen monitor. An independent, default-off desktop watcher now needs a newly connected selected TV
+confirmed by two Core observations, then sends one owner-only launch that rechecks the exact identity without switching/focusing
+a running Playnite instance or changing manual/startup behavior. Native hot-plug launch, controller regression and actual
+Fullscreen placement on the selected monitor remain NOT RUN; Playnite still owns its monitor and theme preferences.
 
 **Pending (work stops here, do not decide silently):**
 1. Returning any SUPERSEDED native-library item is not in the agreed Playnite architecture and requires a separate owner decision.

@@ -108,6 +108,9 @@ namespace PaRuX.Models
         /// Console/TV mode on that screen (the Gaming library), so the owner can play from the couch. Off by default.</summary>
         public bool ConsoleStartOnTvWhenPresent { get; set; } = false;
 
+        /// <summary>Independent opt-in for a selected TV newly connected while PaRuX is running. Off by default.</summary>
+        public bool ConsoleStartOnTvConnection { get; set; } = false;
+
         /// <summary>Opt-in, no TV needed: every time PaRuX starts, hand the screen to Playnite Fullscreen (with the theme selected in Playnite,
         /// Aniki ReMake when the owner chose it) and keep PaRuX minimized for the AI. Works with any controller. When Playnite is missing,
         /// skipped or refuses, PaRuX simply opens normally. Off by default.</summary>

@@ -1317,8 +1317,15 @@
                             IsOn="False" Toggled="ConsoleStartOnTvSwitch_Toggled" />
                         <TextBlock x:Name="ConsoleStartOnTvExplanation" TextWrapping="Wrap"
                             Style="{StaticResource PaRuXCaptionTextStyle}"
-                            Text="When PaRuX starts and the TV chosen above is connected, it starts Console mode: Playnite Fullscreen (with your theme) on that TV, and PaRuX stays available for AI. If Playnite is missing or skipped, PaRuX simply opens in its normal window."
-                            loc:Loc.ItText="All'avvio, se la TV scelta sopra è collegata, PaRuX avvia la modalità Console: Playnite a schermo intero (con il tuo tema) su quella TV, e PaRuX resta disponibile per l'IA. Se Playnite manca o è stato saltato, PaRuX si apre semplicemente nella finestra normale." />
+                            Text="When PaRuX starts with a selected TV connected, it can open Playnite Fullscreen. Playnite uses its own monitor and theme preferences. If Playnite is missing or skipped, PaRuX opens normally."
+                            loc:Loc.ItText="Se all'avvio è collegata una TV selezionata, PaRuX può aprire Playnite a schermo intero. Playnite usa le proprie preferenze per monitor e tema. Se Playnite manca o è stato saltato, PaRuX si apre normalmente." />
+                        <ToggleSwitch x:Name="ConsoleStartOnTvConnectionSwitch"
+                            Header="Open Playnite Fullscreen when a selected TV connects" loc:Loc.ItHeader="Apri Playnite a schermo intero quando si collega una TV selezionata"
+                            AutomationProperties.AutomationId="Settings_ConsoleDisplays_StartOnTvConnection_Toggle"
+                            IsOn="False" Toggled="ConsoleStartOnTvConnectionSwitch_Toggled" />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}"
+                            Text="While PaRuX is open, a newly connected selected TV can start Playnite Fullscreen if no game or Playnite session is active. Playnite uses its own monitor and theme settings."
+                            loc:Loc.ItText="Quando PaRuX è aperto, il collegamento di una TV selezionata può avviare Playnite a schermo intero se non è in corso un gioco o una sessione Playnite. Playnite usa le proprie impostazioni per monitor e tema." />
                         <ComboBox x:Name="ConsoleStartWithoutTvCombo" MinWidth="320"
                             Header="When PaRuX starts (also at sign-in) and no chosen TV is connected, the window" loc:Loc.ItHeader="Quando PaRuX parte (anche all'accesso) e nessuna TV scelta è collegata, la finestra"
                             AutomationProperties.AutomationId="Settings_ConsoleDisplays_StartWithoutTv_Combo"

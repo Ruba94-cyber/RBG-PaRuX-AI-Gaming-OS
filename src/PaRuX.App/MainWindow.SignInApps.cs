@@ -28,11 +28,13 @@ public sealed partial class MainWindow
         {
             PlayniteLauncherResolution logonResolution = PlayniteLauncherModeResolver.Resolve(App.StartupLauncherRequest, App.StartupCtrlHeld, App.StartupShiftHeld);
             await RunLogonStartupAsync(App.StartupLogonRequest, logonResolution);
+            StartPlayniteTvConnectionObserver();
             return;
         }
         bool launcherTookOver = !hasPlayRequest && ApplyPlayniteLauncherStartup();
         if (!hasPlayRequest && !launcherTookOver) await ApplyConsoleStartupPreferenceAsync();
         if (!launcherTookOver) await ApplyPlayniteStartupAsync(hasPlayRequest);
+        StartPlayniteTvConnectionObserver();
         await RunSignInAppListAfterStartupAsync();
     }
 
