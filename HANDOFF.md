@@ -1,3 +1,8 @@
+## 2026-12-08 — Tune Chat video marks with editable timecodes
+
+- The existing local Chat video viewer now exposes editable in/out seconds next to its player controls, accepts dot or comma decimals to millisecond precision, and revalidates the visible selection on both play and export. Invalid edits cannot use previous marks. Rendering and same-chat ownership restrictions are unchanged; the original is never overwritten.
+- Linux Release xUnit: 136 passed, 0 failed, 1 opt-in Linux montage skipped in the regression pass; all 7 release-status contracts passed. The skipped synthetic Linux FFmpeg montage passed separately with the documented opt-in. The touched C# files passed Roslyn syntax checking. Native WinUI input, seeking, selected-interval playback and MP4 encoding remain NOT RUN.
+
 ## 2026-12-08 — Do not re-arm Playnite auto-start on a momentary TV disappearance
 
 - This commit (base `f0e7220`) keeps an already observed selected TV consumed until two consecutive absent topology snapshots. Unknown or ambiguous topology interrupts pending witnesses without re-arming a consumed TV. The desktop watcher can confirm removal in a read-only two-snapshot pass; it never launches during that pass. Genuine reconnection still requires two matching positive observations. Startup, manual launch and controller handoff paths are unchanged.

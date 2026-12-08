@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace PaRuX.Services;
 
@@ -20,6 +21,47 @@ internal static class ChatVideoRangePolicy
     internal static bool DurationMatches(ChatVideoRange range, TimeSpan outputDuration) =>
         CanExport(range) && outputDuration > TimeSpan.Zero
         && Math.Abs((outputDuration - range.Length).TotalMilliseconds) <= 150;
+
+    internal static string FormatMark(TimeSpan mark) =>
+        (mark.Ticks / TimeSpan.TicksPerMillisecond / 1000m).ToString("0.000", CultureInfo.InvariantCulture);
+
+    // One decimal separator (dot or comma), no grouping, signs, or exponent.
+    // The limit and integer arithmetic make the conversion exact and bounded.
+    internal static TimeSpan? ParseMark(string? text)
+    {
+        if (text is null || text.Length is < 1 or > 8) return null;
+        int whole = 0, milliseconds = 0, wholeDigits = 0, fractionalDigits = 0;
+        bool fractional = false;
+        foreach (char ch in text)
+        {
+            if (ch is '.' or ',')
+            {
+                if (fractional || wholeDigits == 0) return null;
+                fractional = true;
+            }
+            else if (ch is >= '0' and <= '9')
+            {
+                if (fractional)
+                {
+                    if (++fractionalDigits > 3) return null;
+                    milliseconds = milliseconds * 10 + ch - '0';
+                }
+                else
+                {
+                    if (++wholeDigits > 4) return null;
+                    whole = whole * 10 + ch - '0';
+                }
+            }
+            else return null;
+        }
+        if (wholeDigits == 0 || (fractional && fractionalDigits == 0)) return null;
+        for (; fractionalDigits < 3; fractionalDigits++) milliseconds *= 10;
+        int total = whole * 1000 + milliseconds;
+        return total <= 7_200_000 ? TimeSpan.FromTicks(total * TimeSpan.TicksPerMillisecond) : null;
+    }
+
+    internal static ChatVideoRange? ResolveEdits(TimeSpan duration, string? from, string? to) =>
+        Resolve(duration, ParseMark(from), ParseMark(to));
 
     internal static ChatVideoRange? Resolve(TimeSpan duration, TimeSpan? start, TimeSpan? end)
     {

@@ -67,20 +67,31 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(play, "Chat_VideoRange_Play");
             var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             toolbar.Children.Add(first); toolbar.Children.Add(last); toolbar.Children.Add(play);
+            var startField = new TextBox { Header = T("Start (seconds)", "Inizio (secondi)"), IsEnabled = false };
+            var endField = new TextBox { Header = T("End (seconds)", "Fine (secondi)"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(startField, "Chat_VideoRange_StartSeconds");
+            AutomationProperties.SetAutomationId(endField, "Chat_VideoRange_EndSeconds");
+            var marks = new Grid { ColumnSpacing = 8 };
+            marks.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            marks.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(endField, 1);
+            marks.Children.Add(startField);
+            marks.Children.Add(endField);
             var status = new TextBlock { Text = T("Opening local video…", "Apertura del video locale…"), TextWrapping = TextWrapping.Wrap };
             var content = new StackPanel { Spacing = 8 };
             content.Children.Add(video);
             content.Children.Add(toolbar);
+            content.Children.Add(marks);
             content.Children.Add(status);
 
             TimeSpan duration = TimeSpan.Zero;
-            TimeSpan? from = null, to = null;
             ChatVideoRange? playing = null;
             bool closed = false, release = false;
             int updatePending = 0;
             var dialog = new ContentDialog
             {
-                XamlRoot = XamlRoot, Title = T("Review video range", "Controlla intervallo video"), Content = content,
+                XamlRoot = XamlRoot, Title = T("Review video range", "Controlla intervallo video"),
+                Content = new ScrollViewer { Content = content, MaxHeight = 490 },
                 PrimaryButtonText = T("Save clip copy", "Salva copia clip"),
                 IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
                 DefaultButton = ContentDialogButton.Close
@@ -88,10 +99,12 @@ public sealed partial class ChatView
             ContentDialogResult choice;
             first.Click += (_, _) => Mark(start: true);
             last.Click += (_, _) => Mark(start: false);
+            startField.TextChanged += (_, _) => ReviewMarks();
+            endField.TextChanged += (_, _) => ReviewMarks();
             play.Click += (_, _) =>
             {
                 if (release || GamingManager.Current.IsActive || !StillInChat()) return;
-                if (ChatVideoRangePolicy.Resolve(duration, from, to) is not { } range) return;
+                if (ReadRange() is not { } range) return;
                 playing = range;
                 player.PlaybackSession.Position = range.Start;
                 player.Play();
@@ -101,10 +114,10 @@ public sealed partial class ChatView
                 if (closed || release) return;
                 duration = player.PlaybackSession.NaturalDuration;
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
-                first.IsEnabled = last.IsEnabled = supported;
+                first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = supported;
                 status.Text = supported
-                    ? T("Seek in the player, then mark the start and end. The file is not changed.",
-                        "Spostati nel video, poi segna l’inizio e la fine. Il file non cambia.")
+                    ? T("Mark the start and end in the player or type seconds (up to three decimals). The file is not changed.",
+                        "Segna l’inizio e la fine nel video, oppure digita i secondi (fino a tre decimali). Il file non cambia.")
                         + (canExportSource ? "" : T(" Preview only: the source exceeds the clip export limit.",
                             " Solo anteprima: il sorgente supera il limite per l’esportazione."))
                     : T("A bounded duration could not be verified.", "Non è stato possibile verificare una durata supportata.");
@@ -112,9 +125,9 @@ public sealed partial class ChatView
             player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (closed || release) return;
-                from = to = null;
+                duration = TimeSpan.Zero;
                 playing = null;
-                first.IsEnabled = last.IsEnabled = play.IsEnabled = false;
+                first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
             });
@@ -153,7 +166,7 @@ public sealed partial class ChatView
                 Release();
             }
 
-            if (canExportSource && choice == ContentDialogResult.Primary && ChatVideoRangePolicy.Resolve(duration, from, to) is { } reviewed
+            if (canExportSource && choice == ContentDialogResult.Primary && ReadRange() is { } reviewed
                 && ChatVideoRangePolicy.CanExport(reviewed) && !GamingManager.Current.IsActive
                 && session.CanEditChatMedia(owner, attachment, selectedPath))
                 await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed);
@@ -161,17 +174,29 @@ public sealed partial class ChatView
             void Mark(bool start)
             {
                 if (release || GamingManager.Current.IsActive || !StillInChat()) return;
-                playing = null;
-                if (start) from = player.PlaybackSession.Position;
-                else to = player.PlaybackSession.Position;
-                ChatVideoRange? selected = ChatVideoRangePolicy.Resolve(duration, from, to);
+                var field = start ? startField : endField;
+                field.Text = ChatVideoRangePolicy.FormatMark(player.PlaybackSession.Position);
+            }
+
+            ChatVideoRange? ReadRange() =>
+                ChatVideoRangePolicy.ResolveEdits(duration, startField.Text, endField.Text);
+
+            void ReviewMarks()
+            {
+                if (release || GamingManager.Current.IsActive || !StillInChat()) return;
+                if (playing.HasValue)
+                {
+                    playing = null;
+                    player.Pause();
+                }
+                ChatVideoRange? selected = ReadRange();
                 play.IsEnabled = selected.HasValue;
                 dialog.IsPrimaryButtonEnabled = canExportSource && selected is { } range && ChatVideoRangePolicy.CanExport(range)
                     && session.CanEditChatMedia(owner, attachment, selectedPath);
-                string Position(TimeSpan? value) => value?.ToString(@"hh\:mm\:ss\.fff") ?? "–";
-                status.Text = T("Start ", "Inizio ") + Position(from) + T(" · End ", " · Fine ") + Position(to)
-                    + (from.HasValue && to.HasValue && !play.IsEnabled
-                        ? T(" · Set an end after the start.", " · Imposta una fine successiva all’inizio.") : "");
+                status.Text = selected is { } valid
+                    ? T("Selected duration: ", "Durata selezionata: ") + ChatVideoRangePolicy.FormatMark(valid.Length) + " s"
+                        + (dialog.IsPrimaryButtonEnabled ? "" : T(" · Preview only", " · Solo anteprima"))
+                    : T("Set a valid range inside the video (at least 0.1 s).", "Imposta un intervallo valido nel video (almeno 0,1 s).");
             }
 
             void Release()
@@ -183,7 +208,7 @@ public sealed partial class ChatView
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 try { player.Source = null; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
-                first.IsEnabled = last.IsEnabled = play.IsEnabled = false;
+                first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = false;
                 if (!closed)
                     status.Text = T("Video preview stopped. Reopen it to continue.",

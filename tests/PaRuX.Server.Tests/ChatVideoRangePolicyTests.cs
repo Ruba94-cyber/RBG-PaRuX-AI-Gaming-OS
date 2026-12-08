@@ -36,4 +36,44 @@ public sealed class ChatVideoRangePolicyTests
     [InlineData(8, 1, 1.01)]
     public void Unavailable_reversed_or_outside_ranges_are_never_played(double duration, double from, double to) =>
         Assert.Null(ChatVideoRangePolicy.Resolve(TimeSpan.FromSeconds(duration), TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to)));
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("1.253", 1253)]
+    [InlineData("1,253", 1253)]
+    [InlineData("10.2", 10200)]
+    [InlineData("7200,000", 7200000)]
+    public void Typed_and_captured_marks_preserve_exact_milliseconds(string value, int milliseconds)
+    {
+        TimeSpan expected = TimeSpan.FromMilliseconds(milliseconds);
+        Assert.Equal(expected, ChatVideoRangePolicy.ParseMark(value));
+        Assert.Equal(expected, ChatVideoRangePolicy.ParseMark(ChatVideoRangePolicy.FormatMark(expected)));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("1,")]
+    [InlineData(".2")]
+    [InlineData("1.2345")]
+    [InlineData("1,2.3")]
+    [InlineData("1e2")]
+    [InlineData("+1")]
+    [InlineData("-0")]
+    [InlineData(" 1")]
+    [InlineData("7200.001")]
+    [InlineData("123456789")]
+    public void Invalid_or_oversized_typed_marks_are_refused_instead_of_truncated(string value) =>
+        Assert.Null(ChatVideoRangePolicy.ParseMark(value));
+
+    [Fact]
+    public void An_invalid_replacement_does_not_keep_the_previous_valid_selection()
+    {
+        var duration = TimeSpan.FromSeconds(4);
+        var range = ChatVideoRangePolicy.ResolveEdits(duration, "1,325", "2.123");
+        Assert.NotNull(range);
+        Assert.Equal(TimeSpan.FromMilliseconds(798), range.Value.Length);
+        Assert.True(ChatVideoRangePolicy.CanExport(range.Value));
+        Assert.Null(ChatVideoRangePolicy.ResolveEdits(duration, "1,325", "2."));
+        Assert.Null(ChatVideoRangePolicy.ResolveEdits(duration, "1,325", "4.001"));
+    }
+
 }
