@@ -1072,6 +1072,23 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Single(handler.Requests);
     }
 
+    [Fact]
+    public async Task Publisher_requests_refuse_invalid_repository_file_or_floating_revision_without_network()
+    {
+        var handler = new StubHandler(_ => throw new InvalidOperationException("The refused request should not be sent."));
+        var provider = new HuggingFaceMediaDiscoveryProvider(new HttpClient(handler), "https://huggingface.co");
+        var badRepo = await Assert.ThrowsAsync<MediaDiscoveryFetchException>(() =>
+            provider.ListFilesAsync("no-namespace", Rev('a'), default));
+        Assert.Equal("invalid_repository_revision", badRepo.Code);
+        var floating = await Assert.ThrowsAsync<MediaDiscoveryFetchException>(() =>
+            provider.GetModelCardAsync("a/b", "main", default));
+        Assert.Equal("invalid_repository_revision", floating.Code);
+        var badPath = await Assert.ThrowsAsync<MediaDiscoveryFetchException>(() =>
+            provider.ReadSafetensorsHeaderAsync("a/b", Rev('a'), "/outside.safetensors", 100, default));
+        Assert.Equal("invalid_file_identity", badPath.Code);
+        Assert.Empty(handler.Requests);
+    }
+
     [Theory]
     [InlineData(true, false, "unexpected_tree_page")]
     [InlineData(false, false, "incomplete_tree")]

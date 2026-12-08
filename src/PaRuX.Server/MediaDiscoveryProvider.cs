@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Text.Json;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -110,7 +111,8 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
 
     public async Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct)
     {
-        var route = new Uri(_root + "/api/models/" + EscapePath(repoId) + "/tree/" + Uri.EscapeDataString(revision));
+        string pinned = RequirePublisherRevision(repoId, revision);
+        var route = new Uri(_root + "/api/models/" + EscapePath(repoId) + "/tree/" + Uri.EscapeDataString(pinned));
         string? url = route.AbsoluteUri + "?recursive=true&limit=1000";
         var files = new Dictionary<string, MediaRepoFile>(StringComparer.Ordinal);
         for (int page = 0; page < MaxTreePages && url is not null; page++)
@@ -142,7 +144,8 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
 
     public async Task<string?> GetModelCardAsync(string repoId, string revision, CancellationToken ct)
     {
-        string url = _root + "/" + EscapePath(repoId) + "/raw/" + Uri.EscapeDataString(revision) + "/README.md";
+        string pinned = RequirePublisherRevision(repoId, revision);
+        string url = _root + "/" + EscapePath(repoId) + "/raw/" + Uri.EscapeDataString(pinned) + "/README.md";
         using HttpResponseMessage response = await GetAsync(url, null, null, ct).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         EnsureSuccess(response);
@@ -151,7 +154,10 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
 
     public async Task<SafetensorsHeader> ReadSafetensorsHeaderAsync(string repoId, string revision, string path, long fileBytes, CancellationToken ct)
     {
-        string url = _root + "/" + EscapePath(repoId) + "/resolve/" + Uri.EscapeDataString(revision) + "/" + EscapePath(path);
+        string pinned = RequirePublisherRevision(repoId, revision);
+        if (!ModelDiscoveryIdentity.IsSafeRepoFilePath(path))
+            throw new MediaDiscoveryFetchException("invalid_file_identity", "The publisher file is not a supported repository-relative path.");
+        string url = _root + "/" + EscapePath(repoId) + "/resolve/" + Uri.EscapeDataString(pinned) + "/" + EscapePath(path);
         byte[] prefix = await RangeAsync(url, 0, 7, fileBytes, ct).ConfigureAwait(false);
         if (prefix.Length != 8) throw new MediaDiscoveryFetchException("bad_range_response");
         ulong length = BinaryPrimitives.ReadUInt64LittleEndian(prefix);
@@ -279,6 +285,13 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         return System.Text.Encoding.UTF8.GetString(ms.ToArray());
     }
 
+    private static string RequirePublisherRevision(string repoId, string revision)
+    {
+        if (!ModelDiscoveryIdentity.IsSafeRepoId(repoId) || ModelRevisionIdentity.Normalize(revision) is not { } exact)
+            throw new MediaDiscoveryFetchException("invalid_repository_revision", "A valid publisher repository and exact commit revision are required.");
+        return exact;
+    }
+
     private static string EscapePath(string path) => string.Join('/', path.Split('/').Select(Uri.EscapeDataString));
 
     /// <summary>Pure parser for the model-search array. Unknown or malformed rows are skipped, never guessed.</summary>
@@ -339,15 +352,16 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
             if (doc.RootElement.ValueKind != JsonValueKind.Array) throw new MediaDiscoveryFetchException("bad_json");
             foreach (JsonElement e in doc.RootElement.EnumerateArray())
             {
-                if (e.ValueKind != JsonValueKind.Object || Text(e, "type") != "file" || Text(e, "path") is not { } path) continue;
+                if (e.ValueKind != JsonValueKind.Object || Text(e, "type") != "file"
+                    || Text(e, "path") is not { } path || !ModelDiscoveryIdentity.IsSafeRepoFilePath(path)) continue;
                 long size = Num(e, "size");
                 string? sha = null;
                 if (e.TryGetProperty("lfs", out JsonElement lfs) && lfs.ValueKind == JsonValueKind.Object)
                 {
                     long lfsSize = Num(lfs, "size");
                     if (lfsSize > 0) size = lfsSize;
-                    string? oid = ValidLfsSha256(Text(lfs, "oid"));
-                    string? modern = ValidLfsSha256(Text(lfs, "sha256"));
+                    string? oid = ModelDiscoveryIdentity.NormalizeSha256(Text(lfs, "oid"));
+                    string? modern = ModelDiscoveryIdentity.NormalizeSha256(Text(lfs, "sha256"));
                     if (oid != null && modern != null && !string.Equals(oid, modern, StringComparison.Ordinal))
                         throw new MediaDiscoveryFetchException("conflicting_tree_file", "The publisher returned different SHA-256 values for the same file.");
                     sha = modern ?? oid;
@@ -357,9 +371,6 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         }
         return list;
     }
-
-    private static string? ValidLfsSha256(string? candidate) =>
-        candidate is { Length: 64 } && candidate.All(Uri.IsHexDigit) ? candidate.ToLowerInvariant() : null;
 
     private static string? Text(JsonElement e, string name) =>
         e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

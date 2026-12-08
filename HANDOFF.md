@@ -1,3 +1,8 @@
+## 2026-12-08 — Admit only exact publisher identities before inspecting media files
+
+- This commit (base `efd4c69`) requires a valid publisher repository, exact commit revision and safe repository-relative file path before sending media metadata or header requests. The tree parser excludes non-admissible entries and reuses the shared SHA-256 normalization. No change starts a model download or enables AUTO authority.
+- Linux Release xUnit: 120 passed, 0 failed, 3 opt-in public checks NOT RUN in the default pass. The separate public read-only live smoke passed again: 50 listing entries and pinned Z-Image Turbo size, checksum metadata and bounded 993-tensor NVFP4 header. Refusal tests confirmed invalid identities do not send a request. Native Windows and real RTX model generation are NOT RUN.
+
 ## 2026-12-08 — Keep media file discovery inside the exact publisher revision
 
 - This commit (base `6b64a5f`) keeps every media tree page and redirect pinned to the same repository revision and refuses capped-but-incomplete listings, contradictory duplicate files and conflicting legacy OID/current SHA-256 metadata. It accepts both supported checksum fields and never treats a partial file tree as complete.
