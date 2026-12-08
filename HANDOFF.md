@@ -1,3 +1,8 @@
+## 2026-12-08 — BIC-16 desktop-only verified speed query
+
+- This commit (base `43857041`) exposes an explicit read-only desktop owner/loopback POST for matching evidence. It accepts one bounded request, does not queue competitors, cancels for Gaming or caller interruption, and returns only the validated speed observation or unavailable status. No benchmark or model launch, network discovery, promotion or AUTO change. Model Hub selection wiring and physical measurement still NOT RUN.
+- Focused Linux Release xUnit (`CandidateVerifiedSpeedEndpointTests`, exact evidence, utility endpoints, web-session route inventory and active-plan contract): 53 passed, 0 failed, 0 skipped. The endpoint ran through TestServer with synthetic files and runtime probes; native WinUI and the full throttled Windows suite remain NOT RUN.
+
 ## 2026-12-08 — BIC-16 exact existing speed evidence
 
 - This commit (base `d5c42548`) adds a read-only Core selector for existing decode measurements under a single-file digest lease. It requires a verified publisher pin and matching current hardware, pinned runtime dependencies, planned launch configuration and workload. Missing, stale, failed or ambiguous evidence returns no observation. It does not launch a model, download, modify routing or change AUTO. Endpoint, Model Hub ranking and live physical PC measurement remain NOT RUN.

@@ -72,7 +72,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 |---|---|
 | Goal-driven automation (PRX-AUTO-001…004) | Generic workflow editing; social-post drafts; per-step model-routing evidence; trend searches also return old articles; the 4B gives fewer ideas |
 | STL from Chat | Shape quality is not reliable (cable clip, phone stand came out wrong); follow-up edits ("make it taller") |
-| Model choice | The Core can read exact candidate-ledger speed; wire that read into Model Hub ranking without mixing benchmark scopes or using legacy history |
+| Model choice | Wire the desktop-owner speed read into Model Hub ranking without mixing benchmark scopes or using legacy history |
 | Media catalogue | Guided recommendations still need current, compatible, licensed discoveries with immutable verified files; add cached-date display and a native RTX 5080 image/video proof |
 | Media assistant | The 4B prompt assistant stays loaded (about 3 GB VRAM) after a media burst |
 | Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V; resident diffusers session in production (BIC-13) |
@@ -99,7 +99,7 @@ regression tests, production integration, failure/recovery and real evidence.
 
 | ID | Priority | Status | Deliverable | What is left |
 |---|---|---|---|---|
-| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; wire the Core's exact candidate-ledger speed read into the Model Hub and validate scoped ranking, and validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
+| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; wire the desktop-owner exact speed read into Model Hub and validate scoped ranking, and validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
 | BIC-01 | P1 | DONE | Correct active ledger state beyond 1,000 events | — |
 | BIC-02 | P1 | DONE | Immutable benchmark start and complete edit-scope audit | — |
 | BIC-03 | P1 | PARTIAL | Representative independent evaluation and valid winner rules | Complete multi-provider matrix |

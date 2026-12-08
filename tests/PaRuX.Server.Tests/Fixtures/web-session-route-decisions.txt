@@ -663,6 +663,7 @@ DENY POST /api/v1/models/benchmarks/{id}/cancel
 DENY POST /api/v1/models/candidate-recommendation/promote
 DENY POST /api/v1/models/candidate-recommendation/rollback
 DENY POST /api/v1/models/candidate-utility/compare
+DENY POST /api/v1/models/candidate-utility/verified-speed
 DENY POST /api/v1/models/discovery/groups/choice
 DENY POST /api/v1/models/discovery/refresh
 DENY POST /api/v1/models/discovery/refresh-explicit

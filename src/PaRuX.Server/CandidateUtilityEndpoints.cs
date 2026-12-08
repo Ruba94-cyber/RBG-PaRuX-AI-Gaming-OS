@@ -1,12 +1,22 @@
 using System.Net;
+using System.Text.Json;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
 internal static class CandidateUtilityEndpoints
 {
+    private const int MaximumSpeedReadRequestBytes = 1024;
+
     internal static void MapCandidateUtilityEndpoints(this WebApplication app)
     {
+        // Explicit owner action only. A single managed file can be several GB; this lane does not queue scans.
+        var speedReadGate = new SemaphoreSlim(1, 1);
+        app.MapPost("/api/v1/models/candidate-utility/verified-speed",
+            (CandidateEvidenceService evidence, ITextPerformanceRuntime runtime, LocalAiProcessManager process,
+                HttpContext context, CancellationToken cancellationToken) => ReadVerifiedSpeedAsync(
+                    context, speedReadGate, evidence, runtime, () => process.GamingActive, cancellationToken));
+
         app.MapGet("/api/v1/models/candidate-utility/policy/context", async (
             CandidateUtilityPolicyCalibrationService calibration,
             LocalAiProcessManager process,
@@ -168,6 +178,119 @@ internal static class CandidateUtilityEndpoints
                     ? ManualSelectionGate.GetUserPinReason(profile.RouteRole!, profile.AutoProfile!) : null));
         });
     }
+
+    private static async Task<IResult> ReadVerifiedSpeedAsync(HttpContext context, SemaphoreSlim gate,
+        CandidateEvidenceService evidence, ITextPerformanceRuntime runtime, Func<bool> isGamingActive,
+        CancellationToken cancellationToken)
+    {
+        if (!IsDesktopLoopbackOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        context.Response.Headers.CacheControl = "no-store";
+        if (isGamingActive()) return GamingConflict();
+        if (context.Request.QueryString.HasValue)
+            return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+        if (!context.Request.HasJsonContentType())
+            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        if (context.Request.ContentLength > MaximumSpeedReadRequestBytes)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        if (!gate.Wait(0, cancellationToken))
+            return Results.Json(new { error = "verified_speed_read_busy" },
+                statusCode: StatusCodes.Status429TooManyRequests);
+
+        try
+        {
+            string? candidateKey = null;
+            string? fileName = null;
+            using (var inputBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            using (var body = new BoundedReadStream(context.Request.Body, MaximumSpeedReadRequestBytes))
+            {
+                inputBudget.CancelAfter(TimeSpan.FromSeconds(2));
+                try
+                {
+                    using JsonDocument document = await JsonDocument.ParseAsync(body,
+                        new JsonDocumentOptions { MaxDepth = 3 }, inputBudget.Token).ConfigureAwait(false);
+                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                        return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+                    foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                    {
+                        if (property.Value.ValueKind != JsonValueKind.String)
+                            return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+                        if (property.NameEquals("candidateKey") && candidateKey is null)
+                            candidateKey = property.Value.GetString();
+                        else if (property.NameEquals("managedFileName") && fileName is null)
+                            fileName = property.Value.GetString();
+                        else
+                            return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+                    }
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+                }
+                catch (InvalidDataException)
+                {
+                    return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
+                    && inputBudget.IsCancellationRequested)
+                {
+                    return Results.StatusCode(StatusCodes.Status408RequestTimeout);
+                }
+            }
+
+            if (!ModelDiscoveryIdentity.IsSafeKey(candidateKey)
+                || !ModelDownloadProvenanceManifestStore.IsSafeFileName(fileName)
+                || !fileName!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+                return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+            if (isGamingActive()) return GamingConflict();
+
+            using var work = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            using var stopMonitoring = new CancellationTokenSource();
+            Task monitor = CancelOnGamingAsync(isGamingActive, work, stopMonitoring.Token);
+            CandidateDecodeSpeedObservation? observation;
+            try
+            {
+                observation = await evidence.TryReadVerifiedDecodeSpeedAsync(
+                    candidateKey!, fileName!, runtime, work.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
+                && work.IsCancellationRequested)
+            {
+                return GamingConflict();
+            }
+            finally
+            {
+                await stopMonitoring.CancelAsync().ConfigureAwait(false);
+                await monitor.ConfigureAwait(false);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (work.IsCancellationRequested || isGamingActive()) return GamingConflict();
+            return observation is null
+                ? Results.Ok(new { status = "unavailable" })
+                : Results.Ok(new { status = "measured", observation });
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private static async Task CancelOnGamingAsync(Func<bool> isGamingActive, CancellationTokenSource work,
+        CancellationToken stop)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stop).ConfigureAwait(false))
+            {
+                if (!isGamingActive()) continue;
+                await work.CancelAsync().ConfigureAwait(false);
+                return;
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
+    private static IResult GamingConflict() => Results.Conflict(new { error = "gaming_active" });
 
     private static bool SamePolicy(CandidateUtilityPolicyDefinition expected,
         CandidateUtilityPolicyDefinition current) =>
