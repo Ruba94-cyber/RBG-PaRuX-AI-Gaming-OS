@@ -97,7 +97,12 @@ public sealed class MediaSetupService
         if (type == "cutout")
         {
             (bool runtime, bool model) = ReadCutoutFacts(freshSpeech);
-            return MediaSetupPlanner.PlanCutout(runtime, model);
+            if (!discover) return MediaSetupPlanner.PlanCutout(runtime, model);
+            MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
+            bool usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: _internet.GetEnabled);
+            var (hardware, _, _) = MediaCatalogueLive.DetectHardware();
+            return MediaSetupPlanner.PlanGuidedCutout(runtime, model, hardware.RamBytes, snapshot.ReviewedCutout,
+                snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable);
         }
         if (type == "music")
         {
@@ -369,7 +374,7 @@ public sealed class MediaSetupService
             foreach (MediaSetupStep step in plan.Steps.Where(s => s.State == MediaSetupStepState.Pending || s.Id == companionsStepId))
             {
                 bool verifyOnly = step.Id == companionsStepId && step.State == MediaSetupStepState.Done;
-                CancellationToken internetSwitchOff = request.Discover && type == "music"
+                CancellationToken internetSwitchOff = request.Discover && (type is "music" or "cutout")
                     ? _internet.SwitchOffToken : CancellationToken.None;
                 using var stepTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct, internetSwitchOff);
                 stepTimeout.CancelAfter(StepTimeout);
@@ -391,7 +396,7 @@ public sealed class MediaSetupService
                 }
                 catch (OperationCanceledException) when (internetSwitchOff.IsCancellationRequested && !ct.IsCancellationRequested)
                 {
-                    throw new MediaSetupException(step.Id, "Music setup stopped because Internet access is disabled.");
+                    throw new MediaSetupException(step.Id, "The reviewed setup stopped because Internet access is disabled.");
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
@@ -486,7 +491,17 @@ public sealed class MediaSetupService
     {
         if (_cutout is null) throw new MediaSetupException(step.Id, "Background removal is not available in this build.");
         var progress = new Progress<(long Done, long Total)>(p => Update(step.Id, "Downloading " + step.Title + ".", p.Done, p.Total));
-        try { await _cutout.DownloadModelAsync(progress, ct); }
+        Uri? reviewedSource = null;
+        if (step.IsDiscovered)
+        {
+            if (!CutoutDiscoveryOffer.IsSupportedSource(step.RepoId, step.Revision, CutoutModel.RepositoryPath,
+                step.SizeBytes, step.Sha256, step.License)
+                || step.FileName != CutoutModel.FileName || step.FamilyId != CutoutDiscoveryOffer.Family
+                || step.DownloadUrl != ModelDiscoveryIdentity.PinnedUrl(step.RepoId!, step.Revision!, CutoutModel.RepositoryPath))
+                throw new MediaSetupException(step.Id, "The reviewed background-removal offer is no longer valid.");
+            reviewedSource = new Uri(step.DownloadUrl!);
+        }
+        try { await _cutout.DownloadModelAsync(progress, ct, reviewedSource); }
         catch (Exception ex) when (ex is InvalidDataException or IOException or HttpRequestException or TimeoutException)
         {
             throw new MediaSetupException(step.Id, step.Title + " could not be downloaded: " + ex.Message);

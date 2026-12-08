@@ -83,14 +83,17 @@ public sealed class CutoutService
     }
 
     /// <summary>Downloads the pinned model through the size- and SHA-256-checked downloader; a verified file already in place is kept.</summary>
-    public async Task DownloadModelAsync(IProgress<(long Done, long Total)>? progress, CancellationToken ct)
+    public Task DownloadModelAsync(IProgress<(long Done, long Total)>? progress, CancellationToken ct) =>
+        DownloadModelAsync(progress, ct, reviewedSource: null);
+
+    internal async Task DownloadModelAsync(IProgress<(long Done, long Total)>? progress, CancellationToken ct, Uri? reviewedSource)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
         if (await IsModelVerifiedAsync(ct).ConfigureAwait(false)) return;
         try
         {
             if (File.Exists(ModelPath)) File.Delete(ModelPath); // present but wrong: never reuse it
-            await PinnedFileDownloader.DownloadAsync(Http, CutoutModel.DownloadUri, ModelPath, CutoutModel.Bytes, CutoutModel.Sha256, progress, ct)
+            await PinnedFileDownloader.DownloadAsync(Http, reviewedSource ?? CutoutModel.DownloadUri, ModelPath, CutoutModel.Bytes, CutoutModel.Sha256, progress, ct)
                 .ConfigureAwait(false);
             _verifiedModel = null;
             try { File.Delete(LastErrorPath); } catch (IOException) { }

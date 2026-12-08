@@ -325,6 +325,34 @@ public sealed class MediaDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task Refresh_reviews_only_the_exact_cutout_publisher_file_without_reading_model_content()
+    {
+        var (svc, fake, store, clock, _) = Make();
+        var official = Repo(CutoutModel.Repository, downloads: 10);
+        official.PipelineTag = CutoutDiscoveryOffer.Pipeline;
+        official.License = "mit";
+        var unrelated = Repo("thirdparty/cutout", downloads: 1_000_000);
+        unrelated.PipelineTag = CutoutDiscoveryOffer.Pipeline;
+        fake.SearchByText = new List<MediaRepoSummary> { unrelated, official };
+        fake.Trees[official.Id] = new List<MediaRepoFile>
+        {
+            new(CutoutModel.RepositoryPath, CutoutModel.Bytes, CutoutModel.Sha256)
+        };
+
+        Assert.Equal("ok", (await svc.RefreshAsync(force: true, default)).Outcome);
+        MediaDiscoveryCatalog saved = store.Load();
+        Assert.Empty(saved.Candidates); // Older builds still validate the safetensors list.
+        var candidate = Assert.IsType<MediaDiscoveredCandidate>(saved.ReviewedCutout);
+        Assert.True(CutoutDiscoveryOffer.IsEligible(candidate));
+        Assert.Equal(clock(), candidate.LastSeenUtc);
+        Assert.Equal(new[] { official.Id }, fake.TreeRepos);
+        Assert.Equal(0, fake.HeaderCalls);
+        Assert.Equal(0, fake.CardCalls);
+        Assert.DoesNotContain(MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, store.Load(), MediaCompanionRegistry.Shipped)
+            .Families, family => family.Id.StartsWith("hf-", StringComparison.Ordinal) && family.Capability == CutoutDiscoveryOffer.Capability);
+    }
+
+    [Fact]
     public async Task Live_search_requires_internet_master_and_switch_off_does_not_persist_or_block_retry()
     {
         var fake = new FakeProvider();

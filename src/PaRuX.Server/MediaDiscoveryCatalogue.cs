@@ -147,7 +147,8 @@ internal static class MediaDiscoveryLive
     internal sealed record Snapshot(
         MediaCatalogue Catalogue,
         (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) Status,
-        MediaDiscoveredCandidate? ReviewedMusic = null);
+        MediaDiscoveredCandidate? ReviewedMusic = null,
+        MediaDiscoveredCandidate? ReviewedCutout = null);
 
     private static readonly object Sync = new();
     private static (string Dir, string Stamp, Snapshot Value)? _cache;
@@ -184,10 +185,14 @@ internal static class MediaDiscoveryLive
                 if (file.LastErrorCode is not null && file.LastSuccessUtc is { } last)
                     file.Candidates.RemoveAll(c => c.LastSeenUtc > last);
                 if (file.LastSuccessUtc is null) file.Candidates.Clear();
+                if (file.ReviewedCutout is { } cutout && (file.LastSuccessUtc is not { } lastCutoutSuccess
+                    || cutout.LastSeenUtc > lastCutoutSuccess))
+                    file.ReviewedCutout = null;
                 value = new(MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, file, MediaCompanionRegistry.Shipped),
                     (file.LastSuccessUtc, file.LastAttemptUtc, file.LastErrorCode, status),
                     file.Candidates.Where(MusicDiscoveryOffer.IsEligible).OrderByDescending(c => c.LastSeenUtc)
-                        .ThenBy(c => c.Key, StringComparer.Ordinal).FirstOrDefault());
+                        .ThenBy(c => c.Key, StringComparer.Ordinal).FirstOrDefault(),
+                    file.ReviewedCutout);
                 // An atomic writer may have replaced the file during the read; never cache the mixed observation.
                 if (stamp != store.Stamp()) return Unavailable("catalogue_changed");
             }

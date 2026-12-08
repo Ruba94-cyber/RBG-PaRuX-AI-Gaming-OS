@@ -109,6 +109,7 @@ internal static class MediaDiscoveryPolicy
         "image-to-image" => new[] { "image.edit" },
         "text-to-video" or "image-to-video" => new[] { "video.generate" },
         "text-to-audio" => new[] { "audio.music" },
+        CutoutDiscoveryOffer.Pipeline => new[] { CutoutDiscoveryOffer.Capability },
         _ => Array.Empty<string>()
     };
 

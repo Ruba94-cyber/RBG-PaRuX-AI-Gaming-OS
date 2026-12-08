@@ -1,3 +1,8 @@
+## 2026-12-08 — Review current publisher metadata for guided background removal
+
+- This commit (base `34e13ba`) adds a guided Create Cutout offer only for the exact ONNX bytes already accepted by the managed CPU path. It requires the public standard-lane publisher and immutable revision, exact path/size/SHA-256 and MIT licence, and at least 8 GiB of detected system RAM as a conservative planning floor, not a measured inference bound. Historical offers cannot download or replace verified installed files. The exact ONNX listing stays in an optional cache field so it never widens the generic safetensors validation or changes the existing generic row schema. The [publisher file](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/blob/main/onnx/model.onnx) and exact public Hub search, model metadata and immutable file tree were checked without downloading weights: the current immutable revision and LFS size/hash match the reviewed pin.
+- Linux Release xUnit: 217 passed, 0 failed, 4 opt-in live checks skipped. The App presenter passed Roslyn syntax checking. Native Create refresh/install and background removal using the actual model remain NOT RUN.
+
 ## 2026-12-08 — Bound selected video images at desktop intake
 
 - This commit (base `5a39b40`) shares the 25 MiB limit between Create and Core. Create checks the preview stream before invoking its image header decoder and reads a bounded file handle only after the operation is admitted, with the operation's cancellation. A changed selection or incompatible file is shown as a refusal rather than silently sending a text-only job. Existing Core format, aspect and selected-graph checks still apply.

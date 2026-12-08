@@ -40,6 +40,8 @@ internal sealed class MediaDiscoveryService
         // A workflow-compatible source verification, not a generic music search.
         q.Add(new MediaSearchQuery("text-to-audio", "downloads", Array.Empty<string>(), 1,
             Search: "ACE-Step-1.5"));
+        q.Add(new MediaSearchQuery(CutoutDiscoveryOffer.Pipeline, "downloads", Array.Empty<string>(), 1,
+            Search: "BiRefNet_lite-ONNX"));
         return q.ToArray();
     }
 
@@ -366,7 +368,10 @@ internal sealed class MediaDiscoveryService
             string? refusal = MediaDiscoveryPolicy.RepoRefusal(f.Repo);
             if (refusal is not null) { counters.Rejected++; Remember(catalog, f.Repo, "rejected:" + refusal, now); continue; }
             if (string.IsNullOrEmpty(f.Repo.Sha) || f.Repo.Sha.Length != 40) { counters.Rejected++; continue; }
-            if (MediaDiscoveryPolicy.CapabilitiesForPipelineTag(f.Tag).Count == 0) { counters.Rejected++; continue; }
+            if (MediaDiscoveryPolicy.CapabilitiesForPipelineTag(f.Tag).Count == 0
+                || (f.Tag == CutoutDiscoveryOffer.Pipeline
+                    && !string.Equals(f.Repo.Id, CutoutModel.Repository, StringComparison.OrdinalIgnoreCase)))
+            { counters.Rejected++; continue; }
             eligible.Add(f);
         }
         // A global popularity sort let image repositories consume the entire inspection budget, so a live refresh could
@@ -399,9 +404,18 @@ internal sealed class MediaDiscoveryService
         {
             ct.ThrowIfCancellationRequested();
             MediaInspectedRepo? known = catalog.Inspected.FirstOrDefault(i => string.Equals(i.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
-            if (known is not null && known.Revision == repo.Sha && now - known.InspectedUtc < InspectionReuse)
+            bool guidedCutout = tag == CutoutDiscoveryOffer.Pipeline;
+            // Keep the guided ONNX metadata separate from the generic safetensors schema.
+            // Reinspect after a downgrade drops the optional side field.
+            if (known is not null && known.Revision == repo.Sha && now - known.InspectedUtc < InspectionReuse
+                && (!guidedCutout || (catalog.ReviewedCutout is { } saved
+                    && saved.Revision == repo.Sha
+                    && CutoutDiscoveryOffer.IsSupportedSource(repo.Id, repo.Sha, saved.Path, saved.SizeBytes, saved.Sha256, repo.License))))
             {
-                foreach (MediaDiscoveredCandidate c in catalog.Candidates.Where(c => string.Equals(c.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase) && c.Revision == repo.Sha))
+                IEnumerable<MediaDiscoveredCandidate> observed = guidedCutout
+                    ? new[] { catalog.ReviewedCutout! }
+                    : catalog.Candidates.Where(c => string.Equals(c.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase) && c.Revision == repo.Sha);
+                foreach (MediaDiscoveredCandidate c in observed)
                 { c.Downloads = repo.Downloads; c.Likes = repo.Likes; c.LastModifiedUtc = repo.LastModifiedUtc ?? c.LastModifiedUtc; c.LastSeenUtc = now; }
                 if (known.Outcome != "accepted") counters.Rejected++;
                 continue;
@@ -409,8 +423,15 @@ internal sealed class MediaDiscoveryService
             await _pause(TimeSpan.FromMilliseconds(150), ct).ConfigureAwait(false);
             counters.Inspected++;
             (List<MediaDiscoveredCandidate> accepted, string outcome) = await InspectAsync(repo, tag, now, ct).ConfigureAwait(false);
-            catalog.Candidates.RemoveAll(c => string.Equals(c.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
-            catalog.Candidates.AddRange(accepted);
+            if (guidedCutout)
+            {
+                if (accepted.Count == 1) catalog.ReviewedCutout = accepted[0];
+            }
+            else
+            {
+                catalog.Candidates.RemoveAll(c => string.Equals(c.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
+                catalog.Candidates.AddRange(accepted);
+            }
             if (accepted.Count == 0) counters.Rejected++;
             Remember(catalog, repo, outcome, now);
         }
@@ -430,6 +451,9 @@ internal sealed class MediaDiscoveryService
         bool guidedMusic = pipelineTag == "text-to-audio";
         if (guidedMusic && (allowPipelineGenericNames || !string.Equals(repo.Id, MusicDiscoveryOffer.PublisherRepository, StringComparison.OrdinalIgnoreCase)))
             return (accepted, "rejected:no_supported_music_workflow");
+        bool guidedCutout = pipelineTag == CutoutDiscoveryOffer.Pipeline;
+        if (guidedCutout && (allowPipelineGenericNames || !string.Equals(repo.Id, CutoutModel.Repository, StringComparison.OrdinalIgnoreCase)))
+            return (accepted, "rejected:no_supported_cutout_graph");
         IReadOnlyList<MediaRepoFile> tree;
         try { tree = await _provider.ListFilesAsync(repo.Id, revision, ct).ConfigureAwait(false); }
         catch (MediaDiscoveryFetchException ex) when (ex.Code is not ("offline" or "rate_limited" or "timeout" or "server_error")) { return (accepted, "rejected:listing_" + ex.Code); }
@@ -438,6 +462,12 @@ internal sealed class MediaDiscoveryService
         {
             if (MusicDiscoveryOffer.FromListing(repo, tree, now) is { } reviewed) accepted.Add(reviewed);
             return (accepted, accepted.Count == 1 ? "accepted" : "rejected:no_reviewed_music_checkpoint");
+        }
+
+        if (guidedCutout)
+        {
+            if (CutoutDiscoveryOffer.FromListing(repo, tree, now) is { } reviewed) accepted.Add(reviewed);
+            return (accepted, accepted.Count == 1 ? "accepted" : "rejected:no_reviewed_cutout_checkpoint");
         }
 
         IReadOnlyList<MediaRepoFile> files = MediaDiscoveryPolicy.SelectCheckpointFiles(tree, out string? skip, pipelineTag, allowPipelineGenericNames);

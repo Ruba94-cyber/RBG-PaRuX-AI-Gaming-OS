@@ -62,6 +62,8 @@ internal sealed class MediaDiscoveryCatalog
 {
     public int SchemaVersion { get; set; } = 1;
     public List<MediaDiscoveredCandidate> Candidates { get; set; } = new();
+    // Optional side field, not a generic safetensors row: older builds can still read this cache.
+    public MediaDiscoveredCandidate? ReviewedCutout { get; set; }
     public List<MediaInspectedRepo> Inspected { get; set; } = new();
     public List<MediaSearchCacheEntry> SearchCache { get; set; } = new();
     public DateTime? LastAttemptUtc { get; set; }
@@ -148,6 +150,10 @@ internal sealed class MediaDiscoveryStore
             || catalog.Candidates.Count > MaximumCandidates || catalog.Inspected.Count > MaximumInspected
             || catalog.LastErrorCode is { Length: > 64 })
             throw new InvalidDataException("The media discovery catalogue has invalid or unsupported data.");
+        if (catalog.ReviewedCutout is { } cutout
+            && (!CutoutDiscoveryOffer.IsEligible(cutout)
+                || cutout.Key != MediaDiscoveredCandidate.MakeKey(cutout.RepoId, cutout.Revision, cutout.Path)))
+            throw new InvalidDataException("The guided background-removal listing is invalid.");
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (MediaDiscoveredCandidate c in catalog.Candidates)
         {

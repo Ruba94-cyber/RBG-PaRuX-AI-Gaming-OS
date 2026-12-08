@@ -19,6 +19,8 @@ public sealed class MediaSetupPresenterTests
     [InlineData("edit", "blocked", false, true)]
     [InlineData("video", "failed", false, true)]
     [InlineData("music", "idle", false, true)]
+    [InlineData("cutout", "blocked", false, true)]
+    [InlineData("cutout", "completed", true, false)]
     [InlineData("speech", "idle", false, false)]
     [InlineData("image", "running", false, false)]
     [InlineData("image", "queued", false, false)]

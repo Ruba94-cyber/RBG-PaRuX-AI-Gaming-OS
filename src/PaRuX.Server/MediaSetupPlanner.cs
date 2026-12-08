@@ -126,7 +126,12 @@ internal static class MediaSetupPlanner
             historical ? candidate!.LastSeenUtc : lastSuccess, historical ? candidate!.FileName : null);
     }
 
-    internal static string GuidedCheckpointStepId(string type) => type == "music" ? MusicStepId : CheckpointStepIdFor(type);
+    internal static string GuidedCheckpointStepId(string type) => type switch
+    {
+        "music" => MusicStepId,
+        "cutout" => CutoutModelStepId,
+        _ => CheckpointStepIdFor(type)
+    };
 
     internal const string ThreedStepId = "threed-engine";
     internal const long ThreedApproxBytes = 3_500_000_000;
@@ -161,6 +166,39 @@ internal static class MediaSetupPlanner
                 "One checksum-verified model that cuts the subject out of a picture on this PC; it is deleted if its SHA-256 does not match.",
                 CutoutModel.FileName, CutoutModel.Repository, CutoutModel.DownloadUri.AbsoluteUri, CutoutModel.Revision, CutoutModel.License, CutoutModel.Sha256)
     });
+
+    internal const long CutoutGuidedRamFloor = 8L * 1024 * 1024 * 1024;
+
+    internal static MediaSetupPlan PlanGuidedCutout(bool runtimeInstalled, bool modelInstalled, long? detectedRamBytes,
+        MediaDiscoveredCandidate? candidate, DateTime? lastSuccess, bool usable)
+    {
+        MediaSetupPlan seed = PlanCutout(runtimeInstalled, modelInstalled);
+        if (modelInstalled) return seed with { DiscoveryLastSuccessUtc = lastSuccess };
+        bool listed = candidate is not null && CutoutDiscoveryOffer.IsEligible(candidate)
+            && lastSuccess is { } success && candidate.LastSeenUtc <= success;
+        bool current = listed && usable && candidate!.LastSeenUtc == lastSuccess;
+        const string title = "Background removal model (BiRefNet-lite ONNX)";
+        MediaSetupStep step;
+        if (current && detectedRamBytes is >= CutoutGuidedRamFloor)
+        {
+            var chosen = candidate!;
+            step = new MediaSetupStep(CutoutModelStepId, title, MediaSetupStepState.Pending,
+                chosen.SizeBytes, "Current publisher listing matches the reviewed CPU ONNX model. The conservative 8 GiB total RAM floor is met; live memory use is unmeasured.",
+                chosen.FileName, chosen.RepoId, ModelDiscoveryIdentity.PinnedUrl(chosen.RepoId, chosen.Revision, chosen.Path),
+                chosen.Revision, chosen.License, chosen.Sha256, true, CutoutDiscoveryOffer.Family);
+        }
+        else
+        {
+            string reason = !usable ? "No current background-removal listing is available. Refresh the catalogue when Internet access is permitted."
+                : !current ? "No currently listed checkpoint matches the supported CPU background-removal graph."
+                : "This guided CPU setup requires at least 8 GiB of detected system RAM. GPU memory is not used.";
+            step = new MediaSetupStep(CutoutModelStepId, title, MediaSetupStepState.Blocked,
+                0, reason, License: CutoutModel.License);
+        }
+        bool historical = listed && !current;
+        return new MediaSetupPlan(new[] { seed.Steps[0], step },
+            historical ? candidate!.LastSeenUtc : lastSuccess, historical ? candidate!.FileName : null);
+    }
 
     internal const string SpeechLicense = "Apache-2.0 (Kokoro), CC-BY-4.0 (Parakeet), BSD-3 (PyTorch)";
 
