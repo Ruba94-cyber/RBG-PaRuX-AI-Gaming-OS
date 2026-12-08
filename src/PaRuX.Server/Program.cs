@@ -1300,6 +1300,11 @@ app.MapPost("/api/v1/jobs", (MediaJobRequest request, MediaJobService jobs, Loca
 
 app.MapPost("/api/v1/media/story-clips/validate", StoryClipValidationEndpoints.Validate)
     .RequireDesktopOwner();
+app.MapPost("/api/v1/media/story-clips/runtime",
+        (Func<HttpContext, Task<IResult>>)StoryClipValidationEndpoints.ProvisionRuntime)
+    .RequireDesktopOwner();
+app.MapPost("/api/v1/media/story-clips/assemble", StoryClipValidationEndpoints.Assemble)
+    .RequireDesktopOwner();
 
 app.MapGet("/api/v1/jobs", (MediaJobService jobs, bool? metadataOnly) => Results.Ok(jobs.List(metadataOnly == true)));
 

@@ -26,6 +26,10 @@ public sealed class StoryClipProvenanceTests : IDisposable
         context.Items["PaRuXOwner"] = owner;
         IResult result = await StoryClipValidationEndpoints.Validate(context, null!);
         Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        IResult assembly = await StoryClipValidationEndpoints.Assemble(context, null!);
+        Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(assembly).StatusCode);
+        IResult setup = await StoryClipValidationEndpoints.ProvisionRuntime(context);
+        Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(setup).StatusCode);
         IResult create = ConversationMediaEndpoints.AcceptJob(context, new MediaJobRequest
         {
             StoryClip = new StoryClipBinding(NewId(), NewId())

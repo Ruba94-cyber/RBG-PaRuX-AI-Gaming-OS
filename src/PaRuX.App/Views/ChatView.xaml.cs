@@ -3032,6 +3032,17 @@ namespace PaRuX.Views
                 return;
             }
             if (ChatSession.Current.IsBusy || _isSwitchingProfile) return;
+            if (_pendingAttachments.Count == 0
+                && ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal) is { Action: ChatCharacterReferencePolicy.Story } story
+                && ChatCharacterReferencePolicy.ParseStoryCommand(story.Prompt).Operation == "runtime")
+            {
+                Conversation owner = ChatSession.Current.Conversation;
+                ChatDraftCoordinator.Current.ClearDraft(owner.Id);
+                InputBox.Text = string.Empty;
+                SetRoutePreview(null);
+                _ = ChooseStoryRuntimeAsync(owner);
+                return;
+            }
 
             var attachments = new List<ChatAttachment>(_pendingAttachments);
             _pendingAttachments.Clear();
@@ -3046,6 +3057,27 @@ namespace PaRuX.Views
                 _ = ChatSession.Current.SendAsync(slash.stripped, attachments, slash.skillId);
             else
                 _ = ChatSession.Current.SendAsync(text, attachments);
+        }
+
+        private async Task ChooseStoryRuntimeAsync(Conversation owner)
+        {
+            try
+            {
+                var picker = new FileOpenPicker
+                {
+                    SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                    ViewMode = PickerViewMode.List
+                };
+                picker.FileTypeFilter.Add(".whl");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+                StorageFile? wheel = await picker.PickSingleFileAsync();
+                if (wheel != null && ReferenceEquals(owner, ChatSession.Current.Conversation))
+                    await ChatSession.Current.ProvisionStoryRuntimeFromPickerAsync(owner, wheel.Path);
+            }
+            catch (Exception)
+            {
+                ShowTransientStatus(T("Couldn't open the offline runtime picker.", "Impossibile aprire il selettore del runtime offline."));
+            }
         }
 
         /// <summary>

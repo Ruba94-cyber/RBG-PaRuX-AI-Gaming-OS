@@ -1,3 +1,8 @@
+## 2026-12-08 — Assemble verified character scenes into a local MP4
+
+- This commit (base `28c54341`) lets the desktop owner select the exact offline ImageIO FFmpeg 0.8.2 Windows x64 wheel from Chat, then assemble verified scenes in storyboard order using the managed FFmpeg 9.0.2 executable. It validates package and binary pins and the exact RECORD, never uses an old Avatar or PATH fallback, stages only verified local clips and publishes a silent MP4 only after a bounded owner-local transfer and exact digest verification. No package is bundled or installed automatically. The Windows data root must be owned and trusted.
+- Linux Release xUnit: 92 passed, 0 failed, 0 skipped (route inventory, receipt/storage and Chat regressions, pinned runtime/transfer and synthetic encoder fixtures). Four App files passed Roslyn syntax checking. Separately verified the real official PyPI wheel and embedded PE/RECORD against their pins without installing or running it. Native file picker, FFmpeg output/playback, Windows ACL and process cleanup, real RTX clip generation and narration remain NOT RUN.
+
 ## 2026-12-08 — Keep the guided media assistant in the verified standard lane
 
 - This commit (base `d12136a0`) resolves the standard assistant only, on its exact supported path; reuse requires the same owned runtime before and after the health check. Legacy media assistants remain identifiable for safe cleanup, not automatic reuse. New guided downloads fail before transferring any weight if a selected file lacks an exact publisher SHA-256 or size. Existing guided destination conflicts are preserved; exact bytes must match for reuse, and publication is create-only. Ordinary manual download semantics are unchanged.

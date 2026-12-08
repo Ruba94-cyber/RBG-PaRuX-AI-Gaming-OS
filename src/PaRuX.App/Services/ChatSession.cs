@@ -597,6 +597,12 @@ namespace PaRuX.Services
                     "Storyboard creato. Aggiungi la prima scena con /character story scene."));
                 return;
             }
+            if (command.Operation == "runtime")
+            {
+                RecordStoryNotice(T("Use /character story runtime in the main desktop chat to choose the verified offline wheel.",
+                    "Usa /character story runtime nella chat desktop principale per scegliere il pacchetto offline verificato."));
+                return;
+            }
             if (board == null)
             {
                 RecordStoryNotice(StoryHelp(), error: true);
@@ -614,9 +620,9 @@ namespace PaRuX.Services
                     "Scena salvata. Visualizza lo storyboard con /character story show."));
                 return;
             }
-            if (command.Operation == "check")
+            if (command.Operation is "check" or "assemble")
             {
-                await CheckCharacterStoryAsync();
+                await CheckCharacterStoryAsync(assemble: command.Operation == "assemble");
                 return;
             }
             if (command.Operation == "show")
@@ -684,13 +690,14 @@ namespace PaRuX.Services
                 await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Video, chosen.Motion, null, storySceneId: chosen.RevisionId, storyScopeId: board.ScopeId);
         }
 
-        private async Task CheckCharacterStoryAsync()
+        private async Task CheckCharacterStoryAsync(bool assemble)
         {
             Conversation owner = Conversation;
             using var cts = new CancellationTokenSource();
             _cts = cts;
             IsBusy = true;
-            Status = T("Checking story clips locally…", "Verifica locale delle clip della storia…");
+            Status = assemble ? T("Assembling the story locally…", "Montaggio locale della storia…")
+                : T("Checking story clips locally…", "Verifica locale delle clip della storia…");
             RaiseState();
             try
             {
@@ -698,6 +705,27 @@ namespace PaRuX.Services
                     AppPaths.GeneratedVideosDir, cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(owner, Conversation)) return;
+                if (assemble)
+                {
+                    var board = ChatCharacterReferencePolicy.ReadStoryboard(owner);
+                    if (!Guid.TryParseExact(board?.ScopeId, "N", out _))
+                        throw new StoryMediaException("missing_clip_receipt");
+                    var selection = new PaRuX.Contracts.StoryClipCheckRequest(board!.ScopeId!, manifest.Clips.Select(clip =>
+                        new PaRuX.Contracts.StoryClipCheckItem(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256)).ToList());
+                    await PaRuXServerController.Current.EnsureRunningAsync(null, cts.Token);
+                    ChatAttachment movie = await StoryMediaClient.AssembleAsync(selection, cts.Token);
+                    if (!ReferenceEquals(owner, Conversation) || cts.IsCancellationRequested)
+                    {
+                        try { File.Delete(movie.LocalPath); } catch { }
+                        cts.Token.ThrowIfCancellationRequested();
+                        return;
+                    }
+                    AddCharacterMessage("assistant", ChatCharacterReferencePolicy.StorySummary,
+                        T("Story assembled locally in storyboard order, without audio. No files were uploaded to the internet.",
+                            "Storia montata in locale nell’ordine dello storyboard, senza audio. Nessun file è stato caricato su Internet."), movie);
+                    Persist();
+                    return;
+                }
                 byte[] json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(manifest,
                     new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
                 StorageQuotaService.EnsureCapacity(json.LongLength);
@@ -741,15 +769,88 @@ namespace PaRuX.Services
                 };
                 RecordStoryNotice(ex.Order > 0 ? T($"Scene {ex.Order}: ", $"Scena {ex.Order}: ") + detail : detail, error: true);
             }
+            catch (StoryMediaException ex)
+            {
+                if (!ReferenceEquals(owner, Conversation)) return;
+                RecordStoryNotice(ex.Code switch
+                {
+                    "story_runtime_unavailable" => T("Set up the offline story encoder with /character story runtime in the main desktop chat.",
+                        "Configura il codificatore offline con /character story runtime nella chat desktop principale."),
+                    "missing_clip_receipt" => T("Core could not verify the exact scene clips. Generate the current clips again, then retry.",
+                        "Core non ha verificato le clip esatte delle scene. Genera di nuovo le clip correnti e riprova."),
+                    "gaming_active" => T("End Gaming Mode before assembling the story.", "Esci dalla modalità Gaming prima di montare la storia."),
+                    "encoder_termination_unconfirmed" => T("The local encoder has not confirmed that it stopped. Nothing was published, and new assemblies are paused.",
+                        "Il codificatore locale non ha confermato l’arresto. Nessun filmato pubblicato; i nuovi montaggi restano sospesi."),
+                    "unsupported_or_changed_clip" => T("One clip changed or exceeds the supported duration, resolution or format.",
+                        "Una clip è cambiata o supera i limiti di durata, risoluzione o formato."),
+                    "story_assembly_timeout" => T("The montage exceeded its time limit. No file was published.",
+                        "Il montaggio ha superato il limite di tempo. Nessun file è stato pubblicato."),
+                    _ => T("The montage could not be saved or verified. No movie was published.",
+                        "Il montaggio non ha potuto essere salvato o verificato. Nessun filmato pubblicato.")
+                }, error: true);
+            }
             catch (OperationCanceledException)
             {
                 if (ReferenceEquals(owner, Conversation))
-                    RecordStoryNotice(T("Story clip check stopped. No report was created.", "Controllo delle clip interrotto. Nessun report creato."));
+                    RecordStoryNotice(assemble ? T("Story assembly stopped. No movie was published.",
+                        "Montaggio interrotto. Nessun filmato pubblicato.")
+                        : T("Story clip check stopped. No report was created.", "Controllo delle clip interrotto. Nessun report creato."));
             }
-            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException
+                or System.Net.Http.HttpRequestException or LocalAiException)
             {
                 if (ReferenceEquals(owner, Conversation))
-                    RecordStoryNotice(T("The local check could not write a report.", "Il controllo locale non ha potuto scrivere il report."), error: true);
+                    RecordStoryNotice(assemble ? T("Local story assembly did not complete.", "Il montaggio locale non è stato completato.")
+                        : T("The local check could not write a report.", "Il controllo locale non ha potuto scrivere il report."), error: true);
+            }
+            finally
+            {
+                if (ReferenceEquals(_cts, cts)) _cts = null;
+                IsBusy = false;
+                Status = null;
+                RaiseState();
+            }
+        }
+
+        internal async Task ProvisionStoryRuntimeFromPickerAsync(Conversation owner, string selectedFilePath)
+        {
+            if (!ReferenceEquals(owner, Conversation) || IsBusy || _characterIntake) return;
+            using var cts = new CancellationTokenSource();
+            _cts = cts;
+            IsBusy = true;
+            Status = T("Verifying the offline story runtime…", "Verifica del runtime offline per le storie…");
+            RaiseState();
+            try
+            {
+                await PaRuXServerController.Current.EnsureRunningAsync(null, cts.Token);
+                bool provisioned = await StoryMediaClient.ProvisionRuntimeAsync(selectedFilePath, cts.Token);
+                if (ReferenceEquals(owner, Conversation))
+                    RecordStoryNotice(provisioned
+                        ? T("The offline story runtime is verified and available. Use /character story assemble when the clips are ready.",
+                            "Il runtime offline per le storie è verificato e disponibile. Usa /character story assemble quando le clip sono pronte.")
+                        : T("The existing offline runtime was verified. The file you selected was not checked.",
+                            "Il runtime offline già presente è stato verificato. Il file selezionato non è stato controllato."));
+            }
+            catch (StoryMediaException ex)
+            {
+                if (ReferenceEquals(owner, Conversation))
+                    RecordStoryNotice(ex.Code == "invalid_wheel"
+                        ? T("Choose the exact offline package " + StoryMediaClient.RuntimePackageName + ". Core must verify it against the reviewed Story encoder pin.",
+                            "Scegli il pacchetto offline esatto " + StoryMediaClient.RuntimePackageName + ". Core deve verificarlo con il riferimento verificato del codificatore Storia.")
+                        : T("The offline runtime could not be provisioned. No existing runtime was overwritten.",
+                            "Non è stato possibile preparare il runtime offline. Nessun runtime esistente è stato sovrascritto."), error: true);
+            }
+            catch (OperationCanceledException)
+            {
+                if (ReferenceEquals(owner, Conversation))
+                    RecordStoryNotice(T("Offline runtime setup stopped.", "Configurazione del runtime offline interrotta."));
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException
+                or System.Net.Http.HttpRequestException or LocalAiException)
+            {
+                if (ReferenceEquals(owner, Conversation))
+                    RecordStoryNotice(T("The selected offline runtime package could not be read or verified.",
+                        "Non è stato possibile leggere o verificare il pacchetto offline selezionato."), error: true);
             }
             finally
             {
@@ -761,8 +862,8 @@ namespace PaRuX.Services
         }
 
         private static string StoryHelp() => T(
-            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Run /character story check to verify the ordered clips. Use /character story edit N with the same three scene fields or /character story move N M to change its position. A new storyboard replaces the active one.",
-            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story check per verificare le clip nell’ordine previsto. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena. Un nuovo storyboard sostituisce quello attivo.");
+            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story edit N with the same three scene fields or /character story move N M to change its position. A new storyboard replaces the active one.",
+            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena. Un nuovo storyboard sostituisce quello attivo.");
 
         private void RecordStoryNotice(string text, bool error = false)
         {

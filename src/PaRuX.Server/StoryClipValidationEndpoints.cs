@@ -1,3 +1,4 @@
+using System.Text.Json;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -6,38 +7,9 @@ internal static class StoryClipValidationEndpoints
 {
     internal static async Task<IResult> Validate(HttpContext context, MediaJobService jobs)
     {
-        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context))
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
-
-        // A storyboard has at most 12 clip tuples. Read a fixed bound before deserializing.
-        const int maxRequestBytes = 8192;
-        if (!context.Request.HasJsonContentType())
-            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
-        if (context.Request.ContentLength is > maxRequestBytes)
-            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-        byte[] body = new byte[maxRequestBytes + 1];
-        int total = 0;
-        while (total < body.Length)
-        {
-            int read = await context.Request.Body.ReadAsync(body.AsMemory(total), context.RequestAborted);
-            if (read == 0) break;
-            total += read;
-        }
-        if (total > maxRequestBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-
-        StoryClipCheckRequest? request;
-        try
-        {
-            request = System.Text.Json.JsonSerializer.Deserialize<StoryClipCheckRequest>(body.AsSpan(0, total),
-                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return Results.BadRequest(new { error = "A valid ordered story clip request is required." });
-        }
-
-        if (!StoryClipProvenance.ValidRequest(request))
-            return Results.BadRequest(new { error = "A valid ordered story clip request is required." });
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
+        var (request, refusal) = await ReadSelectionAsync(context);
+        if (refusal != null) return refusal;
         try
         {
             StoryClipCheckResult? result = await jobs.VerifyStoryClipsAsync(request!, context.RequestAborted);
@@ -49,5 +21,149 @@ internal static class StoryClipValidationEndpoints
         {
             return Results.Problem("Story clip receipts are temporarily unavailable.", statusCode: 503);
         }
+    }
+
+    internal static async Task<IResult> ProvisionRuntime(HttpContext context)
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
+        if (!StoryManagedFfmpeg.SupportedPlatform)
+            return Results.Problem("The local story encoder requires Windows x64.", statusCode: 409);
+        if (!string.Equals(context.Request.ContentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        if (context.Request.ContentLength is > StoryManagedFfmpeg.MaximumWheelBytes)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
+            bool installed = await StoryRuntimeProvisioner.ProvisionAsync(context.Request.Body, timeout.Token);
+            return Results.Ok(new { status = installed ? "runtime-provisioned" : "runtime-already-verified" });
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            return Results.Problem("Runtime provisioning exceeded its local time limit.", statusCode: 408);
+        }
+        catch (InvalidDataException)
+        {
+            return Results.Problem("The wheel did not verify against the reviewed Story encoder release, or the managed runtime is inconsistent.", statusCode: 422);
+        }
+        catch (UnavailableDuringGamingException)
+        {
+            return Results.Problem("End Gaming Mode before preparing the local story runtime.", statusCode: 409);
+        }
+        catch (InvalidOperationException)
+        {
+            return Results.Problem("Story runtime provisioning is already running.", statusCode: 409);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Results.Problem("The verified story runtime could not be saved.", statusCode: 503);
+        }
+    }
+
+    internal static async Task<IResult> Assemble(HttpContext context, MediaJobService jobs)
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
+        var (request, refusal) = await ReadSelectionAsync(context);
+        if (refusal != null) return refusal;
+        try
+        {
+            StoryAssemblyOutput? output = await jobs.AssembleStoryClipsAsync(request!, context.RequestAborted);
+            if (output == null) return Results.NotFound(new { code = "missing_clip_receipt" });
+            // Backstop for pipelines that fail before invoking the file result; disposal is idempotent.
+            context.Response.RegisterForDispose(output);
+            return new CompletedStoryFile(output);
+        }
+        catch (StoryRuntimeUnavailableException)
+        {
+            return Results.Json(new { code = "story_runtime_unavailable" }, statusCode: 409);
+        }
+        catch (Exception ex) when (ex is StoryEncoderStillRunningException || ex.InnerException is StoryEncoderStillRunningException)
+        {
+            return Results.Json(new { code = "encoder_termination_unconfirmed" }, statusCode: 503);
+        }
+        catch (UnavailableDuringGamingException)
+        {
+            return Results.Json(new { code = "gaming_active" }, statusCode: 409);
+        }
+        catch (TimeoutException)
+        {
+            return Results.Json(new { code = "story_assembly_timeout" }, statusCode: 408);
+        }
+        catch (InvalidDataException)
+        {
+            return Results.Json(new { code = "unsupported_or_changed_clip" }, statusCode: 422);
+        }
+        catch (InvalidOperationException)
+        {
+            return Results.Json(new { code = "story_assembly_busy" }, statusCode: 409);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Results.Json(new { code = "local_storage_unavailable" }, statusCode: 503);
+        }
+    }
+
+    internal sealed class CompletedStoryFile(StoryAssemblyOutput output, TimeSpan? sendLimit = null) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext context)
+        {
+            using (output)
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted))
+            {
+                deadline.CancelAfter(sendLimit ?? TimeSpan.FromSeconds(30));
+                try
+                {
+                    await output.TransferAsync(context.Response.Body, () =>
+                    {
+                        context.Response.StatusCode = StatusCodes.Status200OK;
+                        context.Response.ContentType = "video/mp4";
+                        context.Response.ContentLength = output.SizeBytes;
+                        context.Response.Headers["Cache-Control"] = "no-store";
+                        context.Response.Headers["X-PaRuX-Story-SHA256"] = output.Sha256;
+                    }, deadline.Token).ConfigureAwait(false);
+                }
+                catch (InvalidDataException) when (!context.Response.HasStarted)
+                {
+                    context.Response.Clear();
+                    await Results.Json(new { code = "invalid_story_output" }, statusCode: 422).ExecuteAsync(context);
+                }
+                catch (Exception ex) when (ex is IOException or OperationCanceledException)
+                {
+                    // Incomplete or unconfirmed deliveries must not look like a successful MP4.
+                    context.Abort();
+                }
+            }
+        }
+    }
+
+    private static IResult Forbidden() => Results.StatusCode(StatusCodes.Status403Forbidden);
+
+    private static async Task<(StoryClipCheckRequest? Request, IResult? Refusal)> ReadSelectionAsync(HttpContext context)
+    {
+        // A storyboard has at most 12 clip tuples. Read a fixed bound before deserializing.
+        const int maxRequestBytes = 8192;
+        if (!context.Request.HasJsonContentType())
+            return (null, Results.StatusCode(StatusCodes.Status415UnsupportedMediaType));
+        if (context.Request.ContentLength is > maxRequestBytes)
+            return (null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
+        byte[] body = new byte[maxRequestBytes + 1];
+        int total = 0;
+        while (total < body.Length)
+        {
+            int read = await context.Request.Body.ReadAsync(body.AsMemory(total), context.RequestAborted);
+            if (read == 0) break;
+            total += read;
+        }
+        if (total > maxRequestBytes) return (null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
+
+        try
+        {
+            StoryClipCheckRequest? request = JsonSerializer.Deserialize<StoryClipCheckRequest>(body.AsSpan(0, total),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            if (StoryClipProvenance.ValidRequest(request)) return (request, null);
+        }
+        catch (JsonException) { }
+        return (null, Results.BadRequest(new { error = "A valid ordered story clip request is required." }));
     }
 }

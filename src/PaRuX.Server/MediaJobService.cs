@@ -329,8 +329,8 @@ public sealed class MediaJobService
     public MediaJobStatus? GetMetadata(string id) =>
         _jobs.TryGetValue(id, out Entry? entry) ? MetadataStatus(Snapshot(entry, includePayload: false)) : null;
 
-    internal async Task<StoryClipCheckResult?> VerifyStoryClipsAsync(StoryClipCheckRequest request, CancellationToken ct,
-        string? outputRootOverride = null)
+    private List<(StoryClipCheckItem Expected, StoryCoreOutput Output)>? SelectStoryClipOutputs(
+        StoryClipCheckRequest request, CancellationToken ct)
     {
         if (!StoryClipProvenance.ValidRequest(request) || _store == null) return null;
         var persisted = new Dictionary<string, MediaJobRecord>(StringComparer.OrdinalIgnoreCase);
@@ -353,6 +353,13 @@ public sealed class MediaJobService
             total += witness.SizeBytes;
             selected.Add((expected, witness));
         }
+        return selected;
+    }
+
+    internal async Task<StoryClipCheckResult?> VerifyStoryClipsAsync(StoryClipCheckRequest request, CancellationToken ct,
+        string? outputRootOverride = null)
+    {
+        if (SelectStoryClipOutputs(request, ct) is not { } selected) return null;
         string outputRoot = outputRootOverride ?? LocalAiPaths.ComfyOutputRoot;
         var verified = new List<StoryClipCheckReceipt>(selected.Count);
         foreach (var (expected, witness) in selected)
@@ -364,6 +371,17 @@ public sealed class MediaJobService
         }
         return new("verified-not-assembled", verified.AsReadOnly());
     }
+
+    // An owner-authorized caller must have an exact durable receipt before this backend runs.
+    internal Task<StoryAssemblyOutput?> AssembleStoryClipsAsync(StoryClipCheckRequest request, CancellationToken ct) =>
+        SelectStoryClipOutputs(request, ct) is { } selected
+            ? AssembleSelectedStoryAsync(selected, ct)
+            : Task.FromResult<StoryAssemblyOutput?>(null);
+
+    private static async Task<StoryAssemblyOutput?> AssembleSelectedStoryAsync(
+        List<(StoryClipCheckItem Expected, StoryCoreOutput Output)> selected, CancellationToken ct) =>
+        await new StoryClipAssembler().AssembleAsync(selected.Select(item => item.Output).ToArray(), ct)
+            .ConfigureAwait(false);
 
     internal static MediaJobStatus MetadataStatus(MediaJobStatus snapshot)
     {

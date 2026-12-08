@@ -64,6 +64,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Normal Chat, single character reference | Native WinUI/ComfyUI reference rendering NOT RUN | Pin a synthetic reference, request two distinct scenes, reopen/retry in this chat, clear or fork and verify no reuse |
 | Normal Chat, single character clip | Native local image-to-video generation and identity continuity NOT RUN | After pinning a synthetic character, render a fresh scene, animate that exact scene, retry after a failed job and verify fork isolation |
 | Normal Chat, ordered character storyboard | Native WinUI/RTX render and clip provenance NOT RUN | Build two scenes, reorder them, regenerate one after a prompt edit, then reopen the same chat and verify clip order and fork isolation |
+| Normal Chat, local story montage | Native Windows file picker, FFmpeg output, playback and cancellation NOT RUN | Provision the exact verified Windows x64 wheel in Chat, generate two different verified clips, reorder and assemble, then play the silent MP4; check Stop and corrupt-clip refusal |
 | Printable STL topology and explicit revisions | Native WinUI and real material tolerances NOT RUN | Generate the cable clip and phone stand from Chat, inspect parts/dimensions/base, select the prior STL, make it taller and add a supported centered bore; compare both artifacts with the original |
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
 | Model Hub on-demand verified speed (BIC-16) | Actual WinUI control and reference-PC measurement NOT RUN | Check an installed eligible file with existing evidence, verify both dates, then refresh/switch tabs and observe invalidation |
@@ -84,7 +85,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | STL from Chat | Final topology and deterministic selected-model height/centered-bore revisions are enforced; real model choice of cable clip and phone-stand geometry, unconstrained follow-up positions and native UI evidence remain open |
 | Model choice | The explicit measured shortlist accepts one challenger in Model Hub (Core supports two). Add safe multiple selection and validate on real measurements; no estimated result is presented as measured |
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
-| Same-chat character stories | Ordered editable scenes, explicit image/video generation and durable exact clip provenance are implemented. Add automated orchestration, narration and local assembly; native two-scene continuity remains NOT RUN |
+| Same-chat character stories | Ordered editable scenes, explicit image/video generation and durable exact clip provenance are implemented. Local silent MP4 assembly is explicit and requires the verified offline encoder. Add automated orchestration and narration; native two-scene continuity and assembly remain NOT RUN |
 | Media catalogue | Create image/edit/video uses eligible discovered offers and displays the cache date; extend the dynamically discovered supported catalogue to the other media capabilities, assistant role and legacy entry points, and run native RTX proof |
 | Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V; resident diffusers session in production (BIC-13) |
 | Tokens and code intelligence | Exact token count for MCP/non-llama providers (BIC-11); AST/LSP symbols (BIC-10) |
@@ -123,7 +124,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-10 | P2 | PARTIAL | Incremental semantic indexing | AST/LSP symbols; 50k multi-language benchmark |
 | BIC-11 | P2 | PARTIAL | Tokenizer-bound cache identity, final prompt budget | Exact counting for non-llama providers |
 | BIC-12 | P2 | DONE | Native workbook formulas, editing, charts, validation | — |
-| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Extend guided discovery to remaining supported media and run native generation (image, video); Wan 14B/I2V or successor, resident diffusers, same-chat character story orchestration/assembly and native clip checks, human quality review |
+| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Extend guided discovery to remaining supported media and run native generation (image, video); Wan 14B/I2V or successor, resident diffusers, same-chat character story orchestration/narration and native assembly and clip checks, human quality review |
 | BIC-14 | P2 | DONE | Browser/mobile workflow coverage, paired-client acceptance | — |
 | BIC-15 | P2 | PARTIAL | Isolated backup pools, strict local inference, listener races | Elevated loopback packet capture (section 2) |
 | BIC-17 | P1 | DONE | Universal Local AI Gateway and one-click Claude Code/Codex/OpenCode integrations | — |

@@ -47,7 +47,7 @@ internal static class StoryClipProvenance
         && EqualsId(clip.Binding.ScopeId, scope)
         && EqualsId(clip.Binding.RevisionId, expected.RevisionId) && EqualsId(clip.Output.Sha256, expected.OutputSha256);
 
-    internal static async Task<bool> VerifyAsync(StoryCoreOutput output, string outputRoot, CancellationToken ct)
+    internal static async Task<bool> VerifyAsync(StoryCoreOutput output, string outputRoot, CancellationToken ct, Stream? stage = null)
     {
         if (output.SizeBytes is < 12 or > MaximumBytes || !IsHash(output.Sha256)
             || !TryOwnedOutput(output.Path, outputRoot, output.MediaType, out string? path))
@@ -62,12 +62,14 @@ internal static class StoryClipProvenance
             await stream.ReadExactlyAsync(buffer.AsMemory(0, 12), ct).ConfigureAwait(false);
             if (!IsVideoHeader(buffer.AsSpan(0, 12), output.MediaType)) return false;
             hash.AppendData(buffer.AsSpan(0, 12));
+            if (stage != null) await stage.WriteAsync(buffer.AsMemory(0, 12), ct).ConfigureAwait(false);
             long remaining = output.SizeBytes - 12;
             while (remaining > 0)
             {
                 int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct).ConfigureAwait(false);
                 if (read == 0) return false;
                 hash.AppendData(buffer.AsSpan(0, read));
+                if (stage != null) await stage.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                 remaining -= read;
             }
             return await stream.ReadAsync(buffer.AsMemory(0, 1), ct).ConfigureAwait(false) == 0
