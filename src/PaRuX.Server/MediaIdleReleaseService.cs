@@ -32,6 +32,7 @@ public sealed class MediaIdleReleaseService
     private IdleReleaseStatus _status = new("idle", "No media job has finished yet.", null);
     private CancellationTokenSource? _timer;
     private Task _running = Task.CompletedTask;
+    private long _lastJobTransition;
 
     public MediaIdleReleaseService(LocalRuntimeService runtime, LocalAiProcessManager process)
         : this(new Hooks(
@@ -56,28 +57,20 @@ public sealed class MediaIdleReleaseService
     /// <summary>Test seam: completes when the timer task armed most recently has finished.</summary>
     internal Task WhenIdleForTests() { lock (_gate) return _running; }
 
-    internal void OnLeaseChanged(string owner, bool acquired)
+    internal void OnLeaseChanged(string owner, bool acquired, long transition)
     {
         if (!owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal) && owner != MusicJobOwner) return;
-        if (acquired) JobStarted(); else JobFinished();
-    }
-
-    /// <summary>A job took the GPU: whatever was counting down no longer applies.</summary>
-    internal void JobStarted()
-    {
         lock (_gate)
         {
+            if (transition <= _lastJobTransition) return;
+            _lastJobTransition = transition;
             CancelTimerUnderLock();
-            _status = new IdleReleaseStatus("busy", "A media job is running.", _hooks.UtcNow());
-        }
-    }
+            if (acquired)
+            {
+                _status = new IdleReleaseStatus("busy", "A media job is running.", _hooks.UtcNow());
+                return;
+            }
 
-    /// <summary>A job ended (success, failure or cancel): start a fresh idle countdown.</summary>
-    internal void JobFinished()
-    {
-        lock (_gate)
-        {
-            CancelTimerUnderLock();
             var timer = new CancellationTokenSource();
             _timer = timer;
             _status = new IdleReleaseStatus("armed", "Cached media models and the media assistant are released after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes.", _hooks.UtcNow());

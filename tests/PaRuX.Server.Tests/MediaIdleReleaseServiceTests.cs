@@ -86,6 +86,26 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal(1, rig.FreeCalls);
     }
 
+    [Fact]
+    public async Task Delayed_same_owner_release_cannot_arm_the_timer_for_a_new_running_job()
+    {
+        var rig = new Rig();
+        rig.Service.OnLeaseChanged("media:image", acquired: true, transition: 3);
+        rig.Service.OnLeaseChanged("media:image", acquired: false, transition: 2);
+
+        Assert.Equal("busy", rig.Service.Snapshot().State);
+        Assert.True(rig.Service.WhenIdleForTests().IsCompleted);
+        Assert.Equal(0, rig.FreeCalls);
+
+        rig.Service.OnLeaseChanged("media:image", acquired: false, transition: 4);
+        rig.Service.OnLeaseChanged("media:image", acquired: true, transition: 3);
+        Assert.Equal("armed", rig.Service.Snapshot().State);
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+    }
+
     [Theory]
     [InlineData(true, true, "released")]
     [InlineData(true, false, "partially-released")]

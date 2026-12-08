@@ -72,7 +72,7 @@ internal sealed class GenerationActivityTracker
     }
 
     private readonly object _mediaJobGate = new();
-    private string? _mediaJobOwner;
+    private long _lastMediaJobTransition;
     private IDisposable? _mediaJobLease;
 
     /// <summary>
@@ -83,24 +83,16 @@ internal sealed class GenerationActivityTracker
     /// </summary>
     internal void ObserveMediaJobs(MediaExecutionCoordinator coordinator) => coordinator.MediaLeaseChanged += OnMediaLeaseChanged;
 
-    internal void OnMediaLeaseChanged(string owner, bool acquired)
+    internal void OnMediaLeaseChanged(string owner, bool acquired, long transition)
     {
         if (!owner.StartsWith("media:", StringComparison.OrdinalIgnoreCase)) return;
-        IDisposable? release = null;
+        IDisposable? release;
         lock (_mediaJobGate)
         {
-            if (acquired)
-            {
-                release = _mediaJobLease;
-                _mediaJobOwner = owner;
-                _mediaJobLease = TryBegin(out IDisposable? lease) ? lease : null;
-            }
-            else if (string.Equals(_mediaJobOwner, owner, StringComparison.OrdinalIgnoreCase))
-            {
-                release = _mediaJobLease;
-                _mediaJobLease = null;
-                _mediaJobOwner = null;
-            }
+            if (transition <= _lastMediaJobTransition) return;
+            _lastMediaJobTransition = transition;
+            release = _mediaJobLease;
+            _mediaJobLease = acquired && TryBegin(out IDisposable? lease) ? lease : null;
         }
         release?.Dispose();
         Touch();

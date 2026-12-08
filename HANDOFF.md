@@ -1,3 +1,11 @@
+## 2026-12-08 — Order media lease notifications by the coordinator transition
+
+- Media lease notifications carry the sequence assigned under the coordinator gate; observers run outside
+  the gate and discard late notifications. A previous job cannot arm the ComfyUI/4B timer or remove the
+  active-generation record for a newer job with the same label. The actual exclusive lease and Gaming gates
+  are unchanged. No model or driver was started for the deterministic ordering tests.
+- Linux Release xUnit: 43 passed, zero failed or skipped; all 7 plan contracts and 4 ordering checks passed. Native Windows two-job timing and RTX VRAM return remain NOT RUN.
+
 ## 2026-12-08 — Bind guided companion checks to their checkpoint
 
 - Keep an already active installed Standard checkpoint if it fits. The companion step uses its matching inventory
