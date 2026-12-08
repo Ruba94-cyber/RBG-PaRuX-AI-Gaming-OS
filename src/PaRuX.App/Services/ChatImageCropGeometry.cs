@@ -26,11 +26,34 @@ internal static class ChatImageCropGeometry
         return new(x, y, (int)Math.Ceiling(right) - x, (int)Math.Ceiling(bottom) - y);
     }
 
+    internal static bool IsInside(int width, int height, ChatImageCropBounds area) =>
+        IsSupportedSize(width, height) && area.X >= 0 && area.Y >= 0
+        && area.Width > 0 && area.Height > 0 && area.Width <= width - area.X && area.Height <= height - area.Y;
+
+    internal static ChatImageCropBounds? ResolveExact(int width, int height,
+        string? x, string? y, string? cropWidth, string? cropHeight)
+    {
+        if (Parse(x) is not { } left || Parse(y) is not { } top
+            || Parse(cropWidth) is not { } columns || Parse(cropHeight) is not { } rows) return null;
+        var area = new ChatImageCropBounds(left, top, columns, rows);
+        return IsInside(width, height, area) ? area : null;
+
+        static int? Parse(string? value)
+        {
+            if (value is null || value.Length is < 1 or > 4) return null;
+            int number = 0;
+            foreach (char ch in value)
+            {
+                if (ch is < '0' or > '9') return null;
+                number = number * 10 + ch - '0';
+            }
+            return number;
+        }
+    }
+
     internal static byte[] CopyBgra(byte[] pixels, int width, int height, ChatImageCropBounds area)
     {
-        if (!IsSupportedSize(width, height) || pixels.Length != width * height * 4
-            || area.X < 0 || area.Y < 0 || area.Width <= 0 || area.Height <= 0
-            || area.Width > width - area.X || area.Height > height - area.Y)
+        if (!IsInside(width, height, area) || pixels.Length != width * height * 4)
             throw new ArgumentException("The selected area is outside the source image.");
         int stride = area.Width * 4;
         byte[] cropped = new byte[stride * area.Height];

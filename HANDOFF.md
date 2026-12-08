@@ -1,3 +1,8 @@
+## 2026-12-08 — Tune an image selection to exact pixels in Chat
+
+- An optional keyboard editor exposes the exact left, top, width and height of a dragged PNG/JPEG selection. It shares the visible or typed rectangle with both the crop and local region edit. A malformed or out-of-image edit clears the live selection and cannot silently use a stale area. The existing original/copy and same-chat guards remain unchanged.
+- Linux Release xUnit: 94 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Roslyn parsed the touched C# files. Native pointer capture, layout, keyboard focus, WIC crop output and real local inpaint remain NOT RUN.
+
 ## 2026-12-08 — Resize a GLB proportionally from the Chat viewer
 
 - The local geometry viewer separates model size from camera zoom. A verified uniform scale about the scene origin from 25% to 400% can be combined with orientation. The review shows previous and proposed bounds before explicit save, keeps mesh topology and binary resources, and invalidates the proposed copy if the controls change.

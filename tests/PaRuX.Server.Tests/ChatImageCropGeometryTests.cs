@@ -61,4 +61,26 @@ public sealed class ChatImageCropGeometryTests
         Assert.Equal(new ChatImageCropBounds(0, 0, 20, 10),
             ChatImageCropGeometry.Map(20, 10, 20, 10, -5, -2, 22, 12));
     }
+    [Fact]
+    public void The_typed_pixel_area_produces_the_exact_crop_at_the_right_and_bottom_edge()
+    {
+        byte[] source = Enumerable.Range(0, 48).Select(n => (byte)n).ToArray();
+        var area = ChatImageCropGeometry.ResolveExact(4, 3, "2", "1", "2", "2");
+        Assert.Equal(new ChatImageCropBounds(2, 1, 2, 2), area);
+        Assert.Equal(source[24..32].Concat(source[40..48]).ToArray(),
+            ChatImageCropGeometry.CopyBgra(source, 4, 3, area!.Value));
+    }
+
+    [Theory]
+    [InlineData("-1", "0", "1", "1")]
+    [InlineData("0", "0", "0", "1")]
+    [InlineData("1", "3", "1", "1")]
+    [InlineData("1", "0", "4", "1")]
+    [InlineData("1", "0", "1.5", "1")]
+    [InlineData("99999", "0", "1", "1")]
+    [InlineData("1", "", "2", "2")]
+    public void Unfinished_malformed_and_outside_typed_selections_are_never_reused(
+        string x, string y, string width, string height) =>
+        Assert.Null(ChatImageCropGeometry.ResolveExact(4, 3, x, y, width, height));
+
 }

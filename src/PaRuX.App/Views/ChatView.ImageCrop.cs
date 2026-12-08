@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Globalization;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -86,12 +87,25 @@ public sealed partial class ChatView
                     "Trascina per selezionare un’area. La copia resta in questa chat; l’originale non cambia."),
                 TextWrapping = TextWrapping.Wrap
             };
+            var fields = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+            fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var leftInput = AddField(T("Left (px)", "Sinistra (px)"), "Chat_ImageCrop_PixelLeft", 0, 0);
+            var topInput = AddField(T("Top (px)", "Alto (px)"), "Chat_ImageCrop_PixelTop", 0, 1);
+            var widthInput = AddField(T("Width (px)", "Larghezza (px)"), "Chat_ImageCrop_PixelWidth", 1, 0);
+            var heightInput = AddField(T("Height (px)", "Altezza (px)"), "Chat_ImageCrop_PixelHeight", 1, 1);
+            var exact = new Expander { Header = T("Exact pixel selection", "Selezione esatta in pixel"), Content = fields,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             var content = new StackPanel { Spacing = 8 };
             content.Children.Add(new Viewbox { MaxWidth = previewWidth, MaxHeight = previewHeight, Child = canvas });
             content.Children.Add(info);
+            content.Children.Add(exact);
             var dialog = new ContentDialog
             {
-                XamlRoot = XamlRoot, Title = T("Crop image", "Ritaglia immagine"), Content = content,
+                XamlRoot = XamlRoot, Title = T("Crop image", "Ritaglia immagine"),
+                Content = new ScrollViewer { Content = content, MaxHeight = 490 },
                 PrimaryButtonText = T("Save cropped copy", "Salva copia ritagliata"),
                 SecondaryButtonText = T("Local AI edit", "Modifica con IA locale"), IsSecondaryButtonEnabled = false,
                 CloseButtonText = T("Cancel", "Annulla"), IsPrimaryButtonEnabled = false,
@@ -100,6 +114,12 @@ public sealed partial class ChatView
             uint? pointerId = null;
             Point origin = default;
             ChatImageCropBounds? selected = null;
+            bool updatingFields = false;
+            foreach (var field in new[] { leftInput, topInput, widthInput, heightInput })
+                field.TextChanged += (_, _) =>
+                {
+                    if (!updatingFields && !pointerId.HasValue) Select(ReadFields());
+                };
             canvas.PointerPressed += (_, e) =>
             {
                 if (pointerId.HasValue || !canvas.CapturePointer(e.Pointer)) return;
@@ -118,18 +138,19 @@ public sealed partial class ChatView
                 Update(Clamp(e.GetCurrentPoint(canvas).Position));
                 pointerId = null;
                 canvas.ReleasePointerCapture(e.Pointer);
+                SetFields(selected);
+                Select(ReadFields());
             };
             canvas.PointerCaptureLost += (_, e) =>
             {
                 if (pointerId != e.Pointer.PointerId) return;
                 pointerId = null;
-                selected = null;
-                border.Visibility = Visibility.Collapsed;
-                dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
+                SetFields(null);
+                Select(null);
             };
 
             ContentDialogResult choice = await dialog.ShowAsync();
-            if (selected is not { } area || !session.CanEditChatMedia(owner, source, selectedPath)) return;
+            if (pointerId.HasValue || ReadFields() is not { } area || !session.CanEditChatMedia(owner, source, selectedPath)) return;
             if (choice == ContentDialogResult.Secondary)
             {
                 await EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area);
@@ -149,19 +170,50 @@ public sealed partial class ChatView
                 ShowTransientStatus(T("The crop was not added to this chat.", "Il ritaglio non è stato aggiunto alla chat."));
 
             Point Clamp(Point point) => new(Math.Clamp(point.X, 0, previewWidth), Math.Clamp(point.Y, 0, previewHeight));
-            void Update(Point end)
+            void Update(Point end) =>
+                Select(ChatImageCropGeometry.Map(width, height, previewWidth, previewHeight, origin.X, origin.Y, end.X, end.Y));
+
+            TextBox AddField(string label, string automationId, int row, int column)
             {
-                selected = ChatImageCropGeometry.Map(width, height, previewWidth, previewHeight, origin.X, origin.Y, end.X, end.Y);
-                border.Visibility = selected.HasValue ? Visibility.Visible : Visibility.Collapsed;
-                dialog.IsPrimaryButtonEnabled = selected.HasValue;
-                dialog.IsSecondaryButtonEnabled = selected is { } region
+                var field = new TextBox { Header = label };
+                AutomationProperties.SetAutomationId(field, automationId);
+                Grid.SetRow(field, row);
+                Grid.SetColumn(field, column);
+                fields.Children.Add(field);
+                return field;
+            }
+
+            ChatImageCropBounds? ReadFields() =>
+                ChatImageCropGeometry.ResolveExact(width, height, leftInput.Text, topInput.Text, widthInput.Text, heightInput.Text);
+
+            void SetFields(ChatImageCropBounds? area)
+            {
+                updatingFields = true;
+                leftInput.Text = AsInput(area?.X);
+                topInput.Text = AsInput(area?.Y);
+                widthInput.Text = AsInput(area?.Width);
+                heightInput.Text = AsInput(area?.Height);
+                updatingFields = false;
+                static string AsInput(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "";
+            }
+
+            void Select(ChatImageCropBounds? area)
+            {
+                selected = area;
+                border.Visibility = area.HasValue ? Visibility.Visible : Visibility.Collapsed;
+                dialog.IsPrimaryButtonEnabled = area.HasValue && !pointerId.HasValue;
+                dialog.IsSecondaryButtonEnabled = area is { } region && !pointerId.HasValue
                     && ChatImageRegionPixels.Supports(width, height, region) && !GamingManager.Current.IsActive;
-                Canvas.SetLeft(border, Math.Min(origin.X, end.X));
-                Canvas.SetTop(border, Math.Min(origin.Y, end.Y));
-                border.Width = Math.Abs(end.X - origin.X);
-                border.Height = Math.Abs(end.Y - origin.Y);
-                if (selected is { } rectangle)
-                    info.Text = FormattableString.Invariant($"{rectangle.Width} × {rectangle.Height} px");
+                if (area is not { } rectangle)
+                {
+                    info.Text = T("Choose an area inside the image.", "Seleziona un’area all’interno dell’immagine.");
+                    return;
+                }
+                Canvas.SetLeft(border, rectangle.X * (double)previewWidth / width);
+                Canvas.SetTop(border, rectangle.Y * (double)previewHeight / height);
+                border.Width = rectangle.Width * (double)previewWidth / width;
+                border.Height = rectangle.Height * (double)previewHeight / height;
+                info.Text = FormattableString.Invariant($"{rectangle.Width} × {rectangle.Height} px");
             }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
