@@ -11,6 +11,11 @@ internal readonly record struct ChatVideoRange(TimeSpan Start, TimeSpan End)
 
 internal static class ChatVideoRangePolicy
 {
+    internal static bool IsOrdinaryWindowsMp4Path(string path) => path.Length >= 8
+        && (path[0] is >= 'A' and <= 'Z' or >= 'a' and <= 'z') && path[1] == ':'
+        && (path[2] is '\\' or '/') && path.IndexOf(':', 2) < 0
+        && path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
+
     internal static bool SupportsDuration(TimeSpan duration) =>
         duration >= TimeSpan.FromMilliseconds(100) && duration <= TimeSpan.FromHours(2);
 

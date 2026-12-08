@@ -15,12 +15,13 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
-    private async Task ExportChatVideoClipAsync(Conversation owner, ChatAttachment source, string selectedPath,
+    private async Task ExportChatVideoClipAsync(Conversation owner, ChatAttachment? source, string selectedPath,
         StorageFile input, ChatVideoRange selected)
     {
         ChatSession session = ChatSession.Current;
-        if (XamlRoot == null || !ChatVideoRangePolicy.CanExport(selected) || GamingManager.Current.IsActive
-            || !session.CanEditChatMedia(owner, source, selectedPath)) return;
+        bool CanSaveCopy() => !GamingManager.Current.IsActive && (source is null
+            ? session.CanSavePickedMediaCopy(owner) : session.CanEditChatMedia(owner, source, selectedPath));
+        if (XamlRoot == null || !ChatVideoRangePolicy.CanExport(selected) || !CanSaveCopy()) return;
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         EventHandler stopForGaming = (_, _) =>
@@ -81,11 +82,15 @@ public sealed partial class ChatView
                 || !ChatVideoRangePolicy.DurationMatches(selected, result.OriginalDuration))
                 throw new InvalidDataException("The encoded clip duration could not be verified against the selected range.");
             cts.Token.ThrowIfCancellationRequested();
-            retained = session.PublishLocalMediaCopy(owner, source, selectedPath, new ChatAttachment
+            var copy = new ChatAttachment
             {
                 FileName = output.Name, LocalPath = output.Path, MediaType = "video/mp4", SizeBytes = bytes
-            }, T("Saved a separate clip from the selected interval. The original video is unchanged.",
-                "Ho salvato una clip separata dall’intervallo selezionato. Il video originale è invariato."));
+            };
+            string notice = T("Saved a separate clip from the selected interval. The original video is unchanged.",
+                "Ho salvato una clip separata dall’intervallo selezionato. Il video originale è invariato.");
+            retained = CanSaveCopy() && (source is null
+                ? session.PublishPickedMediaCopy(owner, copy, notice)
+                : session.PublishLocalMediaCopy(owner, source, selectedPath, copy, notice, requireGamingIdle: true));
             if (!retained)
                 ShowTransientStatus(T("The clip no longer belongs to the active chat; it was not added.",
                     "La clip non appartiene più alla chat attiva e non è stata aggiunta."));

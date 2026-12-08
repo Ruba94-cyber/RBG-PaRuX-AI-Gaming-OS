@@ -8,7 +8,7 @@ namespace PaRuX.Services;
 public sealed partial class ChatSession
 {
     internal bool CanSaveGlbCopy(Conversation owner) =>
-        ReferenceEquals(owner, Conversation) && !owner.IsIncognito && !IsBusy && !GamingManager.Current.IsActive;
+        CanSavePickedMediaCopy(owner);
 
     internal async Task<bool> SaveTransformedGlbCopyAsync(Conversation owner, byte[] verifiedBytes)
     {

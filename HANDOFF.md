@@ -1,3 +1,8 @@
+## 2026-12-08 — Review explicitly picked local MP4s from normal Chat
+
+- The Chat composer can open a local MP4 in the existing range viewer without attaching or sending it. Mapped network drives and reparse paths are refused. Save uses the same explicit bounded-clip encoder and exact conversation guard; only the separately rendered copy enters the active non-incognito chat. Generated source actions keep their existing storage checks.
+- Linux Release xUnit: 133 passed, 0 failed, 1 opt-in Linux montage skipped in regression and passed separately with the documented FFmpeg opt-in; all 7 release-status contracts passed. The touched C# files passed Roslyn syntax checking and the XAML parsed. Native picker, display/seek and exact MP4 export remain NOT RUN.
+
 ## 2026-12-08 — Scope background media cache eviction to the managed process
 
 - Idle eviction uses a fresh loopback connection with Windows process identity and established-peer checks against the tracked ComfyUI process. No managed proof or unsupported attestation means no background eviction request. Foreground resource policies are unchanged, and the assistant retains the separate cleanup outcome.

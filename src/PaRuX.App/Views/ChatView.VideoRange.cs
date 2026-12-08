@@ -20,29 +20,55 @@ public sealed partial class ChatView
         string.Equals(attachment.MediaType, "video/mp4", StringComparison.OrdinalIgnoreCase)
         && string.Equals(Path.GetExtension(attachment.LocalPath), ".mp4", StringComparison.OrdinalIgnoreCase);
 
-    private async Task ShowChatVideoRangeAsync(ChatAttachment attachment)
+    private async void PreviewLocalMp4_Click(object sender, RoutedEventArgs args)
+    {
+        if (XamlRoot == null || GamingManager.Current.IsActive || App.MainWin == null) return;
+        Conversation owner = ChatSession.Current.Conversation;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".mp4");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+            StorageFile? selected = await picker.PickSingleFileAsync();
+            if (selected != null) await ShowChatVideoRangeAsync(owner, selected.Path, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.Runtime.InteropServices.COMException)
+        {
+            ShowTransientStatus(T("This video could not be selected locally.", "Non è stato possibile selezionare questo video in locale."));
+        }
+    }
+
+    private Task ShowChatVideoRangeAsync(ChatAttachment attachment) => IsChatVideoRangeSource(attachment)
+        ? ShowChatVideoRangeAsync(ChatSession.Current.Conversation, attachment.LocalPath, attachment)
+        : Task.CompletedTask;
+
+    private async Task ShowChatVideoRangeAsync(Conversation owner, string selectedPath, ChatAttachment? attachment)
     {
         ChatSession session = ChatSession.Current;
-        Conversation owner = session.Conversation;
-        string selectedPath = attachment.LocalPath;
-        if (XamlRoot == null || GamingManager.Current.IsActive || !StillInChat() || !IsChatVideoRangeSource(attachment)) return;
+        if (XamlRoot == null || GamingManager.Current.IsActive || !StillInChat()) return;
         try
         {
             if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local video is required.");
             string path = Path.GetFullPath(selectedPath);
-            if (path.StartsWith(@"\\", StringComparison.Ordinal) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            if (!ChatVideoRangePolicy.IsOrdinaryWindowsMp4Path(path)
+                || new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)
+                || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException("Redirected or network video is not previewed here.");
             for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
                 if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
                     throw new InvalidDataException("The selected video directory is redirected.");
-            string configured = SettingsStore.Current.Data.GeneratedVideosFolder;
-            string expected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(
-                string.IsNullOrWhiteSpace(configured) ? AppPaths.GeneratedVideosDir : configured));
-            string builtIn = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.GeneratedVideosDir));
-            string? parent = Path.GetDirectoryName(path);
-            if (!string.Equals(parent, expected, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(parent, builtIn, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("This preview starts with a generated local MP4.");
+            if (attachment != null)
+            {
+                string configured = SettingsStore.Current.Data.GeneratedVideosFolder;
+                string expected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(
+                    string.IsNullOrWhiteSpace(configured) ? AppPaths.GeneratedVideosDir : configured));
+                string builtIn = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.GeneratedVideosDir));
+                string? parent = Path.GetDirectoryName(path);
+                if (!string.Equals(parent, expected, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(parent, builtIn, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Choose this video in the local picker to preview it.");
+            }
             // Hold the checked source open read-only across preview and export. Ordinary writes
             // and replacement of this same file are denied by Windows while the handle is held.
             using var checkedSource = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -168,7 +194,7 @@ public sealed partial class ChatView
 
             if (canExportSource && choice == ContentDialogResult.Primary && ReadRange() is { } reviewed
                 && ChatVideoRangePolicy.CanExport(reviewed) && !GamingManager.Current.IsActive
-                && session.CanEditChatMedia(owner, attachment, selectedPath))
+                && CanSaveCopy())
                 await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed);
 
             void Mark(bool start)
@@ -192,7 +218,7 @@ public sealed partial class ChatView
                 ChatVideoRange? selected = ReadRange();
                 play.IsEnabled = selected.HasValue;
                 dialog.IsPrimaryButtonEnabled = canExportSource && selected is { } range && ChatVideoRangePolicy.CanExport(range)
-                    && session.CanEditChatMedia(owner, attachment, selectedPath);
+                    && CanSaveCopy();
                 status.Text = selected is { } valid
                     ? T("Selected duration: ", "Durata selezionata: ") + ChatVideoRangePolicy.FormatMark(valid.Length) + " s"
                         + (dialog.IsPrimaryButtonEnabled ? "" : T(" · Preview only", " · Solo anteprima"))
@@ -223,7 +249,11 @@ public sealed partial class ChatView
         }
 
         bool StillInChat() => ReferenceEquals(owner, session.Conversation)
-            && string.Equals(attachment.LocalPath, selectedPath, StringComparison.Ordinal)
-            && owner.Messages.Any(message => message.Attachments?.Any(a => ReferenceEquals(a, attachment)) == true);
+            && (attachment is null || (string.Equals(attachment.LocalPath, selectedPath, StringComparison.Ordinal)
+                && owner.Messages.Any(message => message.Attachments?.Any(a => ReferenceEquals(a, attachment)) == true)));
+
+        bool CanSaveCopy() => attachment is null
+            ? session.CanSavePickedMediaCopy(owner)
+            : session.CanEditChatMedia(owner, attachment, selectedPath);
     }
 }

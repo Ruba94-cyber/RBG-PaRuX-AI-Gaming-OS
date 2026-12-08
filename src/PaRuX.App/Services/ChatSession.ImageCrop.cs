@@ -50,8 +50,15 @@ public sealed partial class ChatSession
         }
     }
     internal bool PublishLocalMediaCopy(Conversation owner, ChatAttachment source, string selectedPath,
-        ChatAttachment copy, string notice)
-        => PublishMediaCopy(owner, copy, notice, () => CanEditChatMedia(owner, source, selectedPath));
+        ChatAttachment copy, string notice, bool requireGamingIdle = false)
+        => PublishMediaCopy(owner, copy, notice, () => CanEditChatMedia(owner, source, selectedPath)
+            && (!requireGamingIdle || !GamingManager.Current.IsActive));
+
+    internal bool CanSavePickedMediaCopy(Conversation owner) =>
+        ReferenceEquals(owner, Conversation) && !owner.IsIncognito && !IsBusy && !GamingManager.Current.IsActive;
+
+    internal bool PublishPickedMediaCopy(Conversation owner, ChatAttachment copy, string notice) =>
+        PublishMediaCopy(owner, copy, notice, () => CanSavePickedMediaCopy(owner));
 
     private bool PublishMediaCopy(Conversation owner, ChatAttachment copy, string notice, Func<bool> stillOwned)
     {

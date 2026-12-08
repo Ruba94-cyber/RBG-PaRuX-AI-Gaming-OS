@@ -5,6 +5,17 @@ namespace PaRuX.Server.Tests;
 
 public sealed class ChatVideoRangePolicyTests
 {
+    [Theory]
+    [InlineData(@"D:\fixtures\scene.mp4", true)]
+    [InlineData("D:/fixtures/scene.MP4", true)]
+    [InlineData("scene.mp4", false)]
+    [InlineData("/fixtures/scene.mp4", false)]
+    [InlineData(@"D:scene.mp4", false)]
+    [InlineData(@"D:\fixtures\scene.webm", false)]
+    [InlineData(@"\\fileserver\media\scene.mp4", false)]
+    public void Direct_preview_requires_an_ordinary_local_mp4_path(string path, bool admitted) =>
+        Assert.Equal(admitted, ChatVideoRangePolicy.IsOrdinaryWindowsMp4Path(path));
+
     [Fact]
     public void The_selection_ends_at_the_mark_and_uses_actual_duration()
     {
