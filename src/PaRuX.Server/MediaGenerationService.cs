@@ -45,7 +45,7 @@ public sealed class MediaGenerationService
         {
             (MediaAsset asset, string? submittedModel) = await GenerateWithSubmittedModelAsync(request, progress, ct).ConfigureAwait(false);
             string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
-            if (type is "image" or "edit")
+            if (type is "image" or "edit" or "inpaint" or "img2img")
                 provenance = MediaJobProvenanceFactory.WithSubmittedModel(provenance, submittedModel);
             return MediaGenerationOutcome.Success(asset, provenance);
         }

@@ -174,13 +174,15 @@ public sealed class ComfyWorkflowRunner
             string refinedPrompt = MediaInpaintMask.RegionPrompt(prompt);
             string uploadedSource = await UploadImageAsync(sourceImage, sourceFileName, ct);
             string uploadedMask = await UploadImageAsync(mask, "inpaint_mask.png", ct);
+            string? submittedModel = null;
             string path = await SubmitAndWaitAsync(LocalAiPaths.InpaintWorkflowTemplate, request =>
             {
                 MediaInpaintMask.Patch(request, refinedPrompt, seed, uploadedSource, uploadedMask, MediaInpaintMask.NormalizeGrow(growPixels));
                 if (effective.IsOverridden) SetIn(request, MediaCheckpointResolution.UnetNode, "unet_name", effective.File);
                 MediaLoraStack.Inject(request, loraStack.Loras);
+                submittedModel = ReadSubmittedPrimaryModel(request, effective);
             }, saveNode: MediaInpaintMask.SaveNode, timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "inpaint");
-            return new MediaResult(path, seed, 0, 0, 0, 0, 0);
+            return new MediaResult(path, seed, 0, 0, 0, 0, 0) { SubmittedPrimaryModel = submittedModel };
         }
         finally { TriggerBackgroundTextRestore(); }
     }
@@ -200,6 +202,7 @@ public sealed class ComfyWorkflowRunner
             MediaCheckpointEffective effective = MediaCheckpointResolution.ResolveForImg2Img();
             string refinedPrompt = await RefinePromptAsync(prompt, ct);
             string uploadedName = await UploadImageAsync(sourceImage, sourceFileName, ct);
+            string? submittedModel = null;
             string path = await SubmitAndWaitAsync(LocalAiPaths.Img2ImgWorkflowTemplate, request =>
             {
                 SetIn(request, "6", "image", uploadedName);
@@ -208,8 +211,9 @@ public sealed class ComfyWorkflowRunner
                 SetIn(request, "9", "denoise", Math.Clamp(strength, 0.05, 1.0));
                 SetIn(request, "11", "filename_prefix", "LocalAI_images/AI_Studio_img2img");
                 if (effective.IsOverridden) SetIn(request, MediaCheckpointResolution.UnetNode, "unet_name", effective.File);
+                submittedModel = ReadSubmittedPrimaryModel(request, effective);
             }, saveNode: "11", timeout: TimeSpan.FromMinutes(10), ct, mediaType: "img2img");
-            return new MediaResult(path, seed, 0, 0, 0, 0, 0);
+            return new MediaResult(path, seed, 0, 0, 0, 0, 0) { SubmittedPrimaryModel = submittedModel };
         }
         finally { TriggerBackgroundTextRestore(); }
     }

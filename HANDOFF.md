@@ -1,3 +1,8 @@
+## 2026-12-08 — Record the submitted model for masked edits and image variation
+
+- This commit (base `3ee70ce`) extends exact submitted-loader provenance to completed inpaint and image-to-image jobs. Nonliteral loader inputs remain unknown instead of guessing the checkpoint, including in the rectangular normal-Chat edit. There is no model-routing or output-byte change.
+- Linux Release xUnit: 150 passed, 0 failed, 0 skipped; the submitted-loader and adjacent release contracts were exercised. Three C# sources parsed. A separate public read-only live smoke passed: 50 Hugging Face catalogue entries, pinned Comfy-Org Z-Image Turbo tree size/SHA-256, and bounded header inspection reporting 993 tensors and NVFP4. No model was installed or run. The native Windows interface, actual RTX edit, and reference-PC discovery acceptance are NOT RUN.
+
 ## 2026-12-08 — Record the checkpoint submitted by the completed image and edit workflows
 
 - This commit (base `c7ba172`) records the literal primary loader filename from the final submitted image/edit workflow instead of the earlier prediction. A missing or ambiguous literal is not guessed, and a changed checkpoint does not inherit the obsolete preflight rationale. The provenance remains path-free. This does not prove checkpoint file bytes, measure speed, or change which model the job uses.

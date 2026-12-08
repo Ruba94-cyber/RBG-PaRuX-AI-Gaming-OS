@@ -36,6 +36,20 @@ public sealed class MediaJobProvenanceTests : IDisposable
     }
 
 
+    [Theory]
+    [InlineData("inpaint")]
+    [InlineData("img2img")]
+    public void Editing_provenance_records_the_loader_input_without_assuming_the_planned_default(string kind)
+    {
+        var effective = new MediaCheckpointEffective(kind, "fixture", "planned.safetensors", false, [], null);
+        var graph = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"prompt":{"1":{"inputs":{"unet_name":"edited.safetensors"},"class_type":"UNETLoader"}}}
+            """)!.AsObject();
+        Assert.Equal("edited.safetensors", ComfyWorkflowRunner.ReadSubmittedPrimaryModel(graph, effective));
+        graph["prompt"]!["1"]!["inputs"]!["unet_name"] = new System.Text.Json.Nodes.JsonArray("other", 0);
+        Assert.Null(ComfyWorkflowRunner.ReadSubmittedPrimaryModel(graph, effective));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); }
