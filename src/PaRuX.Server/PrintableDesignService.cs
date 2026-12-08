@@ -49,6 +49,14 @@ public sealed class PrintableDesignService
         string text = (request ?? string.Empty).Trim();
         if (text.Length is 0 or > 4000) return Fail("invalid_request", "Describe the object in up to 4,000 characters.");
 
+        if (PrintableReferenceTemplates.TryInterpret(text, out PrintableRecipe? template, out string? templateError))
+        {
+            if (template == null) return Fail("invalid_request", templateError!);
+            var (referenceMesh, referenceError) = await Task.Run(() => PrintableStlBuilder.Build(template.Parts, ct), ct).ConfigureAwait(false);
+            if (referenceMesh == null) return Fail("not_printable", "The reference shape was refused: " + referenceError + ".");
+            return Complete(template, referenceMesh, string.Empty, "reference_template");
+        }
+
         string? problem = null;
         for (int attempt = 0; attempt < Attempts; attempt++)
         {
@@ -103,7 +111,7 @@ public sealed class PrintableDesignService
                 return Fail("hole_verification_failed",
                     "The new opening, material removal or exterior dimensions could not be verified. The original STL was not changed.");
             ct.ThrowIfCancellationRequested();
-            return Complete(revised, mesh, string.Empty);
+            return Complete(revised, mesh, string.Empty, "deterministic_revision");
         }, ct).ConfigureAwait(false);
     }
 
@@ -120,16 +128,17 @@ public sealed class PrintableDesignService
         if (mesh is null)
             return Fail("not_printable", "The earlier STL was not changed. The revision was refused: " + problem + ".");
         ct.ThrowIfCancellationRequested();
-        return Complete(revised, mesh, string.Empty);
+        return Complete(revised, mesh, string.Empty, "deterministic_revision");
     }
 
-    private static PrintableModelResponse Complete(PrintableRecipe recipe, PrintableMesh mesh, string modelFile) => new()
+    private static PrintableModelResponse Complete(PrintableRecipe recipe, PrintableMesh mesh, string modelFile,
+        string generationKind = "local_model") => new()
     {
         Title = recipe.Title, Use = recipe.Use, RecipeJson = recipe.Serialize(),
         StlBase64 = Convert.ToBase64String(mesh.Stl),
         PreviewPngBase64 = Convert.ToBase64String(PrintablePreview.RenderPng(mesh.Stl)),
         WidthMm = mesh.WidthMm, DepthMm = mesh.DepthMm, HeightMm = mesh.HeightMm, VolumeCm3 = mesh.VolumeCm3,
-        NeedsSupports = mesh.NeedsSupports, ModelFile = modelFile
+        NeedsSupports = mesh.NeedsSupports, GenerationKind = generationKind, ModelFile = modelFile
     };
 
     private static PrintableModelResponse Fail(string code, string message) => new() { ErrorCode = code, Error = message };

@@ -13,6 +13,8 @@ public sealed class PrintableChatRoutingTests
     [InlineData("Vorrei un fermacavo stampabile in 3D per la scrivania")]
     [InlineData("Design a 3D printable desk tray, 120 x 80 mm")]
     [InlineData("Make me an STL of a wall hook")]
+    [InlineData("Crea una clip per un cavo da 5 mm")]
+    [InlineData("Create a tilted phone stand for a phone 72 mm wide and 8 mm thick")]
     public void A_request_for_a_printable_object_goes_to_the_3d_route(string text) =>
         Assert.Equal(RouteKind.PrintableModel, RouterService.Classify(text));
 
@@ -29,6 +31,8 @@ public sealed class PrintableChatRoutingTests
     [InlineData("Ho un file STL, vorrei aprirlo")]
     [InlineData("I want to know what STL means")]
     [InlineData("Make my STL print faster")]
+    [InlineData("How do I create a cable clip for a 5 mm cable?")]
+    [InlineData("Crea una clip per un cavo da 5 mm oppure spiegami come fare")]
     public void Questions_ideas_pictures_and_code_keep_their_own_route(string text) =>
         Assert.NotEqual(RouteKind.PrintableModel, RouterService.Classify(text));
 }

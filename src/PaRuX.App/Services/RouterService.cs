@@ -101,7 +101,8 @@ namespace PaRuX.Services
           + @"|\b(?:ho|have)\s+(?:un|a)\s+(?:file\s+)?stl\b", Opts);
 
         internal static bool IsPrintableModelRequest(string text) =>
-            PrintableVerbRx.IsMatch(text) && PrintableObjectRx.IsMatch(text) && !PrintableOtherRx.IsMatch(text)
+            (PaRuX.Contracts.PrintableReferencePhrasing.TryParse(text, out _) || (PrintableVerbRx.IsMatch(text) && PrintableObjectRx.IsMatch(text)))
+            && !PrintableOtherRx.IsMatch(text)
             && !PrintableExistingRx.IsMatch(text)
             && !CodeDiscussionRx.IsMatch(text) && !MediaPhrasing.IsNotARequest(text);
 

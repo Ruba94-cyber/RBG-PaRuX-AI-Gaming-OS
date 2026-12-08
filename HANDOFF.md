@@ -1,3 +1,9 @@
+## 2026-12-08 — Build dimensioned cable clips and phone stands directly in normal Chat
+
+- This commit (base `2785734`) recognizes two narrow, dimensioned English/Italian requests in the regular Chat router and builds parameterized reference shapes through the existing CSG and topology gates. The clip has an open throat and cable clearance; the stand has a plane base, tilted backing and front lip. Invalid dimensions do not silently fall back to another object. All other free-form requests still use the existing local model path. Chat distinguishes actual parameter-driven geometry from AI output.
+- Linux Release xUnit: 306 passed, 0 failed, 0 skipped. The managed tests built both reference meshes, checked dimensions and shape components, routed the exact requests, and left free-form routing unchanged. The two App sources passed Roslyn syntax checking. Native Chat, unrestricted local-model versions and actual print fit remain NOT RUN.
+- The owner requested direct interaction with 3D, image and video previews in normal Chat. The single execution plan now tracks non-destructive controls and same-chat ownership. Begin with the existing editable STL entry point and local preview, then extend image and video controls without replacing the existing rendering paths.
+
 ## 2026-12-08 — Place an explicit XY bore on the same STL in normal Chat
 
 - This commit (base `ea4eb61`) accepts an exact signed X/Y offset from the STL bounding box center, such as `Add a 5 mm through hole at X=-6 Y=3 mm`. The existing centered edit remains available. The cut requires proven rectangular stock and surrounding clearance; verification samples the emitted opening at the requested position, preserves exterior dimensions and rejects ambiguous or unsafe geometry without replacing the original.

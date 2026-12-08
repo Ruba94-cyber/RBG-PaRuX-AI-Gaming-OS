@@ -89,6 +89,7 @@ public sealed class PrintableModelResponse
     public double HeightMm { get; set; }
     public double VolumeCm3 { get; set; }
     public bool NeedsSupports { get; set; }
+    public string GenerationKind { get; set; } = string.Empty;
     public string ModelFile { get; set; } = string.Empty;
     public string ErrorCode { get; set; } = string.Empty;
     public string Error { get; set; } = string.Empty;

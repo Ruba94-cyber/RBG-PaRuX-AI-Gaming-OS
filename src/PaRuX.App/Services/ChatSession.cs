@@ -1999,8 +1999,11 @@ namespace PaRuX.Services
                 else if (route == RouteKind.PrintableModel)
                 {
                     ChatMessage request = turnConversation.Messages.Last(m => m.Role == "user");
-                    Status = T("Designing your 3D object locally… this can take a few minutes.",
-                        "Progettazione dell'oggetto 3D in corso localmente… può richiedere qualche minuto.");
+                    Status = request.PrintableRevisionTargetId == null
+                        && PrintableReferencePhrasing.TryParse(request.Content, out _)
+                        ? T("Building the printable shape from your measurements…", "Creazione della forma stampabile dalle tue misure…")
+                        : T("Designing your 3D object locally… this can take a few minutes.",
+                            "Progettazione dell'oggetto 3D in corso localmente… può richiedere qualche minuto.");
                     RaiseState();
                     PaRuX.Contracts.PrintableModelResponse model =
                         await DesignOrRevisePrintableAsync(turnConversation, request, cts.Token).ConfigureAwait(false);
@@ -2054,8 +2057,11 @@ namespace PaRuX.Services
                                         $"Foro passante da {diameter:g} mm verificato nella posizione richiesta. Controlla il nuovo STL nello slicer prima di stampare.")
                                     : T("Height increased by 10% without redrawing the object. Check the revision in your slicer before printing.",
                                         "Altezza aumentata del 10% senza ridisegnare l’oggetto. Controlla la modifica nello slicer prima di stampare."))
-                                : T("It was designed by a local AI: check shape and sizes in the preview and in your slicer before printing.",
-                                    "È progettato da un'AI locale: controlla forma e misure nell'anteprima e nello slicer prima di stampare."))
+                                : model.GenerationKind == "reference_template"
+                                    ? T("Built from a parametric reference shape. Check the actual fit in your slicer before printing.",
+                                        "Creato da una forma parametrica di riferimento. Controlla le misure nello slicer prima di stampare.")
+                                    : T("It was designed by a local AI: check shape and sizes in the preview and in your slicer before printing.",
+                                        "È progettato da un'AI locale: controlla forma e misure nell'anteprima e nello slicer prima di stampare."))
                             + "\n\n" + T("STL file: ", "File STL: ") + stlPath
                             + (string.IsNullOrEmpty(model.ModelFile) ? string.Empty : "\n" + T("Model: ", "Modello: ") + model.ModelFile));
                     }
