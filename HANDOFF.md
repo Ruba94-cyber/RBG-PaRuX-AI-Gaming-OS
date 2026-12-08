@@ -1,3 +1,13 @@
+## 2026-12-08 — Preserve model bytes when legacy media placement races
+
+- Legacy placement uses a unique sibling staging name and does not delete another partial file.
+  A concurrent destination is never replaced. A staged managed source is moved back without
+  overwrite on failure; if the old location is also occupied, the original is retained for
+  named recovery and the download stops before attributing provenance or notifying tuning.
+- Linux Release xUnit: 69 passed, zero failures or skips, including 7 plan contracts and 4 new
+  filesystem/transfer fixture cases. Native Windows placement, different-volume recovery and
+  actual media inference remain NOT RUN.
+
 ## 2026-12-08 — Reject conflicting candidate performance timing frames
 
 - A repeated measurement tuple must match the preceding timing data; conflicting prompt/decode

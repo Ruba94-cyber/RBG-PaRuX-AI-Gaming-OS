@@ -92,7 +92,8 @@ internal static class MediaCheckpointPlacement
     /// <summary>Places a staged main-model checkpoint (.safetensors or diffusion .gguf) into the ComfyUI folder its family needs.
     /// Never replaces a different file already at the destination and never touches non-media chat .gguf files.
     /// With <paramref name="keepSource"/> the source stays (a copy) so a file the user manages is never removed.</summary>
-    internal static MediaPlacementResult PlaceMainModel(string stagedPath, bool keepSource = false, bool forceMediaPlacement = false)
+    internal static MediaPlacementResult PlaceMainModel(string stagedPath, bool keepSource = false,
+        bool forceMediaPlacement = false, Action<string>? beforePublishForTests = null)
     {
         string name = Path.GetFileName(stagedPath);
         bool isSafetensors = name.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase);
@@ -118,24 +119,49 @@ internal static class MediaCheckpointPlacement
                 : new MediaPlacementResult(MediaPlacementOutcome.Failed, stagedPath,
                     "A different " + name + " is already in " + Path.GetFileName(Path.GetDirectoryName(destination)) + "; it was not replaced. Rename or remove one of them.");
         }
+        string part = destination + "." + Guid.NewGuid().ToString("N") + ".part";
+        bool ownsPart = false;
         try
         {
+            long expectedBytes = new FileInfo(stagedPath).Length;
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            string part = destination + ".part";
-            if (File.Exists(part)) File.Delete(part);
-            if (keepSource) File.Copy(stagedPath, part); else File.Move(stagedPath, part);
-            if (new FileInfo(part).Length != size)
+            if (keepSource)
             {
-                File.Delete(part);
-                return new MediaPlacementResult(MediaPlacementOutcome.Failed, stagedPath, "The copy of " + name + " was incomplete and was discarded; the original is unchanged.");
+                using var input = new FileStream(stagedPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var output = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                ownsPart = true;
+                input.CopyTo(output);
             }
-            File.Move(part, destination);
-            return new MediaPlacementResult(keepSource ? MediaPlacementOutcome.Copied : MediaPlacementOutcome.Placed, destination,
-                name + (keepSource ? " was copied into ComfyUI " : " was moved into ComfyUI ") + Path.GetFileName(Path.GetDirectoryName(destination)) + ".");
+            else
+            {
+                File.Move(stagedPath, part, overwrite: false);
+                ownsPart = true;
+            }
+            if (new FileInfo(part).Length != expectedBytes)
+                throw new IOException("The staged checkpoint has a different size.");
+            beforePublishForTests?.Invoke(destination);
+            File.Move(part, destination, overwrite: false);
+            return new MediaPlacementResult(keepSource ? MediaPlacementOutcome.Copied : MediaPlacementOutcome.Placed,
+                destination, name + (keepSource ? " was copied into ComfyUI " : " was moved into ComfyUI ") + Path.GetFileName(Path.GetDirectoryName(destination)) + ".");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return new MediaPlacementResult(MediaPlacementOutcome.Failed, File.Exists(stagedPath) ? stagedPath : destination, "Could not place " + name + ": " + ex.Message);
+            if (ownsPart)
+            {
+                try
+                {
+                    if (keepSource) File.Delete(part);
+                    else File.Move(part, stagedPath, overwrite: false);
+                }
+                catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+                {
+                    return new MediaPlacementResult(MediaPlacementOutcome.RecoveryRequired, part,
+                        "The checkpoint was not placed. " + Path.GetFileName(part)
+                        + " was left in the media model folder for recovery. No existing file was replaced.");
+                }
+            }
+            return new MediaPlacementResult(MediaPlacementOutcome.Failed, stagedPath,
+                "Could not place " + name + "; no existing file was replaced. " + ex.Message);
         }
     }
 
@@ -209,7 +235,7 @@ internal static class MediaCheckpointPlacement
     }
 }
 
-internal enum MediaPlacementOutcome { Placed, Copied, AlreadyInPlace, Deferred, NotApplicable, Failed }
+internal enum MediaPlacementOutcome { Placed, Copied, AlreadyInPlace, Deferred, NotApplicable, Failed, RecoveryRequired }
 
 internal sealed record MediaPlacementResult(MediaPlacementOutcome Outcome, string Path, string Message)
 {

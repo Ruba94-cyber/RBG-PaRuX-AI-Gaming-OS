@@ -115,6 +115,51 @@ public sealed class MediaCheckpointPlacementTests : IDisposable
         Assert.True(File.Exists(staged));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Destination_appearing_during_placement_preserves_source_and_unrelated_staging(bool keepSource)
+    {
+        InstallComfy();
+        byte[] source = SafetensorsHeader(SdxlTensors), other = [1, 2, 3], legacyBytes = [4, 5, 6];
+        string staged = WriteStaged("a.safetensors", source);
+        Directory.CreateDirectory(LocalAiPaths.CheckpointsPath);
+        string destination = Path.Combine(LocalAiPaths.CheckpointsPath, "a.safetensors");
+        string legacyPart = destination + ".part";
+        File.WriteAllBytes(legacyPart, legacyBytes);
+
+        MediaPlacementResult result = MediaCheckpointPlacement.PlaceMainModel(staged, keepSource,
+            beforePublishForTests: path => File.WriteAllBytes(path, other));
+
+        Assert.Equal(MediaPlacementOutcome.Failed, result.Outcome);
+        Assert.Equal(staged, result.Path);
+        Assert.Equal(source, File.ReadAllBytes(staged));
+        Assert.Equal(other, File.ReadAllBytes(destination));
+        Assert.Equal(legacyBytes, File.ReadAllBytes(legacyPart));
+        Assert.Equal(2, Directory.EnumerateFiles(LocalAiPaths.CheckpointsPath).Count());
+    }
+
+    [Fact]
+    public void Concurrent_source_and_destination_are_preserved_with_a_recoverable_staging_file()
+    {
+        InstallComfy();
+        byte[] source = SafetensorsHeader(SdxlTensors), other = [5, 6, 7];
+        string staged = WriteStaged("a.safetensors", source);
+        string destination = Path.Combine(LocalAiPaths.CheckpointsPath, "a.safetensors");
+        MediaPlacementResult result = MediaCheckpointPlacement.PlaceMainModel(staged, beforePublishForTests: path =>
+        {
+            File.WriteAllBytes(path, other);
+            File.WriteAllBytes(staged, other);
+        });
+
+        Assert.Equal(MediaPlacementOutcome.RecoveryRequired, result.Outcome);
+        Assert.Contains("recovery", result.Message);
+        Assert.EndsWith(".part", result.Path);
+        Assert.Equal(source, File.ReadAllBytes(result.Path));
+        Assert.Equal(other, File.ReadAllBytes(destination));
+        Assert.Equal(other, File.ReadAllBytes(staged));
+    }
+
     [Fact]
     public void A_gguf_or_missing_file_is_not_applicable_and_untouched()
     {
@@ -200,6 +245,43 @@ public sealed class MediaCheckpointPlacementTests : IDisposable
         Assert.False(File.Exists(Path.Combine(Text, name)));
         Assert.Equal(new[] { expected }, handler.MediaPaths);
         Assert.Contains(name, LocalAiPaths.ListDiffusionModelCheckpoints());
+    }
+
+    [Fact]
+    public async Task A_download_requiring_staging_recovery_is_not_attributed_to_the_replacement_model()
+    {
+        InstallComfy();
+        byte[] source = SafetensorsHeader(SdxlTensors), other = [1, 2, 3];
+        var handler = new RecordingHandler();
+        const string name = "sd_xl_turbo_1.0_fp16.safetensors";
+        string staged = Path.Combine(Text, name);
+        var service = new ModelDownloadService(new HttpClient(new Synthetic(source)), new HttpClient(new Synthetic(source)), handler)
+        {
+            BeforeMediaPlacementPublishForTests = destination =>
+            {
+                File.WriteAllBytes(destination, other);
+                File.WriteAllBytes(staged, other);
+            }
+        };
+        var request = new ModelDownloadRequest
+        {
+            RepoId = "stabilityai/sdxl-turbo",
+            FileName = name,
+            DownloadUrl = "https://huggingface.co/stabilityai/sdxl-turbo/resolve/main/" + name,
+            SizeBytes = source.LongLength,
+            MediaCheckpointType = "image"
+        };
+
+        ModelDownloadStatus queued = await service.CreateDownloadAsync(request, CancellationToken.None);
+        ModelDownloadStatus done = await WaitAsync(service, queued.Id);
+
+        Assert.Equal("failed", done.Status);
+        Assert.Contains("recovery", done.Error);
+        Assert.Empty(handler.MediaPaths);
+        Assert.Null(ModelDownloadProvenanceManifestStore.Get(Text, name));
+        Assert.Equal(other, File.ReadAllBytes(staged));
+        Assert.Equal(other, File.ReadAllBytes(Path.Combine(LocalAiPaths.CheckpointsPath, name)));
+        Assert.Equal(source, File.ReadAllBytes(Assert.Single(Directory.EnumerateFiles(LocalAiPaths.CheckpointsPath, "*.part"))));
     }
 
     [Fact]

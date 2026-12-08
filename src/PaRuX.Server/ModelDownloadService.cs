@@ -1052,6 +1052,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     }
 
     /// <summary>Test seam: how many plan start gates are registered. Zero once no start is in progress.</summary>
+    internal Action<string>? BeforeMediaPlacementPublishForTests { get; init; }
+
     internal int PlanStartSlotCountForTests
     {
         get { lock (_planDownloadStartSlots) return _planDownloadStartSlots.Count; }
@@ -3183,7 +3185,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             // migration/"Install" step reports why; nothing is replaced or deleted.
             try
             {
-                MediaPlacementResult placed = MediaCheckpointPlacement.PlaceMainModel(finalPath, forceMediaPlacement: true);
+                MediaPlacementResult placed = MediaCheckpointPlacement.PlaceMainModel(finalPath, forceMediaPlacement: true,
+                    beforePublishForTests: BeforeMediaPlacementPublishForTests);
                 if (placed.Outcome == MediaPlacementOutcome.AlreadyInPlace)
                 {
                     // Equal size is not identity. With the verified new file still staged, do not
@@ -3202,6 +3205,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     else placementRefusal = DestinationUnverified();
                 }
                 else if (placed.Installed && File.Exists(placed.Path)) publishedPath = placed.Path;
+                else if (placed.Outcome == MediaPlacementOutcome.RecoveryRequired)
+                    throw new ModelDownloadFailure(ModelDownloadFailureClass.Permanent, placed.Message,
+                        "Recover the staged file before retrying. No provenance was recorded for a different file.");
                 else if (placed.Outcome == MediaPlacementOutcome.Failed)
                 {
                     if (File.Exists(finalPath) && File.Exists(LocalAiPaths.MainModelPath(request.FileName)))
@@ -3209,6 +3215,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     System.Diagnostics.Trace.TraceWarning("Media checkpoint placement: " + placed.Message);
                 }
             }
+            catch (ModelDownloadFailure) { throw; }
             catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Trace.TraceWarning("Media checkpoint placement failed: " + ex.Message); }
             // A conflicting destination must not be benchmarked as the newly verified model.
             if (placementRefusal is null) NotifyVerifiedMediaCheckpointInstalled(publishedPath);
