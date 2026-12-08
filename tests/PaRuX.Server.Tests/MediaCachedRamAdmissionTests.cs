@@ -56,6 +56,28 @@ public sealed class MediaCachedRamAdmissionTests : IDisposable
     }
 
     [Fact]
+    public async Task The_idle_cache_path_refuses_without_a_managed_media_process()
+    {
+        int legacyCalls = 0;
+        var manager = new LocalAiProcessManager(16384)
+        {
+            FreeMediaCachedModelsForTests = _ => { legacyCalls++; return Task.FromResult(true); }
+        };
+
+        Assert.False(await manager.TryFreeOwnedIdleMediaCacheAsync(CancellationToken.None));
+        Assert.Equal(0, legacyCalls);
+    }
+
+    [Fact]
+    public async Task An_already_cancelled_idle_release_does_not_attempt_a_cache_request()
+    {
+        var manager = new LocalAiProcessManager(16384);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.TryFreeOwnedIdleMediaCacheAsync(cts.Token));
+    }
+
+    [Fact]
     public async Task TryFreeMediaCachedModelsAsync_returns_false_when_media_is_not_healthy()
     {
         var manager = new LocalAiProcessManager(16384)

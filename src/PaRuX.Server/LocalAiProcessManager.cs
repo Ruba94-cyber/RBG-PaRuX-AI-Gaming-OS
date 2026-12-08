@@ -835,6 +835,43 @@ public sealed class LocalAiProcessManager
         catch { return false; }
     }
 
+    /// <summary>Background eviction never sends a state-changing request to an unverified media listener.</summary>
+    internal async Task<bool> TryFreeOwnedIdleMediaCacheAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!OperatingSystem.IsWindows() || GamingActive) return false;
+
+        try
+        {
+            ExpectedPeerIdentity? TryCaptureManagedPeer()
+            {
+                using Process? child = GetManagedProcess(LocalAiPaths.MediaPidFile, "python", "pythonw");
+                return child is null ? null : ConnectedPeerAttestation.TryCaptureIdentity(child.Id);
+            }
+
+            if (TryCaptureManagedPeer() is not { } expected) return false;
+            Uri endpoint = new(CurrentMediaEndpointUrl + "/free");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            using var client = new HttpClient(AttestedLoopbackHttp.CreateHandler(
+                server => server.Port == endpoint.Port && !GamingActive && TryCaptureManagedPeer() == expected
+                    ? new[] { expected } : Array.Empty<ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false,
+                connectedPeerCheck: ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy))
+            { Timeout = Timeout.InfiniteTimeSpan };
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            {
+                Content = new StringContent("{\"unload_models\":true,\"free_memory\":true}", Encoding.UTF8, "application/json")
+            };
+            using HttpResponseMessage answer = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                .ConfigureAwait(false);
+            return answer.IsSuccessStatusCode;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception) { return false; }
+    }
+
     private static (bool Owned, DateTime CheckedUtc) _textOwnership = (false, DateTime.MinValue);
     internal static void ResetTextOwnershipCacheForTests() => _textOwnership = (false, DateTime.MinValue);
     private static readonly TimeSpan OwnershipTtl = TimeSpan.FromSeconds(2);

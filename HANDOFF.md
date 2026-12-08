@@ -1,3 +1,8 @@
+## 2026-12-08 — Scope background media cache eviction to the managed process
+
+- Idle eviction uses a fresh loopback connection with Windows process identity and established-peer checks against the tracked ComfyUI process. No managed proof or unsupported attestation means no background eviction request. Foreground resource policies are unchanged, and the assistant retains the separate cleanup outcome.
+- Linux Release xUnit: 66 passed, 0 failed, 22 native Windows checks NOT RUN; all 7 release-status contracts passed. There was no managed media process or GPU in these tests. Native validation that the attested Windows endpoint accepts eviction, and that VRAM returns to baseline, remains NOT RUN.
+
 ## 2026-12-08 — Keep media idle cleanup independent and interruptible
 
 - The shared idle timer reports ComfyUI cache and dedicated assistant outcomes independently. A cache exception does not strand an eligible assistant; a later assistant exception does not erase confirmed cache release. Recheck cancellation and Gaming Mode between the two actions and never report an unconfirmed assistant stop.

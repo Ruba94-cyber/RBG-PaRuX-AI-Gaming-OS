@@ -36,7 +36,7 @@ public sealed class MediaIdleReleaseService
     public MediaIdleReleaseService(LocalRuntimeService runtime, LocalAiProcessManager process)
         : this(new Hooks(
             () => runtime.GamingMode,
-            process.TryFreeMediaCachedModelsAsync,
+            process.TryFreeOwnedIdleMediaCacheAsync,
             process.TryReleaseIdleMediaAssistantAsync,
             ct => MediaExecutionCoordinator.Current.AcquireAsync("media-idle:release", ct),
             (delay, ct) => Task.Delay(delay, ct),
