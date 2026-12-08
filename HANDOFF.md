@@ -1,3 +1,8 @@
+## 2026-12-08 — Prepare owner-only packet observation and document platform feasibility
+
+- This commit (base `1edc84fb`) adds an inert Packet Monitor plan generator for two scoped, owner-operated windows (positive control, then observation). It does not invoke Packet Monitor, elevate, capture traffic or collect payload. It records coverage limits and keeps native capture NOT RUN. The canonical plan also contains a Linux/macOS feasibility estimate; no port, package or release was started.
+- PowerShell 7.5 Linux: 5 grouped generator checks passed inside a network-isolated namespace. Active-plan contract: 7 xUnit tests passed, 0 failed or skipped, using the existing tested assembly and the updated plan. Native capture and platform feasibility spikes remain NOT RUN.
+
 ## 2026-12-08 — Revise private research drafts and require dated evidence
 
 - This commit (base `f5b1eb18`) lets the desktop owner reconfirm the unchanged public scope while revising the private drafting goal. The new revision starts inactive and unshared, duplicate and orphan state is rejected, and the previous schedule, results and sharing are untouched. Newly scheduled local drafts use publisher-declared publication dates within 30 days of retrieval, retain original source indexes, and do not call a model when no eligible evidence is present. The collection still shows all collected pages. A declared date is not a popularity or originality claim. No new public default sources, publication or automatic activation.

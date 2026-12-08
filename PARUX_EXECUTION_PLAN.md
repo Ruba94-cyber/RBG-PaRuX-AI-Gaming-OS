@@ -56,7 +56,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | TV, HDR/VRR switching, display modes on a TV | No TV attached | Console mode on the TV |
 | Stadia pad Guide hold / tap | Physical press | Hold Guide: Playnite Fullscreen; tap: pause/resume |
 | eGPU hot-unplug, sleep/resume | Physical action | Unplug/resume during a chat and a media job |
-| Network capture proving no outbound traffic | Needs elevated capture | `pktmon` with a positive control (BIC-15) |
+| Network observation with no sensitive payload capture | Native owner-operated capture NOT RUN; the generator does not capture | Run `tools/validation-runs/prepare-packet-capture.ps1` for preflight; use a same-component positive control and document unobserved paths (BIC-15) |
 | NPU / Windows ML provider | No supported NPU | — (BLOCKED-EXTERNAL on this PC) |
 | Same-hardware competitor comparison for each performance claim | Competitors not installed side by side | `scripts/benchmark-local-ai-competitors.ps1` |
 | Listening checks | Human ears | Speech pronunciation; music peak reached 0.0 dB (possible clipping) |
@@ -127,7 +127,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-12 | P2 | DONE | Native workbook formulas, editing, charts, validation | — |
 | BIC-13 | P2 | PARTIAL | Media, training and voice depth | Extend guided discovery to remaining supported media and run native generation (image, video); Wan 14B/I2V or successor, resident diffusers, same-chat character story orchestration/narration and native assembly and clip checks, human quality review |
 | BIC-14 | P2 | DONE | Browser/mobile workflow coverage, paired-client acceptance | — |
-| BIC-15 | P2 | PARTIAL | Isolated backup pools, strict local inference, listener races | Elevated loopback packet capture (section 2) |
+| BIC-15 | P2 | PARTIAL | Isolated backup pools, strict local inference, listener races | Use the prepared owner-only plan for positive control and elevated capture (section 2); record coverage limits before judging egress |
 | BIC-17 | P1 | DONE | Universal Local AI Gateway and one-click Claude Code/Codex/OpenCode integrations | — |
 
 ## Owner decisions
@@ -141,6 +141,19 @@ model "busy" with a visible notice (2026-12-06); version 5.0.0 (2026-12-06); goa
 2. Connectors UAI-08…UAI-19: cloud accounts versus local-first.
 3. Default public research hosts for goal-driven automation and the scope of anything outward-facing.
 4. Enabling BIC-16 AUTO, any UAC/MSI action or game launch, and Linux/macOS implementation require fresh owner approval.
+
+## Linux/macOS feasibility (no implementation)
+
+A loopback-only Core/CLI and limited existing web client can reuse the .NET contracts, local data and inference protocols.
+Start with Linux x64 and macOS arm64; keep the Windows release scope. Estimate 1–2 engineer-weeks for a joint native
+spike, then 3–5 for a supported Linux headless pilot and 4–7 for the macOS pilot, assuming one reference system per OS,
+an approved existing GGUF, no managed media, and no new native shell. These are planning estimates, not measured durations.
+
+The spike would check native .NET publish and launch, SQLite/ONNX package compatibility, a pinned CPU runtime followed
+by CUDA or Metal, process identity and cleanup, offline RAG, owner authentication and secret protection. Linux packaging
+and updates and macOS signing/notarization require separate validation. A new desktop shell would be a separate
+8–16+ engineer-week project; WinUI, MSI, Windows gaming, media and Corporate policy guarantees do not transfer.
+No porting, platform packaging or new dependency is authorized by this estimate.
 
 ## Validation prerequisites
 
