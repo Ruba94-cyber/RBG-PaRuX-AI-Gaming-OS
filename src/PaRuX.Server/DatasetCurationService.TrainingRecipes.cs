@@ -25,6 +25,8 @@ public sealed partial class DatasetCurationService
         TrainingDatasetRecipeRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.ExpectedPreviewSha256 is { } expected && !VerifiedDownload.IsValidSha256(expected))
+            throw new InvalidDataException("A valid preview SHA-256 is required to save a reviewed recipe.");
         string method = TrainingMethod.Normalize(request.Method);
         if (method is not (TrainingMethod.Sft or TrainingMethod.Dpo or TrainingMethod.Kto))
             throw new InvalidDataException("Column mapping supports only SFT, DPO and KTO. Other methods need their own verified recipe.");
@@ -63,6 +65,7 @@ public sealed partial class DatasetCurationService
         var lines = new List<string>(rows.Count);
         int skipped = 0, positive = 0, negative = 0;
         long outputBytes = 0;
+        using var preparedDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (Dictionary<string, string?> row in rows)
         {
             ct.ThrowIfCancellationRequested();
@@ -103,6 +106,8 @@ public sealed partial class DatasetCurationService
             outputBytes += Encoding.UTF8.GetByteCount(line) + 1;
             if (outputBytes > RecipeMaximumOutputBytes)
                 throw new InvalidDataException("Recipe output exceeded 32 MiB. Reduce source size or split first.");
+            preparedDigest.AppendData(Encoding.UTF8.GetBytes(line));
+            preparedDigest.AppendData("\n"u8);
             lines.Add(line);
         }
 
@@ -113,10 +118,17 @@ public sealed partial class DatasetCurationService
         if (method == TrainingMethod.Kto && (positive == 0 || negative == 0))
             throw new InvalidDataException("KTO requires real positive and negative labels. No dataset was written.");
 
+        ct.ThrowIfCancellationRequested();
+        string previewSha = Convert.ToHexString(preparedDigest.GetHashAndReset()).ToLowerInvariant();
+        if (request.ExpectedPreviewSha256 is { } approved
+            && !string.Equals(approved, previewSha, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The prepared rows changed after preview. Review the current recipe before saving.");
+
         if (request.PreviewOnly)
             return new TrainingDatasetRecipeResult
             {
                 TrainJsonlPath = string.Empty,
+                PreviewSha256 = previewSha,
                 Method = method,
                 SourceRows = rows.Count,
                 WrittenRows = lines.Count,
@@ -133,14 +145,24 @@ public sealed partial class DatasetCurationService
         string name = Guid.NewGuid().ToString("N");
         string destination = Path.Combine(root, name + "." + method + ".jsonl");
         string staging = destination + ".tmp";
+        bool ownsStage = false;
         try
         {
-            await File.WriteAllLinesAsync(staging, lines, new UTF8Encoding(false), ct).ConfigureAwait(false);
+            await using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 64 * 1024, useAsync: true))
+            {
+                ownsStage = true;
+                await using var writer = new StreamWriter(stream, new UTF8Encoding(false)) { NewLine = "\n" };
+                foreach (string line in lines)
+                    await writer.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
+            }
             ct.ThrowIfCancellationRequested();
             string hash;
             await using (FileStream stream = File.OpenRead(staging))
                 hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false)).ToLowerInvariant();
             ct.ThrowIfCancellationRequested();
+            if (!string.Equals(hash, previewSha, StringComparison.Ordinal))
+                throw new InvalidDataException("The staged recipe did not match its verified preview.");
             File.Move(staging, destination);
             return new TrainingDatasetRecipeResult
             {
@@ -150,13 +172,15 @@ public sealed partial class DatasetCurationService
                 WrittenRows = lines.Count,
                 SkippedRows = skipped,
                 Sha256 = hash,
+                PreviewSha256 = previewSha,
                 Preview = lines.Take(5).Select(l => l.Length <= 600 ? l : l[..600] + "...").ToList(),
                 Note = "PaRuX-owned local JSONL. No labels, answers or rejected completions were synthesized."
             };
         }
         finally
         {
-            if (File.Exists(staging)) File.Delete(staging);
+            if (ownsStage)
+                try { File.Delete(staging); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 }

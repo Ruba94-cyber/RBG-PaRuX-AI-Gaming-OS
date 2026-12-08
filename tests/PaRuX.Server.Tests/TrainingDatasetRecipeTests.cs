@@ -139,6 +139,53 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
     }
 
     [Fact]
+    public async Task Review_binds_every_recipe_row_to_the_exact_saved_bytes()
+    {
+        const string csv = "q,a\n1,one\n2,two\n3,three\n4,four\n5,five\n6,six\n";
+        string input = Source("review.csv", csv);
+        var request = new TrainingDatasetRecipeRequest
+        {
+            SourcePath = input, PromptColumn = "q", ResponseColumn = "a", PreviewOnly = true
+        };
+
+        TrainingDatasetRecipeResult preview = await _service.CreateTrainingRecipeAsync(request, CancellationToken.None);
+        Assert.Equal(5, preview.Preview.Count);
+        Assert.Equal(6, preview.WrittenRows);
+        Assert.Empty(preview.TrainJsonlPath);
+        Assert.Empty(preview.Sha256);
+        Assert.False(Directory.Exists(_service.TrainingRecipeTestOutputRoot));
+        Assert.Matches("^[a-f0-9]{64}$", preview.PreviewSha256);
+
+        request.PreviewOnly = false;
+        request.ExpectedPreviewSha256 = preview.PreviewSha256;
+        await File.WriteAllTextAsync(input, csv.Replace("6,six", "6,different", StringComparison.Ordinal));
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => _service.CreateTrainingRecipeAsync(request, CancellationToken.None));
+        Assert.Contains("changed after preview", error.Message);
+        Assert.False(Directory.Exists(_service.TrainingRecipeTestOutputRoot));
+
+        await File.WriteAllTextAsync(input, csv);
+        TrainingDatasetRecipeResult saved = await _service.CreateTrainingRecipeAsync(request, CancellationToken.None);
+        byte[] bytes = await File.ReadAllBytesAsync(saved.TrainJsonlPath);
+        Assert.DoesNotContain((byte)'\r', bytes);
+        Assert.Equal(preview.PreviewSha256, saved.Sha256);
+        Assert.Equal(preview.PreviewSha256, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant());
+    }
+
+    [Fact]
+    public async Task Invalid_preview_digest_does_not_create_output()
+    {
+        string input = Source("invalid.csv", "q,a\n1,one\n");
+        var request = new TrainingDatasetRecipeRequest
+        {
+            SourcePath = input, PromptColumn = "q", ResponseColumn = "a",
+            ExpectedPreviewSha256 = "not-a-digest"
+        };
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => _service.CreateTrainingRecipeAsync(request, CancellationToken.None));
+        Assert.Contains("valid preview SHA-256", error.Message);
+        Assert.False(Directory.Exists(_service.TrainingRecipeTestOutputRoot));
+    }
+
+    [Fact]
     public async Task Too_many_incomplete_rows_must_be_cleaned_before_export()
     {
         string path = Source("incomplete.csv",

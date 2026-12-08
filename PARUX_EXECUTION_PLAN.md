@@ -221,6 +221,23 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
   Start PaRuX with `explorer.exe <path>` when the owner's real data is meant.
 - Playnite probes read a copy of the library; a `%TEMP%` path that crosses a link is rejected by design.
 
+## Competitive Windows scenarios
+
+Compare equivalent, end-to-end workflows rather than counting menus, aliases or advertised
+providers. Keep two counts by area: implemented, and verified on comparable native runs.
+Mark unsupported or untested scenarios separately; an applicable missing workflow stays in
+the canonical backlog. A specialist advantage is not evidence that an entire product wins.
+
+| Reference | PaRuX baseline | Native acceptance still required |
+|---|---|---|
+| [Unsloth Studio: Data Recipes](https://unsloth.ai/docs/new/studio/data-recipe), [training and export](https://unsloth.ai/docs) | Dataset Hub previews mapped rows before exact SHA-256-bound save; local document recipes, Training Lab, held-out evaluation and adapter/GGUF export routes | Run the same review, dataset save, tune, held-out quality evaluation, export and offline reload. Compare completion, train time and peak RAM/VRAM at equivalent settings. Keep unsupported recipe/method/quantization combinations visible (BIC-13). |
+| [Locally Uncensored: setup](https://locallyuncensored.com/guide/first-start/), [local studio and Compare](https://locallyuncensored.com/guide/what-it-is/) | Standard-first, hardware-aware Model Hub; local Chat/media; reviewed workspace actions | Test clean first-use, exact-file A/B, a paused/stopped local generation, and recovery without losing previous work. Count successful chat, image, editing, video, audio and 3D outcomes independently; a missing runtime is not success (BIC-16, BIC-13, BIC-09). Do not copy bypass defaults. |
+| [AnythingLLM: document workspaces](https://docs.anythingllm.com/chatting-with-documents/introduction), [Agent Flows](https://docs.anythingllm.com/agent-flows/overview) | Local indexing, retrieval and citations; saved workflow versions with dependencies and local routing | From an identical permitted corpus, verify source-backed answers, unknown answers, exact source opening, incremental refresh and no cross-workspace leakage. Compare retrieval quality and response times, then edit/recover a local workflow without requiring a cloud account (BIC-10, PRX-AUTO-001…004). |
+
+Keep PaRuX-specific Windows acceptance for Corporate Offline, consent-gated desktop actions,
+TV/controller with Playnite, Android companion, and resource handoff. Do not rank competitors
+down for workflows outside their supported scope.
+
 ## Windows performance acceptance
 
 - Compare the same Windows hardware, drivers, power/thermal conditions and workload. Keep exact

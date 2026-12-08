@@ -159,6 +159,8 @@ public sealed class TrainingDatasetRecipeRequest
     public string? SystemColumn { get; set; }
     /// <summary>True: run every check and return the first rows, but write nothing.</summary>
     public bool PreviewOnly { get; set; }
+    /// <summary>When provided, write only the exact UTF-8 JSONL bytes approved in the preview.</summary>
+    public string? ExpectedPreviewSha256 { get; set; }
 }
 
 public sealed class TrainingDatasetRecipeResult
@@ -169,6 +171,8 @@ public sealed class TrainingDatasetRecipeResult
     public int WrittenRows { get; set; }
     public int SkippedRows { get; set; }
     public string Sha256 { get; set; } = string.Empty;
+    /// <summary>SHA-256 of every prepared row, including those omitted from the visible sample.</summary>
+    public string PreviewSha256 { get; set; } = string.Empty;
     public string Note { get; set; } = string.Empty;
     /// <summary>First rows (JSONL lines) of the result; filled for preview and for written recipes.</summary>
     public List<string> Preview { get; set; } = new();

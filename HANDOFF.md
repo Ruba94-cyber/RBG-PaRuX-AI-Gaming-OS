@@ -1,3 +1,14 @@
+## 2026-12-08 — Review exact training rows before saving the local dataset
+
+- Lifecycle Lab previews the explicitly mapped SFT/DPO/KTO rows before offering Save. Core binds
+  all prepared JSONL bytes, not just the visible rows, to the approved SHA-256 and refuses drift
+  before writing. A matching save is local only and does not start training.
+- The canonical plan names native capability, quality, usability and performance comparisons
+  against current official Unsloth Studio, Locally Uncensored and AnythingLLM documentation.
+- Linux Release xUnit: 73 passed, zero failures or skips, including 7 plan contracts and 2 new
+  checks. The C# syntax for the changed WinUI controls passed. Native preview/save controls,
+  real training/export/reload and competitor comparisons remain NOT RUN.
+
 ## 2026-12-08 — Bound image-to-3D source work before local inference
 
 - Core bounds Base64 and decoded bytes, identifies the input format from bytes, and rejects oversized
