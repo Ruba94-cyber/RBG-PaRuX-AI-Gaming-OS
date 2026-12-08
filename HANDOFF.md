@@ -1,3 +1,8 @@
+## 2026-12-08 — Bind Google Drive metadata reads to an exact reviewed folder and profile
+
+- This commit (base `578d557`) adds a default-off internal in-memory owner session. An exact reviewed Google account, publisher client and folder bind the single metadata read. Profile or role loss, local disconnect and Internet off cancel access and suppress late results. Google grants `drive.metadata.readonly` for account-wide file metadata; PaRuX itself only queries the approved folder's metadata and does not list its contents or write. Local disconnect does not revoke the provider consent.
+- Linux Release xUnit: 63 passed, 0 failed, 0 skipped (actual reader/session with synthetic transport, Microsoft regression, route and plan contracts). No live account linking, browser consent, publisher registration, real provider read or native Windows validation was performed.
+
 ## 2026-12-08 — Compose the Microsoft Inbox connector with a per-profile consent boundary
 
 - This commit (base `c94186d`) adds an internal, default-off Microsoft Inbox connector. Each instance is bound to the exact local owner session and configured public application ID. Two explicit account decisions precede one bounded read through the existing `Mail.ReadBasic` reader. Different owners cannot prompt, read or disconnect each other's sessions, including when both select the same account. Internet off or disconnect suppresses late results; local disconnect is not provider-side revocation.
