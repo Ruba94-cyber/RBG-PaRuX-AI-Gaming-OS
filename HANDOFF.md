@@ -1,3 +1,8 @@
+## 2026-12-08 — Read image checkpoint provenance from the final submitted graph
+
+- This commit (base `61d9b0d`) observes managed image, edit, inpaint and variation loader literals at the same final-submission boundary as video. The shared reader requires the declared loader class or the explicit GGUF conversion, the matching file format and one bounded basename. Create shows an unattributed model as not recorded instead of using the result image name. No changes select, install or run a different model.
+- Linux Release xUnit: 102 passed, 0 failed, 0 skipped, including release-status contracts, video submission and the new loader and path refusal cases. The Create view passed Roslyn syntax checking. Native Create, actual ComfyUI inference and the reference RTX are NOT RUN.
+
 ## 2026-12-08 — Pan local 3D previews without moving the model or the selected edit
 
 - This commit (base `116209f`) adds bounded pointer and keyboard panning to STL in Chat and to the shared GLB viewer in Chat and Settings. Raster, crosshair and inverse top-view picking use the same screen offset. Reset restores framing; entering hole-pick keeps the reviewed framing. Pan changes only the view, not geometry, the stored GLB orientation or the original file.

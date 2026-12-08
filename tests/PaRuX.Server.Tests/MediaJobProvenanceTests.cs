@@ -50,6 +50,30 @@ public sealed class MediaJobProvenanceTests : IDisposable
         Assert.Null(ComfyWorkflowRunner.ReadSubmittedPrimaryModel(graph, effective));
     }
 
+    [Theory]
+    [InlineData("CheckpointLoaderSimple", "lower-res.safetensors", "lower-res.safetensors")]
+    [InlineData("UnetLoaderGGUF", "converted.gguf", "converted.gguf")]
+    [InlineData("PreviewImage", "fake.safetensors", null)]
+    [InlineData("CheckpointLoaderSimple", "fake.gguf", null)]
+    [InlineData("UnetLoaderGGUF", "fake.safetensors", null)]
+    [InlineData("CheckpointLoaderSimple", "unsafe/hidden.safetensors", null)]
+    [InlineData("CheckpointLoaderSimple", "unsafe\tname.safetensors", null)]
+    public void Only_the_declared_or_converted_checkpoint_loader_can_attest_a_basename(
+        string loaderClass, string file, string? expected)
+    {
+        var effective = new MediaCheckpointEffective("image", "fixture", "planned.safetensors", false, [], null,
+            LoaderClass: "CheckpointLoaderSimple", LoaderInput: "ckpt_name");
+        var graph = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"prompt":{"1":{"inputs":{},"class_type":"CheckpointLoaderSimple"}}}
+            """)!.AsObject();
+        graph["prompt"]!["1"]!["class_type"] = loaderClass;
+        graph["prompt"]!["1"]!["inputs"]![loaderClass == "UnetLoaderGGUF" ? "unet_name" : "ckpt_name"] = file;
+        var planned = MediaJobProvenanceFactory.Create("ComfyUI", "runtime", "planned.safetensors", modelSelectionReason: "Planned.");
+        Assert.Equal(expected, ComfyWorkflowRunner.ReadSubmittedPrimaryModel(graph, effective));
+        if (file.Contains('/') || file.Contains('\t'))
+            Assert.Null(MediaJobProvenanceFactory.WithSubmittedModel(planned, file).ModelFileName);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); }

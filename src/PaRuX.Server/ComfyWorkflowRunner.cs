@@ -125,8 +125,8 @@ public sealed class ComfyWorkflowRunner
                 ApplyResolvedCheckpoint(request, effective);
                 MediaNegativePrompt.Apply(request, negativePrompt);
                 MediaLoraStack.Inject(request, loraStack.Loras);
-                submittedModel = ReadSubmittedPrimaryModel(request, effective);
-            }, saveNode: effective.FamilyId == "qwen-image-2.1" ? "9" : "10", timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "image");
+            }, saveNode: effective.FamilyId == "qwen-image-2.1" ? "9" : "10", timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "image",
+                observeSubmission: request => submittedModel = ReadSubmittedPrimaryModel(request, effective));
             return new MediaResult(path, seed, width, height, 0, 0, 0) { SubmittedPrimaryModel = submittedModel };
         }
         finally { TriggerBackgroundTextRestore(); }
@@ -148,8 +148,8 @@ public sealed class ComfyWorkflowRunner
                 SetEditInstruction(request, instruction);
                 SetEditSeed(request, seed);
                 ApplyResolvedCheckpoint(request, effective);
-                submittedModel = ReadSubmittedPrimaryModel(request, effective);
-            }, saveNode: "19", timeout: TimeSpan.FromMinutes(10), ct, mediaType: "edit");
+            }, saveNode: "19", timeout: TimeSpan.FromMinutes(10), ct, mediaType: "edit",
+                observeSubmission: request => submittedModel = ReadSubmittedPrimaryModel(request, effective));
             return new MediaResult(path, seed, 0, 0, 0, 0, 0) { SubmittedPrimaryModel = submittedModel };
         }
         finally { TriggerBackgroundTextRestore(); }
@@ -181,8 +181,8 @@ public sealed class ComfyWorkflowRunner
                 MediaInpaintMask.Patch(request, refinedPrompt, seed, uploadedSource, uploadedMask, MediaInpaintMask.NormalizeGrow(growPixels));
                 if (effective.IsOverridden) SetIn(request, MediaCheckpointResolution.UnetNode, "unet_name", effective.File);
                 MediaLoraStack.Inject(request, loraStack.Loras);
-                submittedModel = ReadSubmittedPrimaryModel(request, effective);
-            }, saveNode: MediaInpaintMask.SaveNode, timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "inpaint");
+            }, saveNode: MediaInpaintMask.SaveNode, timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "inpaint",
+                observeSubmission: request => submittedModel = ReadSubmittedPrimaryModel(request, effective));
             return new MediaResult(path, seed, 0, 0, 0, 0, 0) { SubmittedPrimaryModel = submittedModel };
         }
         finally { TriggerBackgroundTextRestore(); }
@@ -212,8 +212,8 @@ public sealed class ComfyWorkflowRunner
                 SetIn(request, "9", "denoise", Math.Clamp(strength, 0.05, 1.0));
                 SetIn(request, "11", "filename_prefix", "LocalAI_images/AI_Studio_img2img");
                 if (effective.IsOverridden) SetIn(request, MediaCheckpointResolution.UnetNode, "unet_name", effective.File);
-                submittedModel = ReadSubmittedPrimaryModel(request, effective);
-            }, saveNode: "11", timeout: TimeSpan.FromMinutes(10), ct, mediaType: "img2img");
+            }, saveNode: "11", timeout: TimeSpan.FromMinutes(10), ct, mediaType: "img2img",
+                observeSubmission: request => submittedModel = ReadSubmittedPrimaryModel(request, effective));
             return new MediaResult(path, seed, 0, 0, 0, 0, 0) { SubmittedPrimaryModel = submittedModel };
         }
         finally { TriggerBackgroundTextRestore(); }
@@ -587,16 +587,8 @@ public sealed class ComfyWorkflowRunner
 
     internal static string? ReadSubmittedPrimaryModel(JsonObject request, MediaCheckpointEffective effective)
     {
-        if (request["prompt"] is not JsonObject prompt || prompt[effective.LoaderNode] is not JsonObject loader
-            || loader["inputs"] is not JsonObject inputs)
-            return null;
-        string field = loader["class_type"] is JsonValue kind && kind.TryGetValue<string>(out string? cls)
-            && string.Equals(cls, "UnetLoaderGGUF", StringComparison.Ordinal) ? "unet_name" : effective.LoaderInput;
-        if (inputs[field] is not JsonValue literal || !literal.TryGetValue<string>(out string? name) || string.IsNullOrWhiteSpace(name)
-            || name.IndexOfAny(['\\', '/', ':']) >= 0 || !name.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
-                && !name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
-            return null;
-        return name;
+        return SubmittedMediaCheckpoint.Read(request, effective.LoaderNode, effective.LoaderInput, effective.LoaderClass,
+            allowGguf: true);
     }
 
     internal static void ApplyGgufLoaderIfNeeded(JsonObject request, MediaCheckpointEffective effective)

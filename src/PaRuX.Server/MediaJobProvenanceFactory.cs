@@ -55,7 +55,7 @@ internal static class MediaJobProvenanceFactory
     internal static MediaJobProvenance WithSubmittedModel(MediaJobProvenance planned, string? submitted)
     {
         MediaJobProvenance result = Sanitize(planned);
-        result.ModelFileName = FileNameOnly(submitted);
+        result.ModelFileName = SubmittedMediaCheckpoint.ValidName(submitted);
         if (!string.Equals(planned.ModelFileName, result.ModelFileName, StringComparison.OrdinalIgnoreCase))
             result.ModelSelectionReason = result.ModelFileName == null ? null : "Checkpoint recorded from the submitted workflow.";
         return result;
@@ -64,8 +64,8 @@ internal static class MediaJobProvenanceFactory
     internal static MediaJobProvenance WithSubmittedVideoModels(MediaJobProvenance planned, string? primary, string? secondary)
     {
         MediaJobProvenance result = Sanitize(planned);
-        result.ModelFileName = VideoSubmissionModels.ValidName(primary);
-        result.SecondaryModelFileName = result.ModelFileName == null ? null : VideoSubmissionModels.ValidName(secondary);
+        result.ModelFileName = SubmittedMediaCheckpoint.ValidName(primary);
+        result.SecondaryModelFileName = result.ModelFileName == null ? null : SubmittedMediaCheckpoint.ValidName(secondary);
         result.VideoCheckpointsObserved = result.ModelFileName != null;
         // Preflight selects only the primary; it is not evidence that the final bundle ran.
         result.ModelSelectionReason = result.ModelFileName == null ? null : "Checkpoints recorded from the submitted video workflow.";
@@ -104,8 +104,8 @@ internal static class MediaJobProvenanceFactory
             Locality = "local",
             FallbackReason = SafeReason(provenance.FallbackReason),
             ModelSelectionReason = SafeReason(provenance.ModelSelectionReason),
-            SecondaryModelFileName = provenance.VideoCheckpointsObserved ? VideoSubmissionModels.ValidName(provenance.SecondaryModelFileName) : null,
-            VideoCheckpointsObserved = provenance.VideoCheckpointsObserved && VideoSubmissionModels.ValidName(provenance.ModelFileName) != null,
+            SecondaryModelFileName = provenance.VideoCheckpointsObserved ? SubmittedMediaCheckpoint.ValidName(provenance.SecondaryModelFileName) : null,
+            VideoCheckpointsObserved = provenance.VideoCheckpointsObserved && SubmittedMediaCheckpoint.ValidName(provenance.ModelFileName) != null,
             FailureClass = SafeFailureClass(provenance.FailureClass)
         };
     }

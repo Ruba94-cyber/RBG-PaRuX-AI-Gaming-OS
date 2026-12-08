@@ -712,9 +712,10 @@ namespace PaRuX.Views
                 ShowResult(path);
                 _status.Text = T("Generation completed locally and registered in Artifact Workspace.", "Generazione completata in locale e registrata nell'area di lavoro degli artefatti.");
                 if (type == "inpaint") await ShowInpaintResultAsync(path);
+                bool needsManagedCheckpoint = type is "image" or "edit" or "inpaint" or "img2img" or "video";
                 bool modelRecorded = type != "video" || jobProvenance?.VideoCheckpointsObserved == true;
                 string modelName = modelRecorded && !string.IsNullOrWhiteSpace(jobProvenance?.ModelFileName) ? jobProvenance!.ModelFileName!
-                    : type == "video" ? T("Not recorded", "Non registrato")
+                    : needsManagedCheckpoint ? T("Not recorded", "Non registrato")
                     : !string.IsNullOrWhiteSpace(asset.FileName) ? asset.FileName : Path.GetFileName(path);
                 if (type == "video" && modelRecorded && jobProvenance?.SecondaryModelFileName is { Length: > 0 } second)
                     modelName += " + " + second;
