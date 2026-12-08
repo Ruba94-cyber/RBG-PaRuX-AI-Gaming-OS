@@ -1,3 +1,8 @@
+## 2026-12-08 — Keep the inspected checkpoint path in ComfyUI calibration
+
+- Preserve the exact loader-relative checkpoint name chosen during calibration discovery. A uniquely nested model is submitted with its folder; competing same-family saved-basename copies and ambiguous configured loader choices are refused. Runtime inspection must list a unique matching path before the graph is submitted; a same-basename entry in another folder is not a match. This preserves current top-level preference and is not proof of the complete bytes loaded by a native GPU run.
+- Linux Release xUnit: 152 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Native ComfyUI list/submit behavior with installed nested weights and measured RTX output remain NOT RUN.
+
 ## 2026-12-08 — Validate complete ComfyUI calibration and include startup in cold latency
 
 - Cold calibration now measures elapsed time from process start through first output. Warm samples still time their individual jobs. ComfyUI launch tuning requires all expected seeds and valid sample durations/image comparisons; incomplete, invalid or non-equivalent candidates cannot enter benchmark history. Earlier startup-blind calibration records remain visible but are not reused for launch flags. This changes neither Model Hub ranking nor AUTO authority and is not cross-model timing evidence.

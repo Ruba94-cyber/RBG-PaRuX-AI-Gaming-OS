@@ -122,6 +122,8 @@ public sealed class ComfyCalibrationSelectionTests : IDisposable
         Assert.Equal("sdxl", target!.FamilyId);
         Assert.Equal("sd_xl_base_1.0.safetensors", target.MainFileName);
         Assert.EndsWith(Path.Combine("sdxl", "sd_xl_base_1.0.safetensors"), target.MainPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(Path.Combine("sdxl", "sd_xl_base_1.0.safetensors"), target.MainLoaderName);
+        Assert.Equal(target.MainLoaderName, target.Workflow["prompt"]!["1"]!["inputs"]!["ckpt_name"]!.GetValue<string>());
     }
 
     [Fact]
@@ -135,6 +137,29 @@ public sealed class ComfyCalibrationSelectionTests : IDisposable
 
         Assert.NotNull(target);
         Assert.Equal(Path.Combine(LocalAiPaths.CheckpointsPath, "sd_xl_base_1.0.safetensors"), target!.MainPath, ignoreCase: true);
+    }
+
+    [Fact]
+    public void Selected_basename_with_two_nested_copies_never_chooses_one_silently()
+    {
+        foreach (string sub in new[] { "first", "second" })
+            WriteSafetensors(Path.Combine(LocalAiPaths.CheckpointsPath, sub, "sd_xl_base_1.0.safetensors"), SdxlTensors);
+        WriteSavedOverride("sd_xl_base_1.0.safetensors");
+
+        ComfyCalibrationHarness harness = Harness();
+        Assert.Null(harness.ResolveCalibrationTarget());
+        Assert.Contains("did not switch to a different model", harness.TargetRefusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Runtime_loader_must_confirm_the_exact_path_not_a_name_collision()
+    {
+        Assert.Equal(@"sdxl\model.safetensors", ComfyCalibrationHarness.MatchCalibrationLoaderName(
+            [@"backup\model.safetensors", @"sdxl\model.safetensors"], "sdxl/model.safetensors"));
+        Assert.Null(ComfyCalibrationHarness.MatchCalibrationLoaderName(["backup/model.safetensors"], "model.safetensors"));
+        Assert.Null(ComfyCalibrationHarness.MatchCalibrationLoaderName(
+            ["sdxl/model.safetensors", "sdxl/Model.safetensors"], "sdxl/model.safetensors"));
+        Assert.Null(ComfyCalibrationHarness.MatchCalibrationLoaderName(null, "model.safetensors"));
     }
 
     [Fact]

@@ -52,6 +52,7 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
         string MainPath,
         string MainLoaderClass,
         string MainLoaderInput,
+        string MainLoaderName,
         string? TextEncoderFileName,
         string? TextEncoderPath,
         string? VaeFileName,
@@ -230,7 +231,7 @@ print(json.dumps(out))";
         if (!string.IsNullOrWhiteSpace(vaeFile) && (vaePath is null || FileSizeOrZero(vaePath) <= 0)) return null;
 
         return new CalibrationWorkflowTarget("custom", Path.GetFileName(customPath), mainFile, mainPath,
-            loaderClass, loaderInput, teFile, tePath, vaeFile, vaePath, workflow);
+            loaderClass, loaderInput, mainFile, teFile, tePath, vaeFile, vaePath, workflow);
     }
 
     private CalibrationWorkflowTarget? TryResolveFamilyTarget(RegistryFamily family, string? preferInstalledOverride)
@@ -239,7 +240,7 @@ print(json.dumps(out))";
         string[] folders = loader.Folder == "checkpoints"
             ? new[] { "checkpoints" }
             : new[] { "diffusion_models", "unet" };
-        (string FileName, string FullPath)? main = FindFamilyMainModel(family, folders, preferInstalledOverride);
+        (string FileName, string FullPath, string LoaderName, int Depth)? main = FindFamilyMainModel(family, folders, preferInstalledOverride);
         if (main is null) return null;
 
         string? teFile = null, tePath = null, vaeFile = null, vaePath = null;
@@ -264,14 +265,14 @@ print(json.dumps(out))";
         if (family.Id == "flux2-klein")
             ConvertFlux2KleinEditToLightweightT2i(workflow);
 
-        PatchLoaderInputs(workflow, family.MainLoader, main.Value.FileName, teFile, vaeFile);
+        PatchLoaderInputs(workflow, family.MainLoader, main.Value.LoaderName, teFile, vaeFile);
         return new CalibrationWorkflowTarget(family.Id, templateFile, main.Value.FileName, main.Value.FullPath,
-            loader.ClassType, loader.Input, teFile, tePath, vaeFile, vaePath, workflow);
+            loader.ClassType, loader.Input, main.Value.LoaderName, teFile, tePath, vaeFile, vaePath, workflow);
     }
 
-    private (string FileName, string FullPath)? FindFamilyMainModel(RegistryFamily family, string[] folders, string? preferFile)
+    private (string FileName, string FullPath, string LoaderName, int Depth)? FindFamilyMainModel(RegistryFamily family, string[] folders, string? preferFile)
     {
-        var candidates = new List<(string FileName, string FullPath)>();
+        var candidates = new List<(string FileName, string FullPath, string LoaderName, int Depth)>();
         foreach (string root in AllModelRoots())
         {
             foreach (string folder in folders)
@@ -290,28 +291,44 @@ print(json.dumps(out))";
                     MediaFamilyDetection detection = MediaFamilyDetector.DetectFile(fullPath, MediaCompanionRegistry.Shipped);
                     bool matched = string.Equals(detection.FamilyId, family.Id, StringComparison.Ordinal)
                         || (detection.FamilyId is null && MatchesFamilyFileName(family.Id, name));
-                    if (matched) candidates.Add((name, fullPath));
+                    if (!matched) continue;
+                    string loaderName = Path.GetRelativePath(dir, fullPath);
+                    candidates.Add((name, Path.GetFullPath(fullPath), loaderName, LoaderKey(loaderName).Count(ch => ch == '/')));
                 }
             }
         }
-        if (candidates.Count == 0) return null;
-        if (family.Id == "z-image")
-        {
-            return candidates
-                .OrderBy(c => Depth(c.FullPath))
-                .ThenBy(c => c.FileName.Contains("nvfp4", StringComparison.OrdinalIgnoreCase) ? 0
-                    : c.FileName.Contains("bf16", StringComparison.OrdinalIgnoreCase) ? 1
-                    : c.FileName.Contains("fp8", StringComparison.OrdinalIgnoreCase) ? 2 : 3)
-                .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
-                .First();
-        }
-        // A file directly in the models folder wins over a same-named copy in a sub-folder (for example a backup):
-        // ComfyUI resolves the bare name to that one, so the measured size and identity must describe the same file.
-        return candidates.OrderBy(c => Depth(c.FullPath)).ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase).First();
+        var byPath = candidates.DistinctBy(c => c.FullPath, HostPathComparer).ToArray();
+        if (byPath.Length == 0) return null;
+        int closestDepth = byPath.Min(c => c.Depth);
+        var closest = byPath.Where(c => c.Depth == closestDepth).ToArray();
+        // An older saved basename can still refer to one installed copy. If the closest layer
+        // has multiple copies, a basename is not sufficient evidence to benchmark any of them.
+        if (!string.IsNullOrWhiteSpace(preferFile) && closest.Length != 1) return null;
+
+        var chosen = closest.OrderBy(c => family.Id != "z-image" ? 0
+                : c.FileName.Contains("nvfp4", StringComparison.OrdinalIgnoreCase) ? 0
+                : c.FileName.Contains("bf16", StringComparison.OrdinalIgnoreCase) ? 1
+                : c.FileName.Contains("fp8", StringComparison.OrdinalIgnoreCase) ? 2 : 3)
+            .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(c => c.LoaderName, StringComparer.Ordinal).First();
+        return byPath.Count(c => SameLoaderName(c.LoaderName, chosen.LoaderName)) == 1 ? chosen : null;
     }
 
-    private static int Depth(string fullPath) =>
-        fullPath.Count(ch => ch == Path.DirectorySeparatorChar || ch == Path.AltDirectorySeparatorChar);
+    private static StringComparer HostPathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private static string LoaderKey(string name) => name.Replace('\\', '/');
+
+    private static bool SameLoaderName(string a, string b) =>
+        string.Equals(LoaderKey(a), LoaderKey(b), StringComparison.OrdinalIgnoreCase);
+
+    internal static string? MatchCalibrationLoaderName(IReadOnlyList<string>? listed, string expected)
+    {
+        if (listed is null) return null;
+        // Handle separator spelling, not a different basename, folder or case-colliding entry.
+        string[] matches = listed.Where(v => SameLoaderName(v, expected)).Distinct(StringComparer.Ordinal).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
 
     private static bool MatchesFamilyFileName(string familyId, string fileName) => familyId switch
     {
@@ -331,7 +348,9 @@ print(json.dumps(out))";
 
     private (string FileName, string FullPath)? FindCompanionFile(RegistryCompanion companion, string[] folders)
     {
-        string? exact = FindModel(companion.FileName, folders);
+        IReadOnlyCollection<string> exactPaths = FindModelPaths(companion.FileName, folders);
+        if (exactPaths.Count > 1) return null;
+        string? exact = exactPaths.FirstOrDefault();
         if (exact is not null && FileSizeOrZero(exact) > 0)
             return (Path.GetFileName(exact), exact);
         if (companion.Match is null) return null;
@@ -425,7 +444,7 @@ print(json.dumps(out))";
     {
         JsonObject? inputs = workflow["prompt"]?["1"]?["inputs"] as JsonObject;
         string? wanted = inputs?["unet_name"]?.GetValue<string>();
-        if (inputs is null || string.IsNullOrWhiteSpace(wanted) || FindModel(wanted, "diffusion_models", "unet") is not null) return;
+        if (inputs is null || string.IsNullOrWhiteSpace(wanted) || FindModelPaths(wanted, "diffusion_models", "unet").Count > 0) return;
         foreach (string root in AllModelRoots())
             foreach (string folder in new[] { "diffusion_models", "unet" })
             {
@@ -445,14 +464,26 @@ print(json.dumps(out))";
 
     private string? FindModel(string? file, params string[] folders)
     {
-        if (string.IsNullOrWhiteSpace(file)) return null;
+        IReadOnlyCollection<string> paths = FindModelPaths(file, folders);
+        return paths.Count == 1 ? paths.First() : null;
+    }
+
+    private IReadOnlyCollection<string> FindModelPaths(string? file, params string[] folders)
+    {
+        if (string.IsNullOrWhiteSpace(file)) return Array.Empty<string>();
+        string key = LoaderKey(file);
+        if (key.Contains(':') || key.Split('/').Any(part => string.IsNullOrWhiteSpace(part) || part is "." or ".."))
+            return Array.Empty<string>();
+        string relative = key.Replace('/', Path.DirectorySeparatorChar);
+        var paths = new HashSet<string>(HostPathComparer);
         foreach (string root in AllModelRoots())
             foreach (string folder in folders)
             {
-                string p = Path.Combine(root, folder, file);
-                if (File.Exists(p)) return p;
+                string p = Path.Combine(root, folder, relative);
+                if (File.Exists(p)) paths.Add(Path.GetFullPath(p));
+                if (paths.Count > 1) return paths;
             }
-        return null;
+        return paths;
     }
 
     // ---- one candidate --------------------------------------------------------------------------------------------
@@ -541,7 +572,7 @@ print(json.dumps(out))";
 
     private async Task VerifyWorkflowModelsInComfyAsync(int port, CalibrationWorkflowTarget target, CancellationToken ct)
     {
-        await VerifyNodeInputInObjectInfoAsync(port, target.MainLoaderClass, target.MainLoaderInput, target.MainFileName, target.Workflow, ct).ConfigureAwait(false);
+        await VerifyNodeInputInObjectInfoAsync(port, target.MainLoaderClass, target.MainLoaderInput, target.MainLoaderName, target.Workflow, ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(target.TextEncoderFileName))
             await VerifyNodeInputInObjectInfoAsync(port, "CLIPLoader", "clip_name", target.TextEncoderFileName, target.Workflow, ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(target.VaeFileName))
@@ -562,17 +593,15 @@ print(json.dumps(out))";
             if (root?[nodeClass] is null)
                 throw new InvalidOperationException($"The ComfyUI runtime has no {nodeClass} node (a custom node is missing); the workflow was not sent.");
             IReadOnlyList<string>? listed = ComboValues(root[nodeClass]?["input"]?["required"]?[inputName]);
-            if (listed is null) return; // the input is not a file list in this ComfyUI version: nothing to verify
-            var values = listed.ToList();
-            string? match = values.FirstOrDefault(v => string.Equals(v, wantedFile, StringComparison.OrdinalIgnoreCase))
-                ?? values.FirstOrDefault(v => string.Equals(Path.GetFileName(v), Path.GetFileName(wantedFile), StringComparison.OrdinalIgnoreCase));
+            string? match = MatchCalibrationLoaderName(listed, wantedFile);
             if (match is null)
-                throw new InvalidOperationException($"ComfyUI does not list '{wantedFile}' in {nodeClass}.{inputName} (avoiding value_not_in_list).");
+                throw new InvalidOperationException($"ComfyUI did not list one exact choice for {nodeClass}.{inputName}; the workflow was not sent.");
             if (!string.Equals(match, wantedFile, StringComparison.Ordinal) && workflow["prompt"] is JsonObject nodes)
             {
                 foreach (KeyValuePair<string, JsonNode?> kv in nodes)
                     if (kv.Value is JsonObject node && string.Equals(node["class_type"]?.GetValue<string>(), nodeClass, StringComparison.Ordinal)
-                        && node["inputs"] is JsonObject inputs && inputs.ContainsKey(inputName))
+                        && node["inputs"] is JsonObject inputs && inputs[inputName] is JsonValue value
+                        && value.TryGetValue<string>(out string? current) && current is not null && SameLoaderName(current, wantedFile))
                         inputs[inputName] = match;
             }
         }
