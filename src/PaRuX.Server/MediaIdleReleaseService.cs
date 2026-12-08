@@ -129,17 +129,50 @@ public sealed class MediaIdleReleaseService
                 return;
             }
 
-            bool freed = await _hooks.Free(timer.Token).ConfigureAwait(false);
-            bool? assistantReleased = await _hooks.ReleaseAssistant(timer.Token).ConfigureAwait(false);
-            string media = freed ? "ComfyUI unloaded its cached models and stays warm." : "ComfyUI did not confirm cache release.";
+            bool freed = false;
+            string? freeError = null;
+            try { freed = await _hooks.Free(timer.Token).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            { freeError = ex.GetType().Name; }
+
+            timer.Token.ThrowIfCancellationRequested();
+            if (!IsCurrent(timer)) return;
+            if (_hooks.GamingActive())
+            {
+                Publish(timer, "skipped", "Gaming Mode started during cache release; the idle timer did not touch the media assistant.", freed);
+                return;
+            }
+
+            // The cache endpoint and the dedicated assistant have separate ownership and failure modes.
+            bool? assistantReleased;
+            string? assistantError = null;
+            try { assistantReleased = await _hooks.ReleaseAssistant(timer.Token).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+                assistantReleased = false;
+                assistantError = ex.GetType().Name;
+            }
+
+            timer.Token.ThrowIfCancellationRequested();
+            if (_hooks.GamingActive() && assistantReleased is null)
+            {
+                Publish(timer, "skipped", "Gaming Mode started during idle release; no assistant release was confirmed.", freed);
+                return;
+            }
+
+            string media = freed ? "ComfyUI unloaded its cached models and stays warm."
+                : freeError is not null ? "ComfyUI cache release failed: " + freeError + "."
+                : "ComfyUI did not confirm cache release.";
             string assistant = assistantReleased switch
             {
                 true => " The media assistant was unloaded.",
+                false when assistantError is not null => " Media assistant release failed: " + assistantError + ".",
                 false => " The media assistant could not be safely unloaded.",
                 null => " No media assistant was resident."
             };
             string state = freed && assistantReleased != false ? "released"
-                : freed || assistantReleased == true ? "partially-released" : "not-released";
+                : freed || assistantReleased == true ? "partially-released"
+                : freeError is not null || assistantError is not null ? "failed" : "not-released";
             Publish(timer, state, media + assistant, freed, assistantReleased);
         }
         catch (OperationCanceledException) { }

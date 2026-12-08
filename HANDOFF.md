@@ -1,3 +1,8 @@
+## 2026-12-08 — Keep media idle cleanup independent and interruptible
+
+- The shared idle timer reports ComfyUI cache and dedicated assistant outcomes independently. A cache exception does not strand an eligible assistant; a later assistant exception does not erase confirmed cache release. Recheck cancellation and Gaming Mode between the two actions and never report an unconfirmed assistant stop.
+- Linux Release xUnit: 77 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Native Windows/RTX idle VRAM, Gaming transition and on-demand Chat reload remain NOT RUN.
+
 ## 2026-12-08 — Require matched workloads for served ComfyUI runtime updates
 
 - A served ComfyUI update requires two fresh finite measurements of the same observed model/graph, hardware and launch arguments. A missing, different or unattributed measurement defers without activating or deleting the staged build. Remove the build-only measurement cache. A target selection change during smoke is a deferral, not a bad package. The no-model binary-only path and the text-runtime policy are unchanged.

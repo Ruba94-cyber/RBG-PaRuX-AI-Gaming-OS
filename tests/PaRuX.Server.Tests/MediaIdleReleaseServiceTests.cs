@@ -14,6 +14,7 @@ public sealed class MediaIdleReleaseServiceTests
         public bool? AssistantResult;
         public bool Gaming;
         public Func<bool> FreeResult = () => true;
+        public Func<bool?>? ReleaseAssistant;
         public readonly MediaIdleReleaseService Service;
 
         public Rig()
@@ -21,7 +22,7 @@ public sealed class MediaIdleReleaseServiceTests
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
                 _ => { Interlocked.Increment(ref FreeCalls); return Task.FromResult(FreeResult()); },
-                _ => { Interlocked.Increment(ref AssistantCalls); return Task.FromResult(AssistantResult); },
+                _ => { Interlocked.Increment(ref AssistantCalls); return Task.FromResult(ReleaseAssistant is { } release ? release() : AssistantResult); },
                 ct => Coordinator.AcquireAsync("media-idle:release", ct),
                 (delay, ct) =>
                 {
@@ -150,6 +151,68 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal(1, rig.FreeCalls);
         Assert.Equal("failed", rig.Service.Snapshot().State);
         Assert.Contains(nameof(InvalidOperationException), rig.Service.Snapshot().Message);
+    }
+
+    [Fact]
+    public async Task A_cache_failure_does_not_prevent_releasing_the_dedicated_assistant()
+    {
+        var rig = new Rig { FreeResult = () => throw new InvalidOperationException(), AssistantResult = true };
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+
+        Assert.Equal(1, rig.AssistantCalls);
+        var status = rig.Service.Snapshot();
+        Assert.Equal("partially-released", status.State);
+        Assert.False(status.CachedModelsReleased);
+        Assert.True(status.AssistantUnloaded);
+    }
+
+    [Fact]
+    public async Task A_failed_assistant_release_keeps_the_confirmed_cache_result_visible()
+    {
+        var rig = new Rig { ReleaseAssistant = () => throw new InvalidOperationException() };
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+
+        var status = rig.Service.Snapshot();
+        Assert.Equal("partially-released", status.State);
+        Assert.True(status.CachedModelsReleased);
+        Assert.False(status.AssistantUnloaded);
+    }
+
+    [Fact]
+    public async Task Gaming_starting_during_cache_release_stops_the_idle_timer_before_the_assistant()
+    {
+        var rig = new Rig();
+        rig.FreeResult = () => { rig.Gaming = true; return true; };
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+
+        Assert.Equal(0, rig.AssistantCalls);
+        var status = rig.Service.Snapshot();
+        Assert.Equal("skipped", status.State);
+        Assert.True(status.CachedModelsReleased);
+        Assert.Null(status.AssistantUnloaded);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_timer_in_cache_release_does_not_start_assistant_cleanup()
+    {
+        var rig = new Rig();
+        rig.FreeResult = () => { rig.Service.CancelPending(); return true; };
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+
+        Assert.Equal(0, rig.AssistantCalls);
+        Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
     }
 
     [Fact]
