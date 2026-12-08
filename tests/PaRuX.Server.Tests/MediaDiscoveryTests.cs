@@ -1072,6 +1072,43 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Single(handler.Requests);
     }
 
+    [Theory]
+    [InlineData(true, false, "unexpected_tree_page")]
+    [InlineData(false, false, "incomplete_tree")]
+    [InlineData(false, true, "conflicting_tree_file")]
+    public async Task Tree_listing_refuses_a_moved_page_an_incomplete_listing_or_conflicting_file(
+        bool moved, bool conflict, string code)
+    {
+        int calls = 0;
+        var handler = new StubHandler(req =>
+        {
+            calls++;
+            Assert.Contains("/api/models/a/b/tree/", req.RequestUri!.AbsolutePath);
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("[{\"type\":\"file\",\"path\":\"weights.safetensors\",\"size\":" + (conflict ? calls : 1) + "}]")
+            };
+            string next = moved ? "https://huggingface.co/api/models/a/other/tree/" + Rev('a')
+                : req.RequestUri.AbsolutePath + "?recursive=true&cursor=" + calls;
+            response.Headers.TryAddWithoutValidation("Link", "<" + next + ">; rel=\"next\"");
+            return response;
+        });
+        var provider = new HuggingFaceMediaDiscoveryProvider(new HttpClient(handler), "https://huggingface.co");
+        var ex = await Assert.ThrowsAsync<MediaDiscoveryFetchException>(() => provider.ListFilesAsync("a/b", Rev('a'), default));
+        Assert.Equal(code, ex.Code);
+        Assert.Equal(moved ? 1 : conflict ? 2 : HuggingFaceMediaDiscoveryProvider.MaxTreePages, calls);
+    }
+
+    [Fact]
+    public void Tree_listing_accepts_modern_sha256_and_refuses_conflicting_hash_fields()
+    {
+        string file = "[{\"type\":\"file\",\"path\":\"weights.safetensors\",\"size\":1,\"lfs\":{\"sha256\":\"" + Sha('b') + "\"}}]";
+        Assert.Equal(Sha('b'), Assert.Single(HuggingFaceMediaDiscoveryProvider.ParseTree(file)).Sha256);
+        string conflicting = file.Replace("\"sha256\":", "\"oid\":\"" + Sha('c') + "\",\"sha256\":", StringComparison.Ordinal);
+        Assert.Equal("conflicting_tree_file", Assert.Throws<MediaDiscoveryFetchException>(() =>
+            HuggingFaceMediaDiscoveryProvider.ParseTree(conflicting)).Code);
+    }
+
     [Fact]
     public async Task Provider_search_sends_conditional_request_and_follows_the_next_link_with_a_page_cap()
     {

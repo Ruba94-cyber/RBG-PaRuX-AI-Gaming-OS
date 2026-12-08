@@ -110,16 +110,34 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
 
     public async Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct)
     {
-        string? url = _root + "/api/models/" + EscapePath(repoId) + "/tree/" + Uri.EscapeDataString(revision) + "?recursive=true&limit=1000";
-        var files = new List<MediaRepoFile>();
+        var route = new Uri(_root + "/api/models/" + EscapePath(repoId) + "/tree/" + Uri.EscapeDataString(revision));
+        string? url = route.AbsoluteUri + "?recursive=true&limit=1000";
+        var files = new Dictionary<string, MediaRepoFile>(StringComparer.Ordinal);
         for (int page = 0; page < MaxTreePages && url is not null; page++)
         {
-            using HttpResponseMessage response = await GetAsync(url, null, null, ct).ConfigureAwait(false);
+            using HttpResponseMessage response = await GetAsync(url, null, null, ct, SameTree).ConfigureAwait(false);
             EnsureSuccess(response);
-            files.AddRange(ParseTree(await ReadBoundedStringAsync(response, MaxJsonBytes, ct).ConfigureAwait(false)));
+            foreach (MediaRepoFile file in ParseTree(await ReadBoundedStringAsync(response, MaxJsonBytes, ct).ConfigureAwait(false)))
+            {
+                if (files.TryGetValue(file.Path, out MediaRepoFile? prior) && prior != file)
+                    throw new MediaDiscoveryFetchException("conflicting_tree_file", "The publisher returned different metadata for the same file.");
+                files[file.Path] = file;
+            }
             url = NextLink(response);
+            if (url != null)
+            {
+                if (!Uri.TryCreate(route, url, out Uri? next) || !SameTree(next))
+                    throw new MediaDiscoveryFetchException("unexpected_tree_page", "The publisher pagination points outside the selected repository revision.");
+                url = next.AbsoluteUri;
+            }
         }
-        return files;
+        if (url != null)
+            throw new MediaDiscoveryFetchException("incomplete_tree", "The complete publisher file listing exceeds this bounded discovery pass.");
+        return files.Values.ToArray();
+
+        bool SameTree(Uri candidate) => string.Equals(candidate.GetLeftPart(UriPartial.Authority), _root, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(candidate.AbsolutePath, route.AbsolutePath, StringComparison.Ordinal)
+            && string.IsNullOrEmpty(candidate.UserInfo) && string.IsNullOrEmpty(candidate.Fragment);
     }
 
     public async Task<string?> GetModelCardAsync(string repoId, string revision, CancellationToken ct)
@@ -180,12 +198,14 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         return buffer;
     }
 
-    private async Task<HttpResponseMessage> GetAsync(string url, string? ifNoneMatch, (long From, long To)? range, CancellationToken ct)
+    private async Task<HttpResponseMessage> GetAsync(string url, string? ifNoneMatch, (long From, long To)? range, CancellationToken ct,
+        Func<Uri, bool>? resourceAllowed = null)
     {
         for (int hop = 0; hop <= MaxRedirects; hop++)
         {
             Uri uri = new(url);
             if (!IsAllowedHost(uri)) throw new MediaDiscoveryFetchException("unsafe_redirect");
+            if (resourceAllowed != null && !resourceAllowed(uri)) throw new MediaDiscoveryFetchException("unexpected_tree_page");
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd("PaRuX/1.0");
             if (ifNoneMatch is not null) request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
@@ -326,14 +346,20 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
                 {
                     long lfsSize = Num(lfs, "size");
                     if (lfsSize > 0) size = lfsSize;
-                    string? oid = Text(lfs, "oid")?.ToLowerInvariant();
-                    if (oid is { Length: 64 } && oid.All(Uri.IsHexDigit)) sha = oid;
+                    string? oid = ValidLfsSha256(Text(lfs, "oid"));
+                    string? modern = ValidLfsSha256(Text(lfs, "sha256"));
+                    if (oid != null && modern != null && !string.Equals(oid, modern, StringComparison.Ordinal))
+                        throw new MediaDiscoveryFetchException("conflicting_tree_file", "The publisher returned different SHA-256 values for the same file.");
+                    sha = modern ?? oid;
                 }
                 if (size > 0) list.Add(new MediaRepoFile(path, size, sha));
             }
         }
         return list;
     }
+
+    private static string? ValidLfsSha256(string? candidate) =>
+        candidate is { Length: 64 } && candidate.All(Uri.IsHexDigit) ? candidate.ToLowerInvariant() : null;
 
     private static string? Text(JsonElement e, string name) =>
         e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

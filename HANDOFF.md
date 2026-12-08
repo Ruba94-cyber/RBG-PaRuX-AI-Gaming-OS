@@ -1,3 +1,8 @@
+## 2026-12-08 — Keep media file discovery inside the exact publisher revision
+
+- This commit (base `6b64a5f`) keeps every media tree page and redirect pinned to the same repository revision and refuses capped-but-incomplete listings, contradictory duplicate files and conflicting legacy OID/current SHA-256 metadata. It accepts both supported checksum fields and never treats a partial file tree as complete.
+- Linux Release xUnit: 119 passed, 0 failed, 3 opt-in public checks NOT RUN in the default pass. A separate public live smoke passed pinned tree size/hash and bounded Z-Image Turbo header inspection. Two C# sources parsed. No model was installed, and native RTX and Windows validation are NOT RUN.
+
 ## 2026-12-08 — Verify the publisher byte range before parsing a model header
 
 - This commit (base `c27a0cf`) requires each 206 model-header response to declare the exact requested offsets and the same total length as the published file listing. Wrong, missing and incomplete range evidence is refused before interpreting bytes. Discovery reads bounded header ranges only; this is not a full checkpoint download or inference result.
