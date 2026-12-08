@@ -1,3 +1,14 @@
+## 2026-12-08 — Distinguish the 3D worker deadline from Gaming cancellation
+
+- The image-to-3D endpoint now reports a worker deadline as a timeout instead of a Gaming conflict.
+  A cancelled caller remains cancelled. Per-run input and output share one private temporary folder,
+  with best-effort cleanup even if staging is interrupted.
+- The process-launch inventory initially failed on the existing storyboard encoder. Its actual
+  GamingChildGate and cleanup were reviewed and recorded without weakening the inventory checks.
+  The Linux Release xUnit rerun passed all 67 tests, including 7 plan contracts and 2 new cases that
+  start a bounded local process fixture. Native Windows termination, temporary-file cleanup and
+  actual depth inference remain NOT RUN.
+
 ## 2026-12-08 — Preserve an occupied background-removal model destination
 
 - Both setup paths refuse an existing unverified ONNX entry and explain that it was left unchanged.

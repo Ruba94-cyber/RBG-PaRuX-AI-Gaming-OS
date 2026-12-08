@@ -4703,6 +4703,10 @@ app.MapPost("/api/v1/threed/generate", async (ThreedGenerateRequest request, Thr
         return Results.BadRequest(new { error = exception.Message });
     }
     catch (UnavailableDuringGamingException gaming) { return GamingHardOff.Conflict(gaming); }
+    catch (TimeoutException exception)
+    {
+        return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status504GatewayTimeout);
+    }
     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
     {
         return Results.Conflict(new { error = "Gaming Mode activated; 3D generation was stopped." });

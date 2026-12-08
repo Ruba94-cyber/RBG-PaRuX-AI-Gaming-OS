@@ -94,6 +94,27 @@ public sealed class MediaModelChildEnvironmentTests
     }
 
     [LinuxOwnedMediaFact]
+    public async Task Threed_worker_deadline_is_not_reported_as_gaming_or_caller_cancellation()
+    {
+        string temporary = Path.Combine(Path.GetTempPath(), "parux-3d-deadline-test-" + Guid.NewGuid().ToString("N"));
+        var service = new ThreedService(new InternetSettingsService(temporary));
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => service.RunCapturedAsync(
+            "/bin/sleep", "30", CancellationToken.None, TimeSpan.FromMilliseconds(100), onlyLocalProbe: true));
+        Assert.Contains("did not finish in time", error.Message);
+    }
+
+    [LinuxOwnedMediaFact]
+    public async Task Threed_worker_observes_caller_cancellation_as_cancellation()
+    {
+        string temporary = Path.Combine(Path.GetTempPath(), "parux-3d-cancel-test-" + Guid.NewGuid().ToString("N"));
+        var service = new ThreedService(new InternetSettingsService(temporary));
+        using var caller = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RunCapturedAsync(
+            "/bin/sleep", "30", caller.Token, TimeSpan.FromSeconds(10), onlyLocalProbe: true));
+        Assert.Equal(caller.Token, error.CancellationToken);
+    }
+
+    [LinuxOwnedMediaFact]
     public async Task Revocation_stops_only_the_exact_network_admitted_child()
     {
         using IDisposable policy = ModelNetworkPolicy.OverrideForTests(false);

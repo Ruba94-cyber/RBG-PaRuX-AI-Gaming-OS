@@ -24,6 +24,7 @@ public sealed class ThreedService
 
     public async Task<ThreedEngineStatus> GetStatusAsync(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         string? lastError = File.Exists(LastErrorPath) ? await File.ReadAllTextAsync(LastErrorPath, ct) : null;
         if (!File.Exists(VenvPython)) return new ThreedEngineStatus { Installed = false, LastError = lastError };
         try
@@ -42,6 +43,14 @@ public sealed class ThreedService
                 CudaVerified = installed && cudaLine == "PARUX_CUDA:True",
                 LastError = installed ? null : lastError
             };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (TimeoutException ex)
+        {
+            return new ThreedEngineStatus { Installed = false, LastError = ex.Message };
         }
         catch
         {
@@ -110,11 +119,13 @@ public sealed class ThreedService
         extension = extension.ToLowerInvariant();
         if (extension is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp")) extension = ".png";
 
-        string imagePath = Path.Combine(Path.GetTempPath(), "parux-3d-src-" + Guid.NewGuid().ToString("N") + extension);
-        string outputPath = Path.Combine(Path.GetTempPath(), "parux-3d-out-" + Guid.NewGuid().ToString("N") + ".glb");
-        await File.WriteAllBytesAsync(imagePath, sourceBytes, ct);
+        ct.ThrowIfCancellationRequested();
+        DirectoryInfo work = Directory.CreateTempSubdirectory("parux-3d-");
         try
         {
+            string imagePath = Path.Combine(work.FullName, "source" + extension);
+            string outputPath = Path.Combine(work.FullName, "result.glb");
+            await File.WriteAllBytesAsync(imagePath, sourceBytes, ct);
             (int exitCode, string stdout, string stderr) = await RunCapturedAsync(VenvPython,
                 "\"" + ScriptPath + "\" \"" + imagePath + "\" \"" + outputPath + "\" " + request.Seed,
                 ct, TimeSpan.FromMinutes(4));
@@ -138,8 +149,8 @@ public sealed class ThreedService
         }
         finally
         {
-            try { File.Delete(imagePath); } catch { }
-            try { File.Delete(outputPath); } catch { }
+            try { work.Delete(recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -160,7 +171,7 @@ public sealed class ThreedService
         File.WriteAllText(ScriptPath, ScriptSource);
     }
 
-    private async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
+    internal async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
         string fileName, string arguments, CancellationToken ct, TimeSpan timeout,
         string? workingDirectory = null, Dictionary<string, string>? env = null, bool onlyLocalProbe = false)
     {
@@ -181,14 +192,17 @@ public sealed class ThreedService
         ChildProcessJob.Assign(process);
         Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
         Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(gaming.Token);
-        timeoutCts.CancelAfter(timeout);
-        try { await process.WaitForExitAsync(timeoutCts.Token); }
+        using var deadline = new CancellationTokenSource(timeout);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(gaming.Token, deadline.Token);
+        try { await process.WaitForExitAsync(wait.Token); }
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch { }
             gaming.ThrowIfGamingInterrupted();
-            if (!ct.IsCancellationRequested && scope.SwitchOff.IsCancellationRequested) throw InternetWasDisabled();
+            ct.ThrowIfCancellationRequested();
+            if (scope.SwitchOff.IsCancellationRequested) throw InternetWasDisabled();
+            if (deadline.IsCancellationRequested)
+                throw new TimeoutException("The 3D worker did not finish in time.");
             throw;
         }
         if (process.ExitCode != 0) gaming.ThrowIfGamingInterrupted();
