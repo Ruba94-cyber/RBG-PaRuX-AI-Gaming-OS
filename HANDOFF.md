@@ -1,3 +1,8 @@
+## 2026-12-08 — Inspect a local GLB directly from normal Chat
+
+- This commit (base `4ec61d6`) adds an explicit GLB picker that never attaches or sends the file. A bounded self-contained GLB uses the existing local decoder and an offline sampled wireframe with rotate, zoom, top view, reset and keyboard sliders. Network paths and linked assets are refused. This inspects geometry only: no textures, scene playback, geometry edit or original file replacement.
+- Linux Release xUnit: 73 passed, 0 failed, 0 skipped, including actual geometry projection changes, linked asset and malformed framing refusal, printable STL, export, UI source and release contracts. A standalone managed compile with implicit usings disabled had 0 warnings and 0 errors; a real synthetic triangle projected locally and linked assets were refused. Five C# sources and the changed XAML/project XML parsed. Native Windows file picker, WinUI and GPU/runtime acceptance are NOT RUN.
+
 ## 2026-12-08 — Isolate real desktop UI tests without clearing previous data
 
 - This commit (base `8e8b8a0`) replaces destructive resets in the real Chat/documents, printable STL and goal automation suites. The shared harness requires a marker for the exact provisioned fixture, rejects redirected directories and copied assets, and gives each run fresh separate app data and LocalAI state. Prior fixture data and runs are not deleted. The printable test searches only its own run output.

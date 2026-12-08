@@ -9,6 +9,8 @@ using Microsoft.Extensions.DependencyInjection;
 using PaRuX.Contracts;
 using Xunit;
 
+using PaRuX.Services;
+
 namespace PaRuX.Server.Tests;
 
 public sealed class ThreedExportAndTextTo3dTests : IDisposable
@@ -26,6 +28,51 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_tempRoot, recursive: true); } catch { }
+    }
+
+    [Fact]
+    public void Offline_viewport_uses_actual_glb_geometry_without_modifying_input()
+    {
+        byte[] source = BuildCubeGlb();
+        byte[] original = source.ToArray();
+        PrintableStlViewport preview = LocalGlbPreview.Read(source);
+        var first = new byte[96 * 72 * 4];
+        var rotated = new byte[first.Length];
+        preview.RenderInto(first, 96, 72, 0, 0, 1);
+        preview.RenderInto(rotated, 96, 72, 28, 35, 1);
+        Assert.Equal(12, preview.TriangleCount);
+        Assert.False(first.SequenceEqual(rotated));
+        Assert.Equal(original, source);
+    }
+
+    [Theory]
+    [InlineData("|\"uri\":\"https://invalid.example/model.bin\"", false)]
+    [InlineData("|\"uri\":\"geometry.bin\"", false)]
+    [InlineData("|\"uri\":\"data:application/octet-stream;base64,AAAA\"", false)]
+    [InlineData("|\"images\":[{\"uri\":\"texture.png\"}]", true)]
+    public void Offline_viewport_refuses_external_or_uri_buffers_before_parsing(string injection, bool root)
+    {
+        byte[] source = BuildCubeGlb();
+        int n = (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
+        string json = System.Text.Encoding.UTF8.GetString(source, 20, n).TrimEnd();
+        if (root) json = json[..^1] + injection.Replace('|', ',') + "}";
+        else json = json.Replace("\"buffers\":[{", "\"buffers\":[{" + injection[1..] + ",", StringComparison.Ordinal);
+        byte[] newJson = System.Text.Encoding.UTF8.GetBytes(json.PadRight((json.Length + 3) & ~3));
+        byte[] revised = new byte[source.Length - n + newJson.Length];
+        source.AsSpan(0, 20).CopyTo(revised);
+        BinaryPrimitives.WriteUInt32LittleEndian(revised.AsSpan(8), (uint)revised.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(revised.AsSpan(12), (uint)newJson.Length);
+        newJson.CopyTo(revised.AsSpan(20));
+        source.AsSpan(20 + n).CopyTo(revised.AsSpan(20 + newJson.Length));
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(revised));
+    }
+
+    [Fact]
+    public void Offline_viewport_refuses_wrong_envelope_and_oversized_input()
+    {
+        byte[] source = BuildCubeGlb();
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source.Concat(new byte[4]).ToArray()));
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(new byte[LocalGlbPreview.MaximumBytes + 1]));
     }
 
     // ---- Minimal valid GLB builder for deterministic unit tests ----

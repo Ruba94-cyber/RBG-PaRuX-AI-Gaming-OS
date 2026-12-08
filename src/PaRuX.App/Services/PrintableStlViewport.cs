@@ -63,6 +63,41 @@ internal sealed class PrintableStlViewport
         static bool InBounds(float value) => float.IsFinite(value) && Math.Abs(value) <= 400;
     }
 
+    internal static PrintableStlViewport FromGlbMesh(ReadOnlySpan<Vector3> positions, ReadOnlySpan<int> indices)
+    {
+        if (positions.IsEmpty || indices.Length < 3 || indices.Length % 3 != 0)
+            throw new InvalidDataException("A GLB preview requires complete triangles.");
+        Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        foreach (Vector3 v in positions)
+        {
+            if (!float.IsFinite(v.X) || !float.IsFinite(v.Y) || !float.IsFinite(v.Z)
+                || Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z))) > 1e15f)
+                throw new InvalidDataException("GLB coordinates exceed the preview range.");
+            Vector3 point = ToZUp(v);
+            min = Vector3.Min(min, point); max = Vector3.Max(max, point);
+        }
+        Vector3 size = max - min;
+        float span = Math.Max(size.X, Math.Max(size.Y, size.Z));
+        if (span < 1e-10f) throw new InvalidDataException("The GLB geometry has no visible extent.");
+        int count = indices.Length / 3, take = Math.Min(count, MaximumPreviewTriangles);
+        var points = new Vector3[take * 3];
+        int target = 0;
+        for (int i = 0; i < count; i++)
+        {
+            bool sample = (long)i * take / count != (long)(i + 1) * take / count;
+            for (int j = 0; j < 3; j++)
+            {
+                int index = indices[3 * i + j];
+                if ((uint)index >= (uint)positions.Length)
+                    throw new InvalidDataException("The GLB triangle references a missing vertex.");
+                if (sample) points[target++] = ToZUp(positions[index]);
+            }
+        }
+        return new PrintableStlViewport(points, min, max, count);
+
+        static Vector3 ToZUp(Vector3 point) => new(point.X, -point.Z, point.Y);
+    }
+
     internal static bool MatchesReceipt(string? expected, string actual) =>
         expected is { Length: 64 } && string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
 

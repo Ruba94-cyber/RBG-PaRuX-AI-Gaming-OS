@@ -547,6 +547,21 @@
                             <FontIcon Glyph="&#xE723;" FontSize="15" />
                         </Button>
                         <Button
+                            AutomationProperties.AutomationId="Chat_InspectGlb_Button"
+                            AutomationProperties.Name="Inspect local GLB"
+                            loc:Loc.ItName="Esamina GLB locale"
+                            Click="PreviewLocalGlb_Click"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                            VerticalAlignment="Bottom"
+                            Height="36" Width="36" Padding="0"
+                            ToolTipService.ToolTip="Inspect a local GLB without attaching or sending it"
+                            loc:Loc.ItToolTip="Esamina un GLB locale senza allegarlo o inviarlo">
+                            <FontIcon Glyph="&#xE7B8;" FontSize="15" />
+                        </Button>
+                        <Button
                             x:Name="AttachAudioButton"
                             AutomationProperties.AutomationId="Chat_Audio_Attach_Button"
                             AutomationProperties.Name="Attach audio" loc:Loc.ItName="Allega audio"
