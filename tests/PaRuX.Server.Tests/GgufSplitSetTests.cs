@@ -236,6 +236,63 @@ public sealed class GgufSplitSetTests
         Assert.False(File.Exists(Path.Combine(library.Root, "partial-00002-of-00003.gguf")));
     }
 
+    [Theory]
+    [InlineData("current")]
+    [InlineData("digest-conflict")]
+    [InlineData("length-conflict")]
+    [InlineData("wrong-repository")]
+    public async Task Publisher_plan_uses_current_lfs_sha256_and_refuses_inconsistent_evidence(string mode)
+    {
+        using var library = new IsolatedLibrary();
+        const string model = "Qwen3-8B-Q4_K_M.gguf";
+        byte[] body = Enumerable.Repeat((byte)19, 64).ToArray();
+        string sha256 = Sha(body);
+        string listing = JsonSerializer.Serialize(new
+        {
+            id = mode == "wrong-repository" ? "acme/unrelated" : "acme/split",
+            sha = Revision,
+            siblings = new[]
+            {
+                new
+                {
+                    rfilename = model, size = body.Length,
+                    lfs = new
+                    {
+                        sha256, oid = mode == "digest-conflict" ? new string('b', 64) : null,
+                        size = mode == "length-conflict" ? body.Length + 1 : body.Length
+                    }
+                }
+            }
+        });
+        int transferAttempts = 0;
+        var handler = new FakeHandler();
+        handler.OnSend = (request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.StartsWith("/api/models/", StringComparison.Ordinal))
+                return Task.FromResult(Json(listing));
+            transferAttempts++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        };
+        var service = NewService(handler);
+
+        if (mode == "current")
+        {
+            ModelDownloadPlan plan = await service.PlanModelDownloadAsync("acme/split", "Q4_K_M", CancellationToken.None);
+            Assert.True(plan.Complete);
+            ModelDownloadPlanFile part = Assert.Single(plan.Parts);
+            Assert.Equal(sha256, part.Sha256);
+            Assert.Equal(body.Length, part.SizeBytes);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => service.StartModelDownloadPlanAsync(
+                "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision));
+            Assert.Empty(service.List());
+        }
+
+        Assert.Equal(0, transferAttempts);
+    }
+
     [Fact]
     public async Task Plan_reads_the_listing_and_start_refuses_an_incomplete_set_before_any_transfer()
     {

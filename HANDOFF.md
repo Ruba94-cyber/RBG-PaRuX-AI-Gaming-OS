@@ -1,3 +1,8 @@
+## 2026-12-08 — Preserve publisher LFS SHA-256 through verified GGUF plans
+
+- This commit (base `685202a`) carries the current Hugging Face LFS `sha256` into every reviewed GGUF plan member, while still accepting the legacy `oid`. It refuses a different repository identity and makes conflicting digest or length evidence unusable without silently choosing another file. Existing complete-set, immutable revision, publisher checksum and licence checks remain required before any transfer.
+- Linux Release xUnit final suite: 59 passed, 0 failed, 0 skipped. The exact current-format pin and conflicting digest, size and repository cases use synthetic metadata; negative cases make no transfer. Native Model Hub download, actual public weights in the reference PC library and runtime loading remain NOT RUN.
+
 ## 2026-12-08 — Use publisher-pinned model discovery at first setup
 
 - This commit (base `b6ed996`) makes production first-model advice use the latest unambiguous active publisher revision with a Standard GGUF, positive size, a valid SHA-256 and declared permissive licence. Installed choices stay local. The old seeds may appear as first-offline examples, never as the recommended download. Automatic setup does not look up files offline; an explicit onboarding button refreshes public metadata without downloading models. Normal manual browsing remains available.

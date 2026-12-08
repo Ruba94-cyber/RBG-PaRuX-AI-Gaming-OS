@@ -943,15 +943,31 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         string safeRepoId = repoParts[0] + "/" + repoParts[1];
 
         HfModelDetail? detail = await FetchHfModelDetailAsync(safeRepoId, ct);
+        if (detail != null && !string.Equals(detail.Id, safeRepoId, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The publisher listing did not identify the requested repository.");
         string? revision = ModelRevisionIdentity.Normalize(detail?.Sha);
         IEnumerable<GgufSplitSetGrouper.Entry> entries = (detail?.Siblings ?? new List<HfSibling>())
             .Where(s => s.RFilename.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
-            .Select(s => new GgufSplitSetGrouper.Entry(
-                s.RFilename.Replace('\\', '/'),
-                s.Size ?? s.Lfs?.Size ?? 0,
-                ModelDiscoveryIdentity.NormalizeSha256(s.Lfs?.Oid)));
+            .Select(ReadPublisherPlanEntry);
         return ModelDownloadPlanner.Plan(safeRepoId, revision, entries, quantization,
             setName: setName, directory: directory, partCount: partCount);
+    }
+
+    private static GgufSplitSetGrouper.Entry ReadPublisherPlanEntry(HfSibling file)
+    {
+        HfLfs? lfs = file.Lfs;
+        string? hash = ModelDiscoveryIdentity.NormalizeSha256(lfs?.Sha256);
+        string? oid = ModelDiscoveryIdentity.NormalizeSha256(lfs?.Oid);
+        long? lfsSize = lfs?.Size;
+        long size = file.Size ?? lfsSize ?? 0;
+        // A contradictory field never becomes a usable pin. Leave the file in the
+        // read-only plan so an exact path cannot silently fall back to another entry.
+        if (lfs?.Sha256 != null && hash == null || lfs?.Oid != null && oid == null
+            || hash != null && oid != null && hash != oid
+            || file.Size.HasValue && lfsSize.HasValue && file.Size != lfsSize
+            || size <= 0)
+            return new GgufSplitSetGrouper.Entry(file.RFilename.Replace('\\', '/'), 0, null);
+        return new GgufSplitSetGrouper.Entry(file.RFilename.Replace('\\', '/'), size, hash ?? oid);
     }
 
     /// <summary>
@@ -3354,7 +3370,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private sealed class HfLfs
     {
         [JsonPropertyName("size")] public long? Size { get; set; }
-        /// <summary>The LFS object id, which for Hugging Face is the file's SHA-256 in hex.</summary>
+        [JsonPropertyName("sha256")] public string? Sha256 { get; set; }
+        /// <summary>Legacy LFS object id, also a SHA-256 digest when supplied.</summary>
         [JsonPropertyName("oid")] public string? Oid { get; set; }
     }
 
