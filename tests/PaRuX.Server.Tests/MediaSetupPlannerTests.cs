@@ -308,7 +308,7 @@ public sealed class MediaSetupPlannerTests
     [Fact]
     public void Music_plan_needs_comfyui_and_the_pinned_music_checkpoint_but_not_the_prompt_assistant()
     {
-        MediaSetupPlan clean = MediaSetupPlanner.PlanMusic(comfyInstalled: false, musicModelInstalled: false);
+        MediaSetupPlan clean = MediaSetupPlanner.PlanMusic(comfyInstalled: false, MusicCheckpointInventory.Missing);
         Assert.Equal(new[] { "comfyui", "music-model" }, clean.Steps.Select(s => s.Id));
         MediaSetupStep model = clean.Steps.Single(s => s.Id == "music-model");
         Assert.Equal(MediaSetupStepState.Pending, model.State);
@@ -317,8 +317,8 @@ public sealed class MediaSetupPlannerTests
         Assert.Matches("^[0-9a-f]{64}$", model.Sha256 ?? string.Empty);
         Assert.Matches("^[0-9a-f]{40}$", model.Revision ?? string.Empty);
 
-        Assert.False(MediaSetupPlanner.PlanMusic(true, false).Ready);
-        Assert.True(MediaSetupPlanner.PlanMusic(true, true).Ready);
+        Assert.False(MediaSetupPlanner.PlanMusic(true, MusicCheckpointInventory.Missing).Ready);
+        Assert.True(MediaSetupPlanner.PlanMusic(true, MusicCheckpointInventory.ExpectedSize).Ready);
         Assert.Equal("music", MediaSetupService.NormalizeType("music"));
     }
 

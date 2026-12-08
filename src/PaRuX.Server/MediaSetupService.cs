@@ -107,12 +107,12 @@ public sealed class MediaSetupService
         if (type == "music")
         {
             bool comfy = File.Exists(LocalAiPaths.ComfyMain) && File.Exists(LocalAiPaths.ComfyPython);
-            bool installed = File.Exists(MusicService.CheckpointPath);
-            if (!discover) return MediaSetupPlanner.PlanMusic(comfy, installed);
+            MusicCheckpointInventory checkpoint = MusicService.InspectCheckpoint(MusicService.CheckpointPath, MusicWorkflow.CheckpointBytes);
+            if (!discover) return MediaSetupPlanner.PlanMusic(comfy, checkpoint);
             MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
             bool usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: _internet.GetEnabled);
             var (hardware, _, _) = MediaCatalogueLive.DetectHardware();
-            return MediaSetupPlanner.PlanGuidedMusic(comfy, installed, hardware, snapshot.ReviewedMusic,
+            return MediaSetupPlanner.PlanGuidedMusic(comfy, checkpoint, hardware, snapshot.ReviewedMusic,
                 snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable);
         }
         if (type != "speech") return CurrentPlan(type, discover);

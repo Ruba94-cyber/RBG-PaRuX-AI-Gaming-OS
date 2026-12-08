@@ -36,6 +36,30 @@ public sealed class MusicWorkflowTests
     }
 
     [Fact]
+    public void Checkpoint_inventory_distinguishes_absent_and_wrong_size_without_altering_existing_files()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-music-inventory-");
+        try
+        {
+            string path = Path.Combine(temp.FullName, MusicWorkflow.CheckpointFileName);
+            Assert.Equal(MusicCheckpointInventory.Missing, MusicService.InspectCheckpoint(path, 3));
+            byte[] original = [1, 2, 3];
+            File.WriteAllBytes(path, original);
+            Assert.Equal(MusicCheckpointInventory.ExpectedSize, MusicService.InspectCheckpoint(path, 3));
+            Assert.Equal(MusicCheckpointInventory.Unusable, MusicService.InspectCheckpoint(path, 4));
+            Assert.Equal(MusicCheckpointInventory.Unusable, MusicService.InspectCheckpoint(temp.FullName, 3));
+            Assert.Equal(original, File.ReadAllBytes(path));
+            if (!OperatingSystem.IsWindows())
+            {
+                string link = Path.Combine(temp.FullName, "linked.safetensors");
+                File.CreateSymbolicLink(link, path);
+                Assert.Equal(MusicCheckpointInventory.Unusable, MusicService.InspectCheckpoint(link, 3));
+            }
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void Every_link_points_at_an_existing_node()
     {
         JsonObject workflow = MusicWorkflow.Build(new MusicGenerateRequest { Prompt = "x" }, 1, MusicWorkflow.CheckpointFileName);

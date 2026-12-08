@@ -1,3 +1,12 @@
+## 2026-12-08 — Refuse a wrong-sized or non-local music checkpoint
+
+- Music setup and song generation distinguish a missing checkpoint from an existing unusable file.
+  A partial file, directory, link or offline placeholder does not make setup ready or admit generation.
+  Setup does not offer a replacement transfer over the existing entry. No existing file is changed.
+  Inventory is size and local metadata only; download placement still verifies the full pinned SHA-256.
+- Linux Release xUnit: 110 passed, zero failures or skips, including 7 plan contracts and 2 new cases
+  covering local files, a link and the guided offer. Native Windows setup and local music inference remain NOT RUN.
+
 ## 2026-12-08 — Clear an affected Model Hub speed hint after evaluation
 
 - The accepted terminal status for the same candidate and matching speed workload clears the displayed

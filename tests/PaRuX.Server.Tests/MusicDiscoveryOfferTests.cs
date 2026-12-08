@@ -37,7 +37,7 @@ public sealed class MusicDiscoveryOfferTests
     public void Guide_binds_exact_current_revision_and_hardware_without_switching_the_installed_model()
     {
         var item = MusicDiscoveryOffer.FromListing(Repo(), new[] { File() }, Now)!;
-        var listed = MediaSetupPlanner.PlanGuidedMusic(true, false, ReferencePc, item, Now, usable: true);
+        var listed = MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.Missing, ReferencePc, item, Now, usable: true);
         MediaSetupStep step = Assert.Single(listed.Steps.Where(s => s.State == MediaSetupStepState.Pending));
         Assert.Equal("music-model", step.Id);
         Assert.True(step.IsDiscovered);
@@ -48,26 +48,39 @@ public sealed class MusicDiscoveryOfferTests
         Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(listed, "music"));
         var changed = MusicDiscoveryOffer.FromListing(Repo(revision: new string('b', 40)), new[] { File() }, Now)!;
         Assert.NotEqual(MediaSetupPlanner.CheckpointOfferToken(listed, "music"), MediaSetupPlanner.CheckpointOfferToken(
-            MediaSetupPlanner.PlanGuidedMusic(true, false, ReferencePc, changed, Now, usable: true), "music"));
+            MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.Missing, ReferencePc, changed, Now, usable: true), "music"));
         Assert.Null(MediaSetupPlanner.CheckpointOfferToken(
-            MediaSetupPlanner.PlanGuidedMusic(true, false, new MediaHardware(null, null), item, Now, usable: true), "music"));
+            MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.Missing, new MediaHardware(null, null), item, Now, usable: true), "music"));
         Assert.Null(MediaSetupPlanner.CheckpointOfferToken(
-            MediaSetupPlanner.PlanGuidedMusic(true, false, new MediaHardware(4L << 30, 16L << 30), item, Now, usable: true), "music"));
-        Assert.True(MediaSetupPlanner.PlanGuidedMusic(true, true, ReferencePc, changed, Now, usable: true).Ready);
+            MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.Missing, new MediaHardware(4L << 30, 16L << 30), item, Now, usable: true), "music"));
+        Assert.True(MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.ExpectedSize, ReferencePc, changed, Now, usable: true).Ready);
+    }
+
+    [Fact]
+    public void Unusable_installed_checkpoint_blocks_even_a_fresh_matching_online_offer()
+    {
+        var item = MusicDiscoveryOffer.FromListing(Repo(), new[] { File() }, Now)!;
+        var plan = MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.Unusable, ReferencePc, item, Now, usable: true);
+        MediaSetupStep step = Assert.Single(plan.Steps.Where(step => step.Id == MediaSetupPlanner.MusicStepId));
+        Assert.False(plan.Ready);
+        Assert.Equal(MediaSetupStepState.Blocked, step.State);
+        Assert.Contains("left unchanged", step.Detail);
+        Assert.Null(step.DownloadUrl);
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(plan, "music"));
     }
 
     [Fact]
     public void Past_listing_is_dated_history_only_and_never_used_as_a_download_offer()
     {
         var previous = MusicDiscoveryOffer.FromListing(Repo(), new[] { File() }, Now)!;
-        var offline = MediaSetupPlanner.PlanGuidedMusic(false, false, ReferencePc, previous, Now, usable: false);
+        var offline = MediaSetupPlanner.PlanGuidedMusic(false, MusicCheckpointInventory.Missing, ReferencePc, previous, Now, usable: false);
         Assert.Equal(Now, offline.DiscoveryLastSuccessUtc);
         Assert.Equal(MusicWorkflow.CheckpointFileName, offline.HistoricalCheckpointName);
         Assert.Null(MediaSetupPlanner.CheckpointOfferToken(offline, "music"));
 
-        var absentOnLatest = MediaSetupPlanner.PlanGuidedMusic(false, false, ReferencePc, previous, Now.AddHours(1), usable: true);
+        var absentOnLatest = MediaSetupPlanner.PlanGuidedMusic(false, MusicCheckpointInventory.Missing, ReferencePc, previous, Now.AddHours(1), usable: true);
         Assert.Equal(MusicWorkflow.CheckpointFileName, absentOnLatest.HistoricalCheckpointName);
         Assert.Null(MediaSetupPlanner.CheckpointOfferToken(absentOnLatest, "music"));
-        Assert.Null(MediaSetupPlanner.PlanGuidedMusic(false, false, ReferencePc, null, null, usable: false).HistoricalCheckpointName);
+        Assert.Null(MediaSetupPlanner.PlanGuidedMusic(false, MusicCheckpointInventory.Missing, ReferencePc, null, null, usable: false).HistoricalCheckpointName);
     }
 }

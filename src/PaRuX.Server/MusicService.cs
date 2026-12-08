@@ -5,6 +5,8 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
+internal enum MusicCheckpointInventory { Missing, ExpectedSize, Unusable }
+
 /// <summary>
 /// Local music generation: ACE-Step 1.5 turbo in the PaRuX-managed ComfyUI. It takes the exclusive GPU lease like every other media job,
 /// starts the managed media runtime, submits <see cref="MusicWorkflow"/>, waits for the saved FLAC and returns it as a <see cref="MediaAsset"/>.
@@ -28,13 +30,33 @@ public sealed class MusicService
 
     internal static string CheckpointPath => Path.Combine(LocalAiPaths.ComfyApp, "models", "checkpoints", MusicWorkflow.CheckpointFileName);
 
+    // Frequent setup/status reads are metadata only. Download placement still verifies the full SHA-256.
+    internal static MusicCheckpointInventory InspectCheckpoint(string path, long expectedBytes)
+    {
+        try
+        {
+            const FileAttributes notLocal = FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline
+                | (FileAttributes)0x40000 | (FileAttributes)0x400000;
+            if ((File.GetAttributes(path) & notLocal) != 0) return MusicCheckpointInventory.Unusable;
+            return expectedBytes > 0 && new FileInfo(path).Length == expectedBytes
+                ? MusicCheckpointInventory.ExpectedSize : MusicCheckpointInventory.Unusable;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        { return MusicCheckpointInventory.Missing; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { return MusicCheckpointInventory.Unusable; }
+    }
+
     public async Task<MediaAsset> GenerateAsync(MusicGenerateRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         long seed = request.Seed >= 0 ? request.Seed : Random.Shared.NextInt64(0, int.MaxValue);
         // Validates the request (empty prompt, bounds) before any GPU work or process start.
         JsonObject workflow = MusicWorkflow.Build(request, seed, MusicWorkflow.CheckpointFileName);
-        if (!File.Exists(CheckpointPath))
+        MusicCheckpointInventory checkpoint = InspectCheckpoint(CheckpointPath, MusicWorkflow.CheckpointBytes);
+        if (checkpoint == MusicCheckpointInventory.Unusable)
+            throw new InvalidOperationException("The existing music checkpoint is not a local file of the expected size. It was left unchanged.");
+        if (checkpoint == MusicCheckpointInventory.Missing)
             throw new InvalidOperationException("Music is not set up yet: the ACE-Step model is missing. Use \"Set up music\" in Create > Music.");
         if (_runtime.GamingMode) throw new InvalidOperationException("Gaming Mode is active, so music generation is unavailable.");
 

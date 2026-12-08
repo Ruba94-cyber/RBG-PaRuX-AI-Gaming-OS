@@ -87,26 +87,33 @@ internal static class MediaSetupPlanner
     internal const string MusicStepId = "music-model";
 
     /// <summary>Music (ACE-Step 1.5) runs in ComfyUI: the engine plus one pinned all-in-one checkpoint. No prompt assistant is needed.</summary>
-    internal static MediaSetupPlan PlanMusic(bool comfyInstalled, bool musicModelInstalled) => new(new[]
+    internal static MediaSetupPlan PlanMusic(bool comfyInstalled, MusicCheckpointInventory checkpoint) => new(new[]
     {
         comfyInstalled
             ? new MediaSetupStep(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Done, 0, "Installed.", License: ComfyLicense)
             : new MediaSetupStep(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Pending, ComfyApproxBytes,
                 "PaRuX installs the official portable ComfyUI build with CUDA PyTorch.", License: ComfyLicense),
-        musicModelInstalled
-            ? new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Done, 0, "Installed.",
-                MusicWorkflow.CheckpointFileName, License: MusicWorkflow.License)
-            : new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Pending, MusicWorkflow.CheckpointBytes,
+        checkpoint switch
+        {
+            MusicCheckpointInventory.ExpectedSize => new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)",
+                MediaSetupStepState.Done, 0, "Local file present at the expected size; inventory does not recheck its SHA-256.",
+                MusicWorkflow.CheckpointFileName, License: MusicWorkflow.License),
+            MusicCheckpointInventory.Missing => new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)",
+                MediaSetupStepState.Pending, MusicWorkflow.CheckpointBytes,
                 "One checksum-verified all-in-one checkpoint that writes full songs with vocals and instruments on this PC.",
                 MusicWorkflow.CheckpointFileName, MusicWorkflow.Repository, null, MusicWorkflow.Revision, MusicWorkflow.License,
-                MusicWorkflow.CheckpointSha256)
+                MusicWorkflow.CheckpointSha256),
+            _ => new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Blocked, 0,
+                "The existing music checkpoint is not a local file of the expected size. It was left unchanged.",
+                MusicWorkflow.CheckpointFileName, License: MusicWorkflow.License)
+        }
     });
 
-    internal static MediaSetupPlan PlanGuidedMusic(bool comfyInstalled, bool musicModelInstalled, MediaHardware hardware,
+    internal static MediaSetupPlan PlanGuidedMusic(bool comfyInstalled, MusicCheckpointInventory checkpoint, MediaHardware hardware,
         MediaDiscoveredCandidate? candidate, DateTime? lastSuccess, bool usable)
     {
-        MediaSetupPlan seed = PlanMusic(comfyInstalled, musicModelInstalled);
-        if (musicModelInstalled) return seed with { DiscoveryLastSuccessUtc = lastSuccess };
+        MediaSetupPlan seed = PlanMusic(comfyInstalled, checkpoint);
+        if (checkpoint != MusicCheckpointInventory.Missing) return seed with { DiscoveryLastSuccessUtc = lastSuccess };
         bool listed = candidate is not null && MusicDiscoveryOffer.IsEligible(candidate)
             && lastSuccess is { } success && candidate.LastSeenUtc <= success;
         bool current = listed && usable && candidate!.LastSeenUtc == lastSuccess;
