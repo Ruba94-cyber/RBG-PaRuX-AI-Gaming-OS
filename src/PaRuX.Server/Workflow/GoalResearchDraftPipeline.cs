@@ -68,7 +68,7 @@ internal sealed class GoalResearchDraftPipeline
         Task<GoalResearchStageOutput?>> runStage) => _runStage = runStage;
 
     internal async Task<GoalResearchDraftResult> RunAsync(GoalResearchDraftRecipe recipe,
-        GoalResearchBatchResult collection, CancellationToken ct, Action? checkAdmission = null)
+        GoalResearchBatchResult collection, DateTimeOffset draftStartedUtc, CancellationToken ct, Action? checkAdmission = null)
     {
         ct.ThrowIfCancellationRequested();
         if (recipe.Version != GoalResearchDraftRecipe.CurrentVersion
@@ -79,14 +79,16 @@ internal sealed class GoalResearchDraftPipeline
         // Copy immutable receipt rows before awaiting any model. The same 1-based
         // source index refers to the same excerpt when the quote is read back.
         var pages = collection.Pages.ToArray();
-        if (pages.Length == 0) return new(GoalResearchDraftOutcome.NoEvidence);
+        if (pages.Length == 0 || draftStartedUtc < DateTimeOffset.UnixEpoch)
+            return new(GoalResearchDraftOutcome.NoEvidence);
         if (pages.Length > GoalResearchBatch.MaximumPages || pages.Any(page => page is null
             || !Text(page.Excerpt, 1, GoalResearchPageTransport.MaximumExcerptCharacters)))
             return new(GoalResearchDraftOutcome.RejectedOutput);
         // Old and undated pages remain readable in the collection but are not evidence
         // for a new draft. Preserve original source indexes after filtering.
+        var earliest = draftStartedUtc - PublicationWindow;
         var recent = pages.Select((page, index) => (Page: page, SourceIndex: index + 1))
-            .Where(item => HasRecentPublication(item.Page)).ToArray();
+            .Where(item => HasRecentPublication(item.Page, draftStartedUtc, earliest)).ToArray();
         if (recent.Length == 0) return new(GoalResearchDraftOutcome.NoEvidence);
         var passages = Passages(recent);
         if (passages.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
@@ -163,15 +165,12 @@ internal sealed class GoalResearchDraftPipeline
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    // Exact substrings of each excerpt, 20 to 240 characters, shared fairly between sources and interleaved so that
-    // a pick of neighbouring numbers still spans several sources.
-    private static bool HasRecentPublication(GoalResearchPage page)
+    private static bool HasRecentPublication(GoalResearchPage page, DateTimeOffset draftStartedUtc, DateTimeOffset earliest)
     {
         if (page.DeclaredPublication is not { } publication
-            || page.RetrievedUtc < DateTimeOffset.UnixEpoch
+            || page.RetrievedUtc < DateTimeOffset.UnixEpoch || page.RetrievedUtc > draftStartedUtc
             || GoalResearchPublicationMetadata.Parse(publication.Value, page.RetrievedUtc) != publication)
             return false;
-        DateTimeOffset earliest = page.RetrievedUtc - PublicationWindow;
         if (publication.Precision == "date")
         {
             // A date has no known time of day. If only part of that day is
@@ -186,6 +185,8 @@ internal sealed class GoalResearchDraftPipeline
                 DateTimeStyles.None, out var instant) && instant >= earliest;
     }
 
+    // Exact substrings of each excerpt, 20 to 240 characters, shared fairly between sources and interleaved so that
+    // a pick of neighbouring numbers still spans several sources.
     private static IReadOnlyList<GoalResearchDraftQuote> Passages((GoalResearchPage Page, int SourceIndex)[] pages)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

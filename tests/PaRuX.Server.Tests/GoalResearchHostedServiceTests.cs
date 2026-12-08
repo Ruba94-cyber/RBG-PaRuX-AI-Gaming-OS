@@ -251,6 +251,30 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         return approval.Revision;
     }
 
+    [Fact]
+    public async Task Scheduled_draft_keeps_collection_but_does_not_dispatch_expired_evidence()
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        var pipeline = new GoalResearchDraftPipeline((_, _, _, _, _) =>
+            throw new InvalidOperationException("Expired evidence must not reach a model."));
+        using var host = Host((_, _, _) => Task.FromResult(Leads()), (request, _) =>
+        {
+            var retrieved = _clock.Now;
+            var publication = GoalResearchPublicationMetadata.Parse(
+                retrieved.AddDays(-30).UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), retrieved);
+            Assert.NotNull(publication);
+            _clock.Now = retrieved.AddMinutes(1);
+            return Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, retrieved, publication));
+        }, drafts: pipeline);
+
+        await host.TickAsync(default);
+        var collection = Schedules.Read(revision)!.LastCollection!;
+        Assert.Equal(Passage, Assert.Single(collection.Result.Pages).Excerpt);
+        Assert.Equal(GoalResearchDraftOutcome.NoEvidence, collection.DraftResult!.Outcome);
+        Assert.Null(collection.DraftResult.Draft);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

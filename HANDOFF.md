@@ -1,3 +1,12 @@
+## 2026-12-08 — Validate source recency at goal draft start
+
+- Scheduled drafts snapshot the host clock immediately before the evidence stages. The 30-day publication window
+  ends at that point, not at each page's retrieval. Publication metadata still has to be valid at retrieval, and
+  future-dated retrieval receipts are excluded. Rows outside the window remain in the collection; source indexes
+  remain unchanged and no model is called when none qualifies. Previously saved drafts are unchanged.
+- The owner confirmed Windows-first sequencing; Linux/Proxmox remains plan-only until Windows acceptance.
+- Linux Release xUnit: 178 passed, 0 failed, 0 skipped, including all 7 release-status contracts and both added cutoff tests. Live Windows editor, live web sources, physical Gaming pause and per-step model routing remain NOT RUN.
+
 ## 2026-12-08 — Scope a Linux x64 / Proxmox headless pilot
 
 - The canonical plan now distinguishes a CPU-first Debian VM, a later unprivileged CPU-only LXC, and separately

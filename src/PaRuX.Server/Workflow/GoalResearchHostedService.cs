@@ -121,7 +121,8 @@ internal sealed class GoalResearchHostedService : BackgroundService
             // Keep the exact claim and the same Stop/Gaming/Internet/host gates
             // while extending the budget for two bounded local steps.
             cancellation.CancelAfter(TimeSpan.FromMinutes(12));
-            var draft = await _drafts!.RunAsync(recipe, result, ct, () => CheckAvailable(run, cancellation)).ConfigureAwait(false);
+            var draft = await _drafts!.RunAsync(recipe, result, _clock.GetUtcNow(), ct,
+                () => CheckAvailable(run, cancellation)).ConfigureAwait(false);
             CheckAvailable(run, cancellation);
             if (!recipe.IsSocial && _design is not null && draft.Draft is { } body && GoalResearchObjects.Wanted(recipe.PrivateGoal))
             {

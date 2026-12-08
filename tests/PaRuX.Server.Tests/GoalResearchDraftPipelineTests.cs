@@ -32,7 +32,7 @@ public sealed class GoalResearchDraftPipelineTests
                 : new(ValidIdea, "reasoning.gguf", "standard", true));
         });
 
-        var result = await pipeline.RunAsync(Recipe, Collection, default);
+        var result = await pipeline.RunAsync(Recipe, Collection, Retrieval, default);
         Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
         Assert.Equal(2, calls.Count);
         Assert.Equal(GoalResearchStage.ExtractEvidence, calls[0].Stage);
@@ -72,14 +72,42 @@ public sealed class GoalResearchDraftPipelineTests
             ]
         };
         Assert.Equal(GoalResearchDraftOutcome.NoEvidence,
-            (await pipeline.RunAsync(Recipe, withoutRecent, default)).Outcome);
+            (await pipeline.RunAsync(Recipe, withoutRecent, Retrieval, default)).Outcome);
         Assert.Equal(0, calls);
 
         var atCutoff = original with { DeclaredPublication = new("2026-11-08T12:00:00.0000000Z", "instant") };
         var withRecent = Collection with { Pages = [..withoutRecent.Pages, atCutoff] };
-        var result = await pipeline.RunAsync(Recipe, withRecent, default);
+        var result = await pipeline.RunAsync(Recipe, withRecent, Retrieval, default);
         Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
         Assert.Equal(6, Assert.Single(result.Draft!.Evidence).SourceIndex);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task Draft_cutoff_uses_draft_start_and_does_not_accept_future_retrieval()
+    {
+        var original = Collection.Pages[0];
+        var atDraftStart = Retrieval.AddDays(1);
+        var expired = original with { DeclaredPublication = new("2026-11-08T12:00:00.0000000Z", "instant") };
+        var futureReceipt = original with { RetrievedUtc = atDraftStart.AddTicks(1) };
+        var collection = Collection with { Pages = [expired, futureReceipt] };
+        int calls = 0;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+        {
+            calls++;
+            return Task.FromResult<GoalResearchStageOutput?>(new(
+                stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : ValidIdea, "model.gguf", "standard", false));
+        });
+
+        Assert.Equal(GoalResearchDraftOutcome.NoEvidence,
+            (await pipeline.RunAsync(Recipe, collection, atDraftStart, default)).Outcome);
+        Assert.Equal(0, calls);
+
+        var atNewCutoff = original with { DeclaredPublication = new("2026-11-09T12:00:00.0000000Z", "instant") };
+        var result = await pipeline.RunAsync(Recipe, collection with { Pages = [expired, futureReceipt, atNewCutoff] },
+            atDraftStart, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Equal(3, Assert.Single(result.Draft!.Evidence).SourceIndex);
         Assert.Equal(2, calls);
     }
 
@@ -100,7 +128,7 @@ public sealed class GoalResearchDraftPipelineTests
                 new(stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : output, "model.gguf", "standard", false));
         });
 
-        var result = await pipeline.RunAsync(recipe, Collection, default);
+        var result = await pipeline.RunAsync(recipe, Collection, Retrieval, default);
         Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
         var saved = result.Draft!;
         Assert.True(GoalResearchDraftPipeline.IsValidDraftReceipt(saved, recipe, Collection));
@@ -126,7 +154,7 @@ public sealed class GoalResearchDraftPipelineTests
         var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(
             new(stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : output, "model.gguf", "standard", false)));
         var result = await pipeline.RunAsync(Recipe with { OutputFormat = ApproveGoalResearchDraftRequest.SocialPostFormat },
-            Collection, default);
+            Collection, Retrieval, default);
         Assert.Equal(GoalResearchDraftOutcome.RejectedOutput, result.Outcome);
         Assert.Null(result.Draft);
     }
@@ -146,7 +174,7 @@ public sealed class GoalResearchDraftPipelineTests
             calls++;
             return Task.FromResult<GoalResearchStageOutput?>(new(output, "small.gguf", "fast", false));
         });
-        var result = await pipeline.RunAsync(Recipe, Collection, default);
+        var result = await pipeline.RunAsync(Recipe, Collection, Retrieval, default);
         Assert.Equal(1, calls);
         Assert.Equal(GoalResearchDraftOutcome.RejectedOutput, result.Outcome);
         Assert.Null(result.Draft);
@@ -162,7 +190,7 @@ public sealed class GoalResearchDraftPipelineTests
     {
         var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(
             new(stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : output, "model.gguf", "standard", false)));
-        var result = await pipeline.RunAsync(Recipe, Collection, default);
+        var result = await pipeline.RunAsync(Recipe, Collection, Retrieval, default);
         Assert.Equal(GoalResearchDraftOutcome.RejectedOutput, result.Outcome);
         Assert.Null(result.Draft);
     }
@@ -177,12 +205,12 @@ public sealed class GoalResearchDraftPipelineTests
             return Task.FromResult<GoalResearchStageOutput?>(new("[]", "small.gguf", "fast", false));
         });
         Assert.Equal(GoalResearchDraftOutcome.NoEvidence,
-            (await pipeline.RunAsync(Recipe, Collection with { Pages = [] }, default)).Outcome);
+            (await pipeline.RunAsync(Recipe, Collection with { Pages = [] }, Retrieval, default)).Outcome);
         Assert.Equal(0, calls);
-        Assert.Equal(GoalResearchDraftOutcome.NoEvidence, (await pipeline.RunAsync(Recipe, Collection, default)).Outcome);
+        Assert.Equal(GoalResearchDraftOutcome.NoEvidence, (await pipeline.RunAsync(Recipe, Collection, Retrieval, default)).Outcome);
         Assert.Equal(1, calls);
         var unavailable = new GoalResearchDraftPipeline((_, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(null));
-        Assert.Equal(GoalResearchDraftOutcome.ModelUnavailable, (await unavailable.RunAsync(Recipe, Collection, default)).Outcome);
+        Assert.Equal(GoalResearchDraftOutcome.ModelUnavailable, (await unavailable.RunAsync(Recipe, Collection, Retrieval, default)).Outcome);
     }
 
     [Fact]
@@ -199,7 +227,7 @@ public sealed class GoalResearchDraftPipelineTests
             prompt = input;
             return Task.FromResult<GoalResearchStageOutput?>(new("[]", "small.gguf", "fast", false));
         });
-        await pipeline.RunAsync(Recipe, collection, default);
+        await pipeline.RunAsync(Recipe, collection, Retrieval, default);
 
         using var sent = System.Text.Json.JsonDocument.Parse(prompt);
         string[] texts = sent.RootElement.GetProperty("passages").EnumerateArray()
@@ -225,7 +253,7 @@ public sealed class GoalResearchDraftPipelineTests
             return Task.FromResult<GoalResearchStageOutput?>(new(
                 stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : ValidIdea, "model.gguf", "standard", false));
         });
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.RunAsync(Recipe, Collection, stop.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.RunAsync(Recipe, Collection, Retrieval, stop.Token));
         Assert.Equal(duringExtraction ? 1 : 2, calls);
     }
 }
