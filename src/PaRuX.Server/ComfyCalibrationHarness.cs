@@ -522,9 +522,13 @@ print(json.dumps(out))";
                 if (_o.IsGamingActive()) throw new InvalidOperationException("Gaming Mode started during the calibration.");
                 if (process.HasExited) throw new InvalidOperationException("ComfyUI exited during the run: " + Tail(log));
                 long seed = ComfyMediaOptimizer.SeedFor(i);
-                samples.Add(await RunJobAsync(process, port, target, seed, i, output, log, ct).ConfigureAwait(false));
+                ComfyRunSample sample = await RunJobAsync(process, port, target, seed, i, output, log, ct).ConfigureAwait(false);
+                // Cold is elapsed from process start through first output. Warm samples time only the individual jobs.
+                samples.Add(i == 0 ? sample with { Seconds = startClock.Elapsed.TotalSeconds } : sample);
             }
-            return new ComfyCandidateRun(samples, sampler.PeakAboveBaseline(), startup);
+            var result = new ComfyCandidateRun(samples, sampler.PeakAboveBaseline(), startup);
+            ComfyMediaOptimizer.ValidateSamples(result, warmRuns);
+            return result;
         }
         finally
         {

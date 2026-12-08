@@ -438,11 +438,9 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
         public Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct)
         {
             RunCalls++;
-            var samples = new List<ComfyRunSample>
-            {
-                new(ComfyMediaOptimizer.SeedFor(0), 10.0, "0.png"),
-                new(ComfyMediaOptimizer.SeedFor(1), 5.0, "1.png")
-            };
+            ComfyRunSample[] samples = Enumerable.Range(0, warmRuns + 1)
+                .Select(i => new ComfyRunSample(ComfyMediaOptimizer.SeedFor(i), i == 0 ? 10.0 : 5.0, i + ".png"))
+                .ToArray();
             return Task.FromResult(new ComfyCandidateRun(samples, 4L << 30, 2.0));
         }
         public Task<ComfyImageComparison> CompareAsync(string referenceImage, string candidateImage, CancellationToken ct) =>

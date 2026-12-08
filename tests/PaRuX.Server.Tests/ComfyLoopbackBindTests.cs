@@ -78,7 +78,7 @@ public sealed class ComfyLoopbackBindTests : IDisposable
         var store = new ComfyOptimizationStore(_dir);
         store.Save(new ComfyOptimizationRecord
         {
-            Fingerprint = "fp", StackKey = "stack", Outcome = "improved", CompletedUtc = DateTime.UtcNow,
+            Fingerprint = "fp", StackKey = "stack", TimingContractVersion = ComfyMediaOptimizer.TimingContractVersion, Outcome = "improved", CompletedUtc = DateTime.UtcNow,
             ChosenId = "tampered", ChosenArguments = new List<string> { "--cuda-malloc", "--listen", "0.0.0.0" }
         });
 
@@ -95,7 +95,7 @@ public sealed class ComfyLoopbackBindTests : IDisposable
         var store = new ComfyOptimizationStore(_dir);
         store.Save(new ComfyOptimizationRecord
         {
-            Fingerprint = "fp", StackKey = "stack", Outcome = "improved", CompletedUtc = DateTime.UtcNow,
+            Fingerprint = "fp", StackKey = "stack", TimingContractVersion = ComfyMediaOptimizer.TimingContractVersion, Outcome = "improved", CompletedUtc = DateTime.UtcNow,
             ChosenId = "fast", ChosenArguments = new List<string> { "--enable-dynamic-vram", "--fast" }
         });
 

@@ -125,6 +125,7 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         public Dictionary<string, (double Cold, double Warm, long PeakMib, double Ssim, bool Identical)> Script = new();
         public List<string> Runs = new();
         public Func<IReadOnlyList<string>, Task>? OnRun;
+        public Func<string, ComfyCandidateRun, ComfyCandidateRun>? TransformRun;
 
         public bool IsGamingActive() => Gaming;
         public bool IsBusy() => Busy;
@@ -138,7 +139,8 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
             if (!Script.TryGetValue(key, out var s)) throw new InvalidOperationException("scripted failure for: " + key);
             var samples = new List<ComfyRunSample> { new(ComfyMediaOptimizer.SeedFor(0), s.Cold, key + "#0") };
             for (int i = 1; i <= warmRuns; i++) samples.Add(new(ComfyMediaOptimizer.SeedFor(i), s.Warm, key + "#" + i));
-            return new ComfyCandidateRun(samples, s.PeakMib << 20, 4.0);
+            var run = new ComfyCandidateRun(samples, s.PeakMib << 20, 4.0);
+            return TransformRun?.Invoke(key, run) ?? run;
         }
         public Task<ComfyImageComparison> CompareAsync(string reference, string candidate, CancellationToken ct)
         {
@@ -205,6 +207,58 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         Assert.Equal(8200, adopted.WarmMs!.Value, 1);
         Assert.Equal(31000, adopted.LoadMs!.Value, 1);
         Assert.Equal("measured_locally", adopted.Provenance);
+    }
+
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("wrong-seed")]
+    [InlineData("zero-time")]
+    [InlineData("non-finite")]
+    [InlineData("startup-missing")]
+    [InlineData("bad-similarity")]
+    public async Task Incomplete_or_invalid_observations_do_not_win_or_enter_benchmark_history(string defect)
+    {
+        FakeHarness h = Scripted();
+        string key = Key(h.Snapshot, "planned-fp8");
+        h.Script[key] = (30, 2, 8000, defect == "bad-similarity" ? double.NaN : 0.999, false);
+        h.TransformRun = (route, run) =>
+        {
+            if (route != key) return run;
+            var samples = run.Samples.ToArray();
+            switch (defect)
+            {
+                case "partial": return run with { Samples = samples[..^1] };
+                case "wrong-seed": samples[1] = samples[1] with { Seed = samples[0].Seed }; break;
+                case "zero-time": samples[1] = samples[1] with { Seconds = 0 }; break;
+                case "non-finite": samples[1] = samples[1] with { Seconds = double.PositiveInfinity }; break;
+                case "startup-missing": return run with { StartupSeconds = samples[0].Seconds + 1 };
+            }
+            return run with { Samples = samples };
+        };
+        var (opt, _, hist) = Make(h);
+
+        ComfyOptimizationRecord r = await opt.RunAsync(false, default);
+
+        Assert.Equal("planned-fp16acc", r.ChosenId);
+        Assert.Equal("failed", r.Candidates.Single(c => c.Id == "planned-fp8").Status);
+        Assert.DoesNotContain(hist.List(), e => e.LaunchPlan.StartsWith("planned-fp8", StringComparison.Ordinal));
+        Assert.DoesNotContain(hist.List(), e => e.LaunchPlan.StartsWith("planned-fast", StringComparison.Ordinal));
+        Assert.All(hist.List(), e => Assert.Equal("comfy-calibration:" + ComfyMediaOptimizer.TimingWorkloadId, e.Workload));
+    }
+
+    [Fact]
+    public void The_old_startup_blind_record_remains_in_history_but_cannot_supply_launch_flags()
+    {
+        var (_, store, _) = Make(new FakeHarness());
+        store.Save(new ComfyOptimizationRecord
+        {
+            StackKey = "stack", Fingerprint = "old", Outcome = "improved", CompletedUtc = _now,
+            ChosenArguments = ["--lowvram"]
+        });
+
+        Assert.Single(store.List());
+        Assert.Null(store.FindForStack("stack"));
+        Assert.Equal("balanced-default", ComfyLaunchArguments.Resolve(store, "stack", null).Source);
     }
 
     [Fact]

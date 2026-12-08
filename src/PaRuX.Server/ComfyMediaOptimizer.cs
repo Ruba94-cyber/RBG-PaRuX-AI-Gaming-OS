@@ -14,7 +14,7 @@ internal sealed record ComfyEngineSnapshot(
     /// <summary>Hardware + ComfyUI + PyTorch: what a launch can know before any job names a model.</summary>
     internal string StackKey => HardwareDigest + "|comfy-" + ComfyVersion + "|torch-" + TorchVersion;
     /// <summary>A stored result is valid for exactly this fingerprint (adds the benchmark model).</summary>
-    internal string Fingerprint => StackKey + "|" + ModelId + "|" + ComfyMediaOptimizer.WorkloadId;
+    internal string Fingerprint => StackKey + "|" + ModelId + "|" + ComfyMediaOptimizer.TimingWorkloadId;
 }
 
 internal sealed record ComfyRunSample(long Seed, double Seconds, string ImagePath);
@@ -59,6 +59,7 @@ internal sealed class ComfyOptimizationRecord
 {
     public string Fingerprint { get; set; } = string.Empty;
     public string StackKey { get; set; } = string.Empty;
+    public int TimingContractVersion { get; set; }
     public DateTime CompletedUtc { get; set; }
     /// <summary>improved | no_improvement | failed | deferred | cancelled | not_applicable</summary>
     public string Outcome { get; set; } = "failed";
@@ -102,7 +103,8 @@ internal sealed class ComfyOptimizationStore
 
     /// <summary>The newest adopted result for this hardware + ComfyUI + PyTorch (any model). Used at launch, before a job names a model.</summary>
     internal ComfyOptimizationRecord? FindForStack(string stackKey) =>
-        List().Where(r => r.StackKey == stackKey && r.Outcome == "improved").OrderByDescending(r => r.CompletedUtc).FirstOrDefault();
+        List().Where(r => r.StackKey == stackKey && r.Outcome == "improved"
+            && r.TimingContractVersion == ComfyMediaOptimizer.TimingContractVersion).OrderByDescending(r => r.CompletedUtc).FirstOrDefault();
 
     internal void Save(ComfyOptimizationRecord record)
     {
@@ -176,6 +178,8 @@ internal sealed record ComfyOptimizationStatus(string Phase, string? Message, in
 internal sealed class ComfyMediaOptimizer
 {
     internal const string WorkloadId = "z-image-turbo-1024x1024-8steps";
+    internal const int TimingContractVersion = 2;
+    internal const string TimingWorkloadId = "cold-to-first-output-v2";
     internal const long BaseSeed = 20261025;
     internal const int WarmRuns = 3;
     /// <summary>A candidate must beat the baseline warm time by at least this much; smaller differences are run-to-run noise.</summary>
@@ -370,6 +374,23 @@ internal sealed class ComfyMediaOptimizer
 
     internal static long SeedFor(int sampleIndex) => BaseSeed + sampleIndex;
 
+    internal static void ValidateSamples(ComfyCandidateRun run, int warmRuns)
+    {
+        if (warmRuns < 0 || run.Samples.Count != (long)warmRuns + 1
+            || !double.IsFinite(run.StartupSeconds) || run.StartupSeconds < 0
+            || run.PeakVramBytes < 0)
+            throw new InvalidOperationException("The run did not produce the complete calibration measurements.");
+        for (int i = 0; i < run.Samples.Count; i++)
+        {
+            ComfyRunSample sample = run.Samples[i];
+            if (sample.Seed != SeedFor(i) || string.IsNullOrWhiteSpace(sample.ImagePath)
+                || !double.IsFinite(sample.Seconds) || sample.Seconds <= 0 || sample.Seconds > 86_400)
+                throw new InvalidOperationException("A calibration sample has an invalid seed, output or duration.");
+        }
+        if (run.Samples[0].Seconds < run.StartupSeconds)
+            throw new InvalidOperationException("The cold result does not include startup.");
+    }
+
     /// <summary>Idle/automatic trigger: runs only when the owner enabled automatic optimisation, nothing is running, Gaming is off,
     /// the current fingerprint has no result yet and the last failure is more than a day old. Never throws.</summary>
     internal async Task<ComfyOptimizationRecord?> TickAsync(bool autoEnabled, CancellationToken ct)
@@ -555,7 +576,7 @@ internal sealed class ComfyMediaOptimizer
             var record = new ComfyOptimizationRecord
             {
                 Fingerprint = snap.Fingerprint, StackKey = snap.StackKey, GpuName = snap.Gpu.Name, ComfyVersion = snap.ComfyVersion,
-                TorchVersion = snap.TorchVersion, ModelLabel = snap.ModelLabel
+                TorchVersion = snap.TorchVersion, ModelLabel = snap.ModelLabel, TimingContractVersion = TimingContractVersion
             };
             if (!snap.Gpu.IsNvidia || !snap.Env.TorchHasCuda)
             {
@@ -604,7 +625,7 @@ internal sealed class ComfyMediaOptimizer
                 {
                     touchedGpu = true;
                     ComfyCandidateRun run = await _harness.RunAsync(plan.Arguments, WarmRuns, ct).ConfigureAwait(false);
-                    if (run.Samples.Count < 2) throw new InvalidOperationException("the run produced too few samples");
+                    ValidateSamples(run, WarmRuns);
                     result.ColdSeconds = run.Samples[0].Seconds;
                     result.WarmSeconds = Median(run.Samples.Skip(1).Select(s => s.Seconds));
                     result.StartupSeconds = run.StartupSeconds;
@@ -617,9 +638,11 @@ internal sealed class ComfyMediaOptimizer
                     }
                     double minSsim = 1.0;
                     bool allIdentical = true;
-                    for (int k = 0; k < run.Samples.Count && k < baselineRun!.Samples.Count; k++)
+                    for (int k = 0; k < run.Samples.Count; k++)
                     {
-                        ComfyImageComparison cmp = await _harness.CompareAsync(baselineRun.Samples[k].ImagePath, run.Samples[k].ImagePath, ct).ConfigureAwait(false);
+                        ComfyImageComparison cmp = await _harness.CompareAsync(baselineRun!.Samples[k].ImagePath, run.Samples[k].ImagePath, ct).ConfigureAwait(false);
+                        if (!double.IsFinite(cmp.Ssim) || cmp.Ssim is < -1 or > 1)
+                            throw new InvalidOperationException("The image comparison did not produce a valid similarity measurement.");
                         minSsim = Math.Min(minSsim, cmp.Ssim);
                         allIdentical &= cmp.PixelIdentical;
                     }
@@ -707,14 +730,14 @@ internal sealed class ComfyMediaOptimizer
 
     private void AppendHistory(ComfyEngineSnapshot s, IEnumerable<ComfyCandidateResult> results, string chosenId)
     {
-        foreach (ComfyCandidateResult r in results.Where(r => r.WarmSeconds is not null))
+        foreach (ComfyCandidateResult r in results.Where(r => r.WarmSeconds is not null && (r.Status is "baseline" or "ok")))
         {
             _history.Append(new LocalBenchmarkEntry
             {
                 HardwareDigest = s.HardwareDigest, ModelId = s.ModelId, ModelLabel = s.ModelLabel,
                 RuntimeBackend = "media-comfyui", RuntimeBuild = "comfyui " + s.ComfyVersion + " / torch " + s.TorchVersion,
                 LaunchPlan = (r.Id + (r.Id == chosenId ? " [adopted]" : "") + ": " + r.Arguments).Clip(160),
-                Workload = "comfy-calibration:" + WorkloadId,
+                Workload = "comfy-calibration:" + TimingWorkloadId,
                 LoadMs = r.ColdSeconds * 1000.0, WarmMs = r.WarmSeconds * 1000.0, PeakMemoryBytes = r.PeakVramBytes
             });
         }

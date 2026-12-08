@@ -1,3 +1,8 @@
+## 2026-12-08 — Validate complete ComfyUI calibration and include startup in cold latency
+
+- Cold calibration now measures elapsed time from process start through first output. Warm samples still time their individual jobs. ComfyUI launch tuning requires all expected seeds and valid sample durations/image comparisons; incomplete, invalid or non-equivalent candidates cannot enter benchmark history. Earlier startup-blind calibration records remain visible but are not reused for launch flags. This changes neither Model Hub ranking nor AUTO authority and is not cross-model timing evidence.
+- Linux Release xUnit: 150 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Native ComfyUI cold-start timing, repeatability and full GPU measurement on the reference PC remain NOT RUN.
+
 ## 2026-12-08 — Tune an image selection to exact pixels in Chat
 
 - An optional keyboard editor exposes the exact left, top, width and height of a dragged PNG/JPEG selection. It shares the visible or typed rectangle with both the crop and local region edit. A malformed or out-of-image edit clears the live selection and cannot silently use a stale area. The existing original/copy and same-chat guards remain unchanged.

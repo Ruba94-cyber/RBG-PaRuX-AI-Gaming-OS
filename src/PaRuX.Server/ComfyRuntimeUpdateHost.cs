@@ -234,7 +234,7 @@ internal sealed class ComfyRuntimeUpdateHost : IManagedRuntimeHost
             ComfyCandidateRun run = await harness.RunAsync(args, 0, ct).ConfigureAwait(false);
             long bytes = new FileInfo(run.Samples[0].ImagePath).Length;
             return bytes > 20_000
-                ? new RuntimeSmokeResult(true, "served", $"rendered a {snap.ModelLabel} test image in {run.Samples[0].Seconds:0.0} s")
+                ? new RuntimeSmokeResult(true, "served", $"rendered a {snap.ModelLabel} test image in {run.Samples[0].Seconds:0.0} s from cold start")
                 : new RuntimeSmokeResult(false, "failed", "the test image is empty or blank");
         }
         catch (OperationCanceledException) { throw; }
@@ -268,7 +268,7 @@ internal sealed class ComfyRuntimeUpdateHost : IManagedRuntimeHost
             {
                 HardwareDigest = snap.HardwareDigest, ModelId = snap.ModelId, ModelLabel = snap.ModelLabel,
                 RuntimeBackend = "media-comfyui", RuntimeBuild = "comfyui " + snap.ComfyVersion + " / torch " + snap.TorchVersion,
-                LaunchPlan = "runtime-update-gate", Workload = "runtime-update:" + ComfyMediaOptimizer.WorkloadId,
+                LaunchPlan = "runtime-update-gate", Workload = "runtime-update:" + ComfyMediaOptimizer.TimingWorkloadId,
                 LoadMs = cold * 1000.0, WarmMs = warm * 1000.0, PeakMemoryBytes = run.PeakVramBytes
             });
         }
