@@ -88,6 +88,7 @@ namespace PaRuX.Views
         private void SelectHubTab(ModelHubTab tab)
         {
             if (CorporateMode.IsActive && (tab == ModelHubTab.Media || tab == ModelHubTab.Discover)) tab = ModelHubTab.Text;
+            if (_activeTab == ModelHubTab.Discover && tab != ModelHubTab.Discover) InvalidateDiscoverSpeed();
             _activeTab = tab;
             foreach (KeyValuePair<ModelHubTab, UIElement> pair in _tabPanels)
                 pair.Value.Visibility = pair.Key == tab ? Visibility.Visible : Visibility.Collapsed;

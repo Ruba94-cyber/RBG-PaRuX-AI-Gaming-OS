@@ -1,3 +1,8 @@
+## 2026-12-08 — Model Hub verifies existing speed on demand
+
+- This commit (base `8e29f02f`) lets the desktop user verify the saved fixed-workload speed for an exact, eligible installed file through the owner-only Core endpoint. The card distinguishes compatibility estimates, measured date and verification date; it discards results on refresh, search or navigation. No benchmark or activation is started, no automatic rank is changed, and AUTO remains unmodified. Computing comparable rankings and reference-PC behavior remain NOT RUN.
+- Focused Linux Release xUnit (`ModelDiscoverPolicyTests`, verified-speed endpoint, `FirstModelAdvisorTests`, and active-plan contract): 98 passed, 0 failed, 0 skipped. The five app sources passed Roslyn syntax checking only; native WinUI build, hardware verification and full throttled Windows suite remain NOT RUN.
+
 ## 2026-12-08 — Same-chat character references
 
 - This commit (base `beb2c92d`) adds a single explicitly pinned, local character reference to normal desktop Chat. A user can use the chat image viewer's `Use as character` button or attach one photo and send `/character pin`; use `/character <scene>` or a supported same-character follow-up, and clear the pin with `/character clear`. The current chat owns the reference. Explicit replacement is per turn unless pinned. Retries preserve original reference SHA-256; forks lose private image payloads and private media-job identifiers. Character-only turns are excluded from text-model history.

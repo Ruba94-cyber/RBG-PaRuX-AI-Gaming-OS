@@ -128,6 +128,103 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Contains("misurati", ModelDiscoverPolicy.SpeedText(50, true, true), StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData("repo")]
+    [InlineData("revision")]
+    [InlineData("path")]
+    [InlineData("url")]
+    [InlineData("digest")]
+    [InlineData("length")]
+    [InlineData("status")]
+    [InlineData("duplicate")]
+    [InlineData("changed-file")]
+    public void Verified_speed_request_requires_the_exact_unique_managed_publisher_pin(string mismatch)
+    {
+        var (entry, model, candidate) = SpeedFixture();
+        Assert.NotNull(ModelDiscoverPolicy.BindVerifiedSpeed(entry, new[] { model }, new[] { candidate }));
+
+        switch (mismatch)
+        {
+            case "repo": candidate.RepoId += "-other"; break;
+            case "revision": candidate.Revision = new string('b', 40); break;
+            case "path": candidate.RepoFilePath = "different/model.gguf"; break;
+            case "url": candidate.PinnedUrl += "?download=true"; break;
+            case "digest": candidate.DeclaredSha256 = new string('a', 64); break;
+            case "length": candidate.DeclaredSizeBytes++; break;
+            case "status": candidate.Disposition = "ignored"; break;
+            case "changed-file": model.FilePath = "other/model.gguf"; break;
+        }
+
+        Assert.Null(ModelDiscoverPolicy.BindVerifiedSpeed(entry, new[] { model },
+            mismatch == "duplicate" ? new[] { candidate, candidate } : new[] { candidate }));
+    }
+
+    [Fact]
+    public void Verified_speed_is_not_offered_for_unverified_split_or_unrunnable_models()
+    {
+        var (entry, model, candidate) = SpeedFixture();
+        Assert.Null(ModelDiscoverPolicy.BindVerifiedSpeed(entry with { Fit = DiscoverFit.TooBig },
+            new[] { model }, new[] { candidate }));
+        Assert.Null(ModelDiscoverPolicy.BindVerifiedSpeed(entry with { Task = DiscoverTask.Uncensored },
+            new[] { model }, new[] { candidate }));
+        model.SplitSet = new ManagedModelSplitInfo { Complete = true };
+        Assert.Null(ModelDiscoverPolicy.BindVerifiedSpeed(entry, new[] { model }, new[] { candidate }));
+        model.SplitSet = null;
+        model.Provenance!.IntegrityStatus = "unavailable";
+        Assert.Null(ModelDiscoverPolicy.BindVerifiedSpeed(entry, new[] { model }, new[] { candidate }));
+    }
+
+    [Fact]
+    public void Verified_speed_observation_must_name_this_candidate_current_workload_and_a_valid_time()
+    {
+        var (entry, model, candidate) = SpeedFixture();
+        DiscoverSpeedTarget target = Assert.IsType<DiscoverSpeedTarget>(
+            ModelDiscoverPolicy.BindVerifiedSpeed(entry, new[] { model }, new[] { candidate }));
+        DateTime now = new(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc);
+        var valid = new DiscoverSpeedObservation(target.CandidateKey, 52.3, now.AddMinutes(-1),
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion);
+        Assert.True(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", valid), now));
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("unavailable", valid), now));
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured"), now));
+        foreach (DiscoverSpeedObservation rejected in new[]
+        {
+            valid with { CandidateKey = new string('d', 64) },
+            valid with { WorkloadVersion = valid.WorkloadVersion - 1 },
+            valid with { WorkloadId = "other-workload" },
+            valid with { RecordedUtc = now.AddSeconds(1) },
+            valid with { RecordedUtc = DateTime.SpecifyKind(valid.RecordedUtc, DateTimeKind.Unspecified) },
+            valid with { DecodeTokensPerSecond = double.PositiveInfinity },
+            valid with { DecodeTokensPerSecond = 0 },
+        })
+            Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", rejected), now));
+    }
+
+    private static (DiscoverEntry Entry, ManagedModelInfo Model, ModelDiscoveryCandidate Candidate) SpeedFixture()
+    {
+        string sha = new('c', 64), revision = new('a', 40);
+        const string repo = "fixture/model", path = "group/model.gguf", name = "model.gguf";
+        string url = $"https://huggingface.co/{repo}/resolve/{revision}/{path}";
+        DateTime writeUtc = new(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc);
+        var local = new DiscoverLocalFile(name, "models/model.gguf", 4 * GiB, writeUtc);
+        return (E("local:model") with { RepoId = repo, Installed = true, SourceKind = "installed", LocalFile = local },
+            new ManagedModelInfo
+            {
+                FileName = name, FilePath = local.FilePath, SizeBytes = local.SizeBytes, LastWriteTimeUtc = writeUtc,
+                Provenance = new ModelDownloadProvenance
+                {
+                    RepoId = repo, Revision = revision, RepoFilePath = path, PinnedSourceUrl = url,
+                    IntegrityStatus = "verified", ExpectedSha256 = sha, ComputedSha256 = sha,
+                    SizeBytes = local.SizeBytes, FileLastWriteUtc = writeUtc
+                }
+            },
+            new ModelDiscoveryCandidate
+            {
+                Key = new string('b', 64), RepoId = repo, Revision = revision, RepoFilePath = path,
+                PinnedUrl = url, DeclaredSizeBytes = local.SizeBytes, DeclaredSha256 = sha
+            });
+    }
+
     [Fact]
     public void Rank_orders_by_fit_then_curated_then_size_then_title()
     {

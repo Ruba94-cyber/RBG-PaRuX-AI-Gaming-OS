@@ -63,6 +63,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Sleeping llama-server path live | The 27B profile exits after 10 idle minutes instead of sleeping | Edit after a 4B-only chat has slept |
 | Normal Chat, single character reference | Native WinUI/ComfyUI reference rendering NOT RUN | Pin a synthetic reference, request two distinct scenes, reopen/retry in this chat, clear or fork and verify no reuse |
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
+| Model Hub on-demand verified speed (BIC-16) | Actual WinUI control and reference-PC measurement NOT RUN | Check an installed eligible file with existing evidence, verify both dates, then refresh/switch tabs and observe invalidation |
 | Model Hub exact local Use (BIC-16) | Real WinUI selection and stale inventory NOT RUN | Compare multiple local variants from one repository; verify Use never substitutes a file |
 | Guided checkpoint/music SHA-256 placement | Byte verification and conflict preservation are covered locally; actual ComfyUI install and generation NOT RUN | Run setup with a verified current checkpoint in a clean local workspace; verify media output and staging disk headroom |
 | Goal automation Stop / Gaming pause / interrupted-run recovery (PRX-AUTO-003) live | Not yet driven through the UI | Stop a scheduled run, start a game during one |
@@ -73,7 +74,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 |---|---|
 | Goal-driven automation (PRX-AUTO-001…004) | Generic workflow editing; social-post drafts; per-step model-routing evidence; trend searches also return old articles; the 4B gives fewer ideas |
 | STL from Chat | Shape quality is not reliable (cable clip, phone stand came out wrong); follow-up edits ("make it taller") |
-| Model choice | Wire the desktop-owner speed read into Model Hub ranking without mixing benchmark scopes or using legacy history |
+| Model choice | Compare eligible exact-file speed observations under a common attested workload and environment, then feed the verified ranking into selection |
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
 | Media catalogue | Guided recommendations still need current, compatible, licensed discoveries with immutable verified files; add cached-date display and a native RTX 5080 image/video proof |
 | Media assistant | The 4B prompt assistant stays loaded (about 3 GB VRAM) after a media burst |
@@ -101,7 +102,7 @@ regression tests, production integration, failure/recovery and real evidence.
 
 | ID | Priority | Status | Deliverable | What is left |
 |---|---|---|---|---|
-| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; wire the desktop-owner exact speed read into Model Hub and validate scoped ranking, and validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
+| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; validate the exact measured-speed control and add common-scope ranking without unsupported comparisons, and validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
 | BIC-01 | P1 | DONE | Correct active ledger state beyond 1,000 events | — |
 | BIC-02 | P1 | DONE | Immutable benchmark start and complete edit-scope audit | — |
 | BIC-03 | P1 | PARTIAL | Representative independent evaluation and valid winner rules | Complete multi-provider matrix |

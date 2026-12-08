@@ -62,6 +62,15 @@ public sealed record DiscoverGroup(DiscoverTask Task, IReadOnlyList<DiscoverEntr
 /// <summary>Local inventory identity for the Use action; not cryptographic or benchmark evidence.</summary>
 public sealed record DiscoverLocalFile(string FileName, string FilePath, long SizeBytes, DateTime LastWriteTimeUtc);
 
+/// <summary>The exact installed, publisher-pinned file to ask Core to reverify.</summary>
+public sealed record DiscoverSpeedTarget(string CandidateKey, DiscoverLocalFile LocalFile, string RepoId,
+    string Revision, string RepoFilePath, string PinnedUrl, string Sha256);
+
+public sealed record DiscoverSpeedObservation(string CandidateKey, double DecodeTokensPerSecond,
+    DateTime RecordedUtc, string WorkloadId, int WorkloadVersion);
+
+public sealed record DiscoverSpeedRead(string Status, DiscoverSpeedObservation? Observation = null);
+
 /// <summary>
 /// Pure policy of the Model Hub "Discover" tab: task grouping from model metadata, fit badges, ranking,
 /// motivated Fast/Balanced/Quality/Installed alternatives, the disk-space &amp; Store-edition gates,
@@ -220,6 +229,45 @@ public static class ModelDiscoverPolicy
             && match.SizeBytes == binding.SizeBytes && match.LastWriteTimeUtc == binding.LastWriteTimeUtc
             ? match : null;
     }
+
+    public static DiscoverSpeedTarget? BindVerifiedSpeed(DiscoverEntry entry,
+        IEnumerable<ManagedModelInfo>? inventory, IEnumerable<ModelDiscoveryCandidate>? candidates)
+    {
+        if (!entry.Installed || entry.SourceKind != "installed" || entry.Task != DiscoverTask.Chat
+            || entry.BackendStatus != "ready" || !IsRunnable(entry.Fit) || entry.LocalFile is not { } binding
+            || candidates is null || ResolveBoundInstalledFile(binding, inventory) is not { SplitSet: null } local
+            || local.Provenance is not { IntegrityStatus: "verified" } pin
+            || pin.SizeBytes != local.SizeBytes || pin.FileLastWriteUtc != local.LastWriteTimeUtc
+            || !IsCanonicalDigest(pin.ExpectedSha256) || pin.ComputedSha256 != pin.ExpectedSha256
+            || string.IsNullOrEmpty(pin.PinnedSourceUrl) || string.IsNullOrEmpty(pin.RepoFilePath)
+            || string.IsNullOrEmpty(pin.RepoId) || pin.RepoId != entry.RepoId
+            || ModelRevisionIdentity.Normalize(pin.Revision) is not { } revision || revision != pin.Revision)
+            return null;
+
+        var matching = candidates.Where(candidate =>
+            candidate.Provider == "huggingface" && candidate.ProviderAdapterVersion == 1
+            && candidate.Lifecycle == "Candidate" && candidate.Disposition == "active"
+            && IsCanonicalDigest(candidate.Key) && candidate.RepoId == pin.RepoId
+            && candidate.Revision == revision && candidate.RepoFilePath == pin.RepoFilePath
+            && candidate.PinnedUrl == pin.PinnedSourceUrl && candidate.DeclaredSizeBytes == local.SizeBytes
+            && candidate.DeclaredSha256 == pin.ExpectedSha256).Take(2).ToArray();
+        if (matching.Length != 1
+            || candidates.Count(candidate => candidate.Key == matching[0].Key) != 1) return null;
+        return new DiscoverSpeedTarget(matching[0].Key, binding, pin.RepoId, revision,
+            pin.RepoFilePath, pin.PinnedSourceUrl, pin.ExpectedSha256!);
+    }
+
+    private static bool IsCanonicalDigest(string? value) => value is { Length: 64 }
+        && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    public static bool IsVerifiedSpeedFor(DiscoverSpeedTarget target, DiscoverSpeedRead result, DateTime checkedUtc)
+        => result.Status == "measured" && result.Observation is { } observation
+            && observation.CandidateKey == target.CandidateKey
+            && double.IsFinite(observation.DecodeTokensPerSecond) && observation.DecodeTokensPerSecond > 0
+            && observation.RecordedUtc.Kind == DateTimeKind.Utc
+            && observation.RecordedUtc > DateTime.UnixEpoch && observation.RecordedUtc <= checkedUtc
+            && observation.WorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
+            && observation.WorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion;
 
     public static string SpeedText(double? tokensPerSecond, bool measured, bool italian)
     {

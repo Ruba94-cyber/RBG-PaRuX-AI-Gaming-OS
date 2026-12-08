@@ -46,13 +46,16 @@ namespace PaRuX.Views
         private DispatcherTimer? _discoverPoll;
         private bool _discoverPollBusy;
         private bool _discoverSearching;
+        private CancellationTokenSource? _discoverSpeedRead;
 
         private sealed class DiscoverCardView
         {
             public Border Root = null!;
             public TextBlock Title = null!, Facts = null!, Description = null!, Fit = null!, Speed = null!, State = null!, Fix = null!;
             public ProgressBar Bar = null!;
-            public Button Primary = null!, Cancel = null!;
+            public Button Primary = null!, Cancel = null!, CheckSpeed = null!;
+            public DiscoverSpeedTarget? SpeedTarget;
+            public string? SpeedStatus;
             public DiscoverEntry Entry = null!;
             public ModelDiscoverPolicy.CardAction Action;
             public ModelDownloadStatus? Job;
@@ -73,8 +76,8 @@ namespace PaRuX.Views
             panel.Children.Add(heading);
             panel.Children.Add(new TextBlock
             {
-                Text = T("Pick a task, see how each model runs on this PC, and download it with one click. Everything is checked against your real graphics card and memory, and nothing downloads without your OK.",
-                    "Scegli un compito, guarda come gira ogni modello su questo PC e scaricalo con un clic. Tutto è verificato sulla tua scheda grafica e sulla tua memoria reali, e nulla viene scaricato senza il tuo OK."),
+                Text = T("Pick a task and see estimated fit for this PC's graphics card and memory. Where available, you can verify a saved speed measurement for an installed file. Nothing downloads without your OK.",
+                    "Scegli un compito e guarda la compatibilità stimata con la scheda grafica e la memoria di questo PC. Se disponibile, puoi verificare una misura di velocità salvata per un file installato. Nulla viene scaricato senza il tuo OK."),
                 TextWrapping = TextWrapping.Wrap, Opacity = 0.82
             });
             AutomationProperties.SetAutomationId(_discoverHardware, "ModelHub_Discover_Hardware");
@@ -307,6 +310,7 @@ namespace PaRuX.Views
 
         private void RenderDiscover()
         {
+            InvalidateDiscoverSpeed();
             bool it = StartItalian;
             _discoverHardware.Text = _hardwareSummary.Text;
             _discoverEntries = BuildDiscoverEntries();
@@ -538,6 +542,11 @@ namespace PaRuX.Views
             v.Bar = new ProgressBar { Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
             v.Primary = new Button { MinHeight = 44, MinWidth = 140, HorizontalAlignment = HorizontalAlignment.Right };
             v.Cancel = new Button { MinHeight = 36, Content = T("Cancel", "Annulla"), HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed };
+            v.CheckSpeed = new Button { MinHeight = 36, Content = T("Check measured speed", "Verifica velocità misurata"), Visibility = Visibility.Collapsed };
+            v.SpeedTarget = CurrentDiscoverSpeedTarget(entry);
+            AutomationProperties.SetAutomationId(v.CheckSpeed, "ModelHub_Discover_CheckSpeed_" + entry.Id);
+            AutomationProperties.SetAutomationId(v.Speed, "ModelHub_Discover_Speed_" + entry.Id);
+            v.CheckSpeed.Click += async (_, _) => await CheckDiscoverSpeedAsync(v);
             AutomationProperties.SetAutomationId(v.Primary, "ModelHub_Discover_Action_" + entry.Id);
             AutomationProperties.SetAutomationId(v.Cancel, "ModelHub_Discover_Cancel_" + entry.Id);
             AutomationProperties.SetAutomationId(v.Bar, "ModelHub_Discover_Progress_" + entry.Id);
@@ -545,7 +554,7 @@ namespace PaRuX.Views
             v.Cancel.Click += async (_, _) => await DiscoverCancelAsync(v);
 
             var text = new StackPanel { Spacing = 3 };
-            foreach (UIElement e in new UIElement[] { v.Title, v.Facts, v.Description, v.Fit, v.Speed, v.State, v.Fix, v.Bar }) text.Children.Add(e);
+            foreach (UIElement e in new UIElement[] { v.Title, v.Facts, v.Description, v.Fit, v.Speed, v.CheckSpeed, v.State, v.Fix, v.Bar }) text.Children.Add(e);
             var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
             actions.Children.Add(v.Primary);
             actions.Children.Add(v.Cancel);
@@ -591,9 +600,7 @@ namespace PaRuX.Views
             v.Description.Text = e.Description;
             v.Description.Visibility = string.IsNullOrWhiteSpace(e.Description) ? Visibility.Collapsed : Visibility.Visible;
             v.Fit.Text = ModelDiscoverPolicy.FitGlyph(e.Fit) + " " + ModelDiscoverPolicy.FitLabel(e.Fit, it);
-            string speed = ModelDiscoverPolicy.SpeedText(e.SpeedTokensPerSecond, e.SpeedMeasured, it);
-            v.Speed.Text = speed;
-            v.Speed.Visibility = speed.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            UpdateDiscoverSpeed(v);
             v.State.Text = state.Headline;
             v.Fix.Text = state.Fix;
             v.Fix.Visibility = state.Fix.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -619,6 +626,104 @@ namespace PaRuX.Views
             v.Cancel.Visibility = canCancel ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetName(v.Cancel, T("Cancel the download of ", "Annulla il download di ") + e.Title);
             AutomationProperties.SetName(v.Root, e.Title + ". " + facts + ". " + ModelDiscoverPolicy.FitLabel(e.Fit, it) + ". " + state.Headline);
+        }
+
+        // A speed result belongs only to a currently rendered card and is not an input to automatic
+        // routing, activation, recommendation ranking, or any persistent model preference.
+        private DiscoverSpeedTarget? CurrentDiscoverSpeedTarget(DiscoverEntry entry)
+        {
+            if (_catalogStale || CorporateMode.IsActive || _discoveryCatalog is not { } catalog) return null;
+            DiscoverSpeedTarget? target = ModelDiscoverPolicy.BindVerifiedSpeed(entry, _managedModels, catalog.Candidates);
+            return target is not null && catalog.Candidates.Any(candidate => candidate.Key == target.CandidateKey
+                && IsCandidatePinnedSourceValid(candidate, target.LocalFile.FileName)) ? target : null;
+        }
+
+        private string NoVerifiedDiscoverSpeed() => ModelDiscoverPolicy.SpeedText(null, false, StartItalian);
+
+        private void UpdateDiscoverSpeed(DiscoverCardView card)
+        {
+            card.CheckSpeed.Visibility = card.SpeedTarget is null ? Visibility.Collapsed : Visibility.Visible;
+            card.CheckSpeed.IsEnabled = card.SpeedTarget is not null && _discoverSpeedRead is null && !_refreshBusy;
+            card.Speed.Text = card.SpeedStatus ?? NoVerifiedDiscoverSpeed();
+        }
+
+        private void InvalidateDiscoverSpeed()
+        {
+            _discoverSpeedRead?.Cancel();
+            foreach (DiscoverCardView card in _discoverCards.Values)
+            {
+                card.SpeedStatus = null;
+                UpdateDiscoverSpeed(card);
+            }
+        }
+
+        private async Task CheckDiscoverSpeedAsync(DiscoverCardView card)
+        {
+            if (_discoverSpeedRead != null || _refreshBusy || card.SpeedTarget is not { } target
+                || !IsLoaded || Visibility != Visibility.Visible || _activeTab != ModelHubTab.Discover
+                || !_discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? active)
+                || !ReferenceEquals(active, card))
+                return;
+            if (CurrentDiscoverSpeedTarget(card.Entry) != target)
+            {
+                card.SpeedTarget = null;
+                card.SpeedStatus = T("Model or catalog changed. Refresh before checking speed.",
+                    "Il modello o il catalogo è cambiato. Aggiorna prima di verificare la velocità.");
+                UpdateDiscoverSpeed(card);
+                return;
+            }
+
+            using var request = new CancellationTokenSource();
+            _discoverSpeedRead = request;
+            int generation = _refreshGeneration;
+            card.SpeedStatus = T("Checking existing evidence… No benchmark will start.",
+                "Controllo le misure esistenti… Non verrà avviato un benchmark.");
+            foreach (DiscoverCardView visible in _discoverCards.Values) UpdateDiscoverSpeed(visible);
+
+            bool OwnsCard() => !request.IsCancellationRequested && generation == _refreshGeneration
+                && !_refreshBusy && IsLoaded && Visibility == Visibility.Visible
+                && _activeTab == ModelHubTab.Discover
+                && _discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? current)
+                && ReferenceEquals(current, card) && CurrentDiscoverSpeedTarget(card.Entry) == target;
+
+            try
+            {
+                DiscoverSpeedRead response = await ModelDownloadClient.Current.ReadVerifiedCandidateSpeedAsync(
+                    target.CandidateKey, target.LocalFile.FileName, request.Token);
+                if (!OwnsCard()) return;
+                DateTime checkedUtc = DateTime.UtcNow;
+                if (ModelDiscoverPolicy.IsVerifiedSpeedFor(target, response, checkedUtc))
+                {
+                    DiscoverSpeedObservation observation = response.Observation!;
+                    string speed = ModelDiscoverPolicy.SpeedText(observation.DecodeTokensPerSecond, true, StartItalian);
+                    card.SpeedStatus = speed + " · " + T("Fixed chat test, measured ", "Test chat fisso, misurato il ")
+                        + observation.RecordedUtc.ToLocalTime().ToString("g")
+                        + T("; checked ", "; verificato il ") + checkedUtc.ToLocalTime().ToString("g");
+                }
+                else
+                {
+                    card.SpeedStatus = response.Status switch
+                    {
+                        "gaming" => T("Speed check unavailable during Gaming Mode. Try again when done.",
+                            "Verifica non disponibile in modalità Gaming. Riprova dopo il gioco."),
+                        "busy" => T("Another speed check is busy. Try again shortly.",
+                            "Un'altra verifica è in corso. Riprova tra poco."),
+                        _ => NoVerifiedDiscoverSpeed()
+                    };
+                }
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (Exception)
+            {
+                if (OwnsCard())
+                    card.SpeedStatus = T("Could not verify speed. Try again.", "Velocità non verificata. Riprova.");
+            }
+            finally
+            {
+                if (!OwnsCard()) card.SpeedStatus = null;
+                _discoverSpeedRead = null;
+                foreach (DiscoverCardView visible in _discoverCards.Values) UpdateDiscoverSpeed(visible);
+            }
         }
 
         // ---- Actions ---------------------------------------------------------------------------------------------------
@@ -776,6 +881,7 @@ namespace PaRuX.Views
         {
             string query = (_discoverSearch.Text ?? string.Empty).Trim();
             if (_discoverSearching || query.Length == 0) return;
+            InvalidateDiscoverSpeed();
             await RefreshDiscoverInternetAsync();
             if (!_discoverInternetOn) { RenderDiscoverOnlineNote(); return; }
             _discoverSearching = true;

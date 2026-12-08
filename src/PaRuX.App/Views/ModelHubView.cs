@@ -960,6 +960,7 @@ namespace PaRuX.Views
             await using var request = _refreshRequest.Begin();
             InvalidatePendingSearch();
             _refreshBusy = true;
+            InvalidateDiscoverSpeed();
             InvalidateCandidateUtilityComparisons();
             _candidateUtilityPolicyUnavailable = true;
             RenderCandidates();
@@ -1095,6 +1096,7 @@ namespace PaRuX.Views
         private void InvalidatePendingRefresh(bool keepExplicitDiscovery = false)
         {
             ++_refreshGeneration;
+            InvalidateDiscoverSpeed();
             _refreshRequest.Invalidate();
             if (!keepExplicitDiscovery) InvalidateExplicitDiscovery();
             _refreshCts?.Cancel();
