@@ -96,6 +96,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Tokens and code intelligence | Plain-text vLLM render counts are optional on loopback and shown in Chat route details when available; exact tool/MCP and other non-llama counts remain open (BIC-11); C# Roslyn member projection is expanded, but multi-language AST/LSP and native validation remain open (BIC-10) |
 | Model promotion | Coding/reasoning/tool-use quality suite (BIC-16, BIC-03) |
 | Corporate access and audit | Authenticated desktop role changes record a pseudonymous transition after a durable save. Multi-user administration and an end-to-end Corporate audit/retention proof remain open |
+| App connectors (UAI-08…UAI-12, UAI-16, UAI-19) | Keep explicitly selected local files read-only by default and usable without sign-in. Optional delegated cloud access is off by default and separated per local profile. Owner-only local discovery/preview exists and local EML/MBOX preview selects inline message text without attachments. Microsoft inbox and Google single-folder readers are internal and not live account linking. |
 | Support apps | XOutput/pad bridge stop with Console only when `stopWithConsole` is set per app |
 | Xbox Game Bar | Only the opt-in HKCU block exists; Win+G itself is not blocked |
 | Competitive backlog | The PARTIAL rows of the table below |
@@ -104,7 +105,13 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 
 1. Security: signed or attested receipts for Computer Use actions (UAI-07); OS-level egress confinement of the browser
    (UAI-06); complete Corporate user administration and remaining audit coverage (role transitions tracked in section 3).
-2. Connectors UAI-08…UAI-19 (Microsoft 365, Google, external writes): need an owner decision first.
+2. Public account linking for optional Microsoft 365 and Google connectors: an ordinary user connects their own
+   accounts from PaRuX through the system browser and provider consent, with exact least-privilege scopes, a
+   verifiable account identity, independent profile state, and a working disconnect/revocation path. The
+   publisher must provision supported native app registrations and complete required provider verification;
+   users should not need their own app registrations. No personal configuration, client secrets, or
+   pre-linked accounts ship. Corporate Strict stays offline; external writes and cross-app actions require
+   separate explicit authorization. Live provider and multi-profile native validation remain NOT RUN.
 3. Gaming: per-game controller profile at launch, glyphs per controller type, runtime remap, transactional HDR/VRR.
    Native library, store, emulator and torrent items are SUPERSEDED by the 2026-11-22 direction (Playnite optional).
 4. Platforms: Linux/macOS; a physical 2+ GPU training host.
@@ -139,11 +146,12 @@ regression tests, production integration, failure/recovery and real evidence.
 
 **Decided:** Playnite optional and owner-managed, native Gaming Home paused (2026-11-22); Corporate low memory admits the
 model "busy" with a visible notice (2026-12-06); version 5.0.0 (2026-12-06); goal-automation probe hosts `all3dp.com`,
-`hackaday.com`, `www.printables.com`, `www.tomshardware.com`, drafting never publishes; release 5.0.0 with the owner-only checks listed as NOT RUN (2026-12-07).
+`hackaday.com`, `www.printables.com`, `www.tomshardware.com`, drafting never publishes; release 5.0.0 with the owner-only checks listed as NOT RUN (2026-12-07);
+both local read-only and optional account linking for ordinary users (2026-12-08).
 
 **Pending (work stops here, do not decide silently):**
 1. The five decisions of `docs/GAMING_REMOVAL_MAP_2026-11-22.md` and whether any SUPERSEDED native-library item returns.
-2. Connectors UAI-08…UAI-19: cloud accounts versus local-first.
+2. Provider-specific OAuth publisher registration, real account validation and any external write scopes are separate from the approved connector strategy.
 3. Default public research hosts for goal-driven automation and the scope of anything outward-facing.
 4. Enabling BIC-16 AUTO, any UAC/MSI action or game launch, and Linux/macOS implementation require fresh owner approval.
 

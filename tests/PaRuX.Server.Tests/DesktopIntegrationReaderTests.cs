@@ -92,6 +92,82 @@ public sealed class DesktopIntegrationReaderTests : IDisposable
         Assert.DoesNotContain("<p>", item.Body, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Exported_message_retains_nested_inline_text_and_exact_file_provenance_without_attachments(bool mbox)
+    {
+        const string message = """
+            Subject: Synthetic export
+            Content-Type: multipart/mixed; boundary=outer
+
+            --outer
+            Content-Type: text/plain
+            Content-Disposition: attachment; filename=hidden.txt
+            Content-Transfer-Encoding: base64
+
+            c2Vuc2l0aXZlIGF0dGFjaG1lbnQ=
+            --outer
+            Content-Type: text/plain; name*=UTF-8''secret.txt
+
+            named attachment
+            --outer
+            Content-Type: multipart/alternative; boundary=inner
+
+            --inner
+            Content-Type: text/html
+
+            <p>HTML alternative</p>
+            --inner
+            Content-Type: text/plain; charset=utf-8
+
+            Visible body containing --inner on the same line.
+            --inner--
+            --outer
+            Content-Type: message/rfc822
+
+            Subject: Forwarded private message
+
+            Forwarded message body.
+            --outer--
+            """;
+        string path = mbox
+            ? Write("export/Synthetic.mbox", "From nobody@example.com Mon Jan  1 00:00:00 2026\n" + message)
+            : Write("export/Synthetic.eml", message);
+        DesktopItem item = mbox
+            ? Assert.Single(MailMessageReader.ReadMbox("m", path, DesktopReadLimits.Default))
+            : Assert.IsType<DesktopItem>(MailMessageReader.ReadEmlFile("m", path, DesktopReadLimits.Default));
+        Assert.Equal("Synthetic export", item.Title);
+        Assert.Equal("Visible body containing --inner on the same line.", item.Body);
+        Assert.Equal(path, item.Location);
+        Assert.Equal(mbox ? path + "#0" : path, item.Id);
+    }
+
+    [Theory]
+    [InlineData("Content-Type: text/plain\nContent-Disposition: attachment")]
+    [InlineData("Content-Type: text/plain; name=notes.txt")]
+    [InlineData("Content-Type: text/plain\nContent-Disposition: inline; filename*=UTF-8''notes.txt")]
+    [InlineData("Content-Type: text/plain\nContent-Disposition: inline\nContent-Disposition: attachment")]
+    [InlineData("Content-Type: application/octet-stream")]
+    [InlineData("Content-Type: multipart/mixed; boundary=missing")]
+    [InlineData("Content-Type: text/plain\nContent-Transfer-Encoding: base64")]
+    public void Unsupported_or_ambiguous_mime_returns_only_message_metadata(string headers)
+    {
+        var item = Assert.IsType<DesktopItem>(MailMessageReader.ParseMessage(
+            "m", "id", "loc", "Subject: Synthetic\n" + headers + "\n\nDo not expose.", DesktopReadLimits.Default));
+        Assert.Equal("Synthetic", item.Title);
+        Assert.Empty(item.Body);
+    }
+
+    [Fact]
+    public void An_unclosed_mime_container_does_not_expose_partial_parts_as_body()
+    {
+        const string raw = "Subject: Truncated\nContent-Type: multipart/mixed; boundary=outer\n\n"
+            + "--outer\nContent-Type: text/plain\n\nDo not expose partial body.\n--outer\n";
+        var item = Assert.IsType<DesktopItem>(MailMessageReader.ParseMessage("m", "id", "loc", raw, DesktopReadLimits.Default));
+        Assert.Empty(item.Body);
+    }
+
     [Fact]
     public void An_html_only_message_is_stripped_rather_than_handed_over_as_markup()
     {

@@ -1,3 +1,9 @@
+## 2026-12-08 — Keep local mail previews inline and record public connector scope
+
+- This commit (base `5aeb34e`) limits existing local EML/MBOX preview to admitted inline plain text or stripped HTML, including bounded nested MIME containers. It skips named/attached and forwarded parts before decoding, rejects ambiguous MIME metadata, and keeps the original file/ordinal citation. No additional paths, file types, accounts, or network access are enabled.
+- Both connector lanes are now recorded: standalone local read-only and optional public per-profile account linking. Live account linking still needs supported publisher registrations and tested system-browser consent, not personal credentials or preconfigured accounts. See [Microsoft registration](https://learn.microsoft.com/graph/auth-register-app-v2) and [Google desktop authorization](https://developers.google.com/identity/protocols/oauth2/native-app). This commit does not connect an account.
+- Linux Release xUnit: 85 passed, 0 failed, 0 skipped (actual synthetic EML/MBOX reads, Desktop integration and owner discovery/privacy contracts). Native Windows preview, cloud authentication and provider reads remain NOT RUN.
+
 ## 2026-12-08 — Refresh unchanged C# declarations without replacing existing graph records
 
 - This commit (base `32b2e87`) adds a parser-version witness and an append-only refresh for unchanged C# bytes. It verifies the source hash and the existing owned projection, retains existing file/symbol and user-relation identities, adds only missing declarations, and refuses ambiguous ownership or incompatible old symbols rather than rewriting the graph. Cancellation rolls back an unfinished file transaction and an incomplete refresh does not attest the repository. Ordinary changed-file update and full rebuild behavior remain separate.

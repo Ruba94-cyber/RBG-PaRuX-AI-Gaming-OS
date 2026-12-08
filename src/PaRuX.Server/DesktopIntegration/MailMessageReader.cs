@@ -1,4 +1,6 @@
+using System.Collections.Specialized;
 using System.Globalization;
+using System.Net.Mime;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -164,6 +166,10 @@ internal static class MailMessageReader
             // First occurrence wins: a forged duplicate header appended later must not override the
             // one the client itself displayed.
             if (!headers.ContainsKey(name)) headers[name] = value.ToString();
+            else if (name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Content-Disposition", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Content-Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
+                headers[name] = "\0"; // Ambiguous MIME metadata cannot authorize body decoding.
             name = null;
             value.Clear();
         }
@@ -263,80 +269,111 @@ internal static class MailMessageReader
         catch (NotSupportedException) { return Encoding.UTF8; }
     }
 
-    /// <summary>
-    /// Produces readable text: the text/plain alternative where one exists, otherwise HTML with its
-    /// tags stripped. Handing a model raw HTML wastes its context on markup and reads badly when
-    /// quoted back to the user.
-    /// </summary>
+    private const int MaximumMimeDepth = 4;
+    private const int MaximumMimeParts = 128;
+
+    /// <summary>Read only the inline message body, never attachment or forwarded-message content.</summary>
     private static string ExtractText(Dictionary<string, string> headers, string body, DesktopReadLimits limits)
     {
-        string contentType = Header(headers, "content-type");
-        string encoding = Header(headers, "content-transfer-encoding");
+        int visited = 0;
+        var found = SelectInlineBody(headers, body, depth: 0, ref visited);
+        return Trim(found?.Text ?? string.Empty, limits.MaxBodyCharacters);
+    }
 
-        if (contentType.Contains("multipart/", StringComparison.OrdinalIgnoreCase))
+    private sealed record InlineBody(string Text, bool Plain);
+
+    private static InlineBody? SelectInlineBody(Dictionary<string, string> headers, string body, int depth, ref int visited)
+    {
+        if (depth > MaximumMimeDepth || ++visited > MaximumMimeParts) return null;
+        var typeHeader = Header(headers, "content-type");
+        var dispositionHeader = Header(headers, "content-disposition");
+        var encoding = Header(headers, "content-transfer-encoding").ToLowerInvariant();
+        if (typeHeader.Contains('\0') || dispositionHeader.Contains('\0') || encoding.Contains('\0')) return null;
+        try
         {
-            string? boundary = ExtractBoundary(contentType);
-            if (boundary != null)
+            if (headers.ContainsKey("content-disposition"))
             {
-                string? plain = null;
-                string? html = null;
-                foreach (string part in SplitParts(body, boundary))
+                if (dispositionHeader.Length == 0) return null;
+                var disposition = new ContentDisposition(dispositionHeader);
+                if (!disposition.DispositionType.Equals("inline", StringComparison.OrdinalIgnoreCase)
+                    || HasFileName(disposition.Parameters)) return null;
+            }
+
+            if (headers.ContainsKey("content-type") && typeHeader.Length == 0) return null;
+            var contentType = new ContentType(typeHeader.Length == 0 ? "text/plain" : typeHeader);
+            if (HasFileName(contentType.Parameters)) return null;
+            string mediaType = contentType.MediaType.ToLowerInvariant();
+            if (mediaType is "multipart/mixed" or "multipart/alternative")
+            {
+                if (encoding is not ("" or "7bit" or "8bit" or "binary")
+                    || contentType.Boundary is not { Length: > 0 and <= 70 } boundary
+                    || !TrySplitParts(body, boundary, out var parts)) return null;
+
+                InlineBody? html = null;
+                foreach (string part in parts)
                 {
-                    (Dictionary<string, string> partHeaders, string partBody) = SplitHeadersAndBody(part);
-                    string partType = Header(partHeaders, "content-type");
-                    string decoded = DecodeBody(partBody, Header(partHeaders, "content-transfer-encoding"), partType);
-
-                    if (partType.Contains("text/plain", StringComparison.OrdinalIgnoreCase)) plain ??= decoded;
-                    else if (partType.Contains("text/html", StringComparison.OrdinalIgnoreCase)) html ??= decoded;
+                    if (visited >= MaximumMimeParts) return null;
+                    var (partHeaders, partBody) = SplitHeadersAndBody(part);
+                    if (partHeaders.Count == 0 && !part.StartsWith('\n')) continue;
+                    var candidate = SelectInlineBody(partHeaders, partBody, depth + 1, ref visited);
+                    if (candidate is null) continue;
+                    if (mediaType == "multipart/mixed" || candidate.Plain) return candidate;
+                    html ??= candidate;
                 }
-                string chosen = plain ?? (html != null ? StripHtml(html) : string.Empty);
-                return Trim(chosen, limits.MaxBodyCharacters);
+                return html;
             }
-        }
 
-        string text = DecodeBody(body, encoding, contentType);
-        if (contentType.Contains("text/html", StringComparison.OrdinalIgnoreCase)) text = StripHtml(text);
-        return Trim(text, limits.MaxBodyCharacters);
-    }
-
-    private static string? ExtractBoundary(string contentType)
-    {
-        Match match = Regex.Match(contentType, @"boundary\s*=\s*""?(?<b>[^"";]+)""?", RegexOptions.IgnoreCase);
-        return match.Success ? match.Groups["b"].Value.Trim() : null;
-    }
-
-    private static IEnumerable<string> SplitParts(string body, string boundary)
-    {
-        string[] parts = body.Split("--" + boundary, StringSplitOptions.None);
-        // First chunk is the preamble, last is the epilogue after the closing "--boundary--".
-        for (int i = 1; i < parts.Length; i++)
-        {
-            string part = parts[i];
-            if (part.StartsWith("--", StringComparison.Ordinal)) break;
-            yield return part.TrimStart('\r', '\n');
-        }
-    }
-
-    private static string DecodeBody(string body, string encoding, string contentType)
-    {
-        Encoding charset = Encoding.UTF8;
-        Match match = Regex.Match(contentType, @"charset\s*=\s*""?(?<c>[^"";\s]+)""?", RegexOptions.IgnoreCase);
-        if (match.Success) charset = ResolveEncoding(match.Groups["c"].Value);
-
-        if (encoding.Contains("base64", StringComparison.OrdinalIgnoreCase))
-        {
-            try
+            if (mediaType is not ("text/plain" or "text/html")) return null;
+            Encoding charset = contentType.CharSet is { Length: > 0 } name ? ResolveEncoding(name) : Encoding.UTF8;
+            string? decoded = encoding switch
             {
-                string cleaned = Regex.Replace(body, @"\s", string.Empty);
-                return charset.GetString(Convert.FromBase64String(cleaned));
-            }
-            catch (FormatException) { return body; }
+                "" or "7bit" or "8bit" or "binary" => body,
+                "base64" => charset.GetString(Convert.FromBase64String(body)),
+                "quoted-printable" => DecodeQuotedPrintable(body, charset),
+                _ => null
+            };
+            if (decoded is null) return null;
+            string text = mediaType == "text/html" ? StripHtml(decoded) : decoded;
+            return string.IsNullOrWhiteSpace(text) ? null : new(text, mediaType == "text/plain");
         }
+        catch (FormatException) { return null; }
+        catch (ArgumentException) { return null; }
+    }
 
-        if (encoding.Contains("quoted-printable", StringComparison.OrdinalIgnoreCase))
-            return DecodeQuotedPrintable(body, charset);
+    private static bool HasFileName(StringDictionary parameters) =>
+        parameters.Keys.Cast<string>().Any(key => key.Equals("name", StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith("name*", StringComparison.OrdinalIgnoreCase)
+            || key.Equals("filename", StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith("filename*", StringComparison.OrdinalIgnoreCase));
 
-        return body;
+    // A boundary is a whole MIME delimiter line, never a substring of body text.
+    // Parse the full frame first so a malformed/truncated message cannot become visible body text.
+    private static bool TrySplitParts(string body, string boundary, out List<string> parts)
+    {
+        parts = new List<string>();
+        string marker = "--" + boundary;
+        string closing = marker + "--";
+        using var reader = new StringReader(body);
+        StringBuilder? part = null;
+        while (reader.ReadLine() is { } line)
+        {
+            string delimiter = line.TrimEnd(' ', '\t');
+            if (delimiter == marker || delimiter == closing)
+            {
+                if (part is not null)
+                {
+                    if (parts.Count >= MaximumMimeParts) return false;
+                    parts.Add(part.ToString());
+                }
+                if (delimiter == closing) return part is not null && parts.Count > 0;
+                part = new StringBuilder();
+            }
+            else if (part is not null)
+            {
+                part.Append(line).Append('\n');
+            }
+        }
+        return false;
     }
 
     internal static string DecodeQuotedPrintable(string body, Encoding charset)
