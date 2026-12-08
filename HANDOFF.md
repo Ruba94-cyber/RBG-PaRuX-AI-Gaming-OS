@@ -1,3 +1,8 @@
+## 2026-12-08 — BIC-16 exact local selection guard
+
+- This commit (base `54063169`) stops Discover from attributing installation or benchmark evidence to a different file from the same repository. The Use action rechecks the uniquely bound local inventory entry; path/name/size/time are selection guards, not cryptographic or performance evidence. Legacy path-based speed is no longer presented in Discover. Ranking from exact candidate-ledger evidence and live Windows Model Hub behavior remain NOT RUN.
+- Focused Linux Release xUnit (`ModelDiscoverPolicyTests`, `FirstModelAdvisorTests`, `ActiveReleaseStatusContractTests`): 81 passed, 0 failed, 0 skipped. Full Windows throttled suite, FlaUI and live promotion remain NOT RUN; AUTO authority was not changed.
+
 ## 2026-12-08 — BIC-16 Trending discovery slice
 
 - This commit (base `6991b96e`) adds the bounded public GGUF Trending feed and Model Hub provenance/filter without granting download or AUTO authority. Live public Hugging Face listing from the Linux development environment: HTTP 200, six entries, no model downloads. PaRuX reference-PC online flow, FlaUI/DPI, fresh-cohort promotion/NoWinner, scope-bound local speed, and the full throttled Windows server suite: NOT RUN.

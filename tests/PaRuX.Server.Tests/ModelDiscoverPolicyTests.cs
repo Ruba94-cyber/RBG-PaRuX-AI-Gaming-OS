@@ -63,31 +63,67 @@ public sealed class ModelDiscoverPolicyTests
             ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(200 * GiB, hw), true));
     }
 
-    [Fact]
-    public void Speed_prefers_the_measured_value_of_the_file()
+    [Theory]
+    [InlineData("curated")]
+    [InlineData("discovered")]
+    public void Remote_candidate_does_not_inherit_same_repo_installation(string sourceKind)
     {
-        var (tps, measured) = ModelDiscoverPolicy.SpeedFor(4 * GiB, DiscoverFit.RunsFast, 150, new[] { new DiscoverBenchmarkPoint(2 * GiB, 300) });
-        Assert.Equal(150, tps);
-        Assert.True(measured);
+        var local = new ManagedModelInfo
+        {
+            RepoId = "fixture/Model-GGUF", FileName = "model-Q4_K_M.gguf", FilePath = "models/model-Q4_K_M.gguf",
+            SizeBytes = 4 * GiB, LastBenchmarkTokensPerSecond = 500
+        };
+        var model = new RecommendedModel
+        {
+            Id = "local:model-Q4_K_M", SourceKind = sourceKind, SizeBasis = "exact_local_file",
+            HuggingFaceRepoId = local.RepoId, QuantHint = "Q4_K_M", EstimatedSizeBytes = local.SizeBytes
+        };
+
+        Assert.Null(ModelDiscoverPolicy.BindInstalledFile(model, new[] { local }));
     }
 
     [Fact]
-    public void Speed_never_fabricates_unmeasured_extrapolations()
+    public void Local_use_binds_only_the_explicit_inventory_entry_and_rechecks_it()
     {
-        var bench = new[] { new DiscoverBenchmarkPoint(2 * GiB, 200), new DiscoverBenchmarkPoint(16 * GiB, 40) };
-        var (tps, measured) = ModelDiscoverPolicy.SpeedFor(4 * GiB, DiscoverFit.FitsGpu, null, bench);
-        Assert.False(measured);
-        Assert.Null(tps);
-        Assert.Null(ModelDiscoverPolicy.SpeedFor(4 * GiB, DiscoverFit.NeedsOffload, null, bench).TokensPerSecond);
-        Assert.Null(ModelDiscoverPolicy.SpeedFor(4 * GiB, DiscoverFit.RunsFast, null, null).TokensPerSecond);
-        Assert.Null(ModelDiscoverPolicy.SpeedFor(0, DiscoverFit.RunsFast, null, bench).TokensPerSecond);
+        var local = new ManagedModelInfo
+        {
+            RepoId = "fixture/Model-GGUF", FileName = "model-Q4_K_M.gguf", FilePath = "models/model-Q4_K_M.gguf",
+            SizeBytes = 4 * GiB, LastWriteTimeUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+        };
+        var otherQuant = new ManagedModelInfo
+        {
+            RepoId = local.RepoId, FileName = "model-Q8_0.gguf", FilePath = "models/model-Q8_0.gguf",
+            SizeBytes = 8 * GiB
+        };
+        var model = new RecommendedModel
+        {
+            Id = "local:model-Q4_K_M", SourceKind = "installed", SizeBasis = "exact_local_file",
+            HuggingFaceRepoId = local.RepoId, EstimatedSizeBytes = local.SizeBytes
+        };
+        Assert.Null(ModelDiscoverPolicy.BindInstalledFile(model, new[] { otherQuant }));
+        Assert.Null(ModelDiscoverPolicy.BindInstalledFile(model, new[] { local, local }));
+        DiscoverLocalFile binding = Assert.IsType<DiscoverLocalFile>(
+            ModelDiscoverPolicy.BindInstalledFile(model, new[] { otherQuant, local }));
+        Assert.Same(local, ModelDiscoverPolicy.ResolveBoundInstalledFile(binding, new[] { otherQuant, local }));
+        Assert.Null(ModelDiscoverPolicy.ResolveBoundInstalledFile(binding, new[] { otherQuant }));
+        Assert.Null(ModelDiscoverPolicy.ResolveBoundInstalledFile(binding, new[] { local, local }));
+
+        local.FilePath = "other/model-Q4_K_M.gguf";
+        Assert.Null(ModelDiscoverPolicy.ResolveBoundInstalledFile(binding, new[] { local }));
+        local.FilePath = binding.FilePath;
+        local.LastWriteTimeUtc = binding.LastWriteTimeUtc.AddDays(1);
+        Assert.Null(ModelDiscoverPolicy.ResolveBoundInstalledFile(binding, new[] { local }));
+        local.SizeBytes++;
+        Assert.Null(ModelDiscoverPolicy.BindInstalledFile(model, new[] { local }));
     }
 
     [Fact]
-    public void Speed_text_distinguishes_measured_from_unmeasured()
+    public void Speed_text_distinguishes_verified_measurement_from_missing_evidence()
     {
-        Assert.Contains("not yet benchmarked", ModelDiscoverPolicy.SpeedText(null, false, false), StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("non ancora misurata", ModelDiscoverPolicy.SpeedText(null, false, true), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No verified speed", ModelDiscoverPolicy.SpeedText(null, false, false), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Nessuna velocità verificata", ModelDiscoverPolicy.SpeedText(null, false, true), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(ModelDiscoverPolicy.SpeedText(null, false, false), ModelDiscoverPolicy.SpeedText(double.NaN, true, false));
+        Assert.Equal(ModelDiscoverPolicy.SpeedText(null, false, false), ModelDiscoverPolicy.SpeedText(50, false, false));
         Assert.Contains("measured", ModelDiscoverPolicy.SpeedText(50, true, false), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("misurati", ModelDiscoverPolicy.SpeedText(50, true, true), StringComparison.OrdinalIgnoreCase);
     }

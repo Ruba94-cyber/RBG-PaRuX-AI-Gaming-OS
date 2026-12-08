@@ -16,7 +16,7 @@ namespace PaRuX.Views
 {
     /// <summary>
     /// The Model Hub "Discover" tab: a curated, searchable catalogue grouped by task, with a fit badge computed from the real
-    /// detected hardware, a speed note from this PC's own benchmarks, a "Recommended for your PC" pick, and the download state of
+    /// detected hardware, a speed-evidence note, a "Recommended for your PC" pick, and the download state of
     /// every card (progress, pause/resume, cancel, plain-language failure and its fix). It reuses the Hub's existing
     /// consent-gated, licence-reviewed, hash-verified download path; it adds no second way to download. Model Hub still owns models.
     /// All ranking, grouping, fit, disk and wording decisions live in <see cref="ModelDiscoverPolicy"/>.
@@ -143,8 +143,6 @@ namespace PaRuX.Views
             var entries = new List<DiscoverEntry>();
             _discoverTextSource.Clear();
             _discoverMediaSource.Clear();
-            var benchmarks = _managedModels.Where(ChatModelPickerPolicy.HasMeasuredSpeed)
-                .Select(m => new DiscoverBenchmarkPoint(m.SizeBytes, m.LastBenchmarkTokensPerSecond!.Value)).ToList();
 
             IEnumerable<RecommendedModel> textCatalog = _firstAdvice?.Candidates.Count > 0
                 ? _firstAdvice.Candidates.Select(c => c.Model)
@@ -160,19 +158,17 @@ namespace PaRuX.Views
                 adviceById.TryGetValue(model.Id, out FirstModelCandidate? advised);
                 DiscoverTask task = ModelDiscoverPolicy.Classify(model.Category, model.CapabilityIds, model.ContentProfileId);
                 DiscoverFit fit = DiscoverFitFor(model.EstimatedSizeBytes);
-                ManagedModelInfo? installed = _managedModels.FirstOrDefault(m =>
-                    (!string.IsNullOrWhiteSpace(model.HuggingFaceRepoId) && string.Equals(m.RepoId, model.HuggingFaceRepoId, StringComparison.OrdinalIgnoreCase))
-                    || (!string.IsNullOrWhiteSpace(model.HuggingFaceRepoId) && ModelDiscoverPolicy.JobBelongsToRepo(m.FileName, model.HuggingFaceRepoId))
-                    || model.Id == "local:" + System.IO.Path.GetFileNameWithoutExtension(m.FileName));
-                (double? tps, bool measured) = ModelDiscoverPolicy.SpeedFor(model.EstimatedSizeBytes, fit,
-                    advised?.MeasuredTokensPerSecond ?? installed?.LastBenchmarkTokensPerSecond, benchmarks);
+                DiscoverLocalFile? installed = ModelDiscoverPolicy.BindInstalledFile(model, _managedModels);
+                if (model.SourceKind == "installed" && installed is null) continue;
+                // Legacy model history is path-based and does not prove that the current bytes or
+                // runtime configuration match the measurement. Leave speed unverified in Discover.
                 string id = model.SourceKind == "installed" ? model.Id : "rec:" + model.Id;
                 _discoverTextSource[id] = model;
                 entries.Add(new DiscoverEntry(
                     id, model.Title, model.Description, model.HuggingFaceRepoId, task,
                     model.SourceKind is "curated" or "installed",
                     model.EstimatedSizeBytes, model.QuantHint, model.ApproxParams, model.RecommendedContextLength,
-                    fit, tps, measured, installed != null || advised?.IsInstalled == true,
+                    fit, null, false, installed != null,
                     model.SourceKind == "discovered",
                     advised?.EstimateConfidence ?? "medium",
                     advised?.EstimateBasis ?? "catalog-estimate",
@@ -181,8 +177,8 @@ namespace PaRuX.Views
                     advised?.BackendAvailability ?? "ready",
                     advised?.BackendMessage,
                     model.HasVisionProjector,
-                    advised?.IsCurrentlyAssigned ?? false,
-                    model.SourceKind));
+                    installed is not null && advised?.IsCurrentlyAssigned == true,
+                    model.SourceKind, installed));
             }
 
             foreach (RecommendedCheckpoint checkpoint in _discoverMediaOffers)
@@ -264,10 +260,9 @@ namespace PaRuX.Views
                     Id = id, Title = repoName, HuggingFaceRepoId = result.RepoId, QuantHint = choice?.Quantization ?? "Q4_K_M",
                     Category = result.Category
                 };
-                bool installed = _managedModels.Any(m => string.Equals(m.RepoId, result.RepoId, StringComparison.OrdinalIgnoreCase));
                 entries.Add(new DiscoverEntry(id, repoName, description, result.RepoId,
                     ModelDiscoverPolicy.Classify(result.Category, null, null), false, size, choice?.Quantization ?? string.Empty,
-                    string.Empty, 0, fit, null, false, installed, true,
+                    string.Empty, 0, fit, null, false, false, true,
                     size > 0 ? "medium" : "low", size > 0 ? "catalog-estimate" : "unknown",
                     "undeclared", null, "ready", null, false, false, "discovered"));
             }
@@ -443,7 +438,8 @@ namespace PaRuX.Views
                     "quality" => T("Quality", "Qualità"),
                     _ => pick.Tier
                 };
-                ModelDownloadStatus? job = ModelDiscoverPolicy.FindJobForFile(_downloadJobs, pick.Entry.RepoId);
+                ModelDownloadStatus? job = pick.Entry.LocalFile is null
+                    ? ModelDiscoverPolicy.FindJobForFile(_downloadJobs, pick.Entry.RepoId) : null;
                 if (pick.Entry.Task is DiscoverTask.Image or DiscoverTask.Video && _discoverMediaSource.TryGetValue(pick.Entry.Id, out RecommendedCheckpoint? cp))
                     job = _downloadJobs.Where(j => string.Equals(j.FileName, cp.FileName, StringComparison.OrdinalIgnoreCase))
                         .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault(j => j.Status != "completed");
@@ -573,7 +569,8 @@ namespace PaRuX.Views
         {
             bool it = StartItalian;
             DiscoverEntry e = v.Entry;
-            ModelDownloadStatus? job = ModelDiscoverPolicy.FindJobForFile(_downloadJobs, e.RepoId);
+            ModelDownloadStatus? job = e.LocalFile is null
+                ? ModelDiscoverPolicy.FindJobForFile(_downloadJobs, e.RepoId) : null;
             if (e.Task is DiscoverTask.Image or DiscoverTask.Video && _discoverMediaSource.TryGetValue(e.Id, out RecommendedCheckpoint? cp))
                 job = _downloadJobs.Where(j => string.Equals(j.FileName, cp.FileName, StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault(j => j.Status != "completed");
@@ -732,11 +729,7 @@ namespace PaRuX.Views
                     "I modelli di embedding vengono usati in automatico per la ricerca nei documenti. Qui non c'è nulla da cambiare.");
                 return;
             }
-            ManagedModelInfo? file = _managedModels
-                .Where(m => (!string.IsNullOrWhiteSpace(entry.RepoId) && string.Equals(m.RepoId, entry.RepoId, StringComparison.OrdinalIgnoreCase))
-                    || (!string.IsNullOrWhiteSpace(entry.RepoId) && ModelDiscoverPolicy.JobBelongsToRepo(m.FileName, entry.RepoId))
-                    || string.Equals(entry.Id, "local:" + System.IO.Path.GetFileNameWithoutExtension(m.FileName), StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(m => m.LastWriteTimeUtc).FirstOrDefault();
+            ManagedModelInfo? file = ModelDiscoverPolicy.ResolveBoundInstalledFile(entry.LocalFile, _managedModels);
             if (file == null)
             {
                 _discoverStatus.Text = T("Could not find the downloaded file. Open Chat models to see what is installed.",

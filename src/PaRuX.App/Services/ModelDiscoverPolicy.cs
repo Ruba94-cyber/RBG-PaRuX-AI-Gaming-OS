@@ -54,12 +54,13 @@ public sealed record DiscoverEntry(
     string? BackendNote = null,
     bool HasVisionProjector = false,
     bool IsCurrentlyAssigned = false,
-    string SourceKind = "curated");
+    string SourceKind = "curated",
+    DiscoverLocalFile? LocalFile = null);
 
 public sealed record DiscoverGroup(DiscoverTask Task, IReadOnlyList<DiscoverEntry> Entries);
 
-/// <summary>A previously benchmarked local model, used only for comparable local measurements.</summary>
-public sealed record DiscoverBenchmarkPoint(long SizeBytes, double TokensPerSecond);
+/// <summary>Local inventory identity for the Use action; not cryptographic or benchmark evidence.</summary>
+public sealed record DiscoverLocalFile(string FileName, string FilePath, long SizeBytes, DateTime LastWriteTimeUtc);
 
 /// <summary>
 /// Pure policy of the Model Hub "Discover" tab: task grouping from model metadata, fit badges, ranking,
@@ -177,21 +178,53 @@ public static class ModelDiscoverPolicy
     public static bool IsRunnable(DiscoverFit fit) => fit is DiscoverFit.RunsFast or DiscoverFit.FitsGpu
         or DiscoverFit.NeedsOffload or DiscoverFit.CpuOnly;
 
-    /// <summary>
-    /// Returns ONLY comparable locally-measured tokens/s for this exact file. Never fabricates or
-    /// extrapolates unmeasured speed across architectures or quantisations.
-    /// </summary>
-    public static (double? TokensPerSecond, bool Measured) SpeedFor(
-        long sizeBytes, DiscoverFit fit, double? measuredForThisFile, IEnumerable<DiscoverBenchmarkPoint>? benchmarks)
+    /// <summary>Only the advisor's explicit local-file row can be bound to the local inventory.
+    /// A remote candidate does not become installed based on its repository, quant, or similar name.</summary>
+    public static DiscoverLocalFile? BindInstalledFile(RecommendedModel model, IEnumerable<ManagedModelInfo>? inventory)
     {
-        if (measuredForThisFile is double m && double.IsFinite(m) && m > 0) return (m, true);
-        return (null, false);
+        if (inventory is null || model.SourceKind != "installed" || model.SizeBasis != "exact_local_file"
+            || model.EstimatedSizeBytes <= 0)
+            return null;
+
+        ManagedModelInfo? match = null;
+        foreach (ManagedModelInfo file in inventory)
+        {
+            string name = file.FileName;
+            if (string.IsNullOrEmpty(name) || name.Contains('/') || name.Contains('\\')
+                || !name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) || name.Length <= 5
+                || !string.Equals(model.Id, "local:" + name[..^5], StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (match is not null) return null;
+            match = file;
+        }
+
+        return match is not null && match.SizeBytes == model.EstimatedSizeBytes
+            && !string.IsNullOrWhiteSpace(match.FilePath)
+            ? new DiscoverLocalFile(match.FileName, match.FilePath, match.SizeBytes, match.LastWriteTimeUtc)
+            : null;
+    }
+
+    /// <summary>Do not silently rebind an already rendered Use action after an inventory refresh.</summary>
+    public static ManagedModelInfo? ResolveBoundInstalledFile(DiscoverLocalFile? binding, IEnumerable<ManagedModelInfo>? inventory)
+    {
+        if (binding is null || inventory is null) return null;
+        ManagedModelInfo? match = null;
+        foreach (ManagedModelInfo file in inventory)
+        {
+            if (!string.Equals(file.FileName, binding.FileName, StringComparison.OrdinalIgnoreCase)) continue;
+            if (match is not null) return null;
+            match = file;
+        }
+
+        return match is not null && string.Equals(match.FilePath, binding.FilePath, StringComparison.Ordinal)
+            && match.SizeBytes == binding.SizeBytes && match.LastWriteTimeUtc == binding.LastWriteTimeUtc
+            ? match : null;
     }
 
     public static string SpeedText(double? tokensPerSecond, bool measured, bool italian)
     {
-        if (!measured || tokensPerSecond is not double v || v <= 0)
-            return italian ? "Velocità non ancora misurata su questo PC" : "Speed not yet benchmarked on this PC";
+        if (!measured || tokensPerSecond is not double v || !double.IsFinite(v) || v <= 0)
+            return italian ? "Nessuna velocità verificata per questo file su questo PC" : "No verified speed for this file on this PC";
         string number = v >= 100 ? Math.Round(v).ToString("0", CultureInfo.InvariantCulture)
             : v.ToString("0.0", CultureInfo.InvariantCulture);
         return number + (italian ? " token/s misurati su questo PC" : " tokens/s measured on this PC");
