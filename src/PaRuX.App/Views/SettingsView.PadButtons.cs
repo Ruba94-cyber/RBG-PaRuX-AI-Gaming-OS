@@ -142,7 +142,6 @@ public sealed partial class SettingsView
         finally { _pbSyncing = false; }
         PbRebuildPads();
         PbRebuildTable();
-        PbRebuildTv();
     }
 
     private void PadButtonsProfileCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -536,55 +535,6 @@ public sealed partial class SettingsView
         else
             PadButtonsStatus.Text = PbT("Defaults restored for this pad.", "Predefiniti ripristinati per questo pad.");
         PbRebuildTable();
-    }
-
-    // ---- TV mode table -----------------------------------------------------------------------------------------------------------
-    private void PbRebuildTv()
-    {
-        PadButtonsTvHeading.Text = PbT("TV mode (Console navigation)", "Modalità TV (navigazione Console)");
-        PadButtonsTvRestore.Content = PbT("Restore defaults (TV mode)", "Ripristina predefiniti (modalità TV)");
-        PadButtonsTvTable.Children.Clear();
-        ConsoleNavigationBindings tv = PbSettings.EffectiveTv;
-        foreach (string control in ConsoleNavigationBindings.Controls)
-        {
-            string name = control[2..];
-            string label = PadControlCatalog.XboxLabel(name, PbItalian);
-            var grid = new Grid { ColumnSpacing = 8 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
-            grid.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-            var items = TvActionCatalog.All.Select(a => (a.Key, PbItalian ? a.It : a.En));
-            string captured = control;
-            ComboBox combo = PbCombo($"Settings_PadButtons_Tv_{PbId(control)}_Combo", PbT("TV mode: ", "Modalità TV: ") + label, items,
-                TvActionCatalog.Get(tv.Resolve(control)).Key, key =>
-                {
-                    if (!TvActionCatalog.TryParse(key, out TvAction action)) return;
-                    ConsoleNavigationBindings updated = PbSettings.EffectiveTv.With(captured, action);
-                    PbSettings.Tv = updated.ToStored();
-                    SettingsStore.Current.Save();
-                    PbShowTvWarnings(updated);
-                });
-            Grid.SetColumn(combo, 1);
-            grid.Children.Add(combo);
-            PadButtonsTvTable.Children.Add(grid);
-        }
-        PbShowTvWarnings(tv);
-    }
-
-    private void PbShowTvWarnings(ConsoleNavigationBindings tv)
-    {
-        var missing = tv.UnreachableEssentials();
-        PadButtonsTvWarning.Text = missing.Count == 0 ? string.Empty
-            : PbT("Warning: no control is assigned to: ", "Attenzione: nessun controllo è assegnato a: ")
-              + string.Join(", ", missing.Select(m => PbItalian ? TvActionCatalog.Get(m).It : TvActionCatalog.Get(m).En));
-        PadButtonsTvWarning.Visibility = missing.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private void PadButtonsTvRestore_Click(object sender, RoutedEventArgs e)
-    {
-        PbSettings.Tv = null;
-        SettingsStore.Current.Save();
-        PbRebuildTv();
     }
 
     // ---- Detect button (learn mode / live view) ----------------------------------------------------------------------------------

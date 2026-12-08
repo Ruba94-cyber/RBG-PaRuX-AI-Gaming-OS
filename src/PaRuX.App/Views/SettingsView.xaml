@@ -1372,10 +1372,6 @@
                         <TextBlock x:Name="PadButtonsConflicts" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="Settings_PadButtons_Conflicts_Text" Style="{StaticResource PaRuXCaptionTextStyle}" />
                         <TextBlock x:Name="PadButtonsHeaderRow" TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" />
                         <StackPanel x:Name="PadButtonsTable" Spacing="4" />
-                        <TextBlock x:Name="PadButtonsTvHeading" Text="TV mode (Console navigation)" loc:Loc.ItText="Modalità TV (navigazione Console)" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
-                        <TextBlock x:Name="PadButtonsTvWarning" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="Settings_PadButtons_Tv_Warning_Text" Style="{StaticResource PaRuXCaptionTextStyle}" />
-                        <StackPanel x:Name="PadButtonsTvTable" Spacing="4" />
-                        <Button x:Name="PadButtonsTvRestore" Content="Restore defaults (TV mode)" loc:Loc.ItContent="Ripristina predefiniti (modalità TV)" AutomationProperties.AutomationId="Settings_PadButtons_Tv_Restore_Button" Click="PadButtonsTvRestore_Click" />
                     </StackPanel>
                 </Border>
             </StackPanel>

@@ -129,6 +129,37 @@ public sealed class GamesToolsViewContractTests
     }
 
     [Fact]
+    public void Tv_display_startup_settings_stay_visible_without_the_obsolete_native_pad_editor()
+    {
+        string settings = Read("src", "PaRuX.App", "Views", "SettingsView.xaml");
+        Assert.Contains("x:Name=\"ConsoleStartOnTvSwitch\"", settings, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"ConsoleStartWithoutTvCombo\"", settings, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"PadButtonsProfileCombo\"", settings, StringComparison.Ordinal);
+        Assert.DoesNotContain("x:Name=\"PadButtonsTv", settings, StringComparison.Ordinal);
+        string editor = Read("src", "PaRuX.App", "Views", "SettingsView.PadButtons.cs");
+        Assert.DoesNotContain("PbSettings.Tv", editor, StringComparison.Ordinal);
+        Assert.Contains("PadControllerProfile.Gaming", editor, StringComparison.Ordinal);
+        Assert.Contains("PbSaveBindings", editor, StringComparison.Ordinal);
+        string startup = Read("src", "PaRuX.App", "MainWindow.ConsoleStartup.cs");
+        Assert.Contains("ConsoleStartOnTvWhenPresent", startup, StringComparison.Ordinal);
+        Assert.Contains("TryStartPlayniteConsoleAsync", startup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Editing_a_gaming_binding_keeps_previously_saved_native_tv_override_data()
+    {
+        var settings = System.Text.Json.JsonSerializer.Deserialize<PadActionSettings>("""{"v":1,"tv":{"x:X":"accept","x:A":"none"}}""");
+        Assert.NotNull(settings);
+        settings.GamingBindings = new() { PadButtonBinding.Make("18D1:9400", PadControlId.Raw(8), PadActionId.OpenMenu) };
+        string persisted = System.Text.Json.JsonSerializer.Serialize(settings);
+        var reloaded = System.Text.Json.JsonSerializer.Deserialize<PadActionSettings>(persisted);
+        Assert.NotNull(reloaded);
+        Assert.Equal(TvAction.Accept, reloaded.EffectiveTv.Resolve("x:X"));
+        Assert.Equal(TvAction.None, reloaded.EffectiveTv.Resolve("x:A"));
+        Assert.Single(reloaded.EffectiveBindingsFor(PadControllerProfile.Gaming));
+    }
+
+    [Fact]
     public void Console_mode_is_Playnite_Fullscreen_and_keeps_its_Game_Bar_power_and_support_app_hooks()
     {
         // Gaming-removal step 3: no native PaRuX Console/TV presenter. Console = Playnite Fullscreen (owner's theme untouched).

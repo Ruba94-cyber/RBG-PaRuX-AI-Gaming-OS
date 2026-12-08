@@ -151,9 +151,15 @@ regression tests, production integration, failure/recovery and real evidence.
 model "busy" with a visible notice (2026-12-06); version 5.0.0 (2026-12-06); goal-automation probe hosts `all3dp.com`,
 `hackaday.com`, `www.printables.com`, `www.tomshardware.com`, drafting never publishes; release 5.0.0 with the owner-only checks listed as NOT RUN (2026-12-07);
 both local read-only and optional account linking for ordinary users (2026-12-08).
+The owner reaffirmed the five Gaming choices on 2026-12-08: Playnite provides the library and Console frontend, while PaRuX
+keeps the existing integrated launch/handoff, display switch/topology, controller setup/profiles/remapping/diagnostics and local
+game guide. Emulator registry/discovery remains backend-only. Hide only the obsolete native TV pad navigation editor; the stored
+overrides remain intact for rollback. Keep the chosen-TV startup preference for Playnite. Its existing presence gate does not
+prove Fullscreen opens on the chosen monitor. An opt-in Fullscreen start when that TV connects after desktop startup and native
+placement on the selected monitor remain open; keep existing manual and startup behavior unchanged.
 
 **Pending (work stops here, do not decide silently):**
-1. The five decisions of `docs/GAMING_REMOVAL_MAP_2026-11-22.md` and whether any SUPERSEDED native-library item returns.
+1. Returning any SUPERSEDED native-library item is not in the agreed Playnite architecture and requires a separate owner decision.
 2. Provider-specific OAuth publisher registration, real account validation and any external write scopes are separate from the approved connector strategy.
 3. Default public research hosts for goal-driven automation and the scope of anything outward-facing.
 4. Enabling BIC-16 AUTO, any UAC/MSI action or game launch, and Linux/macOS implementation require fresh owner approval.

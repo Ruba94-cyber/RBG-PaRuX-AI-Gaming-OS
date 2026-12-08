@@ -1,3 +1,8 @@
+## 2026-12-08 — Preserve Playnite, controllers and chosen-TV startup
+
+- This commit (base `66565d4`) records the confirmed integrated Gaming scope and hides only the obsolete native Console/TV controller-binding editor. Normal Desktop/Gaming controller tools, display selection and chosen-TV startup, Playnite handoff and return, local game guidance and the emulator backend remain in place. The serialized native TV overrides are deliberately untouched for rollback; no settings, library data or real Windows preferences were written by this change.
+- Linux Release xUnit: 260 passed, 0 failed, 0 skipped. The App source passed Roslyn syntax checking and Settings XAML is well-formed. The controller fixture round-trips existing native TV overrides while changing the Gaming binding. Native Windows UI/controller behavior, selected-monitor placement and hot-plug Playnite launch remain NOT RUN or open. No Playnite process or game was started.
+
 ## 2026-12-08 — Admit only compatible selected graphs for start-image video
 
 - This commit (base `912c812`) refuses a text-only or unsupported selected video graph when a start image was supplied, before queue admission and again before exclusive media/GPU use. The generator passes that exact admitted graph to the runner rather than selecting a different model. Discovery excludes unpaired Wan A14B offers, including old cached candidates, while keeping the explicit curated paired T2V entry and its limits.
