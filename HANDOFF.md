@@ -1,3 +1,8 @@
+## 2026-12-08 — Prepare a native AMD/Intel dedicated-memory acceptance probe
+
+- This commit (base `dd226d6`) adds an opt-in Windows DXGI/PDH probe. Set `PARUX_TEST_DEDICATED_GPU_MEMORY` to `amd` or `intel` and use the throttled server test runner filtered to `DiscreteGpuMemoryAcceptanceTests`. The probe requires one unambiguous eligible adapter with more than 2 GiB dedicated memory, matches its exact sample even on a mixed integrated/discrete system, verifies two fresh observations and emits only numeric measurements, vendor and timestamp. It starts no load.
+- Normal Linux regression: 21 passed, 0 failed, 2 explicit native opt-ins skipped. An explicit AMD request on Linux failed with the expected Windows-native BLOCKED reason; this negative check is not hardware evidence. AMD/Intel Windows readings and controlled under-load comparison remain NOT RUN.
+
 ## 2026-12-08 — Sign redacted historical Computer Use worker receipts locally
 
 - This commit (base `96081f2`) can attach a P-256 signature to the redacted historical executor summary using a per-user non-exportable Windows key. Verification uses the existing local key and a domain-separated task/run/time/receipt message. The receipt is not evidence that an independent observer proved the outcome, does not authorize actions, and is not bound to a currently admitted attempt. Missing or unavailable key evidence remains unverified.

@@ -130,7 +130,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-01 | P1 | DONE | Correct active ledger state beyond 1,000 events | — |
 | BIC-02 | P1 | DONE | Immutable benchmark start and complete edit-scope audit | — |
 | BIC-03 | P1 | PARTIAL | Representative independent evaluation and valid winner rules | Complete the live, independent multi-provider matrix; the diagnostic wrapper now preserves per-capability outcomes and rejects invalid embedding vectors |
-| BIC-04 | P1 | PARTIAL | Unified GPU/backend inventory and shared-memory budgets | Live dedicated VRAM query on AMD/Intel |
+| BIC-04 | P1 | PARTIAL | Unified GPU/backend inventory and shared-memory budgets | Run the opt-in AMD/Intel dedicated VRAM probe on eligible native Windows hardware; repeated source readings and load comparison remain NOT RUN |
 | BIC-05 | P1 | PARTIAL | Ollama request/response compatibility | Re-run the pinned upstream SDK probe against the current Core and installed local model; verify additional real clients and error/cancellation paths |
 | BIC-06 | P1 | PARTIAL | Every workspace reachable under real WinUI layouts | OS DPI scaling 100/125/150 % checked by hand |
 | BIC-07 | P1 | PARTIAL | Commit-linked release artifacts and signed update delivery | Self-signed Authenticode certificate; a publicly trusted certificate is BLOCKED-EXTERNAL |
