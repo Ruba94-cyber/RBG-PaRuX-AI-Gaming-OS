@@ -71,13 +71,13 @@ public sealed class ComfyCalibrationSelectionTests : IDisposable
         File.WriteAllText(Path.Combine(PaRuXDataRoot.Path, "media-checkpoint-overrides.json"),
             System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["image"] = fileName }));
 
-    private ComfyCalibrationHarness Harness() => new(new ComfyHarnessOptions
+    private ComfyCalibrationHarness Harness(Func<CancellationToken, Task<IAsyncDisposable?>>? acquire = null) => new(new ComfyHarnessOptions
     {
         PythonExe = Path.Combine(_dir, "python.exe"),
         MainPy = Path.Combine(_dir, "main.py"),
         WorkingDirectory = _dir,
         DataRoot = Path.Combine(_dir, "cal-data"),
-        ModelRoots = new[] { _modelsRoot }
+        ModelRoots = new[] { _modelsRoot }, AcquireGpu = acquire
     });
 
     [Fact]
@@ -160,6 +160,59 @@ public sealed class ComfyCalibrationSelectionTests : IDisposable
         Assert.Null(ComfyCalibrationHarness.MatchCalibrationLoaderName(
             ["sdxl/model.safetensors", "sdxl/Model.safetensors"], "sdxl/model.safetensors"));
         Assert.Null(ComfyCalibrationHarness.MatchCalibrationLoaderName(null, "model.safetensors"));
+    }
+
+    [Fact]
+    public async Task Unusable_work_directory_never_acquires_or_evicts_the_gpu()
+    {
+        InstallCompleteZImage();
+        string data = Directory.CreateDirectory(Path.Combine(_dir, "cal-data")).FullName;
+        File.WriteAllText(Path.Combine(data, "output"), "not a directory");
+        int acquisitions = 0;
+        var harness = Harness(_ => { acquisitions++; return Task.FromResult<IAsyncDisposable?>(null); });
+
+        await Assert.ThrowsAnyAsync<IOException>(() => harness.RunAsync([], 0, default));
+
+        Assert.Equal(0, acquisitions);
+    }
+
+    [Fact]
+    public async Task Cancellation_while_acquiring_disposes_the_lease_before_starting_any_process()
+    {
+        InstallCompleteZImage();
+        using var cts = new CancellationTokenSource();
+        var lease = new TestGpuLease();
+        var harness = Harness(_ =>
+        {
+            cts.Cancel();
+            return Task.FromResult<IAsyncDisposable?>(lease);
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness.RunAsync([], 0, cts.Token));
+
+        Assert.Equal(1, lease.Disposals);
+    }
+
+    [Fact]
+    public async Task Configured_coordinator_cannot_start_a_calibration_without_a_lease()
+    {
+        InstallCompleteZImage();
+        var harness = Harness(_ => Task.FromResult<IAsyncDisposable?>(null));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => harness.RunAsync([], 0, default));
+
+        Assert.Contains("could not acquire its GPU lease", error.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class TestGpuLease : IAsyncDisposable
+    {
+        public int Disposals { get; private set; }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposals++;
+            return ValueTask.CompletedTask;
+        }
     }
 
     [Fact]

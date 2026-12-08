@@ -495,8 +495,12 @@ print(json.dumps(out))";
             throw new InvalidOperationException("A ComfyUI calibration argument names a network option; PaRuX binds ComfyUI to loopback only.");
         CalibrationWorkflowTarget target = ResolveCalibrationTarget()
             ?? throw new InvalidOperationException("No complete supported media model and companion files were found on disk.");
-        IAsyncDisposable? lease = _o.AcquireGpu is null ? null : await _o.AcquireGpu(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        // Prepare calibration directories before preparing or evicting any resident GPU model.
         foreach (string sub in new[] { "output", "temp", "input", "user" }) Directory.CreateDirectory(Path.Combine(_o.DataRoot, sub));
+        await using IAsyncDisposable? lease = _o.AcquireGpu is null ? null : await _o.AcquireGpu(ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The calibration could not acquire its GPU lease.");
+        ct.ThrowIfCancellationRequested();
         int port = FreePort();
         string output = Path.Combine(_o.DataRoot, "output");
         ComfyCapabilities caps = _snapshot?.Caps ?? ComfyCapabilities.None;
@@ -566,7 +570,6 @@ print(json.dumps(out))";
             Kill(process);
             sampler.Stop();
             try { if (_o.AfterRun is { } after) await after().ConfigureAwait(false); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
-            if (lease is not null) await lease.DisposeAsync().ConfigureAwait(false);
         }
     }
 

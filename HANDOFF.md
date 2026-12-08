@@ -1,3 +1,8 @@
+## 2026-12-08 — Preserve GPU admission and cleanup on calibration setup errors
+
+- Prepare calibration directories before acquiring the GPU lease or evicting any resident runtime. When Core configures a coordinator, no returned lease means no launch. An acquired lease is disposed on all exits, including cancellation immediately after acquisition and failures before process startup.
+- Linux Release xUnit: 155 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. The failure tests use the real calibration entry point with temporary files and an inert lease; no child process or GPU runtime was started. Native Windows lease handoff remains NOT RUN.
+
 ## 2026-12-08 — Keep the inspected checkpoint path in ComfyUI calibration
 
 - Preserve the exact loader-relative checkpoint name chosen during calibration discovery. A uniquely nested model is submitted with its folder; competing same-family saved-basename copies and ambiguous configured loader choices are refused. Runtime inspection must list a unique matching path before the graph is submitted; a same-basename entry in another folder is not a match. This preserves current top-level preference and is not proof of the complete bytes loaded by a native GPU run.
