@@ -1,3 +1,8 @@
+## 2026-12-08 — Compose the Microsoft Inbox connector with a per-profile consent boundary
+
+- This commit (base `c94186d`) adds an internal, default-off Microsoft Inbox connector. Each instance is bound to the exact local owner session and configured public application ID. Two explicit account decisions precede one bounded read through the existing `Mail.ReadBasic` reader. Different owners cannot prompt, read or disconnect each other's sessions, including when both select the same account. Internet off or disconnect suppresses late results; local disconnect is not provider-side revocation.
+- Linux Release xUnit: 110 passed, 0 failed, 0 skipped (actual composition against synthetic trusted acquisition and transport, identity/session boundaries, endpoint and plan regressions). No account linking is exposed, no browser/registration/credentials are configured, and no mail was read from a real provider. Public Windows system-browser login and real two-profile acceptance remain NOT RUN.
+
 ## 2026-12-08 — Keep local mail previews inline and record public connector scope
 
 - This commit (base `5aeb34e`) limits existing local EML/MBOX preview to admitted inline plain text or stripped HTML, including bounded nested MIME containers. It skips named/attached and forwarded parts before decoding, rejects ambiguous MIME metadata, and keeps the original file/ordinal citation. No additional paths, file types, accounts, or network access are enabled.

@@ -4,6 +4,9 @@ namespace PaRuX.Server.Connectors;
 internal sealed record MicrosoftInboxAccount(
     Guid OwnerSessionId, Guid TenantId, Guid AccountObjectId, string HomeAccountId, string Authority)
 {
+    // The composed connector requires the configured public native application ID.
+    internal Guid ClientId { get; init; }
+
     internal GraphInboxOwnerApproval ReaderBinding => new(TenantId, AccountObjectId);
 
     internal bool IsValid =>
