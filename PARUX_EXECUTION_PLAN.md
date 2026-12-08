@@ -115,7 +115,7 @@ regression tests, production integration, failure/recovery and real evidence.
 
 | ID | Priority | Status | Deliverable | What is left |
 |---|---|---|---|---|
-| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; validate the exact measured-speed and paired comparison controls; validate the explicit measured shortlist and add multi-challenger selection; migrate generic direct and Android online transfers after the now-pinned Model Hub/onboarding plan route, and verify exact runtime use; validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
+| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; validate the exact measured-speed and paired comparison controls; validate the explicit measured shortlist and add multi-challenger selection; validate the verified Desktop Compare single-GGUF route, migrate remaining legacy Desktop ingress and add a peer-bound Android review (legacy paired GGUF transfers refused), and verify exact runtime use; validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
 | BIC-01 | P1 | DONE | Correct active ledger state beyond 1,000 events | — |
 | BIC-02 | P1 | DONE | Immutable benchmark start and complete edit-scope audit | — |
 | BIC-03 | P1 | PARTIAL | Representative independent evaluation and valid winner rules | Complete the live, independent multi-provider matrix; the diagnostic wrapper now preserves per-capability outcomes and rejects invalid embedding vectors |

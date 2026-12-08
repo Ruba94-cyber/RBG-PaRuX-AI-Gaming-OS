@@ -426,6 +426,11 @@ namespace PaRuX.Services
             SendAsync<ManagedModelInfo>(HttpMethod.Post, "/api/v1/models/library/" + Uri.EscapeDataString(fileName) + "/alias",
                 new SetManagedModelAliasRequest { Alias = alias }, ct);
 
+        // A missing route means this Core cannot verify the selected publisher file. Never
+        // fall back to the legacy URL endpoint or its client-side synthetic resume catalog.
+        public Task<ModelDownloadStatus> StartOfficialGgufDownloadAsync(ModelDownloadRequest request, CancellationToken ct) =>
+            SendAsync<ModelDownloadStatus>(HttpMethod.Post, "/api/v1/models/downloads/verified-gguf", request, ct);
+
         public async Task<ModelDownloadStatus> StartDownloadAsync(ModelDownloadRequest request, CancellationToken ct)
         {
             if (ModelDownloadResumeCatalog.IsSyntheticId(request.ResumeFromDownloadId))

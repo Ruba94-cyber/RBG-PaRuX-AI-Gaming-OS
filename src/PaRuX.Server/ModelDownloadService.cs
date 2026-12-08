@@ -14,7 +14,7 @@ namespace PaRuX.Server;
 /// and are constrained to Hugging Face model resolve URLs before any network or filesystem work.
 /// Every download is checked against the global 700 GB AI storage budget.
 /// </summary>
-public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGamingResumable
+public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGamingResumable
 {
     // Orphan discovery only needs a small provenance record; cap startup reads at 64 KiB.
     private const int MaximumOrphanPartialIdentityBytes = 64 * 1024;

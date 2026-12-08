@@ -78,7 +78,7 @@ public sealed class DownloadDestructiveFlagGateTests
     }
 
     [Fact]
-    public async Task Paired_device_can_start_an_ordinary_download_after_destructive_flags_are_refused()
+    public async Task Paired_device_cannot_start_an_official_gguf_with_client_claimed_review()
     {
         using DownloadGateFixture fixture = await DownloadGateFixture.CreateAsync();
         string refusedName = "gate-refused-" + Guid.NewGuid().ToString("N") + ".gguf";
@@ -95,13 +95,28 @@ public sealed class DownloadDestructiveFlagGateTests
 
         string ordinaryName = "gate-ordinary-" + Guid.NewGuid().ToString("N") + ".gguf";
         fixture.Transport.Payload = ReplacementPayload;
-        using HttpResponseMessage accepted = await fixture.Paired.PostAsJsonAsync(
-            "/api/v1/models/downloads", Request(ordinaryName, "alice/selected-model"));
-        ModelDownloadStatus completed = await fixture.ReadCompletedDownloadAsync(accepted);
+        ModelDownloadRequest claimedReview = Request(ordinaryName, "alice/selected-model");
+        claimedReview.LicenseEvidence = new ModelDownloadLicenseEvidence
+        {
+            MetadataStatus = ModelLicenseMetadataStatus.Declared, PublisherDeclaredLicense = "MIT",
+            MetadataObservedUtc = DateTime.UtcNow.AddSeconds(-1)
+        };
+        // A syntactically valid immutable revision and licence evidence are not a reviewed
+        // peer-bound offer. Desktop may still use the separate authenticated owner path.
+        using HttpResponseMessage blocked = await fixture.Paired.PostAsJsonAsync("/api/v1/models/downloads", claimedReview);
+        await AssertTypedReviewRequiredAsync(blocked);
+        Assert.Equal(0, fixture.Transport.RequestCount);
+        Assert.False(File.Exists(Path.Combine(fixture.ModelsDirectory, ordinaryName)));
 
-        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        claimedReview.ResumeFromDownloadId = "  ";
+        using HttpResponseMessage blankResume = await fixture.Paired.PostAsJsonAsync("/api/v1/models/downloads", claimedReview);
+        await AssertTypedReviewRequiredAsync(blankResume);
+        Assert.Equal(0, fixture.Transport.RequestCount);
+        claimedReview.ResumeFromDownloadId = null;
+
+        using HttpResponseMessage owner = await fixture.Desktop.PostAsJsonAsync("/api/v1/models/downloads", claimedReview);
+        ModelDownloadStatus completed = await fixture.ReadCompletedDownloadAsync(owner);
         Assert.Equal("completed", completed.Status);
-        Assert.True(fixture.Transport.RequestCount >= 2);
         Assert.Equal(ReplacementPayload, await File.ReadAllBytesAsync(Path.Combine(fixture.ModelsDirectory, ordinaryName)));
     }
 
@@ -127,11 +142,12 @@ public sealed class DownloadDestructiveFlagGateTests
 
         // A paired device resumes that attempt and asks for nothing destructive. The replacement must not come back with it.
         fixture.Transport.FailTransferWith = null;
+        fixture.Transport.Reset();
         ModelDownloadRequest resume = Request(fileName, "alice/selected-model");
         resume.ResumeFromDownloadId = failedAttempt.Id;
         using HttpResponseMessage resumed = await fixture.Paired.PostAsJsonAsync("/api/v1/models/downloads", resume);
-        await fixture.DrainUnexpectedSuccessAsync(resumed);
-
+        await AssertTypedReviewRequiredAsync(resumed);
+        Assert.Equal(0, fixture.Transport.RequestCount);
         Assert.Equal(OriginalPayload, await File.ReadAllBytesAsync(filePath));
     }
 
@@ -176,6 +192,21 @@ public sealed class DownloadDestructiveFlagGateTests
         Assert.Equal(ReplacementPayload, await File.ReadAllBytesAsync(Path.Combine(fixture.ModelsDirectory, file)));
     }
 
+    [Fact]
+    public async Task Legacy_paired_gguf_requires_desktop_review_without_touching_transport()
+    {
+        using DownloadGateFixture fixture = await DownloadGateFixture.CreateAsync();
+        const string file = "legacy-mobile-model.gguf";
+        using HttpResponseMessage unsupported = await fixture.Paired.PostAsJsonAsync("/api/v1/models/downloads",
+            new { repoId = "alice/selected-model", fileName = file,
+                downloadUrl = "https://huggingface.co/alice/selected-model/resolve/main/" + file, sizeBytes = 4 });
+        await AssertTypedReviewRequiredAsync(unsupported);
+        using HttpResponseMessage forbidden = await fixture.Paired.PostAsJsonAsync("/api/v1/models/downloads/verified-gguf",
+            Request(file, "alice/selected-model"));
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(0, fixture.Transport.RequestCount);
+    }
+
     private static ModelDownloadRequest Request(
         string fileName,
         string repoId,
@@ -190,9 +221,17 @@ public sealed class DownloadDestructiveFlagGateTests
             FileName = fileName,
             DownloadUrl = $"https://huggingface.co/{repoId}/resolve/{revision}/{fileName}",
             SizeBytes = ReplacementPayload.Length,
+            LicenseEvidence = new ModelDownloadLicenseEvidence { MetadataStatus = ModelLicenseMetadataStatus.NotProvided },
             DiscardPartial = discardPartial,
             ReplaceExisting = replaceExisting
         };
+    }
+
+    private static async Task AssertTypedReviewRequiredAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("model_download_review_required", body.RootElement.GetProperty("error").GetString());
     }
 
     private static async Task AssertTypedOwnerProblemAsync(HttpResponseMessage response)

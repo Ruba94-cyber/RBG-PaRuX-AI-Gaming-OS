@@ -3608,6 +3608,10 @@ app.MapPost("/api/v1/models/downloads", async (ModelDownloadRequest request, Mod
         if (runtime.GamingMode)
             return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
     }
+    if (context.Items["PaRuXOwner"] is string principal && principal.StartsWith("device:", StringComparison.Ordinal)
+        && models.IsPairedGgufReviewRequired(request))
+        return Results.Conflict(new { error = "model_download_review_required",
+            message = "Review and start or resume this exact model in Desktop Model Hub. This companion does not support verified model review." });
     if (PaRuX.Contracts.CorporateMode.IsActive
         && !CorporateModelDownloadPolicy.IsTextGgufRequest(request, id => models.Get(id)?.FileName))
         return Results.BadRequest(new { error = "Corporate Lite accepts only explicitly selected GGUF text model downloads." });
@@ -3615,6 +3619,19 @@ app.MapPost("/api/v1/models/downloads", async (ModelDownloadRequest request, Mod
     catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
     catch (InvalidOperationException exception) { return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status409Conflict); }
 }).RequireDesktopOwnerForDestructiveModelDownload();
+
+app.MapPost("/api/v1/models/downloads/verified-gguf", async (ModelDownloadRequest request,
+    ModelDownloadService models, LocalRuntimeService runtime, CancellationToken ct) =>
+{
+    if (runtime.GamingMode) return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
+    try { return Results.Ok(await models.StartOfficialGgufDownloadAsync(request, ct, () => runtime.GamingMode)); }
+    catch (ModelDownloadReviewRequiredException ex)
+    { return Results.Conflict(new { error = "model_download_review_required", message = ex.Message }); }
+    catch (InvalidDataException ex)
+    { return Results.BadRequest(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is InvalidOperationException or IOException)
+    { return Results.Conflict(new { error = ex.Message }); }
+}).RequireDesktopOwner();
 
 // Split (multi-part) GGUF sets: the plan is read-only; the start refuses an incomplete set and never
 // accepts a client-supplied URL, because the server re-plans the set from the repository itself.

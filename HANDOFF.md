@@ -1,3 +1,9 @@
+## 2026-12-08 — Verify the exact publisher file for Desktop Compare GGUF downloads
+
+- This commit (base `e9825df`) requires Desktop Compare to select an immutable repository revision and an exact relative file. Core resolves publisher licence, byte length and SHA-256 independently before transferring weights; mismatches and offline mode refuse the start. The strict transfer is create-only and the desktop client never falls back to the legacy URL endpoint. Split and projector files require the reviewed plan instead.
+- Legacy paired single-GGUF starts and resumes are refused before transport; this does not add a mobile review flow. The list, status and cancellation endpoints are unchanged. Other legacy Desktop ingress and verified paired offers remain open.
+- Rebuilt Linux Release xUnit: 108 passed, 0 failed, 0 skipped; the run includes offline refusal, HTTP/route/grant regressions and transfer integrity. Two App files passed Roslyn syntax checking. A separate public metadata request timed out; no weights were requested. Live publisher download, native Desktop/Android, and native NTFS publication remain NOT RUN.
+
 ## 2026-12-08 — Distinguish installed media files from verified companions
 
 - This commit (base `6cfbb35`) keeps the last successful discovery after a failed traversal. Create can show its date and an eligible historical result without offering that result for download. A separate desktop-owner Verify route checks existing pinned companion checksums without downloading; older Core and browser sessions cannot substitute setup. Companion files are rechecked after a mixed install before readiness is reported. Polling observes presence and metadata, not content; its receipt is point-in-time and is not an activation guarantee.

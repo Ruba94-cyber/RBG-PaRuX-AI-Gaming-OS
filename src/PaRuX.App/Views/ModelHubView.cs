@@ -5076,7 +5076,7 @@ namespace PaRuX.Views
 
             content.Children.Add(new TextBlock
             {
-                Text = T("Real throughput/context limits still depend on model architecture, selected runtime/backend and benchmark evidence. The transfer may be several GB; PaRuX verifies SHA-256 when Hugging Face exposes a digest and preserves partial bytes for Pause/Resume.", "I limiti reali di velocità e contesto dipendono ancora dall'architettura del modello, dal runtime/backend scelto e dalle misurazioni. Il trasferimento può pesare diversi GB; PaRuX verifica lo SHA-256 quando Hugging Face espone un digest e conserva i byte parziali per Pausa/Riprendi."),
+                Text = T("Real throughput/context limits still depend on model architecture, selected runtime/backend and benchmark evidence. The transfer may be several GB; PaRuX requires the publisher's SHA-256 and exact size before downloading.", "I limiti reali di velocità e contesto dipendono ancora dall'architettura del modello, dal runtime/backend scelto e dalle misurazioni. Il trasferimento può pesare diversi GB; PaRuX richiede lo SHA-256 e la dimensione esatta del publisher prima del download."),
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
                 Opacity = 0.72
@@ -5106,6 +5106,7 @@ namespace PaRuX.Views
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             if (list.SelectedItem is not ListViewItem item || item.Tag is not ModelFileOption selected) return;
 
+            ModelDownloadStatus? verifiedJob = null;
             bool queued = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
                 XamlRoot,
                 repoId,
@@ -5126,14 +5127,20 @@ namespace PaRuX.Views
                         LicenseEvidence = licenseEvidence
                     };
                     ModelDownloadClient.PinRequestToRevision(download, revision);
-                    await ModelDownloadClient.Current.StartDownloadAsync(download, CancellationToken.None);
+                    verifiedJob = await ModelDownloadClient.Current.StartOfficialGgufDownloadAsync(download, CancellationToken.None);
                 });
             if (!queued)
             {
                 SetBusy(false, "Download cancelled.");
                 return;
             }
-            _status.Text = T("Queued ", "In coda: ") + selected.FileName + ".";
+            _status.Text = verifiedJob?.Status switch
+            {
+                "completed" => T("The existing file was verified. No download was needed.",
+                    "Il file esistente è stato verificato. Nessun download necessario."),
+                "failed" => verifiedJob.Error ?? T("The file could not be downloaded.", "Impossibile scaricare il file."),
+                _ => T("Queued ", "In coda: ") + selected.FileName + "."
+            };
             await RefreshAllAsync();
         }
 
