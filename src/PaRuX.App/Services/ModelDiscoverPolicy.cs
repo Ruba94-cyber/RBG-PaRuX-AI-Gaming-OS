@@ -71,6 +71,13 @@ public sealed record DiscoverSpeedObservation(string CandidateKey, double Decode
 
 public sealed record DiscoverSpeedRead(string Status, DiscoverSpeedObservation? Observation = null);
 
+public sealed record CandidateMeasuredShortlistRow(string CandidateKey, bool Reference,
+    double DecodeTokensPerSecond, DateTimeOffset MeasuredUtc, bool MeetsPolicyMargin);
+
+public sealed record CandidateMeasuredShortlistRead(string Disposition, string ReasonCode,
+    IReadOnlyList<CandidateMeasuredShortlistRow>? Items, DateTimeOffset? VerifiedUtc,
+    string? WorkloadId, int? WorkloadVersion, string? ReviewCandidateKey);
+
 /// <summary>
 /// Pure policy of the Model Hub "Discover" tab: task grouping from model metadata, fit badges, ranking,
 /// motivated Fast/Balanced/Quality/Installed alternatives, the disk-space &amp; Store-edition gates,
@@ -268,6 +275,60 @@ public static class ModelDiscoverPolicy
             && observation.RecordedUtc > DateTime.UnixEpoch && observation.RecordedUtc <= checkedUtc
             && observation.WorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
             && observation.WorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion;
+
+    public static string MeasuredShortlistText(CandidateMeasuredShortlistRead response, string challengerKey,
+        DateTimeOffset now, bool italian)
+    {
+        string Text(string en, string it) => italian ? it : en;
+        string noWinner = Text("No winner.", "Nessun vincitore.");
+        string noChange = Text(" No activation, recommendation or routing change.", " Nessuna attivazione, raccomandazione o modifica dell'instradamento.");
+        string unavailable = Text(" Comparable verified evidence is unavailable.", " Non sono disponibili prove verificate comparabili.");
+        string reason = response.ReasonCode switch
+        {
+            "active_reference_unavailable" => Text(" The active model has no matching evidence.", " Il modello attivo non ha prove corrispondenti."),
+            "installed_candidate_unavailable" or "publisher_pin_unavailable" or "comparison_identity_changed" =>
+                Text(" The installed model could not be verified.", " Non è stato possibile verificare il modello installato."),
+            "comparison_scope_changed" or "comparison_environment_not_exact" =>
+                Text(" The comparison conditions do not match or have changed.", " Le condizioni del confronto non coincidono o sono cambiate."),
+            "measured_throughput_tied" => Text(" The measured speeds are equal.", " Le velocità misurate sono uguali."),
+            "no_unique_policy_qualified_leader" => Text(" Neither result establishes a faster challenger that meets the policy.", " Nessun risultato dimostra che il candidato sia più veloce e rispetti i criteri."),
+            "shortlist_byte_budget_exceeded" or "shortlist_time_budget_exceeded" =>
+                Text(" The review exceeded its verification limits.", " La revisione ha superato i limiti di verifica."),
+            _ => unavailable
+        };
+
+        if (response.Disposition == "NoWinner" && response.Items is { Count: 0 } && response.ReviewCandidateKey is null)
+            return noWinner + reason + noChange;
+        if (response.Disposition is not ("NoWinner" or "ReviewOnly") || response.Items is not { Count: 2 } rows
+            || response.WorkloadId != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
+            || response.WorkloadVersion != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion
+            || response.VerifiedUtc is not { } verified || verified <= DateTimeOffset.UnixEpoch || verified > now
+            || rows.Any(row => row is null || !IsCanonicalDigest(row.CandidateKey) ||
+                !double.IsFinite(row.DecodeTokensPerSecond) || row.DecodeTokensPerSecond <= 0 ||
+                row.MeasuredUtc <= DateTimeOffset.UnixEpoch || row.MeasuredUtc > verified)
+            || rows[0].DecodeTokensPerSecond < rows[1].DecodeTokensPerSecond
+            || rows[0].Reference == rows[1].Reference)
+            return noWinner + unavailable + noChange;
+
+        var reference = rows.Single(row => row.Reference);
+        var candidate = rows.Single(row => !row.Reference);
+        bool reviewable = response.Disposition == "ReviewOnly";
+        if (candidate.CandidateKey != challengerKey || reference.CandidateKey == challengerKey || reference.MeetsPolicyMargin
+            || (reviewable
+                ? response.ReasonCode != "one_meets_policy_for_review" || response.ReviewCandidateKey != challengerKey ||
+                    !candidate.MeetsPolicyMargin || candidate.DecodeTokensPerSecond <= reference.DecodeTokensPerSecond
+                : response.ReviewCandidateKey is not null))
+            return noWinner + unavailable + noChange;
+
+        string Entry(CandidateMeasuredShortlistRow row) =>
+            (row.Reference ? Text("Active model", "Modello attivo") : Text("Installed challenger", "Candidato installato"))
+            + ": " + row.DecodeTokensPerSecond.ToString("0.##", italian ? CultureInfo.GetCultureInfo("it-IT") : CultureInfo.InvariantCulture)
+            + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + ")";
+        return (reviewable ? Text("Eligible for human review only.", "Idoneo solo alla revisione umana.") : noWinner + reason)
+            + Text(" Historical decode measurements", " Misure storiche della velocità di generazione")
+            + " (" + verified.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + "): "
+            + string.Join("; ", rows.Select(Entry)) + "." + noChange;
+    }
 
     /// <summary>Shows only a complete Core-scoped pair. The speed order never determines a policy winner.</summary>
     public static string? VerifiedPairSpeedText(CandidateDecodeSpeedComparison? speed,

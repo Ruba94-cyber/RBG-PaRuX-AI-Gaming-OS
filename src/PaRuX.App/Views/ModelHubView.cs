@@ -183,7 +183,7 @@ namespace PaRuX.Views
                 _category.Items.Add(value);
             _category.SelectedIndex = 0;
             _category.SelectionChanged += (_, _) => RenderSearch(FilterSearch());
-            _candidateFilter.TextChanged += (_, _) => RenderCandidates();
+            _candidateFilter.TextChanged += (_, _) => { InvalidateCandidateUtilityComparisons(); RenderCandidates(); };
 
             _isAdvancedMode = !CorporateMode.IsActive && SettingsStore.Current.Data.StudioModeEnabled;
             Content = BuildUi();
@@ -463,6 +463,7 @@ namespace PaRuX.Views
                 chip.Click += (_, _) =>
                 {
                     _cohortFilter = option;
+                    InvalidateCandidateUtilityComparisons();
                     foreach (UIElement child in cohortRow.Children)
                         if (child is ToggleButton toggle && toggle.Tag is ModelCohortFilter tagged)
                             toggle.IsChecked = tagged == _cohortFilter;
@@ -1096,6 +1097,7 @@ namespace PaRuX.Views
         private void InvalidatePendingRefresh(bool keepExplicitDiscovery = false)
         {
             ++_refreshGeneration;
+            InvalidateCandidateUtilityComparisons();
             InvalidateDiscoverSpeed();
             _refreshRequest.Invalidate();
             if (!keepExplicitDiscovery) InvalidateExplicitDiscovery();
@@ -2282,6 +2284,19 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(compare, "ModelHub_CandidateCompare_" + candidate.Key);
                     compare.Click += async (_, _) => await CompareCandidateUtilityAsync(candidate.Key);
                     actions.Children.Add(compare);
+                    var shortlist = new Button
+                    {
+                        Content = StartItalian ? "Esamina velocità misurate" : "Review measured speeds",
+                        IsEnabled = compare.IsEnabled && pinnedSourceValid && !_catalogStale
+                    };
+                    AutomationProperties.SetAutomationId(shortlist, "ModelHub_CandidateMeasuredShortlist_" + candidate.Key);
+                    long shortlistScope = _candidateUtilityStateVersion;
+                    shortlist.Click += async (_, _) =>
+                    {
+                        if (shortlistScope == _candidateUtilityStateVersion)
+                            await CompareCandidateUtilityAsync(candidate.Key, measuredShortlist: true);
+                    };
+                    actions.Children.Add(shortlist);
                     if (_candidatePromotable.Contains(candidate.Key) && _recommendationStatus is { CanPromote: true }
                         && CandidateManagedFileName(candidate) is { } promoteFile)
                     {
@@ -2654,15 +2669,15 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task CompareCandidateUtilityAsync(string candidateKey)
+        private async Task CompareCandidateUtilityAsync(string candidateKey, bool measuredShortlist = false)
         {
-            if (_candidateUtilityCompareInFlight.Count > 0 || _candidateUtilityPolicyUnavailable
+            if (!IsLoaded || _candidateUtilityCompareInFlight.Count > 0 || _candidateUtilityPolicyUnavailable
                 || _candidateUtilityPolicyMutationInFlight) return;
             long requestId = ++_candidateUtilityRequestId;
             long stateVersion = _candidateUtilityStateVersion;
             CancellationToken originalScope = _refreshCts?.Token ?? CancellationToken.None;
             _candidateUtilityCompareInFlight[candidateKey] = requestId;
-            bool IsCurrentComparison() => !originalScope.IsCancellationRequested &&
+            bool IsCurrentComparison() => IsLoaded && !originalScope.IsCancellationRequested &&
                 stateVersion == _candidateUtilityStateVersion &&
                 _candidateUtilityCompareInFlight.TryGetValue(candidateKey, out long activeRequest) &&
                 activeRequest == requestId;
@@ -2691,6 +2706,21 @@ namespace PaRuX.Views
                         _candidateUtilityResultMessages[candidateKey] = StartItalian
                             ? "Confronto non disponibile: la provenienza gestita corrente, l'evidenza di valutazione idonea o la disponibilità dei criteri espliciti non hanno potuto essere confermate. Nessuna azione sui modelli."
                             : "Comparison unavailable: current managed provenance, eligible evaluation evidence or explicit policy readiness could not be confirmed. No model action occurred.";
+                    return;
+                }
+
+                if (measuredShortlist)
+                {
+                    if (_catalogStale || !IsCandidatePinnedSourceValid(candidate, managedMatch.FileName)) return;
+                    CandidateMeasuredShortlistRead? review = await CandidateUtilityReadFence.ReadAsync(
+                        ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(
+                            new CandidateUtilityComparisonRequest(candidateKey, managedMatch.FileName), ct),
+                        originalScope, IsCurrentComparison);
+                    if (review is not null && IsCurrentComparison()
+                        && _discoveryCatalog?.Candidates.SingleOrDefault(item => item.Key == candidateKey) == candidate
+                        && FindMatchingManagedCandidate(candidate, managedMatch.FileName) == managedMatch)
+                        _candidateUtilityResultMessages[candidateKey] =
+                            ModelDiscoverPolicy.MeasuredShortlistText(review, candidateKey, DateTimeOffset.UtcNow, StartItalian);
                     return;
                 }
 
@@ -2742,7 +2772,7 @@ namespace PaRuX.Views
             {
                 if (IsCurrentComparison())
                     _candidateUtilityResultMessages[candidateKey] = (StartItalian ? "Confronto non disponibile: " : "Comparison unavailable: ")
-                        + LimitDisplay(ex.Message, 120) + (StartItalian ? ". Nessun modello promosso e l'instradamento non è cambiato." : ". No model was promoted and routing did not change.");
+                        + (measuredShortlist ? (StartItalian ? "la verifica non è disponibile" : "verification is unavailable") : LimitDisplay(ex.Message, 120)) + (StartItalian ? ". Nessun modello promosso e l'instradamento non è cambiato." : ". No model was promoted and routing did not change.");
             }
             finally
             {

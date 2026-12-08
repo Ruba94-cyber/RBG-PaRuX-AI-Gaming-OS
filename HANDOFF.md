@@ -1,3 +1,8 @@
+## 2026-12-08 — Review an exact measured shortlist in Model Hub
+
+- This commit (base `56c0d9b2`) adds a bounded desktop-owner-only shortlist request anchored to one active reference, verified local files, a common actual runtime/workload, a single evidence snapshot and independent quality checks. It discards the whole selection when a selected entry is incomparable or evidence drifts. Model Hub can explicitly review one challenger; Core supports two. A sole eligible leader is review-only; ties/refusals have no winner. No downloads, benchmark launches, promotion, routing or AUTO changes.
+- Linux Release xUnit: 94 passed, 0 failed, 0 skipped (paired files and cohort refusal, endpoint/boundaries, presenter and active-plan contract). Three App files passed Roslyn syntax checking. Native WinUI, a physical fresh cohort and multi-challenger selection remain NOT RUN.
+
 ## 2026-12-08 — Validate exported topology and revise a selected printable model
 
 - This commit (base `c3d2cc74`) checks topology after mesh simplification, rejects open or inconsistent surfaces, and exercises synthetic cable clip and phone stand geometry. From the selected prior STL in Chat, the explicit taller action preserves XY and adds 10% height; the explicit centered through-bore action checks surrounding stock, clear opening, exterior dimensions and topology. Each changes the original bounded numeric recipe and publishes a new file without overwriting the original.

@@ -105,6 +105,24 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
     }
 
     [Fact]
+    public async Task Measured_shortlist_requires_owner_and_returns_no_winner_without_policy()
+    {
+        const string route = "/api/v1/models/candidate-utility/measured-shortlist";
+        using HttpClient anonymous = _factory.CreateClient();
+        using HttpClient owner = AuthorizedClient();
+        var pick = new CandidateUtilityComparisonRequest(new string('a', 64), "candidate.gguf");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync(route, new[] { pick })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(route, new[] { pick, pick })).StatusCode);
+        using HttpResponseMessage response = await owner.PostAsJsonAsync(route, new[] { pick });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("NoWinner", payload.RootElement.GetProperty("disposition").GetString());
+        Assert.Equal("policy_not_configured", payload.RootElement.GetProperty("reasonCode").GetString());
+        Assert.Empty(payload.RootElement.GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Compare_returns_no_winner_if_calibration_runtime_scope_changes_during_comparison()
     {
         using HttpClient client = AuthorizedClient();

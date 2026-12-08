@@ -17,6 +17,12 @@ internal static class CandidateUtilityEndpoints
                 HttpContext context, CancellationToken cancellationToken) => ReadVerifiedSpeedAsync(
                     context, speedReadGate, evidence, runtime, () => process.GamingActive, cancellationToken));
 
+        app.MapPost("/api/v1/models/candidate-utility/measured-shortlist",
+            (CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies,
+                ICandidateLaunchFenceSource fence, LocalAiProcessManager process,
+                HttpContext context, CancellationToken cancellationToken) => ReadMeasuredShortlistAsync(
+                    context, speedReadGate, evidence, policies, fence, () => process.GamingActive, cancellationToken));
+
         app.MapGet("/api/v1/models/candidate-utility/policy/context", async (
             CandidateUtilityPolicyCalibrationService calibration,
             LocalAiProcessManager process,
@@ -181,6 +187,106 @@ internal static class CandidateUtilityEndpoints
                     ? ManualSelectionGate.GetUserPinReason(profile.RouteRole!, profile.AutoProfile!) : null,
                 DecodeSpeed: result.DecodeSpeed));
         });
+    }
+
+    private static async Task<IResult> ReadMeasuredShortlistAsync(HttpContext context, SemaphoreSlim gate,
+        CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies, ICandidateLaunchFenceSource fence,
+        Func<bool> isGamingActive, CancellationToken caller)
+    {
+        if (!IsDesktopLoopbackOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        context.Response.Headers.CacheControl = "no-store";
+        if (isGamingActive()) return GamingConflict();
+        if (context.Request.QueryString.HasValue)
+            return Results.BadRequest(new { error = "invalid_measured_shortlist" });
+        if (!context.Request.HasJsonContentType())
+            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        const int maxRequestBytes = 2048;
+        if (context.Request.ContentLength > maxRequestBytes)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        if (!gate.Wait(0, caller))
+            return Results.Json(new { error = "verified_speed_read_busy" }, statusCode: StatusCodes.Status429TooManyRequests);
+
+        try
+        {
+            using var work = CancellationTokenSource.CreateLinkedTokenSource(caller);
+            using var stopMonitoring = new CancellationTokenSource();
+            using var gaming = new CancellationTokenSource();
+            using var combined = CancellationTokenSource.CreateLinkedTokenSource(work.Token, gaming.Token);
+            work.CancelAfter(TimeSpan.FromSeconds(30));
+            Task monitor = CancelOnGamingAsync(isGamingActive, gaming, stopMonitoring.Token);
+            IResult result;
+            try
+            {
+                result = await ReadMeasuredShortlistCoreAsync(context, evidence, policies, fence, maxRequestBytes,
+                    combined.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!caller.IsCancellationRequested && combined.IsCancellationRequested)
+            { result = Results.Ok(CandidateMeasuredShortlistResult.Refuse("shortlist_time_budget_exceeded")); }
+            finally
+            {
+                await stopMonitoring.CancelAsync().ConfigureAwait(false);
+                await monitor.ConfigureAwait(false);
+            }
+            caller.ThrowIfCancellationRequested();
+            if (gaming.IsCancellationRequested || isGamingActive()) return GamingConflict();
+            return work.IsCancellationRequested
+                ? Results.Ok(CandidateMeasuredShortlistResult.Refuse("shortlist_time_budget_exceeded")) : result;
+        }
+        finally { gate.Release(); }
+    }
+
+    private static async Task<IResult> ReadMeasuredShortlistCoreAsync(HttpContext context,
+        CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies, ICandidateLaunchFenceSource fence,
+        int maxRequestBytes, CancellationToken ct)
+    {
+        var selection = new List<CandidateUtilityComparisonRequest>(2);
+        using (var budget = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        using (var body = new BoundedReadStream(context.Request.Body, maxRequestBytes))
+        {
+            budget.CancelAfter(TimeSpan.FromSeconds(2));
+            try
+            {
+                using JsonDocument document = await JsonDocument.ParseAsync(body,
+                    new JsonDocumentOptions { MaxDepth = 3 }, budget.Token).ConfigureAwait(false);
+                if (document.RootElement.ValueKind != JsonValueKind.Array
+                    || document.RootElement.GetArrayLength() is not (1 or 2))
+                    return Results.BadRequest(new { error = "invalid_measured_shortlist" });
+                foreach (JsonElement item in document.RootElement.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                        return Results.BadRequest(new { error = "invalid_measured_shortlist" });
+                    string? key = null;
+                    string? file = null;
+                    foreach (JsonProperty property in item.EnumerateObject())
+                    {
+                        if (property.Value.ValueKind != JsonValueKind.String)
+                            return Results.BadRequest(new { error = "invalid_measured_shortlist" });
+                        if (key is null && property.NameEquals("candidateKey")) key = property.Value.GetString();
+                        else if (file is null && property.NameEquals("managedFileName")) file = property.Value.GetString();
+                        else return Results.BadRequest(new { error = "invalid_measured_shortlist" });
+                    }
+                    if (key is null || file is null)
+                        return Results.BadRequest(new { error = "invalid_measured_shortlist" });
+                    selection.Add(new(key, file));
+                }
+            }
+            catch (JsonException)
+            { return Results.BadRequest(new { error = "invalid_measured_shortlist" }); }
+            catch (InvalidDataException)
+            { return Results.StatusCode(StatusCodes.Status413PayloadTooLarge); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
+            { return Results.StatusCode(StatusCodes.Status408RequestTimeout); }
+        }
+        if (!CandidateEvidenceService.ValidShortlistSelection(selection))
+            return Results.BadRequest(new { error = "invalid_measured_shortlist" });
+
+        CandidateUtilityPolicyDefinition? policy;
+        try { policy = policies.Load().Policy; }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        { return Results.Ok(CandidateMeasuredShortlistResult.Refuse("candidate_utility_policy_unavailable")); }
+        bool PolicyStillCurrent() => policy is not null && policies.Load().Policy is { } current && SamePolicy(policy, current);
+        return Results.Ok(await evidence.ReadMeasuredShortlistAsync(policy, selection, fence, ct,
+            PolicyStillCurrent).ConfigureAwait(false));
     }
 
     private static async Task<IResult> ReadVerifiedSpeedAsync(HttpContext context, SemaphoreSlim gate,

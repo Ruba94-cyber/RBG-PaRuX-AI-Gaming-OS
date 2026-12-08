@@ -559,6 +559,90 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("winner", "ReviewOnly", "one_meets_policy_for_review")]
+    [InlineData("tie", "NoWinner", "measured_throughput_tied")]
+    [InlineData("complete-cohort", "ReviewOnly", "one_meets_policy_for_review")]
+    [InlineData("missing-row", "NoWinner", "quality_evidence_incomplete_or_incomparable")]
+    [InlineData("mixed-host", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
+    public async Task Measured_shortlist_never_ranks_an_incomplete_or_mixed_scope(
+        string scenario, string disposition, string reason)
+    {
+        ModelDiscoveryCandidate activeCandidate = AddComparisonCandidate("org/active", "active.gguf");
+        CandidateEvidenceIdentity challenger = (await Snapshot())!;
+        CandidateEvidenceIdentity incumbent = (await _service.TryCaptureSnapshotAsync(
+            activeCandidate.Key, "active.gguf", CancellationToken.None))!;
+        CandidateEvidenceIdentity? second = null;
+        if (scenario is "complete-cohort" or "missing-row")
+        {
+            ModelDiscoveryCandidate secondCandidate = AddComparisonCandidate("org/second", "second.gguf");
+            second = (await _service.TryCaptureSnapshotAsync(secondCandidate.Key, "second.gguf", CancellationToken.None))!;
+        }
+        CandidateEvaluationEnvironment quality = GeneralChatEnvironment();
+        CandidateEvaluationEnvironment performance = PerformanceEnvironment();
+        quality.HardwareFingerprint = performance.HardwareFingerprint = EvaluationHardwareFingerprint.CurrentPrefix + new string('a', 64);
+        quality.BinaryFingerprint = performance.BinaryFingerprint = RuntimeDependencyFingerprint.Prefix + new string('b', 64);
+        CandidateUtilityPolicyDefinition policy = GeneralChatUtilityPolicy();
+        policy.HardwareFingerprint = quality.HardwareFingerprint;
+        policy.BinaryFingerprint = quality.BinaryFingerprint;
+        var identities = new List<CandidateEvidenceIdentity> { challenger, incumbent };
+        if (second is not null) identities.Add(second);
+        foreach (CandidateEvidenceIdentity identity in identities)
+        {
+            ModelDiscoveryCatalog catalog = _catalog.Load();
+            ModelDiscoveryCandidate candidate = catalog.Candidates.Single(item => item.Key == identity.CandidateKey);
+            candidate.DeclaredSha256 = identity.LocalSha256;
+            candidate.DeclaredSizeBytes = identity.SizeBytes;
+            _catalog.Save(catalog);
+            ModelDownloadProvenance provenance = ModelDownloadProvenanceManifestStore.Get(_models, identity.ManagedFileName)!;
+            provenance.ExpectedSha256 = identity.LocalSha256;
+            provenance.IntegrityStatus = "verified";
+            provenance.FileLastWriteUtc = File.GetLastWriteTimeUtc(Path.Combine(_models, identity.ManagedFileName));
+            ModelDownloadProvenanceManifestStore.Upsert(_models, identity.ManagedFileName, provenance);
+            if (identity == second && scenario == "missing-row") continue;
+            for (int run = 1; run <= 5; run++)
+            {
+                CandidateQualityEvidence attempt = GeneralChatQuality(identity);
+                attempt.Environment = quality;
+                attempt.RecordedUtc = Now.AddSeconds(-run);
+                _store.AddQuality(attempt);
+            }
+            CandidatePerformanceEvidence sample = identity == challenger
+                ? PerformanceWithDecode(identity, scenario == "tie" ? 100 : 105)
+                : Performance(identity);
+            sample.Environment = performance;
+            sample.RecordedUtc = Now.AddSeconds(-1);
+            _store.AddPerformance(sample);
+        }
+
+        var fence = new FakeLaunchFence(Path.Combine(_models, incumbent.ManagedFileName))
+        {
+            Host = new("text-cuda", scenario == "mixed-host" ? "other-gpu" : quality.HardwareFingerprint,
+                quality.RuntimeFingerprint, quality.BinaryFingerprint)
+        };
+        var selection = new List<CandidateUtilityComparisonRequest> { new(challenger.CandidateKey, challenger.ManagedFileName) };
+        if (second is not null) selection.Add(new(second.CandidateKey, second.ManagedFileName));
+        CandidateMeasuredShortlistResult result = await _service.ReadMeasuredShortlistAsync(policy,
+            selection, fence, CancellationToken.None, () => scenario != "scope-changed");
+        Assert.Equal(disposition, result.Disposition);
+        Assert.Equal(reason, result.ReasonCode);
+        if (scenario is "winner" or "tie" or "complete-cohort")
+        {
+            Assert.Equal(identities.Count, result.Items.Count);
+            Assert.Equal(new DateTimeOffset(Now), result.VerifiedUtc);
+            Assert.Single(result.Items, row => row.Reference);
+            if (scenario != "tie") Assert.Equal(challenger.CandidateKey, result.ReviewCandidateKey);
+            else Assert.Null(result.ReviewCandidateKey);
+        }
+        else
+        {
+            Assert.Null(result.ReviewCandidateKey);
+            Assert.Empty(result.Items);
+            Assert.Null(result.VerifiedUtc);
+        }
+    }
+
     [Fact]
     public async Task General_chat_active_comparison_proof_binds_exact_scope_and_rechecks_fresh_evidence()
     {

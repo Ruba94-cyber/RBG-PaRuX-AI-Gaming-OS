@@ -56,7 +56,7 @@ internal sealed record CandidateDecodeSpeedObservation(string CandidateKey, doub
     DateTime RecordedUtc, string WorkloadId, int WorkloadVersion);
 
 /// <summary>Internal producer boundary and fail-closed policy for Candidate evidence.</summary>
-internal sealed class CandidateEvidenceService
+internal sealed partial class CandidateEvidenceService
 {
     private readonly ModelDiscoveryCatalogStore _catalog;
     private readonly CandidateEvidenceStore _ledger;

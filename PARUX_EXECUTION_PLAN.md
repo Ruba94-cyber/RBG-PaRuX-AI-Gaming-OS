@@ -67,6 +67,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Printable STL topology and explicit revisions | Native WinUI and real material tolerances NOT RUN | Generate the cable clip and phone stand from Chat, inspect parts/dimensions/base, select the prior STL, make it taller and add a supported centered bore; compare both artifacts with the original |
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
 | Model Hub on-demand verified speed (BIC-16) | Actual WinUI control and reference-PC measurement NOT RUN | Check an installed eligible file with existing evidence, verify both dates, then refresh/switch tabs and observe invalidation |
+| Model Hub measured shortlist (BIC-16) | Native WinUI and physical comparable cohort NOT RUN | Select an installed eligible challenger, verify historical shortlist versus the attested incumbent and a visible NoWinner when proof is absent, stale or tied |
 | Model Hub exact paired speed (BIC-16) | Native compare card and reference-PC measurements NOT RUN | Compare an exact candidate and incumbent with eligible evidence, verify both measurement dates and verification time, then repeat with changed or missing evidence and confirm no speed order |
 | Model Hub exact local Use (BIC-16) | Real WinUI selection and stale inventory NOT RUN | Compare multiple local variants from one repository; verify Use never substitutes a file |
 | Media assistant idle release | The shared ComfyUI idle timer now releases the dedicated 4B assistant; native VRAM measurement NOT RUN | Run a media burst with no other GPU workload, observe the same ten-minute timer and compare dedicated VRAM before/after; confirm normal Chat reloads on demand |
@@ -80,7 +81,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 |---|---|
 | Goal-driven automation (PRX-AUTO-001…004) | Generic workflow editing; social-post drafts; per-step model-routing evidence; trend searches also return old articles; the 4B gives fewer ideas |
 | STL from Chat | Final topology and deterministic selected-model height/centered-bore revisions are enforced; real model choice of cable clip and phone-stand geometry, unconstrained follow-up positions and native UI evidence remain open |
-| Model choice | A matched exact-file pair is shown in Compare only; feed comparable evidence into an opt-in shortlist without substituting estimates, then validate live |
+| Model choice | The explicit measured shortlist accepts one challenger in Model Hub (Core supports two). Add safe multiple selection and validate on real measurements; no estimated result is presented as measured |
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
 | Same-chat character stories | Ordered editable scenes, explicit image/video generation and durable exact clip provenance are implemented. Add automated orchestration, narration and local assembly; native two-scene continuity remains NOT RUN |
 | Media catalogue | Create image/edit/video uses eligible discovered offers and displays the cache date; extend the dynamically discovered supported catalogue to the other media capabilities and legacy entry points, and run native RTX proof |
@@ -108,7 +109,7 @@ regression tests, production integration, failure/recovery and real evidence.
 
 | ID | Priority | Status | Deliverable | What is left |
 |---|---|---|---|---|
-| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; validate the exact measured-speed and paired comparison controls; integrate a comparable measured shortlist without unsupported comparisons; validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
+| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; validate the exact measured-speed and paired comparison controls; validate the explicit measured shortlist and add multi-challenger selection; validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
 | BIC-01 | P1 | DONE | Correct active ledger state beyond 1,000 events | — |
 | BIC-02 | P1 | DONE | Immutable benchmark start and complete edit-scope audit | — |
 | BIC-03 | P1 | PARTIAL | Representative independent evaluation and valid winner rules | Complete multi-provider matrix |

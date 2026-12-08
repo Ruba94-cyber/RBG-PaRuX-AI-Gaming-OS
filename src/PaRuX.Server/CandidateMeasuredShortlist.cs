@@ -1,0 +1,178 @@
+using PaRuX.Contracts;
+
+namespace PaRuX.Server;
+
+internal sealed record CandidateMeasuredShortlistItem(string CandidateKey, bool Reference,
+    double DecodeTokensPerSecond, DateTimeOffset MeasuredUtc, bool MeetsPolicyMargin);
+
+internal sealed record CandidateMeasuredShortlistResult(string Disposition, string ReasonCode,
+    IReadOnlyList<CandidateMeasuredShortlistItem> Items, DateTimeOffset? VerifiedUtc = null,
+    string? WorkloadId = null, int? WorkloadVersion = null, string? ReviewCandidateKey = null)
+{
+    internal static CandidateMeasuredShortlistResult Refuse(string reason) => new("NoWinner", reason, []);
+}
+
+internal sealed partial class CandidateEvidenceService
+{
+    private const long ShortlistMaximumAggregateBytes = 16L * 1024 * 1024 * 1024;
+
+    internal static bool ValidShortlistSelection(IReadOnlyList<CandidateUtilityComparisonRequest> selection) =>
+        selection.Count is 1 or 2
+        && selection.All(item => ModelDiscoveryIdentity.IsSafeKey(item.CandidateKey)
+            && IsSingleSpeedModelFile(item.ManagedFileName))
+        && selection.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() == selection.Count
+        && selection.Select(item => item.ManagedFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == selection.Count;
+
+    /// <summary>Point-in-time, read-only proof over one cohort. Never launches, writes or reserves
+    /// promotion. The caller applies a single-flight deadline and request/Gaming cancellation.</summary>
+    internal async Task<CandidateMeasuredShortlistResult> ReadMeasuredShortlistAsync(
+        CandidateUtilityPolicyDefinition? policy, IReadOnlyList<CandidateUtilityComparisonRequest> selection,
+        ICandidateLaunchFenceSource fence, CancellationToken ct, Func<bool> scopeStillCurrent)
+    {
+        if (!ValidShortlistSelection(selection)) return CandidateMeasuredShortlistResult.Refuse("invalid_selection");
+        CandidateUtilityPolicyValidation validation = CandidateUtilityPolicyValidator.Validate(policy);
+        if (validation.Readiness != CandidateUtilityPolicyReadiness.WellFormed)
+            return CandidateMeasuredShortlistResult.Refuse(validation.ReasonCode);
+        if (!CandidateEvaluationProfileCatalog.TryResolve(policy!, out CandidateEvaluationProfileDefinition profile)
+            || !profile.ActualLaunchScope)
+            return CandidateMeasuredShortlistResult.Refuse("unsupported_evidence_scope");
+
+        CandidateEvaluationEnvironment Environment(string workload) => new()
+        {
+            HardwareFingerprint = policy!.HardwareFingerprint!,
+            RuntimeFingerprint = policy.RuntimeFingerprint!,
+            BinaryFingerprint = policy.BinaryFingerprint!,
+            ConfigurationFingerprint = policy.ConfigurationFingerprint!,
+            WorkloadFingerprint = workload
+        };
+        CandidateEvaluationEnvironment quality = Environment(profile.QualityWorkloadFingerprint);
+        CandidateEvaluationEnvironment performance = Environment(profile.PerformanceWorkloadFingerprint);
+        CandidateProofEnvironment qualityScope = CandidateProofEnvironment.From(quality);
+        CandidateProofEnvironment performanceScope = CandidateProofEnvironment.From(performance);
+        if (!HasCanonicalDigest(quality.HardwareFingerprint, EvaluationHardwareFingerprint.CurrentPrefix)
+            || !HasCanonicalDigest(quality.BinaryFingerprint, RuntimeDependencyFingerprint.Prefix))
+            return CandidateMeasuredShortlistResult.Refuse("comparison_environment_not_exact");
+
+        var leases = new List<CandidateEvidenceIdentityReadLease>(selection.Count + 1);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            TextLaunchDescriptor? live = fence.ReadVerifiedFence();
+            CandidateEvidenceIdentity? incumbent = TryCaptureDecodeReferenceIdentity(live?.ModelPath);
+            if (live is null || incumbent is null || !IsSingleSpeedModelFile(incumbent.ManagedFileName)
+                || !fence.IsLiveExactModel(live.ModelPath, incumbent.LocalSha256))
+                return CandidateMeasuredShortlistResult.Refuse("active_reference_unavailable");
+
+            var identities = new List<CandidateEvidenceIdentity>(selection.Count + 1) { incumbent };
+            foreach (CandidateUtilityComparisonRequest item in selection)
+            {
+                if (TryCaptureProvenanceSnapshot(item.CandidateKey, item.ManagedFileName) is not { } identity)
+                    return CandidateMeasuredShortlistResult.Refuse("installed_candidate_unavailable");
+                identities.Add(identity);
+            }
+            if (identities.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() != identities.Count
+                || identities.Select(item => item.LocalSha256).Distinct(StringComparer.Ordinal).Count() != identities.Count)
+                return CandidateMeasuredShortlistResult.Refuse("candidate_and_reference_are_not_distinct");
+
+            long remaining = ShortlistMaximumAggregateBytes;
+            foreach (CandidateEvidenceIdentity identity in identities)
+            {
+                if (identity.SizeBytes <= 0 || identity.SizeBytes > remaining)
+                    return CandidateMeasuredShortlistResult.Refuse("shortlist_byte_budget_exceeded");
+                remaining -= identity.SizeBytes;
+                if (!HasVerifiedPublisherPin(identity))
+                    return CandidateMeasuredShortlistResult.Refuse("publisher_pin_unavailable");
+            }
+
+            // Evaluate one immutable ledger snapshot before hashing any of the selected model files.
+            CandidateEvidenceLedger ledger = _ledger.Load();
+            string ledgerDigest = CandidateUtilityProofDigest.Ledger(ledger);
+            DateTime observed = _utcNow();
+            var subjects = new List<CandidateUtilityComparisonSubject>(identities.Count);
+            foreach (CandidateEvidenceIdentity identity in identities)
+            {
+                CandidateQualityReliabilityCohort cohort = BuildQualityReliabilityCohort(identity, quality,
+                    policy!.MinimumQualityPassRateBasisPoints!.Value, policy.MinimumQualityRunCount!.Value, ledger);
+                CandidateQualityEvidence[] attempts = ProofQualityAttempts(ledger, identity, profile, quality);
+                if (!ProofAttemptsMatchCohort(attempts, cohort) || attempts.Any(item => item.RecordedUtc > observed))
+                    return CandidateMeasuredShortlistResult.Refuse("quality_evidence_incomplete_or_incomparable");
+                var measurement = FindComparisonPerformance(ledger, identity, policy, performance);
+                subjects.Add(new(identity, cohort, measurement.Evidence, measurement.Complete));
+            }
+
+            var rows = new List<CandidateMeasuredShortlistItem>(identities.Count);
+            foreach (CandidateUtilityComparisonSubject candidate in subjects.Skip(1))
+            {
+                CandidateUtilityComparisonResult comparison = CandidateUtilityComparisonEvaluator.Compare(policy,
+                    candidate, subjects[0], new DateTimeOffset(observed));
+                if (comparison.DecodeSpeed is not { } speed)
+                    return CandidateMeasuredShortlistResult.Refuse(comparison.ReasonCode);
+                if (rows.Count == 0)
+                    rows.Add(new(incumbent.CandidateKey, true, speed.ReferenceTokensPerSecond, speed.ReferenceRecordedUtc, false));
+                rows.Add(new(candidate.Identity.CandidateKey, false, speed.CandidateTokensPerSecond, speed.CandidateRecordedUtc,
+                    comparison.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin));
+            }
+
+            CandidateLaunchHost? host = await fence.CaptureHostAsync(live.Backend, ct).ConfigureAwait(false);
+            if (!CandidateLaunchScope.Check(qualityScope, performanceScope, live, live.ModelPath, host).Admissible)
+                return CandidateMeasuredShortlistResult.Refuse("comparison_environment_not_exact");
+
+            foreach (CandidateEvidenceIdentity identity in identities)
+            {
+                ct.ThrowIfCancellationRequested();
+                CandidateEvidenceIdentityReadLease? lease = await TryCaptureSnapshotReadLeaseAsync(
+                    identity.CandidateKey, identity.ManagedFileName, ct).ConfigureAwait(false);
+                if (lease is null)
+                    return CandidateMeasuredShortlistResult.Refuse("installed_candidate_unavailable");
+                leases.Add(lease);
+                if (!SameIdentity(lease.Identity, identity))
+                    return CandidateMeasuredShortlistResult.Refuse("comparison_identity_changed");
+                if (identity == incumbent) continue;
+                string path = Path.Combine(_modelsDirectory, identity.ManagedFileName);
+                TextLaunchDescriptorResult plan = await fence.PlanAsync(path, ct).ConfigureAwait(false);
+                if (!CandidateLaunchScope.Check(qualityScope, performanceScope, plan.Descriptor, path, host).Admissible)
+                    return CandidateMeasuredShortlistResult.Refuse("comparison_environment_not_exact");
+            }
+
+            // Re-attest after hashing all selected files. Do not mix epochs or report the verified subset.
+            CandidateLaunchHost? afterHost = await fence.CaptureHostAsync(live.Backend, ct).ConfigureAwait(false);
+            if (host != afterHost || !Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot))
+                return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                TextLaunchDescriptor? afterLive = fence.ReadVerifiedFence();
+                if (afterLive is null || afterLive.Fingerprint != live.Fingerprint
+                    || !CandidateLaunchScope.SamePath(afterLive.ModelPath, live.ModelPath)
+                    || !fence.IsLiveExactModel(live.ModelPath, incumbent.LocalSha256)
+                    || identities.Any(identity => !IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes)
+                        || !IsProvenanceSnapshotCurrent(identity) || !HasVerifiedPublisherPin(identity))
+                    || CandidateUtilityProofDigest.Ledger(_ledger.Load()) != ledgerDigest
+                    || !scopeStillCurrent())
+                    return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
+                DateTimeOffset verified = _utcNow();
+                CandidateMeasuredShortlistItem[] ordered = rows.OrderByDescending(row => row.DecodeTokensPerSecond)
+                    .ThenBy(row => row.CandidateKey, StringComparer.Ordinal).ToArray();
+                var eligible = ordered.Where(row => row.MeetsPolicyMargin).ToArray();
+                // Raw throughput labels measurements only; a faster but lower-quality or slower
+                // completion sample never acquires authority. Ambiguity is explicit.
+                bool uniqueLeader = ordered[0].DecodeTokensPerSecond > ordered[1].DecodeTokensPerSecond;
+                string? review = eligible.Length == 1 && uniqueLeader && ordered[0] == eligible[0]
+                    ? eligible[0].CandidateKey : null;
+                string reason = review is not null ? "one_meets_policy_for_review"
+                    : !uniqueLeader ? "measured_throughput_tied"
+                    : eligible.Length > 1 ? "multiple_policy_qualified" : "no_unique_policy_qualified_leader";
+                return new(review is not null ? "ReviewOnly" : "NoWinner", reason, ordered, verified,
+                    profile.PerformanceWorkloadId, profile.PerformanceWorkloadVersion, review);
+            }
+            finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or InvalidOperationException)
+        { return CandidateMeasuredShortlistResult.Refuse("shortlist_evidence_unavailable"); }
+        finally
+        {
+            foreach (CandidateEvidenceIdentityReadLease lease in leases) lease.Dispose();
+        }
+    }
+}

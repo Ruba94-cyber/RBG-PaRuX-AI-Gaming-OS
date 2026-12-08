@@ -9,6 +9,54 @@ namespace PaRuX.Server.Tests;
 
 public sealed class ModelDiscoverPolicyTests
 {
+    [Fact]
+    public void Measured_shortlist_presents_only_exact_historical_results()
+    {
+        string challenger = new('a', 64);
+        string incumbent = new('b', 64);
+        var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        CandidateMeasuredShortlistRow a = new(challenger, false, 12.5, now.AddMinutes(-3), true);
+        CandidateMeasuredShortlistRow b = new(incumbent, true, 10, now.AddMinutes(-2), false);
+        var result = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
+            [a, b], now.AddMinutes(-1), CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, challenger);
+
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(result, challenger, now, false);
+        Assert.Contains("Eligible for human review only", text);
+        Assert.Contains("Historical decode measurements", text);
+        Assert.Contains("12.5 tok/s", text);
+        Assert.Contains("11:57:00Z", text);
+        Assert.Contains("12,5 tok/s", ModelDiscoverPolicy.MeasuredShortlistText(result, challenger, now, true));
+
+        foreach (CandidateMeasuredShortlistRead invalid in new[]
+        {
+            result with { Items = [a] },
+            result with { Items = [b, a] },
+            result with { Items = [a with { CandidateKey = incumbent }, b] },
+            result with { Items = [a with { MeasuredUtc = now }, b] },
+            result with { Items = [a with { DecodeTokensPerSecond = double.PositiveInfinity }, b] },
+            result with { ReviewCandidateKey = incumbent },
+            result with { WorkloadVersion = -1 }
+        })
+        {
+            string refused = ModelDiscoverPolicy.MeasuredShortlistText(invalid, challenger, now, false);
+            Assert.StartsWith("No winner.", refused);
+            Assert.DoesNotContain("tok/s", refused);
+        }
+    }
+
+    [Fact]
+    public void Measured_shortlist_no_winner_explains_known_refusal_without_echoing_unknown_data()
+    {
+        var result = new CandidateMeasuredShortlistRead("NoWinner", "active_reference_unavailable",
+            [], null, null, null, null);
+        string refused = ModelDiscoverPolicy.MeasuredShortlistText(result, new string('a', 64), DateTimeOffset.UtcNow, true);
+        Assert.Contains("Nessun vincitore", refused);
+        Assert.Contains("modello attivo non ha prove corrispondenti", refused);
+        Assert.DoesNotContain("<unexpected>", ModelDiscoverPolicy.MeasuredShortlistText(
+            result with { ReasonCode = "<unexpected>" }, new string('a', 64), DateTimeOffset.UtcNow, false));
+    }
+
     private const long GiB = 1024L * 1024 * 1024;
 
     private static DiscoverEntry E(string id, DiscoverTask task = DiscoverTask.Chat, DiscoverFit fit = DiscoverFit.FitsGpu,
