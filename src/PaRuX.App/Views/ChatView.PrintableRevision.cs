@@ -67,8 +67,8 @@ public sealed partial class ChatView
             Text = hole
                 ? T("Choose a vertical hole of 4–20 mm. For an offset from the STL bounding box center, try: Add a 5 mm through hole at X=-6 Y=3 mm. The cut is refused if clearance cannot be proved.",
                     "Scegli un foro verticale da 4 a 20 mm. Per spostarlo rispetto al centro dell’ingombro dello STL, prova: Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm. Il foro viene rifiutato se non c’è spazio verificabile.")
-                : T("This increases height by 10% and keeps width and depth. The original STL stays unchanged.",
-                    "L’altezza aumenta del 10%; larghezza e profondità restano uguali. Lo STL originale non cambia."),
+                : T("‘Make it taller’ adds 10%. For a target, try ‘Set height to 42 mm’. Width, depth and the original stay unchanged.",
+                    "«Fallo più alto» aggiunge il 10%. Per una misura precisa, prova «Imposta l’altezza a 42 mm». Larghezza, profondità e originale non cambiano."),
             TextWrapping = TextWrapping.Wrap
         });
         content.Children.Add(input);
@@ -87,13 +87,13 @@ public sealed partial class ChatView
             ShowTransientStatus(T("The revision dialog could not be opened.", "Impossibile aprire la finestra della modifica."));
             return;
         }
-        bool supported = hole ? PrintableHoleRevision.TryDiameter(input.Text, out _) : PrintableHeightRevision.IsHeightIncrease(input.Text);
+        bool supported = hole ? PrintableHoleRevision.TryDiameter(input.Text, out _) : PrintableHeightRevision.IsSupported(input.Text);
         if (!supported)
         {
             ShowTransientStatus(hole
                 ? T("Specify a centered through hole or an exact X/Y offset, with a diameter of 4–20 mm.",
                     "Specifica un foro passante centrato oppure coordinate X/Y esatte, con diametro da 4 a 20 mm.")
-                : T("Only ‘Make it taller’ is supported here.", "Qui è supportata soltanto l’istruzione «Fallo più alto»."));
+                : T("Use ‘Make it taller’ or set an exact height in millimetres.", "Usa «Fallo più alto» oppure imposta un’altezza esatta in millimetri."));
             return;
         }
         if (!await session.RevisePrintableAsync(owner, message, input.Text))

@@ -96,7 +96,7 @@ public sealed class PrintableModelResponse
 }
 
 /// <summary>First supported deterministic STL edit. Exact intent avoids silently interpreting another change.</summary>
-public static class PrintableHeightRevision
+public static partial class PrintableHeightRevision
 {
     public const int MaximumRecipeCharacters = 16_384;
     public const double ScaleFactor = 1.10;
@@ -107,6 +107,24 @@ public static class PrintableHeightRevision
         string text = instruction.Trim().TrimEnd('.', '!').Trim().ToLowerInvariant();
         return text is "make it taller" or "make this taller" or "fallo più alto" or "rendilo più alto";
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^(?:set (?:the )?height to|imposta (?:l['’])?altezza a|porta (?:l['’])?altezza a) (?<mm>[0-9]{1,3}(?:[.,][0-9]{1,2})?) mm$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex ExactHeightInstruction();
+
+    public static bool TryExactHeight(string? instruction, out double millimetres)
+    {
+        millimetres = 0;
+        if (instruction is null || instruction.Length > 80) return false;
+        var match = ExactHeightInstruction().Match(instruction.Trim().TrimEnd('.', '!').Trim());
+        return match.Success && double.TryParse(match.Groups["mm"].Value.Replace(',', '.'),
+            System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture,
+            out millimetres) && millimetres > 0;
+    }
+
+    public static bool IsSupported(string? instruction) =>
+        IsHeightIncrease(instruction) || TryExactHeight(instruction, out _);
 }
 
 /// <summary>A vertical bore in model-relative millimetres. X and Y are measured from the displayed mesh center.</summary>
@@ -161,7 +179,7 @@ public static partial class PrintableHoleRevision
     }
 
     public static bool IsSupportedRevision(string? instruction) =>
-        PrintableHeightRevision.IsHeightIncrease(instruction) || TryParse(instruction, out _);
+        PrintableHeightRevision.IsSupported(instruction) || TryParse(instruction, out _);
 }
 
 public sealed class ThreedExportResponse

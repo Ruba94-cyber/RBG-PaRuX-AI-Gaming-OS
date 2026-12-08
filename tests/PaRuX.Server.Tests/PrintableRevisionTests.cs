@@ -67,6 +67,55 @@ public sealed class PrintableRevisionTests
     }
 
     [Fact]
+    public async Task Exact_height_revisions_follow_the_same_recipe_without_altering_xy_or_the_flat_base()
+    {
+        var designer = new PrintableDesignService((_, _) => throw new InvalidOperationException("No generation is needed."));
+        string recipe = new PrintableRecipe(PrintableRecipe.CurrentVersion, "Fixture", "", [Base(), Upright()], 1).Serialize();
+        PrintableModelResponse taller = await designer.ReviseAsync("Set height to 42 mm", recipe, default);
+        Assert.Equal("", taller.ErrorCode);
+        Assert.InRange(taller.HeightMm, 41.98, 42.02);
+
+        PrintableModelResponse refined = await designer.ReviseAsync("Imposta l’altezza a 38,5 mm", taller.RecipeJson!, default);
+        Assert.Equal("", refined.ErrorCode);
+        Assert.InRange(refined.HeightMm, 38.48, 38.52);
+        Assert.Equal(taller.WidthMm, refined.WidthMm);
+        Assert.Equal(taller.DepthMm, refined.DepthMm);
+        Assert.Equal(PrintableRecipe.Read(recipe)!.Parts, PrintableRecipe.Read(refined.RecipeJson!)!.Parts);
+        Assert.Equal(1d, PrintableRecipe.Read(recipe)!.HeightScale);
+
+        byte[] source = Convert.FromBase64String(taller.StlBase64), revised = Convert.FromBase64String(refined.StlBase64);
+        Assert.Equal(source.Length, revised.Length);
+        float baseZ = float.MaxValue, topZ = float.MinValue;
+        int faces = BinaryPrimitives.ReadInt32LittleEndian(source.AsSpan(80, 4));
+        for (int face = 0; face < faces; face++)
+            for (int vertex = 0; vertex < 3; vertex++)
+            {
+                int offset = 84 + 50 * face + 12 * (vertex + 1);
+                Assert.True(source.AsSpan(offset, 8).SequenceEqual(revised.AsSpan(offset, 8)));
+                float z = BinaryPrimitives.ReadSingleLittleEndian(revised.AsSpan(offset + 8, 4));
+                baseZ = Math.Min(baseZ, z);
+                topZ = Math.Max(topZ, z);
+            }
+        Assert.Equal(0f, baseZ);
+        Assert.InRange(topZ - baseZ, 38.48f, 38.52f);
+    }
+
+    [Theory]
+    [InlineData("Set height to 4 mm", "height_unchanged")]
+    [InlineData("Set the height to 2 mm", "not_printable")]
+    [InlineData("Set height to 99 mm", "not_printable")]
+    [InlineData("Set height to 5 mm and add a hole", "unsupported_revision")]
+    public async Task An_unsafe_or_combined_exact_height_command_does_not_create_a_copy(string instruction, string code)
+    {
+        var designer = new PrintableDesignService((_, _) => throw new InvalidOperationException("No generation is needed."));
+        string recipe = new PrintableRecipe(PrintableRecipe.CurrentVersion, "Fixture", "", [Base()], 1).Serialize();
+        PrintableModelResponse response = await designer.ReviseAsync(instruction, recipe, default);
+        Assert.Equal(code, response.ErrorCode);
+        Assert.Equal("", response.StlBase64);
+        Assert.Null(response.RecipeJson);
+    }
+
+    [Fact]
     public async Task Invalid_missing_or_ambiguous_revision_never_invokes_the_designer()
     {
         var designer = new PrintableDesignService((_, _) => throw new InvalidOperationException("The model must not be invoked."));
@@ -113,6 +162,8 @@ public sealed class PrintableRevisionTests
             Content = "Make it taller", PrintableRecipeOwnerId = chat.Id, PrintableRevisionTargetId = original.MessageId
         };
         chat.Messages.Add(request);
+        Assert.Equal("original-recipe", ChatPrintableRevisionPolicy.Resolve(chat, request));
+        request.Content = "Set height to 42 mm";
         Assert.Equal("original-recipe", ChatPrintableRevisionPolicy.Resolve(chat, request));
         request.Content = "Add a centered 5 mm through hole";
         Assert.Equal("original-recipe", ChatPrintableRevisionPolicy.Resolve(chat, request));

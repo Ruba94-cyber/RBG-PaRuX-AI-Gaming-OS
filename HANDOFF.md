@@ -1,3 +1,8 @@
+## 2026-12-08 — Set a precise height for the selected STL in Chat
+
+- An exact English or Italian height command can resize the checked same-chat STL to a millimetre target without invoking a model. Rebuild and validate the original recipe, preserve XY and its starting plane, reject a no-op, excessive stretch or compression below the base recipe; only a separate successfully verified copy is returned.
+- Linux Release xUnit: 140 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Touched C# parsed. Native Chat round-trip and physical printed-object acceptance remain NOT RUN.
+
 ## 2026-12-08 — Keep the last media calibration result visible
 
 - The status survives worker cleanup, including the confirmation of a saved input digest receipt. The Settings summary reports the current inspection step. A concurrent request does not replace active progress, and a duplicate manual submission is refused instead of cancelling the original job.

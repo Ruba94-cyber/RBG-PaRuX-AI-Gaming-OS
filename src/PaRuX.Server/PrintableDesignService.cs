@@ -118,17 +118,38 @@ public sealed class PrintableDesignService
     public async Task<PrintableModelResponse> ReviseHeightAsync(string instruction, string previousRecipeJson, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!PrintableHeightRevision.IsHeightIncrease(instruction))
-            return Fail("unsupported_revision", "Specify a vertical 4–20 mm through hole at the center or an explicit X/Y offset, or ask to make the selected STL taller.");
+        bool exact = PrintableHeightRevision.TryExactHeight(instruction, out double requestedHeight);
+        if (!exact && !PrintableHeightRevision.IsHeightIncrease(instruction))
+            return Fail("unsupported_revision", "Specify a vertical 4–20 mm through hole, ask to make the STL taller, or set an exact height in millimetres.");
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
             return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
 
-        PrintableRecipe revised = recipe with { HeightScale = recipe.HeightScale * PrintableHeightRevision.ScaleFactor };
-        var (mesh, problem) = await Task.Run(() => PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale), ct).ConfigureAwait(false);
-        if (mesh is null)
-            return Fail("not_printable", "The earlier STL was not changed. The revision was refused: " + problem + ".");
-        ct.ThrowIfCancellationRequested();
-        return Complete(revised, mesh, string.Empty, "deterministic_revision");
+        return await Task.Run(() =>
+        {
+            const double tolerance = 0.02; // Millimetres; output coordinates are binary STL floats.
+            double scale = recipe.HeightScale * PrintableHeightRevision.ScaleFactor;
+            if (exact)
+            {
+                var (unscaled, _) = PrintableStlBuilder.Build(recipe.Parts, ct);
+                if (unscaled is null || unscaled.HeightMm <= 0)
+                    return Fail("not_printable", "The earlier geometry did not pass revalidation.");
+                double currentHeight = unscaled.HeightMm * recipe.HeightScale;
+                if (Math.Abs(currentHeight - requestedHeight) <= tolerance)
+                    return Fail("height_unchanged", "The selected STL is already at that height. No copy was created.");
+                scale = requestedHeight / unscaled.HeightMm;
+                if (scale < 1)
+                    return Fail("not_printable", "The requested height would compress the original geometry. The STL was not changed.");
+            }
+
+            PrintableRecipe revised = recipe with { HeightScale = scale };
+            var (mesh, problem) = PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale);
+            if (mesh is null)
+                return Fail("not_printable", "The earlier STL was not changed. The revision was refused: " + problem + ".");
+            if (exact && Math.Abs(mesh.HeightMm - requestedHeight) > tolerance)
+                return Fail("not_printable", "The requested STL height could not be verified. The original was not changed.");
+            ct.ThrowIfCancellationRequested();
+            return Complete(revised, mesh, string.Empty, "deterministic_revision");
+        }, ct).ConfigureAwait(false);
     }
 
     private static PrintableModelResponse Complete(PrintableRecipe recipe, PrintableMesh mesh, string modelFile,
