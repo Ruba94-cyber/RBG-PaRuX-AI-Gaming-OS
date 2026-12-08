@@ -285,7 +285,8 @@ builder.Services.AddSingleton<PaRuX.Server.Meetings.MeetingAssistantService>(sp 
 });
 builder.Services.AddSingleton<IContinuousSpeechStatusProvider>(services => services.GetRequiredService<SpeechService>());
 builder.Services.AddSingleton<IContinuousSpeechStreamWorker>(services =>
-    ContinuousTtsWorker.For(services.GetRequiredService<LocalRuntimeService>()));
+    ContinuousTtsWorker.For(services.GetRequiredService<LocalRuntimeService>(),
+        services.GetRequiredService<InternetSettingsService>()));
 builder.Services.AddSingleton<ModelBenchmarkStore>();
 builder.Services.AddSingleton(_ => new ModelTuningTracker());
 builder.Services.AddSingleton<IModelBenchmarkRunner, LlamaBenchRunner>();

@@ -93,6 +93,59 @@ public sealed class MediaModelChildEnvironmentTests
         Assert.False(Directory.Exists(temporary));
     }
 
+    [LinuxOwnedMediaFact]
+    public async Task Revocation_stops_only_the_exact_network_admitted_child()
+    {
+        using IDisposable policy = ModelNetworkPolicy.OverrideForTests(false);
+        string temporary = Path.Combine(Path.GetTempPath(), "parux-child-internet-test-" + Guid.NewGuid().ToString("N"));
+        var settings = new InternetSettingsService(temporary);
+        using var waiting = CreateSleeper();
+        using var cacheOnly = CreateSleeper();
+        try
+        {
+            settings.SetEnabled(true);
+            var active = MediaModelChildEnvironment.Capture(settings);
+            settings.UseEnabledEpoch(active.SwitchOff, () =>
+            {
+                Assert.True(waiting.Start());
+                MediaModelProcessRevocation.Attach(waiting, active.SwitchOff);
+                return true;
+            });
+            Assert.True(cacheOnly.Start());
+            settings.SetEnabled(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await waiting.WaitForExitAsync(timeout.Token);
+            Assert.True(MediaModelProcessRevocation.IsRevoked(waiting));
+            Assert.Throws<InvalidOperationException>(() => MediaModelProcessRevocation.ThrowIfRevoked(waiting));
+            Assert.False(cacheOnly.HasExited);
+            Assert.False(MediaModelProcessRevocation.IsRevoked(cacheOnly));
+        }
+        finally
+        {
+            Stop(waiting);
+            Stop(cacheOnly);
+            if (Directory.Exists(temporary)) Directory.Delete(temporary, recursive: true);
+        }
+
+        static Process CreateSleeper()
+        {
+            var info = new ProcessStartInfo("/bin/sleep") { UseShellExecute = false, CreateNoWindow = true };
+            info.ArgumentList.Add("30");
+            return new Process { StartInfo = info, EnableRaisingEvents = true };
+        }
+
+        static void Stop(Process child)
+        {
+            MediaModelProcessRevocation.StopListening(child);
+            try
+            {
+                if (!child.HasExited) child.Kill(entireProcessTree: true);
+                child.WaitForExit(2000);
+            }
+            catch (InvalidOperationException) { }
+        }
+    }
+
     [Fact]
     public void Child_privacy_does_not_override_an_existing_offline_setting()
     {
@@ -103,5 +156,14 @@ public sealed class MediaModelChildEnvironmentTests
         MediaModelChildEnvironment.Apply(info);
 
         Assert.Equal("1", info.Environment["HF_HUB_OFFLINE"]);
+    }
+}
+
+internal sealed class LinuxOwnedMediaFactAttribute : FactAttribute
+{
+    public LinuxOwnedMediaFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists("/bin/sleep"))
+            Skip = "The isolated Linux process fixture requires /bin/sleep; native Windows child validation is separate.";
     }
 }

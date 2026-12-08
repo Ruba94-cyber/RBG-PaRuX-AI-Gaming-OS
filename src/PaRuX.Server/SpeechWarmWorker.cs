@@ -16,6 +16,7 @@ internal sealed class SpeechWarmWorker : IDisposable
     private readonly string _pythonPath;
     private readonly string _scriptPath;
     private readonly SpeechProcessAdmission _admission;
+    private readonly InternetSettingsService _internet;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile Process? _process;
     private readonly StringBuilder _stderr = new();
@@ -25,7 +26,8 @@ internal sealed class SpeechWarmWorker : IDisposable
     private readonly Func<ProcessStartInfo>? _startInfoForTests;
 
     public SpeechWarmWorker(string mode, string pythonPath, string scriptPath, SpeechProcessAdmission? admission = null,
-        Func<CancellationToken>? gamingToken = null, Func<ProcessStartInfo>? startInfoForTests = null)
+        Func<CancellationToken>? gamingToken = null, Func<ProcessStartInfo>? startInfoForTests = null,
+        InternetSettingsService? internet = null)
     {
         if (mode is not ("transcribe" or "synthesize"))
             throw new ArgumentOutOfRangeException(nameof(mode));
@@ -33,6 +35,7 @@ internal sealed class SpeechWarmWorker : IDisposable
         _pythonPath = pythonPath;
         _scriptPath = scriptPath;
         _admission = admission ?? new SpeechProcessAdmission(() => false);
+        _internet = internet ?? new InternetSettingsService();
         _gamingToken = gamingToken ?? (() => CancellationToken.None);
         _startInfoForTests = startInfoForTests;
     }
@@ -62,6 +65,7 @@ internal sealed class SpeechWarmWorker : IDisposable
                 await EnsureStartedAsync(timeoutCts.Token, generation).ConfigureAwait(false);
                 _admission.Check(generation);
                 Process process = _process ?? throw new InvalidOperationException("Speech warm worker failed to start.");
+                MediaModelProcessRevocation.ThrowIfRevoked(process);
                 string command = JsonSerializer.Serialize(request);
                 await process.StandardInput.WriteLineAsync(command.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
                 await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -81,6 +85,7 @@ internal sealed class SpeechWarmWorker : IDisposable
                 }
                 // A hard-off that landed while the answer was being read must not be reported as a normal result.
                 _admission.Check(generation);
+                MediaModelProcessRevocation.ThrowIfRevoked(process);
                 return root.Clone();
             }
             catch (Exception ex)
@@ -154,7 +159,7 @@ internal sealed class SpeechWarmWorker : IDisposable
     private async Task EnsureStartedAsync(CancellationToken ct, long generation)
     {
         _admission.Check(generation);
-        if (_process is { HasExited: false }) return;
+        if (_process is { HasExited: false } resident && !MediaModelProcessRevocation.IsRevoked(resident)) return;
         StopProcess();
 
         ProcessStartInfo info;
@@ -179,15 +184,26 @@ internal sealed class SpeechWarmWorker : IDisposable
             ManagedPythonRuntime.ApplyEnvironment(info);
         }
 
-        MediaModelChildEnvironment.Apply(info);
+        var network = MediaModelChildEnvironment.Capture(_internet);
+        MediaModelChildEnvironment.Apply(info, network.CacheOnly);
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
         process.ErrorDataReceived += (_, args) => AppendStderr(args.Data);
         bool registered = false;
         try
         {
-            _admission.StartOwned(process, generation);
-            registered = true;
-            _process = process;
+            ct.ThrowIfCancellationRequested();
+            if (network.CacheOnly) Launch();
+            else _internet.UseEnabledEpoch(network.SwitchOff, Launch);
+
+            bool Launch()
+            {
+                _admission.StartOwned(process, generation);
+                registered = true;
+                _process = process;
+                MediaModelProcessRevocation.Attach(process, network.SwitchOff);
+                return true;
+            }
+
             ChildProcessJob.Assign(process);
             process.BeginErrorReadLine();
         }
@@ -207,6 +223,7 @@ internal sealed class SpeechWarmWorker : IDisposable
         JsonElement root = document.RootElement;
         if (!root.TryGetProperty("ready", out JsonElement readyElement) || !readyElement.GetBoolean())
             throw new InvalidDataException("Speech warm worker returned an invalid readiness frame: " + Trim(ready));
+        MediaModelProcessRevocation.ThrowIfRevoked(process);
         // A spawn that completed after a hard-off began must not be left resident: BlockForGaming already
         // killed every registered child, and this ticket check turns the late readiness into a typed refusal.
         _admission.Check(generation);
@@ -242,6 +259,7 @@ internal sealed class SpeechWarmWorker : IDisposable
         // retry and prevents a later generation from silently reclaiming speech.
         if (confirmed)
         {
+            MediaModelProcessRevocation.StopListening(process);
             _admission.Unregister(process);
             try { process.Dispose(); } catch { }
         }

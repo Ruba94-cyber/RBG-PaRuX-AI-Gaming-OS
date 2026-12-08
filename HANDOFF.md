@@ -1,3 +1,8 @@
+## 2026-12-08 — Retire exact speech resident workers when Internet permission is revoked
+
+- This commit (base `7a381a8`) extends the saved permission to resident STT/TTS and continuous TTS. Offline children launch cache-only. A network-capable speech worker starts under the current enabled period, and its own revocation handler terminates only that owned process. Reused workers and their replies are checked against the captured period. No change makes library flags an OS sandbox.
+- Linux Release xUnit: 140 passed, 0 failed, 6 native Windows child lifecycle fixtures NOT RUN. The added real process fixture launches two inert Linux children and confirms revocation terminates only the admitted one. Six C# sources parsed. Actual Windows speech worker lifecycle and real native voice inference are NOT RUN.
+
 ## 2026-12-08 — Apply the Internet permission to one-shot speech and runtime setup
 
 - This commit (base `cfbede2`) binds explicit speech runtime package setup and the one-shot STT/TTS path to the saved Internet permission. Cache-only children remain available with Internet off; a network-capable direct child must start in the captured enabled period and is stopped when that period is revoked. Resident workers are unchanged in this slice. No OS network confinement or publisher-model acquisition is claimed.

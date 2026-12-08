@@ -328,7 +328,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
             _sttWorker?.Stop();
             _ttsWorker?.Stop();
         }
-        if (_runtime != null) ContinuousTtsWorker.For(_runtime).Stop();
+        if (_runtime != null) ContinuousTtsWorker.For(_runtime, _internet).Stop();
         // A second bounded pass detects any still-owned child after individual
         // worker cleanup. False means shutdown is NOT confirmed, never "VRAM free".
         return _admission.BlockForGaming();
@@ -362,7 +362,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         {
             if (_disposed) throw new ObjectDisposedException(nameof(SpeechService));
             SpeechWarmWorker Create() => _workerFactory?.Invoke(mode)
-                ?? new SpeechWarmWorker(mode, VenvPython, ScriptPath, _admission, _gamingToken);
+                ?? new SpeechWarmWorker(mode, VenvPython, ScriptPath, _admission, _gamingToken, internet: _internet);
             return mode == "transcribe" ? _sttWorker ??= Create() : _ttsWorker ??= Create();
         }
     }

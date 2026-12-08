@@ -21,6 +21,7 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
 
     private readonly LocalRuntimeService _runtime;
     private readonly SpeechProcessAdmission _admission;
+    private readonly InternetSettingsService _internet;
     private readonly SemaphoreSlim _requestGate = new(1, 1);
     private readonly object _processGate = new();
     private readonly StringBuilder _stderr = new();
@@ -33,16 +34,18 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
     private static string VenvPython => ManagedPythonRuntime.VenvPython(VenvRoot);
     private static string ScriptPath => Path.Combine(RuntimeRoot, "parux_tts_stream.py");
 
-    private ContinuousTtsWorker(LocalRuntimeService runtime)
+    private ContinuousTtsWorker(LocalRuntimeService runtime, InternetSettingsService internet)
     {
         _runtime = runtime;
+        _internet = internet;
         _admission = SpeechProcessAdmission.For(runtime);
     }
 
-    internal static ContinuousTtsWorker For(LocalRuntimeService runtime)
+    internal static ContinuousTtsWorker For(LocalRuntimeService runtime, InternetSettingsService internet)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        return Workers.GetValue(runtime, static key => new ContinuousTtsWorker(key));
+        ArgumentNullException.ThrowIfNull(internet);
+        return Workers.GetValue(runtime, key => new ContinuousTtsWorker(key, internet));
     }
 
     internal async Task StreamAsync(
@@ -71,6 +74,7 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
             try
             {
                 Process process = await EnsureStartedAsync(turnToken, generation).ConfigureAwait(false);
+                MediaModelProcessRevocation.ThrowIfRevoked(process);
                 string command = JsonSerializer.Serialize(new
                 {
                     apiVersion = SpeechStreamingProtocol.ApiVersion,
@@ -87,6 +91,7 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
                 while (true)
                 {
                     string? line = await process.StandardOutput.ReadLineAsync(turnToken).ConfigureAwait(false);
+                    MediaModelProcessRevocation.ThrowIfRevoked(process);
                     if (line == null)
                         throw new InvalidDataException(
                             "Continuous speech worker exited before the request reached a terminal frame: " + Trim(ReadStderr()));
@@ -154,7 +159,7 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
         _admission.Check(generation);
         lock (_processGate)
         {
-            if (_process is { HasExited: false } healthy) return healthy;
+            if (_process is { HasExited: false } healthy && !MediaModelProcessRevocation.IsRevoked(healthy)) return healthy;
         }
 
         KillCurrentProcess();
@@ -175,7 +180,8 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
         };
         info.ArgumentList.Add(ScriptPath);
         ManagedPythonRuntime.ApplyEnvironment(info);
-        MediaModelChildEnvironment.Apply(info);
+        var network = MediaModelChildEnvironment.Capture(_internet);
+        MediaModelChildEnvironment.Apply(info, network.CacheOnly);
         info.Environment["TOKENIZERS_PARALLELISM"] = "false";
 
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
@@ -187,9 +193,17 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
             lock (_processGate)
             {
                 ThrowIfUnavailable();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (network.CacheOnly) Launch();
+                else _internet.UseEnabledEpoch(network.SwitchOff, Launch);
+            }
+            bool Launch()
+            {
                 _admission.StartOwned(process, generation);
                 registered = true;
                 _process = process;
+                MediaModelProcessRevocation.Attach(process, network.SwitchOff);
+                return true;
             }
             ChildProcessJob.Assign(process);
             process.BeginErrorReadLine();
@@ -226,6 +240,7 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
                 || !root.TryGetProperty("format", out JsonElement format)
                 || !string.Equals(format.GetString(), SpeechStreamingProtocol.Format, StringComparison.Ordinal))
                 throw new InvalidDataException("Continuous Kokoro worker returned an incompatible readiness frame.");
+            MediaModelProcessRevocation.ThrowIfRevoked(process);
             return process;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_runtime.GamingMode)
@@ -268,6 +283,7 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
         // An unconfirmed child stays tracked for a later Gaming-guard retry.
         if (confirmed)
         {
+            MediaModelProcessRevocation.StopListening(process);
             _admission.Unregister(process);
             try { process.Dispose(); } catch { }
         }
