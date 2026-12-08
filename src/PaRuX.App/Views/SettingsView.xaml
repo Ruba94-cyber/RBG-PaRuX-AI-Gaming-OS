@@ -2194,6 +2194,10 @@
                                     AutomationProperties.AutomationId="Settings_AutoCheck_MediaOptimizeCancel_Button"
                                     Click="AutoCheckMediaOptimizeCancel_Click" />
                         </StackPanel>
+                        <CheckBox x:Name="Settings_AutoCheck_MediaOptimizeVerifyInputs_Check"
+                                  AutomationProperties.AutomationId="Settings_AutoCheck_MediaOptimizeVerifyInputs_Check"
+                                  Content="Record SHA-256 for the local model files in the next run (may take several minutes)"
+                                  loc:Loc.ItContent="Registra gli SHA-256 dei modelli locali nella prossima prova (può richiedere diversi minuti)" />
                         <TextBlock x:Name="Settings_AutoCheck_MediaOptimize_Text"
                                    AutomationProperties.AutomationId="Settings_AutoCheck_MediaOptimize_Text"
                                    AutomationProperties.Name="Media engine optimisation status" loc:Loc.ItName="Stato dell&#x27;ottimizzazione del motore multimediale"

@@ -248,6 +248,15 @@ print(json.dumps(out))";
 
     public void EnsureCurrentTarget(ComfyEngineSnapshot expected) => ResolveInspectedTarget(expected);
 
+    public async Task<ComfyCalibrationInputLease?> CaptureInputsAsync(ComfyEngineSnapshot expected, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return null; // Only the Windows runtime path uses the shared-read handles as a guard.
+        ComfyCalibrationInputLease lease = await ComfyCalibrationInputLease.OpenAsync(ResolveInspectedTarget(expected), ct)
+            .ConfigureAwait(false);
+        try { EnsureCurrentTarget(expected); return lease; }
+        catch { await lease.DisposeAsync().ConfigureAwait(false); throw; }
+    }
+
     private CalibrationWorkflowTarget? ResolveCustomTemplateTarget(string customPath)
     {
         JsonObject workflow = (JsonObject)JsonNode.Parse(File.ReadAllText(customPath))!;

@@ -36,8 +36,10 @@ namespace PaRuX.Services
             SendAsync(HttpMethod.Post, "/api/v1/models/tuning/cancel", new { id }, ct, allowConflict: true);
 
         /// <summary>"Optimize media engine for this PC": starts the background calibration (409 = one is already running).</summary>
-        public async Task<MediaOptimizationStatusDto> StartMediaOptimizationAsync(CancellationToken ct) =>
-            MaintenancePresenter.ParseMediaOptimization((await SendAsync(HttpMethod.Post, "/api/v1/media/optimize?force=true", null, ct, allowConflict: true).ConfigureAwait(false)).Body);
+        public async Task<MediaOptimizationStatusDto> StartMediaOptimizationAsync(CancellationToken ct, bool verifyInputs = false) =>
+            MaintenancePresenter.ParseMediaOptimization((await SendAsync(HttpMethod.Post,
+                "/api/v1/media/optimize?force=true" + (verifyInputs ? "&verifyInputs=true" : ""), null, ct,
+                allowConflict: true).ConfigureAwait(false)).Body);
 
         public async Task<MediaOptimizationStatusDto> GetMediaOptimizationAsync(CancellationToken ct) =>
             MaintenancePresenter.ParseMediaOptimization((await SendAsync(HttpMethod.Get, "/api/v1/media/optimize", null, ct).ConfigureAwait(false)).Body);

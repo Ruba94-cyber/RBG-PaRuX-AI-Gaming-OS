@@ -109,7 +109,10 @@ namespace PaRuX.Views
             Settings_AutoCheck_MediaOptimize_Text.Text = T("Optimizing the media engine: starting...", "Ottimizzazione del motore multimediale: avvio in corso...");
             try
             {
-                MediaOptimizationStatusDto status = await AutoMaintenanceClient.Current.StartMediaOptimizationAsync(CancellationToken.None);
+                bool verifyInputs = Settings_AutoCheck_MediaOptimizeVerifyInputs_Check.IsChecked == true;
+                Settings_AutoCheck_MediaOptimizeVerifyInputs_Check.IsChecked = false;
+                MediaOptimizationStatusDto status = await AutoMaintenanceClient.Current.StartMediaOptimizationAsync(
+                    CancellationToken.None, verifyInputs);
                 // The run is a background job on the server (minutes long): poll its status until it stops, so the page stays responsive.
                 for (int i = 0; i < 2400; i++)
                 {

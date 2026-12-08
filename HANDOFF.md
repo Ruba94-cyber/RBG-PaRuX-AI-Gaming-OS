@@ -1,3 +1,8 @@
+## 2026-12-08 — Record exact local input file receipts on explicit ComfyUI calibrations
+
+- An unchecked-by-default option in Settings applies only to the next manual run. It records full SHA-256 and length by role for the selected checkpoint and companions and a separate graph digest, keeping read-only handles through calibration. Reads are bounded by byte/time limits; busy, cancelled, unsafe or unverifiable inputs do not produce a result. Automatic tuning does not read full files. The receipt is path-free and does not claim that a native runtime opened those exact bytes or make results eligible for cross-model ranking.
+- Linux Release xUnit: 175 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. The opt-in real benchmark was excluded and is NOT RUN. Touched C# parsed cleanly and the XAML parsed. Native one-run consent, file handle behavior, loader attribution and RTX measurement remain NOT RUN.
+
 ## 2026-12-08 — Add oval local edits to the Chat image selector
 
 - Choose an oval AI-edit selection using the same pointer or exact-pixel controls. The visible shape controls the generated mask and the final compositing predicate; decoded pixels outside it are copied from the original. Ordinary copy cropping remains rectangular, while an oval selection enables local edit only. All saves are separate reviewed copies.

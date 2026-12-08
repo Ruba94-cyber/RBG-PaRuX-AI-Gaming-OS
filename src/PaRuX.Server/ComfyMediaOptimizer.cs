@@ -38,6 +38,8 @@ internal interface IComfyCalibrationHarness
     Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct,
         ComfyEngineSnapshot? expected = null);
     void EnsureCurrentTarget(ComfyEngineSnapshot expected) { }
+    Task<ComfyCalibrationInputLease?> CaptureInputsAsync(ComfyEngineSnapshot expected, CancellationToken ct) =>
+        Task.FromResult<ComfyCalibrationInputLease?>(null);
     Task<ComfyImageComparison> CompareAsync(string referenceImage, string candidateImage, CancellationToken ct);
     /// <summary>Why the selected media model cannot be calibrated (null when no model was selected or it resolved).</summary>
     string? TargetRefusal => null;
@@ -66,6 +68,7 @@ internal sealed class ComfyOptimizationRecord
     public string Fingerprint { get; set; } = string.Empty;
     public string StackKey { get; set; } = string.Empty;
     public int TimingContractVersion { get; set; }
+    public ComfyCalibrationInputReceipt? InputReceipt { get; set; }
     public DateTime CompletedUtc { get; set; }
     /// <summary>improved | no_improvement | failed | deferred | cancelled | not_applicable</summary>
     public string Outcome { get; set; } = "failed";
@@ -467,12 +470,12 @@ internal sealed class ComfyMediaOptimizer
         }
     }
 
-    internal async Task<ComfyOptimizationRecord> RunAsync(bool force, CancellationToken ct)
+    internal async Task<ComfyOptimizationRecord> RunAsync(bool force, CancellationToken ct, bool verifyInputs = false)
     {
-        if (_gate.CurrentCount == 0) return await RunCoreAsync(force, ct).ConfigureAwait(false);
+        if (_gate.CurrentCount == 0) return await RunCoreAsync(force, ct, verifyInputs).ConfigureAwait(false);
         List<string> ids = StartTracking();
         ComfyOptimizationRecord record;
-        try { record = await RunCoreAsync(force, ct).ConfigureAwait(false); }
+        try { record = await RunCoreAsync(force, ct, verifyInputs).ConfigureAwait(false); }
         catch (OperationCanceledException)
         {
             FinishTracking(ids, null, "Cancelled by you");
@@ -563,7 +566,7 @@ internal sealed class ComfyMediaOptimizer
         return baseline is > 0 && chosen is > 0 ? (baseline.Value / chosen.Value - 1.0) * 100.0 : 0;
     }
 
-    private async Task<ComfyOptimizationRecord> RunCoreAsync(bool force, CancellationToken ct)
+    private async Task<ComfyOptimizationRecord> RunCoreAsync(bool force, CancellationToken ct, bool verifyInputs)
     {
         if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false))
             return Finish(new ComfyOptimizationRecord { Outcome = "deferred", Summary = "Another media optimisation is already running." }, persist: false);
@@ -598,11 +601,19 @@ internal sealed class ComfyMediaOptimizer
                 record.Summary = _harness.TargetRefusal ?? "No complete supported media model and companion files are installed yet; nothing was tuned.";
                 return Finish(record, persist: false);
             }
-            if (!force && _store.Find(snap.Fingerprint) is { Outcome: "improved" or "no_improvement" } existing)
+            if (!force && !verifyInputs && _store.Find(snap.Fingerprint) is { Outcome: "improved" or "no_improvement" } existing)
             {
                 existing.Summary = "Already optimised for this PC, ComfyUI and PyTorch (" + existing.Summary + ")";
                 return Finish(existing, persist: false);
             }
+
+            await using ComfyCalibrationInputLease? inputs = verifyInputs
+                ? await VerifyInputsAsync(snap, started, ct).ConfigureAwait(false) : null;
+            if (verifyInputs && inputs is null)
+                return Finish(new ComfyOptimizationRecord
+                {
+                    Outcome = "deferred", Summary = "Local calibration inputs could not be verified; no tuning result was saved."
+                }, persist: false);
 
             IReadOnlyList<(string Id, string Label, ComfyLaunchPlan Plan)> candidates = BuildCandidates(snap);
             record.Plan = candidates.SelectMany(c => c.Plan.Decisions.Select(d => $"{c.Id}: {d.Flag}{(d.Value is null ? "" : " " + d.Value)} - {d.Reason}")).Distinct().ToList();
@@ -710,6 +721,9 @@ internal sealed class ComfyMediaOptimizer
                     + $"peak VRAM {Mb(baseline.PeakVramBytes)} -> {Mb(best.PeakVramBytes)}, image SSIM {best.MinSsim:0.0000}; measured locally.";
             }
             _harness.EnsureCurrentTarget(snap);
+            record.InputReceipt = inputs?.Receipt;
+            if (record.InputReceipt is not null)
+                record.Summary += " Input file SHA-256 receipt saved.";
             if (_lastFacts is not null) _lastFacts = _lastFacts with { PeakVramBytes = baseline.PeakVramBytes, BaselineWarmSeconds = baseline.WarmSeconds };
             AppendHistory(snap, results, record.ChosenId);
             return Finish(record, persist: true);
@@ -730,6 +744,18 @@ internal sealed class ComfyMediaOptimizer
             catch (Exception ex) when (ex is not OutOfMemoryException) { }
             _gate.Release();
         }
+    }
+
+    private async Task<ComfyCalibrationInputLease?> VerifyInputsAsync(ComfyEngineSnapshot snap, DateTime started, CancellationToken ct)
+    {
+        if (_harness.IsBusy()) return null;
+        SetStatus("inspecting", "Verifying the selected local model and companion files (SHA-256)", 0, 0, started);
+        using var watch = new GamingHardOffWatch(_harness.IsGamingActive, ct);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(watch.Token);
+        budget.CancelAfter(TimeSpan.FromMinutes(10));
+        try { return await _harness.CaptureInputsAsync(snap, budget.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
     }
 
     private ComfyOptimizationRecord Finish(ComfyOptimizationRecord record, bool persist)

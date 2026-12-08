@@ -127,6 +127,14 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         public Func<IReadOnlyList<string>, Task>? OnRun;
         public Func<string, ComfyCandidateRun, ComfyCandidateRun>? TransformRun;
         public Action<ComfyEngineSnapshot>? OnConfirm;
+        public Func<CancellationToken, Task<ComfyCalibrationInputLease?>>? CaptureInputs;
+        public int InputCaptures;
+
+        public Task<ComfyCalibrationInputLease?> CaptureInputsAsync(ComfyEngineSnapshot expected, CancellationToken ct)
+        {
+            InputCaptures++;
+            return CaptureInputs?.Invoke(ct) ?? Task.FromResult<ComfyCalibrationInputLease?>(null);
+        }
 
         public bool IsGamingActive() => Gaming;
         public bool IsBusy() => Busy;
@@ -210,6 +218,37 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         Assert.Equal(8200, adopted.WarmMs!.Value, 1);
         Assert.Equal(31000, adopted.LoadMs!.Value, 1);
         Assert.Equal("measured_locally", adopted.Provenance);
+    }
+
+    [Fact]
+    public async Task Input_hashing_only_runs_by_request_and_is_saved_only_with_calibration()
+    {
+        var target = ComfyCalibrationInputLeaseTests.FixtureAt(_dir);
+        FakeHarness h = Scripted();
+        h.CaptureInputs = async ct => await ComfyCalibrationInputLease.OpenAsync(target, ct);
+        var (opt, store, _) = Make(h);
+
+        ComfyOptimizationRecord regular = await opt.RunAsync(true, default);
+        Assert.Null(regular.InputReceipt);
+        Assert.Equal(0, h.InputCaptures);
+
+        ComfyOptimizationRecord verified = await opt.RunAsync(true, default, verifyInputs: true);
+        Assert.Equal("improved", verified.Outcome);
+        Assert.Equal(1, h.InputCaptures);
+        Assert.Equal(3, verified.InputReceipt!.Files.Count);
+        Assert.Equal(verified.InputReceipt.GraphSha256, store.Find(h.Snapshot.Fingerprint)!.InputReceipt!.GraphSha256);
+    }
+
+    [Fact]
+    public async Task Requested_but_unavailable_file_receipt_stops_before_a_gpu_candidate()
+    {
+        FakeHarness h = Scripted();
+        var (opt, store, hist) = Make(h);
+        ComfyOptimizationRecord result = await opt.RunAsync(true, default, verifyInputs: true);
+        Assert.Equal("deferred", result.Outcome);
+        Assert.Empty(h.Runs);
+        Assert.Empty(store.List());
+        Assert.Empty(hist.List());
     }
 
     [Theory]
