@@ -1944,7 +1944,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(edit, "Chat_UserMessage_Edit_Button");
             edit.Click += async (_, _) => await EditAndResendAsync(message);
             actions.Children.Add(copy);
-            actions.Children.Add(edit);
+            if (message.PrintableRevisionTargetId == null) actions.Children.Add(edit);
             actions.Children.Add(BuildMoreMessageActionsButton(message));
             return actions;
         }

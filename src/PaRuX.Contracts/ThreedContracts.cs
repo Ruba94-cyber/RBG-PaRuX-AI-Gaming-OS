@@ -70,6 +70,8 @@ public sealed class ThreedExportRequest
 public sealed class PrintableModelRequest
 {
     public string Prompt { get; set; } = string.Empty;
+    /// <summary>When supplied, revise exactly this existing recipe. Invalid revisions never fall back to new design.</summary>
+    public string? PreviousRecipeJson { get; set; }
 }
 
 /// <summary>A designed object ready for a slicer, or why there is none (ErrorCode: invalid_request, model_unavailable,
@@ -78,6 +80,8 @@ public sealed class PrintableModelResponse
 {
     public string Title { get; set; } = string.Empty;
     public string Use { get; set; } = string.Empty;
+    /// <summary>Versioned, bounded numeric geometry from which this STL was built. Never executable code.</summary>
+    public string? RecipeJson { get; set; }
     public string StlBase64 { get; set; } = string.Empty;
     public string PreviewPngBase64 { get; set; } = string.Empty;
     public double WidthMm { get; set; }
@@ -88,6 +92,42 @@ public sealed class PrintableModelResponse
     public string ModelFile { get; set; } = string.Empty;
     public string ErrorCode { get; set; } = string.Empty;
     public string Error { get; set; } = string.Empty;
+}
+
+/// <summary>First supported deterministic STL edit. Exact intent avoids silently interpreting another change.</summary>
+public static class PrintableHeightRevision
+{
+    public const int MaximumRecipeCharacters = 16_384;
+    public const double ScaleFactor = 1.10;
+
+    public static bool IsHeightIncrease(string? instruction)
+    {
+        if (instruction is null || instruction.Length > 80) return false;
+        string text = instruction.Trim().TrimEnd('.', '!').Trim().ToLowerInvariant();
+        return text is "make it taller" or "make this taller" or "fallo più alto" or "rendilo più alto";
+    }
+}
+
+/// <summary>Explicit, bounded diameter and center placement for a straight Z-axis through hole.</summary>
+public static partial class PrintableHoleRevision
+{
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^(?:add (?:a )?cent(?:ered|red) (?<mm>[0-9]{1,2}(?:[.,][0-9])?) mm through[- ]hole|aggiungi (?:un )?foro passante centrato da (?<mm>[0-9]{1,2}(?:[.,][0-9])?) mm)$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex Instruction();
+
+    public static bool TryDiameter(string? instruction, out double diameter)
+    {
+        diameter = 0;
+        if (instruction is null || instruction.Length > 80) return false;
+        var match = Instruction().Match(instruction.Trim().TrimEnd('.', '!').Trim());
+        return match.Success && double.TryParse(match.Groups["mm"].Value.Replace(',', '.'),
+            System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out diameter)
+            && diameter is >= 4 and <= 20;
+    }
+
+    public static bool IsSupportedRevision(string? instruction) =>
+        PrintableHeightRevision.IsHeightIncrease(instruction) || TryDiameter(instruction, out _);
 }
 
 public sealed class ThreedExportResponse

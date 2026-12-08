@@ -16,12 +16,12 @@ namespace PaRuX.Services
         private static readonly HttpClient Http = PaRuXServerController.CreateControlPlaneClient(Timeout.InfiniteTimeSpan);
         private PrintableModelClient() { }
 
-        public async Task<PrintableModelResponse> DesignAsync(string prompt, CancellationToken ct)
+        public async Task<PrintableModelResponse> DesignAsync(string prompt, CancellationToken ct, string? previousRecipeJson = null)
         {
             ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var message = new HttpRequestMessage(HttpMethod.Post, server.Endpoint.TrimEnd('/') + "/api/v1/threed/printable")
             {
-                Content = JsonContent.Create(new PrintableModelRequest { Prompt = prompt })
+                Content = JsonContent.Create(new PrintableModelRequest { Prompt = prompt, PreviousRecipeJson = previousRecipeJson })
             };
             message.Headers.Add("X-PaRuX-Token", server.Token);
             using HttpResponseMessage response = await Http.SendAsync(message, ct).ConfigureAwait(false);
@@ -40,10 +40,38 @@ namespace PaRuX.Services
             string name = new string((model.Title ?? string.Empty).ToLowerInvariant()
                 .Select(c => char.IsLetterOrDigit(c) ? c : '-').Take(40).ToArray()).Trim('-');
             string stem = Path.Combine(AppPaths.GeneratedModelsDir,
-                (name.Length == 0 ? "object" : name) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            await File.WriteAllBytesAsync(stem + ".stl", stl, ct).ConfigureAwait(false);
-            await File.WriteAllBytesAsync(stem + ".png", png, ct).ConfigureAwait(false);
-            return (stem + ".stl", stem + ".png");
+                (name.Length == 0 ? "object" : name) + "-" + Guid.NewGuid().ToString("N"));
+            string stlPath = stem + ".stl", pngPath = stem + ".png";
+            bool ownStl = false, ownPreview = false;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                await using (var stream = new FileStream(stlPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, true))
+                {
+                    ownStl = true;
+                    await stream.WriteAsync(stl, ct).ConfigureAwait(false);
+                }
+                ct.ThrowIfCancellationRequested();
+                await using (var stream = new FileStream(pngPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, true))
+                {
+                    ownPreview = true;
+                    await stream.WriteAsync(png, ct).ConfigureAwait(false);
+                }
+                ct.ThrowIfCancellationRequested();
+                return (stlPath, pngPath);
+            }
+            catch
+            {
+                if (ownPreview) TryDelete(pngPath);
+                if (ownStl) TryDelete(stlPath);
+                throw;
+            }
+
+            static void TryDelete(string path)
+            {
+                try { File.Delete(path); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
     }
 }

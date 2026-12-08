@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Numerics;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -113,4 +115,125 @@ public sealed class PrintableStlBuilderTests
         Assert.Null(mesh);
         Assert.False(string.IsNullOrWhiteSpace(problem));
     }
+    [Fact]
+    public void Open_cable_clip_leaves_an_eight_millimetre_channel_and_a_flat_mounting_base()
+    {
+        var (mesh, problem) = PrintableStlBuilder.Build(
+        [
+            Add(0, 0, 0, 30, 12, 3),
+            Add(0, 0, 0, 18, 18, 10, "cylinder_z"),
+            Cut(0, 0, -1, 8, 8, 12, "cylinder_z"),
+            Cut(0, 6, -1, 5, 10, 12)
+        ]);
+
+        Assert.Null(problem);
+        Assert.NotNull(mesh);
+        Assert.InRange(mesh.WidthMm, 29.5, 30.5);
+        Assert.InRange(mesh.DepthMm, 17.5, 18.5);
+        Assert.InRange(mesh.HeightMm, 9.5, 10.5);
+        AssertWatertight(mesh.Stl);
+        // Points lie clear of sampled surfaces and the cylindrical channel remains open to the outside.
+        Assert.False(ContainsMaterial(mesh.Stl, new Vector3(3.1f, 0.13f, 5.37f)));
+        Assert.False(ContainsMaterial(mesh.Stl, new Vector3(0.27f, 6.17f, 5.37f)));
+        Assert.True(ContainsMaterial(mesh.Stl, new Vector3(5.1f, 0.13f, 5.37f)));
+        Assert.True(ContainsMaterial(mesh.Stl, new Vector3(12.1f, 1.13f, 0.47f)));
+        Assert.False(ContainsMaterial(mesh.Stl, new Vector3(12.1f, 1.13f, -0.47f)));
+    }
+
+    [Fact]
+    public void Phone_stand_has_a_rearward_lean_lip_an_open_seat_and_a_flat_base()
+    {
+        var (mesh, problem) = PrintableStlBuilder.Build(
+        [
+            Add(0, 0, 0, 72, 76, 5),
+            new PrintablePart("add", "box", 0, 9, 3, 60, 6, 70, Rx: -17),
+            Add(0, -25, 0, 58, 6, 12)
+        ]);
+
+        Assert.Null(problem);
+        Assert.NotNull(mesh);
+        Assert.InRange(mesh.WidthMm, 71.5, 72.5);
+        Assert.InRange(mesh.DepthMm, 75.5, 76.5);
+        Assert.InRange(mesh.HeightMm, 71, 74);
+        AssertWatertight(mesh.Stl);
+        Assert.True(ContainsMaterial(mesh.Stl, new Vector3(0.37f, -25.23f, 9.31f)));
+        Assert.False(ContainsMaterial(mesh.Stl, new Vector3(0.37f, -13.27f, 9.31f)));
+        Assert.True(ContainsMaterial(mesh.Stl, new Vector3(0.37f, 3.19f, 18.42f)));
+        Assert.True(ContainsMaterial(mesh.Stl, new Vector3(0.37f, 17.41f, 65.31f)));
+        Assert.False(ContainsMaterial(mesh.Stl, new Vector3(0.37f, 3.19f, 65.31f)));
+        Assert.True(ContainsMaterial(mesh.Stl, new Vector3(30.37f, -27.13f, 0.49f)));
+        Assert.False(ContainsMaterial(mesh.Stl, new Vector3(30.37f, -27.13f, -0.49f)));
+    }
+
+    [Fact]
+    public void Closed_edge_incidence_is_not_enough_when_two_shells_share_only_one_point()
+    {
+        Vector3[] vertices = [Vector3.Zero, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ,
+            Vector3.Zero, -Vector3.UnitX, -Vector3.UnitY, -Vector3.UnitZ];
+        (int, int, int)[] closed = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)];
+        Assert.Null(PrintableStlTopology.Validate(vertices, closed, Vector3.Zero, default));
+        Assert.Contains("non-manifold vertex", PrintableStlTopology.Validate(vertices,
+            [.. closed, (4, 5, 6), (4, 7, 5), (5, 7, 6), (6, 7, 4)], Vector3.Zero, default));
+    }
+
+    [Theory]
+    [InlineData("open edge", 0)]
+    [InlineData("inconsistent face winding", 1)]
+    [InlineData("duplicate faces", 2)]
+    [InlineData("degenerate", 3)]
+    [InlineData("more than two faces", 4)]
+    public void Invalid_final_topology_fails_closed(string reason, int kind)
+    {
+        Vector3[] vertices = [Vector3.Zero, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitX];
+        (int, int, int)[] faces = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)];
+        (int, int, int)[] invalid = kind switch
+        {
+            0 => [.. faces[..3], (2, 4, 3)],
+            1 => [(0, 1, 2), .. faces[1..]],
+            2 => [(0, 2, 1), (0, 1, 2), .. faces[2..]],
+            3 => [(0, 1, 4), .. faces[1..]],
+            _ => [.. faces, (0, 1, 4)]
+        };
+        if (kind == 4) vertices[4] = -Vector3.UnitY;
+        Assert.Contains(reason, PrintableStlTopology.Validate(vertices, invalid, Vector3.Zero, default));
+    }
+
+    [Fact]
+    public void Final_topology_observes_cancellation()
+    {
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        Assert.Throws<OperationCanceledException>(() =>
+            PrintableStlTopology.Validate([], [], Vector3.Zero, stop.Token));
+    }
+
+    // Ray/triangle parity against the emitted STL, not the CSG input. Fixtures use points far from walls.
+    private static bool ContainsMaterial(byte[] stl, Vector3 point)
+    {
+        Vector3 direction = new(1, 0.071f, 0.029f);
+        int count = BinaryPrimitives.ReadInt32LittleEndian(stl.AsSpan(80, 4));
+        int intersections = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int offset = 84 + 50 * i + 12;
+            Vector3 a = Vertex(offset);
+            Vector3 ab = Vertex(offset + 12) - a, ac = Vertex(offset + 24) - a;
+            Vector3 h = Vector3.Cross(direction, ac);
+            float inverse = Vector3.Dot(ab, h);
+            if (MathF.Abs(inverse) < 1e-8f) continue;
+            inverse = 1 / inverse;
+            Vector3 q = point - a;
+            float u = Vector3.Dot(q, h) * inverse;
+            if (u < 0 || u > 1) continue;
+            Vector3 t = Vector3.Cross(q, ab);
+            float v = Vector3.Dot(direction, t) * inverse;
+            if (v < 0 || u + v > 1) continue;
+            if (Vector3.Dot(ac, t) * inverse > 1e-5f) intersections++;
+        }
+        return intersections % 2 == 1;
+
+        float Single(int idx) => BinaryPrimitives.ReadSingleLittleEndian(stl.AsSpan(idx, 4));
+        Vector3 Vertex(int idx) => new(Single(idx), Single(idx + 4), Single(idx + 8));
+    }
+
 }

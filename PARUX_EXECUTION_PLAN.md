@@ -64,6 +64,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Normal Chat, single character reference | Native WinUI/ComfyUI reference rendering NOT RUN | Pin a synthetic reference, request two distinct scenes, reopen/retry in this chat, clear or fork and verify no reuse |
 | Normal Chat, single character clip | Native local image-to-video generation and identity continuity NOT RUN | After pinning a synthetic character, render a fresh scene, animate that exact scene, retry after a failed job and verify fork isolation |
 | Normal Chat, ordered character storyboard | Native WinUI/RTX render and clip provenance NOT RUN | Build two scenes, reorder them, regenerate one after a prompt edit, then reopen the same chat and verify clip order and fork isolation |
+| Printable STL topology and explicit revisions | Native WinUI and real material tolerances NOT RUN | Generate the cable clip and phone stand from Chat, inspect parts/dimensions/base, select the prior STL, make it taller and add a supported centered bore; compare both artifacts with the original |
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
 | Model Hub on-demand verified speed (BIC-16) | Actual WinUI control and reference-PC measurement NOT RUN | Check an installed eligible file with existing evidence, verify both dates, then refresh/switch tabs and observe invalidation |
 | Model Hub exact paired speed (BIC-16) | Native compare card and reference-PC measurements NOT RUN | Compare an exact candidate and incumbent with eligible evidence, verify both measurement dates and verification time, then repeat with changed or missing evidence and confirm no speed order |
@@ -78,7 +79,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Item | What is missing |
 |---|---|
 | Goal-driven automation (PRX-AUTO-001…004) | Generic workflow editing; social-post drafts; per-step model-routing evidence; trend searches also return old articles; the 4B gives fewer ideas |
-| STL from Chat | Shape quality is not reliable (cable clip, phone stand came out wrong); follow-up edits ("make it taller") |
+| STL from Chat | Final topology and deterministic selected-model height/centered-bore revisions are enforced; real model choice of cable clip and phone-stand geometry, unconstrained follow-up positions and native UI evidence remain open |
 | Model choice | A matched exact-file pair is shown in Compare only; feed comparable evidence into an opt-in shortlist without substituting estimates, then validate live |
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
 | Same-chat character stories | Ordered editable scenes, explicit image/video generation and durable exact clip provenance are implemented. Add automated orchestration, narration and local assembly; native two-scene continuity remains NOT RUN |

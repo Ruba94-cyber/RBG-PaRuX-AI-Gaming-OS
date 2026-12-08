@@ -4648,7 +4648,9 @@ app.MapPost("/api/v1/threed/printable", async (PrintableModelRequest request, Pr
     try
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runtime.GamingCancellationToken);
-        return Results.Ok(await designer.DesignAsync(request.Prompt, linked.Token));
+        return Results.Ok(request.PreviousRecipeJson is { } recipe
+            ? await designer.ReviseAsync(request.Prompt, recipe, linked.Token)
+            : await designer.DesignAsync(request.Prompt, linked.Token));
     }
     catch (UnavailableDuringGamingException gaming) { return GamingHardOff.Conflict(gaming); }
     catch (OperationCanceledException) when (!ct.IsCancellationRequested)

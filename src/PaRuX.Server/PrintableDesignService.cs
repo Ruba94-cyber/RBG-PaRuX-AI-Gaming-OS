@@ -67,17 +67,68 @@ public sealed class PrintableDesignService
             if (Parse(output.Content) is not { } design) { problem = "the answer was not a valid object description"; continue; }
             var (mesh, reason) = await Task.Run(() => PrintableStlBuilder.Build(design.Parts, ct), ct).ConfigureAwait(false);
             if (mesh is null) { problem = reason; continue; }
-            return new PrintableModelResponse
-            {
-                Title = design.Title, Use = design.Use,
-                StlBase64 = Convert.ToBase64String(mesh.Stl),
-                PreviewPngBase64 = Convert.ToBase64String(PrintablePreview.RenderPng(mesh.Stl)),
-                WidthMm = mesh.WidthMm, DepthMm = mesh.DepthMm, HeightMm = mesh.HeightMm, VolumeCm3 = mesh.VolumeCm3,
-                NeedsSupports = mesh.NeedsSupports, ModelFile = output.ModelFile
-            };
+            return Complete(new(PrintableRecipe.CurrentVersion, design.Title, design.Use, design.Parts, 1),
+                mesh, output.ModelFile);
         }
         return Fail("not_printable", "The model did not produce a printable object: " + problem + ". Try describing it with sizes.");
     }
+
+    public Task<PrintableModelResponse> ReviseAsync(string instruction, string previousRecipeJson, CancellationToken ct) =>
+        PrintableHoleRevision.TryDiameter(instruction, out double diameter)
+            ? ReviseHoleAsync(previousRecipeJson, diameter, ct)
+            : ReviseHeightAsync(instruction, previousRecipeJson, ct);
+
+    private async Task<PrintableModelResponse> ReviseHoleAsync(string previousRecipeJson, double diameter, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
+            return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
+
+        return await Task.Run(() =>
+        {
+            var (initial, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
+            if (initial is null)
+                return Fail("invalid_recipe", "The earlier geometry did not pass revalidation.");
+            PrintablePart? cutter = PrintableStlBuilder.PlanCenteredThroughHole(recipe.Parts, initial.WorldCenter, diameter);
+            if (cutter is null)
+                return Fail("hole_position_required",
+                    "The center was not verified as solid rectangular stock with clearance. No hole was placed; a different position needs explicit design.");
+
+            PrintableRecipe revised = recipe with { Parts = [.. recipe.Parts, cutter] };
+            var (mesh, _) = PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale);
+            if (mesh is null || !PrintableBoreEvidence.Confirms(initial, mesh, diameter,
+                    (cutter.Height - 2) * recipe.HeightScale, ct))
+                return Fail("hole_verification_failed",
+                    "The new opening, material removal or exterior dimensions could not be verified. The original STL was not changed.");
+            ct.ThrowIfCancellationRequested();
+            return Complete(revised, mesh, string.Empty);
+        }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<PrintableModelResponse> ReviseHeightAsync(string instruction, string previousRecipeJson, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!PrintableHeightRevision.IsHeightIncrease(instruction))
+            return Fail("unsupported_revision", "Specify a centered through hole with a diameter of 4–20 mm, or ask to make the selected STL taller.");
+        if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
+            return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
+
+        PrintableRecipe revised = recipe with { HeightScale = recipe.HeightScale * PrintableHeightRevision.ScaleFactor };
+        var (mesh, problem) = await Task.Run(() => PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale), ct).ConfigureAwait(false);
+        if (mesh is null)
+            return Fail("not_printable", "The earlier STL was not changed. The revision was refused: " + problem + ".");
+        ct.ThrowIfCancellationRequested();
+        return Complete(revised, mesh, string.Empty);
+    }
+
+    private static PrintableModelResponse Complete(PrintableRecipe recipe, PrintableMesh mesh, string modelFile) => new()
+    {
+        Title = recipe.Title, Use = recipe.Use, RecipeJson = recipe.Serialize(),
+        StlBase64 = Convert.ToBase64String(mesh.Stl),
+        PreviewPngBase64 = Convert.ToBase64String(PrintablePreview.RenderPng(mesh.Stl)),
+        WidthMm = mesh.WidthMm, DepthMm = mesh.DepthMm, HeightMm = mesh.HeightMm, VolumeCm3 = mesh.VolumeCm3,
+        NeedsSupports = mesh.NeedsSupports, ModelFile = modelFile
+    };
 
     private static PrintableModelResponse Fail(string code, string message) => new() { ErrorCode = code, Error = message };
 

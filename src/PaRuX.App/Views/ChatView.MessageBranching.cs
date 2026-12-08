@@ -54,6 +54,7 @@ namespace PaRuX.Views
             flyout.Items.Add(undoRewind);
             flyout.Opening += (_, _) =>
                 undoRewind.Visibility = ChatSession.Current.CanUndoRewind ? Visibility.Visible : Visibility.Collapsed;
+            AddPrintableRevisionAction(flyout, message);
             return flyout;
         }
 

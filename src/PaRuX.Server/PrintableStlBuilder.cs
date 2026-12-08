@@ -9,7 +9,7 @@ internal sealed record PrintablePart(string Op, string Shape, double X, double Y
 
 /// <summary>A closed mesh ready for a slicer, with the facts the owner needs before printing it.</summary>
 internal sealed record PrintableMesh(byte[] Stl, double WidthMm, double DepthMm, double HeightMm, double VolumeCm3,
-    int Triangles, bool NeedsSupports);
+    int Triangles, bool NeedsSupports, double VolumeMm3, Vector2 WorldCenter);
 
 /// <summary>
 /// Turns a list of solids into one watertight STL: "add" parts are united, "cut" parts removed, everything below the bed
@@ -20,6 +20,7 @@ internal static class PrintableStlBuilder
 {
     internal const int MaximumParts = 40;
     internal const double MaximumSizeMm = 200;
+    internal const double MaximumHeightScale = 4;
     internal static readonly string[] Shapes = ["box", "rounded_box", "cylinder_z", "cylinder_x", "cylinder_y", "sphere"];
 
     // Six tetrahedra around the cube diagonal 0-7 (corner bits are x, y, z). Neighbouring cubes split shared faces alike.
@@ -57,9 +58,10 @@ internal static class PrintableStlBuilder
     }
 
     /// <summary>The mesh, or a short reason why these parts do not make one printable object.</summary>
-    internal static (PrintableMesh? Mesh, string? Problem) Build(IReadOnlyList<PrintablePart> parts, CancellationToken ct = default)
+    internal static (PrintableMesh? Mesh, string? Problem) Build(IReadOnlyList<PrintablePart> parts, CancellationToken ct = default, double heightScale = 1)
     {
         if (parts is not { Count: > 0 and <= MaximumParts }) return (null, "no parts");
+        if (!Within(heightScale, 1, MaximumHeightScale)) return (null, "height scaling is outside the allowed range");
         var solids = new List<Solid>(parts.Count);
         foreach (PrintablePart part in parts)
         {
@@ -180,10 +182,10 @@ internal static class PrintableStlBuilder
                     if (triangles.Count > 3_000_000) return (null, "too detailed to mesh");
                 }
         }
-        return Finish(vertices, triangles);
+        return Finish(vertices, triangles, ct, (float)heightScale);
     }
 
-    private static (PrintableMesh?, string?) Finish(List<Vector3> vertices, List<(int A, int B, int C)> triangles)
+    private static (PrintableMesh?, string?) Finish(List<Vector3> vertices, List<(int A, int B, int C)> triangles, CancellationToken ct, float heightScale)
     {
         if (triangles.Count == 0) return (null, "nothing is left after the cuts");
         var parent = Enumerable.Range(0, vertices.Count).ToArray();
@@ -218,6 +220,15 @@ internal static class PrintableStlBuilder
                 max = Vector3.Max(max, v);
             }
         var shift = new Vector3((min.X + max.X) / 2, (min.Y + max.Y) / 2, min.Z);
+        Vector3 size = max - min;
+        size.Z *= heightScale;
+        if (heightScale != 1 && size.Z > MaximumSizeMm)
+            return (null, "the revised object would be taller than 200 mm");
+
+        // Validate the final, shifted coordinates that are actually written to binary STL, not only
+        // the pre-decimation marching surface. A failure is fed back to the design retry loop.
+        if (PrintableStlTopology.Validate(vertices, kept, shift, ct, heightScale) is { } topologyProblem)
+            return (null, topologyProblem);
 
         double overhang = 0, bed = 0;
         using var output = new MemoryStream(84 + kept.Count * 50);
@@ -227,7 +238,9 @@ internal static class PrintableStlBuilder
             writer.Write(kept.Count);
             foreach (var (a, b, c) in kept)
             {
-                Vector3 va = vertices[a] - shift, vb = vertices[b] - shift, vc = vertices[c] - shift;
+                Vector3 va = OutputPoint(vertices[a], shift, heightScale);
+                Vector3 vb = OutputPoint(vertices[b], shift, heightScale);
+                Vector3 vc = OutputPoint(vertices[c], shift, heightScale);
                 Vector3 cross = Vector3.Cross(vb - va, vc - va);
                 float area = cross.Length() / 2;
                 Vector3 normal = area > 0 ? Vector3.Normalize(cross) : Vector3.UnitZ;
@@ -245,9 +258,9 @@ internal static class PrintableStlBuilder
             }
         }
         if (bed < 20) return (null, "no flat face to stand on the bed");
-        Vector3 size = max - min;
+        double volumeMm3 = bodies[0].Value * heightScale;
         return (new PrintableMesh(output.ToArray(), Math.Round(size.X, 1), Math.Round(size.Y, 1), Math.Round(size.Z, 1),
-            Math.Round(bodies[0].Value / 1000, 1), kept.Count, overhang > 100), null);
+            Math.Round(volumeMm3 / 1000, 1), kept.Count, overhang > 100, volumeMm3, new Vector2(shift.X, shift.Y)), null);
     }
 
     // The grid gives hundreds of thousands of triangles, mostly on flat faces. Edges are collapsed while the surface moves
@@ -346,6 +359,42 @@ internal static class PrintableStlBuilder
         return faces.Where(face => face.Length == 3).Select(face => (face[0], face[1], face[2])).ToList();
     }
 
+    /// <summary>Conservative proof for a centered bore: one unrotated rectangular stock block
+    /// spans the cylindrical cutter plus a 2 mm material ring. No existing cut crosses the ring
+    /// and no taller addition could be marked or partially drilled. The source must have built successfully.</summary>
+    internal static PrintablePart? PlanCenteredThroughHole(
+        IReadOnlyList<PrintablePart> parts, Vector2 center, double diameter)
+    {
+        if (parts.Count >= MaximumParts || !Within(diameter, 4, 20)) return null;
+        float reach = (float)(diameter * 0.5 + 2.0);
+        Solid[] solids = parts.Select(ToSolid).ToArray();
+        for (int i = 0; i < parts.Count; i++)
+        {
+            PrintablePart p = parts[i];
+            if (p.Op != "add" || p.Shape != "box" || p.Z != 0 || p.Height < 2 ||
+                p.Rx != 0 || p.Ry != 0 || p.Rz != 0) continue;
+            Solid stock = solids[i];
+            if (center.X - reach < stock.Min.X || center.X + reach > stock.Max.X ||
+                center.Y - reach < stock.Min.Y || center.Y + reach > stock.Max.Y) continue;
+
+            if (solids.Any(s => s.Min.X < center.X + reach && s.Max.X > center.X - reach
+                && s.Min.Y < center.Y + reach && s.Max.Y > center.Y - reach
+                && (s.Cut ? s.Min.Z < stock.Max.Z && s.Max.Z > 0 : s.Max.Z > stock.Max.Z)))
+                continue;
+
+            // Extend past the bed and stock top so this is a through-cut, never a blind recess.
+            return new("cut", "cylinder_z", center.X, center.Y, -1, diameter, diameter, stock.Max.Z + 2);
+        }
+        return null;
+    }
+
+    internal static Vector3 OutputPoint(Vector3 source, Vector3 shift, float heightScale)
+    {
+        Vector3 result = source - shift;
+        result.Z *= heightScale;
+        return result;
+    }
+
     private static bool Within(double value, double min, double max) => double.IsFinite(value) && value >= min && value <= max;
 
     private static Solid ToSolid(PrintablePart part)
@@ -369,5 +418,124 @@ internal static class PrintableStlBuilder
             Shape = part.Shape, Cut = part.Op == "cut", Centre = centre, Half = half,
             Inverse = Quaternion.Inverse(turn), Min = min, Max = max
         };
+    }
+}
+
+/// <summary>Validates the topology of one emitted STL surface, including vertex fans. This
+/// does not certify geometric clearance, strength, or nonlocal self-intersections.</summary>
+internal static class PrintableStlTopology
+{
+    private readonly record struct EdgeUse(int FromCorner, int ToCorner, int Opposite, bool Ascending, bool Paired = false);
+
+    internal static string? Validate(IReadOnlyList<Vector3> vertices,
+        IReadOnlyList<(int A, int B, int C)> triangles, Vector3 shift, CancellationToken ct, float heightScale = 1)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (triangles.Count < 4) return "the final mesh has too few faces to enclose a solid";
+        var parent = new int[checked(triangles.Count * 3)];
+        Array.Fill(parent, -1);
+        // Weld exact output coordinates. A slicer sees STL triangles, not the mesher's vertex IDs.
+        var coordinates = new Dictionary<Vector3, int>();
+        var ids = new int[vertices.Count];
+        Array.Fill(ids, -1);
+        var edges = new Dictionary<(int Low, int High), EdgeUse>(Math.Min(triangles.Count, 200_000));
+        int unpaired = 0;
+
+        int VertexId(int index, Vector3 point)
+        {
+            if (ids[index] >= 0) return ids[index];
+            if (!coordinates.TryGetValue(point, out int id))
+            {
+                id = coordinates.Count;
+                coordinates.Add(point, id);
+            }
+            return ids[index] = id;
+        }
+
+        int Root(int node)
+        {
+            while (parent[node] >= 0)
+            {
+                if (parent[parent[node]] >= 0) parent[node] = parent[parent[node]];
+                node = parent[node];
+            }
+            return node;
+        }
+
+        void Join(int a, int b)
+        {
+            a = Root(a);
+            b = Root(b);
+            if (a == b) return;
+            if (parent[a] > parent[b]) (a, b) = (b, a);
+            parent[a] += parent[b];
+            parent[b] = a;
+        }
+
+        string? CheckEdge(int from, int to, int opposite, int fromCorner, int toCorner)
+        {
+            bool ascending = from < to;
+            var edge = ascending ? (from, to) : (to, from);
+            if (!edges.TryGetValue(edge, out EdgeUse first))
+            {
+                edges.Add(edge, new EdgeUse(fromCorner, toCorner, opposite, ascending));
+                unpaired++;
+                return null;
+            }
+
+            if (first.Paired) return "the final mesh has an edge shared by more than two faces";
+            if (first.Opposite == opposite) return "the final mesh has duplicate faces";
+            if (first.Ascending == ascending) return "the final mesh has inconsistent face winding";
+            edges[edge] = first with { Paired = true };
+            unpaired--;
+            Join(first.FromCorner, toCorner);
+            Join(first.ToCorner, fromCorner);
+            return null;
+        }
+
+        for (int i = 0; i < triangles.Count; i++)
+        {
+            if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
+            var (a, b, c) = triangles[i];
+            if ((uint)a >= (uint)vertices.Count || (uint)b >= (uint)vertices.Count || (uint)c >= (uint)vertices.Count)
+                return "the final mesh has an invalid vertex index";
+            Vector3 va = PrintableStlBuilder.OutputPoint(vertices[a], shift, heightScale);
+            Vector3 vb = PrintableStlBuilder.OutputPoint(vertices[b], shift, heightScale);
+            Vector3 vc = PrintableStlBuilder.OutputPoint(vertices[c], shift, heightScale);
+            Vector3 cross = Vector3.Cross(vb - va, vc - va);
+            float areaSquared = cross.LengthSquared();
+            if (!(areaSquared > 0) || !float.IsFinite(areaSquared))
+                return "the final mesh has a degenerate or non-finite face";
+            int u = VertexId(a, va), v = VertexId(b, vb), w = VertexId(c, vc);
+            int k = i * 3;
+            string? problem = CheckEdge(u, v, w, k, k + 1)
+                ?? CheckEdge(v, w, u, k + 1, k + 2)
+                ?? CheckEdge(w, u, v, k + 2, k);
+            if (problem is not null) return problem;
+        }
+
+        if (unpaired != 0) return "the final mesh has an open edge";
+
+        // Edge incidence alone lets two closed surfaces touch at a single point. Every vertex
+        // instead needs exactly one connected fan of its incident face corners.
+        var fan = new int[coordinates.Count];
+        Array.Fill(fan, -1);
+        bool SingleFan(int vertex, int corner)
+        {
+            int id = ids[vertex], root = Root(corner);
+            if (fan[id] < 0) fan[id] = root;
+            return fan[id] == root;
+        }
+
+        for (int i = 0; i < triangles.Count; i++)
+        {
+            if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
+            var (a, b, c) = triangles[i];
+            int k = i * 3;
+            if (!SingleFan(a, k) || !SingleFan(b, k + 1) || !SingleFan(c, k + 2))
+                return "the final mesh has a non-manifold vertex";
+        }
+        ct.ThrowIfCancellationRequested();
+        return null;
     }
 }

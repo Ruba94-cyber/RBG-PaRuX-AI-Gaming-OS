@@ -48,6 +48,13 @@ namespace PaRuX.Models
         /// <summary>Opaque Core storyboard scope for desktop-owned scene video jobs.</summary>
         public string? CharacterStoryScopeId { get; set; }
 
+        /// <summary>Bounded numeric geometry of a successfully saved local STL, never sent as chat prompt text.</summary>
+        public string? PrintableRecipeJson { get; set; }
+        /// <summary>Conversation to which this generated geometry or targeted revision belongs.</summary>
+        public string? PrintableRecipeOwnerId { get; set; }
+        /// <summary>Exact earlier assistant message selected for this user revision turn.</summary>
+        public string? PrintableRevisionTargetId { get; set; }
+
         /// <summary>Route label recorded for user turns, e.g. "Fast". Null for assistant turns.</summary>
         public string? Route { get; set; }
 

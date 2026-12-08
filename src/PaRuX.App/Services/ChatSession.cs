@@ -823,6 +823,8 @@ namespace PaRuX.Services
         public Task ResendEditedUserMessageAsync(ChatMessage? target, string editedText)
         {
             if (IsBusy || _characterIntake || target == null || target.Role != "user") return Task.CompletedTask;
+            // A targeted STL instruction is not an ordinary draft; re-select the exact source to change it.
+            if (target.PrintableRevisionTargetId != null) return Task.CompletedTask;
             string text = (editedText ?? string.Empty).Trim();
             if (text.Length == 0) return Task.CompletedTask;
             List<ChatMessage> msgs = Conversation.Messages;
@@ -851,6 +853,10 @@ namespace PaRuX.Services
             List<ChatMessage> msgs = Conversation.Messages;
             if (msgs.Count == 0) return Task.CompletedTask;
 
+            if (targetAssistant?.PrintableRecipeOwnerId != null
+                && !ChatPrintableRevisionPolicy.IsSelectable(Conversation, targetAssistant))
+                return Task.CompletedTask;
+
             int lastAssistant = targetAssistant == null ? -1 : msgs.IndexOf(targetAssistant);
             if (lastAssistant >= 0 && msgs[lastAssistant].Role != "assistant") lastAssistant = -1;
             for (int i = msgs.Count - 1; lastAssistant < 0 && i >= 0; i--)
@@ -872,10 +878,15 @@ namespace PaRuX.Services
                     || ChatCharacterReferencePolicy.SingleImage(priorUser.Attachments, CharacterImageLimit) == null))
                 return Task.CompletedTask;
 
+            bool printableRevision = priorUser?.PrintableRevisionTargetId != null;
+            if (printableRevision && ChatPrintableRevisionPolicy.Resolve(Conversation, priorUser!) == null)
+                return Task.CompletedTask;
+
             msgs.RemoveRange(lastAssistant, msgs.Count - lastAssistant);
 
             ChatMessage? lastUser = msgs.LastOrDefault(m => m.Role == "user");
-            RouteKind route = lastUser?.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit
+            RouteKind route = printableRevision ? RouteKind.PrintableModel
+                : lastUser?.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit
                 ? RouteKind.ImageEdit
                 : lastUser != null
                 ? (lastUser.Attachments != null && lastUser.Attachments.Count > 0
@@ -1713,18 +1724,25 @@ namespace PaRuX.Services
                 }
                 else if (route == RouteKind.PrintableModel)
                 {
-                    ChatMessage request = Conversation.Messages.Last(m => m.Role == "user");
+                    ChatMessage request = turnConversation.Messages.Last(m => m.Role == "user");
                     Status = T("Designing your 3D object locally… this can take a few minutes.",
                         "Progettazione dell'oggetto 3D in corso localmente… può richiedere qualche minuto.");
                     RaiseState();
                     PaRuX.Contracts.PrintableModelResponse model =
-                        await PrintableModelClient.Current.DesignAsync(request.Content, cts.Token).ConfigureAwait(false);
+                        await DesignOrRevisePrintableAsync(turnConversation, request, cts.Token).ConfigureAwait(false);
                     if (!string.IsNullOrEmpty(model.ErrorCode))
                     {
                         reply.Content = model.ErrorCode switch
                         {
                             "needs_larger_model" => T(model.Error, "Per progettare oggetti stampabili serve un modello locale grande (circa 9 GB o più, per esempio Qwen3.8-27B). Scaricalo dal Model Hub e riprova."),
                             "model_unavailable" => T(model.Error, "Il modello locale non ha finito il progetto in tempo o non è in esecuzione. Riprova, o descrivi un oggetto più semplice."),
+                            "not_printable" when request.PrintableRevisionTargetId != null => T(model.Error,
+                                "La modifica non rientra nei limiti del modello stampabile. Lo STL precedente è rimasto invariato."),
+                            "invalid_recipe" => T(model.Error, "La geometria selezionata non è più disponibile in questa chat. Seleziona un altro STL."),
+                            "hole_position_required" => T(model.Error,
+                                "Non è stato possibile verificare materiale pieno al centro con spazio sufficiente. Nessun foro praticato. Una posizione diversa va definita esplicitamente."),
+                            "hole_verification_failed" => T(model.Error,
+                                "Apertura, rimozione del materiale o misure esterne non verificate. Lo STL originale non è cambiato."),
                             "not_printable" => T(model.Error, "Il modello non ha prodotto un oggetto stampabile. Riprova descrivendo la forma e le misure."),
                             _ => model.Error
                         };
@@ -1732,7 +1750,14 @@ namespace PaRuX.Services
                     }
                     else
                     {
+                        cts.Token.ThrowIfCancellationRequested();
+                        if (!ReferenceEquals(turnConversation, Conversation)) return;
                         var (stlPath, previewPath) = await PrintableModelClient.SaveAsync(model, cts.Token).ConfigureAwait(false);
+                        if (model.RecipeJson is { Length: > 0 and <= PrintableHeightRevision.MaximumRecipeCharacters })
+                        {
+                            reply.PrintableRecipeJson = model.RecipeJson;
+                            reply.PrintableRecipeOwnerId = turnConversation.Id;
+                        }
                         string jobId = Guid.NewGuid().ToString("N");
                         reply.Attachments.Add(new ChatAttachment
                         {
@@ -1748,9 +1773,16 @@ namespace PaRuX.Services
                             + (model.NeedsSupports
                                 ? T("Turn on supports in your slicer: parts of it overhang.", "Attiva i supporti nello slicer: alcune parti sporgono.")
                                 : T("It should print without supports.", "Dovrebbe stampare senza supporti."))
-                            + " " + T("It was designed by a local AI: check shape and sizes in the preview and in your slicer before printing.",
-                                "È progettato da un'AI locale: controlla forma e misure nell'anteprima e nello slicer prima di stampare.")
-                            + "\n\n" + T("STL file: ", "File STL: ") + stlPath + "\n" + T("Model: ", "Modello: ") + model.ModelFile);
+                            + " " + (request.PrintableRevisionTargetId != null
+                                ? (PrintableHoleRevision.TryDiameter(request.Content, out double diameter)
+                                    ? T($"Centered {diameter:g} mm through hole checked. Inspect the new STL in your slicer before printing.",
+                                        $"Foro passante centrato da {diameter:g} mm verificato. Controlla il nuovo STL nello slicer prima di stampare.")
+                                    : T("Height increased by 10% without redrawing the object. Check the revision in your slicer before printing.",
+                                        "Altezza aumentata del 10% senza ridisegnare l’oggetto. Controlla la modifica nello slicer prima di stampare."))
+                                : T("It was designed by a local AI: check shape and sizes in the preview and in your slicer before printing.",
+                                    "È progettato da un'AI locale: controlla forma e misure nell'anteprima e nello slicer prima di stampare."))
+                            + "\n\n" + T("STL file: ", "File STL: ") + stlPath
+                            + (string.IsNullOrEmpty(model.ModelFile) ? string.Empty : "\n" + T("Model: ", "Modello: ") + model.ModelFile));
                     }
                     Persist();
                 }

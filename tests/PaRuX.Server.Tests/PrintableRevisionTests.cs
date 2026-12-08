@@ -1,0 +1,165 @@
+using System.Buffers.Binary;
+using System.Text.Json;
+using PaRuX.Contracts;
+using PaRuX.Models;
+using PaRuX.Server.Workflow;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class PrintableRevisionTests
+{
+    private static PrintablePart Base() => new("add", "box", 0, 0, 0, 28, 20, 4);
+    private static PrintablePart Upright() => new("add", "box", 0, 4, 1, 23, 4, 21, Rx: -15);
+
+    [Fact]
+    public async Task Original_recipe_and_height_revision_preserve_every_xy_coordinate()
+    {
+        int modelCalls = 0;
+        var designer = new PrintableDesignService((_, _) =>
+        {
+            modelCalls++;
+            string modelResponse = JsonSerializer.Serialize(new
+            {
+                title = "Synthetic stand", use = "Fixture",
+                parts = new[] { Base(), Upright() }.Select(p => new
+                {
+                    op = p.Op, shape = p.Shape, x = p.X, y = p.Y, z = p.Z, width = p.Width,
+                    depth = p.Depth, height = p.Height, rx = p.Rx, ry = p.Ry, rz = p.Rz
+                })
+            });
+            return Task.FromResult<GoalResearchStageOutput?>(new(modelResponse, "synthetic-fixture.gguf", "design", false));
+        });
+        var original = await designer.DesignAsync("Create a printable STL stand.", default);
+        Assert.Equal(string.Empty, original.ErrorCode);
+        Assert.NotNull(original.RecipeJson);
+        var before = PrintableRecipe.Read(original.RecipeJson);
+        Assert.NotNull(before);
+        Assert.Equal(PrintableRecipe.CurrentVersion, before.Version);
+        Assert.Equal(1d, before.HeightScale);
+        Assert.Equal(2, before.Parts.Length);
+
+        var higher = await designer.ReviseHeightAsync("Fallo più alto!", original.RecipeJson, default);
+        Assert.Equal(string.Empty, higher.ErrorCode);
+        Assert.Equal(1, modelCalls);
+        Assert.Equal(original.WidthMm, higher.WidthMm);
+        Assert.Equal(original.DepthMm, higher.DepthMm);
+        Assert.InRange(higher.HeightMm, original.HeightMm * 1.10 - 0.15, original.HeightMm * 1.10 + 0.15);
+        var after = PrintableRecipe.Read(higher.RecipeJson!);
+        Assert.NotNull(after);
+        Assert.Equal(1.10, after.HeightScale);
+        Assert.Equal(before.Parts, after.Parts);
+        Assert.Equal(1d, PrintableRecipe.Read(original.RecipeJson)!.HeightScale);
+
+        byte[] source = Convert.FromBase64String(original.StlBase64), revised = Convert.FromBase64String(higher.StlBase64);
+        Assert.Equal(source.Length, revised.Length);
+        int faces = BinaryPrimitives.ReadInt32LittleEndian(source.AsSpan(80, 4));
+        for (int face = 0; face < faces; face++)
+            for (int vertex = 0; vertex < 3; vertex++)
+            {
+                int offset = 84 + 50 * face + 12 * (vertex + 1);
+                Assert.True(source.AsSpan(offset, 8).SequenceEqual(revised.AsSpan(offset, 8)));
+                float oldZ = BinaryPrimitives.ReadSingleLittleEndian(source.AsSpan(offset + 8, 4));
+                float newZ = BinaryPrimitives.ReadSingleLittleEndian(revised.AsSpan(offset + 8, 4));
+                Assert.Equal(oldZ * 1.10f, newZ);
+            }
+    }
+
+    [Fact]
+    public async Task Invalid_missing_or_ambiguous_revision_never_invokes_the_designer()
+    {
+        var designer = new PrintableDesignService((_, _) => throw new InvalidOperationException("The model must not be invoked."));
+        string valid = new PrintableRecipe(PrintableRecipe.CurrentVersion, "Fixture", "", [Base()], 1).Serialize();
+        foreach (string invalid in new[]
+        {
+            "", "{}", new string('x', PrintableHeightRevision.MaximumRecipeCharacters + 1),
+            valid.Replace("\"Version\":1", "\"Version\":9"),
+            valid.Replace("\"Version\":1", "\"Version\":1,\"Version\":1"),
+            valid.Replace("\"HeightScale\":1", "\"HeightScale\":1,\"Execute\":\"arbitrary\"")
+        })
+        {
+            var refusal = await designer.ReviseHeightAsync("Make it taller", invalid, default);
+            Assert.Equal("invalid_recipe", refusal.ErrorCode);
+            Assert.Null(refusal.RecipeJson);
+            Assert.Equal(string.Empty, refusal.StlBase64);
+        }
+
+        Assert.Equal("unsupported_revision",
+            (await designer.ReviseHeightAsync("Make it taller and add a hole", valid, default)).ErrorCode);
+        string unsafePart = new PrintableRecipe(1, "Fixture", "", [Base() with { Width = 900 }], 1).Serialize();
+        Assert.Equal("not_printable", (await designer.ReviseHeightAsync("Make it taller", unsafePart, default)).ErrorCode);
+        string excessiveScale = new PrintableRecipe(1, "Fixture", "", [Base()], 4).Serialize();
+        Assert.Equal("not_printable", (await designer.ReviseHeightAsync("Make it taller", excessiveScale, default)).ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("Make it taller", true)]
+    [InlineData("Fallo più alto.", true)]
+    [InlineData("Rendilo più alto!", true)]
+    [InlineData("Make it taller or shrink it", false)]
+    [InlineData("Fallo più alto e aggiungi un foro", false)]
+    public void The_intent_matches_only_an_unambiguous_height_command(string text, bool expected) =>
+        Assert.Equal(expected, PrintableHeightRevision.IsHeightIncrease(text));
+
+    [Fact]
+    public void The_explicit_prior_target_is_never_replaced_by_the_latest_or_foreign_design()
+    {
+        var chat = new Conversation();
+        var original = Result(chat, "original-recipe");
+        var newer = Result(chat, "newer-recipe");
+        var request = new ChatMessage
+        {
+            Content = "Make it taller", PrintableRecipeOwnerId = chat.Id, PrintableRevisionTargetId = original.MessageId
+        };
+        chat.Messages.Add(request);
+        Assert.Equal("original-recipe", ChatPrintableRevisionPolicy.Resolve(chat, request));
+        request.Content = "Add a centered 5 mm through hole";
+        Assert.Equal("original-recipe", ChatPrintableRevisionPolicy.Resolve(chat, request));
+        request.Content = "Add a 5 mm hole";
+        Assert.Null(ChatPrintableRevisionPolicy.Resolve(chat, request));
+        request.Content = "Make it taller";
+
+        var foreign = new Conversation { Messages = [original, request] };
+        Assert.Null(ChatPrintableRevisionPolicy.Resolve(foreign, request));
+        original.IsError = true;
+        Assert.Null(ChatPrintableRevisionPolicy.Resolve(chat, request));
+        original.IsError = false;
+        newer.MessageId = original.MessageId;
+        Assert.Null(ChatPrintableRevisionPolicy.Resolve(chat, request));
+        newer.MessageId = Guid.NewGuid().ToString("N");
+        chat.Messages.Remove(original);
+        Assert.Null(ChatPrintableRevisionPolicy.Resolve(chat, request));
+        chat.Messages.Add(original); // Not earlier than the request.
+        Assert.Null(ChatPrintableRevisionPolicy.Resolve(chat, request));
+        request.PrintableRevisionTargetId = null;
+        Assert.Null(ChatPrintableRevisionPolicy.Resolve(chat, request));
+    }
+
+    [Fact]
+    public void Saved_chat_round_trips_recipe_and_pointer_without_falling_back_on_a_copied_chat()
+    {
+        var chat = new Conversation();
+        var original = Result(chat, "original-recipe");
+        chat.Messages.Add(new ChatMessage
+        {
+            Content = "Make it taller", PrintableRecipeOwnerId = chat.Id, PrintableRevisionTargetId = original.MessageId
+        });
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat));
+        Assert.NotNull(reopened);
+        Assert.Equal("original-recipe", ChatPrintableRevisionPolicy.Resolve(reopened, reopened.Messages[1]));
+        reopened.Id = Guid.NewGuid().ToString("N");
+        Assert.Null(ChatPrintableRevisionPolicy.Resolve(reopened, reopened.Messages[1]));
+    }
+
+    private static ChatMessage Result(Conversation owner, string recipe)
+    {
+        var result = new ChatMessage
+        {
+            Role = "assistant", PrintableRecipeJson = recipe, PrintableRecipeOwnerId = owner.Id,
+            MessageId = Guid.NewGuid().ToString("N"), Attachments = [new ChatAttachment { MediaType = "model/stl" }]
+        };
+        owner.Messages.Add(result);
+        return result;
+    }
+}

@@ -1,3 +1,8 @@
+## 2026-12-08 — Validate exported topology and revise a selected printable model
+
+- This commit (base `c3d2cc74`) checks topology after mesh simplification, rejects open or inconsistent surfaces, and exercises synthetic cable clip and phone stand geometry. From the selected prior STL in Chat, the explicit taller action preserves XY and adds 10% height; the explicit centered through-bore action checks surrounding stock, clear opening, exterior dimensions and topology. Each changes the original bounded numeric recipe and publishes a new file without overwriting the original.
+- Linux Release xUnit: 122 passed, 0 failed, 0 skipped (mesh and revision fixtures, Chat/character regressions, browser route inventory and active-plan contract). Eight App files passed Roslyn syntax checking. Actual Windows Chat/model selection, ambiguous free-position changes, and physical print tolerances remain NOT RUN.
+
 ## 2026-12-08 — Editable same-chat storyboards and verified scene clips
 
 - This commit (base `0660d08c`) adds ordered storyboards to normal Chat, scoped to the current pinned character and excluded from forks. Scene edits invalidate only stale media for that scene, while reordering preserves each scene's identity. Scene stills and clips remain separately generated. The local check and desktop-only Core receipt validate ordered completed clips against the originating revision, initial image hash, and exact saved video hash, without accepting client filesystem paths.
