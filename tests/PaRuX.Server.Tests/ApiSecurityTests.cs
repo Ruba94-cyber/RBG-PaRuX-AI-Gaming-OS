@@ -118,6 +118,22 @@ public sealed class ApiSecurityTests : IClassFixture<ApiSecurityTests.PaRuXFacto
     }
 
     [Fact]
+    public async Task Per_pc_model_advice_requires_desktop_authority_and_is_not_cacheable()
+    {
+        const string route = "/api/v1/models/recommended/for-this-pc";
+        using HttpClient client = _factory.CreateClient();
+        using HttpResponseMessage anonymous = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        ServerState state = _factory.Services.GetRequiredService<ServerState>();
+        client.DefaultRequestHeaders.Add("X-PaRuX-Token", state.Token);
+        using HttpResponseMessage desktop = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, desktop.StatusCode);
+        Assert.True(desktop.Headers.CacheControl?.NoStore == true);
+        Assert.NotNull(await desktop.Content.ReadFromJsonAsync<FirstModelAdvice>());
+    }
+
+    [Fact]
     public async Task Remote_status_rejects_missing_desktop_token()
     {
         using HttpClient client = _factory.CreateClient();

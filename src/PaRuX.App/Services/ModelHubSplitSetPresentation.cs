@@ -103,6 +103,23 @@ namespace PaRuX.Services
             return selected < 0 ? null : new RecommendedSetOption(repository.RepoId, choices[selected].Choice);
         }
 
+        /// <summary>A discovery hint may open review only for a unique complete set
+        /// at the chosen quantization and size. The subsequent pinned plan establishes file identity.</summary>
+        public static RecommendedSetOption? PickDiscoverySet(IEnumerable<ModelSearchResult> matches, RecommendedModel recommendation)
+        {
+            if (recommendation.SourceKind != "discovered"
+                || string.IsNullOrWhiteSpace(recommendation.ChosenQuant)
+                || recommendation.EstimatedSizeBytes <= 0) return null;
+            ModelSearchResult[] repositories = matches.Where(r => string.Equals(r.RepoId,
+                recommendation.HuggingFaceRepoId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (repositories.Length != 1) return null;
+            ModelQuantChoice[] choices = repositories[0].QuantChoices.Where(q => q.Complete
+                && !string.IsNullOrWhiteSpace(q.SetName)
+                && string.Equals(q.Quantization, recommendation.ChosenQuant, StringComparison.OrdinalIgnoreCase)
+                && q.SizeBytes == recommendation.EstimatedSizeBytes).Take(2).ToArray();
+            return choices.Length == 1 ? new RecommendedSetOption(repositories[0].RepoId, choices[0]) : null;
+        }
+
         public static IncompleteSetRow? BuildIncompleteSetRow(ManagedModelInfo model)
         {
             ManagedModelSplitInfo? split = model.SplitSet;

@@ -104,6 +104,30 @@ public sealed class ModelHubSplitSetPresentationTests
     }
 
     [Fact]
+    public void Discovery_hint_never_substitutes_a_different_quantization_or_an_ambiguous_set()
+    {
+        var hint = new RecommendedModel
+        {
+            SourceKind = "discovered", HuggingFaceRepoId = "publisher/gguf", ChosenQuant = "Q4_K_M", EstimatedSizeBytes = 100
+        };
+        var repo = new ModelSearchResult
+        {
+            RepoId = "publisher/gguf",
+            QuantChoices = [
+                new() { SetName = "wrong-quant", Quantization = "Q3_K_M", Complete = true, SizeBytes = 100 },
+                new() { SetName = "wrong-size", Quantization = "Q4_K_M", Complete = true, SizeBytes = 200 },
+                new() { SetName = "incomplete", Quantization = "Q4_K_M", Complete = false, SizeBytes = 100 }
+            ]
+        };
+        Assert.Null(ModelHubSplitSetPresentation.PickDiscoverySet([repo], hint));
+        var exact = new ModelQuantChoice { SetName = "matches", Quantization = "Q4_K_M", Complete = true, SizeBytes = 100 };
+        repo.QuantChoices.Add(exact);
+        Assert.Same(exact, ModelHubSplitSetPresentation.PickDiscoverySet([repo], hint)?.Choice);
+        repo.QuantChoices.Add(new() { SetName = "conflicting", Quantization = "Q4_K_M", Complete = true, SizeBytes = 100 });
+        Assert.Null(ModelHubSplitSetPresentation.PickDiscoverySet([repo], hint));
+    }
+
+    [Fact]
     public void RecommendedModel_RejectsAnUnrelatedSearchResultInsteadOfDownloadingAnotherRepository()
     {
         var unrelated = new ModelSearchResult

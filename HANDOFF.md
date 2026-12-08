@@ -1,3 +1,9 @@
+## 2026-12-08 — Use current model discovery in Model Hub Start and text recommendations
+
+- This commit (base `e564613`) replaces the fixed GGUF recommendation request in Model Hub with the same dated, Standard, compatible advice as Settings. Start uses the Core's quantization and fit ranking rather than guessing again; recommendations are read-only offline. Existing model selection, media and manual browsing remain available.
+- Opening review checks the same repository and fills missing size metadata from its details. It refuses to substitute another quantization, a different size or an ambiguous complete set. The separate existing immutable revision, publisher checksum and licence review is still required before download.
+- Linux Release xUnit: 121 passed, 0 failed, 0 skipped, including exact quantization/size refusal, actual anonymous/browser denial and desktop no-store advice HTTP responses, App presenter tests and active release status contracts. The three App sources passed Roslyn syntax checking. Native Start, visible stale/offline states, publisher file availability and runtime proof are NOT RUN. Onboarding still needs discovery-first handling.
+
 ## 2026-12-08 — Show dated hardware-fit model discovery in Settings
 
 - This commit (base `e4a76ea`) replaces static online GGUF cards in Settings with the existing Core's PC-fit ranking narrowed to compatible Standard discovery results with declared permissive licence and listing-backed size. Settings labels the last successful discovery, uses cached results offline, and labels any first-offline seeds as examples. The online action only opens the existing independent repository and file review; no download or promotion is started by a hint. Model Hub Start and onboarding still need separate migration.

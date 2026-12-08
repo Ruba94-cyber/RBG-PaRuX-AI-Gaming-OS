@@ -972,9 +972,6 @@ namespace PaRuX.Views
             SetBusy(true, StartItalian ? "Aggiornamento di Model Hub…" : "Refreshing Model Hub…");
             try
             {
-                Task<List<RecommendedModel>> recommendedTask = CorporateMode.IsActive
-                    ? Task.FromResult(new List<RecommendedModel>())
-                    : request.Start(ct => ModelDownloadClient.Current.GetRecommendedAsync(ct));
                 Task<FirstModelAdvice?> adviceTask = CorporateMode.IsActive
                     ? Task.FromResult<FirstModelAdvice?>(null)
                     : request.Start(TryGetFirstModelAdviceAsync);
@@ -1013,7 +1010,7 @@ namespace PaRuX.Views
                 Task<SuggestionFeedStatusDto?> maintenanceTask = CorporateMode.IsActive
                     ? Task.FromResult<SuggestionFeedStatusDto?>(null)
                     : request.Start(TryGetMaintenanceStatusAsync);
-                await Task.WhenAll(maintenanceTask, recommendedTask, adviceTask, downloadsTask, installedTask, mediaTask, mediaRecommendedTask, mediaCatalogueTask,
+                await Task.WhenAll(maintenanceTask, adviceTask, downloadsTask, installedTask, mediaTask, mediaRecommendedTask, mediaCatalogueTask,
                     hardwareTask, storageBudgetTask, discoveryTask, candidateJobHistoryTask, candidateUtilityPolicyTask,
                     recommendationStatusTask, incompleteSetsTask);
                 // A client can complete after cancellation (or ignore its token entirely). Only
@@ -1049,9 +1046,10 @@ namespace PaRuX.Views
                 _maintenanceStatus = maintenanceTask.Result;
                 _maintenanceUnavailable = maintenanceTask.Result == null;
                 RenderSuggestions();
-                RenderRecommended(recommendedTask.Result);
                 _firstAdvice = adviceTask.Result;
-                _startRecommended = recommendedTask.Result;
+                _startRecommended = FirstModelRecommendationPresenter.PickDiscoveryHints(_firstAdvice)
+                    .Select(candidate => candidate.Model).ToArray();
+                RenderRecommended(_startRecommended);
                 _startMediaStatuses = mediaTask.Result;
                 _discoverMediaOffers = mediaRecommendedTask.Result;
                 _mediaCatalogue = mediaCatalogueTask.Result ?? _mediaCatalogue;
@@ -4617,6 +4615,18 @@ namespace PaRuX.Views
         {
             _lastRecommendedModels = models;
             _recommended.Children.Clear();
+            if (_firstAdvice?.DiscoveryLastSuccessUtc is { } updated)
+                _recommended.Children.Add(new TextBlock
+                {
+                    Text = T("Model discovery last updated: ", "Ultimo aggiornamento della ricerca modelli: ") + updated.ToLocalTime().ToString("g"),
+                    TextWrapping = TextWrapping.Wrap, Opacity = 0.78
+                });
+            else if (_firstAdvice?.OfflineMode == true && models.Count > 0)
+                _recommended.Children.Add(new TextBlock
+                {
+                    Text = T("Offline examples only; no saved discovery.", "Solo esempi offline: nessuna ricerca salvata."),
+                    TextWrapping = TextWrapping.Wrap, Opacity = 0.78
+                });
             // Simple mode speaks in badges; the numbers (parameters, quantization) stay behind Advanced.
             var fitByModel = models
                 .Select(m => (Model: m, Verdict: ModelHardwareFitEstimator.Estimate(m.EstimatedSizeBytes, _hardware).Verdict))
@@ -4657,7 +4667,7 @@ namespace PaRuX.Views
                     TextWrapping = TextWrapping.Wrap, MaxLines = 2, Opacity = 0.78
                 });
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                var choose = new Button { Content = T("Review download", "Controlla il download") };
+                var choose = new Button { Content = T("Review download", "Controlla il download"), IsEnabled = _firstAdvice?.OfflineMode == false };
                 choose.Click += async (_, _) => await ChooseRecommendedFileAsync(model);
                 actions.Children.Add(choose);
                 var details = new Button { Content = T("Details", "Dettagli") };
@@ -4668,7 +4678,7 @@ namespace PaRuX.Views
                         (T("Description", "Descrizione"), model.Description),
                         (T("Category", "Categoria"), model.Category),
                         (T("Parameters", "Parametri"), _isAdvancedMode ? model.ApproxParams : null),
-                        (T("Suggested quantization", "Quantizzazione suggerita"), _isAdvancedMode ? model.QuantHint : null),
+                        (T("Suggested quantization", "Quantizzazione suggerita"), _isAdvancedMode ? model.ChosenQuant ?? model.QuantHint : null),
                         (T("Estimated download size", "Dimensione stimata del download"), FormatBytes(model.EstimatedSizeBytes)),
                         (T("Hardware fit estimate", "Stima di compatibilità hardware"), ModelHubRowPresentation.HardwareFit(fit.Verdict, fit.Summary)),
                         ("Repository", model.HuggingFaceRepoId)
@@ -4682,7 +4692,7 @@ namespace PaRuX.Views
                 });
             }
             if (models.Count == 0)
-                _recommended.Children.Add(new TextBlock { Text = T("No curated recommendations are available.", "Nessun consiglio selezionato disponibile.") });
+                _recommended.Children.Add(new TextBlock { Text = T("No compatible discovery recommendations are available.", "Nessun consiglio compatibile dalla ricerca modelli.") });
         }
 
         private void RenderSearch(IReadOnlyList<ModelSearchResult> results)
@@ -5049,16 +5059,23 @@ namespace PaRuX.Views
 
         private async Task ChooseRecommendedFileAsync(RecommendedModel recommendation)
         {
+            if (_firstAdvice?.OfflineMode != false) return;
             SetBusy(true, T("Resolving a complete GGUF set for ", "Ricerca di un set GGUF completo per ") + recommendation.Title + "…");
             try
             {
                 List<ModelSearchResult> matches = await ModelDownloadClient.Current.SearchAsync(
                     recommendation.HuggingFaceRepoId, 10, CancellationToken.None);
+                ModelSearchResult[] repositories = matches.Where(result => string.Equals(result.RepoId,
+                    recommendation.HuggingFaceRepoId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                if (repositories.Length == 1 && repositories[0].QuantChoices.Any(choice => choice.SizeBytes <= 0))
+                {
+                    ModelRepoDetails details = await ModelDownloadClient.Current.GetDetailsAsync(repositories[0].RepoId, CancellationToken.None);
+                    ModelQuantSizeResolver.Fill(repositories[0].QuantChoices, details.Files);
+                }
                 ModelHubSplitSetPresentation.RecommendedSetOption selected =
-                    ModelHubSplitSetPresentation.PickRecommendedSet(
-                        matches, recommendation.HuggingFaceRepoId, recommendation.QuantHint)
+                    ModelHubSplitSetPresentation.PickDiscoverySet(matches, recommendation)
                     ?? throw new InvalidOperationException(
-                        T("The exact recommended repository has no complete GGUF set available. ", "Il repository consigliato non ha un set GGUF completo disponibile. ")
+                        T("The current listing no longer has one unambiguous set at the recommended quantization and size. ", "L’elenco attuale non contiene più un unico set con la quantizzazione e la dimensione consigliate. ")
                         + T("Search Model Hub to inspect other models or refresh the recommendations.", "Cerca nel Model Hub per vedere altri modelli o aggiorna i consigli."));
 
                 // Use the same revision-pinned multipart download planner and license review

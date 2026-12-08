@@ -247,6 +247,10 @@ namespace PaRuX.Views
             if (StartItalian) line = line.Replace("This PC:", "Il tuo PC:", StringComparison.Ordinal).Replace(" dedicated (", " dedicati (", StringComparison.Ordinal);
             if (_storageBudget?.DestinationFreeBytes is long free && free > 0)
                 line += (StartItalian ? " · spazio libero per i modelli " : " · free space for models ") + ModelHubStartPresenter.FormatSize(free);
+            if (_firstAdvice?.DiscoveryLastSuccessUtc is { } updated)
+                line += T(" · model discovery last updated: ", " · ricerca modelli aggiornata il ") + updated.ToLocalTime().ToString("g");
+            else if (_firstAdvice?.OfflineMode == true && _startRecommended.Count > 0)
+                line += T(" · offline examples only", " · solo esempi offline");
             _startHardware.Text = line;
         }
 
@@ -296,13 +300,8 @@ namespace PaRuX.Views
             _ => fallback
         };
 
-        /// <summary>No accelerator with room for a 12 GB class model: integrated graphics or CPU only, where a big first download "fits" but answers slowly.</summary>
-        private static bool IsConstrainedForStarter(ModelHardwareFitEstimate fit) =>
-            fit.UsesSharedSystemMemory || fit.PreferredGpuDedicatedBytes < 12L * 1024 * 1024 * 1024;
-
         private StartModelInput BuildStartTextModel(bool known)
         {
-            bool it = StartItalian;
             if (!known) return new StartModelInput(false, null, null, 0, null, false, false, 0, false);
 
             string? active = ModelHubStartPresenter.LoadedStandardChatModelName(
@@ -311,38 +310,24 @@ namespace PaRuX.Views
             // evidence of which model is configured or actually loaded into the Chat slot.
             bool installed = _managedModels.Any(m => m.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase));
 
-            RecommendedModel? offer = null;
-            string? fitWords = null;
-            // A first model should answer quickly. Without a discrete GPU (integrated graphics share system memory), a 13 GB
-            // model "fits" but crawls, so the starter is the largest candidate of about 8B at 4-bit or smaller when one exists.
-            const long ResponsiveStarterBytes = 7L * 1024 * 1024 * 1024;
-            IEnumerable<RecommendedModel> ordered = _startRecommended;
-            if (_startRecommended.Any(c => IsConstrainedForStarter(ModelHardwareFitEstimator.Estimate(c.EstimatedSizeBytes, _hardware)))
-                && _startRecommended.Any(c => c.EstimatedSizeBytes > 0 && c.EstimatedSizeBytes <= ResponsiveStarterBytes))
-                ordered = _startRecommended
-                    .Where(c => c.EstimatedSizeBytes > 0 && c.EstimatedSizeBytes <= ResponsiveStarterBytes)
-                    .OrderByDescending(c => c.EstimatedSizeBytes)
-                    .Concat(_startRecommended);
-            foreach (RecommendedModel candidate in ordered)
+            // The recommendation already includes the Core's quantization and fit ranking.
+            RecommendedModel? offer = _startRecommended.FirstOrDefault();
+            FirstModelCandidate? advised = offer == null ? null : _firstAdvice?.Candidates
+                .FirstOrDefault(candidate => ReferenceEquals(candidate.Model, offer));
+            string? fitWords = advised?.Suitability switch
             {
-                ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(candidate.EstimatedSizeBytes, _hardware);
-                if (fit.Verdict == ModelFitVerdict.Big) continue;
-                offer = candidate;
-                fitWords = fit.Verdict switch
-                {
-                    ModelFitVerdict.Fits => it ? "ci sta bene nel tuo PC" : "fits your PC",
-                    ModelFitVerdict.Tight => it ? "al limite per il tuo PC" : "a tight fit for your PC",
-                    _ => null
-                };
-                break;
-            }
+                "FitsOnGpu" => T("estimated to fit on the graphics card", "compatibilità stimata con la scheda video"),
+                "SplitWithRam" => T("uses graphics and system memory", "usa memoria video e di sistema"),
+                "CpuOnly" => T("uses the CPU", "usa il processore"),
+                _ => null
+            };
             _startTextOffer = offer;
 
             ModelDownloadStatus? running = _downloadJobs.FirstOrDefault(j => IsActive(j)
                 && j.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase));
             double progress = running is { TotalBytes: > 0 } ? Math.Clamp((double)running.BytesDownloaded / running.TotalBytes, 0, 1) : 0;
             return new StartModelInput(true, active, offer?.Title, offer?.EstimatedSizeBytes ?? 0, fitWords,
-                offer != null, running != null, progress, false, InstalledAvailable: installed);
+                offer != null && _firstAdvice?.OfflineMode == false, running != null, progress, false, InstalledAvailable: installed);
         }
 
         /// <summary>Null when the capability has no model of its own to choose (image-to-3D).</summary>

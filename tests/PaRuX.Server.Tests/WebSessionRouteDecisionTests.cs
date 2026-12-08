@@ -89,6 +89,7 @@ public sealed class WebSessionRouteDecisionTests : IDisposable
     [InlineData("GET", "/api/v1/gaming/downloads/portable/recovery")]
     [InlineData("GET", "/api/v1/knowledge/chat-readiness")]
     [InlineData("GET", "/api/v1/media/checkpoints/recommended")]
+    [InlineData("GET", "/api/v1/models/recommended/for-this-pc")]
     [InlineData("GET", "/api/v1/gaming/library/inert-manual-id/hdr-preference")]
     [InlineData("PATCH", "/api/v1/gaming/library/inert-manual-id/hdr-preference")]
     public async Task A_signed_in_browser_session_gets_403_on_a_route_outside_the_allowlist(string method, string path)
