@@ -84,12 +84,18 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     private bool CanRun() => !runtime.GamingMode && !runtime.IsGamingEpochClosed && !GamingHardOffWatch.MarkerActive();
 
-    // Goal work runs unattended, so it takes the strongest installed model that fits this PC, not the quickest one:
-    // every stage asks for the reasoning role at maximum intelligence, which also avoids swapping models between stages.
+    // Keep the high-quality AUTO profile, but rank the installed pool for the operation the
+    // worker will actually perform. The private goal can refine difficulty, not the text role.
     internal static RouteRequest BuildRoute(GoalResearchStage stage, string goal)
     {
-        if (!Enum.IsDefined(stage)) throw new ArgumentOutOfRangeException(nameof(stage));
-        RouteRequest request = AgentStepRouteRequest.Create("reasoning", goal);
+        string task = stage switch
+        {
+            GoalResearchStage.ExtractEvidence => "standard",
+            GoalResearchStage.SynthesizeDraft => "reasoning",
+            GoalResearchStage.DesignObject => "coding",
+            _ => throw new ArgumentOutOfRangeException(nameof(stage))
+        };
+        RouteRequest request = AgentStepRouteRequest.Create(task, goal);
         request.AutoProfile = AutoIntelligenceProfile.MaxIntelligence;
         return request;
     }

@@ -1,4 +1,5 @@
 using PaRuX.Contracts;
+using PaRuX.Server;
 using PaRuX.Server.Workflow;
 using System.Text.Json;
 using Xunit;
@@ -7,19 +8,27 @@ namespace PaRuX.Server.Tests;
 
 public sealed class GoalResearchLocalStageTests
 {
-    [Fact]
-    public void Stage_role_is_fixed_even_when_goal_mentions_image_generation_or_coding()
+    [Theory]
+    [InlineData("extract", "standard")]
+    [InlineData("synthesize", "reasoning")]
+    [InlineData("design", "coding")]
+    public void Each_stage_requests_its_own_text_role_even_when_the_goal_names_other_tools(string operation, string role)
     {
         const string goal = "Generate an image using a script, then compare the coverage.";
-        var extraction = GoalResearchLocalStage.BuildRoute(GoalResearchStage.ExtractEvidence, goal);
-        var synthesis = GoalResearchLocalStage.BuildRoute(GoalResearchStage.SynthesizeDraft, goal);
-        Assert.Equal("reasoning", extraction.TaskType);
-        Assert.Equal(AutoIntelligenceProfile.MaxIntelligence, extraction.AutoProfile);
-        Assert.Equal(AutoIntelligenceProfile.MaxIntelligence, synthesis.AutoProfile);
-        Assert.Equal("reasoning", synthesis.TaskType);
-        Assert.Equal(RouteMode.Auto, extraction.Mode);
-        Assert.Equal(RouteMode.Auto, synthesis.Mode);
-        Assert.Equal(goal, synthesis.PromptText);
+        GoalResearchStage stage = operation switch
+        {
+            "extract" => GoalResearchStage.ExtractEvidence,
+            "synthesize" => GoalResearchStage.SynthesizeDraft,
+            _ => GoalResearchStage.DesignObject
+        };
+        var route = GoalResearchLocalStage.BuildRoute(stage, goal);
+        Assert.Equal(role, route.TaskType);
+        Assert.Equal(role, SmartRouterService.MapTaskTypeToRole(route.TaskType));
+        Assert.Equal(AutoIntelligenceProfile.MaxIntelligence, route.AutoProfile);
+        Assert.Equal(RouteMode.Auto, route.Mode);
+        Assert.Null(route.Role);
+        Assert.Null(route.ExactManagedModelFileName);
+        Assert.Equal(goal, route.PromptText);
     }
 
     [Theory]

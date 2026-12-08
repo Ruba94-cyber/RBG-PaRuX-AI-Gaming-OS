@@ -1,3 +1,14 @@
+## 2026-12-08 — Rank the local model for each goal operation
+
+- Scheduled evidence selection requests Standard, synthesis requests Reasoning, and printable-design
+  generation requests Coding for its structured geometry recipe. All three still use the highest-quality
+  routing profile with hardware admission, no forced file, and no external-provider fallback. The goal
+  cannot change the text role or authorize more tools. The same installed model can still suit multiple
+  operations; the accepted launch binding remains the source of model identity.
+- Linux Release xUnit: 120 passed, zero failures or skips, including 7 plan contracts and 3 operation
+  cases that check the actual role classifier. Native model swaps, per-stage quality/latency and live
+  source reruns remain NOT RUN.
+
 ## 2026-12-08 — Reorder workflow draft steps without rewriting dependencies
 
 - The card editor moves a step one position up or down. It remaps dependency indexes to the same
