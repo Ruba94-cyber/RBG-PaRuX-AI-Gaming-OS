@@ -1,3 +1,12 @@
+## 2026-12-08 — Revise a storyboard scene from normal Chat
+
+- An exact English or Italian command revises a numbered scene in the current pinned board. New edits
+  bind to its stable scene ID and scope; legacy edits still replay. An active scene job prevents the write.
+  A title-only edit keeps the rendered revision; changing either prompt creates a new revision without deleting old files.
+- Linux Release xUnit: 251 passed, zero failures or skips, including 7 plan contracts, 7 new cases and
+  the opt-in synthetic FFmpeg/ffprobe montage. C# syntax for the changed Desktop dispatch also passed.
+  Native Windows Chat editing, separate media revisions and refusal during render remain NOT RUN.
+
 ## 2026-12-08 — Start the first storyboard in normal Chat
 
 - An exact English or Italian request starts the first board with a valid same-chat pinned reference.

@@ -372,6 +372,58 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Edit storyboard scene 2: Pier | At dusk on the pier | Run to the boat.", true)]
+    [InlineData("Modifica la scena 2 dello storyboard: Pier | At dusk on the pier | Run to the boat.", true)]
+    [InlineData("How do I edit storyboard scene 2: Pier | At dusk | Run?", false)]
+    [InlineData("Edit storyboard scene 2: Pier | At dusk", false)]
+    [InlineData("Edit storyboard scene 13: Pier | At dusk | Run", false)]
+    [InlineData("Edit storyboard scene 2: Pier | At dusk\nOn the pier | Run", false)]
+    public void Normal_chat_edit_requires_the_scene_number_and_all_fields(string input, bool accepted)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: true);
+        Assert.Equal(accepted ? ChatCharacterReferencePolicy.Story : null, route.Action);
+        Assert.Null(ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: false).Action);
+        if (!accepted) return;
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal("edit", command.Operation);
+        Assert.Equal(2, command.Number);
+        Assert.Equal("Pier | At dusk on the pier | Run to the boat.", command.Text);
+    }
+
+    [Fact]
+    public void Scoped_edit_ignores_stale_scope_and_keeps_media_binding_only_for_identical_prompts()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        AddStoryRecord(chat, "story-start", "The lighthouse");
+        string pier = AddStoryRecord(chat, "story-scene", "Pier | On the pier | Run").MessageId!;
+        ChatAttachment still = CreateImage();
+        AddStoryRender(chat, pin, digest, pier, still, "pier");
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var edit = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryEdit, "Pier renamed | On the pier | Run");
+        edit.CharacterStorySceneId = pier;
+        edit.CharacterStoryScopeId = Guid.NewGuid().ToString("N");
+        Assert.Equal("Pier", Assert.Single(ChatCharacterReferencePolicy.ReadStoryboard(chat)!.Scenes).Title);
+
+        edit.CharacterStoryScopeId = board.ScopeId;
+        var renamed = Assert.Single(ChatCharacterReferencePolicy.ReadStoryboard(chat)!.Scenes);
+        Assert.Equal("Pier renamed", renamed.Title);
+        Assert.Equal(pier, renamed.RevisionId);
+        Assert.Equal(still.Id, ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, pier).Still?.Id);
+
+        edit.Content = "Pier renamed | At dusk on the pier | Run";
+        Conversation reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var revised = Assert.Single(ChatCharacterReferencePolicy.ReadStoryboard(reopened)!.Scenes);
+        Assert.Equal(pier, revised.Id);
+        Assert.Equal(edit.MessageId, revised.RevisionId);
+        Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(reopened, Limit, revised.RevisionId).Still);
+        Assert.Contains(reopened.Messages, message => message.Attachments.Any(asset => asset.Id == still.Id));
+        Assert.DoesNotContain(ConversationBranching.Duplicate(reopened).Messages, ChatCharacterReferencePolicy.IsStoryTurn);
+    }
+
+    [Theory]
     [InlineData("Start a character storyboard: The lighthouse.", true)]
     [InlineData("Inizia uno storyboard del personaggio: The lighthouse.", true)]
     [InlineData("How do I start a character storyboard: The lighthouse?", false)]

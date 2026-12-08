@@ -81,6 +81,10 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:move storyboard scene (?<source>[0-9]{1,2}) to position (?<destination>[0-9]{1,2})|sposta la scena (?<source>[0-9]{1,2}) dello storyboard in posizione (?<destination>[0-9]{1,2}))$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex EditSceneFollowUp = new(
+        @"^(?:edit storyboard scene (?<number>[0-9]{1,2})|modifica la scena (?<number>[0-9]{1,2}) dello storyboard):(?<fields>.+)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static string? TryExplicitStoryFollowUp(string text)
     {
         int startLength = PrefixLength(text, "start a character storyboard:", "inizia uno storyboard del personaggio:");
@@ -98,6 +102,16 @@ internal static class ChatCharacterReferencePolicy
             if (!IsBoundedLine(text, prefixLength + 1 + MaximumSceneTextLength)) return null;
             string fields = text[prefixLength..].Trim();
             return ParseScene("pending", fields) == null ? null : "scene " + fields;
+        }
+        if (IsBoundedLine(text, 64 + MaximumSceneTextLength))
+        {
+            Match edit = EditSceneFollowUp.Match(text);
+            if (edit.Success && TrySceneNumber(edit.Groups["number"].Value, out int sceneNumber))
+            {
+                string fields = edit.Groups["fields"].Value.Trim();
+                if (ParseScene("pending", fields) != null)
+                    return FormattableString.Invariant($"edit {sceneNumber} {fields}");
+            }
         }
         if (text.Length > 96) return null;
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
@@ -288,8 +302,9 @@ internal static class ChatCharacterReferencePolicy
                 scenes.RemoveAt(index);
                 scenes.Insert(destination - 1, current);
             }
-            if (message.CharacterReferenceAction == StoryEdit && Guid.TryParseExact(message.MessageId, "N", out _)
-                && ids.Add(message.MessageId!))
+            if (message.CharacterReferenceAction == StoryEdit
+                && (message.CharacterStoryScopeId == null || (scopeId != null && message.CharacterStoryScopeId == scopeId))
+                && Guid.TryParseExact(message.MessageId, "N", out _) && ids.Add(message.MessageId!))
             {
                 Scene? edited = ParseScene(current.Id, message.Content);
                 if (edited == null) continue;

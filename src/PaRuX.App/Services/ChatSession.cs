@@ -715,7 +715,20 @@ namespace PaRuX.Services
             var chosen = board.Scenes[command.Number - 1];
             if (command.Operation == "edit")
             {
-                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryEdit, command.Text, storySceneId: chosen.Id);
+                if (!Guid.TryParseExact(board.ScopeId, "N", out _))
+                {
+                    RecordStoryNotice(T("This storyboard cannot be edited safely. Start a new storyboard in this chat.",
+                        "Non è possibile modificare in sicurezza questo storyboard. Creane uno nuovo in questa chat."), error: true);
+                    return;
+                }
+                if (ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))
+                {
+                    RecordStoryNotice(T("Wait for the current storyboard job to finish before editing a scene.",
+                        "Attendi la fine del lavoro sullo storyboard prima di modificare una scena."), error: true);
+                    return;
+                }
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryEdit, command.Text, storySceneId: chosen.Id,
+                    storyScopeId: board.ScopeId);
                 var revised = ChatCharacterReferencePolicy.ReadStoryboard(Conversation)?.Scenes[command.Number - 1];
                 RecordStoryNotice(revised?.RevisionId != chosen.RevisionId
                     ? T("Scene updated. Generate a new image and clip for the revised prompts.",
@@ -1088,8 +1101,8 @@ namespace PaRuX.Services
         }
 
         private static string StoryHelp() => T(
-            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render to fill missing scenes sequentially in PaRuX-managed storage, up to three per run. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV or /character story assemble-narrated to export with the attached tracks. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. In normal Chat, say Start a character storyboard: <title> to create the first board. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” A new storyboard replaces the active one.",
-            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare in sequenza le scene mancanti nelle cartelle gestite da PaRuX, fino a tre per volta. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale oppure /character story assemble-narrated per esportare con le tracce allegate. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare il primo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Un nuovo storyboard sostituisce quello attivo.");
+            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render to fill missing scenes sequentially in PaRuX-managed storage, up to three per run. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV or /character story assemble-narrated to export with the attached tracks. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. In normal Chat, say Start a character storyboard: <title> to create the first board. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” Use Edit storyboard scene 1: followed by the same three fields to revise a scene. A new storyboard replaces the active one.",
+            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare in sequenza le scene mancanti nelle cartelle gestite da PaRuX, fino a tre per volta. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale oppure /character story assemble-narrated per esportare con le tracce allegate. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare il primo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Per modificare una scena, usa Modifica la scena 1 dello storyboard: seguito dagli stessi tre campi. Un nuovo storyboard sostituisce quello attivo.");
 
         private void RecordStoryNotice(string text, bool error = false)
         {
