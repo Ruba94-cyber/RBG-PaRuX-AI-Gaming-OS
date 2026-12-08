@@ -1,3 +1,10 @@
+## 2026-12-08 — Preserve the incremental index integrity contract after helper extraction
+
+- The September regression no longer expects an inline hash lambda removed by an earlier change. It verifies
+  that both incremental graph writes use the named helper bound to the scan manifest's exact SHA-256, while
+  still refusing unchecked overloads. Runtime code and the stored index format are unchanged.
+- Linux Release xUnit: 51 targeted tests passed, including all 7 plan contracts. The original broad story/history filter reran with 349 passes, zero failures, and two opt-in skips; a separate real synthetic Linux FFmpeg/ffprobe montage passed, leaving only the real-corpus test NOT RUN (393 distinct passes, one NOT RUN across these runs). Native editor and real multi-language 50,000-file benchmark remain NOT RUN.
+
 ## 2026-12-08 — Remove a scene from the current storyboard in Chat
 
 - An exact English or Italian request, or `/character story remove N`, removes the chosen scene from the
