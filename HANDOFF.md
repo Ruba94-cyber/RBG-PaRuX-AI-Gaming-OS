@@ -1,3 +1,8 @@
+## 2026-12-08 — Record authenticated Corporate role changes without raw identifiers
+
+- This commit (base `a40adc0`) emits a semantic role transition only after the authenticated desktop owner successfully saves a changed role. The event names the owner role, a pseudonymous target and the validated previous/new roles. Denials, unchanged grants and persistence failures do not produce a successful transition event. Existing audit entries remain unchanged; audit append is best-effort, not an atomic part of role persistence, and does not add new user administration.
+- Linux Release xUnit: 91 passed, 0 failed, 0 skipped (role persistence, authority, audit and plan/Web contracts). Enterprise Windows acceptance and full Corporate user-management/audit retention remain NOT RUN/open.
+
 ## 2026-12-08 — Add optional local social-post drafts without publishing
 
 - This commit (base `7de5614`) lets the desktop owner choose a social draft format for an approved private-goal revision. Local stages produce a short hook, body and call to action, with exact cited evidence and explicit uncertainty. The text is a suggestion, not proof of popularity. Existing approval identities are preserved; the new format is bound into its own revision and verified on readback before enabling it. This adds no host, posting, schedule activation on save or external write permission. Already approved phone sharing receives the previous bounded text shape.

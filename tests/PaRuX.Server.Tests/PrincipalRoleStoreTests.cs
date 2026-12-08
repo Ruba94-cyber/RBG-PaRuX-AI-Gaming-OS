@@ -1,3 +1,5 @@
+using System.Net;
+using Microsoft.AspNetCore.Http;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -30,6 +32,70 @@ public sealed class PrincipalRoleStoreTests : IDisposable
         Assert.Null(reopened.Set("device:abc", PrincipalRoles.Operator));
         Assert.Empty(reopened.List());
         Assert.Equal(PrincipalRoles.Operator, new PrincipalRoleStore(FilePath).RoleOf("device:abc"));
+    }
+
+    [Fact]
+    public void Owner_route_records_only_a_persisted_role_transition_with_a_pseudonymous_target()
+    {
+        const string target = "device:fixture-private-pair-id";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        var store = new PrincipalRoleStore(FilePath, corporate: true, recordAudit: (action, actor, detail) =>
+        {
+            Assert.Equal(PrincipalRoles.Viewer, new PrincipalRoleStore(FilePath, corporate: true).RoleOf(target));
+            entries.Add((action, actor, detail));
+        });
+        var request = new SetPrincipalRoleRequest { PrincipalId = target, Role = PrincipalRoles.Viewer };
+
+        Assert.Equal(200, RoleResult(request, store, "desktop", IPAddress.Loopback));
+        var entry = Assert.Single(entries);
+        Assert.Equal("role.set", entry.Action);
+        Assert.Equal("desktop", entry.Actor);
+        Assert.Matches("^target=device:[a-f0-9]{24} from=blocked to=viewer$", entry.Detail);
+        Assert.DoesNotContain(target, entry.Detail);
+
+        Assert.Equal(200, RoleResult(request, store, "desktop", IPAddress.Loopback));
+        request.Role = "invalid";
+        Assert.Equal(400, RoleResult(request, store, "desktop", IPAddress.Loopback));
+        Assert.Single(entries);
+    }
+
+    [Theory]
+    [InlineData("device:fixture", "127.0.0.1")]
+    [InlineData("web:fixture", "127.0.0.1")]
+    [InlineData("apikey:fixture", "127.0.0.1")]
+    [InlineData(null, "127.0.0.1")]
+    [InlineData("desktop", "192.0.2.1")]
+    public void Unauthorized_call_does_not_change_role_or_emit_a_semantic_event(string? actor, string remoteAddress)
+    {
+        var entries = new List<string>();
+        var store = new PrincipalRoleStore(FilePath, corporate: true, recordAudit: (action, _, _) => entries.Add(action));
+        var request = new SetPrincipalRoleRequest { PrincipalId = "device:fixture-target", Role = PrincipalRoles.Operator };
+
+        Assert.Equal(403, RoleResult(request, store, actor, IPAddress.Parse(remoteAddress)));
+        Assert.Empty(store.List());
+        Assert.False(File.Exists(FilePath));
+        Assert.Empty(entries);
+    }
+
+    [Fact]
+    public void Persistence_failure_does_not_emit_a_semantic_event()
+    {
+        var entries = new List<string>();
+        var store = new PrincipalRoleStore(FilePath, corporate: true, recordAudit: (action, _, _) => entries.Add(action));
+        Directory.CreateDirectory(FilePath); // An ordinary directory cannot be replaced by the policy file.
+        var request = new SetPrincipalRoleRequest { PrincipalId = "web:fixture-target", Role = PrincipalRoles.Operator };
+
+        Assert.Equal(400, RoleResult(request, store, "desktop", IPAddress.Loopback));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf(request.PrincipalId));
+        Assert.Empty(entries);
+    }
+
+    private static int? RoleResult(SetPrincipalRoleRequest request, PrincipalRoleStore store, string? actor, IPAddress address)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = address;
+        if (actor is not null) context.Items["PaRuXOwner"] = actor;
+        return Assert.IsAssignableFrom<IStatusCodeHttpResult>(ProductV2Endpoints.SetPrincipalRole(request, store, context)).StatusCode;
     }
 
     [Theory]

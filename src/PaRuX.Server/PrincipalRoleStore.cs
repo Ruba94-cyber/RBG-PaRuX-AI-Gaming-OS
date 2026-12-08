@@ -13,6 +13,7 @@ public sealed class PrincipalRoleStore
     private readonly string _path;
     private readonly bool _corporate;
     private readonly InFlightRequestRegistry _inFlight;
+    private readonly Action<string, string, string> _recordAudit;
     private readonly object _gate = new();
     private List<PrincipalRoleEntry> _items = new();
     private bool _healthy = true;
@@ -20,11 +21,13 @@ public sealed class PrincipalRoleStore
     public PrincipalRoleStore() : this(Path.Combine(ServerState.StateDirectory, "principal-roles.json"), CorporateMode.IsActive) { }
     public PrincipalRoleStore(string path) : this(path, false) { }
 
-    internal PrincipalRoleStore(string path, bool corporate, InFlightRequestRegistry? inFlight = null)
+    internal PrincipalRoleStore(string path, bool corporate, InFlightRequestRegistry? inFlight = null,
+        Action<string, string, string>? recordAudit = null)
     {
         _path = Path.GetFullPath(path);
         _corporate = corporate;
         _inFlight = inFlight ?? InFlightRequestRegistry.Shared;
+        _recordAudit = recordAudit ?? AuditLogService.TryRecord;
         try
         {
             // File.Exists swallows access failures. Read attributes explicitly so
@@ -77,7 +80,13 @@ public sealed class PrincipalRoleStore
 
     /// <summary>Only the default role is omitted. Corporate grants must be explicit, including Operator.
     /// A damaged policy is preserved for owner/IT recovery rather than overwritten.</summary>
-    public string? Set(string principalId, string role)
+    public string? Set(string principalId, string role) => SetCore(principalId, role, desktopAuthorized: false);
+
+    // Called only after the authenticated desktop-loopback owner predicate passes.
+    internal string? SetAsDesktopOwner(string principalId, string role) =>
+        SetCore(principalId, role, desktopAuthorized: true);
+
+    private string? SetCore(string principalId, string role, bool desktopAuthorized)
     {
         if (!ValidPrincipal(principalId)) return "Roles apply to a paired device or browser session.";
         if (!PrincipalRoles.IsValid(role)) return "Role must be operator, viewer or blocked.";
@@ -102,7 +111,13 @@ public sealed class PrincipalRoleStore
         // Never hold the role-store lock while invoking cancellation callbacks.
         if (Rank(role) < Rank(previous))
             _inFlight.Cancel("principal-role:" + principalId);
-        AuditLogService.TryRecord("role.set", principalId, previous + " -> " + role);
+        if (desktopAuthorized)
+        {
+            // Previous and new roles are validated constants. The target is never a raw
+            // device or browser ID. Legacy audit entries are left untouched.
+            _recordAudit("role.set", "desktop",
+                "target=" + CorporateAuditMiddleware.Actor(principalId) + " from=" + previous + " to=" + role);
+        }
         return null;
     }
 

@@ -13,6 +13,14 @@ namespace PaRuX.Server;
 /// </summary>
 public static class ProductV2Endpoints
 {
+    internal static IResult SetPrincipalRole(SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context)
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        string? error = roles.SetAsDesktopOwner(request.PrincipalId, request.Role);
+        return error is null ? Results.Ok(roles.List()) : Results.BadRequest(new { error });
+    }
+
     public static void MapProductV2Endpoints(this WebApplication app)
     {
         app.MapManagedMediaV2Endpoints();
@@ -145,11 +153,8 @@ public static class ProductV2Endpoints
         app.MapGet("/api/v2/roles", (PrincipalRoleStore roles) => Results.Ok(roles.List())).RequireDesktopOwner();
         app.MapGet("/api/v2/roles/policy", (PrincipalRoleStore roles) => Results.Ok(roles.PolicyStatus())).RequireDesktopOwner();
 
-        app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles) =>
-        {
-            string? error = roles.Set(request.PrincipalId, request.Role);
-            return error is null ? Results.Ok(roles.List()) : Results.BadRequest(new { error });
-        }).RequireDesktopOwner();
+        app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context) =>
+            SetPrincipalRole(request, roles, context)).RequireDesktopOwner();
 
         app.MapGet("/api/v2/audit", (int? limit) => Results.Ok(new AuditLogService().Recent(limit ?? 50))).RequireDesktopOwner();
         app.MapGet("/api/v2/audit/verify", () => Results.Ok(new AuditLogService().Verify())).RequireDesktopOwner();

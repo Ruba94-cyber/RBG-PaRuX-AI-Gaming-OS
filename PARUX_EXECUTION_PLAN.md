@@ -95,6 +95,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V remain unverified; the resident Diffusers image benchmark now guards worker exit and GPU admission. A verified supported Diffusers video pipeline and production wiring are still missing (BIC-13) |
 | Tokens and code intelligence | Plain-text vLLM render counts are optional on loopback and shown in Chat route details when available; exact tool/MCP and other non-llama counts remain open (BIC-11); C# Roslyn member projection is expanded, but multi-language AST/LSP and native validation remain open (BIC-10) |
 | Model promotion | Coding/reasoning/tool-use quality suite (BIC-16, BIC-03) |
+| Corporate access and audit | Authenticated desktop role changes record a pseudonymous transition after a durable save. Multi-user administration and an end-to-end Corporate audit/retention proof remain open |
 | Support apps | XOutput/pad bridge stop with Console only when `stopWithConsole` is set per app |
 | Xbox Game Bar | Only the opt-in HKCU block exists; Win+G itself is not blocked |
 | Competitive backlog | The PARTIAL rows of the table below |
@@ -102,7 +103,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 ## 4. Not implemented (MISSING)
 
 1. Security: signed or attested receipts for Computer Use actions (UAI-07); OS-level egress confinement of the browser
-   (UAI-06); complete Corporate audit log, roles and users.
+   (UAI-06); complete Corporate user administration and remaining audit coverage (role transitions tracked in section 3).
 2. Connectors UAI-08…UAI-19 (Microsoft 365, Google, external writes): need an owner decision first.
 3. Gaming: per-game controller profile at launch, glyphs per controller type, runtime remap, transactional HDR/VRR.
    Native library, store, emulator and torrent items are SUPERSEDED by the 2026-11-22 direction (Playnite optional).
