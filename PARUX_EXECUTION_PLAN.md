@@ -14,9 +14,9 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
 
 **PARTIAL — software gaps listed below; PHYSICAL_PC_ACCEPTANCE_REQUIRED for the owner-only checks**
 
-- **Published:** `v4.10.0` (signed). **5.0.0:** release candidate on `main`; every gate is re-run on the exact release
-  commit before it is tagged (owner authorisation 2026-12-07: release when everything that can be done is green and only
-  the owner's own tests remain). The release notes list every owner-only check as NOT RUN.
+- **Published:** `v5.0.0` (2026-12-08), tag on `24aaa1fe`: signed MSI, signed update manifest, signed APK, Windows SBOM.
+  Every gate passed on that exact commit (numbers in HANDOFF.md); the release notes list every owner-only check as NOT
+  RUN. Corporate Lite (3.5 GB ZIP) passed acceptance but is not a GitHub asset (over the 2 GB limit).
 - **Reference PC:** Windows 11 Home, RTX 5080 16 GB (USB4 eGPU) + Radeon 780M, 26 GB RAM, Stadia pad, Playnite.
   No Hyper-V/Sandbox, no Android phone or emulator attached.
 
@@ -39,7 +39,7 @@ Real evidence through the real app (Windows UI Automation or FlaUI) unless state
 | STL from Chat | One real run produced a correct 4-compartment box with preview |
 | Controllers | Real HID pad: detect, live view, 20-step guided mapping, Xbox shim; Stadia bindings stored |
 | Playnite | Read-only probe of a library copy: detection, Fullscreen, theme, 19 importable games |
-| Corporate Lite | Offline chat/RAG, Unicode path, read-only data root, low-memory notice, hard-kill recovery |
+| Corporate Lite | Offline chat/RAG, Unicode path, read-only data root, low-memory notice, hard-kill recovery; bound to the exact ZIP SHA-256 and source commit (5.0.0) |
 | GPU benchmark | Cold load 6.2 s, warm 0.25 s, 66/66 layers, 51.5 tok/s, Game Mode hard-off |
 | Gates (per commit, see HANDOFF) | Server xUnit ~20,000 tests, FlaUI ~335 tests, critical branch coverage ≥ 90 %, AppContainer smoke, audits, SBOM, Android tests/lint/16 KiB |
 

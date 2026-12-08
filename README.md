@@ -140,7 +140,7 @@ MSI: open **Updates** (Advanced interface) and choose **Download & install verif
 
 ## Project status
 
-**PARTIAL — v4.10.0 published, 5.0.0 being released; the owner-only physical checks (games, MSI lifecycle, phone, TV, clean/corporate PC) are NOT RUN and PHYSICAL_PC_ACCEPTANCE_REQUIRED.** The single plan, with what is implemented, what is missing and what is only waiting for a real test, is [PARUX_EXECUTION_PLAN.md](PARUX_EXECUTION_PLAN.md). Earlier "software complete" markers in the documentation are dated historical evidence, not the status of the current code.
+**PARTIAL — v5.0.0 published (signed MSI, APK and update manifest); the owner-only physical checks (games, MSI lifecycle, phone, TV, clean/corporate PC) are NOT RUN and PHYSICAL_PC_ACCEPTANCE_REQUIRED.** The single plan, with what is implemented, what is missing and what is only waiting for a real test, is [PARUX_EXECUTION_PLAN.md](PARUX_EXECUTION_PLAN.md). Earlier "software complete" markers in the documentation are dated historical evidence, not the status of the current code.
 
 ## Historical validation matrix (5 November 2026 — superseded by the 10 November 4.1.0 evidence)
 

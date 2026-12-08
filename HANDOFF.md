@@ -1,4 +1,43 @@
-## 2026-12-07 — 5.0.0 gates on the Windows PC (NOT READY, nothing pushed or tagged)
+## 2026-12-08 — v5.0.0 released
+
+Tag `v5.0.0` on `24aaa1fe`, GitHub release with 8 assets (signed MSI, `.update.json`, `.sha256.txt`,
+release provenance, signed APK, Android provenance, `SBOM.windows.cyclonedx.json`, `SHA256SUMS.txt`); every
+published asset matches the local file by size and SHA-256. `main` was pushed to `ba6912bf` (fast-forward,
+public-safety OK). Status stays PARTIAL: the owner-only checks below are NOT RUN.
+
+| Gate on `24aaa1fe` | Outcome |
+|---|---|
+| `tools/release-gate.ps1 -Restore` | PASS: server xUnit 20,075 passed / 0 failed / 65 skipped; Windows publish of 5 projects; VS Code; Android JVM tests, lint, release build |
+| AppContainer sandbox smoke (`verify-main-local.ps1 -SandboxSmoke -ExactSourceCommit`) | 3/3; focused integration 909 passed |
+| FlaUI, full project on a fresh Debug app | Regression 272/272; rest 57/63 with 6 opt-in real-model tests not executed (run live on earlier commits) |
+| Critical branch coverage (7 type patterns, whole server suite) | 90.48 % (5,251 / 5,803) |
+| Dependency boundaries, notices, license inventory, IT/EN pairs, UI Italian audit | PASS (23 English-only literals and 5 XAML attributes reported, unchanged class) |
+| SBOM | all: 223 components; windows: 69 components, bound in the release manifest |
+| Corporate Lite (llama.cpp CPU b12283), `-EnforceAcceptance -UnicodeSpacesPath -ReadOnlyDataRoot` | PASS, binding PASS on ZIP SHA-256 `6b837c93…` and source `24aaa1fe`; kill recovery, Unicode, read-only, low memory PASS. Not a GitHub asset (3.5 GB) |
+| Signed MSI | Authenticode valid with timestamp; certificate matches the owner fingerprint file (self-signed) |
+| Signed APK | apksigner v2, RSA 4096, versionCode 34 > 33; `zipalign -c -P 16` OK; rebuilt with an identical SHA-256 |
+| `scripts/verify-release-assets.ps1 -RequireAndroid -RequireTag` | PASS (provenance, 1,692-file MSI payload, redist lock, CUDA baseline, embedded commit, update signature, SBOM) |
+
+Found and fixed during the gates:
+
+- `0222a4bb`: a media prewarm that outlived its budget was reported as a plain cancellation when the worker
+  started late (busy thread pool; seen once under coverage). The budget now has its own source. Test added.
+- `24aaa1fe`: the responsive-layout FlaUI test left Settings scrolled between window sizes (theme row at Y=-113).
+  Test fix; 5 of 5 runs passed.
+- `ba6912bf` (after the tag, harness only): Corporate acceptance could never bind to an exact ZIP because the
+  manifest read limit was 64 KB and the real manifest is ~240 KB; earlier PASS runs had binding NOT RUN. Limit 4 MB,
+  test added; the bound run above used this harness against the `24aaa1fe` ZIP.
+- Intermittent, not fixed: `DocumentSkillsAndRagWipeUiTests.Contradictions_skill_button…` timed out once waiting for
+  `Chat_Documents_Switch`; it passed 3 of 3 alone and in the final full run. The first unthrottled release-gate run
+  (real app open beside it) had 3 server failures that did not reproduce in three later full runs.
+- Release tooling notes: `release-gate.ps1` without `-Restore` fails to publish the Server (`NETSDK1047`) after a
+  RID-less restore; `build-corporate-lite.ps1 -Fetch` picks the newest llama.cpp, which has no reviewed pin: pass
+  `-RuntimeTag b12283`; coverage needs `--test-adapter-path` to the cached `coverlet.collector`.
+
+NOT RUN (owner/hardware): gaming FPS, MSI install/upgrade/uninstall lifecycle, Android phone and pairing, clean and
+managed corporate PC, TV/HDR/VRR, physical Stadia Guide press, eGPU hot-unplug and sleep/resume, packet capture, NPU.
+
+## 2026-12-07 — 5.0.0 gates on the Windows PC (superseded by the release above)
 
 Work is local on `main`, ahead of `origin/main`. Version is 5.0.0 (Android
 versionCode 34). Each result below holds for the commit named, not for HEAD:

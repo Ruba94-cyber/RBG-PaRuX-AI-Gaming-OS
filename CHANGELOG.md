@@ -1,6 +1,12 @@
 ## Unreleased development
 
-Not a release or a ready-for-signing candidate. See [current verification](docs/DEVELOPMENT_STATUS.md).
+Nothing yet after 5.0.0.
+
+## 5.0.0 (release, 2026-12-08)
+
+Supersedes `4.10.0` (signed MSI, signed update manifest, signed Android APK, Windows SBOM). Built from `24aaa1fe`.
+Summary and the owner-only checks that are NOT RUN: `docs/RELEASE_NOTES_5.0.0.md`. The entries below are the detailed
+changes since 4.10.0.
 
 
 - Direct HTTP Resume checks that the saved partial contains the bytes PaRuX actually received before appending. If that cannot be proved, the file is kept and the transfer is not published.
