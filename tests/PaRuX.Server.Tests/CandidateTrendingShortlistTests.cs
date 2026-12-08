@@ -33,6 +33,37 @@ public sealed class CandidateTrendingShortlistTests
     }
 
     [Theory]
+    [InlineData("exact", true)]
+    [InlineData("provider", false)]
+    [InlineData("key", false)]
+    [InlineData("repository", false)]
+    [InlineData("revision", false)]
+    [InlineData("path", false)]
+    [InlineData("digest", false)]
+    [InlineData("size", false)]
+    public void Measurement_identity_must_match_the_observed_trending_pin(string field, bool expected)
+    {
+        var row = Row();
+        var witness = Assert.IsType<CandidateTrendingShortlist>(CandidateTrendingShortlist.Capture(Catalogue(row), [Pick], Now));
+        var identity = new CandidateEvidenceIdentity
+        {
+            Provider = row.Provider, CandidateKey = row.Key, RepoId = row.RepoId, Revision = row.Revision,
+            RepoFilePath = row.RepoFilePath!, LocalSha256 = row.DeclaredSha256!, SizeBytes = row.DeclaredSizeBytes!.Value
+        };
+        switch (field)
+        {
+            case "provider": identity.Provider = "other"; break;
+            case "key": identity.CandidateKey = new string('d', 64); break;
+            case "repository": identity.RepoId = "fixture/alternate-model"; break;
+            case "revision": identity.Revision = new string('e', 40); break;
+            case "path": identity.RepoFilePath = "alternate/candidate.gguf"; break;
+            case "digest": identity.LocalSha256 = new string('f', 64); break;
+            case "size": identity.SizeBytes++; break;
+        }
+        Assert.Equal(expected, witness.Attests(identity));
+    }
+
+    [Theory]
     [InlineData("prior-refresh")]
     [InlineData("failed-refresh")]
     [InlineData("no-trending")]

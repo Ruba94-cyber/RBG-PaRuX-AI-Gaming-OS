@@ -9,6 +9,18 @@ namespace PaRuX.Server.Tests;
 
 public sealed class ModelDiscoverPolicyTests
 {
+    [Theory]
+    [InlineData(false, "does not match the publisher file")]
+    [InlineData(true, "non corrisponde al file del publisher")]
+    public void Trending_pin_mismatch_explains_the_reason_without_showing_speed(bool italian, string explanation)
+    {
+        var result = new CandidateMeasuredShortlistRead("NoWinner", "trending_publisher_pin_mismatch",
+            [], null, null, null, null);
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(result, new string('a', 64), DateTimeOffset.UtcNow, italian);
+        Assert.Contains(explanation, text);
+        Assert.DoesNotContain("tok/s", text);
+    }
+
     [Fact]
     public void Measured_shortlist_presents_only_exact_historical_results()
     {

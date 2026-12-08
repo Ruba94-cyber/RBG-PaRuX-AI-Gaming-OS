@@ -40,6 +40,12 @@ internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnl
         return new(batch, rows);
     }
 
+    internal bool Attests(CandidateEvidenceIdentity identity) =>
+        identity.Provider == "huggingface" && Rows.Any(row =>
+            row.Key == identity.CandidateKey && row.Repository == identity.RepoId
+            && row.Revision == identity.Revision && row.Path == identity.RepoFilePath
+            && row.Sha256 == identity.LocalSha256 && row.SizeBytes == identity.SizeBytes);
+
     internal bool SameAs(CandidateTrendingShortlist? other) =>
         other is not null && ObservedUtc == other.ObservedUtc && Rows.SequenceEqual(other.Rows);
 }

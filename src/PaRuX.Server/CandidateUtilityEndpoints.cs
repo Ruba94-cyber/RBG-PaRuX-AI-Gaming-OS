@@ -299,7 +299,7 @@ internal static class CandidateUtilityEndpoints
         { return Results.Ok(CandidateMeasuredShortlistResult.Refuse("candidate_utility_policy_unavailable")); }
         bool PolicyStillCurrent() => policy is not null && policies.Load().Policy is { } current && SamePolicy(policy, current);
         CandidateMeasuredShortlistResult result = await evidence.ReadMeasuredShortlistAsync(policy, selection, fence, ct,
-            PolicyStillCurrent).ConfigureAwait(false);
+            PolicyStillCurrent, trending).ConfigureAwait(false);
         if (trending is not null && !trending.SameAs(TrendingSnapshot()))
             result = CandidateMeasuredShortlistResult.Refuse("trending_cohort_changed");
         return Results.Ok(result);

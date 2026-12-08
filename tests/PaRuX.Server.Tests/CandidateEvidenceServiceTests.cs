@@ -566,6 +566,9 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("missing-row", "NoWinner", "quality_evidence_incomplete_or_incomparable")]
     [InlineData("mixed-host", "NoWinner", "comparison_environment_not_exact")]
     [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
+    [InlineData("trending-match", "ReviewOnly", "one_meets_policy_for_review")]
+    [InlineData("trending-digest-changed", "NoWinner", "trending_publisher_pin_mismatch")]
+    [InlineData("trending-size-changed", "NoWinner", "trending_publisher_pin_mismatch")]
     public async Task Measured_shortlist_never_ranks_an_incomplete_or_mixed_scope(
         string scenario, string disposition, string reason)
     {
@@ -623,11 +626,17 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         };
         var selection = new List<CandidateUtilityComparisonRequest> { new(challenger.CandidateKey, challenger.ManagedFileName) };
         if (second is not null) selection.Add(new(second.CandidateKey, second.ManagedFileName));
+        CandidateTrendingShortlist? trending = scenario.StartsWith("trending-", StringComparison.Ordinal)
+            ? new(Now, [new(challenger.CandidateKey, challenger.RepoId, challenger.Revision,
+                challenger.RepoFilePath, scenario == "trending-digest-changed"
+                    ? new string(challenger.LocalSha256[0] == '0' ? '1' : '0', 64) : challenger.LocalSha256,
+                challenger.SizeBytes + (scenario == "trending-size-changed" ? 1 : 0), "MIT")])
+            : null;
         CandidateMeasuredShortlistResult result = await _service.ReadMeasuredShortlistAsync(policy,
-            selection, fence, CancellationToken.None, () => scenario != "scope-changed");
+            selection, fence, CancellationToken.None, () => scenario != "scope-changed", trending);
         Assert.Equal(disposition, result.Disposition);
         Assert.Equal(reason, result.ReasonCode);
-        if (scenario is "winner" or "tie" or "complete-cohort")
+        if (scenario is "winner" or "tie" or "complete-cohort" or "trending-match")
         {
             Assert.Equal(identities.Count, result.Items.Count);
             Assert.Equal(new DateTimeOffset(Now), result.VerifiedUtc);

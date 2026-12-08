@@ -1,3 +1,11 @@
+## 2026-12-08 — Bind Trending shortlist measurements to the publisher observation
+
+- A Trending comparison now requires each measured challenger to match the captured publisher observation by
+  provider, candidate key, repository, revision, path, SHA-256 and size before reading benchmark evidence.
+  A changed pin produces NoWinner with no speed rows and a localized explanation, even if the outer catalogue matches.
+  General measured comparisons are unchanged; no download, launch, promotion or AUTO authority is added.
+- Linux Release xUnit: 742 distinct tests passed, zero failed, one opt-in overhead benchmark NOT RUN; all 7 plan contracts and 13 new checks passed. Native Windows Model Hub and physical GPU comparison remain NOT RUN.
+
 ## 2026-12-08 — Validate source recency at goal draft start
 
 - Scheduled drafts snapshot the host clock immediately before the evidence stages. The 30-day publication window

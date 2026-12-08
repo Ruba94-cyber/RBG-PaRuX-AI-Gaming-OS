@@ -317,6 +317,9 @@ public static class ModelDiscoverPolicy
             "not_current_trending_cohort" or "trending_cohort_changed" =>
                 Text(" Refresh Trending and choose current Standard-lane candidates.",
                     " Aggiorna Tendenze e scegli candidati Standard della ricerca corrente."),
+            "trending_publisher_pin_mismatch" =>
+                Text(" The installed model does not match the publisher file currently listed in Trending.",
+                    " Il modello installato non corrisponde al file del publisher attualmente in Tendenze."),
             "installed_candidate_unavailable" or "publisher_pin_unavailable" or "comparison_identity_changed" =>
                 Text(" The installed model could not be verified.", " Non è stato possibile verificare il modello installato."),
             "comparison_scope_changed" or "comparison_environment_not_exact" =>

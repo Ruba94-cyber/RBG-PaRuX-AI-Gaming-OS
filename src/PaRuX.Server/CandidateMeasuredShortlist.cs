@@ -27,7 +27,8 @@ internal sealed partial class CandidateEvidenceService
     /// promotion. The caller applies a single-flight deadline and request/Gaming cancellation.</summary>
     internal async Task<CandidateMeasuredShortlistResult> ReadMeasuredShortlistAsync(
         CandidateUtilityPolicyDefinition? policy, IReadOnlyList<CandidateUtilityComparisonRequest> selection,
-        ICandidateLaunchFenceSource fence, CancellationToken ct, Func<bool> scopeStillCurrent)
+        ICandidateLaunchFenceSource fence, CancellationToken ct, Func<bool> scopeStillCurrent,
+        CandidateTrendingShortlist? trending = null)
     {
         if (!ValidShortlistSelection(selection)) return CandidateMeasuredShortlistResult.Refuse("invalid_selection");
         CandidateUtilityPolicyValidation validation = CandidateUtilityPolicyValidator.Validate(policy);
@@ -68,6 +69,10 @@ internal sealed partial class CandidateEvidenceService
             {
                 if (TryCaptureProvenanceSnapshot(item.CandidateKey, item.ManagedFileName) is not { } identity)
                     return CandidateMeasuredShortlistResult.Refuse("installed_candidate_unavailable");
+                // Matching keys and pre/post catalogues are not enough: never compare a pin from
+                // an intermediate catalogue epoch to the approved Trending publisher observation.
+                if (trending is not null && !trending.Attests(identity))
+                    return CandidateMeasuredShortlistResult.Refuse("trending_publisher_pin_mismatch");
                 identities.Add(identity);
             }
             if (identities.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() != identities.Count
