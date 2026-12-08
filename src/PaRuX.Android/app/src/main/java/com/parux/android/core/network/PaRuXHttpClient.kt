@@ -70,9 +70,49 @@ object PaRuXHttpClient {
             api = retrofit.create(PaRuXApi::class.java),
             endpoint = router.primaryBase(),
             deviceToken = credential.deviceToken,
-            router = router
+            router = router,
+            pairedGgufApi = createPinnedPairedGgufApi(router, pinned, credential.deviceToken)
         )
     }
+
+    // These consent-bearing requests must never inherit LAN-to-tunnel fallback or a retry.
+    // The only authority is the pinned LAN of this exact paired client.
+    private fun createPinnedPairedGgufApi(router: EndpointRouter, pinned: PinnedCertificateTrustManager?,
+        deviceToken: String): PairedGgufApi? {
+        val base = router.lan?.toHttpUrl() ?: return null
+        if (pinned == null || !base.isHttps) return null
+        val oneShot = OkHttpClient.Builder()
+            .sslSocketFactory(pinned.toSocketFactory(), pinned)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .proxy(java.net.Proxy.NO_PROXY)
+            .callTimeout(50, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val target = request.url
+                if (request.tag(PairedGgufDispatch::class.java)?.isCurrent?.invoke() != true ||
+                    router.route.value != EndpointRouter.Route.LAN || !target.isHttps || target.host != base.host
+                    || target.port != base.port || target.encodedQuery != null
+                    || !isPairedGgufRoute(request.method, target.encodedPath))
+                    throw IOException("Paired model review requires the pinned LAN route.")
+                chain.proceed(request.newBuilder().header("X-PaRuX-Device-Token", deviceToken)
+                    .tag(PairedGgufWireAttempt::class.java, PairedGgufWireAttempt()).build())
+            }
+            .addNetworkInterceptor { chain ->
+                // Refuse even a library follow-up (e.g. 503 with Retry-After: 0) before sending any bytes.
+                val oneAttempt = chain.request().tag(PairedGgufWireAttempt::class.java)
+                if (chain.request().tag(PairedGgufDispatch::class.java)?.isCurrent?.invoke() != true ||
+                    router.route.value != EndpointRouter.Route.LAN || oneAttempt?.used?.compareAndSet(false, true) != true)
+                    throw IOException("Paired model operation was not resent.")
+                chain.proceed(chain.request())
+            }.build()
+        return Retrofit.Builder().baseUrl(base.toString().trimEnd('/') + "/").client(oneShot)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build().create(PairedGgufApi::class.java)
+    }
+
+    private class PairedGgufWireAttempt { val used = java.util.concurrent.atomic.AtomicBoolean(false) }
 
     internal fun createRoutedOkHttpClient(
         deviceToken: String,
@@ -203,6 +243,7 @@ object PaRuXHttpClient {
         val api: PaRuXApi,
         val endpoint: String,
         val deviceToken: String,
-        val router: EndpointRouter? = null
+        val router: EndpointRouter? = null,
+        val pairedGgufApi: PairedGgufApi? = null
     )
 }

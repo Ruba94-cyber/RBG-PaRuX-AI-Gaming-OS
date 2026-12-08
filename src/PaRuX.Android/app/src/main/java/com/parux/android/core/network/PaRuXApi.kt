@@ -60,9 +60,6 @@ interface PaRuXApi {
 
     @GET("api/v1/models/search") suspend fun searchModels(@Query("query") query: String, @Query("limit") limit: Int = 10): List<ModelSearchResult>
     @GET("api/v1/models/budget") suspend fun getModelBudget(): AiStorageBudgetStatus
-    @GET("api/v1/models/downloads") suspend fun listModelDownloads(): List<ModelDownloadStatus>
-    @POST("api/v1/models/downloads") suspend fun startModelDownload(@Body request: ModelDownloadRequest): ModelDownloadStatus
-    @POST("api/v1/models/downloads/{id}/cancel") suspend fun cancelModelDownload(@Path("id") id: String)
 
     @GET("api/v1/avatar/status") suspend fun getAvatarStatus(): AvatarProviderStatus
     @POST("api/v1/avatar/generate") suspend fun generateAvatar(@Body request: AvatarGenerateRequest): AvatarGenerateResponse

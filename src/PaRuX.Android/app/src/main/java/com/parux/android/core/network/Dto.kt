@@ -306,10 +306,10 @@ data class TranscribeResponse(val text: String = "", val languageDetected: Strin
 // ---- Model Manager (search/download) ----
 
 @Serializable
-data class ModelFileOption(val fileName: String = "", val sizeBytes: Long = 0, val downloadUrl: String = "")
+data class ModelFileOption(val fileName: String = "", val sizeBytes: Long = 0, val repositoryPath: String? = null)
 
 @Serializable
-data class ModelSearchResult(val repoId: String = "", val author: String = "", val downloads: Int = 0, val likes: Int = 0, val ggufFiles: List<ModelFileOption> = emptyList())
+data class ModelSearchResult(val repoId: String = "", val author: String = "", val downloads: Int = 0, val likes: Int = 0, val ggufFiles: List<ModelFileOption> = emptyList(), val repositoryRevision: String? = null)
 
 @Serializable
 data class ModelDownloadRequest(val repoId: String, val fileName: String, val downloadUrl: String, val sizeBytes: Long)

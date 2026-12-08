@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -135,9 +137,15 @@ fun ToolsScreen(viewModel: ToolsViewModel) {
                     budget = state.modelBudget,
                     results = state.modelResults,
                     loading = state.modelSearchLoading,
-                    downloads = state.modelDownloads,
+                    offer = state.modelOffer,
+                    offerBusy = state.modelOfferBusy,
+                    canCheckReceipt = state.modelCanCheckReceipt,
+                    notice = state.modelNotice,
                     onSearch = viewModel::searchModels,
-                    onDownload = viewModel::startModelDownload
+                    onReview = viewModel::reviewModelFile,
+                    onApprove = viewModel::approveModelOffer,
+                    onDismiss = viewModel::dismissModelOffer,
+                    onCheck = viewModel::checkModelReceipt
                 )
             }
             item { TrainingLabSection() }
@@ -651,34 +659,70 @@ private fun ModelManagerSection(
     budget: com.parux.android.core.network.AiStorageBudgetStatus?,
     results: List<com.parux.android.core.network.ModelSearchResult>,
     loading: Boolean,
-    downloads: List<com.parux.android.core.network.ModelDownloadStatus>,
+    offer: PairedGgufReviewedOffer?,
+    offerBusy: Boolean,
+    canCheckReceipt: Boolean,
+    notice: UiNotice?,
     onSearch: (String) -> Unit,
-    onDownload: (String, String, String, Long) -> Unit
+    onReview: (com.parux.android.core.network.ModelSearchResult, com.parux.android.core.network.ModelFileOption) -> Unit,
+    onApprove: (PairedGgufReviewedOffer) -> Unit,
+    onDismiss: (PairedGgufReviewedOffer) -> Unit,
+    onCheck: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     SectionCard(stringResource(R.string.tools_models), budget?.let { stringResource(R.string.tools_models_downloaded, formatBytes(it.usedBytes), formatBytes(it.limitBytes)) } ?: stringResource(R.string.tools_models_caption)) {
         Text(stringResource(R.string.tools_models_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), placeholder = { Text(stringResource(R.string.tools_models_search)) })
-            TextButton(onClick = { onSearch(query) }, enabled = query.isNotBlank() && !loading) { Text(stringResource(R.string.common_search)) }
+            TextButton(onClick = { onSearch(query) }, enabled = query.isNotBlank() && !loading && !offerBusy && !canCheckReceipt) { Text(stringResource(R.string.common_search)) }
         }
         if (loading) ToolsBusy(R.string.tools_model_search_busy)
         if (!loading && results.isEmpty()) ToolsNotice(R.string.tools_model_results_empty)
+        notice?.let { ToolsNotice(it.res) }
+        if (offerBusy) ToolsBusy(R.string.tools_model_review_busy)
+        if (canCheckReceipt) TextButton(onClick = onCheck) { Text(stringResource(R.string.tools_model_check_receipt)) }
         results.forEach { repo ->
             Text(repo.repoId, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
-            repo.ggufFiles.forEach { file ->
+            repo.ggufFiles.take(30).forEach { file ->
+                val candidate = PairedGgufCandidate.from(repo, file)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("${file.fileName} (${formatBytes(file.sizeBytes)})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onDownload(repo.repoId, file.fileName, file.downloadUrl, file.sizeBytes) }) { Text(stringResource(R.string.common_download)) }
+                    Text(if (candidate != null) candidate.repositoryPath else file.fileName,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    if (candidate == null) {
+                        Text(stringResource(R.string.tools_model_file_not_pinned), style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        TextButton(onClick = { onReview(repo, file) },
+                            enabled = !offerBusy && !loading && !canCheckReceipt && offer == null) {
+                            Text(stringResource(R.string.tools_model_review_button))
+                        }
+                    }
                 }
             }
         }
-        downloads.forEach { d ->
-            val percent = if (d.totalBytes > 0) (100f * d.bytesDownloaded / d.totalBytes) else 0f
-            Column(Modifier.padding(top = 6.dp)) {
-                Text("${d.fileName} · ${d.status}", style = MaterialTheme.typography.bodySmall)
-                LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
-            }
+        if (offer != null) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { onDismiss(offer) },
+                title = { Text(stringResource(R.string.tools_model_review_title)) },
+                text = {
+                    val pin = offer.details.selection
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.tools_model_review_exact))
+                        Text(stringResource(R.string.tools_model_review_repo, pin.repoId))
+                        Text(stringResource(R.string.tools_model_review_revision, pin.revision))
+                        Text(stringResource(R.string.tools_model_review_path, pin.repositoryPath))
+                        Text(stringResource(R.string.tools_model_review_size, pin.sizeBytes.toString()))
+                        Text(stringResource(R.string.tools_model_review_sha, pin.sha256))
+                        Text(stringResource(R.string.tools_model_review_license, pin.publisherLicense))
+                        Text(stringResource(R.string.tools_model_review_expiry, offer.details.expiresUtc))
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { onApprove(offer) }) { Text(stringResource(R.string.tools_model_approve_offer)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onDismiss(offer) }) { Text(stringResource(R.string.common_cancel)) }
+                }
+            )
         }
     }
 }

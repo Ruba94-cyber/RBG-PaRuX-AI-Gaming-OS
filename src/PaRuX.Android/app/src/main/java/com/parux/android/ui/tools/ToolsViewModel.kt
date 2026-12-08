@@ -12,8 +12,12 @@ import com.parux.android.core.network.EndpointRouter
 import com.parux.android.core.network.MemoryAddRequest
 import com.parux.android.core.network.MemoryEntryDto
 import com.parux.android.core.network.MobileIndexStatusDto
-import com.parux.android.core.network.ModelDownloadRequest
-import com.parux.android.core.network.ModelDownloadStatus
+import com.parux.android.core.network.ModelFileOption
+import com.parux.android.core.network.PairedGgufApi
+import com.parux.android.core.network.PairedGgufApprovalRequest
+import com.parux.android.core.network.PairedGgufDispatch
+import com.parux.android.core.network.PairedGgufReceiptDto
+import com.parux.android.core.network.PairedGgufSelectionRequest
 import com.parux.android.core.network.ModelSearchResult
 import com.parux.android.core.network.PaRuXHttpClient
 import com.parux.android.core.network.PresentationResponse
@@ -27,6 +31,7 @@ import com.parux.android.core.network.ThreedEngineStatus
 import com.parux.android.core.network.ThreedGenerateRequest
 import com.parux.android.core.network.TranscribeRequest
 import java.io.IOException
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,7 +78,10 @@ data class ToolsUiState(
     val modelBudget: AiStorageBudgetStatus? = null,
     val modelResults: List<ModelSearchResult> = emptyList(),
     val modelSearchLoading: Boolean = false,
-    val modelDownloads: List<ModelDownloadStatus> = emptyList(),
+    val modelOffer: PairedGgufReviewedOffer? = null,
+    val modelOfferBusy: Boolean = false,
+    val modelCanCheckReceipt: Boolean = false,
+    val modelNotice: UiNotice? = null,
     val avatarStatus: AvatarProviderStatus = AvatarProviderStatus(),
     val avatarLoading: Boolean = false,
     val threedEngine: ThreedEngineStatus = ThreedEngineStatus(),
@@ -182,6 +190,15 @@ class ToolsViewModel(private val container: AppContainer) : ViewModel() {
         return now === client && currentRoute == route
     }
 
+    private var modelClient: PaRuXHttpClient.AuthenticatedClient? = null
+    private var modelRoute: EndpointRouter.Route? = null
+    private var modelScope = 0L
+    private var modelSearchGeneration = 0L
+    private var modelAction: Job? = null
+    private var modelSearch: Job? = null
+    private data class ApprovedGguf(val offer: PairedGgufReviewedOffer, val nonce: UUID)
+    private var approvedGguf: ApprovedGguf? = null
+
     init {
         viewModelScope.launch {
             container.client.collectLatest { client ->
@@ -203,6 +220,7 @@ class ToolsViewModel(private val container: AppContainer) : ViewModel() {
                         _state.value = _state.value.copy(ragSources = emptyList(), ragSourceEpoch = _state.value.ragSourceEpoch + 1)
                         refreshRag()
                     }
+                    observeModelConnection(now, route)
                     _state.value = _state.value.copy(documentPickerAvailable = now != null)
                 }
                 observe()
@@ -484,51 +502,190 @@ class ToolsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    // ---- Model Manager: search/download by server-issued metadata; no workstation path input. ----
+    // ---- Model Manager: pinned, single-shot offer review on the current paired Core. ----
+    private fun observeModelConnection(client: PaRuXHttpClient.AuthenticatedClient?, route: EndpointRouter.Route?) {
+        if (modelClient === client && modelRoute == route) return
+        modelClient = client
+        modelRoute = route
+        modelScope++
+        modelSearchGeneration++
+        modelSearch?.cancel()
+        modelAction?.cancel()
+        approvedGguf = null
+        _state.value = _state.value.copy(modelBudget = null, modelResults = emptyList(), modelSearchLoading = false,
+            modelOffer = null, modelOfferBusy = false, modelCanCheckReceipt = false, modelNotice = null)
+    }
+
+    private fun currentModelClient(): PaRuXHttpClient.AuthenticatedClient? {
+        val (client, route) = docOwnerSnapshot()
+        observeModelConnection(client, route)
+        return client
+    }
+
+    private fun sameModelScope(owner: PaRuXHttpClient.AuthenticatedClient, scope: Long): Boolean =
+        modelScope == scope && modelClient === owner && isConnection(owner, modelRoute)
+
+    // Interceptors recheck these thread-safe StateFlow snapshots immediately before sending.
+    private fun modelDispatch(owner: PaRuXHttpClient.AuthenticatedClient) = PairedGgufDispatch {
+        container.client.value === owner && owner.router?.route?.value == EndpointRouter.Route.LAN
+    }
+
     fun refreshModelBudget() {
-        val client = container.client.value ?: return
+        val client = currentModelClient() ?: return
+        val scope = modelScope
         viewModelScope.launch {
-            try { _state.value = _state.value.copy(modelBudget = client.api.getModelBudget()) } catch (_: Exception) {}
+            try {
+                val budget = client.api.getModelBudget()
+                if (sameModelScope(client, scope)) _state.value = _state.value.copy(modelBudget = budget)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { }
         }
     }
+
     fun searchModels(query: String) {
-        if (query.isBlank()) return
-        val client = container.client.value ?: return
-        _state.value = _state.value.copy(modelSearchLoading = true)
-        viewModelScope.launch {
+        if (query.isBlank() || _state.value.modelOfferBusy || approvedGguf != null) return
+        val client = currentModelClient() ?: return
+        val scope = modelScope
+        val generation = ++modelSearchGeneration
+        modelSearch?.cancel()
+        _state.value = _state.value.copy(modelResults = emptyList(), modelSearchLoading = true,
+            modelOffer = null, modelNotice = null)
+        modelSearch = viewModelScope.launch {
             try {
-                val results = client.api.searchModels(query)
-                _state.value = _state.value.copy(modelResults = results, modelSearchLoading = false)
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(modelSearchLoading = false)
-                fail(e)
+                val results = withTimeoutOrNull(30_000L) { client.api.searchModels(query.take(240)) }
+                if (!sameModelScope(client, scope) || generation != modelSearchGeneration) return@launch
+                _state.value = _state.value.copy(modelResults = results.orEmpty().take(10), modelSearchLoading = false,
+                    modelNotice = if (results == null) UiNotice(R.string.tools_model_review_unavailable) else null)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (sameModelScope(client, scope) && generation == modelSearchGeneration)
+                    _state.value = _state.value.copy(modelSearchLoading = false,
+                        modelNotice = UiNotice(R.string.tools_model_review_unavailable))
             }
         }
     }
-    fun startModelDownload(repoId: String, fileName: String, url: String, sizeBytes: Long) {
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            try {
-                val status = client.api.startModelDownload(ModelDownloadRequest(repoId, fileName, url, sizeBytes))
-                pollModelDownload(status.id)
-            } catch (e: Exception) { fail(e) }
+
+    fun reviewModelFile(repo: ModelSearchResult, file: ModelFileOption) {
+        val client = currentModelClient() ?: return
+        if (_state.value.modelOfferBusy || _state.value.modelOffer != null || _state.value.modelSearchLoading
+            || approvedGguf != null || _state.value.modelResults.none { it === repo }
+            || repo.ggufFiles.none { it === file }) return
+        val selected = PairedGgufCandidate.from(repo, file) ?: return
+        val api = client.pairedGgufApi
+        if (api == null || modelRoute != EndpointRouter.Route.LAN) {
+            _state.value = _state.value.copy(modelNotice = UiNotice(R.string.tools_model_review_lan_only))
+            return
         }
-    }
-    private fun pollModelDownload(id: String) {
-        viewModelScope.launch {
-            while (isActive) {
-                try {
-                    val downloads = container.client.value?.api?.listModelDownloads() ?: break
-                    _state.value = _state.value.copy(modelDownloads = downloads)
-                    val current = downloads.firstOrNull { it.id == id } ?: break
-                    if (current.status in listOf("completed", "failed", "cancelled")) {
-                        refreshModelBudget()
-                        break
-                    }
-                } catch (_: Exception) { break }
-                delay(1500)
+        val scope = modelScope
+        val generation = modelSearchGeneration
+        val nonce = UUID.randomUUID()
+        _state.value = _state.value.copy(modelOfferBusy = true, modelNotice = null)
+        modelAction = viewModelScope.launch {
+            try {
+                val result = api.review(PairedGgufSelectionRequest(nonce.toString(), selected.repoId,
+                    selected.revision, selected.repositoryPath), modelDispatch(client))
+                if (!sameModelScope(client, scope) || generation != modelSearchGeneration) return@launch
+                val offer = PairedGgufReviewPolicy.reviewed(selected, nonce, result, System.currentTimeMillis())
+                _state.value = _state.value.copy(modelOffer = offer, modelOfferBusy = false,
+                    modelNotice = if (offer == null) UiNotice(R.string.tools_model_review_unavailable) else null)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (!sameModelScope(client, scope) || generation != modelSearchGeneration) return@launch
+                val notice = when ((e as? retrofit2.HttpException)?.code()) {
+                    404, 405 -> R.string.tools_model_review_upgrade
+                    403 -> R.string.tools_model_review_operator
+                    409 -> R.string.tools_model_review_grant_or_unavailable
+                    else -> R.string.tools_model_review_unavailable
+                }
+                _state.value = _state.value.copy(modelOfferBusy = false, modelNotice = UiNotice(notice))
             }
         }
+    }
+
+    fun dismissModelOffer(reviewed: PairedGgufReviewedOffer) {
+        if (_state.value.modelOffer === reviewed && !_state.value.modelOfferBusy)
+            _state.value = _state.value.copy(modelOffer = null)
+    }
+
+    fun approveModelOffer(reviewed: PairedGgufReviewedOffer) {
+        val client = currentModelClient() ?: return
+        if (_state.value.modelOffer !== reviewed || _state.value.modelOfferBusy || approvedGguf != null) return
+        if (reviewed.expiresAtMillis <= System.currentTimeMillis()) {
+            _state.value = _state.value.copy(modelOffer = null, modelNotice = UiNotice(R.string.tools_model_offer_expired))
+            return
+        }
+        val api = client.pairedGgufApi ?: return
+        if (modelRoute != EndpointRouter.Route.LAN) return
+        val scope = modelScope
+        val approved = ApprovedGguf(reviewed, UUID.randomUUID())
+        approvedGguf = approved
+        _state.value = _state.value.copy(modelOffer = null, modelOfferBusy = true, modelNotice = null)
+        modelAction = viewModelScope.launch {
+            // Exactly one approval request; an unknown outcome only permits a read-only receipt check.
+            if (!sameModelScope(client, scope) || approvedGguf !== approved) return@launch
+            val response = try {
+                api.approve(reviewed.details.offerId, PairedGgufApprovalRequest(approved.nonce.toString(), confirm = true),
+                    modelDispatch(client))
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (!sameModelScope(client, scope) || approvedGguf !== approved) return@launch
+            if (response != null && PairedGgufReviewPolicy.acceptedReceipt(approved.offer, approved.nonce, response)
+                && showGgufReceipt(response)) return@launch
+            pollGgufReceipt(client, scope, api, approved)
+        }
+    }
+
+    fun checkModelReceipt() {
+        val client = currentModelClient() ?: return
+        val api = client.pairedGgufApi ?: return
+        val approved = approvedGguf ?: return
+        if (_state.value.modelOfferBusy || modelRoute != EndpointRouter.Route.LAN) return
+        val scope = modelScope
+        _state.value = _state.value.copy(modelOfferBusy = true, modelCanCheckReceipt = false)
+        modelAction = viewModelScope.launch { pollGgufReceipt(client, scope, api, approved) }
+    }
+
+    private suspend fun pollGgufReceipt(owner: PaRuXHttpClient.AuthenticatedClient, scope: Long,
+        api: PairedGgufApi, approved: ApprovedGguf) {
+        repeat(12) {
+            if (!sameModelScope(owner, scope) || approvedGguf !== approved) return
+            val receipt = try { withTimeoutOrNull(3_000L) { api.receipt(approved.offer.details.offerId, modelDispatch(owner)) } }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (!sameModelScope(owner, scope) || approvedGguf !== approved) return
+            if (receipt == null || !PairedGgufReviewPolicy.acceptedReceipt(approved.offer, approved.nonce, receipt)) {
+                _state.value = _state.value.copy(modelOfferBusy = false, modelCanCheckReceipt = true,
+                    modelNotice = UiNotice(R.string.tools_model_receipt_uncertain))
+                return
+            }
+            if (showGgufReceipt(receipt)) return
+            delay(1_500L)
+        }
+        if (sameModelScope(owner, scope) && approvedGguf === approved)
+            _state.value = _state.value.copy(modelOfferBusy = false, modelCanCheckReceipt = true,
+                modelNotice = _state.value.modelNotice ?: UiNotice(R.string.tools_model_receipt_uncertain))
+    }
+
+    private fun showGgufReceipt(receipt: PairedGgufReceiptDto): Boolean {
+        val notice = when (receipt.state) {
+            "AlreadyVerified" -> R.string.tools_model_already_verified
+            "Refused" -> R.string.tools_model_approval_refused
+            "Expired" -> R.string.tools_model_offer_expired
+            "Claimed" -> R.string.tools_model_approval_checking
+            "Queued" -> when (receipt.transferStatus) {
+                "completed" -> R.string.tools_model_download_completed
+                "paused" -> R.string.tools_model_download_paused
+                "downloading" -> R.string.tools_model_downloading
+                "failed", "cancelled" -> R.string.tools_model_download_stopped
+                else -> R.string.tools_model_download_queued
+            }
+            else -> R.string.tools_model_receipt_uncertain
+        }
+        val terminal = PairedGgufReviewPolicy.terminal(receipt)
+        if (terminal) approvedGguf = null
+        _state.value = _state.value.copy(modelOfferBusy = !terminal, modelCanCheckReceipt = false, modelNotice = UiNotice(notice))
+        if (terminal && receipt.state in setOf("Queued", "AlreadyVerified")) refreshModelBudget()
+        return terminal
     }
 
     // ---- Avatar Studio ----

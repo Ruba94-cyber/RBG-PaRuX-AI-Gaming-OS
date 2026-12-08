@@ -1,3 +1,8 @@
+## 2026-12-08 — Review an exact GGUF file on the paired Android device
+
+- This commit (base `7913c0d`) replaces Android's generic GGUF download action with explicit review of immutable repo, full path, revision, size, SHA-256, licence and expiry. Confirmation is one-shot. The client polls only the matching receipt, does not retry the approval or fall back to the legacy route, and discards stale results when the active PC changes. Its dedicated transport requires the current authenticated and certificate-pinned LAN.
+- Gradle 8.9/JDK 17 installed-toolchain Linux run: 187 Android JVM tests passed, zero failures/errors/skips; Debug and Release compile, vital lint, R8 and `assembleRelease` succeeded. The unsigned snapshot APK was 4,724,005 bytes and passed 16 KiB ZIP alignment. This is a technical build, not a signed release or publication. Active-plan contract: 7 xUnit tests passed. Real phone, native pairing/revocation and publisher transfer remain NOT RUN.
+
 ## 2026-12-08 — Add desktop allow/revoke controls for a selected paired device
 
 - This commit (base `a399049`) adds explicit Settings controls for a short one-file GGUF permission. Nothing is selected by default. After confirmation the client rechecks the exact paired device and sends one grant or revoke request; a grant does not start a download or alter pairing, roles or AUTO. Only the exact Core 204 acknowledges the operation. Older Core and unconfirmed responses are shown as such; this screen does not claim ongoing status or expiry tracking.
