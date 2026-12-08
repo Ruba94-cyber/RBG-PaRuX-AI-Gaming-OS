@@ -1,0 +1,115 @@
+using System;
+using System.Buffers.Binary;
+using System.IO;
+using System.Numerics;
+
+namespace PaRuX.Services;
+
+/// <summary>A bounded, local binary-STL wireframe for inspection. This is not a mesh edit or validation result.</summary>
+internal sealed class PrintableStlViewport
+{
+    internal const int MaximumBytes = 16 * 1024 * 1024;
+    internal const int MaximumPreviewTriangles = 1200;
+    private const int Prefix = 84;
+    private const int TriangleBytes = 50;
+    private readonly Vector3[] _triangles;
+    private readonly Vector3 _center;
+    private readonly float _span;
+    internal int TriangleCount { get; }
+    internal int PreviewTriangleCount => _triangles.Length / 3;
+    internal Vector3 SizeMm { get; }
+
+    private PrintableStlViewport(Vector3[] triangles, Vector3 min, Vector3 max, int triangleCount)
+    {
+        _triangles = triangles;
+        _center = (min + max) / 2;
+        SizeMm = max - min;
+        _span = Math.Max(SizeMm.X, Math.Max(SizeMm.Y, SizeMm.Z));
+        TriangleCount = triangleCount;
+    }
+
+    internal static PrintableStlViewport Read(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length is < Prefix or > MaximumBytes)
+            throw new InvalidDataException("The binary STL is not within the preview size limit.");
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(80, 4));
+        if (count < 4 || Prefix + TriangleBytes * (long)count != bytes.Length)
+            throw new InvalidDataException("The binary STL triangle table is incomplete.");
+        int take = Math.Min((int)count, MaximumPreviewTriangles);
+        var points = new Vector3[take * 3];
+        Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        int target = 0;
+        for (int i = 0; i < count; i++)
+        {
+            bool sample = (long)i * take / count != (long)(i + 1) * take / count;
+            int start = Prefix + TriangleBytes * i + 12;
+            for (int corner = 0; corner < 3; corner++)
+            {
+                ReadOnlySpan<byte> xyz = bytes.Slice(start + corner * 12, 12);
+                var point = new Vector3(BinaryPrimitives.ReadSingleLittleEndian(xyz),
+                    BinaryPrimitives.ReadSingleLittleEndian(xyz[4..]), BinaryPrimitives.ReadSingleLittleEndian(xyz[8..]));
+                if (!InBounds(point.X) || !InBounds(point.Y) || !InBounds(point.Z))
+                    throw new InvalidDataException("The STL has unsupported coordinates.");
+                min = Vector3.Min(min, point);
+                max = Vector3.Max(max, point);
+                if (sample) points[target++] = point;
+            }
+        }
+        Vector3 size = max - min;
+        if (size.X <= 0 || size.Y <= 0 || size.Z <= 0)
+            throw new InvalidDataException("The STL has no three-dimensional bounds.");
+        return new PrintableStlViewport(points, min, max, (int)count);
+
+        static bool InBounds(float value) => float.IsFinite(value) && Math.Abs(value) <= 400;
+    }
+
+    internal void RenderInto(byte[] frame, int width, int height, float yaw, float pitch, float zoom)
+    {
+        if (width is < 32 or > 512 || height is < 32 or > 512)
+            throw new ArgumentOutOfRangeException(nameof(width));
+        if (frame.Length != width * height * 4)
+            throw new ArgumentException("The BGRA buffer does not match the preview dimensions.", nameof(frame));
+        if (!float.IsFinite(yaw) || !float.IsFinite(pitch) || !float.IsFinite(zoom))
+            throw new ArgumentException("The camera values must be finite.");
+        zoom = Math.Clamp(zoom, 0.65f, 2.5f);
+        float scale = Math.Min(width, height) * 0.67f / _span * zoom;
+        const float radians = MathF.PI / 180;
+        Matrix4x4 rotation = Matrix4x4.CreateRotationZ(yaw % 360 * radians)
+            * Matrix4x4.CreateRotationX(Math.Clamp(pitch, -89, 89) * radians);
+        for (int i = 0; i < frame.Length; i += 4)
+        {
+            frame[i] = 28;
+            frame[i + 1] = 21;
+            frame[i + 2] = 16;
+            frame[i + 3] = 255;
+        }
+
+        for (int i = 0; i < _triangles.Length; i += 3)
+        {
+            Vector3 a = Rotate(_triangles[i]), b = Rotate(_triangles[i + 1]), c = Rotate(_triangles[i + 2]);
+            byte light = (byte)Math.Clamp(150 + (a.Z + b.Z + c.Z) * 32 / _span, 100, 220);
+            Draw(a, b, light);
+            Draw(b, c, light);
+            Draw(c, a, light);
+        }
+
+        Vector3 Rotate(Vector3 value) => Vector3.Transform(value - _center, rotation);
+
+        void Draw(Vector3 from, Vector3 to, byte light)
+        {
+            float x = width * 0.5f + from.X * scale, y = height * 0.5f - from.Y * scale;
+            float dx = (to.X - from.X) * scale, dy = (from.Y - to.Y) * scale;
+            int steps = Math.Clamp((int)MathF.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy))), 1, 1200);
+            for (int i = 0; i <= steps; i++)
+            {
+                float t = (float)i / steps;
+                int px = (int)MathF.Round(x + dx * t), py = (int)MathF.Round(y + dy * t);
+                if ((uint)px >= (uint)width || (uint)py >= (uint)height) continue;
+                int index = (py * width + px) * 4;
+                frame[index] = Math.Max(frame[index], light);
+                frame[index + 1] = Math.Max(frame[index + 1], (byte)(light * 0.82));
+                frame[index + 2] = Math.Max(frame[index + 2], (byte)(light * 0.55));
+            }
+        }
+    }
+}

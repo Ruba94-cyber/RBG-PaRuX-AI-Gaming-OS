@@ -1717,6 +1717,14 @@ namespace PaRuX.Views
                 actions.Children.Add(videoFolder);
             }
 
+            if (ChatPrintableRevisionPolicy.IsSelectable(ChatSession.Current.Conversation, message))
+            {
+                var previewStl = new Button { Content = T("Inspect 3D", "Anteprima 3D") };
+                AutomationProperties.SetAutomationId(previewStl, "Chat_Printable_Viewport_Button");
+                previewStl.Click += async (_, _) => await ShowPrintableViewportAsync(message);
+                actions.Children.Add(previewStl);
+            }
+
             return actions;
         }
 

@@ -14,6 +14,20 @@ public sealed partial class ChatView
     private void AddPrintableRevisionAction(MenuFlyout flyout, ChatMessage message)
     {
         if (message.Role != "assistant") return;
+        var viewport = new MenuFlyoutItem
+        {
+            Text = T("Inspect and edit this STL…", "Esamina e modifica questo STL…"),
+            Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetAutomationId(viewport, "Chat_Printable_Viewport_Item");
+        flyout.Items.Add(viewport);
+        flyout.Opening += (_, _) =>
+        {
+            ChatSession session = ChatSession.Current;
+            viewport.Visibility = !session.IsBusy && ChatPrintableRevisionPolicy.IsSelectable(session.Conversation, message)
+                ? Visibility.Visible : Visibility.Collapsed;
+        };
+        viewport.Click += async (_, _) => await ShowPrintableViewportAsync(message);
         AddOption("Chat_Printable_MakeTaller_Item", T("Make this STL taller…", "Fai questo STL più alto…"), hole: false);
         AddOption("Chat_Printable_CenteredHole_Item", T("Add a through hole…", "Aggiungi un foro passante…"), hole: true);
 

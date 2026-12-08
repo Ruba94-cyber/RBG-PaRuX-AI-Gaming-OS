@@ -1,3 +1,8 @@
+## 2026-12-08 — Inspect an editable STL directly in the same Chat
+
+- This commit (base `df3d506`) gives a generated editable STL a local Chat toolbar button and context action. A bounded binary-STL wireframe supports drag rotation, wheel and keyboard zoom, tilt controls, top view and reset; dimensions come from the full mesh, not the sampled drawing. No HTML component or network is needed and the original file is not changed. The same dialog opens the existing exact-target hole or height revision, and never applies a change simply from moving the view.
+- Linux Release xUnit: 172 passed, 0 failed, 0 skipped. The managed tests render different views of actual generated STL bytes, reject malformed tables/invalid coordinates and bound the triangle sample. Four App sources passed Roslyn syntax checking. Native viewport input and visible edit flow remain NOT RUN. Point picking, compatible GLB preview, direct image edits and video selection are separate open work in the only execution plan.
+
 ## 2026-12-08 — Build dimensioned cable clips and phone stands directly in normal Chat
 
 - This commit (base `2785734`) recognizes two narrow, dimensioned English/Italian requests in the regular Chat router and builds parameterized reference shapes through the existing CSG and topology gates. The clip has an open throat and cable clearance; the stand has a plane base, tilted backing and front lip. Invalid dimensions do not silently fall back to another object. All other free-form requests still use the existing local model path. Chat distinguishes actual parameter-driven geometry from AI output.
