@@ -113,7 +113,18 @@ public sealed record CandidateUtilityComparisonResponse(
     bool PromotionPerformed,
     bool RoutingChanged,
     string Interpretation,
-    string? ManualPinReason = null);
+    string? ManualPinReason = null,
+    CandidateDecodeSpeedComparison? DecodeSpeed = null);
+
+/// <summary>Historical pair verified together at VerifiedUtc, not a claim about the presently
+/// serving model or a model recommendation/promotion result.</summary>
+public sealed record CandidateDecodeSpeedComparison(
+    string Order,
+    double CandidateTokensPerSecond,
+    double ReferenceTokensPerSecond,
+    DateTimeOffset CandidateRecordedUtc,
+    DateTimeOffset ReferenceRecordedUtc,
+    DateTimeOffset VerifiedUtc);
 
 /// <summary>
 /// Reliability estimator identifiers accepted by the policy contract. The supported estimator is an

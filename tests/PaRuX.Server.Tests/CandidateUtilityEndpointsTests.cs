@@ -98,6 +98,7 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("NoWinner", payload.RootElement.GetProperty("disposition").GetString());
         Assert.Equal("policy_not_configured", payload.RootElement.GetProperty("reasonCode").GetString());
+        Assert.Equal(JsonValueKind.Null, payload.RootElement.GetProperty("decodeSpeed").ValueKind);
         Assert.False(payload.RootElement.GetProperty("isRecommendation").GetBoolean());
         Assert.False(payload.RootElement.GetProperty("promotionPerformed").GetBoolean());
         Assert.False(payload.RootElement.GetProperty("routingChanged").GetBoolean());

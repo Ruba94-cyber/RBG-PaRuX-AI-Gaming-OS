@@ -1,3 +1,8 @@
+## 2026-12-08 — Show comparable, verified decode throughput in Model Hub
+
+- This commit (base `0a5de448`) adds an optional historical speed pair to the existing owner Compare action. The scope must bind the same admitted incumbent and challenger, exact publisher-pinned local files, matching actual launch/workload and eligible quality/performance evidence. The UI shows both measured dates and the shared verification time; absent or ambiguous evidence yields no order. Policy utility, NoWinner, promotions, routing and AUTO are unchanged.
+- Linux Release xUnit: 181 passed, 0 failed, 0 skipped (paired evidence, endpoints, presenter, security route inventory, active-plan contract). Two App files passed Roslyn syntax checking. Native Model Hub with two physical measurements and the opt-in comparable shortlist remain NOT RUN.
+
 ## 2026-12-08 — Discover current guided checkpoints in Create
 
 - This commit (base `80888424`) gives image, image editing and video an explicit metadata-only refresh. Eligible standard-lane discoveries must have a supported workflow, conservative license, hardware fit and an immutable verified file. The card presents the source and date; installation proves the exact displayed checkpoint offer again before queued work, never substituting a refreshed offer without review.

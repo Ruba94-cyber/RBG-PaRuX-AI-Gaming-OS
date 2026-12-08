@@ -269,6 +269,44 @@ public static class ModelDiscoverPolicy
             && observation.WorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
             && observation.WorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion;
 
+    /// <summary>Shows only a complete Core-scoped pair. The speed order never determines a policy winner.</summary>
+    public static string? VerifiedPairSpeedText(CandidateDecodeSpeedComparison? speed,
+        DateTimeOffset checkedUtc, bool italian)
+    {
+        if (speed is null || !double.IsFinite(speed.CandidateTokensPerSecond)
+            || !double.IsFinite(speed.ReferenceTokensPerSecond)
+            || speed.CandidateTokensPerSecond <= 0 || speed.ReferenceTokensPerSecond <= 0
+            || speed.CandidateRecordedUtc <= DateTimeOffset.UnixEpoch || speed.ReferenceRecordedUtc <= DateTimeOffset.UnixEpoch
+            || speed.VerifiedUtc <= DateTimeOffset.UnixEpoch || speed.VerifiedUtc > checkedUtc
+            || speed.CandidateRecordedUtc > speed.VerifiedUtc || speed.ReferenceRecordedUtc > speed.VerifiedUtc)
+            return null;
+
+        string expectedOrder = speed.CandidateTokensPerSecond == speed.ReferenceTokensPerSecond
+            ? "EqualMeasuredThroughput" : speed.CandidateTokensPerSecond > speed.ReferenceTokensPerSecond
+                ? "HigherCandidateMeasuredThroughput" : "HigherReferenceMeasuredThroughput";
+        if (speed.Order != expectedOrder) return null;
+
+        string order = expectedOrder switch
+        {
+            "HigherCandidateMeasuredThroughput" => italian ? "Il candidato ha registrato la velocità maggiore." : "The candidate recorded the higher speed.",
+            "HigherReferenceMeasuredThroughput" => italian ? "Il riferimento ha registrato la velocità maggiore." : "The reference recorded the higher speed.",
+            _ => italian ? "Stessa velocità misurata." : "Equal measured speed."
+        };
+        CultureInfo culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
+        string Measurement(double rate, DateTimeOffset stamp) =>
+            rate.ToString("G", culture) + " " + (italian ? "token/s" : "tokens/s")
+            + " (" + stamp.UtcDateTime.ToString("g", culture) + " UTC)";
+        string candidate = Measurement(speed.CandidateTokensPerSecond, speed.CandidateRecordedUtc);
+        string reference = Measurement(speed.ReferenceTokensPerSecond, speed.ReferenceRecordedUtc);
+        return (italian ? "Velocità di generazione misurata nello stesso test: candidato " : "Measured decode speed on the same workload: candidate ")
+            + candidate + (italian ? "; riferimento " : "; reference ")
+            + reference + ". " + order
+            + (italian ? " Misure verificate insieme il " : " Measurements verified together on ")
+            + speed.VerifiedUtc.UtcDateTime.ToString("g", culture) + " UTC."
+            + (italian ? " La velocità non determina l'esito della valutazione."
+                : " Speed does not determine the policy outcome.");
+    }
+
     public static string SpeedText(double? tokensPerSecond, bool measured, bool italian)
     {
         if (!measured || tokensPerSecond is not double v || !double.IsFinite(v) || v <= 0)

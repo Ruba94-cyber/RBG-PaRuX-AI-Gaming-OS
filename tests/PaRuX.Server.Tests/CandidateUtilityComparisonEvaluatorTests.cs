@@ -170,6 +170,60 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
         Assert.Equal("candidate_quality_below_incumbent", result.ReasonCode);
     }
 
+    [Theory]
+    [InlineData(2, 4, "HigherCandidateMeasuredThroughput")]
+    [InlineData(4, 2, "HigherReferenceMeasuredThroughput")]
+    [InlineData(2, 2, "EqualMeasuredThroughput")]
+    public void DecodeOrderNeverOverridesAnUnmetUtilityMargin(double candidateDecode, double referenceDecode,
+        string expectedOrder)
+    {
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, 450);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 450);
+        Decode(candidate.Performance!, candidateDecode);
+        Decode(reference.Performance!, referenceDecode);
+
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(
+            Policy(), candidate, reference, DateTimeOffset.UtcNow);
+
+        Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+        Assert.Equal("candidate_does_not_meet_reference_margin", result.ReasonCode);
+        Assert.Equal(expectedOrder, Assert.IsType<CandidateDecodeSpeedComparison>(result.DecodeSpeed).Order);
+    }
+
+    [Theory]
+    [InlineData("quality")]
+    [InlineData("hardware")]
+    [InlineData("runtime")]
+    [InlineData("workload")]
+    [InlineData("future")]
+    public void DecodeOrderIsUnavailableWithoutComparableEvidence(string defect)
+    {
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"),
+            defect == "quality" ? 9500 : 10000, 450);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 450);
+        Decode(candidate.Performance!, 2);
+        Decode(reference.Performance!, 4);
+        var now = new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
+        if (defect == "hardware") candidate.Performance!.Environment!.HardwareFingerprint = "gpu-2";
+        if (defect == "runtime") candidate.Performance!.Environment!.RuntimeFingerprint = "text-vulkan:runtime-v1";
+        if (defect == "workload") candidate.Performance!.WorkloadId = "parux.other.workload";
+        if (defect == "future") candidate.Performance!.RecordedUtc = now.AddSeconds(1).UtcDateTime;
+
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(
+            Policy(), candidate, reference, now);
+
+        Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+        Assert.Null(result.DecodeSpeed);
+    }
+
+    private static void Decode(CandidatePerformanceEvidence evidence, double milliseconds)
+    {
+        foreach (CandidatePerformanceSample sample in evidence.Samples) sample.DecodeMilliseconds = milliseconds;
+        evidence.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId).Value =
+            1000d * evidence.TokenCount / evidence.Samples.Sum(sample => sample.DecodeMilliseconds);
+        evidence.RecordedUtc = new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc);
+    }
+
     private static CandidateUtilityComparisonSubject Subject(CandidateEvidenceIdentity identity,
         int reliabilityBasisPoints, double completion)
     {

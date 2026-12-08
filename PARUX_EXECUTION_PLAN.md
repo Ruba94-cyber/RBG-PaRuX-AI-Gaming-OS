@@ -65,6 +65,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Normal Chat, single character clip | Native local image-to-video generation and identity continuity NOT RUN | After pinning a synthetic character, render a fresh scene, animate that exact scene, retry after a failed job and verify fork isolation |
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
 | Model Hub on-demand verified speed (BIC-16) | Actual WinUI control and reference-PC measurement NOT RUN | Check an installed eligible file with existing evidence, verify both dates, then refresh/switch tabs and observe invalidation |
+| Model Hub exact paired speed (BIC-16) | Native compare card and reference-PC measurements NOT RUN | Compare an exact candidate and incumbent with eligible evidence, verify both measurement dates and verification time, then repeat with changed or missing evidence and confirm no speed order |
 | Model Hub exact local Use (BIC-16) | Real WinUI selection and stale inventory NOT RUN | Compare multiple local variants from one repository; verify Use never substitutes a file |
 | Media assistant idle release | The shared ComfyUI idle timer now releases the dedicated 4B assistant; native VRAM measurement NOT RUN | Run a media burst with no other GPU workload, observe the same ten-minute timer and compare dedicated VRAM before/after; confirm normal Chat reloads on demand |
 | Create guided image/edit/video discovery | The explicit refresh and exact consent path are implemented; live WinUI and RTX 5080 media output NOT RUN | Refresh the public catalogue, inspect date and fit, approve the exact offer and generate one image and one video; check that a changed offer requires fresh confirmation |
@@ -77,7 +78,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 |---|---|
 | Goal-driven automation (PRX-AUTO-001…004) | Generic workflow editing; social-post drafts; per-step model-routing evidence; trend searches also return old articles; the 4B gives fewer ideas |
 | STL from Chat | Shape quality is not reliable (cable clip, phone stand came out wrong); follow-up edits ("make it taller") |
-| Model choice | Compare eligible exact-file speed observations under a common attested workload and environment, then feed the verified ranking into selection |
+| Model choice | A matched exact-file pair is shown in Compare only; feed comparable evidence into an opt-in shortlist without substituting estimates, then validate live |
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
 | Same-chat character stories | Verify one exact-scene video, then add editable ordered scenes, clip/narration orchestration, recovery and local assembly; never reuse across chats or fall back silently to generic video |
 | Media catalogue | Create image/edit/video uses eligible discovered offers and displays the cache date; extend the dynamically discovered supported catalogue to the other media capabilities and legacy entry points, and run native RTX proof |
@@ -105,7 +106,7 @@ regression tests, production integration, failure/recovery and real evidence.
 
 | ID | Priority | Status | Deliverable | What is left |
 |---|---|---|---|---|
-| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; validate the exact measured-speed control and add common-scope ranking without unsupported comparisons, and validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
+| BIC-16 | P0 | PARTIAL | Autonomous model discovery, validation, promotion, beginner-safe Simple mode | Verify Trending and exact local Use in the reference-PC app; validate the exact measured-speed and paired comparison controls; integrate a comparable measured shortlist without unsupported comparisons; validate fresh-cohort promotion or visible NoWinner. AUTO authority stays off |
 | BIC-01 | P1 | DONE | Correct active ledger state beyond 1,000 events | — |
 | BIC-02 | P1 | DONE | Immutable benchmark start and complete edit-scope audit | — |
 | BIC-03 | P1 | PARTIAL | Representative independent evaluation and valid winner rules | Complete multi-provider matrix |

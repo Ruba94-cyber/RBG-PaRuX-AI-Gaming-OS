@@ -11,7 +11,8 @@ internal enum CandidateUtilityComparisonDisposition
 
 internal sealed record CandidateUtilityComparisonResult(
     CandidateUtilityComparisonDisposition Disposition,
-    string ReasonCode);
+    string ReasonCode,
+    CandidateDecodeSpeedComparison? DecodeSpeed = null);
 
 /// <summary>Exact, already-collected evidence for one side of a comparison. It has no route or state-change authority.</summary>
 internal sealed record CandidateUtilityComparisonSubject(
@@ -26,7 +27,8 @@ internal static class CandidateUtilityComparisonEvaluator
     private const double MaximumComparableMetric = 1e20;
 
     internal static CandidateUtilityComparisonResult Compare(CandidateUtilityPolicyDefinition? policy,
-        CandidateUtilityComparisonSubject? candidate, CandidateUtilityComparisonSubject? referenceCandidate)
+        CandidateUtilityComparisonSubject? candidate, CandidateUtilityComparisonSubject? referenceCandidate,
+        DateTimeOffset? observationTime = null)
     {
         CandidateUtilityPolicyValidation policyValidation = CandidateUtilityPolicyValidator.Validate(policy);
         if (policyValidation.Readiness != CandidateUtilityPolicyReadiness.WellFormed)
@@ -75,9 +77,25 @@ internal static class CandidateUtilityComparisonEvaluator
         decimal ttftMargin = policy.MinimumTimeToFirstTokenMarginBasisPoints!.Value;
         bool marginMet = candidateValue * 10000m <= referenceValue * (10000m - margin)
             && candidateTtftValue * 10000m <= referenceTtftValue * (10000m - ttftMargin);
+        CandidateDecodeSpeedComparison? decodeSpeed = observationTime is { } now
+            ? CompareDecodeSpeed(candidate.Performance!, referenceCandidate.Performance!, now) : null;
         return marginMet
-            ? new(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, "candidate_meets_reference_margin")
-            : NoWinner("candidate_does_not_meet_reference_margin");
+            ? new(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, "candidate_meets_reference_margin", decodeSpeed)
+            : new(CandidateUtilityComparisonDisposition.NoWinner, "candidate_does_not_meet_reference_margin", decodeSpeed);
+    }
+
+    private static CandidateDecodeSpeedComparison? CompareDecodeSpeed(CandidatePerformanceEvidence candidate,
+        CandidatePerformanceEvidence reference, DateTimeOffset now)
+    {
+        if (candidate.RecordedUtc > now || reference.RecordedUtc > now) return null;
+        double challenger = Metric(candidate, CandidatePerformanceMetric.DecodeTokensPerSecondId,
+            CandidatePerformanceMetric.TokensPerSecondUnit);
+        double incumbent = Metric(reference, CandidatePerformanceMetric.DecodeTokensPerSecondId,
+            CandidatePerformanceMetric.TokensPerSecondUnit);
+        if (!IsComparableMetric(challenger) || !IsComparableMetric(incumbent)) return null;
+        string order = challenger == incumbent ? "EqualMeasuredThroughput"
+            : challenger > incumbent ? "HigherCandidateMeasuredThroughput" : "HigherReferenceMeasuredThroughput";
+        return new(order, challenger, incumbent, candidate.RecordedUtc, reference.RecordedUtc, now);
     }
 
     private static string? QualityFailure(CandidateUtilityComparisonSubject subject,

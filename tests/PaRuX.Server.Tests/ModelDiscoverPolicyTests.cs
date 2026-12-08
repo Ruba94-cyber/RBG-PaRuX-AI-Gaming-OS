@@ -225,6 +225,78 @@ public sealed class ModelDiscoverPolicyTests
             });
     }
 
+    [Theory]
+    [InlineData(52.5, 48, "HigherCandidateMeasuredThroughput", "candidate recorded the higher speed", "Il candidato")]
+    [InlineData(48, 52.5, "HigherReferenceMeasuredThroughput", "reference recorded the higher speed", "Il riferimento")]
+    [InlineData(48, 48, "EqualMeasuredThroughput", "Equal measured speed", "Stessa velocità misurata")]
+    public void Verified_pair_speed_has_both_measurement_dates_and_localized_read_only_order(double candidate,
+        double reference, string order, string expectedEnglish, string expectedItalian)
+    {
+        DateTimeOffset now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        var pair = new CandidateDecodeSpeedComparison(order, candidate, reference,
+            now.AddHours(-2), now.AddHours(-1), now.AddMinutes(-11));
+
+        string english = Assert.IsType<string>(ModelDiscoverPolicy.VerifiedPairSpeedText(pair, now, false));
+        Assert.Contains(expectedEnglish, english, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("10:00", english);
+        Assert.Contains("11:00", english);
+        Assert.Contains("UTC", english);
+        Assert.Contains("verified together", english);
+        Assert.Contains("policy outcome", english);
+
+        string italian = Assert.IsType<string>(ModelDiscoverPolicy.VerifiedPairSpeedText(pair, now, true));
+        Assert.Contains(expectedItalian, italian);
+        Assert.Contains("10:00", italian);
+        Assert.Contains("11:00", italian);
+        Assert.Contains("token/s", italian);
+        Assert.Contains("verificate insieme", italian);
+        Assert.Contains("esito della valutazione", italian);
+    }
+
+    [Fact]
+    public void Verified_pair_speed_is_not_shown_without_complete_consistent_evidence()
+    {
+        DateTimeOffset now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        var pair = new CandidateDecodeSpeedComparison("HigherCandidateMeasuredThroughput", 50, 49,
+            now.AddMinutes(-2), now.AddMinutes(-1), now);
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(null, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { Order = "HigherReferenceMeasuredThroughput" }, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { Order = "unknown" }, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { CandidateRecordedUtc = now.AddTicks(1) }, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { ReferenceRecordedUtc = default }, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { VerifiedUtc = default }, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { VerifiedUtc = now.AddTicks(1) }, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { VerifiedUtc = now.AddMinutes(-3) }, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { CandidateTokensPerSecond = double.NaN }, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { ReferenceTokensPerSecond = double.PositiveInfinity }, now, false));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { ReferenceTokensPerSecond = 0 }, now, false));
+    }
+
+    [Fact]
+    public void Desktop_comparison_wire_shape_reads_optional_decode_pair_without_changing_authority()
+    {
+        const string noPair = """
+            {"disposition":"NoWinner","reasonCode":"candidate_does_not_meet_reference_margin","requiresHumanReview":true,
+             "isRecommendation":false,"promotionPerformed":false,"routingChanged":false,"interpretation":"no_candidate_recommendation"}
+            """;
+        const string withPair = """
+            {"disposition":"NoWinner","reasonCode":"candidate_does_not_meet_reference_margin","requiresHumanReview":true,
+             "isRecommendation":false,"promotionPerformed":false,"routingChanged":false,"interpretation":"no_candidate_recommendation",
+             "decodeSpeed":{"order":"HigherCandidateMeasuredThroughput","candidateTokensPerSecond":50,"referenceTokensPerSecond":49,
+             "candidateRecordedUtc":"2026-12-08T10:00:00Z","referenceRecordedUtc":"2026-12-08T11:00:00Z",
+             "verifiedUtc":"2026-12-08T11:59:00Z"}}
+            """;
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var old = Assert.IsType<CandidateUtilityComparisonResponse>(
+            System.Text.Json.JsonSerializer.Deserialize<CandidateUtilityComparisonResponse>(noPair, options));
+        var current = Assert.IsType<CandidateUtilityComparisonResponse>(
+            System.Text.Json.JsonSerializer.Deserialize<CandidateUtilityComparisonResponse>(withPair, options));
+        Assert.Null(old.DecodeSpeed);
+        Assert.Equal(old, current with { DecodeSpeed = null });
+        Assert.NotNull(ModelDiscoverPolicy.VerifiedPairSpeedText(current.DecodeSpeed,
+            new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero), false));
+    }
+
     [Fact]
     public void Rank_orders_by_fit_then_curated_then_size_then_title()
     {

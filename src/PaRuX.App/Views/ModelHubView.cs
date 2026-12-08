@@ -2715,6 +2715,9 @@ namespace PaRuX.Views
                             ? " " + LimitDisplay(why, 400) : string.Empty);
                 if (response.ManualPinReason is { Length: > 0 } pinReason)
                     result += " " + LimitDisplay(CandidateReasonText.Explain(pinReason), 400);
+                if (ModelDiscoverPolicy.VerifiedPairSpeedText(response.DecodeSpeed, DateTimeOffset.UtcNow, StartItalian)
+                    is { } speedComparison)
+                    result += " " + speedComparison;
                 if (IsCurrentComparison())
                     _candidateUtilityResultMessages[candidateKey] = result + (StartItalian ? " Nessun modello promosso e l'instradamento non è cambiato." : " No model was promoted and routing did not change.");
                 _candidatePromotable.Remove(candidateKey);

@@ -486,6 +486,79 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, result.Disposition);
     }
 
+    [Theory]
+    [InlineData(true, true, true, false, true)]
+    [InlineData(false, true, true, false, true)]
+    [InlineData(true, false, true, false, true)]
+    [InlineData(true, true, false, false, true)]
+    [InlineData(true, true, true, true, true)]
+    [InlineData(true, true, true, false, false)]
+    public async Task ActiveDecodeComparisonRequiresTwoPublisherPinsAndCurrentScope(
+        bool pinIncumbent, bool commonScope, bool expectedIncumbent, bool futureQuality, bool expectedIdentity)
+    {
+        ModelDiscoveryCandidate activeCandidate = AddComparisonCandidate("org/active", "active.gguf");
+        CandidateEvidenceIdentity challenger = (await Snapshot())!;
+        CandidateEvidenceIdentity incumbent = (await _service.TryCaptureSnapshotAsync(
+            activeCandidate.Key, "active.gguf", CancellationToken.None))!;
+        Pin(challenger);
+        if (pinIncumbent) Pin(incumbent);
+
+        CandidateEvaluationEnvironment quality = GeneralChatEnvironment();
+        CandidateEvaluationEnvironment performance = PerformanceEnvironment();
+        quality.HardwareFingerprint = performance.HardwareFingerprint = EvaluationHardwareFingerprint.CurrentPrefix + new string('a', 64);
+        quality.BinaryFingerprint = performance.BinaryFingerprint = RuntimeDependencyFingerprint.Prefix + new string('b', 64);
+        CandidateUtilityPolicyDefinition policy = GeneralChatUtilityPolicy();
+        policy.HardwareFingerprint = quality.HardwareFingerprint;
+        policy.BinaryFingerprint = quality.BinaryFingerprint;
+        foreach (CandidateEvidenceIdentity identity in new[] { challenger, incumbent })
+        {
+            for (int run = 1; run <= 5; run++)
+            {
+                CandidateQualityEvidence attempt = GeneralChatQuality(identity);
+                attempt.Environment = quality;
+                attempt.RecordedUtc = Now.AddSeconds(futureQuality ? run : -run);
+                _store.AddQuality(attempt);
+            }
+            CandidatePerformanceEvidence sample = identity == challenger ? PerformanceWithDecode(identity, 105) : Performance(identity);
+            sample.Environment = identity == incumbent && !commonScope ? PerformanceEnvironment("other-gpu") : performance;
+            sample.RecordedUtc = Now.AddSeconds(-1);
+            _store.AddPerformance(sample);
+        }
+
+        var source = new FakeActiveTextModelIdentitySource(Path.Combine(_models, "active.gguf"));
+        CandidateUtilityComparisonResult result = await _service.CompareCandidateToActiveReferenceCandidateAsync(policy,
+            challenger.CandidateKey, challenger.ManagedFileName, quality, performance,
+            source, CancellationToken.None,
+            expectedDecodeReferencePath: Path.Combine(_models, expectedIncumbent ? "active.gguf" : "another.gguf"),
+            expectedDecodeReference: expectedIdentity ? incumbent : challenger);
+
+        if (pinIncumbent && commonScope && expectedIncumbent && !futureQuality && expectedIdentity)
+        {
+            CandidateDecodeSpeedComparison observation = Assert.IsType<CandidateDecodeSpeedComparison>(result.DecodeSpeed);
+            Assert.Equal("HigherCandidateMeasuredThroughput", observation.Order);
+            Assert.Equal(new DateTimeOffset(Now), observation.VerifiedUtc);
+            Assert.True(observation.CandidateRecordedUtc < observation.VerifiedUtc);
+            Assert.True(observation.ReferenceRecordedUtc < observation.VerifiedUtc);
+        }
+        else
+            Assert.Null(result.DecodeSpeed);
+        if (!commonScope) Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+
+        void Pin(CandidateEvidenceIdentity identity)
+        {
+            ModelDiscoveryCatalog catalog = _catalog.Load();
+            ModelDiscoveryCandidate candidate = catalog.Candidates.Single(item => item.Key == identity.CandidateKey);
+            candidate.DeclaredSha256 = identity.LocalSha256;
+            candidate.DeclaredSizeBytes = identity.SizeBytes;
+            _catalog.Save(catalog);
+            ModelDownloadProvenance provenance = ModelDownloadProvenanceManifestStore.Get(_models, identity.ManagedFileName)!;
+            provenance.ExpectedSha256 = identity.LocalSha256;
+            provenance.IntegrityStatus = "verified";
+            provenance.FileLastWriteUtc = File.GetLastWriteTimeUtc(Path.Combine(_models, identity.ManagedFileName));
+            ModelDownloadProvenanceManifestStore.Upsert(_models, identity.ManagedFileName, provenance);
+        }
+    }
+
     [Fact]
     public async Task General_chat_active_comparison_proof_binds_exact_scope_and_rechecks_fresh_evidence()
     {

@@ -123,11 +123,7 @@ internal sealed class CandidateEvidenceService
     {
         ArgumentNullException.ThrowIfNull(runtime);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(managedFileName)
-            || !managedFileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
-            || GgufFileNaming.IsProjector(managedFileName) || GgufFileNaming.IsAuxiliaryHead(managedFileName)
-            || GgufFileNaming.TryParseSplitPart(managedFileName, out _))
-            return null;
+        if (!IsSingleSpeedModelFile(managedFileName)) return null;
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromSeconds(30));
@@ -197,6 +193,12 @@ internal sealed class CandidateEvidenceService
             return null;
         }
     }
+
+    private static bool IsSingleSpeedModelFile(string name) =>
+        ModelDownloadProvenanceManifestStore.IsSafeFileName(name)
+        && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+        && !GgufFileNaming.IsProjector(name) && !GgufFileNaming.IsAuxiliaryHead(name)
+        && !GgufFileNaming.TryParseSplitPart(name, out _);
 
     private static bool HasCanonicalDigest(string fingerprint, string prefix) =>
         fingerprint.StartsWith(prefix, StringComparison.Ordinal)
@@ -526,6 +528,20 @@ internal sealed class CandidateEvidenceService
             null, cancellationToken).ConfigureAwait(false);
     }
 
+    internal CandidateEvidenceIdentity? TryCaptureDecodeReferenceIdentity(string? path)
+    {
+        if (!IsManagedActivePath(path)) return null;
+        string file = Path.GetFileName(path!);
+        try
+        {
+            ModelDiscoveryCandidate[] matches = _catalog.Load().Candidates.Where(item => item.Lifecycle == "Candidate"
+                && item.Disposition == "active" && item.RepoFilePath.Split('/')[^1] == file).ToArray();
+            return matches.Length == 1 ? TryCaptureProvenanceSnapshot(matches[0].Key, file) : null;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        { return null; }
+    }
+
     /// <summary>Compares against exactly one active managed Candidate only when the live text runtime
     /// has a current process-bound SHA proof. The active model is byte-pinned under a read lease
     /// across the comparison and runtime identity is rechecked before returning any winner.</summary>
@@ -535,12 +551,17 @@ internal sealed class CandidateEvidenceService
         CandidateEvaluationEnvironment qualityEnvironment,
         CandidateEvaluationEnvironment performanceEnvironment,
         IActiveTextModelIdentitySource activeSource,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? expectedDecodeReferencePath = null,
+        CandidateEvidenceIdentity? expectedDecodeReference = null)
     {
         ArgumentNullException.ThrowIfNull(activeSource);
         (bool healthy, string? activePath) = await activeSource.ReadAsync(cancellationToken).ConfigureAwait(false);
         if (!healthy || !IsManagedActivePath(activePath)) return NoUtilityWinner("active_runtime_identity_unavailable");
 
+        // Advisory evidence must be tied to the exact reference whose execution scope the
+        // caller resolved. A reference swap must not attach a different model to that scope.
+        bool includeDecodeSpeed = expectedDecodeReferencePath is not null
+            && PathsEqual(activePath!, expectedDecodeReferencePath);
         string activeFile = Path.GetFileName(activePath!);
         ModelDiscoveryCandidate[] candidates;
         try
@@ -563,6 +584,8 @@ internal sealed class CandidateEvidenceService
             ? "active_candidate_mapping_missing" : "active_candidate_mapping_ambiguous");
 
         CandidateEvidenceIdentity active = mapped[0];
+        includeDecodeSpeed = includeDecodeSpeed && expectedDecodeReference is not null
+            && SameIdentity(active, expectedDecodeReference);
         using FileStream? lease = TryOpenManagedFileReadLease(activeFile, active.SizeBytes);
         if (lease is null || !PathsEqual(activePath!, Path.Combine(_modelsDirectory, activeFile)))
             return NoUtilityWinner("active_model_file_unavailable");
@@ -584,7 +607,7 @@ internal sealed class CandidateEvidenceService
         // keeps the active reference bytes stable for its entire evidence comparison.
         CandidateUtilityComparisonResult result = await CompareCandidateCoreAsync(
             policy, candidateKey, candidateManagedFileName, active.CandidateKey, active.ManagedFileName,
-            qualityEnvironment, performanceEnvironment, active, cancellationToken).ConfigureAwait(false);
+            qualityEnvironment, performanceEnvironment, active, cancellationToken, includeDecodeSpeed).ConfigureAwait(false);
 
         (bool finalHealthy, string? finalPath) = await activeSource.ReadAsync(cancellationToken).ConfigureAwait(false);
         if (!finalHealthy || !PathsEqual(activePath!, finalPath)
@@ -937,7 +960,7 @@ internal sealed class CandidateEvidenceService
         CandidateEvaluationEnvironment qualityEnvironment,
         CandidateEvaluationEnvironment performanceEnvironment,
         CandidateEvidenceIdentity? prevalidatedReference,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool includeDecodeSpeed = false)
     {
         if (!CandidateEvaluationProfileCatalog.TryResolveCapability(policy?.Capability, out CandidateEvaluationProfileDefinition profile))
             return NoUtilityWinner("unsupported_evidence_scope");
@@ -988,13 +1011,49 @@ internal sealed class CandidateEvidenceService
         (CandidatePerformanceEvidence? Evidence, bool Complete) referencePerformance =
             FindComparisonPerformance(ledger, reference, policy, performanceEnvironment);
 
+        // The extra observation is available only for two exact publisher-pinned files in
+        // the actual-launch scope. It does not enter the existing utility/promotion decision.
+        bool canObserveDecode = includeDecodeSpeed && profile.ActualLaunchScope
+            && IsSingleSpeedModelFile(candidate.ManagedFileName) && IsSingleSpeedModelFile(reference.ManagedFileName)
+            && TextLaunchDescriptor.IsActualLaunchFingerprint(performanceEnvironment.ConfigurationFingerprint)
+            && HasCanonicalDigest(performanceEnvironment.HardwareFingerprint, EvaluationHardwareFingerprint.CurrentPrefix)
+            && HasCanonicalDigest(performanceEnvironment.BinaryFingerprint, RuntimeDependencyFingerprint.Prefix)
+            && (performanceEnvironment.RuntimeFingerprint.StartsWith("text-cuda:", StringComparison.Ordinal)
+                || performanceEnvironment.RuntimeFingerprint.StartsWith("text-vulkan:", StringComparison.Ordinal));
+
+        DateTime? observed = canObserveDecode ? _utcNow() : null;
+        if (observed is { } time
+            && (ProofQualityAttempts(ledger, candidate, profile, qualityEnvironment).Any(attempt => attempt.RecordedUtc > time)
+                || ProofQualityAttempts(ledger, reference, profile, qualityEnvironment).Any(attempt => attempt.RecordedUtc > time)))
+            observed = null;
         CandidateUtilityComparisonResult comparison = CandidateUtilityComparisonEvaluator.Compare(policy,
             new CandidateUtilityComparisonSubject(candidate, candidateQuality,
                 candidatePerformance.Evidence, candidatePerformance.Complete),
             new CandidateUtilityComparisonSubject(reference, referenceQuality,
-                referencePerformance.Evidence, referencePerformance.Complete));
+                referencePerformance.Evidence, referencePerformance.Complete),
+            observed is { } utc ? new DateTimeOffset(utc) : null);
         if (!IsProvenanceSnapshotCurrent(candidate) || !IsProvenanceSnapshotCurrent(reference))
             return NoUtilityWinner("candidate_or_reference_identity_changed_during_comparison");
+        if (comparison.DecodeSpeed is { } observation)
+        {
+            // Optional, bounded metadata checks only; never queue or reread either model for the advisory result.
+            if (!Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot))
+                return comparison with { DecodeSpeed = null };
+            try
+            {
+                if (cancellationToken.IsCancellationRequested
+                    || !IsManagedFilePathCurrent(candidate.ManagedFileName, candidate.SizeBytes)
+                    || !IsManagedFilePathCurrent(reference.ManagedFileName, reference.SizeBytes)
+                    || !IsProvenanceSnapshotCurrent(candidate) || !IsProvenanceSnapshotCurrent(reference)
+                    || !HasVerifiedPublisherPin(candidate) || !HasVerifiedPublisherPin(reference)
+                    || CandidateUtilityProofDigest.Ledger(ledger) != CandidateUtilityProofDigest.Ledger(_ledger.Load()))
+                    return comparison with { DecodeSpeed = null };
+                comparison = comparison with { DecodeSpeed = observation with { VerifiedUtc = _utcNow() } };
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            { return comparison with { DecodeSpeed = null }; }
+            finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
+        }
         return comparison;
     }
 

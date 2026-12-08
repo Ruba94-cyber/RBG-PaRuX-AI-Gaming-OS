@@ -133,8 +133,10 @@ internal static class CandidateUtilityEndpoints
             if (scope.Quality is not { } quality || scope.Performance is not { } performance)
                 return Results.Ok(NoWinner(scope.ReasonCode, policy.Capability));
             CandidateUtilityPolicyCalibrationService.EvaluationScope? incumbentScope = null;
+            CandidateEvidenceIdentity? expectedDecodeReference = null;
             if (profile.ActualLaunchScope)
             {
+                expectedDecodeReference = evidence.TryCaptureDecodeReferenceIdentity(incumbentPath);
                 incumbentScope = await calibration.ResolveScopeAsync(profile, incumbentPath, cancellationToken)
                     .ConfigureAwait(false);
                 if (incumbentScope.Quality is null
@@ -149,7 +151,8 @@ internal static class CandidateUtilityEndpoints
                 quality.Environment,
                 performance.Environment,
                 new ActiveTextModelIdentitySource(process, runtime),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, expectedDecodeReferencePath: incumbentPath,
+                expectedDecodeReference: expectedDecodeReference).ConfigureAwait(false);
             CandidateUtilityPolicySnapshot currentPolicy;
             try { currentPolicy = policies.Load(); }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
@@ -175,7 +178,8 @@ internal static class CandidateUtilityEndpoints
                     ? "configured_policy_margin_met_requires_human_review"
                     : "no_candidate_recommendation",
                 ManualPinReason: profile.ActualLaunchScope
-                    ? ManualSelectionGate.GetUserPinReason(profile.RouteRole!, profile.AutoProfile!) : null));
+                    ? ManualSelectionGate.GetUserPinReason(profile.RouteRole!, profile.AutoProfile!) : null,
+                DecodeSpeed: result.DecodeSpeed));
         });
     }
 
