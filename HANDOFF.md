@@ -1,3 +1,8 @@
+## 2026-12-08 — Keep competitor capability accounting honest
+
+- This commit (base `3fec7b53`) reports a result for each requested provider and capability, separates not run, unsupported, failure and inconclusive from valid diagnostic data, and scores only complete finite nonzero vectors of the same dimension. The diagnostic wrapper does not establish a competitive verdict or promote a model.
+- Ran the real PowerShell wrapper through its local Python fixture: one scenario across 13 synthetic providers and 26 capability cells passed. Active-plan contract: 7 xUnit tests passed using the existing tested assembly and updated plan. No live provider was called and the independent same-hardware matrix remains NOT RUN.
+
 ## 2026-12-08 — Require exact publisher pins throughout Candidate downloads
 
 - This commit (base `fb8aa945`) requires the discovered publisher's exact length and SHA-256 before a Candidate can transfer. Missing or contradictory authoritative HEAD evidence fails closed, including on an owner-only loopback resume. Completed reuse requires matching current verified provenance and a fresh exact hash. Candidate partials remain isolated; publication is atomic create-only, preserving unknown or newly arrived files and declining automatic replacement of a different existing revision. Existing generic/manual and Android paths retain their separate policy and are not claimed verified by this change.

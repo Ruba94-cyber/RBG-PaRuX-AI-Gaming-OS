@@ -104,32 +104,87 @@ function New-Headers {
     return $headers
 }
 
+function New-CapabilityCell([string]$State, [string]$Reason) {
+    return [ordered]@{ state = $State; reason = $Reason; supported = $false; comparable = $false }
+}
+
+function Get-HttpStatusCode([System.Management.Automation.ErrorRecord]$Failure) {
+    $response = $Failure.Exception.PSObject.Properties['Response']
+    if ($null -eq $response -or $null -eq $response.Value) { return $null }
+    $status = $response.Value.PSObject.Properties['StatusCode']
+    if ($null -eq $status -or $null -eq $status.Value) { return $null }
+    return [int]$status.Value
+}
+
 function Get-ProviderModels {
     param([string]$BaseUrl, [hashtable]$Headers)
-    try {
-        $response = Invoke-RestMethod -Method Get -Uri "$BaseUrl/v1/models" -Headers $Headers -TimeoutSec 30
-        return @($response.data)
-    } catch { return @() }
+    $response = Invoke-RestMethod -Method Get -Uri "$BaseUrl/v1/models" -Headers $Headers -TimeoutSec 30
+    if ($null -eq $response -or $null -eq $response.PSObject.Properties['data'] -or $response.data -isnot [array]) {
+        throw [System.IO.InvalidDataException]::new('Invalid provider model list.')
+    }
+    foreach ($row in $response.data) {
+        if ($null -eq $row -or $null -eq $row.PSObject.Properties['id'] -or
+        $row.id -isnot [string] -or [string]::IsNullOrWhiteSpace($row.id)) {
+            throw [System.IO.InvalidDataException]::new('Invalid provider model identity.')
+        }
+    }
+    return $response.data
+}
+
+function ConvertTo-UnitEmbedding($Response, [int]$ExpectedDimensions) {
+    if ($null -eq $Response -or $null -eq $Response.PSObject.Properties['data'] -or
+        $Response.data -isnot [array] -or $Response.data.Count -ne 1 -or $null -eq $Response.data[0] -or
+        $null -eq $Response.data[0].PSObject.Properties['embedding']) {
+        throw [System.IO.InvalidDataException]::new('Expected exactly one embedding vector.')
+    }
+    $vector = $Response.data[0].embedding
+    if ($vector -isnot [array] -or $vector.Count -eq 0 -or $vector.Count -gt 65536 -or
+        ($ExpectedDimensions -gt 0 -and $vector.Count -ne $ExpectedDimensions)) {
+        throw [System.IO.InvalidDataException]::new('Invalid or inconsistent embedding dimensions.')
+    }
+    $normalized = [double[]]::new($vector.Count)
+    $scale = 0.0
+    for ($i = 0; $i -lt $vector.Count; $i++) {
+        $value = $vector[$i]
+        if ($value -isnot [int] -and $value -isnot [long] -and $value -isnot [double] -and
+        $value -isnot [float] -and $value -isnot [decimal]) {
+            throw [System.IO.InvalidDataException]::new('The embedding contains a non-numeric element.')
+        }
+        $number = [double]$value
+        if ([double]::IsNaN($number) -or [double]::IsInfinity($number)) {
+            throw [System.IO.InvalidDataException]::new('The embedding contains a non-finite element.')
+        }
+        $normalized[$i] = $number
+        $scale = [Math]::Max($scale, [Math]::Abs($number))
+    }
+    if ($scale -eq 0) { throw [System.IO.InvalidDataException]::new('The embedding has zero norm.') }
+    $squares = 0.0
+    for ($i = 0; $i -lt $normalized.Length; $i++) {
+        $normalized[$i] /= $scale
+        $squares += $normalized[$i] * $normalized[$i]
+    }
+    $norm = [Math]::Sqrt($squares)
+    for ($i = 0; $i -lt $normalized.Length; $i++) { $normalized[$i] /= $norm }
+    return ,$normalized
 }
 
 function Invoke-Embedding {
-    param([string]$BaseUrl, [hashtable]$Headers, [string]$Model, [string]$Text)
+    param([string]$BaseUrl, [hashtable]$Headers, [string]$Model, [string]$Text, [int]$ExpectedDimensions = 0)
     $payload = @{ input = $Text }
     if (-not [string]::IsNullOrWhiteSpace($Model)) { $payload['model'] = $Model }
     $body = $payload | ConvertTo-Json -Depth 5 -Compress
     $response = Invoke-RestMethod -Method Post -Uri "$BaseUrl/v1/embeddings" -Headers $Headers -Body $body -TimeoutSec 120
-    return , [double[]]$response.data[0].embedding
+    return ,(ConvertTo-UnitEmbedding -Response $response -ExpectedDimensions $ExpectedDimensions)
 }
 
 function Get-CosineSimilarity {
     param([double[]]$A, [double[]]$B)
-    $dot = 0.0; $na = 0.0; $nb = 0.0
-    $n = [Math]::Min($A.Length, $B.Length)
-    for ($i = 0; $i -lt $n; $i++) {
-        $dot += $A[$i] * $B[$i]; $na += $A[$i] * $A[$i]; $nb += $B[$i] * $B[$i]
+    if ($A.Length -eq 0 -or $A.Length -ne $B.Length) {
+        throw [System.IO.InvalidDataException]::new('Embedding dimensions differ.')
     }
-    if ($na -le 0 -or $nb -le 0) { return 0.0 }
-    return $dot / ([Math]::Sqrt($na) * [Math]::Sqrt($nb))
+    $dot = 0.0
+    for ($i = 0; $i -lt $A.Length; $i++) { $dot += $A[$i] * $B[$i] }
+    return [Math]::Max(-1.0, [Math]::Min(1.0, $dot))
 }
 
 function Get-Percentile {
@@ -143,49 +198,61 @@ function Get-Percentile {
 function Measure-EmbeddingQuality {
     param([string]$Name, [string]$BaseUrl, [hashtable]$Headers, [string]$Model)
 
-    $result = [ordered]@{ supported = $false; reason = $null }
-    try { $null = Invoke-Embedding -BaseUrl $BaseUrl -Headers $Headers -Model $Model -Text 'probe' }
-    catch {
-        $result.reason = "no usable /v1/embeddings: $($_.Exception.Message)"
-        return $result
+    if ([string]::IsNullOrWhiteSpace($Model)) {
+        return New-CapabilityCell 'NOT RUN' 'no embedding model selected from the advertised models'
+    }
+    try {
+        $probe = Invoke-Embedding -BaseUrl $BaseUrl -Headers $Headers -Model $Model -Text 'probe'
+        $dimensions = $probe.Length
+    } catch {
+        $status = Get-HttpStatusCode $_
+        # A plain 404 can mean a missing model or be forwarded by an intermediary. Only
+        # explicit method/implementation refusal on the probe is classified as unsupported.
+        if ($status -in 405, 501) { return New-CapabilityCell 'UNSUPPORTED' 'embedding method is not implemented' }
+        return New-CapabilityCell 'FAILED' 'embedding probe failed or returned invalid data'
     }
 
-    $docVectors = @{}
-    foreach ($doc in $Corpus) {
-        $docVectors[$doc.id] = Invoke-Embedding -BaseUrl $BaseUrl -Headers $Headers -Model $Model -Text $doc.text
-    }
-
-    $latencies = New-Object System.Collections.Generic.List[double]
-    $recallSum = 0.0; $mrrSum = 0.0; $ndcgSum = 0.0
-    foreach ($query in $Queries) {
-        $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        $queryVector = Invoke-Embedding -BaseUrl $BaseUrl -Headers $Headers -Model $Model -Text $query.text
-        $sw.Stop()
-        $latencies.Add($sw.Elapsed.TotalMilliseconds)
-        $ranked = $Corpus |
-            ForEach-Object { [pscustomobject]@{ id = $_.id; topic = $_.topic; score = (Get-CosineSimilarity -A $queryVector -B $docVectors[$_.id]) } } |
-            Sort-Object -Property score -Descending | Select-Object -First $TopK
-        $relevantTotal = ($Corpus | Where-Object { $_.topic -eq $query.topic }).Count
-        $hits = @($ranked | Where-Object { $_.topic -eq $query.topic })
-        $recallSum += ($hits.Count / [double]$relevantTotal)
-        $firstRelevantRank = 0
-        for ($i = 0; $i -lt $ranked.Count; $i++) {
-            if ($ranked[$i].topic -eq $query.topic) { $firstRelevantRank = $i + 1; break }
+    try {
+        $docVectors = @{}
+        foreach ($doc in $Corpus) {
+            $docVectors[$doc.id] = Invoke-Embedding -BaseUrl $BaseUrl -Headers $Headers -Model $Model -Text $doc.text -ExpectedDimensions $dimensions
         }
-        if ($firstRelevantRank -gt 0) { $mrrSum += 1.0 / $firstRelevantRank }
-        $dcg = 0.0
-        for ($i = 0; $i -lt $ranked.Count; $i++) {
-            if ($ranked[$i].topic -eq $query.topic) { $dcg += 1.0 / [Math]::Log(($i + 2), 2) }
-        }
-        $ideal = 0.0
-        for ($i = 0; $i -lt [Math]::Min($TopK, $relevantTotal); $i++) { $ideal += 1.0 / [Math]::Log(($i + 2), 2) }
-        if ($ideal -gt 0) { $ndcgSum += $dcg / $ideal }
-    }
 
+        $latencies = New-Object System.Collections.Generic.List[double]
+        $recallSum = 0.0; $mrrSum = 0.0; $ndcgSum = 0.0
+        foreach ($query in $Queries) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $queryVector = Invoke-Embedding -BaseUrl $BaseUrl -Headers $Headers -Model $Model -Text $query.text -ExpectedDimensions $dimensions
+            $sw.Stop()
+            $latencies.Add($sw.Elapsed.TotalMilliseconds)
+            $ranked = $Corpus |
+                ForEach-Object { [pscustomobject]@{ id = $_.id; topic = $_.topic; score = (Get-CosineSimilarity -A $queryVector -B $docVectors[$_.id]) } } |
+                Sort-Object -Property score -Descending | Select-Object -First $TopK
+            $relevantTotal = ($Corpus | Where-Object { $_.topic -eq $query.topic }).Count
+            $hits = @($ranked | Where-Object { $_.topic -eq $query.topic })
+            $recallSum += ($hits.Count / [double]$relevantTotal)
+            $firstRelevantRank = 0
+            for ($i = 0; $i -lt $ranked.Count; $i++) {
+                if ($ranked[$i].topic -eq $query.topic) { $firstRelevantRank = $i + 1; break }
+            }
+            if ($firstRelevantRank -gt 0) { $mrrSum += 1.0 / $firstRelevantRank }
+            $dcg = 0.0
+            for ($i = 0; $i -lt $ranked.Count; $i++) {
+                if ($ranked[$i].topic -eq $query.topic) { $dcg += 1.0 / [Math]::Log(($i + 2), 2) }
+            }
+            $ideal = 0.0
+            for ($i = 0; $i -lt [Math]::Min($TopK, $relevantTotal); $i++) { $ideal += 1.0 / [Math]::Log(($i + 2), 2) }
+            if ($ideal -gt 0) { $ndcgSum += $dcg / $ideal }
+        }
+
+    } catch {
+        return New-CapabilityCell 'FAILED' 'embedding campaign failed or returned invalid data; no partial score'
+    }
     $count = [double]$Queries.Count
+    $result = New-CapabilityCell 'DIAGNOSTIC' 'small retrieval corpus; no competitive verdict'
     $result.supported = $true
     $result['model'] = $Model
-    $result['dimensions'] = (Invoke-Embedding -BaseUrl $BaseUrl -Headers $Headers -Model $Model -Text 'dimension probe').Length
+    $result['dimensions'] = $dimensions
     $result["recallAt$TopK"] = [Math]::Round($recallSum / $count, 4)
     $result['mrr'] = [Math]::Round($mrrSum / $count, 4)
     $result["ndcgAt$TopK"] = [Math]::Round($ndcgSum / $count, 4)
@@ -198,7 +265,7 @@ function Measure-ChatLatencyBatch {
     param([object[]]$Targets, [string]$Token)
     $results = [ordered]@{}
     foreach ($target in $Targets) {
-        $results[$target.Name] = [ordered]@{ supported = $false; comparable = $false; reason = 'no chat model advertised' }
+        $results[$target.Name] = New-CapabilityCell 'NOT RUN' 'no chat model advertised'
     }
     $eligible = @($Targets | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.Model) })
     if ($eligible.Count -eq 0) { return ,$results }
@@ -238,18 +305,21 @@ function Measure-ChatLatencyBatch {
         foreach ($target in $eligible) {
             $property = $reference.providers.PSObject.Properties[$target.Name]
             if ($null -eq $property) {
-                $results[$target.Name].reason = "Reference report did not contain provider '$($target.Name)'."
+                $results[$target.Name] = New-CapabilityCell 'FAILED' 'reference report omitted the requested provider'
                 continue
             }
             $entry = $property.Value
             if (-not $entry.reachable) {
-                $results[$target.Name].reason = [string]$entry.error
+                $state = if ($entry.completedRuns -gt 0) { 'INCONCLUSIVE' } else { 'FAILED' }
+                $results[$target.Name] = New-CapabilityCell $state 'reference streaming campaign did not complete'
                 $results[$target.Name]['requestedRuns'] = $entry.requestedRuns
                 $results[$target.Name]['completedRuns'] = $entry.completedRuns
                 continue
             }
 
             $result = $results[$target.Name]
+            $result.state = 'DIAGNOSTIC'
+            $result.reason = 'streaming measurements only; independent output quality not assessed'
             $result.supported = $true
             $result.comparable = [bool]$entry.exactTokenRateAvailableForAllRuns
             $result['model'] = $target.Model
@@ -268,12 +338,13 @@ function Measure-ChatLatencyBatch {
             $result['medianOutputCharsPerSecond'] = $entry.medianOutputCharsPerSecond
             $result['medianDecodeTokensPerSecond'] = $entry.medianDecodeTokensPerSecond
             if (-not $result.comparable) {
+                $result.state = 'INCONCLUSIVE'
                 $result.reason = 'exact non-reasoning token evidence was not available for every run; decode comparison is inconclusive'
             }
         }
     } catch {
         foreach ($target in $eligible) {
-            $results[$target.Name].reason = "reference chat benchmark failed: $($_.Exception.Message)"
+            $results[$target.Name] = New-CapabilityCell 'FAILED' 'reference chat benchmark failed'
         }
     }
     return ,$results
@@ -344,10 +415,18 @@ foreach ($spec in $Providers) {
     $providerNames[$name] = $true
     Write-Host "== $name ($baseUrl)" -ForegroundColor Cyan
     $headers = New-Headers -Name $name -Token $token
-    $models = @(Get-ProviderModels -BaseUrl $baseUrl -Headers $headers)
+    try { $models = @(Get-ProviderModels -BaseUrl $baseUrl -Headers $headers) }
+    catch {
+        Write-Warning '  model listing failed; neither benchmark was attempted'
+        $report.providers[$name] = [ordered]@{ reachable = $false; discoveryState = 'FAILED'
+            embedding = (New-CapabilityCell 'NOT RUN' 'model discovery failed')
+            chat = (New-CapabilityCell 'NOT RUN' 'model discovery failed') }
+        continue
+    }
     if ($models.Count -eq 0) {
-        Write-Warning '  unreachable or no models; recorded as unavailable'
-        $report.providers[$name] = [ordered]@{ reachable = $false }
+        $report.providers[$name] = [ordered]@{ reachable = $true; discoveryState = 'DIAGNOSTIC'; models = @()
+            embedding = (New-CapabilityCell 'NOT RUN' 'no model advertised')
+            chat = (New-CapabilityCell 'NOT RUN' 'no model advertised') }
         continue
     }
 
@@ -358,7 +437,7 @@ foreach ($spec in $Providers) {
     Write-Host "  embedding model: $(if ($embeddingModel) { $embeddingModel } else { '(none)' })"
     Write-Host "  chat model:      $(if ($chatModel) { $chatModel } else { '(none)' })"
 
-    $chatResult = [ordered]@{ supported = $false; comparable = $false; reason = $null }
+    $chatResult = New-CapabilityCell 'NOT RUN' $null
     if ([string]::IsNullOrWhiteSpace($chatModel)) {
         $chatResult.reason = 'no chat model advertised'
     } elseif ($chatModelOverrides.ContainsKey($name) -and $ids -notcontains $chatModel) {
@@ -370,6 +449,7 @@ foreach ($spec in $Providers) {
 
     $report.providers[$name] = [ordered]@{
         reachable = $true
+        discoveryState = 'DIAGNOSTIC'
         models = $ids
         embedding = (Measure-EmbeddingQuality -Name $name -BaseUrl $baseUrl -Headers $headers -Model $embeddingModel)
         chat = $chatResult
@@ -388,6 +468,17 @@ if ($chatTargets.Count -gt 0) {
     }
 }
 
+$report['coverageMatrix'] = @(
+    foreach ($name in $report.providers.Keys) {
+        $provider = $report.providers[$name]
+        foreach ($capability in @('streaming_chat', 'embedding_retrieval')) {
+            $cell = if ($capability -eq 'streaming_chat') { $provider.chat } else { $provider.embedding }
+            [pscustomobject]@{ provider = $name; capability = $capability
+                state = $cell.state; reason = $cell.reason }
+        }
+    }
+)
+
 $jsonPath = Join-Path $OutputDirectory 'competitor-benchmark.json'
 $report | ConvertTo-Json -Depth 14 | Set-Content -Path $jsonPath -Encoding UTF8
 
@@ -399,6 +490,13 @@ $null = $md.AppendLine("Machine: $($report.machine.os), $($report.machine.proces
 $null = $md.AppendLine("Chat identity label: $ChatModelIdentity (caller supplied; it is not proof of parity). The same prompt, optional system/developer instructions, tool-free request profile, sampling settings, reasoning effort and output limit are sent to every provider.")
 $null = $md.AppendLine("Parity manifest: $($report.chatBenchmark.parityManifestSource). Even a matching manifest is an operator attestation: the harness re-hashes listed artifact files but cannot independently prove which file a third-party provider loaded.")
 $null = $md.AppendLine('Chat providers are measured together with a rotating paired round-robin schedule. The first request is not a cold-load claim; model residency and cache state are not independently controlled. The model identity label does not prove identical weights, tokenizer, templates or provider-side runtime settings.')
+$null = $md.AppendLine()
+$null = $md.AppendLine('## Capability coverage (no competitive verdict)')
+$null = $md.AppendLine('| Provider | Capability | State |')
+$null = $md.AppendLine('|---|---|---|')
+foreach ($row in $report.coverageMatrix) {
+    $null = $md.AppendLine("| $($row.provider) | $($row.capability) | $($row.state) |")
+}
 $null = $md.AppendLine()
 $null = $md.AppendLine("## Embedding retrieval quality ($($report.corpusDocuments) documents, $($report.queries) paraphrased queries, top-$TopK)")
 $null = $md.AppendLine()
