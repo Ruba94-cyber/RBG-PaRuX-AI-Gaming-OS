@@ -83,4 +83,38 @@ public sealed class ChatImageCropGeometryTests
         string x, string y, string width, string height) =>
         Assert.Null(ChatImageCropGeometry.ResolveExact(4, 3, x, y, width, height));
 
+    [Fact]
+    public void Oval_inpaint_mask_and_composition_agree_and_never_touch_the_rectangle_corners()
+    {
+        const int width = 10, height = 10;
+        var area = new ChatImageCropBounds(2, 3, 6, 4);
+        byte[] source = Enumerable.Range(0, width * height * 4).Select(n => (byte)(n % 199)).ToArray();
+        byte[] modelOutput = Enumerable.Repeat((byte)240, source.Length).ToArray();
+        byte[] mask = ChatImageRegionPixels.BuildMask(width, height, area, oval: true);
+        byte[] result = ChatImageRegionPixels.Compose(source, width, height, modelOutput, width, height, area, oval: true);
+        int corner = (area.Y * width + area.X) * 4, centre = (4 * width + 4) * 4;
+        Assert.Equal(0, mask[corner]);
+        Assert.Equal(255, mask[centre]);
+        Assert.Equal(source[corner..(corner + 4)], result[corner..(corner + 4)]);
+        Assert.Equal(modelOutput[centre..(centre + 4)], result[centre..(centre + 4)]);
+
+        int changed = 0;
+        for (int i = 0; i < mask.Length; i += 4)
+        {
+            Assert.Equal(255, mask[i + 3]);
+            Assert.Equal(mask[i] == 255 ? modelOutput[i..(i + 4)] : source[i..(i + 4)], result[i..(i + 4)]);
+            if (mask[i] == 255) changed++;
+        }
+        Assert.InRange(changed, 1, area.Width * area.Height - 1);
+    }
+
+    [Fact]
+    public void Oval_selection_can_target_exactly_one_pixel()
+    {
+        var area = new ChatImageCropBounds(1, 2, 1, 1);
+        byte[] mask = ChatImageRegionPixels.BuildMask(8, 8, area, oval: true);
+        Assert.Equal(255, mask[(2 * 8 + 1) * 4]);
+        Assert.Equal(1, Enumerable.Range(0, 64).Count(pixel => mask[pixel * 4] == 255));
+    }
+
 }

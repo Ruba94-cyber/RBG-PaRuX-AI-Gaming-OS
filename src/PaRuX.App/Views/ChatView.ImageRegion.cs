@@ -18,7 +18,7 @@ namespace PaRuX.Views;
 public sealed partial class ChatView
 {
     private async Task EditChatImageRegionAsync(Conversation owner, ChatAttachment source, string sourcePath,
-        byte[] original, int width, int height, ChatImageCropBounds area)
+        byte[] original, int width, int height, ChatImageCropBounds area, bool oval)
     {
         ChatSession session = ChatSession.Current;
         bool Eligible() => XamlRoot != null && !GamingManager.Current.IsActive && session.CanEditChatMedia(owner, source, sourcePath);
@@ -68,7 +68,7 @@ public sealed partial class ChatView
             }
             if (!Eligible()) return;
             byte[] image = await EncodePreviewPngAsync(original, width, height);
-            byte[] mask = await EncodePreviewPngAsync(ChatImageRegionPixels.BuildMask(width, height, area), width, height);
+            byte[] mask = await EncodePreviewPngAsync(ChatImageRegionPixels.BuildMask(width, height, area, oval), width, height);
             cts.Token.ThrowIfCancellationRequested();
             if (!Eligible()) return;
             if (image.Length > 20 * 1024 * 1024 || mask.Length > 4 * 1024 * 1024)
@@ -101,7 +101,7 @@ public sealed partial class ChatView
             var pixels = await decoded.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                 new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
             byte[] composed = ChatImageRegionPixels.Compose(original, width, height, pixels.DetachPixelData(),
-                (int)decoded.PixelWidth, (int)decoded.PixelHeight, area);
+                (int)decoded.PixelWidth, (int)decoded.PixelHeight, area, oval);
             png = await EncodePreviewPngAsync(composed, width, height);
         }
         catch (OperationCanceledException)

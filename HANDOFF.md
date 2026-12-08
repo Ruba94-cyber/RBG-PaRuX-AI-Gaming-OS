@@ -1,3 +1,8 @@
+## 2026-12-08 — Add oval local edits to the Chat image selector
+
+- Choose an oval AI-edit selection using the same pointer or exact-pixel controls. The visible shape controls the generated mask and the final compositing predicate; decoded pixels outside it are copied from the original. Ordinary copy cropping remains rectangular, while an oval selection enables local edit only. All saves are separate reviewed copies.
+- Linux Release xUnit: 125 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Touched C# parsed cleanly. Native pointer controls, WIC and real installed inpaint generation remain NOT RUN.
+
 ## 2026-12-08 — Review explicitly picked local MP4s from normal Chat
 
 - The Chat composer can open a local MP4 in the existing range viewer without attaching or sending it. Mapped network drives and reparse paths are refused. Save uses the same explicit bounded-clip encoder and exact conversation guard; only the separately rendered copy enters the active non-incognito chat. Generated source actions keep their existing storage checks.

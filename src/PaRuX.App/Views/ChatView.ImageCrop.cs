@@ -80,7 +80,15 @@ public sealed partial class ChatView
                 Stroke = new SolidColorBrush(Microsoft.UI.Colors.Orange), StrokeThickness = 2,
                 IsHitTestVisible = false, Visibility = Visibility.Collapsed
             };
+            var ovalBorder = new Ellipse
+            {
+                Stroke = new SolidColorBrush(Microsoft.UI.Colors.Orange), StrokeThickness = 2,
+                IsHitTestVisible = false, Visibility = Visibility.Collapsed
+            };
             canvas.Children.Add(border);
+            canvas.Children.Add(ovalBorder);
+            var oval = new CheckBox { Content = T("Oval selection (AI edit only)", "Selezione ovale (solo modifica IA)") };
+            AutomationProperties.SetAutomationId(oval, "Chat_ImageCrop_Oval");
             var info = new TextBlock
             {
                 Text = T("Drag to choose a region. A new copy stays in this chat; the original is untouched.",
@@ -101,10 +109,12 @@ public sealed partial class ChatView
             var content = new StackPanel { Spacing = 8 };
             content.Children.Add(new Viewbox { MaxWidth = previewWidth, MaxHeight = previewHeight, Child = canvas });
             content.Children.Add(info);
+            if (ChatImageRegionPixels.Supports(width, height, new ChatImageCropBounds(0, 0, 1, 1)))
+                content.Children.Add(oval);
             content.Children.Add(exact);
             var dialog = new ContentDialog
             {
-                XamlRoot = XamlRoot, Title = T("Crop image", "Ritaglia immagine"),
+                XamlRoot = XamlRoot, Title = T("Select image area", "Seleziona un’area dell’immagine"),
                 Content = new ScrollViewer { Content = content, MaxHeight = 490 },
                 PrimaryButtonText = T("Save cropped copy", "Salva copia ritagliata"),
                 SecondaryButtonText = T("Local AI edit", "Modifica con IA locale"), IsSecondaryButtonEnabled = false,
@@ -120,6 +130,8 @@ public sealed partial class ChatView
                 {
                     if (!updatingFields && !pointerId.HasValue) Select(ReadFields());
                 };
+            oval.Checked += (_, _) => Select(selected);
+            oval.Unchecked += (_, _) => Select(selected);
             canvas.PointerPressed += (_, e) =>
             {
                 if (pointerId.HasValue || !canvas.CapturePointer(e.Pointer)) return;
@@ -153,10 +165,10 @@ public sealed partial class ChatView
             if (pointerId.HasValue || ReadFields() is not { } area || !session.CanEditChatMedia(owner, source, selectedPath)) return;
             if (choice == ContentDialogResult.Secondary)
             {
-                await EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area);
+                await EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area, oval.IsChecked == true);
                 return;
             }
-            if (choice != ContentDialogResult.Primary) return;
+            if (choice != ContentDialogResult.Primary || oval.IsChecked == true) return;
             byte[] crop = ChatImageCropGeometry.CopyBgra(original, width, height, area);
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())
@@ -200,8 +212,10 @@ public sealed partial class ChatView
             void Select(ChatImageCropBounds? area)
             {
                 selected = area;
-                border.Visibility = area.HasValue ? Visibility.Visible : Visibility.Collapsed;
-                dialog.IsPrimaryButtonEnabled = area.HasValue && !pointerId.HasValue;
+                bool useOval = oval.IsChecked == true;
+                border.Visibility = area.HasValue && !useOval ? Visibility.Visible : Visibility.Collapsed;
+                ovalBorder.Visibility = area.HasValue && useOval ? Visibility.Visible : Visibility.Collapsed;
+                dialog.IsPrimaryButtonEnabled = area.HasValue && !pointerId.HasValue && !useOval;
                 dialog.IsSecondaryButtonEnabled = area is { } region && !pointerId.HasValue
                     && ChatImageRegionPixels.Supports(width, height, region) && !GamingManager.Current.IsActive;
                 if (area is not { } rectangle)
@@ -209,10 +223,11 @@ public sealed partial class ChatView
                     info.Text = T("Choose an area inside the image.", "Seleziona un’area all’interno dell’immagine.");
                     return;
                 }
-                Canvas.SetLeft(border, rectangle.X * (double)previewWidth / width);
-                Canvas.SetTop(border, rectangle.Y * (double)previewHeight / height);
-                border.Width = rectangle.Width * (double)previewWidth / width;
-                border.Height = rectangle.Height * (double)previewHeight / height;
+                Shape outline = useOval ? ovalBorder : border;
+                Canvas.SetLeft(outline, rectangle.X * (double)previewWidth / width);
+                Canvas.SetTop(outline, rectangle.Y * (double)previewHeight / height);
+                outline.Width = rectangle.Width * (double)previewWidth / width;
+                outline.Height = rectangle.Height * (double)previewHeight / height;
                 info.Text = FormattableString.Invariant($"{rectangle.Width} × {rectangle.Height} px");
             }
         }
