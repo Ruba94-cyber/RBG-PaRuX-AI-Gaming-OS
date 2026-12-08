@@ -134,7 +134,9 @@ function Read-CorporateBoundManifest([IO.Stream]$PackageStream, [string]$ZipSha2
             throw 'The Corporate ZIP must contain one canonical manifest.'
         }
         $entry = $entries[0]
-        $limit = 64KB
+        # The manifest carries a SHA-256 inventory of every packaged file (about 240 KB for ~1,300 entries), so the read
+        # limit must cover that with room to grow while still refusing an unbounded entry.
+        $limit = 4MB
         if ($entry.Length -le 0 -or $entry.Length -gt $limit) {
             throw 'The Corporate ZIP manifest is empty or exceeds the acceptance read limit.'
         }

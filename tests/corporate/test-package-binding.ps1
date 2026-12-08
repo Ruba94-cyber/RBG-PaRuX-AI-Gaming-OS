@@ -92,10 +92,23 @@ try {
     $checked++
 } finally { $zip.Dispose() }
 
+# A real package manifest lists a SHA-256 for every file (~240 KB for ~1,300 entries); it must bind, not hit the limit.
+$inventory = (1..1400 | ForEach-Object { '{"path":"PaRuX-Corporate-Lite/app/file' + $_ + '.dll","sha256":"' + ('a' * 64) + '","bytes":12345}' }) -join ','
+$large = '{"sourceCommit":"' + $source + '","modelIncluded":false,"files":[' + $inventory + ']}'
+if ($large.Length -le 64KB) { throw 'The realistic manifest fixture must be larger than the old 64 KB limit.' }
+$zip = New-InertZip $large
+try {
+    $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    $identity = @{}
+    $read = Read-CorporateBoundManifest $zip $sha $source $identity
+    if ($read.sourceCommit -cne $source -or $identity.bindingStatus -cne 'PASS') { throw 'A full-inventory manifest must bind.' }
+    $checked++
+} finally { $zip.Dispose() }
+
 foreach ($case in @(
     @{ text = $manifest; copies = 0; error = 'canonical manifest' },
     @{ text = $manifest; copies = 2; error = 'canonical manifest' },
-    @{ text = (' ' * 65537); copies = 1; error = 'read limit' },
+    @{ text = (' ' * (4MB + 1)); copies = 1; error = 'read limit' },
     @{ text = "[$manifest]"; copies = 1; error = 'JSON object' },
     @{ text = '{"sourceCommit":"123"}'; copies = 1; error = 'valid full source commit' }
 )) {
