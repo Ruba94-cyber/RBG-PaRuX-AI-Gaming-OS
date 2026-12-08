@@ -775,6 +775,44 @@ public sealed class MediaDiscoveryTests : IDisposable
     private static MediaCatalogueResponse View(MediaCatalogue c, MediaHardware hw, params string[] installed) =>
         MediaCatalogueView.Build(c, hw, "test", "standard", new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase), _ => null, null, batchObservedUtc: Now);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Colliding_discoveries_never_silently_win_a_checkpoint_basename(bool sameFamily)
+    {
+        var first = Cand("x/first", "shared_bf16.safetensors", 90_000);
+        var conflicting = Cand(sameFamily ? first.RepoId : "y/second", "Shared_bf16.safetensors", 10);
+        conflicting.Path = "other/" + conflicting.FileName;
+        conflicting.Key = MediaDiscoveredCandidate.MakeKey(conflicting.RepoId, conflicting.Revision, conflicting.Path);
+        conflicting.Sha256 = Sha('8');
+        var untouched = Cand("x/first", "independent_bf16.safetensors", 20);
+
+        foreach (var rows in new[] { new[] { first, conflicting, untouched }, new[] { conflicting, untouched, first } })
+        {
+            MediaCatalogue merged = MergedFor(c => c.Candidates.AddRange(rows));
+            Assert.Null(merged.FindByFileName(first.FileName));
+            Assert.NotNull(merged.FindByFileName(untouched.FileName));
+            var offers = View(merged, Hw()).Capabilities.SelectMany(c => c.Entries).Where(v => v.Discovered);
+            Assert.Equal(untouched.FileName, Assert.Single(offers).FileName);
+        }
+
+        // The separate explicit search still offers exact source review, not a local basename match.
+        Assert.True(MediaDiscoveryEndpoints.SearchDto(first).Downloadable);
+        Assert.True(MediaDiscoveryEndpoints.SearchDto(conflicting).Downloadable);
+        Assert.NotEqual(MediaDiscoveryEndpoints.SearchDto(first).DownloadUrl, MediaDiscoveryEndpoints.SearchDto(conflicting).DownloadUrl);
+    }
+
+    [Fact]
+    public void Competing_revisions_for_the_same_source_path_are_not_resolved_by_popularity()
+    {
+        var old = Cand("x/first", "revisioned_bf16.safetensors", 90_000, rev: 'a');
+        var other = Cand("x/first", old.FileName, 10, rev: 'b');
+        other.Sha256 = Sha('8');
+        MediaCatalogue merged = MergedFor(c => c.Candidates.AddRange([old, other]));
+        Assert.Null(merged.FindByFileName(old.FileName));
+        Assert.DoesNotContain(View(merged, Hw()).Capabilities.SelectMany(c => c.Entries), v => v.Discovered);
+    }
+
     [Fact]
     public void Embedded_entries_win_over_a_discovered_one_with_the_same_file_or_path()
     {

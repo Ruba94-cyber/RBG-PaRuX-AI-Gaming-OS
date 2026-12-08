@@ -1,3 +1,8 @@
+## 2026-12-08 — Refuse ambiguous model names in the merged media catalogue
+
+- This commit (base `0d5994f`) checks all discovered rows before merging, including collisions within one family. Curated rows retain priority. Competing discovered basenames, source paths or variant IDs are not resolved by insertion order or popularity; local automatic lookup and catalogue offers cannot select an ambiguous row. The explicit discovery search still returns individual immutable source pins for review, and no existing model is moved or replaced.
+- Linux Release xUnit: 208 passed, 0 failed, 3 opt-in public checks NOT RUN in this pass; all 7 release-status contracts passed. Native Model Hub/Create and actual collision review or installed selection on the reference PC remain NOT RUN.
+
 ## 2026-12-08 — Keep media offers and dates on the same discovery snapshot
 
 - This commit (base `ed41166`) uses one catalogue snapshot for the media catalogue, discovery response and maintenance proposals. A retained discovery row remains visible and an existing local selection is unaffected, but a new offer requires a current observation, exact immutable revision and publisher SHA-256. Missing, stale or offline discovered offers expose no download URL. Rows from a later explicit search remain visible without borrowing the earlier full refresh offer. Curated entries and the direct explicit-search and download gates are unchanged.

@@ -94,22 +94,40 @@ internal sealed class MediaCatalogue
         _ => null
     };
 
-    /// <summary>This catalogue plus discovered families. Embedded (curated) entries always win: a discovered variant that names the
-    /// same checkpoint file, or the same repository path, as an embedded one is dropped.</summary>
+    /// <summary>This catalogue plus unambiguous discovered families. Curated names and publisher paths
+    /// take precedence. Different discovery rows cannot silently share a locally addressed checkpoint.</summary>
     internal MediaCatalogue WithDiscovered(IEnumerable<MediaCatalogueFamily> discovered)
     {
-        var files = new HashSet<string>(Families.SelectMany(f => f.Variants).Select(v => v.FileName), StringComparer.OrdinalIgnoreCase);
-        var paths = new HashSet<string>(Families.SelectMany(f => f.Variants).Where(v => v.Repository != null && v.Path != null)
-            .Select(v => v.Repository + "/" + v.Path), StringComparer.OrdinalIgnoreCase);
-        var ids = new HashSet<string>(Families.SelectMany(f => f.Variants).Select(v => v.Id), StringComparer.Ordinal);
+        static string? SourcePath(MediaCatalogueVariant variant) =>
+            variant.Repository != null && variant.Path != null ? variant.Repository + "/" + variant.Path : null;
+
+        var curated = Families.SelectMany(f => f.Variants).ToArray();
+        var curatedNames = curated.Select(v => v.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var curatedPaths = curated.Select(SourcePath).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var curatedIds = curated.Select(v => v.Id).ToHashSet(StringComparer.Ordinal);
+
+        var eligible = discovered.Where(family => Capabilities.Any(c => c.Id == family.Capability))
+            .Select(family => family with
+            {
+                Variants = family.Variants.Where(v => !curatedNames.Contains(v.FileName) && !curatedIds.Contains(v.Id)
+                    && (SourcePath(v) is not { } path || !curatedPaths.Contains(path))).ToArray()
+            }).ToArray();
+        var variants = eligible.SelectMany(f => f.Variants).ToArray();
+        // Count before merging: neither family order nor popularity proves which source owns
+        // a basename. Do not retain the first claim or conflate two different pinned offers.
+        static HashSet<string> Conflicts(IEnumerable<string> keys, StringComparer comparer) =>
+            keys.GroupBy(key => key, comparer).Where(group => group.Skip(1).Any()).Select(group => group.Key).ToHashSet(comparer);
+
+        var conflictingNames = Conflicts(variants.Select(v => v.FileName), StringComparer.OrdinalIgnoreCase);
+        var conflictingPaths = Conflicts(variants.Select(SourcePath).OfType<string>(), StringComparer.OrdinalIgnoreCase);
+        var conflictingIds = Conflicts(variants.Select(v => v.Id), StringComparer.Ordinal);
+
         var merged = new List<MediaCatalogueFamily>(Families);
-        foreach (MediaCatalogueFamily family in discovered)
+        foreach (MediaCatalogueFamily family in eligible)
         {
-            if (Capabilities.All(c => c.Id != family.Capability)) continue;
-            var keep = family.Variants.Where(v => !files.Contains(v.FileName)
-                && !(v.Repository != null && v.Path != null && paths.Contains(v.Repository + "/" + v.Path)) && ids.Add(v.Id)).ToList();
-            foreach (MediaCatalogueVariant v in keep) { files.Add(v.FileName); }
-            if (keep.Count > 0) merged.Add(family with { Variants = keep });
+            var keep = family.Variants.Where(v => !conflictingNames.Contains(v.FileName) && !conflictingIds.Contains(v.Id)
+                && (SourcePath(v) is not { } path || !conflictingPaths.Contains(path))).ToArray();
+            if (keep.Length > 0) merged.Add(family with { Variants = keep });
         }
         return new MediaCatalogue(Version, Capabilities, merged);
     }
