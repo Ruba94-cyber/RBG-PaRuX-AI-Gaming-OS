@@ -89,7 +89,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
 | Same-chat character stories | Ordered editable scenes, explicit image/video generation and durable exact clip provenance are implemented. Explicit sequential rendering fills up to three missing scenes per request and preserves verified clips; silent local assembly requires the verified offline encoder. Durable whole-story orchestration, narration and native evidence remain open |
 | Media catalogue | Create image/edit/video uses eligible discovered offers and displays the cache date; extend the dynamically discovered supported catalogue to the other media capabilities, assistant role and legacy entry points, and run native RTX proof |
-| Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V; resident diffusers session in production (BIC-13) |
+| Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V remain unverified; the resident Diffusers image benchmark now guards worker exit and GPU admission. A verified supported Diffusers video pipeline and production wiring are still missing (BIC-13) |
 | Tokens and code intelligence | Exact token count for MCP/non-llama providers (BIC-11); AST/LSP symbols (BIC-10) |
 | Model promotion | Coding/reasoning/tool-use quality suite (BIC-16, BIC-03) |
 | Support apps | XOutput/pad bridge stop with Console only when `stopWithConsole` is set per app |
@@ -126,7 +126,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-10 | P2 | PARTIAL | Incremental semantic indexing | AST/LSP symbols; 50k multi-language benchmark |
 | BIC-11 | P2 | PARTIAL | Tokenizer-bound cache identity, final prompt budget | Exact counting for non-llama providers |
 | BIC-12 | P2 | DONE | Native workbook formulas, editing, charts, validation | — |
-| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Extend guided discovery to remaining supported media and run native generation (image, video); Wan 14B/I2V or successor, resident diffusers, same-chat character story orchestration/narration and native assembly and clip checks, human quality review |
+| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Extend guided discovery to remaining supported media and run native generation (image, video); Wan 14B/I2V or successor, production resident Diffusers video (image benchmark lifecycle only), same-chat character story orchestration/narration and native assembly and clip checks, human quality review |
 | BIC-14 | P2 | DONE | Browser/mobile workflow coverage, paired-client acceptance | — |
 | BIC-15 | P2 | PARTIAL | Isolated backup pools, strict local inference, listener races | Use the prepared owner-only plan for positive control and elevated capture (section 2); record coverage limits before judging egress |
 | BIC-17 | P1 | DONE | Universal Local AI Gateway and one-click Claude Code/Codex/OpenCode integrations | — |

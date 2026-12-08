@@ -29,4 +29,124 @@ public sealed class ManagedDiffusersResidentProtocolTests
         Assert.Contains("local_files_only=True", source, StringComparison.Ordinal);
         Assert.Contains(ManagedDiffusersImageEngine.ModelRevision, source, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Protocol_reads_separate_complete_lines_and_rejects_unterminated_or_oversized_frames()
+    {
+        using var valid = new StringReader("first\r\nsecond\n");
+        Assert.Equal("first", await ManagedDiffusersResidentSession.ReadEventAsync(valid, default));
+        Assert.Equal("second", await ManagedDiffusersResidentSession.ReadEventAsync(valid, default));
+        using var truncated = new StringReader("incomplete");
+        await Assert.ThrowsAsync<IOException>(() => ManagedDiffusersResidentSession.ReadEventAsync(truncated, default));
+        using var oversized = new StringReader(new string('x', ManagedDiffusersResidentSession.MaximumReplyCharacters + 1));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ManagedDiffusersResidentSession.ReadEventAsync(oversized, default));
+    }
+
+    [Fact]
+    public async Task Shutdown_bounds_even_an_uncooperative_writer_and_confirms_exact_exit_after_kill()
+    {
+        using var writer = new UncooperativeWriter();
+        var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.True(await ManagedDiffusersResidentSession.StopAndConfirmAsync(
+            () => exited.Task.IsCompleted, _ => exited.Task, () => exited.TrySetResult(true), writer,
+            TimeSpan.FromMilliseconds(100)).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(await writer.Started.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        writer.Release.TrySetResult(true);
+    }
+
+    [Fact]
+    public async Task A_kill_request_without_confirmed_exit_is_not_considered_a_stop()
+    {
+        int kills = 0;
+        var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.False(await ManagedDiffusersResidentSession.StopAndConfirmAsync(
+            () => false, _ => exited.Task, () => Interlocked.Increment(ref kills), null,
+            TimeSpan.FromMilliseconds(100)).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, kills);
+        exited.TrySetResult(true);
+    }
+
+    [Fact]
+    public async Task Unconfirmed_stop_retains_exact_writer_and_refuses_new_gpu_admission()
+    {
+        var coordinator = new MediaExecutionCoordinator();
+        await using var exact = await coordinator.AcquireAsync("benchmark:diffusers-cold-warm", default);
+        await using var unrelated = await new MediaExecutionCoordinator().AcquireAsync(exact.Name, default);
+        Assert.Throws<InvalidOperationException>(() => coordinator.QuarantineMediaWriter(unrelated));
+        Task<MediaExecutionCoordinator.Lease> waiting = coordinator.AcquireTextAsync("queued text", default).AsTask();
+        coordinator.QuarantineMediaWriter(exact);
+        await exact.DisposeAsync();
+        Assert.Equal("benchmark:diffusers-cold-warm", coordinator.Snapshot().ActiveOwner);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => { await waiting.WaitAsync(TimeSpan.FromSeconds(5)); });
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => { await coordinator.AcquireAsync("new media", default); });
+        Assert.False(coordinator.TryAcquireMaintenance("maintenance", out _));
+    }
+
+    [Fact]
+    public async Task Quarantine_recovers_only_after_exact_worker_exit_and_protocol_drain()
+    {
+        var coordinator = new MediaExecutionCoordinator();
+        await using var exact = await coordinator.AcquireAsync("benchmark:diffusers-cold-warm", default);
+        await using var sameLabel = await new MediaExecutionCoordinator().AcquireAsync(exact.Name, default);
+        coordinator.QuarantineMediaWriter(exact);
+        await exact.DisposeAsync();
+        Assert.False(coordinator.RecoverQuarantinedMediaWriter(sameLabel));
+
+        var exitSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var requestGate = new SemaphoreSlim(0, 1);
+        bool expectedProcessExited = false;
+        int recoveries = 0;
+        Task recovery = ManagedDiffusersResidentSession.RecoverAfterExitAndDrainAsync(
+            () => exitSignal.Task, requestGate, () => expectedProcessExited,
+            () =>
+            {
+                Assert.True(coordinator.RecoverQuarantinedMediaWriter(exact));
+                Interlocked.Increment(ref recoveries);
+            });
+        Assert.False(recovery.IsCompleted);
+        Assert.NotNull(coordinator.Snapshot().ActiveOwner);
+
+        expectedProcessExited = true;
+        exitSignal.TrySetResult(true);
+        Assert.False(recovery.IsCompleted);
+        Assert.False(coordinator.TryAcquireMaintenance("while draining", out _));
+
+        requestGate.Release();
+        await recovery.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, recoveries);
+        Assert.Null(coordinator.Snapshot().ActiveOwner);
+        Assert.False(coordinator.RecoverQuarantinedMediaWriter(exact));
+        await using var next = await coordinator.AcquireAsync("next writer", default);
+        Assert.Equal("next writer", coordinator.Snapshot().ActiveOwner);
+    }
+
+    [Fact]
+    public async Task Wrong_process_exit_never_clears_quarantine_and_recovery_does_not_dispose_live_owner()
+    {
+        var coordinator = new MediaExecutionCoordinator();
+        await using var exact = await coordinator.AcquireAsync("benchmark:diffusers-cold-warm", default);
+        coordinator.QuarantineMediaWriter(exact);
+        using var requestGate = new SemaphoreSlim(1, 1);
+        bool attemptedRelease = false;
+        await ManagedDiffusersResidentSession.RecoverAfterExitAndDrainAsync(
+            () => Task.CompletedTask, requestGate, () => false, () => attemptedRelease = true);
+        Assert.False(attemptedRelease);
+        Assert.NotNull(coordinator.Snapshot().ActiveOwner);
+        Assert.True(coordinator.RecoverQuarantinedMediaWriter(exact));
+        Assert.NotNull(coordinator.Snapshot().ActiveOwner);
+        await exact.DisposeAsync();
+        Assert.Null(coordinator.Snapshot().ActiveOwner);
+    }
+
+    private sealed class UncooperativeWriter : StringWriter
+    {
+        internal readonly TaskCompletionSource<bool> Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<bool> Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override Task WriteLineAsync(ReadOnlyMemory<char> buffer, CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult(true);
+            return Release.Task;
+        }
+    }
 }

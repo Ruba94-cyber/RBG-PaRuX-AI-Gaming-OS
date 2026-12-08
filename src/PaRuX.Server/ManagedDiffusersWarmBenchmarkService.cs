@@ -65,7 +65,7 @@ public sealed class ManagedDiffusersWarmBenchmarkService
                 coldAsset.Base64Data = string.Empty;
 
                 await using ManagedDiffusersResidentSession resident = await ManagedDiffusersResidentSession
-                    .StartAsync(_runtime, linked.Token).ConfigureAwait(false);
+                    .StartAsync(_runtime, mediaLease, linked.Token).ConfigureAwait(false);
 
                 result = new ManagedDiffusersWarmBenchmarkResult
                 {

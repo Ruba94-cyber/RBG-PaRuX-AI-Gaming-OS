@@ -19,15 +19,23 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
     private static readonly TimeSpan ReadyTimeout = TimeSpan.FromMinutes(8);
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(5);
 
+    internal const int MaximumCommandCharacters = 64 * 1024;
+    internal const int MaximumReplyCharacters = 16 * 1024;
+    private static readonly TimeSpan RenderTimeout = TimeSpan.FromMinutes(25);
+
     private readonly LocalRuntimeService _runtime;
+    private readonly MediaExecutionCoordinator.Lease _mediaLease;
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly object _disposeGate = new();
+    private Task? _disposeTask;
     private readonly SemaphoreSlim _requestGate = new(1, 1);
     private Process? _process;
     private StreamWriter? _stdin;
     private StreamReader? _stdout;
-    private Task<string>? _stderrDrain;
     private CancellationTokenRegistration _gamingRegistration;
     private bool _ownsSessionGate;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private int _abortRequested;
 
     private static string Root => Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "media-diffusers-zimage");
     private static string VenvRoot => Path.Combine(Root, "venv");
@@ -35,21 +43,26 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
     private static string WorkerPath => Path.Combine(Root, "resident-worker.py");
     private static string OutputRoot => Path.Combine(PaRuXDataRoot.Path, "media", "diffusers-zimage");
 
-    private ManagedDiffusersResidentSession(LocalRuntimeService runtime) => _runtime = runtime;
+    private ManagedDiffusersResidentSession(LocalRuntimeService runtime, MediaExecutionCoordinator.Lease mediaLease)
+    {
+        _runtime = runtime;
+        _mediaLease = mediaLease;
+    }
 
     public long LoadMilliseconds { get; private set; }
     public long LoadAllocatedBytes { get; private set; }
     public long LoadReservedBytes { get; private set; }
-    public bool IsResident => !_disposed && _process is { HasExited: false } && _stdin != null && _stdout != null;
+    public bool IsResident => !_disposed && Volatile.Read(ref _abortRequested) == 0 && _process is { HasExited: false } && _stdin != null && _stdout != null;
 
     public static async Task<ManagedDiffusersResidentSession> StartAsync(
         LocalRuntimeService runtime,
+        MediaExecutionCoordinator.Lease mediaLease,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         if (runtime.GamingMode)
             throw new InvalidOperationException("Gaming Mode is active, so a resident media worker cannot start.");
-        if (MediaExecutionCoordinator.Current.Snapshot().ActiveOwner == null)
+        if (!MediaExecutionCoordinator.Current.IsCurrentMediaWriter(mediaLease, "benchmark:diffusers-cold-warm"))
             throw new InvalidOperationException("A resident media worker requires an active exclusive media lease.");
 
         ManagedMediaEngineStatus installed = new ManagedDiffusersImageEngine(runtime).GetStatus();
@@ -57,7 +70,7 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
             throw new InvalidOperationException(installed.Detail ?? "The managed Diffusers engine is not installed.");
 
         await SessionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var session = new ManagedDiffusersResidentSession(runtime) { _ownsSessionGate = true };
+        var session = new ManagedDiffusersResidentSession(runtime, mediaLease) { _ownsSessionGate = true };
         try
         {
             await session.StartWorkerAsync(cancellationToken).ConfigureAwait(false);
@@ -79,6 +92,8 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         if (!string.Equals((request.Type ?? string.Empty).Trim(), "image", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The resident Diffusers worker supports text-to-image jobs only.");
         if (string.IsNullOrWhiteSpace(request.Prompt)) throw new InvalidDataException("A media prompt is required.");
+        if (request.Prompt.Length > MaximumCommandCharacters)
+            throw new InvalidDataException("The resident Diffusers prompt exceeds the command limit.");
 
         await _requestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -99,7 +114,8 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
             Directory.CreateDirectory(OutputRoot);
 
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken, _runtime.GamingCancellationToken);
+                cancellationToken, _runtime.GamingCancellationToken, _stopping.Token);
+            linked.CancelAfter(RenderTimeout);
             try
             {
                 string command = JsonSerializer.Serialize(new
@@ -114,10 +130,9 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
                     seed,
                     output = outputPath
                 });
-                await _stdin.WriteLineAsync(command.AsMemory(), linked.Token).ConfigureAwait(false);
-                await _stdin.FlushAsync(linked.Token).ConfigureAwait(false);
+                await WriteCommandAsync(_stdin, command, linked.Token).ConfigureAwait(false);
 
-                string line = await ReadLineOrFailAsync(_stdout, linked.Token).ConfigureAwait(false);
+                string line = await ReadEventAsync(_stdout, linked.Token).ConfigureAwait(false);
                 using JsonDocument document = JsonDocument.Parse(line);
                 JsonElement root = document.RootElement;
                 string eventId = root.TryGetProperty("id", out JsonElement idElement)
@@ -155,6 +170,7 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
                     Height = actualHeight,
                     Steps = steps
                 };
+                linked.Token.ThrowIfCancellationRequested();
                 return new ResidentRenderResult(
                     asset,
                     GetInt64(root, "generationMilliseconds"),
@@ -213,11 +229,15 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
             process.Dispose();
             throw new InvalidOperationException("Could not start the resident PaRuX Diffusers worker.");
         }
-        ChildProcessJob.Assign(process);
         _process = process;
+        if (OperatingSystem.IsWindows() && !ChildProcessJob.Assign(process))
+        {
+            AbortWorker();
+            throw new InvalidOperationException("The resident Diffusers worker could not be bound to the Windows process job.");
+        }
         _stdin = process.StandardInput;
         _stdout = process.StandardOutput;
-        _stderrDrain = process.StandardError.ReadToEndAsync(cancellationToken);
+        _ = DrainErrorsAsync(process.StandardError.BaseStream);
         _gamingRegistration = _runtime.GamingCancellationToken.Register(
             static state => ((ManagedDiffusersResidentSession)state!).AbortWorker(), this);
 
@@ -226,7 +246,7 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         readyCts.CancelAfter(ReadyTimeout);
         try
         {
-            string line = await ReadLineOrFailAsync(_stdout, readyCts.Token).ConfigureAwait(false);
+            string line = await ReadEventAsync(_stdout, readyCts.Token).ConfigureAwait(false);
             using JsonDocument document = JsonDocument.Parse(line);
             JsonElement root = document.RootElement;
             string type = root.TryGetProperty("type", out JsonElement typeElement)
@@ -253,38 +273,85 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _gamingRegistration.Dispose();
+        lock (_disposeGate)
+            return new ValueTask(_disposeTask ??= DisposeWorkerAsync());
+    }
 
-        Process? process = _process;
-        StreamWriter? input = _stdin;
+    private async Task DisposeWorkerAsync()
+    {
+        _disposed = true;
+        _stopping.Cancel();
+        using var drainCts = new CancellationTokenSource(ShutdownTimeout);
+        try { await _requestGate.WaitAsync(drainCts.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException)
+        {
+            AbortWorker();
+            throw QuarantineWorker();
+        }
+
+        try
+        {
+            Process? process = _process;
+            if (process != null && !await StopAndConfirmAsync(
+                () => process.HasExited, process.WaitForExitAsync, () => process.Kill(entireProcessTree: true),
+                Volatile.Read(ref _abortRequested) == 0 ? _stdin : null, ShutdownTimeout).ConfigureAwait(false))
+                throw QuarantineWorker();
+
+            FinishStoppedWorker(process);
+        }
+        finally { _requestGate.Release(); }
+    }
+
+    private InvalidOperationException QuarantineWorker()
+    {
+        MediaExecutionCoordinator.Current.QuarantineMediaWriter(_mediaLease);
+        Process? attributed = _process;
+        if (attributed != null)
+            _ = RecoverWhenStoppedAsync(attributed);
+        return new InvalidOperationException("The resident Diffusers worker could not be confirmed stopped; GPU execution remains blocked.");
+    }
+
+    private async Task RecoverWhenStoppedAsync(Process attributed)
+    {
+        try
+        {
+            // Keep the original Process object. Never re-open a PID, which may
+            // have been recycled. This background wait may stay pending and
+            // makes no new termination attempt or GPU acquisition.
+            await RecoverAfterExitAndDrainAsync(
+                () => attributed.WaitForExitAsync(),
+                _requestGate,
+                () => ReferenceEquals(_process, attributed) && attributed.HasExited,
+                () =>
+                {
+                    FinishStoppedWorker(attributed);
+                    MediaExecutionCoordinator.Current.RecoverQuarantinedMediaWriter(_mediaLease);
+                }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsShutdownFailure(ex)) { /* remains quarantined */ }
+    }
+
+    internal static async Task RecoverAfterExitAndDrainAsync(
+        Func<Task> waitForExit, SemaphoreSlim requestGate, Func<bool> confirmedOwnedExit, Action recover)
+    {
+        await waitForExit().ConfigureAwait(false);
+        await requestGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (confirmedOwnedExit()) recover();
+        }
+        finally { requestGate.Release(); }
+    }
+
+    private void FinishStoppedWorker(Process? process)
+    {
+        _gamingRegistration.Dispose();
+        process?.Dispose();
+        _process = null;
         _stdin = null;
         _stdout = null;
-        if (process is { HasExited: false })
-        {
-            try
-            {
-                if (input != null)
-                {
-                    string shutdown = JsonSerializer.Serialize(new { apiVersion = WorkerVersion, op = "shutdown" });
-                    await input.WriteLineAsync(shutdown).ConfigureAwait(false);
-                    await input.FlushAsync().ConfigureAwait(false);
-                }
-                using var shutdownCts = new CancellationTokenSource(ShutdownTimeout);
-                await process.WaitForExitAsync(shutdownCts.Token).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidOperationException or ObjectDisposedException)
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-            }
-        }
-        try { process?.Dispose(); } catch { }
-        _process = null;
-        _stderrDrain = null;
-        _requestGate.Dispose();
         if (_ownsSessionGate)
         {
             _ownsSessionGate = false;
@@ -292,23 +359,91 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         }
     }
 
-    private void AbortWorker()
+    internal static async Task<bool> StopAndConfirmAsync(
+        Func<bool> hasExited, Func<CancellationToken, Task> waitForExit, Action kill, TextWriter? writer, TimeSpan timeout)
     {
-        Process? process = _process;
-        if (process is null) return;
+        using var shutdown = new CancellationTokenSource(timeout);
         try
         {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            if (hasExited()) return true;
+            if (writer != null)
+            {
+                string command = JsonSerializer.Serialize(new { apiVersion = WorkerVersion, op = "shutdown" });
+                await WriteCommandAsync(writer, command, shutdown.Token).ConfigureAwait(false);
+            }
+            await waitForExit(shutdown.Token).WaitAsync(shutdown.Token).ConfigureAwait(false);
+            return hasExited();
         }
-        catch { }
+        catch (Exception ex) when (IsShutdownFailure(ex)) { }
+
+        using var confirmation = new CancellationTokenSource(timeout);
+        try
+        {
+            if (!hasExited())
+            {
+                // A failed termination request is not an exit signal. The independent
+                // confirmation deadline applies even when process inspection stalls.
+                await Task.Run(kill)
+                    .WaitAsync(confirmation.Token).ConfigureAwait(false);
+            }
+            await waitForExit(confirmation.Token).WaitAsync(confirmation.Token).ConfigureAwait(false);
+            return hasExited();
+        }
+        catch (Exception ex) when (IsShutdownFailure(ex))
+        {
+            try { return hasExited(); }
+            catch (Exception check) when (IsShutdownFailure(check)) { return false; }
+        }
     }
 
-    private async Task<string> ReadLineOrFailAsync(StreamReader reader, CancellationToken cancellationToken)
+    private static bool IsShutdownFailure(Exception ex) =>
+        ex is OperationCanceledException or IOException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or AggregateException or NotSupportedException;
+
+    private void AbortWorker()
     {
-        string? line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-        if (line != null) return line;
-        string stderr = _stderrDrain is { IsCompletedSuccessfully: true } ? _stderrDrain.Result : string.Empty;
-        throw new IOException("Resident Diffusers worker exited before completing the protocol event. " + Trim(stderr, 800));
+        if (Interlocked.Exchange(ref _abortRequested, 1) != 0) return;
+        Process? process = _process;
+        if (process is null) return;
+        // Gaming callbacks and request cancellation must not wait on process APIs.
+        // Disposal independently verifies the same child exited.
+        _ = Task.Run(() =>
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (Exception ex) when (IsShutdownFailure(ex)) { }
+        });
+    }
+
+    internal static async Task<string> ReadEventAsync(TextReader reader, CancellationToken cancellationToken)
+    {
+        var line = new StringBuilder();
+        var character = new char[1];
+        while (true)
+        {
+            int read = await reader.ReadAsync(character.AsMemory(), cancellationToken).AsTask()
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (read == 0) throw new IOException("The resident Diffusers worker closed an incomplete protocol event.");
+            if (character[0] == '\n') return line.ToString().TrimEnd('\r');
+            if (line.Length == MaximumReplyCharacters)
+                throw new InvalidDataException("The resident Diffusers worker exceeded the protocol event limit.");
+            line.Append(character[0]);
+        }
+    }
+
+    internal static async Task WriteCommandAsync(TextWriter writer, string command, CancellationToken cancellationToken)
+    {
+        if (command.Length > MaximumCommandCharacters)
+            throw new InvalidDataException("The resident Diffusers command exceeds the protocol limit.");
+        await writer.WriteLineAsync(command.AsMemory(), cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
+        await writer.FlushAsync(cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task DrainErrorsAsync(Stream stderr)
+    {
+        // Drain the pipe to prevent deadlock, without accumulating unbounded logs
+        // or returning worker stderr (which may contain private paths) over HTTP.
+        try { await stderr.CopyToAsync(Stream.Null).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
     }
 
     private void ThrowIfDisposed()

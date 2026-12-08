@@ -1,3 +1,8 @@
+## 2026-12-08 — Bound resident Diffusers benchmark I/O and worker recovery
+
+- This commit (base `e6d291e1`) hardens the existing image-only warm benchmark. On Windows the launched worker must bind to its Job Object before processing requests. Commands, responses, cancellation and shutdown are bounded. The exact GPU writer remains quarantined after uncertain exit; only exit of the original owned worker and drain of its request may restore admission. The image benchmark does not become a production video engine.
+- Linux Release xUnit after the exit-recovery fix: 62 passed, 0 failed, 0 skipped (worker protocol and simulated process state, exact-lease recovery, coordinator, video family contracts and plan). Actual native worker startup, Job Object lifecycle, GPU/video, Wan 14B beyond its current limits and a verified installed resident Diffusers video pipeline remain NOT RUN.
+
 ## 2026-12-08 — Recognize narrow printable follow-ups in normal Chat
 
 - This commit (base `1f9def98`) accepts an exact taller or explicitly centered-bore instruction against the immediately preceding, uniquely owned and revisionable STL in the same conversation. It uses the existing typed, create-only recipe, never infers an artifact from another turn/chat or overwrites it. A narrow positionless hole request adds a local clarification and makes no model or Core call; unsupported geometry and broader placement stay unresolved.

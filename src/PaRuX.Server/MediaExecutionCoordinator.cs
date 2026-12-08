@@ -78,6 +78,8 @@ public sealed class MediaExecutionCoordinator
 
     private readonly object _gate = new();
     private Lease? _activeMediaLease;
+    private bool _mediaQuarantined;
+    private bool _quarantinedOwnerReleased;
     private DateTime? _activeMediaSinceUtc;
     private int _waitingMedia;
     private int _activeText;
@@ -103,6 +105,7 @@ public sealed class MediaExecutionCoordinator
         lock (_gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            ThrowIfMediaQuarantined();
             parked = ParkReader(scope);
             _waitingMedia++;
             SignalStateChangedUnderLock();
@@ -118,6 +121,7 @@ public sealed class MediaExecutionCoordinator
                 lock (_gate)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    ThrowIfMediaQuarantined();
                     if (_activeMediaLease == null && _activeText == 0)
                     {
                         var lease = new Lease(this, normalized, LeaseKind.Media, scope, parked);
@@ -184,6 +188,7 @@ public sealed class MediaExecutionCoordinator
             lock (_gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                ThrowIfMediaQuarantined();
                 if (_activeMediaLease == null && _waitingMedia == 0)
                 {
                     _activeText++;
@@ -204,6 +209,7 @@ public sealed class MediaExecutionCoordinator
         lock (_gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            ThrowIfMediaQuarantined();
             if (_activeMediaLease == null && _waitingMedia == 0) return;
             parked = ParkReader(scope);
             SignalStateChangedUnderLock();
@@ -216,6 +222,7 @@ public sealed class MediaExecutionCoordinator
                 lock (_gate)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    ThrowIfMediaQuarantined();
                     if (_activeMediaLease == null && _waitingMedia == 0)
                     {
                         RestoreReader(scope, parked);
@@ -257,6 +264,43 @@ public sealed class MediaExecutionCoordinator
                 && lease.Name.StartsWith(ownerPrefix, StringComparison.Ordinal);
     }
 
+    // A worker whose exit cannot be confirmed may still own the GPU. Keep the exact
+    // writer reservation until the session independently confirms exit and protocol drain.
+    internal void QuarantineMediaWriter(Lease lease)
+    {
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_activeMediaLease, lease))
+                throw new InvalidOperationException("The resident worker does not own the active GPU lease.");
+            _mediaQuarantined = true;
+            SignalStateChangedUnderLock();
+        }
+    }
+
+    internal bool RecoverQuarantinedMediaWriter(Lease lease)
+    {
+        bool completeDeferredRelease;
+        lock (_gate)
+        {
+            if (!_mediaQuarantined || !ReferenceEquals(_activeMediaLease, lease)) return false;
+            _mediaQuarantined = false;
+            completeDeferredRelease = _quarantinedOwnerReleased;
+            _quarantinedOwnerReleased = false;
+            SignalStateChangedUnderLock();
+        }
+
+        // If the original scope already disposed, complete the same release; a
+        // live scope still owns its writer and remains responsible for disposal.
+        if (completeDeferredRelease) lease.CompleteDeferredRelease(this);
+        return true;
+    }
+
+    private void ThrowIfMediaQuarantined()
+    {
+        if (_mediaQuarantined)
+            throw new InvalidOperationException("GPU execution is blocked because a resident media worker could not be confirmed stopped. Close PaRuX and verify the worker has exited before restarting.");
+    }
+
     private void Release(Lease lease, ContextScope? scope, int parked)
     {
         bool mediaReleased = false;
@@ -271,6 +315,11 @@ public sealed class MediaExecutionCoordinator
             if (lease.Kind == LeaseKind.Media)
             {
                 if (!ReferenceEquals(_activeMediaLease, lease)) return;
+                if (_mediaQuarantined)
+                {
+                    _quarantinedOwnerReleased = true;
+                    return;
+                }
                 _activeMediaLease = null;
                 _activeMediaSinceUtc = null;
                 RestoreReader(scope, parked);
@@ -330,6 +379,9 @@ public sealed class MediaExecutionCoordinator
         internal MediaExecutionCoordinator? Coordinator => Volatile.Read(ref _owner);
         internal string Name => _name;
         internal LeaseKind Kind => _kind;
+
+        internal void CompleteDeferredRelease(MediaExecutionCoordinator coordinator) =>
+            coordinator.Release(this, _scope, _parked);
 
         public void Dispose()
         {
