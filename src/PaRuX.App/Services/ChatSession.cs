@@ -620,6 +620,17 @@ namespace PaRuX.Services
                 RecordStoryNotice(StoryHelp(), error: true);
                 return;
             }
+            if (command.Operation == "narration")
+            {
+                RecordStoryNotice(T("Use /character story narration N from the main desktop chat to choose a local WAV.",
+                    "Usa /character story narration N dalla chat desktop principale per scegliere un WAV locale."), error: true);
+                return;
+            }
+            if (command.Operation == "narration-clear")
+            {
+                ClearStoryNarration(command.Number);
+                return;
+            }
             if (command.Operation == "scene")
             {
                 if (board.Scenes.Count >= ChatCharacterReferencePolicy.MaximumScenes)
@@ -659,7 +670,10 @@ namespace PaRuX.Services
                         ChatMediaJobReconciler.Cancelled => T("clip cancelled", "clip annullata"),
                         _ => T("clip needed", "clip da creare")
                     };
-                    lines.Add($"{i + 1}. {scene.Title} ({imageStatus}, {clipStatus})" +
+                    var narrationTarget = ChatCharacterReferencePolicy.MakeNarrationTarget(Conversation, i + 1);
+                    string narrationStatus = narrationTarget != null && ChatCharacterReferencePolicy.ActiveNarration(Conversation, narrationTarget) != null
+                        ? T(", narration attached", ", narrazione associata") : string.Empty;
+                    lines.Add($"{i + 1}. {scene.Title} ({imageStatus}, {clipStatus}{narrationStatus})" +
                         $"\n   {T("Still", "Immagine")}: {scene.Still}\n   {T("Motion", "Movimento")}: {scene.Motion}");
                 }
                 if (board.Scenes.Count == 0) lines.Add(StoryHelp());
@@ -1003,8 +1017,8 @@ namespace PaRuX.Services
         }
 
         private static string StoryHelp() => T(
-            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render to fill missing scenes sequentially in PaRuX-managed storage, up to three per run. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story edit N with the same three scene fields or /character story move N M to change its position. A new storyboard replaces the active one.",
-            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare in sequenza le scene mancanti nelle cartelle gestite da PaRuX, fino a tre per volta. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena. Un nuovo storyboard sostituisce quello attivo.");
+            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render to fill missing scenes sequentially in PaRuX-managed storage, up to three per run. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV for preview (not exported). Use /character story edit N with the same three scene fields or /character story move N M to change its position. A new storyboard replaces the active one.",
+            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare in sequenza le scene mancanti nelle cartelle gestite da PaRuX, fino a tre per volta. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale da ascoltare (non esportato). Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena. Un nuovo storyboard sostituisce quello attivo.");
 
         private void RecordStoryNotice(string text, bool error = false)
         {

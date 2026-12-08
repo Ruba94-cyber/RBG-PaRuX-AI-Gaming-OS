@@ -419,6 +419,7 @@ namespace PaRuX.Views
         {
             _dispatcher.TryEnqueue(() =>
             {
+                if (_activeNarrationPlayback != null) StopReadAloud();
                 _lastChatModelRoute = null;
                 RefreshSimpleModeAnsweringModel();
                 ToolTipService.SetToolTip(
@@ -445,6 +446,7 @@ namespace PaRuX.Views
                 // Regenerate raises ConversationChanged and immediately adds its replacement.
                 // If the queued rebuild already observed that replacement, appending it again
                 // creates a second orphaned thinking row. Keep one visual per message instance.
+                StopStaleStoryNarration();
                 if (_contentPanels.ContainsKey(message)) return;
                 EmptyState.Visibility = Visibility.Collapsed;
                 AppendMessageElement(message, true);
@@ -1379,6 +1381,8 @@ namespace PaRuX.Views
 
         private FrameworkElement BuildAssistantActions(ChatMessage message, MessageVisuals visuals)
         {
+            if (message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryNarration)
+                return BuildStoryNarrationActions(message);
             var actions = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -2663,7 +2667,12 @@ namespace PaRuX.Views
             try { _readAloudCts?.Cancel(); } catch { }
             _readAloudCts = null;
             _wavPlayer.Stop();
-            if (_readAloudButton != null) SetReadAloudButtonState(_readAloudButton, active: false);
+            if (_readAloudButton != null)
+            {
+                if (_activeNarrationPlayback != null) SetStoryNarrationButtonState(_readAloudButton, active: false);
+                else SetReadAloudButtonState(_readAloudButton, active: false);
+            }
+            _activeNarrationPlayback = null;
             _readAloudButton = null;
         }
 
@@ -3032,6 +3041,7 @@ namespace PaRuX.Views
                 return;
             }
             if (ChatSession.Current.IsBusy || _isSwitchingProfile) return;
+            if (TryStartStoryNarrationPicker(text)) return;
             if (_pendingAttachments.Count == 0
                 && ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal) is { Action: ChatCharacterReferencePolicy.Story } story
                 && ChatCharacterReferencePolicy.ParseStoryCommand(story.Prompt).Operation == "runtime")

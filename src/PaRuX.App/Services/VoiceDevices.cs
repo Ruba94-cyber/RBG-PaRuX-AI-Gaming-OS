@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.Media.Capture;
 using Windows.Media.MediaProperties;
@@ -144,17 +145,27 @@ namespace PaRuX.Services
 
         public bool IsPlaying => _player != null;
 
-        public async Task PlayAsync(byte[] wav)
+        public Task PlayAsync(byte[] wav) => PlayVerifiedAsync(wav, CancellationToken.None);
+
+        internal async Task PlayVerifiedAsync(byte[] wav, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             Stop();
             var stream = new InMemoryRandomAccessStream();
-            using (var writer = new DataWriter(stream))
+            try
             {
+                using var writer = new DataWriter(stream);
                 writer.WriteBytes(wav);
                 await writer.StoreAsync();
                 writer.DetachStream();
+                ct.ThrowIfCancellationRequested();
+                stream.Seek(0);
             }
-            stream.Seek(0);
+            catch
+            {
+                stream.Dispose();
+                throw;
+            }
             var player = new MediaPlayer { Source = MediaSource.CreateFromStream(stream, "audio/wav") };
             _stream = stream;
             _player = player;

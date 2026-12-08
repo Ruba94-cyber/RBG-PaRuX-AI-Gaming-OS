@@ -1,0 +1,311 @@
+using System;
+using System.Buffers.Binary;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+using System.Security.Cryptography;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
+using System.Threading.Tasks;
+using PaRuX.Models;
+
+namespace PaRuX.Services;
+
+internal static class StoryNarrationWav
+{
+    internal const int MaximumSeconds = 20;
+    internal const int MaximumBytes = 4 * 1024 * 1024;
+    private const FileAttributes RecallAttributes = (FileAttributes)0x00440000; // RECALL_ON_OPEN or RECALL_ON_DATA_ACCESS
+    private const int MinimumBytes = 46; // RIFF, PCM format, data, at least one signed 16-bit sample
+    private static StringComparison PathComparison => OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    internal sealed record Audio(byte[] Bytes, int Frames, int Rate, int Channels)
+    {
+        internal double DurationSeconds => (double)Frames / Rate;
+        internal StoryNarrationReceipt Receipt(string id) =>
+            new(id, Convert.ToHexString(SHA256.HashData(Bytes)), Bytes.Length, Frames, Rate, Channels);
+    }
+
+    /// <summary>Reads strict little-endian 16-bit integer PCM; emits only canonical format+sample bytes.</summary>
+    internal static Audio Parse(ReadOnlySpan<byte> wav)
+    {
+        if (wav.Length is < MinimumBytes or > MaximumBytes || !wav[..4].SequenceEqual("RIFF"u8)
+            || !wav.Slice(8, 4).SequenceEqual("WAVE"u8) || U32(wav, 4) != wav.Length - 8)
+            throw Invalid();
+
+        int rate = 0, channels = 0, alignment = 0, data = 0, dataBytes = 0, chunks = 0;
+        for (int position = 12; position < wav.Length;)
+        {
+            if (++chunks > 16 || wav.Length - position < 8) throw Invalid();
+            ReadOnlySpan<byte> tag = wav.Slice(position, 4);
+            uint size = U32(wav, position + 4);
+            int start = position + 8;
+            long next = (long)start + size + (size & 1);
+            if (next > wav.Length || ((size & 1) != 0 && wav[(int)next - 1] != 0)) throw Invalid();
+
+            if (tag.SequenceEqual("fmt "u8))
+            {
+                if (size != 16 || rate != 0 || data != 0 || U16(wav, start) != 1 || U16(wav, start + 14) != 16)
+                    throw Invalid();
+                channels = U16(wav, start + 2);
+                uint hz = U32(wav, start + 4);
+                if (channels is < 1 or > 2 || hz is not (16_000 or 24_000 or 44_100 or 48_000)) throw Invalid();
+                rate = (int)hz;
+                alignment = channels * 2;
+                if (U16(wav, start + 12) != alignment || U32(wav, start + 8) != rate * alignment) throw Invalid();
+            }
+            else if (tag.SequenceEqual("data"u8))
+            {
+                if (data != 0 || rate == 0 || size == 0 || size % alignment != 0
+                    || size / alignment > rate * MaximumSeconds) throw Invalid();
+                data = start;
+                dataBytes = (int)size;
+            }
+            else if (!(tag.SequenceEqual("JUNK"u8) || tag.SequenceEqual("PAD "u8)
+                || (tag.SequenceEqual("LIST"u8) && size >= 4 && wav.Slice(start, 4).SequenceEqual("INFO"u8))))
+                throw Invalid();
+            position = (int)next;
+        }
+        if (data == 0 || rate == 0) throw Invalid();
+
+        // Canonical output omits metadata (which may contain private titles, comments or names).
+        byte[] bytes = new byte[44 + dataBytes];
+        "RIFF"u8.CopyTo(bytes);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4, 4), (uint)bytes.Length - 8);
+        "WAVEfmt "u8.CopyTo(bytes.AsSpan(8));
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16, 4), 16);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(20, 2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(22, 2), (ushort)channels);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(24, 4), (uint)rate);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28, 4), (uint)(rate * alignment));
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(32, 2), (ushort)alignment);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(34, 2), 16);
+        "data"u8.CopyTo(bytes.AsSpan(36));
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(40, 4), (uint)dataBytes);
+        wav.Slice(data, dataBytes).CopyTo(bytes.AsSpan(44));
+        return new Audio(bytes, dataBytes / alignment, rate, channels);
+    }
+
+    internal static async Task<Audio> ReadPickedAsync(string path, string profileRoot, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(profileRoot) || !Path.IsPathFullyQualified(path)
+            || path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal)
+            || Path.GetFileName(path).Contains(':') || !string.Equals(Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase))
+            throw Invalid();
+        string full = Path.GetFullPath(path);
+        string parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profileRoot)) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(parent, PathComparison) || (OperatingSystem.IsWindows()
+            && new DriveInfo(Path.GetPathRoot(full)!).DriveType != DriveType.Fixed))
+            throw Invalid();
+        return Parse(await ReadBoundedAsync(full, null, ct).ConfigureAwait(false));
+    }
+
+    internal static string ScopedDirectory(string managedRoot, ChatCharacterReferencePolicy.NarrationTarget target)
+    {
+        RequireLocalRoot(managedRoot);
+        return Path.Combine(managedRoot, GuidComponent(target.ConversationId), GuidComponent(target.ScopeId),
+            GuidComponent(target.SceneId), GuidComponent(target.RevisionId));
+    }
+
+    internal static async Task<(StoryNarrationReceipt Receipt, string FullPath)> SaveAsync(
+        string managedRoot, Audio audio, CancellationToken ct)
+    {
+        RequireLocalRoot(managedRoot);
+        RefuseRedirects(managedRoot, allowMissing: true, isDirectory: true);
+        Directory.CreateDirectory(managedRoot);
+        RefuseRedirects(managedRoot, allowMissing: false, isDirectory: true);
+        ProtectManagedRoot(managedRoot);
+        string id = Guid.NewGuid().ToString("N");
+        string path = ManagedFile(managedRoot, id);
+        string staging = Path.Combine(managedRoot, id + ".partial");
+        bool created = false;
+        try
+        {
+            await using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                created = true;
+                await stream.WriteAsync(audio.Bytes.AsMemory(), ct).ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+            ct.ThrowIfCancellationRequested();
+            File.Move(staging, path);
+            created = false;
+            return (audio.Receipt(id), path);
+        }
+        finally
+        {
+            if (created) { try { File.Delete(staging); } catch { } }
+        }
+    }
+
+    internal static bool IsReceipt(StoryNarrationReceipt? receipt) =>
+        receipt != null && Guid.TryParseExact(receipt.AssetId, "N", out Guid id) && id != Guid.Empty
+        && ChatCharacterReferencePolicy.IsDigest(receipt.Sha256) && receipt.SizeBytes is >= MinimumBytes and <= MaximumBytes
+        && (receipt.SampleRate is 16_000 or 24_000 or 44_100 or 48_000)
+        && (receipt.Channels is 1 or 2) && receipt.Frames > 0 && receipt.Frames <= receipt.SampleRate * MaximumSeconds
+        && receipt.SizeBytes == 44 + (long)receipt.Frames * receipt.Channels * 2;
+
+    internal static async Task<byte[]> ReadVerifiedAsync(string managedRoot, StoryNarrationReceipt receipt, CancellationToken ct)
+    {
+        if (!IsReceipt(receipt)) throw Invalid();
+        RequireLocalRoot(managedRoot);
+        byte[] bytes = await ReadBoundedAsync(ManagedFile(managedRoot, receipt.AssetId), receipt.SizeBytes, ct).ConfigureAwait(false);
+        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), Convert.FromHexString(receipt.Sha256))) throw Invalid();
+        Audio audio = Parse(bytes);
+        if (audio.Frames != receipt.Frames || audio.Rate != receipt.SampleRate || audio.Channels != receipt.Channels
+            || !audio.Bytes.AsSpan().SequenceEqual(bytes)) throw Invalid();
+        return bytes; // playback uses these exact held bytes, never reopens a path
+    }
+
+    private static void ProtectManagedRoot(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            SecurityIdentifier me = identity.User ?? throw new UnauthorizedAccessException("No current-user SID.");
+            var acl = new DirectorySecurity();
+            acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            foreach (SecurityIdentifier sid in new[] { me, system })
+                acl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            new DirectoryInfo(path).SetAccessControl(acl);
+        }
+        else
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    private static void RequireLocalRoot(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)
+            || path.StartsWith("//", StringComparison.Ordinal) || (OperatingSystem.IsWindows()
+                && new DriveInfo(Path.GetPathRoot(path)!).DriveType != DriveType.Fixed))
+            throw Invalid();
+    }
+
+    private static string ManagedFile(string folder, string id) =>
+        Path.Combine(folder, GuidComponent(id) + ".wav");
+
+    private static string GuidComponent(string id) =>
+        Guid.TryParseExact(id, "N", out Guid parsed) && parsed != Guid.Empty ? parsed.ToString("N") : throw Invalid();
+
+    private static async Task<byte[]> ReadBoundedAsync(string path, long? expected, CancellationToken ct)
+    {
+        RefuseRedirects(path, allowMissing: false, isDirectory: false);
+        await using FileStream file = OperatingSystem.IsWindows()
+            ? OpenVerifiedWindowsReadHandle(Path.GetFullPath(path))
+            : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        long length = file.Length;
+        if (length is < MinimumBytes or > MaximumBytes || (expected.HasValue && expected.Value != length)) throw Invalid();
+        byte[] bytes = new byte[(int)length];
+        await file.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+        if (await file.ReadAsync(new byte[1], ct).ConfigureAwait(false) != 0) throw Invalid();
+        return bytes;
+    }
+
+    private static FileStream OpenVerifiedWindowsReadHandle(string expected)
+    {
+        const uint genericRead = 0x80000000, shareRead = 1, openExisting = 3;
+        const uint openReparsePoint = 0x00200000, openNoRecall = 0x00100000, sequentialScan = 0x08000000;
+        SafeFileHandle handle = CreateFileW(expected, genericRead, shareRead, IntPtr.Zero, openExisting,
+            openReparsePoint | openNoRecall | sequentialScan, IntPtr.Zero);
+        try
+        {
+            if (handle.IsInvalid || GetFileType(handle) != 1 /* FILE_TYPE_DISK */
+                || !GetFileInformationByHandleEx(handle, 9 /* FileAttributeTagInfo */, out FileAttributeTagInfo info, 8)
+                || (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline
+                    | FileAttributes.Device | RecallAttributes)) != 0)
+                throw Invalid();
+
+            // FILE_NAME_NORMALIZED | VOLUME_NAME_DOS. An intermediate reparse point may already
+            // have influenced the open, but do not read payload unless the exact resulting disk path matches.
+            var final = new StringBuilder(32_768);
+            uint count = GetFinalPathNameByHandleW(handle, final, (uint)final.Capacity, 0);
+            if (count == 0 || count >= final.Capacity || count != final.Length || !MatchesWindowsFinalPath(expected, final.ToString())
+                || new DriveInfo(expected[..3]).DriveType != DriveType.Fixed)
+                throw Invalid();
+
+            // The very same handle stays live, with no write/delete sharing, until verification/read completes.
+            var stream = new FileStream(handle, FileAccess.Read, 64 * 1024, isAsync: false);
+            handle = null!; // FileStream now owns the handle.
+            return stream;
+        }
+        finally { handle?.Dispose(); }
+    }
+
+    /// <summary>Allow only the ordinary DOS form of the exact approved path, ignoring drive-letter case only.</summary>
+    internal static bool MatchesWindowsFinalPath(string expected, string actual)
+    {
+        const string prefix = @"\\?\";
+        if (!actual.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        ReadOnlySpan<char> reported = actual.AsSpan(prefix.Length);
+        ReadOnlySpan<char> requested = expected.AsSpan();
+        return IsOrdinaryDosPath(reported) && IsOrdinaryDosPath(requested)
+            && char.ToUpperInvariant(reported[0]) == char.ToUpperInvariant(requested[0])
+            && reported[1..].SequenceEqual(requested[1..]);
+    }
+
+    private static bool IsOrdinaryDosPath(ReadOnlySpan<char> value)
+    {
+        if (value.Length < 4 || !char.IsAsciiLetter(value[0]) || value[1] != ':' || value[2] != '\\'
+            || value[3..].IndexOfAny(':', '/', '\0') >= 0)
+            return false;
+        ReadOnlySpan<char> remaining = value[3..];
+        while (!remaining.IsEmpty)
+        {
+            int slash = remaining.IndexOf('\\');
+            ReadOnlySpan<char> segment = slash < 0 ? remaining : remaining[..slash];
+            if (segment.IsEmpty || segment[^1] is ' ' or '.') return false;
+            if (slash < 0) return true;
+            remaining = remaining[(slash + 1)..];
+        }
+        return false;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileAttributeTagInfo
+    {
+        public FileAttributes Attributes;
+        public uint ReparseTag;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes,
+        uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetFileType(SafeFileHandle file);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass,
+        out FileAttributeTagInfo information, uint bufferSize);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder finalName, uint characterCapacity, uint flags);
+
+    private static void RefuseRedirects(string path, bool allowMissing, bool isDirectory)
+    {
+        // Also refuse files needing cloud/remote recall; no implicit network or filesystem indirection.
+        for (string? item = Path.GetFullPath(path); !string.IsNullOrEmpty(item); item = Path.GetDirectoryName(item))
+        {
+            try
+            {
+                FileAttributes attributes = File.GetAttributes(item);
+                if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline | RecallAttributes)) != 0
+                    || attributes.HasFlag(FileAttributes.Directory) != isDirectory) throw Invalid();
+            }
+            catch (Exception ex) when (allowMissing && (ex is FileNotFoundException or DirectoryNotFoundException)) { }
+            isDirectory = true;
+        }
+    }
+
+    private static ushort U16(ReadOnlySpan<byte> bytes, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(offset, 2));
+    private static uint U32(ReadOnlySpan<byte> bytes, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(offset, 4));
+    private static InvalidDataException Invalid() => new("Unsupported, unavailable or changed narration WAV.");
+}

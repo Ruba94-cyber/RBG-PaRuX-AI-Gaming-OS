@@ -1,3 +1,8 @@
+## 2026-12-08 — Attach a local narration WAV to the exact scene from normal Chat
+
+- This commit (base `b50ae46`) adds explicit `/character story narration N` and `/character story narration-clear N` actions for the current saved chat. The file picker accepts bounded fixed local PCM WAV audio and stores a normalized copy without source names, paths, or metadata. Playback verifies the exact digest and current scene revision; the input and marker are not model context and cannot follow a fork. The Windows intake checks attributes and the resolved path on the same held file handle before reading. This is not a network sandbox. Nothing is uploaded or synthesized.
+- Linux Release xUnit: 85 passed, 0 failed, 0 skipped. Eight App files passed Roslyn syntax checking. Native Windows compilation, picker and playback, real story generation, and all audio timing/mux and generated narration are NOT RUN or not implemented. Existing story assembly remains silent.
+
 ## 2026-12-08 — Review current publisher metadata for the supported ACE-Step music family
 
 - This commit (base `55a7691`) adds a guided Create Music discovery offer only for the exact ACE-Step 1.5 AIO bytes already supported by the installed workflow. The offer requires the canonical public standard-lane publisher, current immutable revision, exact file/size/SHA-256 and licence, and default-workload hardware fit. It expires or becomes historical when not usable; an existing installed file is not replaced. It is not generic music-model substitution. The public [publisher file metadata](https://huggingface.co/Comfy-Org/ACE-Step-1.5/blob/main/checkpoints/ace_step_1.5_turbo_aio.safetensors) was checked separately without downloading weights.

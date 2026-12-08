@@ -24,6 +24,8 @@ internal static class ChatCharacterReferencePolicy
     internal const string StoryEdit = "story-edit";
     internal const string StoryMove = "story-move";
     internal const string StorySummary = "story-summary";
+    internal const string StoryNarration = "story-narration";
+    internal const string StoryNarrationClear = "story-narration-clear";
     internal const int MaximumScenes = 12;
     internal const int MaximumNewScenesPerRender = 3;
     internal const long MaximumBytes = 20L * 1024 * 1024;
@@ -67,10 +69,10 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or Clear or Edit or Notice or Render or Video or VideoRender
-            or StoryStart or StoryScene or StoryEdit or StoryMove or StorySummary;
+            or StoryStart or StoryScene or StoryEdit or StoryMove or StorySummary or StoryNarration or StoryNarrationClear;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is StoryStart or StoryScene or StoryEdit or StoryMove or StorySummary || message.CharacterStorySceneId != null;
+        message.CharacterReferenceAction is StoryStart or StoryScene or StoryEdit or StoryMove or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
@@ -174,7 +176,7 @@ internal static class ChatCharacterReferencePolicy
                 return new("move", string.Empty, source, destination);
             return new("invalid", string.Empty);
         }
-        if ((command is "image" or "video") && TrySceneNumber(value, out int number))
+        if ((command is "image" or "video" or "narration" or "narration-clear") && TrySceneNumber(value, out int number))
             return new(command, string.Empty, number);
         return new("invalid", string.Empty);
     }
@@ -231,6 +233,57 @@ internal static class ChatCharacterReferencePolicy
             }
         }
         return title == null ? null : new Storyboard(title, scopeId, scenes);
+    }
+
+    internal sealed record NarrationTarget(string ConversationId, string ScopeId, string SceneId, string RevisionId);
+
+    internal static NarrationTarget? MakeNarrationTarget(Conversation chat, int ordinal)
+    {
+        if (chat.IsIncognito || ordinal < 1) return null;
+        var board = ReadStoryboard(chat);
+        if (board == null || !Guid.TryParseExact(board.ScopeId, "N", out Guid scope) || scope == Guid.Empty
+            || ordinal > board.Scenes.Count) return null;
+        var scene = board.Scenes[ordinal - 1];
+        return new NarrationTarget(chat.Id, board.ScopeId!, scene.Id, scene.RevisionId);
+    }
+
+    internal static bool MatchesNarrationTarget(Conversation chat, NarrationTarget target)
+    {
+        if (chat.IsIncognito || chat.Id != target.ConversationId || string.IsNullOrEmpty(chat.Id)) return false;
+        var board = ReadStoryboard(chat);
+        return board != null && board.ScopeId == target.ScopeId && System.Linq.Enumerable.Any(board.Scenes,
+            scene => scene.Id == target.SceneId && scene.RevisionId == target.RevisionId);
+    }
+
+    internal static ChatMessage? ActiveNarration(Conversation chat, NarrationTarget target)
+    {
+        if (!MatchesNarrationTarget(chat, target)) return null;
+        for (int i = chat.Messages.Count - 1; i >= 0; i--)
+        {
+            ChatMessage message = chat.Messages[i];
+            if (message.Role != "assistant" || !IsOwnedBy(chat, message)
+                || message.CharacterStoryScopeId != target.ScopeId || message.CharacterStorySceneId != target.RevisionId)
+                continue;
+            if (message.CharacterReferenceAction == StoryNarrationClear) return null;
+            if (message.CharacterReferenceAction == StoryNarration)
+                return StoryNarrationWav.IsReceipt(message.CharacterStoryNarration) ? message : null;
+        }
+        return null;
+    }
+
+    internal static NarrationTarget? TargetForNarrationMessage(Conversation chat, ChatMessage message)
+    {
+        if (message.CharacterReferenceAction != StoryNarration || message.Role != "assistant" || !IsOwnedBy(chat, message))
+            return null;
+        var board = ReadStoryboard(chat);
+        if (board?.ScopeId == null || board.ScopeId != message.CharacterStoryScopeId) return null;
+        foreach (var scene in board.Scenes)
+            if (scene.RevisionId == message.CharacterStorySceneId)
+            {
+                var target = new NarrationTarget(chat.Id, board.ScopeId, scene.Id, scene.RevisionId);
+                return ReferenceEquals(message, ActiveNarration(chat, target)) ? target : null;
+            }
+        return null;
     }
 
     internal enum SceneRenderStage { Image, Video, Verify, Busy, Ambiguous }

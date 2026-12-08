@@ -4,6 +4,8 @@ using System.Text;
 
 namespace PaRuX.Models
 {
+    public sealed record StoryNarrationReceipt(string AssetId, string Sha256, long SizeBytes, int Frames, int SampleRate, int Channels);
+
     public class ChatMessage
     {
         /// <summary>"user" | "assistant" | "system"</summary>
@@ -47,6 +49,9 @@ namespace PaRuX.Models
 
         /// <summary>Opaque Core storyboard scope for desktop-owned scene video jobs.</summary>
         public string? CharacterStoryScopeId { get; set; }
+
+        /// <summary>Opaque local story WAV evidence. The filename, source path and samples are not part of history.</summary>
+        public StoryNarrationReceipt? CharacterStoryNarration { get; set; }
 
         /// <summary>Bounded numeric geometry of a successfully saved local STL, never sent as chat prompt text.</summary>
         public string? PrintableRecipeJson { get; set; }
