@@ -11,25 +11,45 @@ public static class CSharpDeclarationIndex
     private const int MaxDeclarations = 1024;
     private const int MaxSignatureCharacters = 300;
 
-    public static List<(string Name, string Signature, int LineNumber)>? TryRead(string[] lines)
+    public static List<(string Name, string Signature, int LineNumber)>? TryRead(
+        string[] lines, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         long size = 0;
         foreach (string line in lines)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             size += line.Length + 1L;
             if (size > MaxCharacters) return null;
         }
         var tree = CSharpSyntaxTree.ParseText(string.Join('\n', lines),
-            new CSharpParseOptions(LanguageVersion.Latest));
-        var root = tree.GetRoot();
-        if (root.ContainsDiagnostics && tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
+            new CSharpParseOptions(LanguageVersion.Latest), cancellationToken: cancellationToken);
+        var root = tree.GetRoot(cancellationToken);
+        if (root.ContainsDiagnostics
+            && tree.GetDiagnostics(cancellationToken).Any(d => d.Severity == DiagnosticSeverity.Error))
             return null;
 
         var result = new List<(string, string, int)>();
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
-                PropertyDeclarationSyntax or FieldDeclarationSyntax)))
+                BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (declaration is BaseFieldDeclarationSyntax field)
+            {
+                if (field.Declaration.Variables.Count == 0) continue;
+                // Build each row from the shared declaration prefix plus that exact identifier:
+                // never include a sibling field name, initializer or fixed-buffer expression.
+                string prefix = Signature(field, field.Declaration.Variables[0].SpanStart, redactMemberDetails: true);
+                foreach (VariableDeclaratorSyntax variable in field.Declaration.Variables)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    Add(variable.Identifier, prefix + " " + variable.Identifier.Text);
+                    if (result.Count == MaxDeclarations) return result;
+                }
+                continue;
+            }
+
             (SyntaxToken identifier, int end) = declaration switch
             {
                 BaseTypeDeclarationSyntax type => (type.Identifier, type.OpenBraceToken.RawKind != 0
@@ -40,20 +60,36 @@ public static class CSharpDeclarationIndex
                     constructor.Body?.SpanStart ?? constructor.ExpressionBody?.SpanStart ??
                     constructor.SemicolonToken.SpanStart),
                 DelegateDeclarationSyntax @delegate => (@delegate.Identifier, @delegate.SemicolonToken.SpanStart),
+                PropertyDeclarationSyntax property => (property.Identifier,
+                    property.AccessorList?.SpanStart ?? property.ExpressionBody?.SpanStart ?? property.SemicolonToken.SpanStart),
+                IndexerDeclarationSyntax indexer => (indexer.ThisKeyword,
+                    indexer.AccessorList?.SpanStart ?? indexer.ExpressionBody?.SpanStart ?? indexer.SemicolonToken.SpanStart),
+                EventDeclarationSyntax @event => (@event.Identifier, @event.AccessorList?.SpanStart ?? -1),
                 _ => default
             };
             if (identifier.RawKind == 0 || identifier.IsMissing || end <= declaration.SpanStart) continue;
-            // Do not surface comments, disabled blocks, bodies or string-trivia as signature text.
-            string signature = string.Join(' ', declaration.DescendantTokens(descendIntoTrivia: false)
-                .TakeWhile(token => token.SpanStart < end)
-                .Take(120)
-                .Select(token => token.Text));
-            if (signature.Length > MaxSignatureCharacters)
-                signature = signature[..MaxSignatureCharacters] + "…";
-            int line = tree.GetLineSpan(identifier.Span).StartLinePosition.Line + 1;
-            result.Add((identifier.ValueText, signature, line));
+            Add(identifier, Signature(declaration, end, redactMemberDetails: declaration is BasePropertyDeclarationSyntax),
+                declaration is IndexerDeclarationSyntax ? "this[]" : null);
             if (result.Count == MaxDeclarations) break;
         }
+        cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void Add(SyntaxToken identifier, string signature, string? name = null)
+        {
+            if (identifier.RawKind == 0 || identifier.IsMissing) return;
+            if (signature.Length > MaxSignatureCharacters)
+                signature = signature[..MaxSignatureCharacters] + "…";
+            int line = tree.GetLineSpan(identifier.Span, cancellationToken).StartLinePosition.Line + 1;
+            result.Add((name ?? identifier.ValueText, signature, line));
+        }
     }
+
+    private static string Signature(SyntaxNode declaration, int end, bool redactMemberDetails) =>
+        string.Join(' ', declaration.DescendantTokens(
+                descendIntoChildren: node => !redactMemberDetails || node is not (AttributeListSyntax or EqualsValueClauseSyntax),
+                descendIntoTrivia: false)
+            .TakeWhile(token => token.SpanStart < end)
+            .Take(120)
+            .Select(token => token.Text));
 }

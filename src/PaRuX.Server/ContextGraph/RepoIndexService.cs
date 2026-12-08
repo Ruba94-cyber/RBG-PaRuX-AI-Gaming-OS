@@ -549,7 +549,7 @@ public sealed class RepoIndexService
             }
         };
 
-        var declarations = ExtractSymbols(relativePath, lines);
+        var declarations = ExtractSymbols(relativePath, lines, ct);
         if (declarations.Count > maxSymbols) throw new InvalidDataException("Repository staging symbol limit exceeded.");
         foreach ((string name, string signature, int lineNumber) in declarations)
         {
@@ -1443,10 +1443,12 @@ public sealed class RepoIndexService
         @"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+""[^""]+"")?)\s+)*(?:fn\s+([A-Za-z_]\w*)|(?:struct|enum|trait|union|type|mod)\s+([A-Za-z_]\w*))",
         RegexOptions.Compiled, SymbolMatchTimeout);
 
-    internal static List<(string Name, string Signature, int LineNumber)> ExtractSymbols(string relativePath, string[] lines)
+    internal static List<(string Name, string Signature, int LineNumber)> ExtractSymbols(
+        string relativePath, string[] lines, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         string extension = Path.GetExtension(relativePath).ToLowerInvariant();
-        if (extension == ".cs" && PaRuX.Intelligence.CSharpDeclarationIndex.TryRead(lines) is { } parsed)
+        if (extension == ".cs" && PaRuX.Intelligence.CSharpDeclarationIndex.TryRead(lines, cancellationToken) is { } parsed)
             return parsed;
         Func<string, Match> matcher = extension switch
         {
@@ -1463,8 +1465,9 @@ public sealed class RepoIndexService
         };
 
         var results = new List<(string Name, string Signature, int LineNumber)>();
-        foreach ((string text, int lineNumber) in JoinContinuationLines(lines))
+        foreach ((string text, int lineNumber) in JoinContinuationLines(lines, cancellationToken))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Match match = matcher(text);
             if (!match.Success) continue;
             string? name = match.Groups.Cast<Group>().Skip(1).FirstOrDefault(group => group.Success)?.Value;
@@ -1508,13 +1511,14 @@ public sealed class RepoIndexService
     private static string Truncate(string text, int maxLength) =>
         text.Length <= maxLength ? text : text[..maxLength] + "…";
 
-    private static List<(string Text, int LineNumber)> JoinContinuationLines(string[] lines)
+    private static List<(string Text, int LineNumber)> JoinContinuationLines(string[] lines, CancellationToken cancellationToken)
     {
         const int maxContinuationLines = 8;
         var merged = new List<(string, int)>();
         int i = 0;
         while (i < lines.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string text = lines[i];
             int lineNumber = i + 1;
             int balance = CountChar(text, '(') - CountChar(text, ')');

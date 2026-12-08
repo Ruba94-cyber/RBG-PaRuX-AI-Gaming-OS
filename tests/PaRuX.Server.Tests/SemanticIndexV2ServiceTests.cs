@@ -75,6 +75,31 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
     }
 
     [Fact]
+    public void Changed_CSharp_declarations_replace_only_the_changed_files_projection()
+    {
+        Write(_repoOne, "src/Widget.cs", "public class Widget { public int OldGauge { get; set; } }");
+        Write(_repoOne, "src/Unchanged.cs", "public class Unchanged { public int SavedGauge { get; set; } }");
+        ContextGraphStore graph = new(_stateDir);
+        var service = new SemanticIndexV2Service(_stateDir, new RepoIndexService(graph));
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" }, VerifyAllHashes = true };
+        service.Sync(request);
+        Assert.Contains(graph.ListEntities("symbol"), symbol => symbol.Name == "OldGauge");
+        string stableId = Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "SavedGauge").Id;
+
+        Write(_repoOne, "src/Widget.cs", "public class Widget { public int NewGauge { get; set; } }");
+        SemanticRepositorySyncResult updated = Assert.Single(service.Sync(request).Repositories);
+
+        Assert.False(updated.FullRebuild);
+        Assert.Equal(1, updated.ChangedFiles);
+        Assert.Equal(0, updated.AddedFiles);
+        Assert.Equal(0, updated.RemovedFiles);
+        Assert.DoesNotContain(graph.ListEntities("symbol"), symbol => symbol.Name == "OldGauge");
+        Assert.Contains(graph.ListEntities("symbol"), symbol => symbol.Name == "NewGauge");
+        Assert.Equal(stableId, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "SavedGauge").Id);
+    }
+
+    [Fact]
     public void Adding_a_test_file_is_incremental_and_creates_tests_relation_without_replacing_unchanged_entity()
     {
         Write(_repoOne, "src/TaskStore.cs", "public sealed class TaskStore { public void Create() {} }");

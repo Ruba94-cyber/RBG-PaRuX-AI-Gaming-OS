@@ -1,3 +1,8 @@
+## 2026-12-08 — Expand C# declaration indexing and measure 50,000 files
+
+- This commit (base `8f99a66`) indexes C# properties, indexers, events and fields with Roslyn declaration-only projection and exact lines. Edited files replace their earlier symbols; unchanged files from an older extractor require an explicit reindex for the new members. The lexical fallback is not equivalent to AST projection. Typed non-C# AST/LSP remains open.
+- Linux Release xUnit: 74 passed, 0 failed, 0 skipped. The opt-in 50,000-file synthetic Linux benchmark passed (C#, Python, TypeScript, Go, Java): initial index 56.503 s, incremental sync 1.164 s (50 added, 50 removed, 500 edited), no-op 0.238 s, 25/25 seeded queries for both precision@1 and precision@5, peak working set 1,657,417,728 bytes. This is not a real-repository, embedding, LSP or native Windows benchmark; those remain NOT RUN.
+
 ## 2026-12-08 — Verify the complete reviewed Model Hub or onboarding download plan
 
 - This commit (base `410c2997`) requires exact publisher size and SHA-256 for every planned shard/projector and checks for contradictory metadata before any weight transfer. It never writes over a conflicting destination. The all-present shortcut rehashes the exact set with simultaneous read leases; the final downloader also re-attests the whole mixed reused/new set before reporting it complete. The new desktop route has no fallback to older permissive Core. Onboarding Stop reaches preflight and uncertain queue admission is disclosed. Its chat smoke proves only that chat responds, not that a particular selected model/runtime was loaded.

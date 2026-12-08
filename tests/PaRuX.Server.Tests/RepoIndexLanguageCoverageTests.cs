@@ -35,9 +35,55 @@ public sealed class RepoIndexLanguageCoverageTests : IDisposable
             "#endif",
             "}",
         });
-        Assert.Equal(new[] { ("Worker", 4), ("Compute", 8) }, symbols.Select(x => (x.Name, x.LineNumber)));
-        Assert.DoesNotContain("=>", symbols[1].Signature, StringComparison.Ordinal);
-        Assert.Contains("value", symbols[1].Signature, StringComparison.Ordinal);
+        Assert.Equal(new[] { ("Worker", 4), ("Body", 6), ("Compute", 8) }, symbols.Select(x => (x.Name, x.LineNumber)));
+        Assert.DoesNotContain("StringOnly", symbols[1].Signature, StringComparison.Ordinal);
+        Assert.DoesNotContain("=>", symbols[2].Signature, StringComparison.Ordinal);
+        Assert.Contains("value", symbols[2].Signature, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CSharp_syntax_indexes_declaration_identifiers_without_initializer_or_accessor_content()
+    {
+        var symbols = RepoIndexService.ExtractSymbols("Declarations.cs", new[]
+        {
+            "public class Widget",
+            "{",
+            "    [System.Obsolete(\"AttributeOnly\")]",
+            "    public string Title { get; set; } = \"PropertyInitializer\";",
+            "    public int",
+            "    this[int index] => IndexerBody(index);",
+            "    private string first = \"FirstInitializer\",",
+            "        second = \"SecondInitializer\";",
+            "    public event System.Action? Notice,",
+            "        NoticeAgain;",
+            "    public event System.Action Custom",
+            "    {",
+            "        add { AccessorOnly(); }",
+            "        remove { AccessorOnly(); }",
+            "    }",
+            "}",
+        });
+
+        Assert.Equal(new[]
+        {
+            ("Widget", 1), ("Title", 4), ("this[]", 6), ("first", 7), ("second", 8),
+            ("Notice", 9), ("NoticeAgain", 10), ("Custom", 11)
+        }, symbols.Select(symbol => (symbol.Name, symbol.LineNumber)));
+        Assert.Equal("private string first", symbols.Single(symbol => symbol.Name == "first").Signature);
+        Assert.Equal("private string second", symbols.Single(symbol => symbol.Name == "second").Signature);
+        Assert.Equal("public event System . Action ? NoticeAgain", symbols.Single(symbol => symbol.Name == "NoticeAgain").Signature);
+        foreach (string forbidden in new[] { "AttributeOnly", "PropertyInitializer", "IndexerBody",
+                     "FirstInitializer", "SecondInitializer", "AccessorOnly" })
+            Assert.DoesNotContain(symbols, symbol => symbol.Signature.Contains(forbidden, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Widget.cs")]
+    [InlineData("widget.ts")]
+    public void Declaration_extraction_preserves_cancellation_for_ast_and_lexical_paths(string path)
+    {
+        Assert.Throws<OperationCanceledException>(() => RepoIndexService.ExtractSymbols(path,
+            new[] { "class Widget {}" }, new CancellationToken(canceled: true)));
     }
 
     [Fact]
