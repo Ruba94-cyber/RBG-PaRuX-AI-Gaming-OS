@@ -12,6 +12,48 @@ public sealed class CodingHunkReviewPlannerTests
         "@@ -5 +5 @@\n-before\n+after\n";
 
     [Fact]
+    public void Final_review_contains_every_selected_changed_line_including_late_blocks()
+    {
+        const string changes = "diff --git a/demo.cs b/demo.cs\n--- a/demo.cs\n+++ b/demo.cs\n"
+            + "@@ -1 +1 @@\n-rejected\n+also rejected\n"
+            + "@@ -9000,2 +9000,2 @@ context label\n context line\n-before\n+after\n"
+            + "@@ -10000 +10000 @@\n-original tail\n+updated tail\n";
+        var hunks = CodingHunkReviewPlanner.Parse(changes);
+        var choices = new[]
+        {
+            new CodingReviewChoice(hunks[0].Id, CodingHunkDecision.Reject),
+            new CodingReviewChoice(hunks[1].Id, CodingHunkDecision.Accept),
+            new CodingReviewChoice(hunks[2].Id, CodingHunkDecision.Accept)
+        };
+        Assert.Equal("#2  @@ -9000,2 +9000,2 @@\n-before\n+after\n"
+            + "#3  @@ -10000,1 +10000,1 @@\n-original tail\n+updated tail\n",
+            CodingHunkReviewPlanner.FormatAcceptedChanges(hunks, choices));
+        Assert.Null(CodingHunkReviewPlanner.FormatAcceptedChanges(hunks, [choices[2]]));
+    }
+
+    [Fact]
+    public void Final_review_fails_closed_instead_of_truncating_the_selected_tail()
+    {
+        var parsed = CodingHunkReviewPlanner.Parse(Diff);
+        var hunks = new[] { parsed[0], parsed[1] with { Text = "-before\n+" + new string('x', 32_000) } };
+        Assert.Null(CodingHunkReviewPlanner.FormatAcceptedChanges(hunks,
+            [new(hunks[0].Id, CodingHunkDecision.Accept), new(hunks[1].Id, CodingHunkDecision.Accept)]));
+        Assert.Contains("+new", CodingHunkReviewPlanner.FormatAcceptedChanges(hunks,
+            [new(hunks[0].Id, CodingHunkDecision.Accept), new(hunks[1].Id, CodingHunkDecision.Reject)]));
+        Assert.Null(CodingHunkReviewPlanner.FormatAcceptedChanges(hunks,
+            [new(hunks[0].Id, CodingHunkDecision.Reject), new(hunks[1].Id, CodingHunkDecision.Reject)]));
+    }
+
+    [Theory]
+    [InlineData("\u202e")]
+    [InlineData("\u001b")]
+    public void Final_review_refuses_text_that_can_reorder_or_hide_approved_lines(string control)
+    {
+        var hunk = CodingHunkReviewPlanner.Parse(Diff)[0] with { Text = "-old\n+new" + control };
+        Assert.Null(CodingHunkReviewPlanner.FormatAcceptedChanges([hunk], [new(hunk.Id, CodingHunkDecision.Accept)]));
+    }
+
+    [Fact]
     public void Parses_two_hunks_and_separately_accepts_only_one()
     {
         var hunks = CodingHunkReviewPlanner.Parse(Diff);

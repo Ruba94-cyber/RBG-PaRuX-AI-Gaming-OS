@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace PaRuX.Services
@@ -187,6 +189,49 @@ namespace PaRuX.Services
             return new(accepted, rejected, accepted.Length > 0,
                 accepted.Length == 0 ? "No accepted changes." :
                 "Review complete. Applying requires a fresh preimage check, approval and transactional executor.");
+        }
+
+        /// <summary>Returns every added and removed line from the accepted blocks, or nothing.
+        /// Unchanged context and Git header labels are deliberately excluded.</summary>
+        public static string? FormatAcceptedChanges(
+            IReadOnlyList<CodingReviewHunk> hunks, IReadOnlyList<CodingReviewChoice> choices)
+        {
+            const int maximumPreviewCharacters = 32_000;
+            CodingHunkApplyPlan plan = Plan(hunks, choices);
+            if (!plan.Ready || hunks.Count > 40
+                || hunks.Any(h => !string.Equals(h.RelativePath, hunks[0].RelativePath, StringComparison.Ordinal)))
+                return null;
+
+            var body = new StringBuilder();
+            var accepted = new HashSet<string>(plan.Accepted.Select(h => h.Id), StringComparer.Ordinal);
+            for (int index = 0; index < hunks.Count; index++)
+            {
+                CodingReviewHunk hunk = hunks[index];
+                if (!accepted.Contains(hunk.Id)) continue;
+                body.Append(CultureInfo.InvariantCulture,
+                    $"#{index + 1}  @@ -{hunk.OldStart},{hunk.OldCount} +{hunk.NewStart},{hunk.NewCount} @@");
+                bool hasChange = false;
+                ReadOnlySpan<char> remaining = hunk.Text.AsSpan();
+                while (!remaining.IsEmpty)
+                {
+                    int newline = remaining.IndexOf('\n');
+                    ReadOnlySpan<char> line = newline < 0 ? remaining : remaining[..newline];
+                    remaining = newline < 0 ? default : remaining[(newline + 1)..];
+                    if (line.IsEmpty || line[0] is not (' ' or '+' or '-')) return null;
+                    if (line[0] == ' ') continue;
+                    if (line.Length >= maximumPreviewCharacters - body.Length) return null;
+                    foreach (char character in line)
+                        if ((char.IsControl(character) && character != '\t') ||
+                            character is '\u061c' or '\u200e' or '\u200f' or >= '\u2028' and <= '\u202e'
+                            or >= '\u2066' and <= '\u2069')
+                            return null;
+                    body.Append('\n').Append(line);
+                    hasChange = true;
+                }
+                if (!hasChange || body.Length >= maximumPreviewCharacters) return null;
+                body.Append('\n');
+            }
+            return body.ToString();
         }
 
         private static bool IsSafeRelativePath(string value)

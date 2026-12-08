@@ -1,3 +1,8 @@
+## 2026-12-08 — Show the full selected change before applying coding hunks
+
+- This commit (base `9725ee3`) starts with every block unselected. The native confirmation shows every added and removed line from the accepted blocks, in order, and the same before/after hashes. Unchanged context is omitted by design. Oversized or visually ambiguous previews refuse application rather than truncating; no commit or push is performed by selective apply. Existing revalidation and transactional recovery remain in place.
+- Linux Release xUnit: 63 passed, 0 failed, 0 skipped. Two App files passed Roslyn syntax checking. Native WinUI selected-hunk review, approval, apply and recovery remain NOT RUN.
+
 ## 2026-12-08 — Show optional vLLM-rendered prompt counts for local plain-text chat
 
 - This commit (base `dac254a`) adds explicit Settings opt-in for a selected vLLM model on a literal loopback address. Core requests the same chat JSON from the bounded non-generating renderer, without redirects or proxies, and sends a count only if the renderer reports valid token IDs for the still-consented target. Chat route details label it as a pre-generation renderer count, not actual usage. An absent, unsupported or invalid response is unverified, never estimated. LAN-only providers, MCP/tools, visual and document prompts do not use this count.

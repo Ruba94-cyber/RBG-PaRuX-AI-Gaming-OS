@@ -124,7 +124,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-06 | P1 | PARTIAL | Every workspace reachable under real WinUI layouts | OS DPI scaling 100/125/150 % checked by hand |
 | BIC-07 | P1 | PARTIAL | Commit-linked release artifacts and signed update delivery | Self-signed Authenticode certificate; a publicly trusted certificate is BLOCKED-EXTERNAL |
 | BIC-08 | P1 | PARTIAL | Honest ONNX capabilities, cancellation, warm recovery | NPU execution provider (BLOCKED-EXTERNAL on this PC) |
-| BIC-09 | P2 | PARTIAL | Efficient coding orchestration and native editor review | Native editor review depth |
+| BIC-09 | P2 | PARTIAL | Efficient coding orchestration and native editor review | Validate the in-editor exact accepted diff with real reviewed changes and the native apply/recovery flow; unsupported or oversized complete previews refuse application |
 | BIC-10 | P2 | PARTIAL | Incremental semantic indexing | Expand beyond C# declaration AST to typed multi-language AST/LSP; parser-epoch invalidation or explicit reindex for unchanged prior files; 50k synthetic Linux benchmark recorded, native/real-repository evidence pending |
 | BIC-11 | P2 | PARTIAL | Tokenizer-bound cache identity, final prompt budget | Validate opt-in loopback vLLM plain-text render counts against native generation; authoritative prompt counts for tool/MCP and other non-llama routes remain open |
 | BIC-12 | P2 | DONE | Native workbook formulas, editing, charts, validation | — |

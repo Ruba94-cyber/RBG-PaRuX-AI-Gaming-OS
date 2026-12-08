@@ -148,8 +148,8 @@ namespace PaRuX.Views
                 hunkStack.Children.Add(new TextBlock
                 {
                     Text = GameUi.T(
-                        "Choose the blocks to apply. Deselect rejected blocks. This is a partial result and must be tested separately after applying.",
-                        "Seleziona i blocchi da applicare. Deseleziona quelli rifiutati. Il risultato parziale deve essere testato separatamente."),
+                        "Check each block you want to apply; none are selected by default. This is a partial result and must be tested separately after applying.",
+                        "Seleziona ogni blocco da applicare; inizialmente non ne è selezionato nessuno. Il risultato parziale deve essere testato separatamente."),
                     TextWrapping = TextWrapping.Wrap
                 });
                 for (int index = 0; index < fetched.Hunks.Count; index++)
@@ -157,7 +157,7 @@ namespace PaRuX.Views
                     CodingReviewHunk hunk = fetched.Hunks[index];
                     var checkbox = new CheckBox
                     {
-                        IsChecked = true,
+                        IsChecked = false,
                         Content = GameUi.T("Apply block ", "Applica blocco ") + (index + 1)
                             + " · " + hunk.Header
                     };
@@ -205,6 +205,14 @@ namespace PaRuX.Views
                         "Nessun blocco di codice è stato accettato."));
                     return;
                 }
+                string? selectedChanges = CodingHunkReviewPlanner.FormatAcceptedChanges(fetched.Hunks, decisions);
+                if (selectedChanges is null)
+                {
+                    ShowTransientStatus(GameUi.T(
+                        "The selected changes cannot be displayed in full. Try selecting fewer blocks. Nothing was applied.",
+                        "Non è possibile mostrare tutte le modifiche selezionate. Prova a selezionare meno blocchi. Nessuna modifica applicata."));
+                    return;
+                }
                 CodingHunkPreviewResult candidate = await Task.Run(() =>
                     CodingSelectiveHunkApplyService.PreparePreview(
                         targetRoot, relativePath, fetched.Diff, decisions));
@@ -215,14 +223,6 @@ namespace PaRuX.Views
                     return;
                 }
 
-                // The approval is for exact bytes, not merely a digest.
-                // Bound the display to avoid rendering megabytes of source text.
-                string candidateText = candidate.CandidateText ?? string.Empty;
-                string displayedCandidate = candidateText.Length > 4000
-                    ? candidateText[..4000] + GameUi.T(
-                        "\n... preview truncated; open the full file in the worktree for longer changes.",
-                        "\n... anteprima abbreviata; apri il file completo per modifiche più lunghe.")
-                    : candidateText;
                 var confirmation = new ContentDialog
                 {
                     XamlRoot = trigger.XamlRoot,
@@ -242,8 +242,9 @@ namespace PaRuX.Views
                                 + "/" + decisions.Length
                                 + "\nSHA-256 before: " + candidate.PreimageSha256
                                 + "\nSHA-256 after:  " + candidate.CandidateSha256
-                                + "\n\n" + GameUi.T("Candidate text preview:", "Anteprima del testo risultante:")
-                                + "\n" + displayedCandidate
+                                + "\n\n" + GameUi.T("All selected added (+) and removed (-) lines (unchanged context not shown):",
+                                    "Tutte le righe aggiunte (+) e rimosse (-) nei blocchi selezionati (contesto invariato non mostrato):")
+                                + "\n" + selectedChanges
                                 + "\n\n" + GameUi.T(
                                     "This subset is different from the fully tested task. PaRuX will apply it as uncommitted local changes using a recovery journal. Re-run your tests afterward. No commit or push will happen.",
                                     "Questa selezione differisce dal task verificato nel suo insieme. PaRuX applicherà le modifiche locali senza commit, usando un journal di recupero. Riesegui i test dopo l'applicazione. Non verranno eseguiti commit o push.")
@@ -318,7 +319,7 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
-                Log.Write("Selective hunk review refused: " + ex);
+                Log.Write("Selective hunk review refused: " + ex.GetType().Name);
                 ShowTransientStatus(GameUi.T("Selective review was not completed. No success is claimed.",
                     "Revisione selettiva non completata. Nessuna riuscita confermata."));
             }
