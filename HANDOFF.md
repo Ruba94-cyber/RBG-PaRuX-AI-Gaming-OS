@@ -1,3 +1,9 @@
+## 2026-12-08 — Use publisher-pinned model discovery at first setup
+
+- This commit (base `b6ed996`) makes production first-model advice use the latest unambiguous active publisher revision with a Standard GGUF, positive size, a valid SHA-256 and declared permissive licence. Installed choices stay local. The old seeds may appear as first-offline examples, never as the recommended download. Automatic setup does not look up files offline; an explicit onboarding button refreshes public metadata without downloading models. Normal manual browsing remains available.
+- Hugging Face discovery now recognizes the current LFS `sha256` field and the legacy `oid` field, refusing malformed or contradictory digests and sizes. A live cloud Linux metadata-only request to the [official listing](https://huggingface.co/api/models/Qwen/Qwen3-8B-GGUF?blobs=true) returned revision `7c41481f57cb95916b40956ab2f0b139b296d974`, Apache-2.0 and five GGUF LFS size/hash pairs. The minimized recorded response exercises the provider; this does not pin the model as a default or claim a verified download.
+- Linux Release xUnit final rebuilt suite: 201 passed, 0 failed, 0 skipped. An earlier stale-binary replay reproduced the three new publisher-shape failures before recompilation. Three touched App C# files passed Roslyn syntax checking and the Onboarding XAML parsed as XML. Native first setup, reference-PC online discovery and real model loading remain NOT RUN. The verified plan's separate listing reader still needs current LFS shape support.
+
 ## 2026-12-08 — Use current model discovery in Model Hub Start and text recommendations
 
 - This commit (base `e564613`) replaces the fixed GGUF recommendation request in Model Hub with the same dated, Standard, compatible advice as Settings. Start uses the Core's quantization and fit ranking rather than guessing again; recommendations are read-only offline. Existing model selection, media and manual browsing remain available.

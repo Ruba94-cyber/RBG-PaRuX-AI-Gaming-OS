@@ -12,6 +12,9 @@ internal sealed class FirstModelAdvisorContext
     public InstalledRuntime? Runtime { get; init; }
     public IReadOnlyList<RecommendedModel>? Catalog { get; init; }
     public ModelDiscoveryCatalog? DiscoveryCatalog { get; init; }
+    /// <summary>Desktop setup only recommends publisher-pinned current or cached text files.
+    /// The historic catalogue may serve as a first-offline example, never an online choice.</summary>
+    public bool DiscoveryFirst { get; init; }
     public MediaCatalogue? MediaCatalogue { get; init; }
     public AiStorageBudgetStatus? StorageBudget { get; init; }
     public IReadOnlyDictionary<string, double>? MeasuredTokensPerSecondByPath { get; init; }
@@ -238,13 +241,21 @@ public static class FirstModelAdvisor
             }
         }
 
-        // 2. Curated seeds.
-        Dictionary<string, List<ModelDiscoveryCandidate>> discoveredByRepo = (context?.DiscoveryCatalog?.Candidates ?? new List<ModelDiscoveryCandidate>())
+        // 2. Legacy seeds only supplement non-desktop callers or first-offline browsing.
+        bool discoveryFirst = context?.DiscoveryFirst == true;
+        bool hasDiscovery = context?.DiscoveryCatalog?.LastSuccessUtc.HasValue == true;
+        IEnumerable<ModelDiscoveryCandidate> observations = discoveryFirst
+            ? PublishedDiscoveryRows(context?.DiscoveryCatalog)
+            : context?.DiscoveryCatalog?.Candidates ?? Enumerable.Empty<ModelDiscoveryCandidate>();
+        Dictionary<string, List<ModelDiscoveryCandidate>> discoveredByRepo = observations
             .Where(c => c.Disposition == "active" && c.DeclaredSizeBytes is > 0)
             .GroupBy(c => c.RepoId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
         var catalogRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (RecommendedModel catalogModel in context?.Catalog ?? RecommendedModelsService.List)
+        IReadOnlyList<RecommendedModel> seeds = discoveryFirst && (!offline || hasDiscovery)
+            ? Array.Empty<RecommendedModel>()
+            : context?.Catalog ?? RecommendedModelsService.List;
+        foreach (RecommendedModel catalogModel in seeds)
         {
             RecommendedModel model = catalogModel;
             if (!string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)) catalogRepos.Add(model.HuggingFaceRepoId);
@@ -323,7 +334,12 @@ public static class FirstModelAdvisor
 
         // A task-specific or explicit content-preference candidate may still be browsed,
         // but must never become the default standard general-chat starter.
-        FirstModelCandidate? best = ordered.FirstOrDefault(FirstModelStarterEligibility.CanRecommend);
+        FirstModelCandidate? best = ordered.FirstOrDefault(candidate =>
+            FirstModelStarterEligibility.CanRecommend(candidate)
+            && (!discoveryFirst || candidate.IsInstalled
+                || candidate.Model.SourceKind == "discovered" && candidate.LicenseStatus == "permissive"
+                && candidate.BackendAvailability is "ready" or "installable"
+                && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")));
         List<FirstModelCapabilityGroup> groups = BuildCapabilityGroups(ordered, context);
         List<FirstModelTierAlternative> generalAlternatives = groups
             .FirstOrDefault(g => g.CapabilityId == ModelCapabilityIds.GeneralChat && g.ContentProfileId == ModelContentProfileIds.Standard)
@@ -1055,6 +1071,34 @@ public static class FirstModelAdvisor
 
         bool generalPurpose = model.CapabilityIds.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal);
         return generalPurpose ? baseRank + 20 : baseRank;
+    }
+
+    /// <summary>Keep the one newest active immutable publisher revision per repository.
+    /// Missing/ambiguous newest observations must not fall through to a previously seen revision.</summary>
+    private static IEnumerable<ModelDiscoveryCandidate> PublishedDiscoveryRows(ModelDiscoveryCatalog? catalog)
+    {
+        if (catalog?.LastSuccessUtc is not { } lastSuccess) yield break;
+        foreach (var repository in catalog.Candidates.Where(c => c is { Disposition: "active", Lifecycle: "Candidate" })
+                     .GroupBy(c => c.RepoId, StringComparer.OrdinalIgnoreCase))
+        {
+            DateTime latest = repository.Max(c => c.LastSeenUtc);
+            string[] winners = repository.Where(c => c.LastSeenUtc == latest).Select(c => c.Revision)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+            if (latest == default || latest > lastSuccess || winners.Length != 1
+                || !ModelRevisionIdentity.IsValid(winners[0])) continue;
+
+            foreach (ModelDiscoveryCandidate file in repository.Where(c => c.LastSeenUtc == latest
+                         && string.Equals(c.Revision, winners[0], StringComparison.OrdinalIgnoreCase)))
+                if (file.Provider == "huggingface"
+                    && ModelDiscoveryIdentity.IsSafeRepoFilePath(file.RepoFilePath)
+                    && file.RepoFilePath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+                    && file.DeclaredSizeBytes is > 0
+                    && ModelDiscoveryIdentity.NormalizeSha256(file.DeclaredSha256) != null
+                    && !string.IsNullOrWhiteSpace(file.DeclaredLicense)
+                    && !ModelLicenseReviewRules.RequiresReview(file.DeclaredLicense, metadataRetrieved: true)
+                    && ModelLaneClassifier.Assign(file.RepoId, file.RepoFilePath, file.DeclaredTags).Lane == ModelContentProfileIds.Standard)
+                    yield return file;
+        }
     }
 
     private static List<RecommendedModelQuantVariant> ListingVariants(IEnumerable<ModelDiscoveryCandidate> files) =>

@@ -22,6 +22,7 @@ namespace PaRuX.Views
         private string? _explicitlySelectedFirstModelId;
         private int _firstModelAdviceEpoch;
         private bool _localChatAssignmentOpen;
+        private CancellationTokenSource? _firstModelDiscoveryCts;
 
         /// <summary>Raised when the user picks a model here, carrying the Hugging Face repo id so
         /// the shell can open Model Hub already searching for it.</summary>
@@ -185,6 +186,8 @@ namespace PaRuX.Views
             _modelBudget = null;
             FirstModelHeadlineText.Visibility = Visibility.Collapsed;
             FirstModelDetailText.Visibility = Visibility.Collapsed;
+            FirstModelDiscoveryText.Visibility = Visibility.Collapsed;
+            FirstModelDiscoveryButton.Visibility = Visibility.Collapsed;
             if (FirstModelStatusText != null) FirstModelStatusText.Visibility = Visibility.Collapsed;
             if (FirstModelInstallButton != null)
                 FirstModelInstallButton.Content = T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub");
@@ -200,6 +203,12 @@ namespace PaRuX.Views
         private void ApplyFirstModelAdvice(FirstModelAdvice advice)
         {
             FirstModelHardwareText.Text = advice.HardwareSummary;
+            bool showDiscovery = !CorporateMode.IsActive && !HasBundledStandardPortableStarter(advice);
+            FirstModelDiscoveryText.Visibility = showDiscovery ? Visibility.Visible : Visibility.Collapsed;
+            FirstModelDiscoveryButton.Visibility = showDiscovery && !advice.OfflineMode ? Visibility.Visible : Visibility.Collapsed;
+            FirstModelDiscoveryButton.IsEnabled = _firstModelDiscoveryCts == null;
+            if (showDiscovery)
+                FirstModelDiscoveryText.Text = DiscoverySummary(advice);
             if (HasBundledStandardPortableStarter(advice))
             {
                 // This is a presence check, NOT an assertion that inference works.
@@ -349,6 +358,50 @@ namespace PaRuX.Views
             finally { _localChatAssignmentOpen = false; }
         }
 
+        private static string DiscoverySummary(FirstModelAdvice advice) =>
+            advice.DiscoveryLastSuccessUtc is { } updated
+                ? (advice.OfflineMode ? T("Offline. ", "Offline. ") : string.Empty)
+                    + T("Model discovery last updated: ", "Ultimo aggiornamento della ricerca modelli: ") + updated.ToLocalTime().ToString("g")
+                : advice.OfflineMode
+                    ? T("Offline. No model discovery has been saved.", "Offline. Nessuna ricerca modelli salvata.")
+                    : T("No completed discovery yet. Refresh to check public model metadata; it does not download weights.",
+                        "Nessuna ricerca completata. Aggiorna per consultare i metadati pubblici dei modelli, senza scaricarne i pesi.");
+
+        private async void FirstModelDiscovery_Click(object sender, RoutedEventArgs e)
+        {
+            if (_modelAdvice?.OfflineMode != false || _firstModelDiscoveryCts != null
+                || CorporateMode.IsActive || HasBundledStandardPortableStarter(_modelAdvice)) return;
+            using var cts = new CancellationTokenSource();
+            _firstModelDiscoveryCts = cts;
+            FirstModelDiscoveryButton.IsEnabled = false;
+            FirstModelDiscoveryText.Text = T("Checking public model metadata…", "Verifica dei metadati pubblici dei modelli…");
+            string? outcome = null;
+            try
+            {
+                ModelDiscoveryRefreshResult result = await ModelDownloadClient.Current.RefreshDiscoveryAsync(cts.Token);
+                if (result.Outcome != "refreshed")
+                    outcome = T("Discovery did not complete. ", "Ricerca non completata. ");
+                if (!cts.IsCancellationRequested)
+                    await RefreshFirstModelAdviceAsync();
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                Log.Write("First model public discovery failed: " + ex.GetType().Name);
+                outcome = T("Could not refresh model discovery. ", "Impossibile aggiornare la ricerca modelli. ");
+            }
+            finally
+            {
+                _firstModelDiscoveryCts = null;
+                if (_modelDownloadViewLoaded && !cts.IsCancellationRequested)
+                {
+                    FirstModelDiscoveryButton.IsEnabled = _modelAdvice?.OfflineMode == false;
+                    if (outcome != null && _modelAdvice is { } advice)
+                        FirstModelDiscoveryText.Text = outcome + DiscoverySummary(advice);
+                }
+            }
+        }
+
         private async void FirstModelInstall_Click(object sender, RoutedEventArgs e)
         {
             FirstModelCandidate? best =
@@ -364,6 +417,13 @@ namespace PaRuX.Views
             if (best.IsInstalled)
             {
                 await ShowLocalChatAssignmentAsync();
+                return;
+            }
+
+            if (_modelAdvice?.OfflineMode == true)
+            {
+                SuggestedQuantHintForHandoff = null;
+                FindModelRequested?.Invoke(string.Empty);
                 return;
             }
 
@@ -390,7 +450,7 @@ namespace PaRuX.Views
                     + T("Pick the file matching \"", "Scegli il file corrispondente a \"") + best.Model.QuantHint + T("\" and choose Download. Return to Setup when ready.", "\" e premi Scarica. Torna alla configurazione quando sei pronto.");
                 FirstModelStatusText.Visibility = Visibility.Visible;
             }
-            SuggestedQuantHintForHandoff = best.Model.QuantHint;
+            SuggestedQuantHintForHandoff = best.Model.ChosenQuant ?? best.Model.QuantHint;
             FindModelRequested?.Invoke(repoId);
         }
 

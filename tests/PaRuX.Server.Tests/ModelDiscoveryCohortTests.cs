@@ -13,6 +13,57 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
     private static readonly string Revision = new('a', 40);
 
     [Fact]
+    public async Task Current_hub_lfs_sha256_shape_yields_the_exact_publisher_pin()
+    {
+        // Selected public fields recorded from the Hub metadata endpoint; no model weights.
+        const string body = """
+            {
+              "id": "Qwen/Qwen3-8B-GGUF", "sha": "7c41481f57cb95916b40956ab2f0b139b296d974",
+              "gated": false, "private": false, "cardData": { "license": "apache-2.0" },
+              "siblings": [{
+                "rfilename": "Qwen3-8B-Q4_K_M.gguf", "size": 5027783488,
+                "lfs": { "size": 5027783488, "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785" }
+              }]
+            }
+            """;
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        using var http = new HttpClient(handler);
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        ModelDiscoveryCandidate file = Assert.Single(await provider.DiscoverExplicitAsync(
+            ["Qwen/Qwen3-8B-GGUF"], CancellationToken.None));
+        Assert.Equal("d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", file.DeclaredSha256);
+        Assert.Equal(5027783488L, file.DeclaredSizeBytes);
+        Assert.Equal("apache-2.0", file.DeclaredLicense);
+        Assert.EndsWith("/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf", file.PinnedUrl);
+        Assert.Single(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Conflicting_hub_lfs_digest_or_size_is_not_published(bool conflictIsDigest)
+    {
+        string sha256 = new('a', 64);
+        string oid = conflictIsDigest ? new string('b', 64) : sha256;
+        int lfsSize = conflictIsDigest ? 1024 : 2048;
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                id = "org/model", sha = Revision,
+                siblings = new[] { new { rfilename = "model.gguf", size = 1024, lfs = new { size = lfsSize, sha256, oid } } }
+            }), Encoding.UTF8, "application/json")
+        });
+        using var http = new HttpClient(handler);
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+        ModelDiscoveryFetchException problem = await Assert.ThrowsAsync<ModelDiscoveryFetchException>(
+            () => provider.DiscoverExplicitAsync(["org/model"], CancellationToken.None));
+        Assert.Equal("invalid_repository_details", problem.Code);
+    }
+
+    [Fact]
     public async Task Cohorts_are_labelled_deduplicated_and_details_fetched_once_per_repository()
     {
         var handler = new RecordingHandler(request => Reply(request, new()

@@ -204,7 +204,7 @@ namespace PaRuX.Services
         /// </summary>
         public static IReadOnlyList<FirstModelCandidate> RankedCandidates(FirstModelAdvice? advice)
         {
-            if (advice == null) return Array.Empty<FirstModelCandidate>();
+            if (advice == null || advice.OfflineMode) return Array.Empty<FirstModelCandidate>();
             var eligible = advice.Candidates.Where(c =>
                     c.Suitability is "FitsOnGpu" or "SplitWithRam" or "CpuOnly"
                     && !string.IsNullOrWhiteSpace(c.Model.HuggingFaceRepoId)
@@ -508,8 +508,11 @@ namespace PaRuX.Services
             if (ranked.Count == 0)
             {
                 _state.Phase = AutoSetupPhase.NoModelFits;
-                _state.Message = "None of the recommended models fits this PC's memory, so nothing was downloaded. "
-                    + "Browse smaller models in Model Hub or use a model you already have.";
+                _state.Message = _advice.OfflineMode
+                    ? "Model discovery is offline; no download was attempted. Choose an installed model in Model Hub."
+                    : _advice.DiscoveryLastSuccessUtc == null && _advice.Candidates.Count == 0
+                        ? "No model discovery has completed. Refresh public model metadata or choose an installed model in Model Hub."
+                        : "No available recommendation qualifies for this PC. Choose another model in Model Hub.";
                 Persist();
                 return;
             }

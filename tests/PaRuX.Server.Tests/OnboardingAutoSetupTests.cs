@@ -326,6 +326,22 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public async Task Offline_setup_does_not_lookup_files_even_with_a_cached_recommendation()
+        {
+            var host = new FakeHost { Advice = MakeAdvice("FitsOnGpu") };
+            host.Advice.OfflineMode = true;
+            host.Advice.DiscoveryLastSuccessUtc = DateTime.UnixEpoch;
+
+            AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
+
+            Assert.Equal(AutoSetupPhase.NoModelFits, result.Phase);
+            Assert.Contains("offline", result.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, host.QuantLookupCalls);
+            Assert.Equal(0, host.PlanCalls);
+            Assert.Equal(0, host.LicenceCalls);
+        }
+
+        [Fact]
         public async Task NoModelFits_TooLargeCandidates_DownloadNothingAndLeaveManualPath()
         {
             var host = new FakeHost { Advice = MakeAdvice("TooLarge") };

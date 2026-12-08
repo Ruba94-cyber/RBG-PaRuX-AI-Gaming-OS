@@ -169,6 +169,74 @@ public sealed class FirstModelAdvisorTests
         Assert.NotEqual(nameof(ModelSuitability.TooLarge), advice.Candidates.First().Suitability);
     }
 
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public void Discovery_first_setup_shows_seeds_only_as_first_offline_examples(bool offline, int exampleCount)
+    {
+        FirstModelAdvice advice = DiscoveryFirstAdvice(offline, null);
+        Assert.Equal(exampleCount, advice.Candidates.Count);
+        Assert.Null(advice.RecommendedId);
+    }
+
+    [Fact]
+    public void A_current_publisher_pin_is_used_even_when_a_legacy_seed_names_the_same_repository()
+    {
+        ModelDiscoveryCandidate file = PublishedRow("fixture/llama-8b", 'a');
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(file));
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal("discovered", candidate.Model.SourceKind);
+        Assert.Equal("Q4_K_M", candidate.Model.ChosenQuant);
+        Assert.Equal(candidate.Model.Id, advice.RecommendedId);
+    }
+
+    [Fact]
+    public void Incomplete_or_ambiguous_newest_pins_do_not_fall_back_to_old_files_or_seeds()
+    {
+        var old = PublishedRow("fixture/llama-8b", 'a');
+        old.LastSeenUtc = PublishedDate.AddDays(-1);
+        var newest = PublishedRow(old.RepoId, 'b');
+        newest.DeclaredSha256 = null;
+        var ambiguousA = PublishedRow("fixture/llama-4b", 'c');
+        var ambiguousB = PublishedRow(ambiguousA.RepoId, 'd');
+        var unlicensed = PublishedRow("fixture/llama-7b", 'e');
+        unlicensed.DeclaredLicense = null;
+        var uncensored = PublishedRow("fixture/llama-3b-uncensored", 'f');
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(true,
+            PublishedCatalog(old, newest, ambiguousA, ambiguousB, unlicensed, uncensored));
+        Assert.Empty(advice.Candidates);
+        Assert.Null(advice.RecommendedId);
+        Assert.Equal(PublishedDate, advice.DiscoveryLastSuccessUtc);
+        Assert.Equal("cached", advice.CatalogFreshness);
+    }
+
+    private static readonly DateTime PublishedDate = new(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
+
+    private static ModelDiscoveryCandidate PublishedRow(string repo, char revision) => new()
+    {
+        Key = new string(revision, 64), RepoId = repo, Revision = new string(revision, 40),
+        RepoFilePath = "llama-8b.Q4_K_M.gguf", DeclaredSizeBytes = 2 * Gb, DeclaredSha256 = new string('a', 64),
+        DeclaredLicense = "apache-2.0", FirstSeenUtc = PublishedDate, LastSeenUtc = PublishedDate
+    };
+
+    private static ModelDiscoveryCatalog PublishedCatalog(params ModelDiscoveryCandidate[] rows) =>
+        new() { LastSuccessUtc = PublishedDate, Candidates = rows.ToList() };
+
+    private static FirstModelAdvice DiscoveryFirstAdvice(bool offline, ModelDiscoveryCatalog? catalog) =>
+        FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+        {
+            DiscoveryFirst = true, OfflineMode = offline, DiscoveryCatalog = catalog,
+            Status = new RuntimeManagerStatus { RamTotalBytes = 16 * Gb },
+            Inventory = new GpuInventoryStatus { Available = true, Source = "test-no-gpu" },
+            Catalog = [new RecommendedModel
+            {
+                Id = "fixture-seed", HuggingFaceRepoId = "fixture/llama-8b", Title = "Seed",
+                EstimatedSizeBytes = 2 * Gb, DeclaredLicense = "apache-2.0",
+                RequiredBackend = "text", CapabilityIds = [ModelCapabilityIds.GeneralChat]
+            }]
+        });
+
     [Fact]
     public void A_fitting_discovered_candidate_after_the_old_popularity_slice_is_still_ranked()
     {

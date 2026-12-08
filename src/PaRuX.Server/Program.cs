@@ -3493,6 +3493,7 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
         LocalModels = localModels,
         Runtime = installedRuntime,
         DiscoveryCatalog = discoveryCatalog,
+        DiscoveryFirst = true,
         MediaCatalogue = mediaCatalogue,
         StorageBudget = storageBudget,
         MeasuredTokensPerSecondByPath = measuredBenchmarks,

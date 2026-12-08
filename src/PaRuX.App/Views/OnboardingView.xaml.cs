@@ -79,6 +79,7 @@ namespace PaRuX.Views
                 _operationCts?.Cancel();
                 _verifyLocalChatCts?.Cancel();
                 _autoSetupCts?.Cancel();
+                _firstModelDiscoveryCts?.Cancel();
             };
         }
 

@@ -242,6 +242,12 @@
                                 TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" />
                             <TextBlock x:Name="FirstModelHardwareText" Text="Checking your hardware…" loc:Loc.ItText="Controllo dell&#x27;hardware…"
                                        TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" />
+                            <TextBlock x:Name="FirstModelDiscoveryText" Visibility="Collapsed"
+                                       TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" />
+                            <Button x:Name="FirstModelDiscoveryButton" Visibility="Collapsed"
+                                    Content="Refresh public model metadata" loc:Loc.ItContent="Aggiorna i metadati pubblici dei modelli"
+                                    AutomationProperties.AutomationId="FirstModelDiscoveryButton"
+                                    Click="FirstModelDiscovery_Click" />
                             <TextBlock x:Name="FirstModelHeadlineText"
                                        AutomationProperties.AutomationId="FirstModelHeadlineText" Visibility="Collapsed"
                                        TextWrapping="Wrap" Style="{StaticResource PaRuXBodyTextStyle}" />

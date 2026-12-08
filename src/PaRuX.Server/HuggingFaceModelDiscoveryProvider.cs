@@ -192,25 +192,30 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 continue;
             }
             JsonElement lfs = sibling.TryGetProperty("lfs", out JsonElement value) ? value : default;
-            if (required && lfs.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object))
-                throw new ModelDiscoveryFetchException("invalid_repository_details");
-            if (required && (!IsOptionalPositiveInt64(sibling, "size")
-                || !IsOptionalPositiveInt64(lfs, "size")
-                || !IsOptionalSha256(lfs, "oid")))
-                throw new ModelDiscoveryFetchException("invalid_repository_details");
-            string? oid = ReadString(lfs, "oid", 72);
-            if (required && oid is not null && ModelDiscoveryIdentity.NormalizeSha256(oid) is null)
-                throw new ModelDiscoveryFetchException("invalid_repository_details");
+            string? sha256 = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "sha256", 72));
+            string? oid = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "oid", 72));
+            long? entrySize = ReadPositiveInt64(sibling, "size");
+            long? lfsSize = ReadPositiveInt64(lfs, "size");
+            if (lfs.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object)
+                || !IsOptionalPositiveInt64(sibling, "size") || !IsOptionalPositiveInt64(lfs, "size")
+                || !IsOptionalSha256(lfs, "sha256") || !IsOptionalSha256(lfs, "oid")
+                || sha256 != null && oid != null && sha256 != oid
+                || entrySize.HasValue && lfsSize.HasValue && entrySize != lfsSize)
+            {
+                if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
+                continue;
+            }
+
             if (!path!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) continue;
             if (IsCompanionOrDraftGguf(path)) continue;
-            long? size = ReadPositiveInt64(sibling, "size") ?? ReadPositiveInt64(lfs, "size");
+            long? size = entrySize ?? lfsSize;
             candidates.Add(new ModelDiscoveryCandidate
             {
                 Key = ModelDiscoveryIdentity.Key(repoId, revision, path),
                 RepoId = repoId, Revision = revision, RepoFilePath = path,
                 PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repoId, revision, path),
                 DeclaredLicense = license, DeclaredPipelineTag = pipeline, DeclaredArchitecture = architecture, DeclaredTags = tags.ToList(),
-                DeclaredSizeBytes = size, DeclaredSha256 = ModelDiscoveryIdentity.NormalizeSha256(oid)
+                DeclaredSizeBytes = size, DeclaredSha256 = sha256 ?? oid
             });
         }
         if (required && candidates.Count == before)
