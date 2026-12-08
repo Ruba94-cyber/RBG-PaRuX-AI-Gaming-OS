@@ -39,9 +39,45 @@ public sealed class MediaSetupPresenterTests
         Assert.Contains(expected, MediaSetupPresenter.DiscoveryRefreshFeedback(outcome));
 
     [Fact]
+    public void Historical_discovery_is_labelled_non_downloadable_and_an_empty_cache_is_not_invented()
+    {
+        var status = Status("idle");
+        Assert.Equal("No successful online discovery is saved.", MediaSetupPresenter.DiscoveryCatalogueNote(status));
+        status.DiscoveryLastSuccessUtc = new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc);
+        status.HistoricalCheckpointName = "old-model.safetensors";
+        Assert.Contains("old-model.safetensors", MediaSetupPresenter.DiscoveryCatalogueNote(status));
+        Assert.Contains("Historical result, not available to download", MediaSetupPresenter.DiscoveryCatalogueNote(status));
+        Assert.Contains("non scaricabile", MediaSetupPresenter.DiscoveryCatalogueNote(status, italian: true));
+    }
+
+    [Fact]
     public void Ready_hides_the_card()
     {
         Assert.False(MediaSetupPresenter.Present(Status("completed", ready: true)).Visible);
+    }
+
+    [Theory]
+    [InlineData("idle", false, "Verify files")]
+    [InlineData("failed", true, "Verifica file")]
+    public void Complete_inventory_keeps_a_download_free_verify_button(string state, bool italian, string action)
+    {
+        MediaSetupStatus status = Status(state, message: "Synthetic previous outcome");
+        status.InventoryReady = true;
+        MediaSetupCardModel card = MediaSetupPresenter.Present(status, italian: italian);
+        Assert.True(card.Visible);
+        Assert.True(card.ButtonEnabled);
+        Assert.Equal(action, card.ButtonLabel);
+        Assert.Contains(italian ? "senza scaricare" : "without downloading", card.Detail);
+        if (state == "failed") Assert.Contains("Synthetic previous outcome", card.Detail);
+    }
+
+    [Fact]
+    public void Verification_uses_a_distinct_route_that_cannot_turn_into_legacy_setup()
+    {
+        Assert.Equal("/api/v1/media/setup/verify?type=image",
+            MediaSetupPresenter.GuidedActionPath("image", "ignored-download-offer", verifyOnly: true));
+        Assert.Equal("/api/v1/media/setup/start?discover=true&type=image&checkpointOffer=reviewed",
+            MediaSetupPresenter.GuidedActionPath("image", "reviewed", verifyOnly: false));
     }
 
     [Fact]

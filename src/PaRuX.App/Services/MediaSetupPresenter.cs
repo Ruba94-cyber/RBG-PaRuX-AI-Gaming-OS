@@ -47,8 +47,27 @@ namespace PaRuX.Services
     /// <summary>What the Create "Set up image generation" card shows for one server state. Pure, so tests can pin it.</summary>
     public static class MediaSetupPresenter
     {
+        // An older Core must reject the distinct verification route rather than
+        // silently interpreting a verification click as a download-capable setup.
+        public static string GuidedActionPath(string type, string? checkpointOffer, bool verifyOnly) => verifyOnly
+            ? "/api/v1/media/setup/verify?type=" + Uri.EscapeDataString(type)
+            : "/api/v1/media/setup/start?discover=true&type=" + Uri.EscapeDataString(type)
+                + (checkpointOffer is null ? string.Empty : "&checkpointOffer=" + Uri.EscapeDataString(checkpointOffer));
+
         public static bool CanRefreshCatalogue(string type, MediaSetupStatus status) =>
             type is "image" or "edit" or "video" && !status.Ready && status.State is not ("running" or "queued" or "waiting");
+
+        public static string DiscoveryCatalogueNote(MediaSetupStatus status, bool italian = false)
+        {
+            if (status.DiscoveryLastSuccessUtc is not { } last)
+                return italian ? "Nessuna ricerca online valida salvata." : "No successful online discovery is saved.";
+            string date = last.ToLocalTime().ToString("g");
+            if (status.HistoricalCheckpointName is { } name)
+                return italian
+                    ? "Ultima ricerca valida (" + date + "): " + name + ". Risultato storico, non scaricabile."
+                    : "Last successful discovery (" + date + "): " + name + ". Historical result, not available to download.";
+            return (italian ? "Ultima ricerca valida: " : "Last successful discovery: ") + date + ".";
+        }
 
         public static string DiscoveryRefreshFeedback(string outcome, bool italian = false) => (outcome, italian) switch
         {
@@ -74,6 +93,15 @@ namespace PaRuX.Services
             if (status == null) throw new ArgumentNullException(nameof(status));
             if (status.Ready)
                 return new MediaSetupCardModel(false, string.Empty, string.Empty, string.Empty, false, false, 0, false);
+            if (status.InventoryReady && status.State is not ("running" or "queued" or "waiting" or "blocked"))
+            {
+                string detail = italian
+                    ? "I file sono presenti. Verifica i checksum locali senza scaricare nulla."
+                    : "Files are present. Verify the local checksums without downloading anything.";
+                if (status.State == "failed" && !string.IsNullOrWhiteSpace(status.Message)) detail = status.Message + " " + detail;
+                return new MediaSetupCardModel(true, italian ? "Verifica dell’installazione" : "Verify the installation",
+                    detail, italian ? "Verifica file" : "Verify files", true, false, 0, false);
+            }
             if (italian) return PresentItalian(status, ItalianLabel(label));
 
             switch (status.State)
@@ -83,6 +111,7 @@ namespace PaRuX.Services
                     double fraction = known ? Math.Min(1.0, (double)status.BytesDownloaded / status.TotalBytes) : 0;
                     return new MediaSetupCardModel(true, "Setting up " + label, status.Message, "Cancel setup", true,
                         true, fraction, !known);
+                case "queued":
                 case "waiting":
                     return new MediaSetupCardModel(true, "Waiting for another setup to finish", status.Message,
                         "Set up " + label, false, false, 0, false);
@@ -130,6 +159,7 @@ namespace PaRuX.Services
                     double fraction = known ? Math.Min(1.0, (double)status.BytesDownloaded / status.TotalBytes) : 0;
                     return new MediaSetupCardModel(true, "Configurazione in corso: " + label, status.Message, "Annulla configurazione", true,
                         true, fraction, !known);
+                case "queued":
                 case "waiting":
                     return new MediaSetupCardModel(true, "In attesa che finisca un'altra configurazione", status.Message,
                         "Configura: " + label, false, false, 0, false);

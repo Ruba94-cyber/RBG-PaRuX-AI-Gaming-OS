@@ -295,6 +295,9 @@ internal sealed class MediaDiscoveryService
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { error = "timeout"; }
             catch (HttpRequestException) { error = "offline"; }
 
+            // RunAsync updates candidate and inspection records incrementally. A failed traversal must
+            // not change the last successful catalogue or leave the next pass reusing partial evidence.
+            if (error is not null) catalog = _store.Load();
             catalog.LastAttemptUtc = now;
             if (error is null)
             {
@@ -307,7 +310,7 @@ internal sealed class MediaDiscoveryService
                 catalog.LastErrorCode = error;
                 catalog.NextRefreshUtc = now + FailureCooldown;
             }
-            Prune(catalog, now);
+            if (error is null) Prune(catalog, now);
             _store.Save(catalog);
             return error is null
                 ? Result("ok", catalog, counters, $"Found {catalog.Candidates.Count} media checkpoint(s) PaRuX can run; {counters.Rejected} repositories were rejected.")

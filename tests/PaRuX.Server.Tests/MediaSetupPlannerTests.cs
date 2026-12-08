@@ -101,6 +101,21 @@ public sealed class MediaSetupPlannerTests
         Assert.False(cachedOnly.Steps.Single(s => s.Id == "image-checkpoint").IsDiscovered);
     }
 
+    [Fact]
+    public void Historical_discovery_does_not_replace_the_consent_token_or_the_setup_step()
+    {
+        var catalogue = DiscoveredCatalogue(new string('a', 64));
+        DateTime observed = new(2026, 12, 8, 8, 0, 0, DateTimeKind.Utc);
+        var cachedOnly = MediaSetupPlanner.Plan(catalogue, Hw(24, 64), Facts(), NoSpeed,
+            allowDiscovered: false, discoveryLastSuccessUtc: observed);
+        var seed = Plan(Facts(), Hw(24, 64));
+        Assert.Equal("current-image.safetensors", cachedOnly.HistoricalCheckpointName);
+        Assert.Equal(observed, cachedOnly.DiscoveryLastSuccessUtc);
+        Assert.Equal(MediaSetupPlanner.CheckpointOfferToken(seed, "image"), MediaSetupPlanner.CheckpointOfferToken(cachedOnly, "image"));
+        Assert.DoesNotContain(cachedOnly.Steps, step => step.FileName == cachedOnly.HistoricalCheckpointName);
+        Assert.Null(MediaSetupPlanner.Plan(catalogue, Hw(24, 64), Facts(), NoSpeed).HistoricalCheckpointName);
+    }
+
     [Theory]
     [InlineData(8, 32)]
     [InlineData(15.6, 25.8)]

@@ -641,6 +641,29 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Equal("offline_cached", MediaDiscoveryLiveStatus(store));
     }
 
+    [Fact]
+    public async Task Failure_after_inspecting_an_updated_repository_preserves_last_successful_candidates_exactly()
+    {
+        var (svc, fake, store, _, advance) = Make();
+        Seed(fake);
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+        MediaDiscoveryCatalog previous = store.Load();
+        MediaRepoSummary changed = fake.SearchByTag["text-to-image"][0];
+        changed.Sha = Rev('9');
+        fake.ETag = "W/\"changed\"";
+        fake.SearchByTag["text-to-image"].Add(Repo("new/fails-late", 1));
+        fake.BeforeTree = (repo, _) => repo == "new/fails-late"
+            ? Task.FromException(new MediaDiscoveryFetchException("offline")) : Task.CompletedTask;
+        advance(MediaDiscoveryService.SuccessCooldown + TimeSpan.FromMinutes(1));
+
+        Assert.Equal("offline_cached", (await svc.RefreshAsync(false, default)).Outcome);
+        Assert.Contains("new/fails-late", fake.TreeRepos);
+        MediaDiscoveryCatalog actual = store.Load();
+        Assert.Equal(previous.LastSuccessUtc, actual.LastSuccessUtc);
+        Assert.Equal(previous.Candidates.Select(c => c.Key), actual.Candidates.Select(c => c.Key));
+        Assert.DoesNotContain(actual.Candidates, c => c.Revision == Rev('9'));
+    }
+
     private static string MediaDiscoveryLiveStatus(MediaDiscoveryStore store)
     {
         MediaDiscoveryLive.DirectoryOverride = Path.GetDirectoryName(store.FilePath);
@@ -846,6 +869,34 @@ public sealed class MediaDiscoveryTests : IDisposable
             Assert.Contains(MediaDiscoveryLive.Effective().Families.SelectMany(f => f.Variants), v => v.Repository == "x/y");
             File.WriteAllText(store.FilePath, "{ nope");
             Assert.Same(MediaCatalogue.Shipped, MediaDiscoveryLive.Effective());
+        }
+        finally { MediaDiscoveryLive.DirectoryOverride = null; }
+    }
+
+    [Fact]
+    public void Snapshot_reuses_unchanged_data_and_invalidates_on_an_equal_stamp_replacement()
+    {
+        MediaDiscoveryLive.DirectoryOverride = _dir;
+        try
+        {
+            var store = new MediaDiscoveryStore(_dir);
+            var cat = new MediaDiscoveryCatalog { LastSuccessUtc = Now };
+            cat.Candidates.Add(Cand("x/a", "xa_bf16.safetensors", 5));
+            store.Save(cat);
+            DateTime stamp = File.GetLastWriteTimeUtc(store.FilePath);
+            MediaDiscoveryLive.Snapshot first = MediaDiscoveryLive.ReadSnapshot();
+            Assert.Same(first, MediaDiscoveryLive.ReadSnapshot());
+
+            cat.Candidates.Clear();
+            cat.Candidates.Add(Cand("x/b", "xb_bf16.safetensors", 5));
+            store.Save(cat);
+            File.SetLastWriteTimeUtc(store.FilePath, stamp);
+
+            MediaDiscoveryLive.Snapshot second = MediaDiscoveryLive.ReadSnapshot();
+            Assert.NotSame(first, second);
+            Assert.Equal(Now, second.Status.LastSuccess);
+            Assert.Contains(second.Catalogue.Families.SelectMany(f => f.Variants), v => v.Repository == "x/b");
+            Assert.DoesNotContain(second.Catalogue.Families.SelectMany(f => f.Variants), v => v.Repository == "x/a");
         }
         finally { MediaDiscoveryLive.DirectoryOverride = null; }
     }

@@ -19,13 +19,15 @@ public sealed class MediaSetupService
     private (DateTime AtUtc, SpeechEngineStatus Status)? _speechStatus;
     private (DateTime AtUtc, bool Installed)? _threedStatus;
     private readonly object _gate = new();
-    private sealed record SetupRequest(string Type, bool Discover, string? Offer);
+    private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly);
     private readonly Queue<SetupRequest> _queuedTypes = new();
     private CancellationTokenSource? _cts;
     // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
     // (never the task's IsCompleted), so a Start/Cancel can't enqueue a type that no drain will pick up.
     private bool _running;
     private MediaSetupStatus _last = new();
+    private readonly Dictionary<string, MediaSetupStatus> _latestByType = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string? Checkpoint, string? Stamp, DateTime Utc)> _companionChecks = new(StringComparer.Ordinal);
     private string _lastType = "image";
 
     internal Func<string, bool, MediaSetupPlan>? PlanOverride { get; init; }
@@ -110,12 +112,45 @@ public sealed class MediaSetupService
         bool assistant = LocalAiPaths.IsStandardMediaAssistantInstalled;
         HashSet<string> checkpoints = MediaCatalogueLive.InstalledFiles();
         long? missingCompanions = null;
+        string? companionInventoryStamp = null;
         if (comfy && checkpoints.Count > 0)
         {
-            try { missingCompanions = MediaSetupFacts.CompanionBytes(MediaCompanionPlanReader.Build(type)); }
+            try
+            {
+                MediaCompanionPlan plan = MediaCompanionPlanReader.Build(type);
+                missingCompanions = MediaSetupFacts.CompanionBytes(plan);
+                companionInventoryStamp = CompanionInventoryStamp(plan);
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
         }
-        return new MediaSetupFacts(comfy, assistant, checkpoints, missingCompanions);
+        return new MediaSetupFacts(comfy, assistant, checkpoints, missingCompanions)
+        {
+            CompanionInventoryStamp = companionInventoryStamp
+        };
+    }
+
+    private static string? CompanionInventoryStamp(MediaCompanionPlan plan)
+    {
+        if (plan.Support != "supported" || plan.Missing.Count != 0) return null;
+        // Only file metadata is sampled; this is a change detector, not proof
+        // against a replacement preserving size and modification time.
+        string models = Path.Combine(LocalAiPaths.ComfyApp, "models");
+        try
+        {
+            var entries = new List<object>();
+            var main = new FileInfo(LocalAiPaths.MainModelPath(plan.MainFileName));
+            if (!main.Exists) return null;
+            entries.Add(new { plan.MainFileName, plan.FamilyId, main.Length, main.LastWriteTimeUtc });
+            foreach (MediaCompanionItem item in plan.Companions)
+            {
+                var info = new FileInfo(Path.Combine(models, item.Folder, item.FileName));
+                if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+                entries.Add(new { item.Folder, item.FileName, item.Role, item.Sha256, info.Length, info.LastWriteTimeUtc });
+            }
+            byte[] metadata = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(entries);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(metadata));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
     internal static MediaSetupPlan CurrentPlan(string type = "image", bool discover = false)
@@ -126,20 +161,18 @@ public sealed class MediaSetupService
         bool usable = false;
         if (discover)
         {
-            try
+            MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
+            if (snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow)
             {
-                MediaDiscoveryCatalog cache = MediaDiscoveryLive.Store().Load();
-                lastSuccess = cache.LastSuccessUtc;
-                usable = MediaDiscoveryLive.IsDiscoveryUsable((lastSuccess, cache.LastAttemptUtc, cache.LastErrorCode, ""));
-                catalogue = MediaDiscoveryCatalogue.Merge(catalogue, cache, MediaCompanionRegistry.Shipped);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-            {
-                usable = false;
+                lastSuccess = observed;
+                catalogue = snapshot.Catalogue;
+                usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status);
             }
         }
-        return MediaSetupPlanner.Plan(catalogue, hw, ReadFacts(type),
-            MediaCatalogueLive.SpeedLookup(MediaSetupPlanner.CapabilityFor(type), digest), type, usable, lastSuccess);
+        MediaSetupFacts facts = ReadFacts(type);
+        return MediaSetupPlanner.Plan(catalogue, hw, facts,
+            MediaCatalogueLive.SpeedLookup(MediaSetupPlanner.CapabilityFor(type), digest), type, usable, lastSuccess)
+            with { CompanionInventoryStamp = facts.CompanionInventoryStamp };
     }
 
     internal static string NormalizeType(string? type) => type is "video" or "edit" or "speech" or "3d" or "music" or "cutout" ? type : "image";
@@ -157,22 +190,39 @@ public sealed class MediaSetupService
     public MediaSetupStatus GetStatus(string? type = null, bool discover = false)
     {
         type = NormalizeType(type);
+        DateTime observedAtUtc = DateTime.UtcNow;
         MediaSetupPlan plan = PlanFor(type, discover: discover);
         lock (_gate)
         {
             // A run belongs to one media type; queued types report "queued", other types report only what is installed.
-            MediaSetupStatus status = _lastType == type || _last.State == "idle" ? Clone(_last) : new MediaSetupStatus();
+            MediaSetupStatus status = _lastType == type ? Clone(_last)
+                : _latestByType.TryGetValue(type, out MediaSetupStatus? previous) ? Clone(previous) : new MediaSetupStatus();
             if (_lastType != type && _running && _queuedTypes.Any(request => request.Type == type))
             {
                 status.State = "queued";
                 status.Message = QueuedMessage(type, _lastType, includeSharedNote: true);
             }
             status.Steps = plan.Steps.Select(ToDto).ToList();
-            status.Ready = plan.Ready;
+            bool tracksCompanions = plan.Steps.Any(step => step.Id == MediaSetupPlanner.CompanionsStepIdFor(type));
+            // Polling is inventory only. Reuse an in-session, point-in-time receipt
+            // only while the same checkpoint is still listed and inventory is complete.
+            status.InventoryReady = plan.Ready;
+            if (tracksCompanions && _companionChecks.TryGetValue(type, out var seen)
+                && seen.Utc <= observedAtUtc && (!plan.Ready
+                    || !string.Equals(seen.Checkpoint, CheckpointName(plan, type), StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(seen.Stamp, plan.CompanionInventoryStamp, StringComparison.Ordinal)))
+                _companionChecks.Remove(type);
+            status.CompanionsVerifiedUtc = tracksCompanions && plan.Ready && _companionChecks.TryGetValue(type, out var receipt)
+                && string.Equals(receipt.Checkpoint, CheckpointName(plan, type), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(receipt.Stamp, plan.CompanionInventoryStamp, StringComparison.Ordinal)
+                && status.State is not ("running" or "queued" or "failed" or "cancelled")
+                ? receipt.Utc : null;
+            status.Ready = plan.Ready && (!tracksCompanions || status.CompanionsVerifiedUtc is not null);
             if (discover && status.State is not ("running" or "queued"))
             {
                 status.CheckpointOffer = MediaSetupPlanner.CheckpointOfferToken(plan, type);
                 status.DiscoveryLastSuccessUtc = plan.DiscoveryLastSuccessUtc;
+                status.HistoricalCheckpointName = plan.HistoricalCheckpointName;
                 if (status.CheckpointOffer is not null)
                 {
                     var checkpoint = plan.Steps.Single(step => step.Id == MediaSetupPlanner.CheckpointStepIdFor(type));
@@ -183,8 +233,9 @@ public sealed class MediaSetupService
             if (status.State == "idle" || status.State == "completed")
             {
                 bool blocked = plan.Steps.Any(s => s.State == MediaSetupStepState.Blocked);
-                status.State = plan.Ready ? "completed" : blocked ? "blocked" : "idle";
-                status.Message = plan.Ready ? Label(type) + " is set up."
+                status.State = status.Ready ? "completed" : blocked ? "blocked" : "idle";
+                status.Message = plan.Ready
+                    ? status.Ready ? Label(type) + " is set up." : Label(type) + " files are present. Verify the pinned companions before using this setup."
                     : blocked ? plan.Steps.First(s => s.State == MediaSetupStepState.Blocked).Detail
                     : Label(type) + " needs " + string.Join(", ", plan.Steps.Where(s => s.State == MediaSetupStepState.Pending).Select(s => s.Title)) + ".";
             }
@@ -203,11 +254,16 @@ public sealed class MediaSetupService
         _ => "Image generation"
     };
 
-    public MediaSetupStatus Start(string? type = null, bool discover = false, string? checkpointOffer = null)
+    private static string? CheckpointName(MediaSetupPlan plan, string type) =>
+        plan.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.CheckpointStepIdFor(type))?.FileName;
+
+    public MediaSetupStatus Start(string? type = null, bool discover = false, string? checkpointOffer = null, bool verifyOnly = false)
     {
         type = NormalizeType(type);
-        var request = new SetupRequest(type, discover, checkpointOffer);
-        if (discover && !OfferMatches(PlanFor(type, discover: true), request))
+        var request = new SetupRequest(type, discover, checkpointOffer, verifyOnly);
+        MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discover) : null;
+        if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
+        if (discover && !OfferMatches(current!, request))
             return StaleOffer();
         lock (_gate)
         {
@@ -231,6 +287,7 @@ public sealed class MediaSetupService
     private void StartRunLocked(SetupRequest request)
     {
         _lastType = request.Type;
+        _companionChecks.Remove(request.Type);
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
         _last = new MediaSetupStatus { State = "running", Message = "Starting media setup." };
@@ -269,12 +326,25 @@ public sealed class MediaSetupService
         State = "failed", Message = "The checkpoint offer changed. Review the refreshed setup before retrying."
     };
 
+    private static bool CanVerifyOnly(MediaSetupPlan plan, string type) =>
+        plan.Ready && plan.Steps.Any(step => step.Id == MediaSetupPlanner.CompanionsStepIdFor(type));
+
+    private static MediaSetupStatus InventoryChanged() => new()
+    {
+        State = "failed", Message = "The installed files changed. Review setup again; no download was started."
+    };
+
     private async Task RunAsync(SetupRequest request, CancellationToken ct)
     {
         string type = request.Type;
         try
         {
             MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover);
+            if (request.VerifyOnly && !CanVerifyOnly(plan, type))
+            {
+                Finish("failed", InventoryChanged().Message, null, MediaSetupPlanner.CompanionsStepIdFor(type));
+                return;
+            }
             if (request.Discover && !OfferMatches(plan, request))
             {
                 Finish("failed", StaleOffer().Message, null, MediaSetupPlanner.CheckpointStepIdFor(type));
@@ -284,11 +354,15 @@ public sealed class MediaSetupService
             {
                 if (step.State == MediaSetupStepState.Blocked) { Finish("blocked", step.Detail, step.Detail, step.Id); return; }
             }
-            foreach (MediaSetupStep step in plan.Steps.Where(s => s.State == MediaSetupStepState.Pending))
+            string companionsStepId = MediaSetupPlanner.CompanionsStepIdFor(type);
+            string? verifiedCheckpoint = null;
+            string? verifiedStamp = null;
+            foreach (MediaSetupStep step in plan.Steps.Where(s => s.State == MediaSetupStepState.Pending || s.Id == companionsStepId))
             {
+                bool verifyOnly = step.Id == companionsStepId && step.State == MediaSetupStepState.Done;
                 using var stepTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 stepTimeout.CancelAfter(StepTimeout);
-                Update(step.Id, "Setting up: " + step.Title, 0, step.SizeBytes);
+                Update(step.Id, (verifyOnly ? "Verifying: " : "Setting up: ") + step.Title, 0, step.SizeBytes);
                 try
                 {
                     if (StepOverride is { } stepOverride) await stepOverride(step, type, stepTimeout.Token);
@@ -300,7 +374,8 @@ public sealed class MediaSetupService
                     else if (step.Id == MediaSetupPlanner.ComfyStepId) await InstallComfyAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.AssistantStepId) await DownloadAssistantAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CheckpointStepIdFor(type)) await DownloadCheckpointAsync(step, type, stepTimeout.Token);
-                    else if (step.Id == MediaSetupPlanner.CompanionsStepIdFor(type)) await FetchCompanionsAsync(step, type, stepTimeout.Token);
+                    else if (step.Id == companionsStepId)
+                        (verifiedCheckpoint, verifiedStamp) = await FetchCompanionsAsync(step, type, verifyOnly, stepTimeout.Token);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
@@ -312,7 +387,16 @@ public sealed class MediaSetupService
             }
 
             MediaSetupPlan after = PlanFor(type, freshSpeech: true, discover: request.Discover);
-            if (after.Ready) Finish("completed", Label(type) + " is set up.", null, null);
+            ct.ThrowIfCancellationRequested();
+            bool checkedCompanions = plan.Steps.Any(step => step.Id == companionsStepId);
+            bool checkpointMatches = StepOverride is not null
+                || (verifiedStamp != null && string.Equals(verifiedStamp, after.CompanionInventoryStamp, StringComparison.Ordinal)
+                    && string.Equals(verifiedCheckpoint, CheckpointName(after, type), StringComparison.OrdinalIgnoreCase));
+            if (after.Ready && (!checkedCompanions || checkpointMatches))
+                Finish("completed", Label(type) + " is set up.", null, null,
+                    checkedCompanions, CheckpointName(after, type), after.CompanionInventoryStamp);
+            else if (after.Ready)
+                Finish("failed", "The active checkpoint changed during verification. Verify the setup again.", null, companionsStepId);
             else Finish("failed", "Setup finished but something is still missing.",
                 string.Join(" ", after.Steps.Where(s => s.State != MediaSetupStepState.Done).Select(s => s.Title + ": " + s.Detail)), null);
         }
@@ -470,13 +554,17 @@ public sealed class MediaSetupService
         if (publishedPath is not null) _downloads.NotifyVerifiedMediaCheckpointInstalled(publishedPath);
     }
 
-    private async Task FetchCompanionsAsync(MediaSetupStep step, string type, CancellationToken ct)
+    private async Task<(string Checkpoint, string? Stamp)> FetchCompanionsAsync(MediaSetupStep step, string type, bool verifyOnly, CancellationToken ct)
     {
         var fetcher = new MediaCompanionFetcher(_downloads, Path.Combine(LocalAiPaths.ComfyApp, "models"));
         MediaCompanionPlan plan = MediaCompanionPlanReader.Build(type);
         if (plan.Support != "supported")
             throw new MediaSetupException(step.Id, "The installed " + type + " model is not a family PaRuX can run: " + (plan.Reason ?? plan.Support) + ".");
-        if (plan.Missing.Count == 0) return;
+        var request = new MediaCompanionFetchRequest { Type = type, PlanHash = plan.PlanHash, Consent = true };
+        if (verifyOnly && plan.Missing.Count != 0)
+            throw new MediaSetupException(step.Id, "Installed companion files changed since planning. Review setup again.");
+        if (plan.Missing.Count == 0)
+            return await VerifyCompanionPassAsync(step, fetcher, plan, plan.MainFileName, ct);
         DateTime startedUtc = DateTime.UtcNow;
         using var progressStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task progress = Task.Run(async () =>
@@ -491,8 +579,7 @@ public sealed class MediaSetupService
         }, CancellationToken.None);
         try
         {
-            MediaCompanionFetchResult result = await fetcher.FetchAsync(plan,
-                new MediaCompanionFetchRequest { Type = type, PlanHash = plan.PlanHash, Consent = true }, ct);
+            MediaCompanionFetchResult result = await fetcher.FetchAsync(plan, request, ct);
             if (!result.Ok) throw new MediaSetupException(step.Id, "The model's companion files could not be fetched: " + result.Message);
         }
         finally
@@ -500,6 +587,42 @@ public sealed class MediaSetupService
             progressStop.Cancel();
             await progress;
         }
+
+        // Existing companions can change while another file downloads. Take a
+        // new inventory baseline and recheck all pinned local bytes after transfer.
+        MediaCompanionPlan installed = MediaCompanionPlanReader.Build(type);
+        Update(step.Id, "Verifying: " + step.Title, 0, 0);
+        return await VerifyCompanionPassAsync(step, fetcher, installed, plan.MainFileName, ct);
+    }
+
+    private static async Task<(string Checkpoint, string? Stamp)> VerifyCompanionPassAsync(MediaSetupStep step,
+        MediaCompanionFetcher fetcher, MediaCompanionPlan plan, string expectedCheckpoint, CancellationToken ct)
+    {
+        (string? stamp, string? failure) = await VerifyCompleteCompanionsAsync(
+            fetcher, plan, expectedCheckpoint, CompanionInventoryStamp, ct);
+        if (failure != null) throw new MediaSetupException(step.Id, "The model's companion files could not be verified: " + failure);
+        return (plan.MainFileName, stamp);
+    }
+
+    internal static async Task<(string? Stamp, string? Failure)> VerifyCompleteCompanionsAsync(
+        MediaCompanionFetcher fetcher, MediaCompanionPlan plan, string expectedCheckpoint,
+        Func<MediaCompanionPlan, string?> inventoryStamp, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (plan.Support != "supported" || plan.Missing.Count != 0
+            || !string.Equals(plan.MainFileName, expectedCheckpoint, StringComparison.OrdinalIgnoreCase))
+            return (null, "The checkpoint or installed companions changed. Review setup again.");
+        string? stamp = inventoryStamp(plan);
+        if (stamp == null) return (null, "The local companion inventory could not be confirmed.");
+
+        // A complete plan cannot start a transfer. Files that disappeared or
+        // failed verification are refused instead of being silently fetched again.
+        MediaCompanionFetchResult verified = await fetcher.FetchAsync(plan,
+            new MediaCompanionFetchRequest { Type = plan.Type, PlanHash = plan.PlanHash, Consent = true }, ct);
+        if (!verified.Ok) return (null, verified.Message);
+        if (!string.Equals(stamp, inventoryStamp(plan), StringComparison.Ordinal))
+            return (null, "The local companion inventory changed during verification.");
+        return (stamp, null);
     }
 
     private async Task WaitForDownloadsAsync(MediaSetupStep step, IReadOnlyList<string> ids, CancellationToken ct)
@@ -542,11 +665,14 @@ public sealed class MediaSetupService
         }
     }
 
-    private void Finish(string state, string message, string? error, string? stepId)
+    private void Finish(string state, string message, string? error, string? stepId,
+        bool checkedCompanions = false, string? checkpoint = null, string? stamp = null)
     {
         lock (_gate)
         {
             _last = new MediaSetupStatus { State = state, Message = message, Error = error, CurrentStepId = stepId };
+            _latestByType[_lastType] = _last;
+            if (checkedCompanions) _companionChecks[_lastType] = (checkpoint, stamp, DateTime.UtcNow);
         }
     }
 
@@ -557,7 +683,7 @@ public sealed class MediaSetupService
 
     private static MediaSetupStatus Clone(MediaSetupStatus s) => new()
     {
-        State = s.State, Ready = s.Ready, CurrentStepId = s.CurrentStepId, Message = s.Message, Error = s.Error,
+        State = s.State, Ready = s.Ready, InventoryReady = s.InventoryReady, CompanionsVerifiedUtc = s.CompanionsVerifiedUtc, CurrentStepId = s.CurrentStepId, Message = s.Message, Error = s.Error,
         BytesDownloaded = s.BytesDownloaded, TotalBytes = s.TotalBytes, Steps = s.Steps.ToList()
     };
 

@@ -82,6 +82,7 @@ public static class StoreEditionPolicy
         Exec("/api/v2/media/engines/ref2va/install"),
         Exec("/api/v2/media/engines/diffusers/install"),
         Exec("/api/v1/media/setup/start"),
+        Exec("/api/v1/media/setup/verify"),
         // Game downloads (HTTP(S) archives, magnets, .torrent files): installer/executable content.
         Exec("/api/v1/gaming/downloads"),
         Exec("/api/v1/gaming/downloads/[^/]+/(resume|portable/retry)"),

@@ -645,6 +645,7 @@ DENY POST /api/v1/media/optimize/cancel
 DENY POST /api/v1/media/prewarm
 DENY POST /api/v1/media/setup/cancel
 DENY POST /api/v1/media/setup/start
+DENY POST /api/v1/media/setup/verify
 DENY POST /api/v1/media/story-clips/assemble
 DENY POST /api/v1/media/story-clips/runtime
 DENY POST /api/v1/media/story-clips/validate

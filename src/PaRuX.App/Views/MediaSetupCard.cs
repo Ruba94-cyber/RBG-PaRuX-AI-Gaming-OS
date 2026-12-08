@@ -129,9 +129,9 @@ namespace PaRuX.Views
                 _detail.Text += Environment.NewLine + (status.CheckpointOfferSource == "discovered"
                     ? T("Discovered checkpoint: ", "Checkpoint rilevato: ")
                     : T("Bundled catalogue fallback: ", "Alternativa del catalogo integrato: ")) + name;
-                if (status.DiscoveryLastSuccessUtc is { } updated)
-                    _detail.Text += " (" + T("last discovery: ", "ultima ricerca: ") + updated.ToLocalTime().ToString("g") + ")";
             }
+            if (MediaSetupPresenter.CanRefreshCatalogue(_type, status))
+                _detail.Text += Environment.NewLine + MediaSetupPresenter.DiscoveryCatalogueNote(status, PaRuX.Services.UiText.IsItalian);
             _button.Content = card.ButtonLabel;
             _button.IsEnabled = card.ButtonEnabled && _discoveryCts is null && !_changingSetup;
             bool canRefresh = MediaSetupPresenter.CanRefreshCatalogue(_type, status);
@@ -192,7 +192,7 @@ namespace PaRuX.Views
             {
                 next = shown.State == "running"
                     ? await MediaSetupClient.Current.CancelAsync(_type, CancellationToken.None)
-                    : await MediaSetupClient.Current.StartGuidedAsync(_type, shown.CheckpointOffer, CancellationToken.None);
+                    : await MediaSetupClient.Current.StartGuidedAsync(_type, shown.CheckpointOffer, CancellationToken.None, verifyOnly: shown.InventoryReady);
             }
             catch (Exception ex)
             {

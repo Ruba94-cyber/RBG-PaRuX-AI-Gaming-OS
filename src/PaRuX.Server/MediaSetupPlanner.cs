@@ -10,8 +10,10 @@ internal sealed record MediaSetupStep(
     string? FileName = null, string? RepoId = null, string? DownloadUrl = null, string? Revision = null, string License = "",
     string? Sha256 = null, bool IsDiscovered = false, string? FamilyId = null);
 
-internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateTime? DiscoveryLastSuccessUtc = null)
+internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateTime? DiscoveryLastSuccessUtc = null,
+    string? HistoricalCheckpointName = null)
 {
+    internal string? CompanionInventoryStamp { get; init; }
     internal bool Ready => Steps.All(s => s.State == MediaSetupStepState.Done);
 }
 
@@ -21,6 +23,7 @@ internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateT
 internal sealed record MediaSetupFacts(
     bool ComfyInstalled, bool AssistantModelPresent, ISet<string> InstalledCheckpoints, long? MissingCompanionBytes = null)
 {
+    internal string? CompanionInventoryStamp { get; init; }
     /// <summary>
     /// Missing companion bytes for a companion plan: null when the plan cannot say (family not supported/identified, so "nothing missing" would be
     /// a false all-clear); 0 only for a supported family with nothing missing; at least 1 when something is missing but has no recorded size.
@@ -131,6 +134,8 @@ internal static class MediaSetupPlanner
     internal static MediaSetupPlan Plan(
         MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type = "image", bool allowDiscovered = false, DateTime? discoveryLastSuccessUtc = null)
     {
+        MediaSetupStep checkpoint = CheckpointStep(catalogue, hw, facts, lastJobSeconds, type,
+            allowDiscovered, discoveryLastSuccessUtc is not null, out string? historicalCheckpoint);
         var steps = new List<MediaSetupStep>
         {
             facts.ComfyInstalled
@@ -142,10 +147,10 @@ internal static class MediaSetupPlanner
                 : new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Pending, AssistantApproxBytes,
                     "A small local text model (Qwen3.5-4B Q4_K_M) that prepares prompts for the image engine.",
                     "Qwen3.5-4B-Q4_K_M.gguf", "unsloth/Qwen3.5-4B-GGUF", License: AssistantLicense),
-            CheckpointStep(catalogue, hw, facts, lastJobSeconds, type, allowDiscovered)
+            checkpoint
         };
         steps.Add(CompanionsStep(catalogue, hw, facts, steps[^1], type));
-        return new MediaSetupPlan(steps, discoveryLastSuccessUtc);
+        return new MediaSetupPlan(steps, discoveryLastSuccessUtc, historicalCheckpoint);
     }
 
     private static MediaSetupStep CompanionsStep(
@@ -172,8 +177,10 @@ internal static class MediaSetupPlanner
     }
 
     private static MediaSetupStep CheckpointStep(
-        MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type, bool allowDiscovered)
+        MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type, bool allowDiscovered,
+        bool hasPreviousDiscovery, out string? historicalCheckpoint)
     {
+        historicalCheckpoint = null;
         string title = type switch { "video" => "Video model", "edit" => "Image editing model", _ => "Image model" };
         string checkpointId = CheckpointStepIdFor(type);
         MediaSelection selection = MediaSelectionEngine.Select(
@@ -187,9 +194,11 @@ internal static class MediaSetupPlanner
 
         // Guided setup installs the standard lane only: an uncensored variant is never the default a user gets by
         // pressing "Set up"; it stays an explicit choice in Model Hub.
-        MediaEvaluatedVariant? pick = allowDiscovered
+        MediaEvaluatedVariant? discovered = (allowDiscovered || hasPreviousDiscovery)
             ? MediaDiscoveryRanking.BestProposed(selection.Ranked.Where(IsGuidedDiscoveryOffer), "standard")
             : null;
+        MediaEvaluatedVariant? pick = allowDiscovered ? discovered : null;
+        if (!allowDiscovered) historicalCheckpoint = discovered?.Variant.FileName;
         pick ??= selection.Ranked.FirstOrDefault(v =>
             !v.Variant.IsDiscovered && v.Variant.Lane == "standard" && v.Selectable && v.Variant.ListingVerified && !v.Variant.Bundled
             && v.Variant.DownloadUrl is not null && VerifiedDownload.IsValidSha256(v.Variant.Sha256));

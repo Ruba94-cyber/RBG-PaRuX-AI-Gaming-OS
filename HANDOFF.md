@@ -1,3 +1,8 @@
+## 2026-12-08 — Distinguish installed media files from verified companions
+
+- This commit (base `6cfbb35`) keeps the last successful discovery after a failed traversal. Create can show its date and an eligible historical result without offering that result for download. A separate desktop-owner Verify route checks existing pinned companion checksums without downloading; older Core and browser sessions cannot substitute setup. Companion files are rechecked after a mixed install before readiness is reported. Polling observes presence and metadata, not content; its receipt is point-in-time and is not an activation guarantee.
+- Linux Release xUnit: 309 passed, 0 failed, 3 opt-in public live checks skipped. Three App files passed Roslyn syntax checking. Real Windows Create, NTFS and complete RTX image/video generation remain NOT RUN.
+
 ## 2026-12-08 — Expand C# declaration indexing and measure 50,000 files
 
 - This commit (base `8f99a66`) indexes C# properties, indexers, events and fields with Roslyn declaration-only projection and exact lines. Edited files replace their earlier symbols; unchanged files from an older extractor require an explicit reindex for the new members. The lexical fallback is not equivalent to AST projection. Typed non-C# AST/LSP remains open.

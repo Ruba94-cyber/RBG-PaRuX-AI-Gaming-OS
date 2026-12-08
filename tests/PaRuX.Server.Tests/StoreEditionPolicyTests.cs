@@ -64,6 +64,7 @@ public sealed class StoreEditionPolicyTests
     [InlineData("POST", "/api/v2/media/engines/ref2va/install")]
     [InlineData("POST", "/api/v2/media/engines/diffusers/install")]
     [InlineData("POST", "/api/v1/media/setup/start")]
+    [InlineData("POST", "/api/v1/media/setup/verify")]
     [InlineData("POST", "/api/v1/gaming/downloads")]
     [InlineData("POST", "/API/V1/Gaming/Downloads/")]
     [InlineData("POST", "/api/v1/gaming/downloads/abc/resume")]

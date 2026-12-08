@@ -128,43 +128,26 @@ public sealed class MediaCompanionFetchTests : IDisposable
         Assert.Empty(result.Installed);
     }
 
-    [Fact]
-    public async Task Nothing_is_fetched_when_every_companion_is_already_installed()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_existing_same_size_companion_requires_the_pinned_digest_even_when_nothing_is_missing(bool matches)
     {
-        string models = Models(("text_encoders", "qwen_3_4b.safetensors", 8044982048), ("vae", "ae.safetensors", 335304388));
-        MediaCompanionPlan plan = ShippedPlan(models);
-
-        MediaCompanionFetchResult result = await new MediaCompanionFetcher(Downloads(), models)
-            .FetchAsync(plan, Request(plan), CancellationToken.None);
-
-        Assert.True(result.Ok);
-        Assert.Contains("already installed", result.Message);
-        Assert.Empty(result.Installed);
-    }
-
-    [Fact]
-    public async Task A_pinned_companion_with_the_same_name_and_size_is_skipped()
-    {
-        // A pinned test source: the file is present with the pinned size, so the fetch must not download it.
-        MediaCompanionRegistry registry = MediaCompanionRegistry.Parse(
-            "{\"schemaVersion\":1,\"embeddedStems\":{\"textEncoder\":[],\"vae\":[]},\"families\":[{\"id\":\"demo\",\"displayName\":\"Demo\","
-            + "\"support\":\"supported\",\"pipelines\":[\"image\"],\"templateFile\":\"z-image-smoke-api.json\","
-            + "\"mainLoader\":{\"node\":\"1\",\"classType\":\"UNETLoader\",\"input\":\"unet_name\",\"folder\":\"diffusion_models\"},"
-            + "\"requiredNodes\":[\"UNETLoader\"],\"signature\":{\"requiredStems\":[\"a.\"]},\"companions\":[{\"role\":\"text_encoder\","
-            + "\"folder\":\"text_encoders\",\"fileName\":\"te.safetensors\",\"clipType\":\"demo\","
-            + "\"source\":{\"repository\":\"owner/repo\",\"path\":\"split/te.safetensors\","
-            + "\"revision\":\"0123456789abcdef0123456789abcdef01234567\",\"sizeBytes\":1000,"
-            + "\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}]}]}");
-        string models = Models(("text_encoders", "te.safetensors", 1000));
-        var installed = MediaCompanionResolver.ScanFolders(models, new[] { "text_encoders" });
-        MediaFamilyDetection detection = new("demo", "Demo", "supported", null, false, false, 1);
-        MediaCompanionPlan plan = MediaCompanionResolver.BuildPlan("image", "main.safetensors", detection, registry, installed);
-
-        MediaCompanionFetchResult result = await new MediaCompanionFetcher(Downloads(), models)
-            .FetchAsync(plan, Request(plan), CancellationToken.None);
-
-        Assert.True(result.Ok);
+        byte[] content = Encoding.ASCII.GetBytes("synthetic companion bytes");
+        byte[] present = matches ? content : new byte[content.Length];
+        string models = Models(("text_encoders", "te.safetensors", content.Length));
+        string target = Path.Combine(models, "text_encoders", "te.safetensors");
+        await File.WriteAllBytesAsync(target, present);
+        MediaCompanionPlan plan = PinnedPlan(PinnedTo(content), models);
         Assert.Empty(plan.Missing);
+
+        MediaCompanionFetchResult result = await new MediaCompanionFetcher(Downloads(), models)
+            .FetchAsync(plan, Request(plan), CancellationToken.None);
+
+        Assert.Equal(matches, result.Ok);
+        Assert.Contains(matches ? "already installed" : "SHA-256", result.Message);
+        Assert.Empty(result.Installed);
+        Assert.Equal(present, await File.ReadAllBytesAsync(target));
     }
 
     [Fact]
@@ -419,25 +402,92 @@ public sealed class MediaCompanionFetchTests : IDisposable
         Assert.False(File.Exists(Path.Combine(models, "text_encoders", "te.safetensors")));
     }
 
-    [Fact]
-    public async Task A_companion_that_appears_with_its_pinned_size_after_planning_is_not_downloaded()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_companion_that_appears_after_planning_is_reused_only_when_its_bytes_match(bool matches)
     {
-        // The plan was made while the file was missing. At fetch time it is in place with the pinned size, so it counts
-        // as installed and no transfer starts (the NoNetworkHandler would fail the fetch if one were attempted).
         byte[] content = Encoding.ASCII.GetBytes("synthetic companion bytes");
+        byte[] present = matches ? content : new byte[content.Length];
         string models = Models();
         MediaCompanionPlan plan = PinnedPlan(PinnedTo(content), models);
         Assert.Single(plan.Missing);
 
         Directory.CreateDirectory(Path.Combine(models, "text_encoders"));
-        using (FileStream stream = File.Create(Path.Combine(models, "text_encoders", "te.safetensors")))
-            stream.SetLength(content.Length);
+        string target = Path.Combine(models, "text_encoders", "te.safetensors");
+        await File.WriteAllBytesAsync(target, present);
 
         MediaCompanionFetchResult result = await new MediaCompanionFetcher(Downloads(), models)
             .FetchAsync(plan, Request(plan), CancellationToken.None);
 
-        Assert.True(result.Ok, result.Message);
-        Assert.Equal(new[] { "text_encoders/te.safetensors" }, result.Installed);
+        Assert.Equal(matches, result.Ok);
+        if (matches) Assert.Equal(new[] { "text_encoders/te.safetensors" }, result.Installed);
+        else
+        {
+            Assert.Contains("SHA-256", result.Message);
+            Assert.Equal("fetch te.safetensors", result.FailedStep);
+            Assert.Empty(result.Installed);
+        }
+        Assert.Equal(present, await File.ReadAllBytesAsync(target));
+    }
+
+    [Fact]
+    public async Task Cancellation_before_local_verification_never_reports_success_or_changes_the_file()
+    {
+        byte[] content = Encoding.ASCII.GetBytes("synthetic companion bytes");
+        string models = Models(("text_encoders", "te.safetensors", content.Length));
+        string target = Path.Combine(models, "text_encoders", "te.safetensors");
+        await File.WriteAllBytesAsync(target, content);
+        MediaCompanionPlan plan = PinnedPlan(PinnedTo(content), models);
+        Assert.Empty(plan.Missing);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new MediaCompanionFetcher(Downloads(), models)
+            .FetchAsync(plan, Request(plan), cancellation.Token));
+        Assert.Equal(content, await File.ReadAllBytesAsync(target));
+    }
+
+    [Fact]
+    public async Task Final_local_pass_refuses_a_companion_changed_while_another_file_downloads()
+    {
+        byte[] content = Encoding.ASCII.GetBytes("synthetic companion bytes");
+        byte[] replacement = new byte[content.Length];
+        string models = Models(("text_encoders", "present.safetensors", content.Length));
+        string existing = Path.Combine(models, "text_encoders", "present.safetensors");
+        await File.WriteAllBytesAsync(existing, content);
+        MediaCompanionRegistry registry = PinnedTo(content);
+        var alreadyPresent = new MediaCompanionItem
+        {
+            Folder = "text_encoders", FileName = "present.safetensors", Role = "text_encoder",
+            State = "installed", Fetchable = true, PinnedSizeBytes = content.Length,
+            Sha256 = Convert.ToHexString(SHA256.HashData(content))
+        };
+        MediaCompanionPlan initial = PinnedPlan(registry, models);
+        initial.Companions.Add(alreadyPresent);
+        var handler = new GatedServeBytesHandler(content);
+        var fetcher = new MediaCompanionFetcher(Transfer(handler), models);
+
+        Task<MediaCompanionFetchResult> fetch = fetcher.FetchAsync(initial, Request(initial), default);
+        try
+        {
+            await handler.DownloadStarted.WaitAsync(TimeSpan.FromSeconds(10));
+            // The initially verified member changed before the other pinned file finished.
+            await File.WriteAllBytesAsync(existing, replacement);
+        }
+        finally { handler.ReleaseTransfer(); }
+        Assert.True((await fetch.WaitAsync(TimeSpan.FromSeconds(20))).Ok);
+
+        MediaCompanionPlan refreshed = PinnedPlan(registry, models);
+        Assert.Empty(refreshed.Missing);
+        refreshed.Companions.Add(alreadyPresent);
+        var verified = await MediaSetupService.VerifyCompleteCompanionsAsync(
+            fetcher, refreshed, initial.MainFileName, _ => "fixture inventory snapshot", default);
+        Assert.Null(verified.Stamp);
+        Assert.Contains("SHA-256", verified.Failure);
+        Assert.Equal(1, handler.CompanionGetCount);
+        Assert.Equal(replacement, await File.ReadAllBytesAsync(existing));
+        Assert.Equal(content, await File.ReadAllBytesAsync(Path.Combine(models, "text_encoders", "te.safetensors")));
     }
 
     [Fact]

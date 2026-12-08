@@ -61,6 +61,158 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
         Assert.NotEqual(offer, status.CheckpointOffer);
     }
 
+    [Theory]
+    [InlineData("image")]
+    [InlineData("edit")]
+    [InlineData("video")]
+    public async Task Explicit_setup_verifies_present_companions_but_inventory_poll_does_not(string type)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var permit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string companion = MediaSetupPlanner.CompanionsStepIdFor(type);
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (_, _) => new MediaSetupPlan(new[]
+            {
+                new MediaSetupStep(companion, "Companions", MediaSetupStepState.Done, 0, "Files present")
+            }),
+            StepOverride = async (step, _, ct) =>
+            {
+                Assert.Equal(companion, step.Id);
+                entered.TrySetResult();
+                await permit.Task.WaitAsync(ct);
+                throw new IOException("Fixture checksum mismatch");
+            }
+        };
+
+        Assert.True(service.GetStatus(type).InventoryReady);
+        Assert.False(service.GetStatus(type).Ready);
+        Assert.Null(service.GetStatus(type).CompanionsVerifiedUtc);
+        Assert.False(entered.Task.IsCompleted);
+
+        service.Start(type, verifyOnly: true);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(service.GetStatus(type).Ready);
+        }
+        finally { permit.TrySetResult(); }
+        for (int i = 0; i < 50 && service.IsBusy; i++) await Task.Delay(20);
+
+        Assert.False(service.IsBusy);
+        var status = service.GetStatus(type);
+        Assert.Equal("failed", status.State);
+        Assert.False(status.Ready);
+        Assert.Contains("Fixture checksum mismatch", status.Message);
+    }
+
+    [Fact]
+    public async Task Companion_readiness_and_failure_are_per_type_and_never_restored_from_inventory_on_restart()
+    {
+        static MediaSetupService Create() => new(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (type, _) => new MediaSetupPlan(new[]
+            {
+                new MediaSetupStep(MediaSetupPlanner.CheckpointStepIdFor(type), "Model", MediaSetupStepState.Done,
+                    0, "Files present", FileName: type + ".safetensors"),
+                new MediaSetupStep(MediaSetupPlanner.CompanionsStepIdFor(type), "Companions", MediaSetupStepState.Done, 0, "Files present")
+            }),
+            StepOverride = (_, type, _) => type == "image"
+                ? Task.FromException(new IOException("Fixture checksum mismatch")) : Task.CompletedTask
+        };
+
+        static async Task VerifyAsync(MediaSetupService service, string type)
+        {
+            service.Start(type, verifyOnly: true);
+            for (int i = 0; i < 50 && service.IsBusy; i++) await Task.Delay(20);
+            Assert.False(service.IsBusy);
+        }
+
+        MediaSetupService service = Create();
+        Assert.True(service.GetStatus("edit").InventoryReady);
+        Assert.False(service.GetStatus("edit").Ready);
+        await VerifyAsync(service, "image");
+        await VerifyAsync(service, "edit");
+        var verified = service.GetStatus("edit");
+        Assert.True(verified.Ready);
+        Assert.NotNull(verified.CompanionsVerifiedUtc);
+        Assert.Equal("failed", service.GetStatus("image").State);
+        Assert.Null(service.GetStatus("image").CompanionsVerifiedUtc);
+        Assert.False(service.GetStatus("image").Ready);
+        await VerifyAsync(service, "video");
+        Assert.Equal(verified.CompanionsVerifiedUtc, service.GetStatus("edit").CompanionsVerifiedUtc);
+
+        var restarted = Create().GetStatus("edit");
+        Assert.True(restarted.InventoryReady);
+        Assert.False(restarted.Ready);
+        Assert.Null(restarted.CompanionsVerifiedUtc);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Observed_companion_inventory_drift_revokes_receipt_even_if_the_original_inventory_returns(bool disappeared)
+    {
+        bool ready = true;
+        string stamp = "original";
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (type, _) => new MediaSetupPlan(new[]
+            {
+                new MediaSetupStep(MediaSetupPlanner.CompanionsStepIdFor(type), "Companions",
+                    ready ? MediaSetupStepState.Done : MediaSetupStepState.Pending, 0, "Fixtures")
+            }) { CompanionInventoryStamp = stamp },
+            StepOverride = (_, _, _) => Task.CompletedTask
+        };
+
+        service.Start("image", verifyOnly: true);
+        for (int i = 0; i < 50 && service.IsBusy; i++) await Task.Delay(20);
+        Assert.True(service.GetStatus("image").Ready);
+        if (disappeared) ready = false;
+        else stamp = "changed";
+        Assert.Null(service.GetStatus("image").CompanionsVerifiedUtc);
+
+        ready = true;
+        stamp = "original";
+        var restored = service.GetStatus("image");
+        Assert.True(restored.InventoryReady);
+        Assert.False(restored.Ready);
+        Assert.Null(restored.CompanionsVerifiedUtc);
+    }
+
+    [Fact]
+    public async Task Queued_verify_only_does_not_download_if_the_completed_inventory_changes()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int ready = 1;
+        int videoSteps = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (type, _) => new MediaSetupPlan(new[]
+            {
+                new MediaSetupStep(MediaSetupPlanner.CompanionsStepIdFor(type), "Companions",
+                    type == "video" && Volatile.Read(ref ready) != 0 ? MediaSetupStepState.Done : MediaSetupStepState.Pending,
+                    0, "Synthetic")
+            }),
+            StepOverride = async (_, type, ct) =>
+            {
+                if (type == "image") await gate.Task.WaitAsync(ct);
+                else Interlocked.Increment(ref videoSteps);
+            }
+        };
+        service.Start("image");
+        try
+        {
+            Assert.Equal("queued", service.Start("video", discover: true, verifyOnly: true).State);
+            Volatile.Write(ref ready, 0);
+        }
+        finally { gate.TrySetResult(); }
+        for (int i = 0; i < 50 && service.IsBusy; i++) await Task.Delay(20);
+        Assert.False(service.IsBusy);
+        Assert.Equal(0, videoSteps);
+        Assert.Contains("no download", service.GetStatus("video").Message);
+    }
+
     [Fact]
     public async Task MediaSetupService_queues_multiple_engines_FIFO_and_skips_shared_comfy_steps()
     {

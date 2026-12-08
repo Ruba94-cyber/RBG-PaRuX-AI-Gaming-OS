@@ -19,9 +19,8 @@ namespace PaRuX.Services
         public Task<MediaSetupStatus> GetGuidedAsync(string type, CancellationToken ct) =>
             SendAsync(HttpMethod.Get, "/api/v1/media/setup?discover=true&type=" + Uri.EscapeDataString(type), ct);
 
-        public Task<MediaSetupStatus> StartGuidedAsync(string type, string? checkpointOffer, CancellationToken ct) =>
-            SendAsync(HttpMethod.Post, "/api/v1/media/setup/start?discover=true&type=" + Uri.EscapeDataString(type)
-                + (checkpointOffer is null ? string.Empty : "&checkpointOffer=" + Uri.EscapeDataString(checkpointOffer)), ct);
+        public Task<MediaSetupStatus> StartGuidedAsync(string type, string? checkpointOffer, CancellationToken ct, bool verifyOnly = false) =>
+            SendAsync(HttpMethod.Post, MediaSetupPresenter.GuidedActionPath(type, checkpointOffer, verifyOnly), ct);
 
         public Task<MediaSetupStatus> CancelAsync(string type, CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/media/setup/cancel?type=" + Uri.EscapeDataString(type), ct);
 

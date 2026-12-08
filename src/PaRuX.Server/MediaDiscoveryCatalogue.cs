@@ -143,43 +143,66 @@ internal static class MediaDiscoveryLive
     /// <summary>Test seam: replaces the effective catalogue outright.</summary>
     internal static MediaCatalogue? CatalogueOverride { get => _catalogue; set => _catalogue = value; }
 
+    internal sealed record Snapshot(
+        MediaCatalogue Catalogue,
+        (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) Status);
+
     private static readonly object Sync = new();
-    private static (string Dir, string Stamp, MediaCatalogue Catalogue)? _cache;
+    private static (string Dir, string Stamp, Snapshot Value)? _cache;
 
     internal static MediaDiscoveryStore Store() => DirectoryOverride is { } d ? new MediaDiscoveryStore(d) : new MediaDiscoveryStore();
 
-    /// <summary>Curated catalogue plus discovered families. Never throws: a missing, corrupt or future-schema discovery file means curated only.</summary>
-    internal static MediaCatalogue Effective()
+    /// <summary>Invalidates the stamp even after a replacement with an identical size and timestamp.</summary>
+    internal static void Invalidate(string path)
     {
-        if (CatalogueOverride is { } over) return over;
-        try
-        {
-            MediaDiscoveryStore store = Store();
-            string stamp = store.Stamp();
-            lock (Sync)
-            {
-                if (_cache is { } c && c.Dir == store.FilePath && c.Stamp == stamp) return c.Catalogue;
-                MediaCatalogue merged = stamp == "none"
-                    ? MediaCatalogue.Shipped
-                    : MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, store.Load(), MediaCompanionRegistry.Shipped);
-                _cache = (store.FilePath, stamp, merged);
-                return merged;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return MediaCatalogue.Shipped; }
+        lock (Sync)
+            if (_cache?.Dir == path) _cache = null;
     }
 
-    internal static (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) Status()
+    /// <summary>Reads the merged catalogue and its dates together. Steady-state polling reads only a file stamp.</summary>
+    internal static Snapshot ReadSnapshot()
     {
-        try
+        MediaDiscoveryStore store = Store();
+        lock (Sync)
         {
-            MediaDiscoveryCatalog c = Store().Load();
-            string status = c.LastSuccessUtc is null && c.LastAttemptUtc is null ? "never_refreshed"
-                : c.LastErrorCode is null ? "ok" : c.LastErrorCode is "offline" or "timeout" ? "offline_cached" : "failed_cached";
-            return (c.LastSuccessUtc, c.LastAttemptUtc, c.LastErrorCode, status);
+            string stamp;
+            try { stamp = store.Stamp(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { return Unavailable("catalogue_unreadable"); }
+            if (_cache is { } cached && cached.Dir == store.FilePath && cached.Stamp == stamp)
+                return cached.Value;
+            Snapshot value;
+            try
+            {
+                MediaDiscoveryCatalog file = store.Load();
+                string status = file.LastSuccessUtc is null && file.LastAttemptUtc is null ? "never_refreshed"
+                    : file.LastErrorCode is null ? "ok" : file.LastErrorCode is "offline" or "timeout" ? "offline_cached" : "failed_cached";
+                // Older builds could save partial rows during a failed refresh. Never attribute rows
+                // observed after the last complete pass to its earlier success date.
+                if (file.LastErrorCode is not null && file.LastSuccessUtc is { } last)
+                    file.Candidates.RemoveAll(c => c.LastSeenUtc > last);
+                if (file.LastSuccessUtc is null) file.Candidates.Clear();
+                value = new(MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, file, MediaCompanionRegistry.Shipped),
+                    (file.LastSuccessUtc, file.LastAttemptUtc, file.LastErrorCode, status));
+                // An atomic writer may have replaced the file during the read; never cache the mixed observation.
+                if (stamp != store.Stamp()) return Unavailable("catalogue_changed");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                value = Unavailable("catalogue_unreadable");
+            }
+            _cache = (store.FilePath, stamp, value);
+            return value;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return (null, null, "catalogue_unreadable", "failed_cached"); }
+
+        static Snapshot Unavailable(string error) => new(MediaCatalogue.Shipped, (null, null, error, "failed_cached"));
     }
+
+    internal static MediaCatalogue Effective() => CatalogueOverride ?? ReadSnapshot().Catalogue;
+
+    internal static (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) Status() =>
+        ReadSnapshot().Status;
+
 }
 
 internal static class MediaDiscoveryEndpoints

@@ -5,6 +5,10 @@ public sealed class MediaSetupStatus
 {
     public string State { get; set; } = "idle";        // idle | running | completed | failed | cancelled | blocked
     public bool Ready { get; set; }
+    /// <summary>Local inventory appears complete; this does not prove file integrity.</summary>
+    public bool InventoryReady { get; set; }
+    /// <summary>Point-in-time companion check in this Core session, not a continuous integrity guarantee.</summary>
+    public DateTime? CompanionsVerifiedUtc { get; set; }
     public string? CurrentStepId { get; set; }
     public string Message { get; set; } = string.Empty;
     public string? Error { get; set; }
@@ -15,6 +19,8 @@ public sealed class MediaSetupStatus
     public string? CheckpointOfferName { get; set; }
     public string? CheckpointOfferSource { get; set; }
     public DateTime? DiscoveryLastSuccessUtc { get; set; }
+    /// <summary>Historical display only; never used as a consent or download identifier.</summary>
+    public string? HistoricalCheckpointName { get; set; }
     public List<MediaSetupStepDto> Steps { get; set; } = new();
 }
 

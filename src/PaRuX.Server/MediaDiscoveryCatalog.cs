@@ -131,6 +131,7 @@ internal sealed class MediaDiscoveryStore
             {
                 File.WriteAllText(temporary, json);
                 File.Move(temporary, _path, overwrite: true);
+                MediaDiscoveryLive.Invalidate(_path);
             }
             finally
             {

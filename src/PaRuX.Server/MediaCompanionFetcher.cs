@@ -52,9 +52,6 @@ internal sealed class MediaCompanionFetcher
             return Refused("The companion plan changed since you reviewed it. Review it again before fetching.");
         if (plan.Support != "supported")
             return Refused(plan.Reason ?? "PaRuX cannot install the companions for this checkpoint.");
-        if (plan.Missing.Count == 0)
-            return new MediaCompanionFetchResult { Ok = true, Message = "Every companion for this checkpoint is already installed." };
-
         List<MediaCompanionItem> manual = plan.Missing.Where(item => !item.Fetchable).ToList();
         if (manual.Count > 0)
         {
@@ -71,6 +68,24 @@ internal sealed class MediaCompanionFetcher
         {
             await planGate.Semaphore.WaitAsync(ct).ConfigureAwait(false);
             entered = true;
+
+            // The resolver reports name/size presence for display. It does not hash files.
+            // Revalidate already-present pinned companions before any transfer or success.
+            foreach (MediaCompanionItem item in plan.Companions.Where(item => item.State == "installed" && item.Fetchable))
+            {
+                (bool present, string? failure) = await CheckExistingAsync(item, TargetPath(item), ct).ConfigureAwait(false);
+                if (!present)
+                    return new MediaCompanionFetchResult
+                    {
+                        Ok = false,
+                        FailedStep = "verify " + item.FileName,
+                        Message = failure ?? item.FileName + " disappeared after planning. Review the companion plan again."
+                    };
+            }
+
+            ct.ThrowIfCancellationRequested();
+            if (plan.Missing.Count == 0)
+                return new MediaCompanionFetchResult { Ok = true, Message = "Every companion for this checkpoint is already installed." };
 
             var installed = new List<string>();
             foreach (MediaCompanionItem item in plan.Missing)
@@ -133,14 +148,9 @@ internal sealed class MediaCompanionFetcher
     /// <summary>Downloads one pinned companion and moves it into place. Returns null on success, otherwise the reason.</summary>
     private async Task<string?> FetchOneAsync(MediaCompanionItem item, CancellationToken ct)
     {
-        string target = Path.Combine(_comfyModelsRoot, item.Folder, item.FileName);
-        if (File.Exists(target))
-        {
-            // Same name and same pinned size: already installed, nothing to fetch (this includes files shared with
-            // another family, since the name is the identity). A different size is never silently overwritten.
-            if (item.PinnedSizeBytes is long pinned && new FileInfo(target).Length == pinned) return null;
-            return item.FileName + " is already in " + item.Folder + " with a different size. Move it aside, then fetch again.";
-        }
+        string target = TargetPath(item);
+        (bool present, string? existingFailure) = await CheckExistingAsync(item, target, ct).ConfigureAwait(false);
+        if (present || existingFailure != null) return existingFailure;
 
         string? lastError = null;
         for (int attempt = 1; attempt <= MaxAttemptsPerFile; attempt++)
@@ -178,6 +188,32 @@ internal sealed class MediaCompanionFetcher
         }
 
         return "The download of " + item.FileName + " failed after " + MaxAttemptsPerFile + " attempt(s): " + lastError;
+    }
+
+    private string TargetPath(MediaCompanionItem item) => Path.Combine(_comfyModelsRoot, item.Folder, item.FileName);
+
+    private static async Task<(bool Present, string? Failure)> CheckExistingAsync(
+        MediaCompanionItem item, string target, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (item.PinnedSizeBytes is not long pinned || pinned <= 0 || !VerifiedDownload.IsValidSha256(item.Sha256))
+            return (false, item.FileName + " has no valid pinned size and SHA-256, so it was not reused or fetched.");
+
+        try
+        {
+            bool present = await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(target, pinned, item.Sha256!, ct).ConfigureAwait(false);
+            return (present, null);
+        }
+        catch (IOException ex)
+        {
+            return (false, item.FileName + " in " + item.Folder + " could not be verified and was left unchanged. "
+                + (ex.Message.Contains("different size", StringComparison.Ordinal) ? "It has a different size."
+                    : "Check the pinned SHA-256 and file accessibility before retrying."));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return (false, item.FileName + " in " + item.Folder + " could not be read and was left unchanged.");
+        }
     }
 
     /// <summary>Polls the download job until it reaches a terminal state, bounded by <see cref="PerFileTimeout"/>.
