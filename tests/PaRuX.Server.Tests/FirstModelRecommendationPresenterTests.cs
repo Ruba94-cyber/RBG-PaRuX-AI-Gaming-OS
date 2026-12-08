@@ -21,6 +21,70 @@ public sealed class FirstModelRecommendationPresenterTests
         return new FirstModelAdvice { RecommendedId = "m1", Candidates = new() { candidate }, VramBytes = vram, RamBytes = ram };
     }
 
+    [Theory]
+    [InlineData(false, false, 0)]
+    [InlineData(true, false, 1)]
+    [InlineData(false, true, 1)]
+    [InlineData(true, true, 1)]
+    public void Discovery_is_primary_and_seed_is_a_first_offline_example_only(bool offline, bool discovered, int count)
+    {
+        FirstModelAdvice advice = Advice("FitsOnGpu");
+        advice.OfflineMode = offline;
+        if (discovered)
+            advice.DiscoveryLastSuccessUtc = DateTime.UnixEpoch;
+        FirstModelCandidate seed = Hint("fixture/seed", "curated");
+        FirstModelCandidate live = Hint("fixture/live", "discovered");
+        advice.Candidates = [seed, live];
+
+        FirstModelCandidate[] result = FirstModelRecommendationPresenter.PickDiscoveryHints(advice);
+        Assert.Equal(count, result.Length);
+        if (count > 0) Assert.Same(discovered ? live : seed, result[0]);
+    }
+
+    [Fact]
+    public void Ineligible_cached_models_do_not_make_seeds_reappear()
+    {
+        FirstModelCandidate gated = Hint("fixture/gated", "discovered");
+        gated.Model.IsGated = true;
+        FirstModelCandidate unlicensed = Hint("fixture/unlicensed", "discovered");
+        unlicensed.LicenseStatus = "undeclared";
+        FirstModelCandidate illFit = Hint("fixture/large", "discovered");
+        illFit.Suitability = "TooLarge";
+        FirstModelCandidate blocked = Hint("fixture/blocked", "discovered");
+        blocked.BackendAvailability = "unavailable";
+        FirstModelCandidate unlisted = Hint("fixture/unlisted", "discovered");
+        unlisted.Model.SizeBasis = "catalog-estimate";
+        FirstModelCandidate noDisk = Hint("fixture/no-disk", "discovered");
+        noDisk.DiskStatus = "quota_exceeded";
+        var advice = new FirstModelAdvice
+        {
+            OfflineMode = true, DiscoveryLastSuccessUtc = DateTime.UnixEpoch,
+            Candidates = [Hint("fixture/seed", "curated"), gated, unlicensed, illFit, blocked, unlisted, noDisk]
+        };
+
+        Assert.Empty(FirstModelRecommendationPresenter.PickDiscoveryHints(advice));
+    }
+
+    [Fact]
+    public void Duplicate_quantizations_keep_the_best_core_rank_for_the_repository()
+    {
+        FirstModelCandidate weak = Hint("fixture/repo", "discovered");
+        FirstModelCandidate strong = Hint("fixture/REPO", "discovered");
+        strong.Rank = weak.Rank + 1;
+        var advice = new FirstModelAdvice { DiscoveryLastSuccessUtc = DateTime.UnixEpoch, Candidates = [weak, strong] };
+        Assert.Same(strong, Assert.Single(FirstModelRecommendationPresenter.PickDiscoveryHints(advice)));
+    }
+
+    private static FirstModelCandidate Hint(string repo, string source) => new()
+    {
+        Rank = 100, Suitability = "FitsOnGpu", LicenseStatus = "permissive",
+        Model = new RecommendedModel
+        {
+            HuggingFaceRepoId = repo, SourceKind = source, SizeBasis = "exact_hf_listing", RequiredBackend = "text",
+            ContentProfileId = ModelContentProfileIds.Standard, CapabilityIds = [ModelCapabilityIds.GeneralChat]
+        }
+    };
+
     [Fact]
     public void Recommended_candidate_is_preselected_with_a_plain_reason_in_both_languages()
     {

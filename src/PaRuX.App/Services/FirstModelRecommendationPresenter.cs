@@ -31,6 +31,31 @@ namespace PaRuX.Services
             return (PickRecommended(advice), false);
         }
 
+        /// <summary>Pick download hints from the Core's existing on-device fit ranking.
+        /// Seeds are only examples for a first offline visit, never a replacement for a discovery result.</summary>
+        public static FirstModelCandidate[] PickDiscoveryHints(FirstModelAdvice? advice)
+        {
+            if (advice == null || (!advice.OfflineMode && !advice.DiscoveryLastSuccessUtc.HasValue))
+                return Array.Empty<FirstModelCandidate>();
+
+            bool hasDiscovery = advice.DiscoveryLastSuccessUtc.HasValue;
+            return advice.Candidates
+                .Where(candidate => FirstModelStarterEligibility.CanRecommend(candidate)
+                    && !candidate.IsInstalled
+                    && candidate.BackendAvailability is "ready" or "installable"
+                    && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")
+                    && candidate.LicenseStatus == "permissive"
+                    && candidate.Model is { IsGated: false, RequiredBackend: "text" } model
+                    && !string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)
+                    && (hasDiscovery
+                        ? model.SourceKind == "discovered" && model.SizeBasis == "exact_hf_listing"
+                        : model.SourceKind == "curated"))
+                .OrderByDescending(candidate => candidate.Rank)
+                .DistinctBy(candidate => candidate.Model.HuggingFaceRepoId, StringComparer.OrdinalIgnoreCase)
+                .Take(6)
+                .ToArray();
+        }
+
         /// <summary>One short sentence, e.g. "Fits your 16 GB graphics card, so replies are fast."</summary>
         public static string Reason(FirstModelCandidate candidate, FirstModelAdvice advice, bool italian)
         {

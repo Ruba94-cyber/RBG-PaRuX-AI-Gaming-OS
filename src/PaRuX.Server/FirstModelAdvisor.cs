@@ -212,7 +212,7 @@ public static class FirstModelAdvisor
                     Id = id,
                     Title = title,
                     Category = "Installed local model",
-                    Description = "Available on disk: " + local.FilePath,
+                    Description = "Available on this PC.",
                     HuggingFaceRepoId = local.RepoId ?? string.Empty,
                     ApproxParams = ExtractParamHint(local.FileName),
                     QuantHint = quant,

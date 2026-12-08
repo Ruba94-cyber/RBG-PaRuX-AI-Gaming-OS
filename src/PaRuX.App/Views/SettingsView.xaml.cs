@@ -4500,23 +4500,37 @@ namespace PaRuX.Views
             catch (Exception ex) { Log.Write("UnloadManagedModel_Click failed: " + ex.Message); }
         }
 
-        /// <summary>Curated "which model should I get" picks, rated against this machine's own
-        /// hardware (ModelFitClassifier) - the counterpart to Odysseus's model-discovery/
-        /// hardware-fit catalog. Picking one just re-runs the same real HF search below by repo id;
-        /// nothing here is a separate download path.</summary>
+        private long _recommendedModelsRequest;
+
+        // A hint only starts the existing repository review, never a download or promotion.
         private async Task RefreshRecommendedModelsAsync()
         {
             if (RecommendedModelsList == null) return;
+            long request = ++_recommendedModelsRequest;
             RecommendedModelsList.Children.Clear();
             try
             {
-                List<RecommendedModel> recommended = await ModelDownloadClient.Current.GetRecommendedAsync(CancellationToken.None);
-                ResourceSnapshot resources = await ResourceMonitorService.GetSnapshotAsync(CancellationToken.None);
+                FirstModelAdvice advice = await ModelDownloadClient.Current.GetAdviceForThisPcAsync(CancellationToken.None);
+                if (request != _recommendedModelsRequest) return;
+                FirstModelCandidate[] hints = FirstModelRecommendationPresenter.PickDiscoveryHints(advice);
+                string status = advice.DiscoveryLastSuccessUtc is { } updated
+                    ? T("Model discovery last updated: ", "Ultimo aggiornamento della ricerca modelli: ") + updated.ToLocalTime().ToString("g")
+                    : advice.OfflineMode
+                        ? T("Offline. No saved discovery; the cards below, if any, are examples.",
+                            "Offline. Nessuna ricerca salvata: le eventuali schede qui sotto sono esempi.")
+                        : T("No completed discovery yet. Refresh discovery in Model Hub.",
+                            "Nessuna ricerca completata. Aggiorna la ricerca nel Model Hub.");
+                if (advice.OfflineMode && advice.DiscoveryLastSuccessUtc.HasValue)
+                    status = T("Offline. ", "Offline. ") + status;
+                if (hints.Length == 0 && advice.DiscoveryLastSuccessUtc.HasValue)
+                    status += " " + T("No compatible recommendation from that discovery.", "Nessun consiglio compatibile da quella ricerca.");
+                var discoveryStatus = new TextBlock { Text = status, TextWrapping = TextWrapping.Wrap };
+                ApplyCaptionStyle(discoveryStatus);
+                RecommendedModelsList.Children.Add(discoveryStatus);
 
-                foreach (RecommendedModel rec in recommended)
+                foreach (FirstModelCandidate hint in hints)
                 {
-                    ModelFit fit = ModelFitClassifier.Classify(new GgufModelInfo { SizeBytes = rec.EstimatedSizeBytes }, resources);
-
+                    RecommendedModel rec = hint.Model;
                     var card = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 0, 4) };
                     var titleRow = new Grid { ColumnSpacing = 8 };
                     titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -4525,7 +4539,7 @@ namespace PaRuX.Views
                     ApplyBodyStrongStyle(title);
                     Grid.SetColumn(title, 0);
                     titleRow.Children.Add(title);
-                    var findButton = new Button { Content = T("Find on Hugging Face", "Trova su Hugging Face") };
+                    var findButton = new Button { Content = T("Review on Hugging Face", "Verifica su Hugging Face"), IsEnabled = !advice.OfflineMode };
                     findButton.Click += (s, e2) =>
                     {
                         ModelSearchBox.Text = rec.HuggingFaceRepoId;
@@ -4535,7 +4549,13 @@ namespace PaRuX.Views
                     titleRow.Children.Add(findButton);
                     card.Children.Add(titleRow);
 
-                    var fitLabel = new TextBlock { Text = rec.ApproxParams + "  ·  " + rec.QuantHint + "  ·  " + ModelFitClassifier.Describe(fit) };
+                    string fitNote = hint.Suitability switch
+                    {
+                        "FitsOnGpu" => T("Estimated to fit on your graphics card", "Compatibilità stimata con la scheda video"),
+                        "SplitWithRam" => T("Estimated to fit using graphics and system memory", "Compatibilità stimata con memoria video e di sistema"),
+                        _ => T("Estimated to fit on CPU", "Compatibilità stimata su CPU")
+                    };
+                    var fitLabel = new TextBlock { Text = rec.ApproxParams + "  ·  " + (rec.ChosenQuant ?? rec.QuantHint) + "  ·  " + fitNote, TextWrapping = TextWrapping.Wrap };
                     ApplyCaptionStyle(fitLabel);
                     card.Children.Add(fitLabel);
 
@@ -4548,7 +4568,13 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
-                Log.Write("RefreshRecommendedModelsAsync failed: " + ex.Message);
+                Log.Write("RefreshRecommendedModelsAsync failed: " + ex.GetType().Name);
+                if (request == _recommendedModelsRequest)
+                    RecommendedModelsList.Children.Add(new TextBlock
+                    {
+                        Text = T("Model advice is unavailable.", "Consigli sui modelli non disponibili."),
+                        TextWrapping = TextWrapping.Wrap
+                    });
             }
         }
 

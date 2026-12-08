@@ -3410,14 +3410,13 @@ app.MapGet("/api/v1/models/details", async (string repoId, ModelDownloadService 
 
 app.MapGet("/api/v1/models/recommended", () => Results.Ok(RecommendedModelsService.List));
 
-// The same curated list, ranked for the machine this is running on, with a sentence per model
-// explaining the verdict. The first-run flow needs an answer to "which one?", and a search box is
-// not an answer for somebody who has never downloaded a model.
+// Local hardware and inventory advice is for desktop setup, not remote browsing.
 app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     RuntimeManagerService runtime, ModelDownloadService models, ComponentInventoryService components,
     ModelDiscoveryService discovery, ModelBenchmarkService benchmarks, InternetSettingsService internet,
-    CancellationToken ct) =>
+    HttpContext context, CancellationToken ct) =>
 {
+    context.Response.Headers.CacheControl = "no-store";
     // Constructed here rather than injected: GpuInventoryService is not in the DI container - the
     // hardware endpoints new it up too - and a minimal-API parameter of an unregistered type is
     // inferred as a request body, which takes the whole route table down at startup.
@@ -3511,7 +3510,7 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     }
     catch (Exception ex) when (ex is not OperationCanceledException) { firstAdvice.BundledPortableStarterModel = null; }
     return Results.Ok(firstAdvice);
-});
+}).RequireDesktopOwner();
 
 app.MapPost("/api/v1/models/roles/auto-assign", async (
     RuntimeManagerService runtime, ModelDownloadService models, CancellationToken ct) =>

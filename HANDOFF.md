@@ -1,3 +1,9 @@
+## 2026-12-08 — Show dated hardware-fit model discovery in Settings
+
+- This commit (base `e4a76ea`) replaces static online GGUF cards in Settings with the existing Core's PC-fit ranking narrowed to compatible Standard discovery results with declared permissive licence and listing-backed size. Settings labels the last successful discovery, uses cached results offline, and labels any first-offline seeds as examples. The online action only opens the existing independent repository and file review; no download or promotion is started by a hint. Model Hub Start and onboarding still need separate migration.
+- Per-PC advice is desktop-owner-only and non-cacheable; the installed recommendation text no longer carries a local path. Existing measured-speed, role, runtime and promotion policy were not changed; AUTO remains off.
+- Linux Release xUnit: 88 passed, 0 failed, 0 skipped, including advice, presenter, interactive GGUF, browser route and active release status contracts. The two App sources passed Roslyn syntax checking. Native Settings, a successful public discovery and hardware-fit readback on the reference PC, runtime use and promotion remain NOT RUN.
+
 ## 2026-12-08 — Verify the existing installed bytes before activating a staged duplicate
 
 - This commit (base `2ee4527`) makes the existing desktop-only activation route refuse a differently resolved ComfyUI folder or an installed duplicate that does not match the staged bytes. Matching ordinary local copies are read under a bounded SHA-256 comparison, and both read handles remain held while selecting the checkpoint. A mismatch preserves both copies and leaves the selected model unchanged. Existing no-duplicate placement and explicit manual choice remain available.
