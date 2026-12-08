@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Linq;
+using PaRuX.Contracts;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Models;
@@ -41,8 +44,8 @@ public sealed partial class ChatSession
             if (!ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)) return;
             string duration = audio.DurationSeconds.ToString("0.00", System.Globalization.CultureInfo.CurrentUICulture);
             if (!PersistStoryNarrationMarker(owner, target, saved.Receipt,
-                T($"Local narration attached ({duration} s). Play it here. Story export is still silent.",
-                    $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui. L’esportazione della storia rimane senza audio.")))
+                T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
+                    $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated.")))
             {
                 RecordStoryNotice(T("The narration could not be linked to this scene. The new copy was not kept.",
                     "Non è stato possibile associare la narrazione a questa scena. La nuova copia non è stata conservata."), error: true);
@@ -82,6 +85,43 @@ public sealed partial class ChatSession
         return !GamingManager.Current.IsActive && ReferenceEquals(owner, Conversation)
             && ReferenceEquals(expected, marker.CharacterStoryNarration)
             && ChatCharacterReferencePolicy.TargetForNarrationMessage(owner, marker) != null ? bytes : null;
+    }
+
+    private async Task<StoryNarratedExportRequest> ReadNarratedStoryExportAsync(Conversation owner,
+        StoryClipCheckRequest selection, CancellationToken ct)
+    {
+        if (owner.IsIncognito || !ReferenceEquals(owner, Conversation))
+            throw new StoryMediaException("invalid_story_narration");
+        var parts = new List<StoryNarrationClipInput>();
+        long total = 0;
+        for (int i = 0; i < selection.Clips.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
+            var target = ChatCharacterReferencePolicy.MakeNarrationTarget(owner, i + 1);
+            if (target == null || target.ScopeId != selection.ScopeId || target.RevisionId != selection.Clips[i].RevisionId)
+                throw new StoryMediaException("invalid_story_narration");
+            if (ChatCharacterReferencePolicy.ActiveNarration(owner, target) is not { } marker) continue;
+            if (marker.CharacterStoryNarration is not { SizeBytes: > 0 } receipt
+                || receipt.SizeBytes > StoryNarratedExportRequest.MaximumNarrationBytes - total)
+                throw new StoryMediaException("invalid_story_narration");
+            try
+            {
+                byte[]? bytes = await ReadStoryNarrationAsync(marker, ct);
+                if (bytes == null || bytes.LongLength != receipt.SizeBytes) throw new StoryMediaException("invalid_story_narration");
+                total += bytes.Length;
+                parts.Add(new(target.RevisionId, receipt.Sha256, bytes));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                throw new StoryMediaException("invalid_story_narration");
+            }
+        }
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(owner);
+        if (parts.Count == 0 || !ReferenceEquals(owner, Conversation) || board == null || board.ScopeId != selection.ScopeId
+            || !board.Scenes.Select(scene => scene.RevisionId).SequenceEqual(selection.Clips.Select(clip => clip.RevisionId)))
+            throw new StoryMediaException("invalid_story_narration");
+        return new(selection, parts);
     }
 
     private void ClearStoryNarration(int number)

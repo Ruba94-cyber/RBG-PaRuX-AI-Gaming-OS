@@ -81,10 +81,21 @@ internal static class StoryMediaClient
         catch (JsonException) { return false; }
     }
 
-    internal static async Task<ChatAttachment> AssembleAsync(StoryClipCheckRequest selection, CancellationToken ct)
+    internal static Task<ChatAttachment> AssembleAsync(StoryClipCheckRequest selection, CancellationToken ct) =>
+        AssembleCoreAsync("assemble", selection, requireLocal: false, ct);
+
+    internal static Task<ChatAttachment> AssembleNarratedAsync(StoryNarratedExportRequest request, CancellationToken ct) =>
+        AssembleCoreAsync("assemble-narrated", request, requireLocal: true, ct);
+
+    private static async Task<ChatAttachment> AssembleCoreAsync<T>(string route, T payload, bool requireLocal, CancellationToken ct)
     {
-        using var request = Post("assemble");
-        request.Content = JsonContent.Create(selection);
+        using var request = Post(route);
+        if (requireLocal && (request.RequestUri is not { IsAbsoluteUri: true, UserInfo.Length: 0 } endpoint
+            || endpoint.Scheme is not ("http" or "https")
+            || !System.Net.IPAddress.TryParse(endpoint.Host.Trim('[', ']'), out var address)
+            || !System.Net.IPAddress.IsLoopback(address)))
+            throw new StoryMediaException("invalid_story_narration");
+        request.Content = JsonContent.Create(payload);
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {

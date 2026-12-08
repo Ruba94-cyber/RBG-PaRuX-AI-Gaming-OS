@@ -648,9 +648,9 @@ namespace PaRuX.Services
                 await RenderCharacterStoryAsync(board);
                 return;
             }
-            if (command.Operation is "check" or "assemble")
+            if (command.Operation is "check" or "assemble" or "assemble-narrated")
             {
-                await CheckCharacterStoryAsync(assemble: command.Operation == "assemble");
+                await CheckCharacterStoryAsync(assemble: command.Operation != "check", narrated: command.Operation == "assemble-narrated");
                 return;
             }
             if (command.Operation == "show")
@@ -845,7 +845,7 @@ namespace PaRuX.Services
             }
         }
 
-        private async Task CheckCharacterStoryAsync(bool assemble)
+        private async Task CheckCharacterStoryAsync(bool assemble, bool narrated)
         {
             Conversation owner = Conversation;
             using var cts = new CancellationTokenSource();
@@ -868,7 +868,13 @@ namespace PaRuX.Services
                     var selection = new PaRuX.Contracts.StoryClipCheckRequest(board!.ScopeId!, manifest.Clips.Select(clip =>
                         new PaRuX.Contracts.StoryClipCheckItem(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256)).ToList());
                     await PaRuXServerController.Current.EnsureRunningAsync(null, cts.Token);
-                    ChatAttachment movie = await StoryMediaClient.AssembleAsync(selection, cts.Token);
+                    ChatAttachment movie;
+                    if (narrated)
+                    {
+                        var input = await ReadNarratedStoryExportAsync(owner, selection, cts.Token);
+                        movie = await StoryMediaClient.AssembleNarratedAsync(input, cts.Token);
+                    }
+                    else movie = await StoryMediaClient.AssembleAsync(selection, cts.Token);
                     if (!ReferenceEquals(owner, Conversation) || cts.IsCancellationRequested)
                     {
                         try { File.Delete(movie.LocalPath); } catch { }
@@ -876,8 +882,11 @@ namespace PaRuX.Services
                         return;
                     }
                     AddCharacterMessage("assistant", ChatCharacterReferencePolicy.StorySummary,
-                        T("Story assembled locally in storyboard order, without audio. No files were uploaded to the internet.",
-                            "Storia montata in locale nell’ordine dello storyboard, senza audio. Nessun file è stato caricato su Internet."), movie);
+                        narrated
+                            ? T("Story assembled locally with the attached narration. Scenes with no narration are silent.",
+                                "Storia montata in locale con la narrazione allegata. Le scene senza narrazione sono mute.")
+                            : T("Story assembled locally in storyboard order, without audio. No files were uploaded to the internet.",
+                                "Storia montata in locale nell’ordine dello storyboard, senza audio. Nessun file è stato caricato su Internet."), movie);
                     Persist();
                     return;
                 }
@@ -938,6 +947,10 @@ namespace PaRuX.Services
                         "Il codificatore locale non ha confermato l’arresto. Nessun filmato pubblicato; i nuovi montaggi restano sospesi."),
                     "unsupported_or_changed_clip" => T("One clip changed or exceeds the supported duration, resolution or format.",
                         "Una clip è cambiata o supera i limiti di durata, risoluzione o formato."),
+                    "invalid_story_narration" => T("Attach at least one current scene WAV. The selected narration must verify and fit the 4 MiB story limit.",
+                        "Allega almeno un WAV a una scena corrente. La narrazione deve verificarsi e rientrare nel limite di 4 MiB per storia."),
+                    "story_narration_longer_than_scene" => T("A narration is longer than its clip. Shorten the WAV or generate a longer clip; no audio was cut.",
+                        "Una narrazione è più lunga della relativa clip. Accorcia il WAV o genera una clip più lunga; l’audio non è stato tagliato."),
                     "story_assembly_timeout" => T("The montage exceeded its time limit. No file was published.",
                         "Il montaggio ha superato il limite di tempo. Nessun file è stato pubblicato."),
                     _ => T("The montage could not be saved or verified. No movie was published.",
@@ -1017,8 +1030,8 @@ namespace PaRuX.Services
         }
 
         private static string StoryHelp() => T(
-            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render to fill missing scenes sequentially in PaRuX-managed storage, up to three per run. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV for preview (not exported). Use /character story edit N with the same three scene fields or /character story move N M to change its position. A new storyboard replaces the active one.",
-            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare in sequenza le scene mancanti nelle cartelle gestite da PaRuX, fino a tre per volta. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale da ascoltare (non esportato). Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena. Un nuovo storyboard sostituisce quello attivo.");
+            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render to fill missing scenes sequentially in PaRuX-managed storage, up to three per run. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV or /character story assemble-narrated to export with the attached tracks. Use /character story edit N with the same three scene fields or /character story move N M to change its position. A new storyboard replaces the active one.",
+            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare in sequenza le scene mancanti nelle cartelle gestite da PaRuX, fino a tre per volta. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale oppure /character story assemble-narrated per esportare con le tracce allegate. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena. Un nuovo storyboard sostituisce quello attivo.");
 
         private void RecordStoryNotice(string text, bool error = false)
         {

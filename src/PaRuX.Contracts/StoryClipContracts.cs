@@ -13,3 +13,13 @@ public sealed record StoryClipCheckRequest(string ScopeId, List<StoryClipCheckIt
 public sealed record StoryClipCheckReceipt(string JobId, string RevisionId, long SizeBytes, string Sha256);
 
 public sealed record StoryClipCheckResult(string Status, IReadOnlyList<StoryClipCheckReceipt> Clips);
+
+/// <summary>Normalized local PCM tied to one verified scene revision, not a path or a model instruction.</summary>
+public sealed record StoryNarrationClipInput(string RevisionId, string Sha256, byte[] Wave);
+
+/// <summary>Explicit narrated export; the existing story clip request continues to mean silent export.</summary>
+public sealed record StoryNarratedExportRequest(StoryClipCheckRequest Selection, List<StoryNarrationClipInput> Narration)
+{
+    public const int MaximumNarrationBytes = 4 * 1024 * 1024;
+    public const int MaximumJsonBytes = 6 * 1024 * 1024;
+}

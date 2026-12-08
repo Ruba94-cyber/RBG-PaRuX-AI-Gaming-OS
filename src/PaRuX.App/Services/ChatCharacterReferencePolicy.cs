@@ -162,7 +162,7 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
-        if ((command is "show" or "check" or "assemble" or "runtime" or "render") && value.Length == 0) return new(command, string.Empty);
+        if ((command is "show" or "check" or "assemble" or "assemble-narrated" or "runtime" or "render") && value.Length == 0) return new(command, string.Empty);
         if (command == "new" && IsBoundedLine(value, 96)) return new("new", value);
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command is "edit" or "move")

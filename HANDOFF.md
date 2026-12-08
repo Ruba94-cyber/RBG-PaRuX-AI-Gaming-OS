@@ -1,3 +1,9 @@
+## 2026-12-08 — Export ordered same-chat clips with optional local narration
+
+- This commit (base `06f8a80`) adds explicit `/character story assemble-narrated` for current scene WAVs only. The desktop sends a bounded, authenticated literal-loopback request; Core requires exact scene revisions and verified clip and canonical audio digests. It pads shorter narration, leaves unattached scenes silent and refuses narration longer than its clip instead of cutting words. The existing `assemble` command still produces silent video. No narration is synthesized or uploaded.
+- The synthetic Linux full-path FFmpeg check first caught B-frame progress timestamps that undercounted a two-clip test by 0.167 s. Narrated normalization now uses the completed 24 fps video frame count, builds a single PCM timeline, and encodes AAC once to avoid per-scene priming overlap.
+- Linux Release xUnit: 107 passed, 0 failed, 0 skipped, including actual two-scene Linux FFmpeg and ffprobe. Four App files passed Roslyn syntax checking. Native Windows compilation, the exact reviewed Windows encoder, real same-chat playback and RTX rendering remain NOT RUN.
+
 ## 2026-12-08 — Verify saved story PCM without copying sample data for preview
 
 - This commit (base `e620a48`) shares the canonical bounded 16-bit PCM witness. Saved local narration is hashed and checked on the same held bytes; preview no longer parses arbitrary chunks or copies all samples a second time. Original intake still normalizes supported WAV metadata away. Scene revision checks, playback and silent MP4 export are otherwise unchanged. The shared witness does not implement audio mux or generated narration.

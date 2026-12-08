@@ -1306,6 +1306,8 @@ app.MapPost("/api/v1/media/story-clips/runtime",
     .RequireDesktopOwner();
 app.MapPost("/api/v1/media/story-clips/assemble", StoryClipValidationEndpoints.Assemble)
     .RequireDesktopOwner();
+app.MapPost("/api/v1/media/story-clips/assemble-narrated", StoryClipValidationEndpoints.AssembleNarrated)
+    .RequireDesktopOwner();
 
 app.MapGet("/api/v1/jobs", (MediaJobService jobs, bool? metadataOnly) => Results.Ok(jobs.List(metadataOnly == true)));
 

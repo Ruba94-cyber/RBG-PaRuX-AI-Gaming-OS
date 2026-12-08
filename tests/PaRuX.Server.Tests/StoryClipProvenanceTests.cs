@@ -28,6 +28,8 @@ public sealed class StoryClipProvenanceTests : IDisposable
         Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         IResult assembly = await StoryClipValidationEndpoints.Assemble(context, null!);
         Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(assembly).StatusCode);
+        IResult narrated = await StoryClipValidationEndpoints.AssembleNarrated(context, null!);
+        Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(narrated).StatusCode);
         IResult setup = await StoryClipValidationEndpoints.ProvisionRuntime(context);
         Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(setup).StatusCode);
         IResult create = ConversationMediaEndpoints.AcceptJob(context, new MediaJobRequest
@@ -47,6 +49,28 @@ public sealed class StoryClipProvenanceTests : IDisposable
         context.Request.Body = new MemoryStream(new byte[8193]);
         IResult result = await StoryClipValidationEndpoints.Validate(context, null!);
         Assert.Equal(413, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+    }
+
+    [Fact]
+    public async Task Narrated_export_refuses_oversized_and_duplicate_json_before_media_lookup()
+    {
+        DefaultHttpContext Context(Stream body)
+        {
+            var context = new DefaultHttpContext();
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Items["PaRuXOwner"] = "desktop";
+            context.Request.ContentType = "application/json";
+            context.Request.Body = body;
+            return context;
+        }
+
+        using var tooLarge = new MemoryStream(new byte[StoryNarratedExportRequest.MaximumJsonBytes + 1]);
+        IResult oversize = await StoryClipValidationEndpoints.AssembleNarrated(Context(tooLarge), null!);
+        Assert.Equal(413, Assert.IsAssignableFrom<IStatusCodeHttpResult>(oversize).StatusCode);
+        using var duplicate = new MemoryStream(
+            "{\"selection\":null,\"selection\":null,\"narration\":[]}"u8.ToArray());
+        IResult malformed = await StoryClipValidationEndpoints.AssembleNarrated(Context(duplicate), null!);
+        Assert.Equal(400, Assert.IsAssignableFrom<IStatusCodeHttpResult>(malformed).StatusCode);
     }
 
     [Fact]

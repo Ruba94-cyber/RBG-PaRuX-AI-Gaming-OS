@@ -66,9 +66,46 @@ internal static class StoryClipValidationEndpoints
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
         var (request, refusal) = await ReadSelectionAsync(context);
         if (refusal != null) return refusal;
+        return await AssembleSelected(context, jobs, request!, narration: null);
+    }
+
+    internal static async Task<IResult> AssembleNarrated(HttpContext context, MediaJobService jobs)
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
+        if (!context.Request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        const int cap = StoryNarratedExportRequest.MaximumJsonBytes;
+        if (context.Request.ContentLength is > cap) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        using var buffer = new MemoryStream();
+        byte[] chunk = new byte[32 * 1024];
+        while (true)
+        {
+            int read = await context.Request.Body.ReadAsync(chunk.AsMemory(), context.RequestAborted);
+            if (read == 0) break;
+            if (buffer.Length > cap - read) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            buffer.Write(chunk, 0, read);
+        }
         try
         {
-            StoryAssemblyOutput? output = await jobs.AssembleStoryClipsAsync(request!, context.RequestAborted);
+            using JsonDocument document = JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length),
+                new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+            var request = document.RootElement.Deserialize<StoryNarratedExportRequest>(new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+            });
+            if (StoryNarrationTrack.Admit(request) is { } track)
+                return await AssembleSelected(context, jobs, request!.Selection, track);
+        }
+        catch (JsonException) { }
+        return Results.BadRequest(new { code = "invalid_story_narration" });
+    }
+
+    private static async Task<IResult> AssembleSelected(HttpContext context, MediaJobService jobs,
+        StoryClipCheckRequest request, StoryNarrationTrack? narration)
+    {
+        try
+        {
+            StoryAssemblyOutput? output = await jobs.AssembleStoryClipsAsync(request, context.RequestAborted, narration);
             if (output == null) return Results.NotFound(new { code = "missing_clip_receipt" });
             // Backstop for pipelines that fail before invoking the file result; disposal is idempotent.
             context.Response.RegisterForDispose(output);
@@ -77,6 +114,10 @@ internal static class StoryClipValidationEndpoints
         catch (StoryRuntimeUnavailableException)
         {
             return Results.Json(new { code = "story_runtime_unavailable" }, statusCode: 409);
+        }
+        catch (StoryNarrationTooLongException)
+        {
+            return Results.Json(new { code = "story_narration_longer_than_scene" }, statusCode: 422);
         }
         catch (Exception ex) when (ex is StoryEncoderStillRunningException || ex.InnerException is StoryEncoderStillRunningException)
         {

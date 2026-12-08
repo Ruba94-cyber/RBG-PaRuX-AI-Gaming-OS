@@ -20,22 +20,28 @@ internal sealed class StoryClipAssembler
     // Access only while holding the admission; refuse another output if a previous workspace cannot be cleaned.
     private static string? _residualWorkspace;
     private readonly Func<CancellationToken, Task<StoryFfmpegLease?>> _resolve;
-    private readonly Func<string, string, IReadOnlyList<string>, CancellationToken, Task<long>> _run;
+    internal enum ProgressMetric { OutTime, VideoFramesAt24Fps }
+    private readonly Func<string, string, IReadOnlyList<string>, ProgressMetric, CancellationToken, Task<long>> _run;
 
     internal StoryClipAssembler() : this(StoryManagedFfmpeg.ResolveAsync, RunAsync) { }
 
     internal StoryClipAssembler(Func<CancellationToken, Task<StoryFfmpegLease?>> resolve,
         Func<string, string, IReadOnlyList<string>, CancellationToken, Task<long>> run)
+        : this(resolve, (binary, work, args, _, ct) => run(binary, work, args, ct)) { }
+
+    internal StoryClipAssembler(Func<CancellationToken, Task<StoryFfmpegLease?>> resolve,
+        Func<string, string, IReadOnlyList<string>, ProgressMetric, CancellationToken, Task<long>> run)
     {
         _resolve = resolve;
         _run = run;
     }
 
-    internal Task<StoryAssemblyOutput> AssembleAsync(IReadOnlyList<StoryCoreOutput> sources, CancellationToken ct) =>
-        AssembleAsync(sources, LocalAiPaths.ComfyOutputRoot, Path.Combine(PaRuXDataRoot.Path, "story-assembly-work"), ct);
+    internal Task<StoryAssemblyOutput> AssembleAsync(IReadOnlyList<StoryCoreOutput> sources, CancellationToken ct,
+        StoryNarrationTrack? narration = null) =>
+        AssembleAsync(sources, LocalAiPaths.ComfyOutputRoot, Path.Combine(PaRuXDataRoot.Path, "story-assembly-work"), ct, narration);
 
     internal async Task<StoryAssemblyOutput> AssembleAsync(IReadOnlyList<StoryCoreOutput> sources, string mediaRoot,
-        string scratchRoot, CancellationToken ct)
+        string scratchRoot, CancellationToken ct, StoryNarrationTrack? narration = null)
     {
         if (!await SingleAssembly.WaitAsync(0, ct).ConfigureAwait(false))
             throw new InvalidOperationException("Another local story assembly is running.");
@@ -53,8 +59,8 @@ internal sealed class StoryClipAssembler
             _residualWorkspace = null;
             var gaming = GamingChildGate.Ambient;
             StoryAssemblyOutput output = gaming == null
-                ? await AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, ct).ConfigureAwait(false)
-                : await gaming.RunAsync(ct, (linked, _) => AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, linked))
+                ? await AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, ct, narration).ConfigureAwait(false)
+                : await gaming.RunAsync(ct, (linked, _) => AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, linked, narration))
                     .ConfigureAwait(false);
             transferred = true;
             return output;
@@ -66,10 +72,13 @@ internal sealed class StoryClipAssembler
     }
 
     private async Task<StoryAssemblyOutput> AssembleCoreAsync(IReadOnlyList<StoryCoreOutput> sources, string mediaRoot,
-        string scratchRoot, Action<StoryEncoderStillRunningException, string> hold, CancellationToken ct)
+        string scratchRoot, Action<StoryEncoderStillRunningException, string> hold, CancellationToken ct,
+        StoryNarrationTrack? narration)
     {
         if (sources.Count is < 1 or > StoryClipProvenance.MaximumClips)
             throw new InvalidDataException("A story must contain between one and twelve verified clips.");
+        if (narration != null && narration.SceneCount != sources.Count)
+            throw new InvalidDataException("Story narration does not match the ordered scene count.");
         long total = 0;
         var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var source in sources)
@@ -89,6 +98,10 @@ internal sealed class StoryClipAssembler
             var readyFiles = new List<string>(sources.Count);
             long duration = 0;
             long normalizedBytes = 0;
+            const string narrationBasename = "narration.pcm";
+            string narrationPath = Path.Combine(work, narrationBasename);
+            await using (FileStream? track = narration == null ? null : new FileStream(narrationPath, FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 32 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
             for (int i = 0; i < sources.Count; i++)
             {
                 limit.Token.ThrowIfCancellationRequested();
@@ -105,11 +118,20 @@ internal sealed class StoryClipAssembler
                     await file.FlushAsync(limit.Token).ConfigureAwait(false);
                 }
 
-                long normalizedDuration = await _run(executable.Path, work, NormalizeArgs(input, normalized, source.MediaType), limit.Token)
-                    .ConfigureAwait(false);
+                long normalizedDuration = await _run(executable.Path, work, NormalizeArgs(input, normalized, source.MediaType),
+                    narration == null ? ProgressMetric.OutTime : ProgressMetric.VideoFramesAt24Fps, limit.Token).ConfigureAwait(false);
                 long length = CheckMp4Output(Path.Combine(work, normalized), MaximumClipOutputBytes);
                 if (normalizedDuration is < 100_000 or > MaxClipDurationUs || length > MaximumStoryOutputBytes - normalizedBytes)
                     throw new InvalidDataException("A story clip exceeded the supported duration or output size.");
+                if (narration != null && track != null)
+                {
+                    await narration.AppendSceneAsync(i, duration, normalizedDuration, work, track,
+                        async (audio, pcm, frames, token) =>
+                        {
+                            _ = await _run(executable.Path, work, ResampleNarrationArgs(audio, pcm, frames), ProgressMetric.OutTime, token)
+                                .ConfigureAwait(false);
+                        }, limit.Token).ConfigureAwait(false);
+                }
                 duration += normalizedDuration;
                 normalizedBytes += length;
                 File.Delete(stage);
@@ -120,13 +142,15 @@ internal sealed class StoryClipAssembler
             string list = "ffconcat version 1.0\n" + string.Join('\n', readyFiles.Select(file => "file " + file)) + "\n";
             await File.WriteAllTextAsync(Path.Combine(work, "clips.ffconcat"), list, Encoding.ASCII, limit.Token).ConfigureAwait(false);
             const string finalName = "story.mp4";
-            long finalDuration = await _run(executable.Path, work, ConcatArgs(finalName), limit.Token).ConfigureAwait(false);
+            long finalDuration = await _run(executable.Path, work, narration == null ? ConcatArgs(finalName)
+                : NarratedConcatArgs(narrationBasename, finalName), ProgressMetric.OutTime, limit.Token).ConfigureAwait(false);
             // Any truncation, missing input, or unexpectedly different timeline fails closed.
             if (finalDuration < duration - 250_000 || finalDuration > duration + 250_000)
                 throw new InvalidDataException("The resulting story duration does not match the ordered scenes.");
             limit.Token.ThrowIfCancellationRequested();
             foreach (string name in readyFiles) File.Delete(Path.Combine(work, name));
             File.Delete(Path.Combine(work, "clips.ffconcat"));
+            if (narration != null) File.Delete(narrationPath);
             StoryAssemblyOutput output = await StoryAssemblyOutput.BindAsync(work, MaximumStoryOutputBytes,
                 finalDuration, ReleaseDeliveryAdmission, limit.Token).ConfigureAwait(false);
             retain = true;
@@ -247,7 +271,23 @@ internal sealed class StoryClipAssembler
             "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "copy",
             "-fs", "134217728", "-movflags", "+faststart", "-f", "mp4", output];
 
-    private static async Task<long> RunAsync(string binary, string work, IReadOnlyList<string> args, CancellationToken ct)
+    internal static IReadOnlyList<string> ResampleNarrationArgs(string audio, string pcm, int frames) =>
+        [.. CommonArgs, "-f", "wav", "-i", audio, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1",
+            "-map_chapters", "-1", "-filter_threads", "1",
+            "-af", "aresample=48000,apad,atrim=end_sample=" + frames.ToString(CultureInfo.InvariantCulture),
+            "-ar", "48000", "-ac", "2", "-threads", "1", "-c:a", "pcm_s16le", "-fs", "4000000", "-f", "s16le", pcm];
+
+    // Assemble the PCM timeline first and encode once. Per-scene AAC priming can
+    // cause overlapping timestamps when directly concatenating encoded audio.
+    internal static IReadOnlyList<string> NarratedConcatArgs(string pcm, string output) =>
+        [.. CommonArgs, "-f", "concat", "-safe", "1", "-i", "clips.ffconcat",
+            "-protocol_whitelist", "file", "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", pcm,
+            "-map", "0:v:0", "-map", "1:a:0", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-threads", "1",
+            "-fs", "134217728", "-movflags", "+faststart", "-f", "mp4", output];
+
+    internal static async Task<long> RunAsync(string binary, string work, IReadOnlyList<string> args,
+        ProgressMetric metric, CancellationToken ct)
     {
         var start = new ProcessStartInfo
         {
@@ -270,7 +310,7 @@ internal sealed class StoryClipAssembler
             if (OperatingSystem.IsWindows() && !ChildProcessJob.Assign(process))
                 throw new InvalidOperationException("The encoder could not be tied to the Core process lifetime.");
             process.StandardInput.Close();
-            progress = ReadProgressAsync(process.StandardOutput, owned.Token);
+            progress = ReadProgressAsync(process.StandardOutput, metric, owned.Token);
             stderr = DrainAsync(process.StandardError, owned.Token);
             await process.WaitForExitAsync(owned.Token).ConfigureAwait(false);
             long duration = await progress.ConfigureAwait(false);
@@ -317,9 +357,11 @@ internal sealed class StoryClipAssembler
         while (await text.ReadAsync(buffer, ct).ConfigureAwait(false) != 0) { }
     }
 
-    private static async Task<long> ReadProgressAsync(StreamReader text, CancellationToken ct)
+    private static async Task<long> ReadProgressAsync(StreamReader text, ProgressMetric metric, CancellationToken ct)
     {
         long latest = 0;
+        int frames = 0;
+        bool ended = false;
         // FFmpeg controls this progress pipe, not filenames or user strings. Bound retained line memory anyway.
         char[] buffer = new char[1024];
         var line = new StringBuilder(128);
@@ -339,6 +381,10 @@ internal sealed class StoryClipAssembler
                         if (value.StartsWith("out_time_us=", StringComparison.Ordinal) &&
                             long.TryParse(value.AsSpan(12), NumberStyles.None, CultureInfo.InvariantCulture, out long us))
                             latest = us;
+                        if (value.StartsWith("frame=", StringComparison.Ordinal) &&
+                            int.TryParse(value.AsSpan(6).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int seen))
+                            frames = seen;
+                        if (value == "progress=end") ended = true;
                     }
                     oversized = false;
                     line.Clear();
@@ -347,6 +393,10 @@ internal sealed class StoryClipAssembler
                 else oversized = true;
             }
         }
+        // The known normalization graph emits exactly 24 fps. For narrated
+        // assembly, out_time_us can omit B-frame delay and must not align audio.
+        if (metric == ProgressMetric.VideoFramesAt24Fps)
+            return ended && frames is > 0 and <= 21 * 24 ? (frames * 1_000_000L + 12) / 24 : 0;
         return latest;
     }
 }
