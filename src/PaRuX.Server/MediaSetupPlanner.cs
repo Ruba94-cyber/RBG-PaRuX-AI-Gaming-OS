@@ -71,9 +71,10 @@ internal static class MediaSetupPlanner
     internal static MediaSetupPlan PlanSpeech(bool sttInstalled, bool ttsInstalled) => new(new[]
     {
         sttInstalled && ttsInstalled
-            ? new MediaSetupStep(SpeechStepId, "Speech engine (Kokoro + Parakeet)", MediaSetupStepState.Done, 0, "Installed.", License: SpeechLicense)
+            ? new MediaSetupStep(SpeechStepId, "Speech engine (Kokoro + Parakeet)", MediaSetupStepState.Done, 0,
+                "Runtime packages detected. Use a voice test to confirm the model is ready.", License: SpeechLicense)
             : new MediaSetupStep(SpeechStepId, "Speech engine (Kokoro + Parakeet)", MediaSetupStepState.Pending, SpeechApproxBytes,
-                "PaRuX installs a private Python environment with PyTorch, Kokoro text-to-speech and Parakeet speech recognition. Nothing is sent anywhere.",
+                "Installs a private Python speech runtime. Voice model files may be fetched on the first online use; package installation alone does not verify local inference.",
                 License: SpeechLicense)
     });
 
@@ -141,9 +142,10 @@ internal static class MediaSetupPlanner
     internal static MediaSetupPlan PlanThreed(bool installed) => new(new[]
     {
         installed
-            ? new MediaSetupStep(ThreedStepId, "Image to 3D engine", MediaSetupStepState.Done, 0, "Installed.", License: ThreedLicense)
+            ? new MediaSetupStep(ThreedStepId, "Image to 3D engine", MediaSetupStepState.Done, 0,
+                "Runtime packages detected. Generate a local draft mesh to verify the model.", License: ThreedLicense)
             : new MediaSetupStep(ThreedStepId, "Image to 3D engine", MediaSetupStepState.Pending, ThreedApproxBytes,
-                "PaRuX installs a private Python environment with PyTorch and mesh tools. The 3D model weights download on first use.",
+                "Installs a private Python environment with PyTorch and mesh tools. The depth model may be fetched on the first online use.",
                 License: ThreedLicense)
     });
 

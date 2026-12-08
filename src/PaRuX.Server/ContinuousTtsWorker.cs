@@ -175,8 +175,7 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
         };
         info.ArgumentList.Add(ScriptPath);
         ManagedPythonRuntime.ApplyEnvironment(info);
-        info.Environment["HF_HUB_DISABLE_TELEMETRY"] = "1";
-        info.Environment["DO_NOT_TRACK"] = "1";
+        MediaModelChildEnvironment.Apply(info);
         info.Environment["TOKENIZERS_PARALLELISM"] = "false";
 
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };

@@ -179,6 +179,7 @@ internal sealed class SpeechWarmWorker : IDisposable
             ManagedPythonRuntime.ApplyEnvironment(info);
         }
 
+        MediaModelChildEnvironment.Apply(info);
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
         process.ErrorDataReceived += (_, args) => AppendStderr(args.Data);
         bool registered = false;

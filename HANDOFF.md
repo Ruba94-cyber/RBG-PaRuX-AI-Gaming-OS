@@ -1,3 +1,9 @@
+## 2026-12-08 — Apply public-only Hub defaults to voice and depth children
+
+- This commit (base `53f692b`) removes inherited Hugging Face credential and debug variables and applies the [documented Hub library switches](https://huggingface.co/docs/huggingface_hub/main/package_reference/environment_variables) for anonymous reads and disabled telemetry to warm, one-shot and streaming speech plus image-depth children. Global offline policy and dependency probes use HF cache-only flags. Parent settings, user Python environments and model formats are unchanged. This is not OS-level network containment or enforcement of the desktop Internet switch.
+- Create setup now distinguishes installed runtime packages from tested local inference, and discloses that an online first use may fetch model files. A metadata-only Linux read of the official Parakeet listing found the SHA-256 for the current model weights but not publisher LFS SHA-256 for ordinary processor/tokenizer configuration files. No weights or configs were downloaded. Verified acquisition for the complete voice/depth runtime assets remains open.
+- Linux Release xUnit: 109 passed, 0 failed, 6 Windows child-lifecycle cases skipped. Native voice and depth generation, Windows worker transitions, offline cached inference, and desktop Internet off during a running child remain NOT RUN.
+
 ## 2026-12-08 — Rank equally fitting models with actual publisher signals
 
 - This commit (base `3bb8754`) records optional Hugging Face last-modified and download fields from the existing public response. After hardware fit and eligibility, recommendations break ties by trending feed membership, publisher date and downloads. Model Hub details expose these as public provenance, not measured speed or quality. Missing fields are not fabricated; explicit refresh retains the recorded signals and runtime architecture of unrelated cached candidates. No new request or promotion authority is added.

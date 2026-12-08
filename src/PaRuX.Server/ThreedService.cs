@@ -26,7 +26,7 @@ public sealed class ThreedService
         {
             (int exitCode, string stdout, _) = await RunCapturedAsync(VenvPython,
                 "-c \"import torch, transformers, trimesh; print('PARUX_STATUS:' + torch.__version__); print('PARUX_CUDA:' + str(torch.cuda.is_available()))\"",
-                ct, TimeSpan.FromSeconds(60));
+                ct, TimeSpan.FromSeconds(60), onlyLocalProbe: true);
             string[] lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             string? versionLine = lines.FirstOrDefault(l => l.StartsWith("PARUX_STATUS:"));
             string? cudaLine = lines.FirstOrDefault(l => l.StartsWith("PARUX_CUDA:"));
@@ -147,7 +147,7 @@ public sealed class ThreedService
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
         string fileName, string arguments, CancellationToken ct, TimeSpan timeout,
-        string? workingDirectory = null, Dictionary<string, string>? env = null)
+        string? workingDirectory = null, Dictionary<string, string>? env = null, bool onlyLocalProbe = false)
     {
         var psi = new ProcessStartInfo
         {
@@ -157,6 +157,7 @@ public sealed class ThreedService
         };
         if (workingDirectory != null) psi.WorkingDirectory = workingDirectory;
         if (env != null) foreach (KeyValuePair<string, string> kv in env) psi.Environment[kv.Key] = kv.Value;
+        MediaModelChildEnvironment.Apply(psi, onlyLocalProbe);
         using var process = new Process { StartInfo = psi };
         // Gaming hard-off: refused (typed) while Gaming is active, registered so a Gaming start kills it.
         using GamingChildLease gaming = GamingChildGate.StartOwned(process, ct);

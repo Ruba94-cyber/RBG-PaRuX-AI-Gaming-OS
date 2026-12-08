@@ -74,7 +74,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         {
             (int exitCode, string stdout, _) = await RunCapturedAsync(VenvPython,
                 "-c \"import importlib.util as u; print(u.find_spec('parakeet_tdt') is not None or u.find_spec('nemo') is not None or u.find_spec('transformers') is not None); print(u.find_spec('kokoro') is not None)\"",
-                ct, TimeSpan.FromSeconds(20), admission: _admission, generation: _admission.Capture());
+                ct, TimeSpan.FromSeconds(20), admission: _admission, generation: _admission.Capture(), onlyLocalProbe: true);
             string[] lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             return new SpeechEngineStatus
             {
@@ -388,7 +388,8 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
         string fileName, string arguments, CancellationToken ct, TimeSpan timeout,
-        string? workingDirectory = null, SpeechProcessAdmission? admission = null, long? generation = null)
+        string? workingDirectory = null, SpeechProcessAdmission? admission = null, long? generation = null,
+        bool onlyLocalProbe = false)
     {
         var psi = new ProcessStartInfo
         {
@@ -398,6 +399,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         };
         if (workingDirectory != null) psi.WorkingDirectory = workingDirectory;
         ManagedPythonRuntime.ApplyEnvironment(psi);
+        MediaModelChildEnvironment.Apply(psi, onlyLocalProbe);
         var process = new Process { StartInfo = psi };
         bool started = false;
         bool confirmedExited = false;
