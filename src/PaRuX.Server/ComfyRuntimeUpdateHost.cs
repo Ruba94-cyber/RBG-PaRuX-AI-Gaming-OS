@@ -97,7 +97,7 @@ internal sealed class ComfyRuntimeUpdateHost : IManagedRuntimeHost
     private readonly LocalBenchmarkHistoryStore _history;
     private readonly Func<CancellationToken, Task<IAsyncDisposable?>>? _acquireGpu;
     private readonly GpuInventoryService _gpu = new();
-    private readonly Dictionary<string, RuntimeBenchResult?> _benchCache = new(StringComparer.Ordinal);
+    public bool RequiresComparableBenchmark => true;
 
     internal ComfyRuntimeUpdateHost(LocalAiProcessManager process, RuntimeInstallService installer, ComfyRuntimeStore store,
         LocalBenchmarkHistoryStore history, Func<CancellationToken, Task<IAsyncDisposable?>>? acquireGpu = null)
@@ -237,6 +237,7 @@ internal sealed class ComfyRuntimeUpdateHost : IManagedRuntimeHost
                 ? new RuntimeSmokeResult(true, "served", $"rendered a {snap.ModelLabel} test image in {run.Samples[0].Seconds:0.0} s from cold start")
                 : new RuntimeSmokeResult(false, "failed", "the test image is empty or blank");
         }
+        catch (ComfyCalibrationTargetChangedException ex) { throw new RuntimeUpdateDeferredException(ex.Message); }
         catch (OperationCanceledException) { throw; }
         catch (InvalidOperationException ex) when (ex.Message.Contains("Gaming Mode", StringComparison.Ordinal))
         {
@@ -250,18 +251,22 @@ internal sealed class ComfyRuntimeUpdateHost : IManagedRuntimeHost
 
     public async Task<RuntimeBenchResult?> BenchmarkAsync(RuntimeBuildId build, CancellationToken ct)
     {
-        string key = build.Key;
-        if (_benchCache.TryGetValue(key, out RuntimeBenchResult? cached)) return cached;
         if (IsGamingActive()) throw new RuntimeUpdateDeferredException("Gaming Mode is on");
         if (IsGenerationRunning()) throw new RuntimeUpdateDeferredException("a media job is running; testing waits so the test is fair");
         ComfyCalibrationHarness harness = HarnessFor(build, DataRootFor(build));
         ComfyEngineSnapshot snap = await harness.InspectAsync(ct).ConfigureAwait(false);
-        if (snap.Footprint.DiffusionBytes <= 0 || !snap.Env.TorchHasCuda) return null;
-        ComfyCandidateRun run = await harness.RunAsync(ComfyLaunchPlanner.Legacy(snap.Caps).Arguments, 2, ct, snap).ConfigureAwait(false);
+        if (snap.Footprint.DiffusionBytes <= 0 || !snap.Env.TorchHasCuda
+            || snap.CalibrationTargetWitness is not { } target) return null;
+        IReadOnlyList<string> launch = ComfyLaunchPlanner.Legacy(snap.Caps).Arguments;
+        ComfyCandidateRun run;
+        try { run = await harness.RunAsync(launch, 2, ct, snap).ConfigureAwait(false); }
+        catch (ComfyCalibrationTargetChangedException ex) { throw new RuntimeUpdateDeferredException(ex.Message); }
         double cold = run.Samples[0].Seconds;
-        double warm = run.Samples.Skip(1).Select(s => s.Seconds).OrderBy(s => s).ElementAt((run.Samples.Count - 1) / 2);
-        var result = new RuntimeBenchResult(1.0 / cold, 1.0 / warm, snap.ModelLabel, "img/s", "cold", "warm");
-        _benchCache[key] = result;
+        double warm = run.Samples.Skip(1).Average(s => s.Seconds);
+        // Build is intentionally the variable under test; hardware, graph, model observation and launch arguments are not.
+        string scope = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new { snap.HardwareDigest, Target = target, Launch = launch, Workload = ComfyMediaOptimizer.TimingWorkloadId })));
+        var result = new RuntimeBenchResult(1.0 / cold, 1.0 / warm, snap.ModelLabel, "img/s", "cold", "warm", scope);
         try
         {
             _history.Append(new LocalBenchmarkEntry
@@ -297,7 +302,6 @@ internal sealed class ComfyRuntimeUpdateHost : IManagedRuntimeHost
 
     public void CleanupStaging()
     {
-        _benchCache.Clear();
         try
         {
             if (!Directory.Exists(LocalAiPaths.RuntimeRoot)) return;

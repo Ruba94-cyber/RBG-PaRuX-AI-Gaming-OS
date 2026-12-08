@@ -18,13 +18,14 @@ public sealed class ComfyRuntimeUpdaterTests : IDisposable
     private sealed class FakeHost : IManagedRuntimeHost
     {
         public bool Gaming, Generating;
+        public bool RequiresComparableBenchmark => true;
         public ComponentOwnership Ownership = ComponentOwnership.PARUX_MANAGED;
         public CudaHardware Hardware = new(12.0, "32.0.15.8120");
         public RuntimeBuildId Active = Id("v0.33.1", "13.0");
         public List<InstalledBuild> Installed = new();
         public List<RuntimeCandidate> Catalog = new();
         public Func<RuntimeBuildId, RuntimeSmokeResult> Smoke = _ => new RuntimeSmokeResult(true, "served", "ok");
-        public Func<RuntimeBuildId, RuntimeBenchResult?> Bench = _ => new RuntimeBenchResult(0.03, 0.4, "z-image", "img/s", "cold", "warm");
+        public Func<RuntimeBuildId, RuntimeBenchResult?> Bench = _ => new RuntimeBenchResult(0.03, 0.4, "z-image", "img/s", "cold", "warm", "matched-scope");
         public List<string> Calls = new();
         public List<RuntimeBuildId> Activations = new();
         public FakeHost() { Installed.Add(new InstalledBuild(Active, true)); }
@@ -154,7 +155,7 @@ public sealed class ComfyRuntimeUpdaterTests : IDisposable
     public async Task A_build_that_is_slower_beyond_the_tolerance_is_rejected_removed_and_never_retried()
     {
         var h = new FakeHost { Catalog = { Cand("v0.37.0", "13.0") } };
-        h.Bench = b => b.Tag == "v0.37.0" ? new RuntimeBenchResult(0.03, 0.30, "z-image", "img/s", "cold", "warm") : new RuntimeBenchResult(0.03, 0.40, "z-image", "img/s", "cold", "warm");
+        h.Bench = b => b.Tag == "v0.37.0" ? new RuntimeBenchResult(0.03, 0.30, "z-image", "img/s", "cold", "warm", "matched-scope") : new RuntimeBenchResult(0.03, 0.40, "z-image", "img/s", "cold", "warm", "matched-scope");
         ManagedRuntimeUpdater u = Make(h);
         Assert.Equal("rejected", (await u.RunAsync(true, false, default)).Outcome);
         Assert.Equal(Id("v0.33.1", "13.0"), h.Active);
@@ -162,6 +163,38 @@ public sealed class ComfyRuntimeUpdaterTests : IDisposable
         h.Calls.Clear();
         await u.RunAsync(true, false, default);
         Assert.DoesNotContain(h.Calls, c => c.StartsWith("stage:", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("different")]
+    [InlineData("unattributed")]
+    [InlineData("invalid")]
+    [InlineData("different-unit")]
+    public async Task An_incomplete_or_different_served_benchmark_defers_without_rejecting_or_activating(string defect)
+    {
+        var h = new FakeHost { Catalog = { Cand("v0.37.0", "13.0") } };
+        h.Bench = build =>
+        {
+            var valid = new RuntimeBenchResult(0.03, 0.4, "z-image", "img/s", "cold", "warm", "matched-scope");
+            if (build.Tag != "v0.37.0") return valid;
+            return defect switch
+            {
+                "missing" => null,
+                "different" => valid with { ScopeWitness = "another-workflow" },
+                "unattributed" => valid with { ScopeWitness = null },
+                "invalid" => valid with { DecodeTokensPerSecond = double.NaN },
+                "different-unit" => valid with { Unit = "s/img" },
+                _ => throw new ArgumentOutOfRangeException(nameof(defect))
+            };
+        };
+
+        RuntimeUpdateRunResult result = await Make(h).RunAsync(true, false, default);
+        Assert.Equal("deferred", result.Outcome);
+        Assert.Empty(h.Activations);
+        Assert.Equal(Id("v0.33.1", "13.0"), h.Active);
+        Assert.Contains(h.Installed, b => b.Id == Id("v0.37.0", "13.0"));
+        Assert.DoesNotContain(h.Calls, step => step.StartsWith("remove:", StringComparison.Ordinal));
     }
 
     [Fact]

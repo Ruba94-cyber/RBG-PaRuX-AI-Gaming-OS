@@ -22,7 +22,7 @@ internal sealed record RuntimeUpdateTarget(string Backend, ComponentOwnership Ow
 internal sealed record RuntimeSmokeResult(bool Healthy, string Level, string Detail);
 /// <summary>Two higher-is-better rates. llama.cpp: prefill/decode tok/s. ComfyUI: cold/warm images per second (the labels travel with the result).</summary>
 internal sealed record RuntimeBenchResult(double PrefillTokensPerSecond, double DecodeTokensPerSecond, string ModelLabel,
-    string Unit = "tok/s", string FirstLabel = "prefill", string SecondLabel = "decode");
+    string Unit = "tok/s", string FirstLabel = "prefill", string SecondLabel = "decode", string? ScopeWitness = null);
 internal sealed record RuntimeStageResult(bool Ok, string Detail);
 
 internal static class RuntimeCudaPolicy
@@ -44,6 +44,8 @@ internal static class RuntimeCudaPolicy
 /// tests inject a pure fake so no network, process or disk runtime is involved.</summary>
 internal interface IManagedRuntimeHost
 {
+    /// <summary>A served workload needs a complete, matched comparison before the updater may adopt this component.</summary>
+    bool RequiresComparableBenchmark => false;
     bool IsGamingActive();
     /// <summary>True while a text generation or model load is in flight; the active pointer must not move then.</summary>
     bool IsGenerationRunning();
@@ -510,6 +512,8 @@ internal sealed class ManagedRuntimeUpdater
                 SetPhase(backend, "idle", null, null);
                 return "failed";
             }
+            if (_host.RequiresComparableBenchmark && !SameBenchmarkScope(baseline, measured))
+                return Defer(backend, cand, "the baseline and staged runs did not measure the same confirmed workload; the active build was kept", steps);
             if (baseline is null || measured is null)
                 Step(steps, $"{backend}: benchmark not measured (no usable model); adopting on smoke test + probation only");
             else
@@ -533,6 +537,18 @@ internal sealed class ManagedRuntimeUpdater
         SetPhase(backend, "pending_activation", cand, active);
         return TryActivatePending(backend, steps);
     }
+
+    private static bool SameBenchmarkScope(RuntimeBenchResult? baseline, RuntimeBenchResult? staged) =>
+        baseline is not null && staged is not null && !string.IsNullOrWhiteSpace(baseline.ScopeWitness)
+        && string.Equals(baseline.ScopeWitness, staged.ScopeWitness, StringComparison.Ordinal)
+        && string.Equals(baseline.ModelLabel, staged.ModelLabel, StringComparison.Ordinal)
+        && string.Equals(baseline.Unit, staged.Unit, StringComparison.Ordinal)
+        && string.Equals(baseline.FirstLabel, staged.FirstLabel, StringComparison.Ordinal)
+        && string.Equals(baseline.SecondLabel, staged.SecondLabel, StringComparison.Ordinal)
+        && PositiveFinite(baseline.PrefillTokensPerSecond) && PositiveFinite(staged.PrefillTokensPerSecond)
+        && PositiveFinite(baseline.DecodeTokensPerSecond) && PositiveFinite(staged.DecodeTokensPerSecond);
+
+    private static bool PositiveFinite(double value) => double.IsFinite(value) && value > 0;
 
     /// <summary>The test could not run right now (model resident, Gaming started): not a failure and not counted as an attempt.</summary>
     private string Defer(string backend, RuntimeBuildId cand, string reason, List<string> steps)

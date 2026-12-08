@@ -1,3 +1,8 @@
+## 2026-12-08 — Require matched workloads for served ComfyUI runtime updates
+
+- A served ComfyUI update requires two fresh finite measurements of the same observed model/graph, hardware and launch arguments. A missing, different or unattributed measurement defers without activating or deleting the staged build. Remove the build-only measurement cache. A target selection change during smoke is a deferral, not a bad package. The no-model binary-only path and the text-runtime policy are unchanged.
+- Linux Release xUnit: 200 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Native staged/active runtime installation, real benchmark pairing and RTX measurements remain NOT RUN.
+
 ## 2026-12-08 — Discard ComfyUI tuning when the inspected target changes
 
 - Pass the original inspection to the calibration and runtime-update runners. Recheck the selected graph and checkpoint/companion observations before GPU acquisition, after admission, before submission and before recording results. Observed drift halts the race without storing samples or adopting any flags. Changes in the selected override bypass the timed inspection cache. This is a bounded change witness, not full byte attribution or a cross-model ranking.
