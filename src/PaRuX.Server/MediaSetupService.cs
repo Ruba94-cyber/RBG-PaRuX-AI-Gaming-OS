@@ -127,11 +127,13 @@ public sealed class MediaSetupService
         HashSet<string> checkpoints = MediaCatalogueLive.InstalledFiles();
         long? missingCompanions = null;
         string? companionInventoryStamp = null;
+        string? companionCheckpoint = null;
         if (comfy && checkpoints.Count > 0)
         {
             try
             {
                 MediaCompanionPlan plan = MediaCompanionPlanReader.Build(type);
+                companionCheckpoint = plan.MainFileName;
                 missingCompanions = MediaSetupFacts.CompanionBytes(plan);
                 companionInventoryStamp = CompanionInventoryStamp(plan);
             }
@@ -139,7 +141,8 @@ public sealed class MediaSetupService
         }
         return new MediaSetupFacts(comfy, assistant, checkpoints, missingCompanions)
         {
-            CompanionInventoryStamp = companionInventoryStamp
+            CompanionInventoryStamp = companionInventoryStamp,
+            CompanionCheckpointName = companionCheckpoint
         };
     }
 
@@ -185,8 +188,7 @@ public sealed class MediaSetupService
         }
         MediaSetupFacts facts = ReadFacts(type);
         return MediaSetupPlanner.Plan(catalogue, hw, facts,
-            MediaCatalogueLive.NoVerifiedJobTiming, type, usable, lastSuccess)
-            with { CompanionInventoryStamp = facts.CompanionInventoryStamp };
+            MediaCatalogueLive.NoVerifiedJobTiming, type, usable, lastSuccess);
     }
 
     internal static string NormalizeType(string? type) => type is "video" or "edit" or "speech" or "3d" or "music" or "cutout" ? type : "image";
@@ -393,7 +395,7 @@ public sealed class MediaSetupService
                     else if (step.Id == MediaSetupPlanner.AssistantStepId) await DownloadAssistantAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CheckpointStepIdFor(type)) await DownloadCheckpointAsync(step, type, stepTimeout.Token);
                     else if (step.Id == companionsStepId)
-                        (verifiedCheckpoint, verifiedStamp) = await FetchCompanionsAsync(step, type, verifyOnly, stepTimeout.Token);
+                        (verifiedCheckpoint, verifiedStamp) = await FetchCompanionsAsync(step, type, verifyOnly, CheckpointName(plan, type), stepTimeout.Token);
                 }
                 catch (OperationCanceledException) when (internetSwitchOff.IsCancellationRequested && !ct.IsCancellationRequested)
                 {
@@ -593,10 +595,13 @@ public sealed class MediaSetupService
         if (publishedPath is not null) _downloads.NotifyVerifiedMediaCheckpointInstalled(publishedPath);
     }
 
-    private async Task<(string Checkpoint, string? Stamp)> FetchCompanionsAsync(MediaSetupStep step, string type, bool verifyOnly, CancellationToken ct)
+    private async Task<(string Checkpoint, string? Stamp)> FetchCompanionsAsync(MediaSetupStep step, string type, bool verifyOnly,
+        string? expectedCheckpoint, CancellationToken ct)
     {
         var fetcher = new MediaCompanionFetcher(_downloads, Path.Combine(LocalAiPaths.ComfyApp, "models"));
         MediaCompanionPlan plan = MediaCompanionPlanReader.Build(type);
+        if (!MediaSetupFacts.MatchesCheckpoint(plan.MainFileName, expectedCheckpoint))
+            throw new MediaSetupException(step.Id, "The active checkpoint changed. Review setup again; no companion download was started.");
         if (plan.Support != "supported")
             throw new MediaSetupException(step.Id, "The installed " + type + " model is not a family PaRuX can run: " + (plan.Reason ?? plan.Support) + ".");
         var request = new MediaCompanionFetchRequest { Type = type, PlanHash = plan.PlanHash, Consent = true };

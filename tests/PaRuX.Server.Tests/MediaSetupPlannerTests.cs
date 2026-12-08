@@ -14,10 +14,12 @@ public sealed class MediaSetupPlannerTests
         MediaSetupPlanner.Plan(MediaCatalogue.Shipped, hw, facts, NoSpeed);
 
     private static MediaSetupFacts Facts(bool comfy = false, bool assistant = false, params string[] checkpoints) =>
-        new(comfy, assistant, new HashSet<string>(checkpoints, StringComparer.OrdinalIgnoreCase), checkpoints.Length > 0 ? 0 : null);
+        new(comfy, assistant, new HashSet<string>(checkpoints, StringComparer.OrdinalIgnoreCase), checkpoints.Length > 0 ? 0 : null)
+        { CompanionCheckpointName = checkpoints.FirstOrDefault() };
 
     private static MediaSetupFacts WithMissingCompanions(long bytes) =>
-        new(true, true, new HashSet<string>(new[] { "z_image_turbo_bf16.safetensors" }, StringComparer.OrdinalIgnoreCase), bytes);
+        new(true, true, new HashSet<string>(new[] { "z_image_turbo_bf16.safetensors" }, StringComparer.OrdinalIgnoreCase), bytes)
+        { CompanionCheckpointName = "z_image_turbo_bf16.safetensors" };
 
     [Fact]
     public void Clean_pc_needs_comfyui_the_assistant_model_and_a_checkpoint_that_has_a_real_download_source()
@@ -223,6 +225,32 @@ public sealed class MediaSetupPlannerTests
         Assert.Equal(MediaSetupStepState.Pending, companions.State);
         Assert.Equal(8_380_286_436, companions.SizeBytes);
         Assert.False(plan.Ready);
+    }
+
+    [Theory]
+    [InlineData("other.safetensors", true)]
+    [InlineData(null, false)]
+    public void Companion_inventory_for_another_or_unknown_checkpoint_cannot_make_setup_ready(string? observed, bool blocked)
+    {
+        var facts = Facts(true, true, "z_image_turbo_bf16.safetensors") with
+        { CompanionCheckpointName = observed, CompanionInventoryStamp = "fixture-inventory" };
+        var plan = Plan(facts, Hw(16, 64));
+        Assert.False(plan.Ready);
+        Assert.Null(plan.CompanionInventoryStamp);
+        Assert.Equal(blocked ? MediaSetupStepState.Blocked : MediaSetupStepState.Pending,
+            plan.Steps.Single(s => s.Id == "image-companions").State);
+    }
+
+    [Fact]
+    public void Guided_setup_keeps_the_existing_active_standard_checkpoint_and_its_own_receipt()
+    {
+        const string active = "z_image_turbo_int8_convrot.safetensors";
+        var facts = Facts(true, true, active, "z_image_turbo_bf16.safetensors") with
+        { CompanionInventoryStamp = "fixture-inventory" };
+        var plan = Plan(facts, Hw(16, 64));
+        Assert.True(plan.Ready);
+        Assert.Equal("fixture-inventory", plan.CompanionInventoryStamp);
+        Assert.Equal(active, plan.Steps.Single(s => s.Id == "image-checkpoint").FileName);
     }
 
     [Fact]

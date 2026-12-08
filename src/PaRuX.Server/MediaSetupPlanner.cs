@@ -24,6 +24,12 @@ internal sealed record MediaSetupFacts(
     bool ComfyInstalled, bool AssistantModelPresent, ISet<string> InstalledCheckpoints, long? MissingCompanionBytes = null)
 {
     internal string? CompanionInventoryStamp { get; init; }
+    internal string? CompanionCheckpointName { get; init; }
+
+    internal static bool MatchesCheckpoint(string? observed, string? expected) =>
+        !string.IsNullOrEmpty(observed) && !string.IsNullOrEmpty(expected)
+        && string.Equals(observed, expected, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Missing companion bytes for a companion plan: null when the plan cannot say (family not supported/identified, so "nothing missing" would be
     /// a false all-clear); 0 only for a supported family with nothing missing; at least 1 when something is missing but has no recorded size.
@@ -224,7 +230,12 @@ internal static class MediaSetupPlanner
         };
         steps.Add(CompanionsStep(catalogue, hw, facts, steps[^1], type));
         return new MediaSetupPlan(steps, discoveryLastSuccessUtc, historicalCheckpoint?.FileName,
-            historicalCheckpoint?.Discovery?.LastObservedUtc);
+            historicalCheckpoint?.Discovery?.LastObservedUtc)
+        {
+            CompanionInventoryStamp = checkpoint.State == MediaSetupStepState.Done
+                && MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, checkpoint.FileName)
+                    ? facts.CompanionInventoryStamp : null
+        };
     }
 
     private static MediaSetupStep CompanionsStep(
@@ -234,9 +245,16 @@ internal static class MediaSetupPlanner
         string companionsId = CompanionsStepIdFor(type);
         if (checkpoint.State == MediaSetupStepState.Blocked)
             return new(companionsId, title, MediaSetupStepState.Blocked, 0, "Needs a supported model first.", License: CompanionLicense);
-        if (checkpoint.State == MediaSetupStepState.Done && facts.MissingCompanionBytes == 0)
+        bool matched = checkpoint.State == MediaSetupStepState.Done
+            && MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, checkpoint.FileName);
+        if (checkpoint.State == MediaSetupStepState.Done && !matched && facts.CompanionCheckpointName is not null)
+            return new(companionsId, title, MediaSetupStepState.Blocked, 0,
+                "The active checkpoint differs from the Standard setup checkpoint. Select the setup checkpoint, then review its companion files.",
+                License: CompanionLicense);
+        if (matched && facts.MissingCompanionBytes == 0)
             return new(companionsId, title, MediaSetupStepState.Done, 0, "Installed.", License: CompanionLicense);
-        long bytes = facts.MissingCompanionBytes is > 0 and var known ? known : EstimateCompanionBytes(catalogue, checkpoint, type);
+        long bytes = matched && facts.MissingCompanionBytes is > 0 and var known
+            ? known : EstimateCompanionBytes(catalogue, checkpoint, type);
         return new(companionsId, title, MediaSetupStepState.Pending, bytes,
             "The text encoder and VAE this model needs; downloaded from their pinned, checksum-verified sources.", License: CompanionLicense);
     }
@@ -262,9 +280,11 @@ internal static class MediaSetupPlanner
 
         // A filename on disk alone does not satisfy beginner setup: it must
         // be in the default lane and not exceed the known hardware limits.
-        MediaEvaluatedVariant? installed = selection.Ranked.FirstOrDefault(v =>
+        MediaEvaluatedVariant? installed = selection.Ranked.Where(v =>
             v.Variant.Lane == "standard" && v.Selectable && v.Installed && v.Eligible
-            && !MediaCheckpointResolution.IsGguf(v.Variant.FileName));
+            && !MediaCheckpointResolution.IsGguf(v.Variant.FileName))
+            .OrderByDescending(v => MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, v.Variant.FileName))
+            .FirstOrDefault();
         if (installed is not null)
             return new(checkpointId, title, MediaSetupStepState.Done, 0, installed.Variant.Title + " is installed.", installed.Variant.FileName,
                 License: installed.Variant.License);

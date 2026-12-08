@@ -1,3 +1,11 @@
+## 2026-12-08 — Bind guided companion checks to their checkpoint
+
+- Keep an already active installed Standard checkpoint if it fits. The companion step uses its matching inventory
+  and stamp only; an inventory sampled for a different checkpoint cannot make setup ready or size its downloads.
+- A switch after planning is refused before any companion download. No automatic override is written for an
+  existing active model, and the post-transfer recheck still verifies the exact planned checkpoint.
+- Linux Release xUnit: 209 passed, zero failed or skipped; all 7 plan contracts and 3 new cases passed. Native Windows onboarding and generation remain NOT RUN.
+
 ## 2026-12-08 — Require a Standard checkpoint that fits guided setup
 
 - Guided image/edit/video checkpoint setup only counts installed, supported Standard-lane files that are not
