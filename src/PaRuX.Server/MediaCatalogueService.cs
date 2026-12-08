@@ -85,12 +85,6 @@ internal static class MediaCatalogueLive
     /// <summary>Test seam: replaces hardware detection.</summary>
     [ThreadStatic] private static MediaHardware? _hardware;
     internal static MediaHardware? HardwareOverride { get => _hardware; set => _hardware = value; }
-    /// <summary>Test seam: replaces the benchmark store directory.</summary>
-    [ThreadStatic] private static string? _benchDir;
-    internal static string? BenchmarkDirectoryOverride { get => _benchDir; set => _benchDir = value; }
-
-    internal const string MediaWorkloadPrefix = "media.";
-
     internal static (MediaHardware Hardware, string Summary, string Digest) DetectHardware()
     {
         GpuInventoryStatus? gpu = null;
@@ -105,22 +99,9 @@ internal static class MediaCatalogueLive
         return (hw, summary, digest);
     }
 
-    /// <summary>Last measured end-to-end job time per checkpoint file for a capability on THIS hardware, from the local
-    /// benchmark history (workload "media.&lt;capability&gt;", LoadMs holds the job wall time). Absent when never measured.</summary>
-    internal static Func<string, double?> SpeedLookup(string capability, string hardwareDigest)
-    {
-        Dictionary<string, double> latest = new(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            var store = BenchmarkDirectoryOverride is { } d ? new LocalBenchmarkHistoryStore(d) : new LocalBenchmarkHistoryStore();
-            foreach (LocalBenchmarkEntry e in store.List()
-                .Where(e => e.Workload == MediaWorkloadPrefix + capability && e.HardwareDigest == hardwareDigest && e.LoadMs is > 0)
-                .OrderBy(e => e.TimestampUtc))
-                latest[e.ModelId] = e.LoadMs!.Value / 1000.0;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
-        return file => latest.TryGetValue(file, out double s) ? s : null;
-    }
+    // A filename is not a model identity. Runtime calibration history measures a particular launch
+    // and is not a cross-model receipt. Live selection must not accept either as comparable timing.
+    internal static double? NoVerifiedJobTiming(string _) => null;
 
     internal static HashSet<string> InstalledFiles()
     {
@@ -141,11 +122,8 @@ internal static class MediaCatalogueLive
 
     internal static MediaCatalogueResponse BuildResponse(string lane, Func<bool>? internetEnabled = null)
     {
-        var (hw, summary, digest) = DetectHardware();
+        var (hw, summary, _) = DetectHardware();
         HashSet<string> installed = InstalledFiles();
-        var speeds = new Dictionary<string, Func<string, double?>>();
-        Func<string, double?> Speed(string cap) => speeds.TryGetValue(cap, out var f) ? f : speeds[cap] = SpeedLookup(cap, digest);
-        // Build per capability so each uses its own speed table.
         var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
         MediaCatalogue catalogue = snapshot.Catalogue;
         var disc = snapshot.Status;
@@ -154,16 +132,15 @@ internal static class MediaCatalogueLive
             catalogue, hw, summary, lane, installed, _ => null, null, discoveredUsable, disc.LastSuccess);
         response.DiscoveryLastSuccessUtc = disc.LastSuccess;
         response.DiscoveryStatus = disc.Status;
-        // Overlay per-capability speed & eligibility without re-evaluating every capability N^2 times.
+        // Overlay eligibility for each capability locally.
         foreach (MediaCatalogueCapabilityDto capDto in response.Capabilities)
         {
             MediaCatalogueCapability? capModel = catalogue.Capabilities.FirstOrDefault(c => c.Id == capDto.CapabilityId);
             if (capModel is null) continue;
-            var speedLookup = Speed(capModel.Id);
             var eligLookup = EligibilityFor(capModel.Id);
             MediaCatalogue single = new(catalogue.Version, new[] { capModel }, catalogue.Families.Where(f => f.Capability == capModel.Id).ToList());
             MediaCatalogueResponse built = MediaCatalogueView.Build(single, hw, summary, lane, installed,
-                speedLookup, eligLookup, discoveredUsable, disc.LastSuccess);
+                NoVerifiedJobTiming, eligLookup, discoveredUsable, disc.LastSuccess);
             MediaCatalogueCapabilityDto? updatedCap = built.Capabilities.FirstOrDefault();
             if (updatedCap is not null)
             {
@@ -186,10 +163,10 @@ internal static class MediaAutomaticPicker
     {
         try
         {
-            var (hw, _, digest) = MediaCatalogueLive.DetectHardware();
+            var (hw, _, _) = MediaCatalogueLive.DetectHardware();
             var installed = new HashSet<string>(facts.InstalledFiles, StringComparer.OrdinalIgnoreCase);
             return MediaModelRouter.Route(MediaDiscoveryLive.Effective(), capability, prompt, lane, hw, installed,
-                MediaCatalogueLive.SpeedLookup(capability, digest),
+                MediaCatalogueLive.NoVerifiedJobTiming,
                 file => MediaCapabilityRouting.IsEligible(file, facts));
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
@@ -200,10 +177,10 @@ internal static class MediaAutomaticPicker
     {
         try
         {
-            var (hw, _, digest) = MediaCatalogueLive.DetectHardware();
+            var (hw, _, _) = MediaCatalogueLive.DetectHardware();
             var installed = new HashSet<string>(facts.InstalledFiles, StringComparer.OrdinalIgnoreCase);
             return MediaSelectionEngine.Select(MediaDiscoveryLive.Effective(), capability, lane, hw, installed,
-                MediaCatalogueLive.SpeedLookup(capability, digest),
+                MediaCatalogueLive.NoVerifiedJobTiming,
                 file => MediaCapabilityRouting.IsEligible(file, facts));
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return null; }

@@ -420,6 +420,47 @@ public sealed class MediaCatalogueTests : IDisposable
     // ---- Automatic mode wiring ----
 
     [Fact]
+    public void Live_media_selection_does_not_rank_by_unbound_basenames_or_reuse_runtime_calibration()
+    {
+        const string known = "z_image_turbo_nvfp4.safetensors";
+        const string other = "z_image_turbo_int8_convrot.safetensors";
+        string root = Path.Combine(Path.GetTempPath(), "parux-media-timing-" + Guid.NewGuid().ToString("N"));
+        string previousData = PaRuXDataRoot.Path;
+        PaRuXDataRoot.UseForTests(root);
+        MediaCatalogueLive.HardwareOverride = Hw(24, 64);
+        try
+        {
+            var (_, _, digest) = MediaCatalogueLive.DetectHardware();
+            var history = new LocalBenchmarkHistoryStore();
+            foreach (var (file, workload, milliseconds) in new[]
+            {
+                (known, "media.image.generate", 15000d),
+                (other, "media.image.generate", 1d),
+                (other, "comfy-calibration:" + ComfyMediaOptimizer.WorkloadId, 0.1d)
+            })
+            {
+                Assert.True(history.Append(new LocalBenchmarkEntry
+                {
+                    HardwareDigest = digest, ModelId = file, Workload = workload, LoadMs = milliseconds
+                }));
+            }
+            var facts = new MediaRoutingFacts([other, known],
+                _ => new MediaRoutingFileFacts("z-image", "Z-Image", true, Array.Empty<string>(), 1000), null);
+            var selection = Assert.IsType<MediaSelection>(MediaAutomaticPicker.Pick("image.generate", facts));
+            Assert.Equal(known, selection.Automatic!.Variant.FileName);
+            Assert.All(selection.Ranked.Where(v => v.Installed), v => Assert.Null(v.LastJobSeconds));
+            Assert.Contains("no comparable local job timing", selection.Explanation);
+            Assert.Equal(known, MediaAutomaticPicker.Route("image.generate", facts, null, "standard")?.ChosenFile);
+            Assert.Equal(3, history.List().Count);
+        }
+        finally
+        {
+            PaRuXDataRoot.UseForTests(previousData);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public void Automatic_capability_mode_routes_to_the_best_installed_catalogue_checkpoint()
     {
         string dir = Path.Combine(Path.GetTempPath(), "parux-medcat-" + Guid.NewGuid().ToString("N"));

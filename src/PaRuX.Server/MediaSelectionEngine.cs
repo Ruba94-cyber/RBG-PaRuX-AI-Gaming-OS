@@ -125,7 +125,7 @@ internal static class MediaSelectionEngine
             : $"Automatic uses {automatic.Variant.Title} for {capability}: {FitSentence(automatic)} "
               + (automatic.Variant.IsDiscovered ? "publisher discovery, no quality tier claimed"
                    : $"declared tier {automatic.Variant.Tier} of 5")
-              + (automatic.LastJobSeconds is { } s ? $", last measured job {s:0.#} s." : ", no local speed measurement yet.");
+              + (automatic.LastJobSeconds is { } s ? $", last measured job {s:0.#} s." : ", no comparable local job timing.");
         return new MediaSelection(capability, lane, all, recommended, automatic, trace, explanation);
     }
 

@@ -169,7 +169,7 @@ public sealed class MediaSetupService
 
     internal static MediaSetupPlan CurrentPlan(string type = "image", bool discover = false)
     {
-        var (hw, _, digest) = MediaCatalogueLive.DetectHardware();
+        var (hw, _, _) = MediaCatalogueLive.DetectHardware();
         MediaCatalogue catalogue = MediaCatalogue.Shipped;
         DateTime? lastSuccess = null;
         bool usable = false;
@@ -185,7 +185,7 @@ public sealed class MediaSetupService
         }
         MediaSetupFacts facts = ReadFacts(type);
         return MediaSetupPlanner.Plan(catalogue, hw, facts,
-            MediaCatalogueLive.SpeedLookup(MediaSetupPlanner.CapabilityFor(type), digest), type, usable, lastSuccess)
+            MediaCatalogueLive.NoVerifiedJobTiming, type, usable, lastSuccess)
             with { CompanionInventoryStamp = facts.CompanionInventoryStamp };
     }
 

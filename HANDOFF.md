@@ -1,3 +1,8 @@
+## 2026-12-08 — Disallow unattested timing in live media selection
+
+- This commit (base `b707844`) ensures the live catalogue, guided setup, maintenance and Automatic media routing do not read the filename-only timing path. The current ComfyUI optimizer records launch calibration for one workload, not evidence that two installed checkpoints ran comparable jobs. Records and diagnostics are preserved; hardware fit, declared suitability and publisher signals are unchanged. Existing explicit text-model speed comparisons are unaffected. A comparable media timing path still requires exact checkpoint bytes, runtime/launch, hardware and workload evidence.
+- Linux Release xUnit: 240 passed, 0 failed, 3 opt-in public checks NOT RUN in this pass; all 7 release-status contracts passed. The automatic picker and prompt router ignore seeded basename-only timings while preserving benchmark history. Native Create, actual RTX measurements and a live comparable media cohort remain NOT RUN.
+
 ## 2026-12-08 — Bind guided ComfyUI model offers to the completed discovery batch
 
 - This commit (base `c727c90`) uses the same exact observation gate for guided image, video and edit checkpoint offers as the catalogue. An older popular file cannot displace a current verified candidate. Retained rows can still show their actual observation date, but do not change the pinned setup step or its consent token. Later explicit keyword observations do not borrow the previous full refresh offer. Existing installed choices and the shipped catalogue fallback are unchanged.

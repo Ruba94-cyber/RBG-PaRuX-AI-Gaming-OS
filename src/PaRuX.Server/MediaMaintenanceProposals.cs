@@ -49,13 +49,13 @@ internal static class MediaMaintenanceProposals
     {
         try
         {
-            var (hw, _, digest) = MediaCatalogueLive.DetectHardware();
+            var (hw, _, _) = MediaCatalogueLive.DetectHardware();
             var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
             MediaCatalogue catalogue = snapshot.Catalogue;
             var discovery = snapshot.Status;
             bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(discovery);
             ISet<string> installed = MediaCatalogueLive.InstalledFiles();
-            Func<string, Func<string, double?>> speed = cap => MediaCatalogueLive.SpeedLookup(cap, digest);
+            Func<string, Func<string, double?>> speed = _ => MediaCatalogueLive.NoVerifiedJobTiming;
             // Curated proposals keep their rank; a discovered one only fills a capability that has none. Standard lane unless the
             // user chose Uncensored (Automatic stays Standard).
             List<MaintenanceProposal> curated = Propose(catalogue, hw, installed, speed, new HashSet<string>())
