@@ -1,3 +1,8 @@
+## 2026-12-08 — Validate Microsoft native OAuth callback inputs before exchange
+
+- This commit (base `34390a2`) adds a bounded internal Microsoft callback validator for the registered numeric loopback socket and exact path. It checks an immutable local owner/client/tenant/scope binding and consumes PKCE state once. Denied, malformed, mismatched and cancelled responses yield no exchange material. Callback values are not intended for logs or UI. An eventual host must supply actual socket facts and the raw target, not forwarded headers; this change adds no listener.
+- Linux Release xUnit: 62 passed, 0 failed, 0 skipped (synthetic callback, PKCE, inbox/profile and discovery/plan regressions). There is no live auth code exchange, real account sign-in or publisher registration. Native provider callback, public account linking, and Windows acceptance remain NOT RUN.
+
 ## 2026-12-08 — Review two exact model challengers against the same incumbent
 
 - This commit (base `e7c27f0`) lets the desktop Model Hub explicitly review up to two eligible locally managed challenger files, with no second selection by default. The submitted identities and the comparable stored speed evidence are checked against the selected files and one incumbent. Changed, missing, tied or unqualified evidence does not justify a winner. No benchmark starts, model switches, promotions or AUTO permissions are changed.

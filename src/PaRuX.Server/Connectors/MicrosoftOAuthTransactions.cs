@@ -78,12 +78,13 @@ internal sealed class MicrosoftOAuthTransactions(TimeProvider? timeProvider = nu
     /// derive the exact redirect from the bound local listener (not Host/Forwarded headers). The expected binding
     /// comes from trusted Core state, never from browser input. Only a match yields the stored exchange inputs.
     /// </summary>
-    internal bool TryConsume(Binding expected, string observedRedirect, string? state, out ExchangeContext? exchange) =>
-        TryFinish(expected, observedRedirect, state, includeVerifier: true, out exchange);
+    internal bool TryConsume(Binding expected, string observedRedirect, string? state, out ExchangeContext? exchange,
+        CancellationToken ct = default) =>
+        TryFinish(expected, observedRedirect, state, includeVerifier: true, out exchange, ct);
 
     /// <summary>Consume a matching provider error (including consent refusal) without returning exchange data.</summary>
-    internal bool TryDeny(Binding expected, string observedRedirect, string? state) =>
-        TryFinish(expected, observedRedirect, state, includeVerifier: false, out _);
+    internal bool TryDeny(Binding expected, string observedRedirect, string? state, CancellationToken ct = default) =>
+        TryFinish(expected, observedRedirect, state, includeVerifier: false, out _, ct);
 
     internal bool TryCancel(Guid ownerSessionId, Guid transactionId)
     {
@@ -99,10 +100,10 @@ internal sealed class MicrosoftOAuthTransactions(TimeProvider? timeProvider = nu
     }
 
     private bool TryFinish(Binding expected, string observedRedirect, string? state, bool includeVerifier,
-        out ExchangeContext? exchange)
+        out ExchangeContext? exchange, CancellationToken ct)
     {
         exchange = null;
-        if (!string.Equals(expected.RedirectUri, observedRedirect, StringComparison.Ordinal) || !ValidState(state))
+        if (ct.IsCancellationRequested || !string.Equals(expected.RedirectUri, observedRedirect, StringComparison.Ordinal) || !ValidState(state))
             return false;
 
         Span<byte> ascii = stackalloc byte[43];
@@ -112,7 +113,7 @@ internal sealed class MicrosoftOAuthTransactions(TimeProvider? timeProvider = nu
 
         lock (_gate)
         {
-            if (_disposed) return false;
+            if (_disposed || ct.IsCancellationRequested) return false;
             DiscardExpired(_time.GetTimestamp());
             for (int i = 0; i < _pending.Count; i++)
             {
