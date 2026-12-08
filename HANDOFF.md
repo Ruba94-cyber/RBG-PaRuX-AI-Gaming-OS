@@ -1,3 +1,13 @@
+## 2026-12-08 — Preserve an occupied background-removal model destination
+
+- Both setup paths refuse an existing unverified ONNX entry and explain that it was left unchanged.
+  Guided setup does not offer a replacement. A newly downloaded file is checked by exact size and
+  SHA-256, staged under a unique name and published without overwrite; a destination that appears
+  during transfer and unrelated staging files are preserved.
+- Linux Release xUnit: 186 passed, zero failures or skips, including 7 plan contracts, 4 new cases
+  and an extended service regression. Real background removal, cutout setup in WinUI and native
+  Windows filesystem behavior remain NOT RUN.
+
 ## 2026-12-08 — Bind returned music to its own generation
 
 - Both initial and lyric-revised graphs use the same unique FLAC output prefix. Core accepts one local

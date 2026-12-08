@@ -167,28 +167,31 @@ internal static class MediaSetupPlanner
     internal const long CutoutRuntimeApproxBytes = 120_000_000;
 
     /// <summary>Background removal: a small private Python runtime (onnxruntime on the CPU) plus one pinned, checksum-verified ONNX model.</summary>
-    internal static MediaSetupPlan PlanCutout(bool runtimeInstalled, bool modelInstalled) => new(new[]
+    internal static MediaSetupPlan PlanCutout(bool runtimeInstalled, bool modelInstalled, bool modelConflict = false) => new(new[]
     {
         runtimeInstalled
             ? new MediaSetupStep(CutoutRuntimeStepId, "Background removal engine", MediaSetupStepState.Done, 0, "Installed.", License: CutoutModel.RuntimeLicense)
             : new MediaSetupStep(CutoutRuntimeStepId, "Background removal engine", MediaSetupStepState.Pending, CutoutRuntimeApproxBytes,
                 "PaRuX installs a private Python environment with onnxruntime (CPU), Pillow and NumPy. Nothing is sent anywhere.",
                 License: CutoutModel.RuntimeLicense),
-        modelInstalled
+        modelConflict
+            ? new MediaSetupStep(CutoutModelStepId, "Background removal model (" + CutoutModel.Title + ")", MediaSetupStepState.Blocked,
+                0, PinnedFileDownloader.OccupiedDestinationMessage, License: CutoutModel.License)
+            : modelInstalled
             ? new MediaSetupStep(CutoutModelStepId, "Background removal model (" + CutoutModel.Title + ")", MediaSetupStepState.Done, 0, "Installed and verified.",
                 CutoutModel.FileName, License: CutoutModel.License)
             : new MediaSetupStep(CutoutModelStepId, "Background removal model (" + CutoutModel.Title + ")", MediaSetupStepState.Pending, CutoutModel.Bytes,
-                "One checksum-verified model that cuts the subject out of a picture on this PC; it is deleted if its SHA-256 does not match.",
+                "One checksum-verified model that cuts the subject out of a picture on this PC; a download is kept only if its SHA-256 matches.",
                 CutoutModel.FileName, CutoutModel.Repository, CutoutModel.DownloadUri.AbsoluteUri, CutoutModel.Revision, CutoutModel.License, CutoutModel.Sha256)
     });
 
     internal const long CutoutGuidedRamFloor = 8L * 1024 * 1024 * 1024;
 
     internal static MediaSetupPlan PlanGuidedCutout(bool runtimeInstalled, bool modelInstalled, long? detectedRamBytes,
-        MediaDiscoveredCandidate? candidate, DateTime? lastSuccess, bool usable)
+        MediaDiscoveredCandidate? candidate, DateTime? lastSuccess, bool usable, bool modelConflict = false)
     {
-        MediaSetupPlan seed = PlanCutout(runtimeInstalled, modelInstalled);
-        if (modelInstalled) return seed with { DiscoveryLastSuccessUtc = lastSuccess };
+        MediaSetupPlan seed = PlanCutout(runtimeInstalled, modelInstalled, modelConflict);
+        if (modelInstalled || modelConflict) return seed with { DiscoveryLastSuccessUtc = lastSuccess };
         bool listed = candidate is not null && CutoutDiscoveryOffer.IsEligible(candidate)
             && lastSuccess is { } success && candidate.LastSeenUtc <= success;
         bool current = listed && usable && candidate!.LastSeenUtc == lastSuccess;

@@ -16,7 +16,7 @@ public sealed class MediaSetupService
     private readonly SpeechService? _speech;
     private readonly ThreedService? _threed;
     private readonly CutoutService? _cutout;
-    private (DateTime AtUtc, bool Runtime, bool Model)? _cutoutStatus;
+    private (DateTime AtUtc, bool Runtime, bool Model, bool Conflict)? _cutoutStatus;
     private (DateTime AtUtc, SpeechEngineStatus Status)? _speechStatus;
     private (DateTime AtUtc, bool Installed)? _threedStatus;
     private readonly object _gate = new();
@@ -65,16 +65,16 @@ public sealed class MediaSetupService
         return installed;
     }
 
-    private (bool Runtime, bool Model) ReadCutoutFacts(bool fresh = false)
+    private (bool Runtime, bool Model, bool Conflict) ReadCutoutFacts(bool fresh = false)
     {
-        if (_cutout is null) return (false, false);
+        if (_cutout is null) return (false, false, false);
         lock (_gate)
         {
-            if (!fresh && _cutoutStatus is { } cached && DateTime.UtcNow - cached.AtUtc < TimeSpan.FromSeconds(20)) return (cached.Runtime, cached.Model);
+            if (!fresh && _cutoutStatus is { } cached && DateTime.UtcNow - cached.AtUtc < TimeSpan.FromSeconds(20)) return (cached.Runtime, cached.Model, cached.Conflict);
         }
         CutoutEngineStatus status = _cutout.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult();
-        lock (_gate) _cutoutStatus = (DateTime.UtcNow, status.RuntimeInstalled, status.ModelInstalled);
-        return (status.RuntimeInstalled, status.ModelInstalled);
+        lock (_gate) _cutoutStatus = (DateTime.UtcNow, status.RuntimeInstalled, status.ModelInstalled, status.ModelConflict);
+        return (status.RuntimeInstalled, status.ModelInstalled, status.ModelConflict);
     }
 
     /// <summary>The Python probe costs about a second, so polling reads a short-lived cache.</summary>
@@ -96,13 +96,13 @@ public sealed class MediaSetupService
         if (type == "3d") return MediaSetupPlanner.PlanThreed(ReadThreedInstalled(freshSpeech));
         if (type == "cutout")
         {
-            (bool runtime, bool model) = ReadCutoutFacts(freshSpeech);
-            if (!discover) return MediaSetupPlanner.PlanCutout(runtime, model);
+            (bool runtime, bool model, bool conflict) = ReadCutoutFacts(freshSpeech);
+            if (!discover) return MediaSetupPlanner.PlanCutout(runtime, model, conflict);
             MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
             bool usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: _internet.GetEnabled);
             var (hardware, _, _) = MediaCatalogueLive.DetectHardware();
             return MediaSetupPlanner.PlanGuidedCutout(runtime, model, hardware.RamBytes, snapshot.ReviewedCutout,
-                snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable);
+                snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable, conflict);
         }
         if (type == "music")
         {

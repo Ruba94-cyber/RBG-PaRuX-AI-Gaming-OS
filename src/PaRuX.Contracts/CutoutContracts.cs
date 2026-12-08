@@ -10,6 +10,8 @@ public sealed class CutoutEngineStatus
     public bool Installed { get; set; }
     public bool RuntimeInstalled { get; set; }
     public bool ModelInstalled { get; set; }
+    /// <summary>The local model destination is occupied but is not a verified pinned model.</summary>
+    public bool ModelConflict { get; set; }
     public string? OnnxRuntimeVersion { get; set; }
     public string Model { get; set; } = string.Empty;
     public string ModelLicense { get; set; } = string.Empty;

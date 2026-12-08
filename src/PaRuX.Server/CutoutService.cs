@@ -37,6 +37,8 @@ public sealed class CutoutService
 
         var status = new CutoutEngineStatus { Model = CutoutModel.Title, ModelLicense = CutoutModel.License, LastError = lastError };
         status.ModelInstalled = await IsModelVerifiedAsync(ct).ConfigureAwait(false);
+        status.ModelConflict = !status.ModelInstalled && PinnedFileDownloader.HasEntry(ModelPath);
+        if (status.ModelConflict) status.LastError = PinnedFileDownloader.OccupiedDestinationMessage;
         if (File.Exists(VenvPython))
         {
             try
@@ -60,6 +62,7 @@ public sealed class CutoutService
     /// <summary>Whole install (runtime, then model). The guided setup runs the two steps separately for progress.</summary>
     public async Task<string> InstallEngineAsync(CancellationToken ct)
     {
+        await CheckModelDestinationAsync(ct).ConfigureAwait(false);
         string log = await InstallRuntimeAsync(ct).ConfigureAwait(false);
         await DownloadModelAsync(null, ct).ConfigureAwait(false);
         return log;
@@ -88,11 +91,9 @@ public sealed class CutoutService
 
     internal async Task DownloadModelAsync(IProgress<(long Done, long Total)>? progress, CancellationToken ct, Uri? reviewedSource)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
-        if (await IsModelVerifiedAsync(ct).ConfigureAwait(false)) return;
         try
         {
-            if (File.Exists(ModelPath)) File.Delete(ModelPath); // present but wrong: never reuse it
+            if (await CheckModelDestinationAsync(ct).ConfigureAwait(false)) return;
             await PinnedFileDownloader.DownloadAsync(Http, reviewedSource ?? CutoutModel.DownloadUri, ModelPath, CutoutModel.Bytes, CutoutModel.Sha256, progress, ct)
                 .ConfigureAwait(false);
             _verifiedModel = null;
@@ -100,16 +101,30 @@ public sealed class CutoutService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await RecordFailureAsync(ex.Message).ConfigureAwait(false);
+            if (!PinnedFileDownloader.HasEntry(ModelPath))
+                await RecordFailureAsync(ex.Message).ConfigureAwait(false);
             throw;
         }
+    }
+
+    private async Task<bool> CheckModelDestinationAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (await PinnedFileDownloader.IsVerifiedAsync(ModelPath, CutoutModel.Bytes, CutoutModel.Sha256, ct).ConfigureAwait(false))
+            return true;
+        PinnedFileDownloader.RefuseOccupiedDestination(ModelPath);
+        return false;
     }
 
     /// <summary>The pinned model is present and hashes to the pinned digest. The hash is cached per file identity so status polls stay cheap.</summary>
     internal async Task<bool> IsModelVerifiedAsync(CancellationToken ct)
     {
         var info = new FileInfo(ModelPath);
-        if (!info.Exists || info.Length != CutoutModel.Bytes) return false;
+        try
+        {
+            if (!PinnedFileDownloader.IsLocalFile(ModelPath) || info.Length != CutoutModel.Bytes) return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         if (_verifiedModel is { } cached && cached.Path == ModelPath && cached.Length == info.Length && cached.WriteTicks == info.LastWriteTimeUtc.Ticks)
             return true;
         if (!await PinnedFileDownloader.IsVerifiedAsync(ModelPath, CutoutModel.Bytes, CutoutModel.Sha256, ct).ConfigureAwait(false)) return false;

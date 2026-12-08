@@ -65,4 +65,20 @@ public sealed class CutoutDiscoveryOfferTests
         Assert.Equal(CutoutModel.FileName, missingNow.HistoricalCheckpointName);
         Assert.Null(MediaSetupPlanner.CheckpointOfferToken(missingNow, "cutout"));
     }
+
+    [Fact]
+    public void Fresh_publisher_metadata_does_not_offer_replacement_of_an_unverified_local_entry()
+    {
+        var guided = MediaSetupPlanner.PlanGuidedCutout(false, false, 32L << 30, CutoutDiscoveryOffer.FromListing(Repo(), new[] { File() }, Now), Now,
+            usable: true, modelConflict: true);
+        var legacy = MediaSetupPlanner.PlanCutout(false, false, modelConflict: true);
+        foreach (var plan in new[] { guided, legacy })
+        {
+            var step = Assert.Single(plan.Steps, step => step.Id == MediaSetupPlanner.CutoutModelStepId);
+            Assert.Equal(MediaSetupStepState.Blocked, step.State);
+            Assert.Contains("left unchanged", step.Detail);
+            Assert.False(plan.Ready);
+            Assert.Null(MediaSetupPlanner.CheckpointOfferToken(plan, "cutout"));
+        }
+    }
 }

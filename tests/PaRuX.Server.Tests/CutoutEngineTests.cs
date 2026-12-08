@@ -211,7 +211,7 @@ public sealed class CutoutEngineTests : IDisposable
         await PinnedFileDownloader.DownloadAsync(http, new Uri("https://huggingface.co/x/y/resolve/abc/m.onnx"), destination, body.Length, Sha(body), progress, CancellationToken.None);
 
         Assert.Equal(body, await File.ReadAllBytesAsync(destination));
-        Assert.False(File.Exists(destination + ".part"));
+        Assert.Empty(Directory.EnumerateFiles(_dir, "*.part"));
         Assert.True(await PinnedFileDownloader.IsVerifiedAsync(destination, body.Length, Sha(body), CancellationToken.None));
     }
 
@@ -227,7 +227,7 @@ public sealed class CutoutEngineTests : IDisposable
 
         Assert.Contains("SHA-256", ex.Message);
         Assert.False(File.Exists(destination));
-        Assert.False(File.Exists(destination + ".part"));
+        Assert.Empty(Directory.EnumerateFiles(_dir, "*.part"));
     }
 
     [Fact]
@@ -242,7 +242,7 @@ public sealed class CutoutEngineTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => PinnedFileDownloader.DownloadAsync(
             longer, new Uri("https://huggingface.co/x/y/resolve/abc/m.onnx"), destination, body.Length - 5, Sha(body), null, CancellationToken.None));
         Assert.False(File.Exists(destination));
-        Assert.False(File.Exists(destination + ".part"));
+        Assert.Empty(Directory.EnumerateFiles(_dir, "*.part"));
     }
 
     [Fact]
@@ -256,6 +256,63 @@ public sealed class CutoutEngineTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => PinnedFileDownloader.DownloadAsync(
             http, new Uri("http://huggingface.co/x/y/resolve/abc/m.onnx"), destination, 10, new string('a', 64), null, CancellationToken.None));
         Assert.False(File.Exists(destination));
+    }
+
+    [Fact]
+    public async Task An_occupied_destination_is_refused_before_any_transfer()
+    {
+        byte[] existing = [1, 2, 3];
+        string destination = Path.Combine(_dir, "model.onnx");
+        await File.WriteAllBytesAsync(destination, existing);
+        using var http = new HttpClient(new FakeHandler(() => throw new InvalidOperationException("Unexpected network request.")));
+
+        IOException error = await Assert.ThrowsAsync<IOException>(() => PinnedFileDownloader.DownloadAsync(
+            http, CutoutModel.DownloadUri, destination, CutoutModel.Bytes, CutoutModel.Sha256, null, CancellationToken.None));
+
+        Assert.Contains("left unchanged", error.Message);
+        Assert.Equal(existing, await File.ReadAllBytesAsync(destination));
+        Assert.Single(Directory.EnumerateFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public async Task A_new_destination_during_the_transfer_and_unowned_partial_are_preserved()
+    {
+        string destination = Path.Combine(_dir, "model.onnx");
+        string legacyPart = destination + ".part";
+        byte[] existing = [1, 2, 3], incoming = [4, 5, 6], partial = [7, 8, 9];
+        await File.WriteAllBytesAsync(legacyPart, partial);
+        using var http = new HttpClient(new FakeHandler(() =>
+        {
+            File.WriteAllBytes(destination, existing);
+            return Ok(incoming);
+        }));
+
+        IOException error = await Assert.ThrowsAsync<IOException>(() => PinnedFileDownloader.DownloadAsync(
+            http, CutoutModel.DownloadUri, destination, incoming.Length, Sha(incoming), null, CancellationToken.None));
+
+        Assert.Contains("left unchanged", error.Message);
+        Assert.Equal(existing, await File.ReadAllBytesAsync(destination));
+        Assert.Equal(partial, await File.ReadAllBytesAsync(legacyPart));
+        Assert.Equal(2, Directory.EnumerateFileSystemEntries(_dir).Count());
+    }
+
+    [Fact]
+    public async Task Cancellation_before_publish_does_not_create_the_model_or_leave_owned_staging()
+    {
+        string destination = Path.Combine(_dir, "model.onnx");
+        byte[] body = [1, 2, 3];
+        using var cts = new CancellationTokenSource();
+        using var http = new HttpClient(new FakeHandler(() => Ok(body)));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PinnedFileDownloader.DownloadAsync(
+            http, CutoutModel.DownloadUri, destination, body.Length, Sha(body), new CancelOnProgress(cts), cts.Token));
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_dir));
+    }
+
+    private sealed class CancelOnProgress(CancellationTokenSource cts) : IProgress<(long Done, long Total)>
+    {
+        public void Report((long Done, long Total) value) => cts.Cancel();
     }
 
     [Fact]
@@ -326,14 +383,25 @@ public sealed class CutoutEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task A_wrong_sized_model_file_is_not_treated_as_installed()
+    public async Task A_wrong_sized_model_blocks_both_install_paths_without_replacing_it()
     {
         string root = Path.Combine(_dir, "engine");
         var service = new CutoutService(root);
         Directory.CreateDirectory(Path.GetDirectoryName(service.ModelPath)!);
-        await File.WriteAllBytesAsync(service.ModelPath, new byte[1234]);
+        byte[] existing = [1, 2, 3];
+        await File.WriteAllBytesAsync(service.ModelPath, existing);
         Assert.False(await service.IsModelVerifiedAsync(CancellationToken.None));
-        Assert.False((await service.GetStatusAsync(CancellationToken.None)).ModelInstalled);
+        var status = await service.GetStatusAsync(CancellationToken.None);
+        Assert.False(status.ModelInstalled);
+        Assert.True(status.ModelConflict);
+        Assert.Contains("left unchanged", status.LastError);
+
+        var directError = await Assert.ThrowsAsync<IOException>(() => service.InstallEngineAsync(CancellationToken.None));
+        var downloadError = await Assert.ThrowsAsync<IOException>(() => service.DownloadModelAsync(null, CancellationToken.None));
+        Assert.Contains("left unchanged", directError.Message);
+        Assert.Contains("left unchanged", downloadError.Message);
+        Assert.False(Directory.Exists(Path.Combine(root, ".venv")));
+        Assert.Equal(existing, await File.ReadAllBytesAsync(service.ModelPath));
     }
 
     [Fact]
