@@ -2972,9 +2972,11 @@ namespace PaRuX.Views
             {
                 SetRoutePreview(character.Action == ChatCharacterReferencePolicy.Video
                     ? T("Character video · this chat", "Video del personaggio · questa chat")
-                    : T("Character · this chat", "Personaggio · questa chat"));
-                ToolTipService.SetToolTip(RoutePill, T("Use /character pin with one image, /character followed by a scene, /character video followed by movement, or /character clear.",
-                    "Usa /character pin con un’immagine, /character seguito da una scena, /character video seguito dal movimento oppure /character clear."));
+                    : character.Action == ChatCharacterReferencePolicy.Story
+                        ? T("Storyboard · this chat", "Storyboard · questa chat")
+                        : T("Character · this chat", "Personaggio · questa chat"));
+                ToolTipService.SetToolTip(RoutePill, T("Use /character pin with one image, /character followed by a scene, /character video followed by movement, /character story for a storyboard, or /character clear.",
+                    "Usa /character pin con un’immagine, /character seguito da una scena, /character video seguito dal movimento /character story per uno storyboard oppure /character clear."));
                 return;
             }
             bool hasAudio = _pendingAttachments.Any(a => ChatAudioAttachmentPolicy.IsAudioMediaType(a.MediaType));

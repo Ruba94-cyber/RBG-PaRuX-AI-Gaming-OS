@@ -60,7 +60,9 @@ namespace PaRuX.Services
             Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + extension);
             File.WriteAllBytes(path, bytes);
-            if (trackedReply?.CharacterReferenceAction == ChatCharacterReferencePolicy.Render)
+            if (trackedReply?.CharacterReferenceAction == ChatCharacterReferencePolicy.Render
+                || (trackedReply?.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender
+                    && trackedReply.CharacterStorySceneId != null))
                 trackedReply.CharacterReferenceDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
             return new ChatAttachment { FileName = asset.FileName, LocalPath = path, MediaType = asset.MediaType, SizeBytes = bytes.LongLength };
         }
@@ -275,6 +277,7 @@ namespace PaRuX.Services
                         new MediaJobRequest
                         {
                             Type = "video", Prompt = plan.Prompt, SourceImageBase64 = sourceBase64 ?? string.Empty,
+                            StoryClip = character ? ChatCharacterReferencePolicy.CoreBinding(reply) : null,
                             Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = plan.Seed
@@ -282,7 +285,7 @@ namespace PaRuX.Services
                     if (character && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",
                             "Il motore locale non ha restituito un video per questa scena."));
-                    ChatMediaJobReconciler.ApplyCompleted(reply, SaveMediaAsset(video, true),
+                    ChatMediaJobReconciler.ApplyCompleted(reply, SaveMediaAsset(video, true, reply),
                         reply.MediaJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(video, true, false));
                 }
 

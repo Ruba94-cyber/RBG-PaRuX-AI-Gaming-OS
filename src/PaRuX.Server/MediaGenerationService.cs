@@ -190,7 +190,7 @@ public sealed class MediaGenerationService
 
             byte[] bytes = await File.ReadAllBytesAsync(result.Path, runCt);
             (int actualWidth, int actualHeight) = TryReadPngSize(bytes) ?? (0, 0);
-            return new MediaAsset
+            var asset = new MediaAsset
             {
                 FileName = Path.GetFileName(result.Path), MediaType = MediaTypeFor(result.Path), Base64Data = Convert.ToBase64String(bytes),
                 Seed = result.Seed,
@@ -198,6 +198,9 @@ public sealed class MediaGenerationService
                 Height = result.Height > 0 ? result.Height : (actualHeight > 0 ? actualHeight : height),
                 DurationSeconds = result.DurationSeconds, Fps = result.Fps, Steps = result.Steps
             };
+            if (request.StoryClip != null)
+                StoryClipProvenance.RecordOutput(asset, result.Path, bytes, _comfy.MediaOutputRoot);
+            return asset;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && budgetCts.IsCancellationRequested)
         {

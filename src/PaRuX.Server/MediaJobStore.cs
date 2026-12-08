@@ -136,6 +136,8 @@ internal sealed class MediaJobRecord
     public string? MediaModelId { get; set; }
     public string? SaveNodeId { get; set; }
     public bool HasSourceImage { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StoryCoreClip? StoryClip { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
     public double DurationSeconds { get; set; }

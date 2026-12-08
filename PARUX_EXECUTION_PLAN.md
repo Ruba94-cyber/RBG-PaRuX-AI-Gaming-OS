@@ -63,6 +63,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Sleeping llama-server path live | The 27B profile exits after 10 idle minutes instead of sleeping | Edit after a 4B-only chat has slept |
 | Normal Chat, single character reference | Native WinUI/ComfyUI reference rendering NOT RUN | Pin a synthetic reference, request two distinct scenes, reopen/retry in this chat, clear or fork and verify no reuse |
 | Normal Chat, single character clip | Native local image-to-video generation and identity continuity NOT RUN | After pinning a synthetic character, render a fresh scene, animate that exact scene, retry after a failed job and verify fork isolation |
+| Normal Chat, ordered character storyboard | Native WinUI/RTX render and clip provenance NOT RUN | Build two scenes, reorder them, regenerate one after a prompt edit, then reopen the same chat and verify clip order and fork isolation |
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
 | Model Hub on-demand verified speed (BIC-16) | Actual WinUI control and reference-PC measurement NOT RUN | Check an installed eligible file with existing evidence, verify both dates, then refresh/switch tabs and observe invalidation |
 | Model Hub exact paired speed (BIC-16) | Native compare card and reference-PC measurements NOT RUN | Compare an exact candidate and incumbent with eligible evidence, verify both measurement dates and verification time, then repeat with changed or missing evidence and confirm no speed order |
@@ -80,7 +81,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | STL from Chat | Shape quality is not reliable (cable clip, phone stand came out wrong); follow-up edits ("make it taller") |
 | Model choice | A matched exact-file pair is shown in Compare only; feed comparable evidence into an opt-in shortlist without substituting estimates, then validate live |
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
-| Same-chat character stories | Verify one exact-scene video, then add editable ordered scenes, clip/narration orchestration, recovery and local assembly; never reuse across chats or fall back silently to generic video |
+| Same-chat character stories | Ordered editable scenes, explicit image/video generation and durable exact clip provenance are implemented. Add automated orchestration, narration and local assembly; native two-scene continuity remains NOT RUN |
 | Media catalogue | Create image/edit/video uses eligible discovered offers and displays the cache date; extend the dynamically discovered supported catalogue to the other media capabilities and legacy entry points, and run native RTX proof |
 | Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V; resident diffusers session in production (BIC-13) |
 | Tokens and code intelligence | Exact token count for MCP/non-llama providers (BIC-11); AST/LSP symbols (BIC-10) |
@@ -119,7 +120,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-10 | P2 | PARTIAL | Incremental semantic indexing | AST/LSP symbols; 50k multi-language benchmark |
 | BIC-11 | P2 | PARTIAL | Tokenizer-bound cache identity, final prompt budget | Exact counting for non-llama providers |
 | BIC-12 | P2 | DONE | Native workbook formulas, editing, charts, validation | — |
-| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Extend guided discovery to remaining supported media and run native generation (image, video); Wan 14B/I2V or successor, resident diffusers, same-chat character story clips/assembly, human quality review |
+| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Extend guided discovery to remaining supported media and run native generation (image, video); Wan 14B/I2V or successor, resident diffusers, same-chat character story orchestration/assembly and native clip checks, human quality review |
 | BIC-14 | P2 | DONE | Browser/mobile workflow coverage, paired-client acceptance | — |
 | BIC-15 | P2 | PARTIAL | Isolated backup pools, strict local inference, listener races | Elevated loopback packet capture (section 2) |
 | BIC-17 | P1 | DONE | Universal Local AI Gateway and one-click Claude Code/Codex/OpenCode integrations | — |

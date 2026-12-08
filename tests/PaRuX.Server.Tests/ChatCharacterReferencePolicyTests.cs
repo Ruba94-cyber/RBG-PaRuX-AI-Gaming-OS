@@ -265,6 +265,213 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         return render;
     }
 
+    [Theory]
+    [InlineData("/character story", "show", 0)]
+    [InlineData("/character story show", "show", 0)]
+    [InlineData("/character story check", "check", 0)]
+    [InlineData("/character story check unexpected", "invalid", 0)]
+    [InlineData("/character story new The lighthouse", "new", 0)]
+    [InlineData("/character story scene Pier | At sunrise on the pier | Run to the boat", "scene", 0)]
+    [InlineData("/character story image 2", "image", 2)]
+    [InlineData("/character story video 2", "video", 2)]
+    [InlineData("/character story edit 2 Boat | Moonlit boat | Row slowly", "edit", 2)]
+    [InlineData("/character story move 2 1", "move", 2)]
+    [InlineData("/character story move 2 13", "invalid", 0)]
+    [InlineData("/character story video 13", "invalid", 0)]
+    [InlineData("/character story scene Pier | Missing action", "invalid", 0)]
+    [InlineData("/character story scene Pier | Still | Movement | Extra field", "invalid", 0)]
+    public void Normal_chat_story_command_routes_locally_and_validates_number_and_fields(string input, string operation, int number)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input));
+        Assert.Equal("story", route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal(operation, command.Operation);
+        Assert.Equal(number, command.Number);
+    }
+
+    [Fact]
+    public void Storyboard_reopens_in_order_only_in_the_current_chat_and_pin_epoch()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        chat.Messages.Add(Action(chat, "pin", CreateImage(), digest));
+        AddStoryRecord(chat, "story-start", "The lighthouse");
+        ChatMessage pier = AddStoryRecord(chat, "story-scene", "Pier | At sunrise on the pier | Run to the boat");
+        ChatMessage boat = AddStoryRecord(chat, "story-scene", "Boat | On the little boat | Row away");
+        AddStoryRecord(chat, "story-summary", "The lighthouse and its scenes", role: "assistant");
+        chat.Messages.Add(new ChatMessage { Content = "ordinary text" });
+
+        Conversation reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(reopened);
+        Assert.NotNull(board);
+        Assert.Equal("The lighthouse", board.Title);
+        Assert.Equal(new[] { pier.MessageId, boat.MessageId }, board.Scenes.Select(scene => scene.Id));
+        Assert.Equal("At sunrise on the pier", board.Scenes[0].Still);
+        Assert.Equal("Row away", board.Scenes[1].Motion);
+        var copy = ConversationBranching.Duplicate(chat);
+        Assert.Null(ChatCharacterReferencePolicy.ReadStoryboard(copy));
+        Assert.DoesNotContain(copy.Messages, ChatCharacterReferencePolicy.IsStoryTurn);
+        Assert.Single(DesktopChatWireHistory.Select(chat.Messages, continueFinalMessage: false));
+        chat.Messages.Add(Action(chat, "pin", CreateImage(), digest));
+        Assert.Null(ChatCharacterReferencePolicy.ReadStoryboard(chat));
+    }
+
+    [Fact]
+    public void Scene_video_refuses_other_scenes_and_an_unverified_latest_attempt_for_the_selected_scene()
+    {
+        Conversation chat = new();
+        ChatAttachment pin = CreateImage();
+        string digest = new('A', 64);
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        AddStoryRecord(chat, "story-start", "The lighthouse");
+        string pier = AddStoryRecord(chat, "story-scene", "Pier | On the pier | Run").MessageId!;
+        string boat = AddStoryRecord(chat, "story-scene", "Boat | On the boat | Row").MessageId!;
+
+        ChatAttachment pierImage = CreateImage();
+        AddStoryRender(chat, pin, digest, pier, pierImage, "pier");
+        AddStoryRender(chat, pin, digest, boat, CreateImage(), "boat");
+        Assert.Equal(pierImage.Id, ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, pier).Still?.Id);
+        Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, Guid.NewGuid().ToString("N")).Still);
+        AddStoryRender(chat, pin, digest, pier, CreateImage(), "new-pier", null);
+        Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, pier).Still);
+        Assert.NotNull(ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, boat).Still);
+    }
+
+    [Fact]
+    public void Reorder_and_title_only_edits_keep_media_but_changed_prompts_invalidate_only_that_scene()
+    {
+        Conversation chat = new();
+        ChatAttachment pin = CreateImage();
+        string digest = new('A', 64);
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        AddStoryRecord(chat, "story-start", "The lighthouse");
+        string pier = AddStoryRecord(chat, "story-scene", "Pier | On the pier | Run").MessageId!;
+        string boat = AddStoryRecord(chat, "story-scene", "Boat | On the boat | Row").MessageId!;
+        ChatAttachment pierImage = CreateImage();
+        ChatAttachment boatImage = CreateImage();
+        AddStoryRender(chat, pin, digest, pier, pierImage, "pier");
+        AddStoryRender(chat, pin, digest, boat, boatImage, "boat");
+
+        ChatMessage clipRequest = Action(chat, "video", pierImage, digest);
+        ChatMessage clipReply = Action(chat, "video-render", role: "assistant");
+        clipRequest.CharacterStorySceneId = clipReply.CharacterStorySceneId = pier;
+        ChatMediaJobReconciler.BeginStep(clipReply, "video", chainVideoPending: false);
+        ChatMediaJobReconciler.SetJobId(clipReply, "clip");
+        ChatMediaJobReconciler.ApplyCompleted(clipReply, new ChatAttachment { MediaType = "video/mp4" }, "clip", "scene");
+        chat.Messages.AddRange([clipRequest, clipReply]);
+
+        AddStoryRecord(chat, "story-move", "1").CharacterStorySceneId = boat;
+        AddStoryRecord(chat, "story-edit", "Pier renamed | On the pier | Run").CharacterStorySceneId = pier;
+        var moved = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        Assert.Equal(new[] { boat, pier }, moved.Scenes.Select(scene => scene.Id));
+        Assert.Equal(pier, moved.Scenes[1].RevisionId);
+        Assert.Equal("Pier renamed", moved.Scenes[1].Title);
+        var original = ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, moved.Scenes[1].RevisionId);
+        Assert.Equal(pierImage.Id, original.Still?.Id);
+        Assert.Equal(ChatMediaJobReconciler.Completed, ChatCharacterReferencePolicy.SceneClipState(chat, pier, original.Still, original.Digest));
+
+        ChatMessage edit = AddStoryRecord(chat, "story-edit", "Pier renamed | On the pier at dusk | Run");
+        edit.CharacterStorySceneId = pier;
+        var updated = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        Assert.Equal(pier, updated.Scenes[1].Id);
+        Assert.Equal(edit.MessageId, updated.Scenes[1].RevisionId);
+        Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, updated.Scenes[1].RevisionId).Still);
+        Assert.Null(ChatCharacterReferencePolicy.SceneClipState(chat, updated.Scenes[1].RevisionId, null, null));
+        Assert.Equal(boatImage.Id, ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, updated.Scenes[0].RevisionId).Still?.Id);
+
+        clipReply.MediaJobState = ChatMediaJobReconciler.Failed;
+        Assert.Null(ChatCharacterReferencePolicy.PlanRenderRetry(chat, clipReply, Limit).Plan);
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        Assert.Equal(edit.MessageId, ChatCharacterReferencePolicy.ReadStoryboard(reopened)!.Scenes[1].RevisionId);
+        Assert.DoesNotContain(ConversationBranching.Duplicate(chat).Messages, ChatCharacterReferencePolicy.IsStoryTurn);
+    }
+
+    [Fact]
+    public async Task Clip_preflight_verifies_actual_order_exact_bytes_and_emits_no_paths()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        AddStoryRecord(chat, "story-start", "The lighthouse");
+        string first = AddStoryRecord(chat, "story-scene", "Pier | On the pier | Run").MessageId!;
+        string second = AddStoryRecord(chat, "story-scene", "Boat | On the boat | Row").MessageId!;
+        ChatAttachment pier = CreateImage();
+        ChatAttachment boat = CreateImage();
+        AddStoryRender(chat, pin, digest, first, pier, "pier");
+        AddStoryRender(chat, pin, digest, second, boat, "boat");
+        var firstClip = AddStoryClip(chat, first, pier, digest, suffix: 1);
+        var secondClip = AddStoryClip(chat, second, boat, digest, suffix: 2);
+        AddStoryRecord(chat, "story-move", "1").CharacterStorySceneId = second;
+
+        var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(chat, Limit, _root.FullName, default);
+        Assert.Equal("not-run", manifest.Assembly);
+        Assert.Equal(new[] { second, first }, manifest.Clips.Select(clip => clip.SceneId));
+        Assert.Equal(new[] { 1, 2 }, manifest.Clips.Select(clip => clip.Order));
+        Assert.Equal(secondClip.Reply.CharacterReferenceDigest, manifest.Clips[0].Sha256);
+        Assert.Equal(firstClip.Reply.MediaJobId, manifest.Clips[1].JobId);
+        Assert.DoesNotContain(_root.FullName, JsonSerializer.Serialize(manifest));
+        var foreign = await Assert.ThrowsAsync<ChatCharacterReferencePolicy.StoryClipCheckException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(ConversationBranching.Duplicate(chat), Limit, _root.FullName, default));
+        Assert.Equal("empty", foreign.Code);
+        var wrongPath = await Assert.ThrowsAsync<ChatCharacterReferencePolicy.StoryClipCheckException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(chat, Limit, Path.Combine(_root.FullName, "other"), default));
+        Assert.Equal("path", wrongPath.Code);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(chat, Limit, _root.FullName, cts.Token));
+
+        byte[] replacement = File.ReadAllBytes(secondClip.Clip.LocalPath);
+        replacement[^1]++;
+        File.WriteAllBytes(secondClip.Clip.LocalPath, replacement);
+        var changed = await Assert.ThrowsAsync<ChatCharacterReferencePolicy.StoryClipCheckException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(chat, Limit, _root.FullName, default));
+        Assert.Equal(("changed", 1), (changed.Code, changed.Order));
+
+        var edit = AddStoryRecord(chat, "story-edit", "Pier | Different scene | Run");
+        edit.CharacterStorySceneId = first;
+        var stale = await Assert.ThrowsAsync<ChatCharacterReferencePolicy.StoryClipCheckException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(chat, Limit, _root.FullName, default));
+        Assert.Equal(("missing", 2), (stale.Code, stale.Order));
+    }
+
+    private (ChatMessage Reply, ChatAttachment Clip) AddStoryClip(Conversation chat, string id, ChatAttachment still,
+        string digest, byte suffix)
+    {
+        byte[] bytes = [0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, suffix];
+        string path = Path.Combine(_root.FullName, Guid.NewGuid().ToString("N") + ".mp4");
+        File.WriteAllBytes(path, bytes);
+        ChatAttachment clip = new() { LocalPath = path, MediaType = "video/mp4", SizeBytes = bytes.Length };
+        ChatMessage request = Action(chat, "video", still, digest);
+        ChatMessage reply = Action(chat, "video-render", role: "assistant", digest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+        request.CharacterStorySceneId = reply.CharacterStorySceneId = id;
+        string jobId = Guid.NewGuid().ToString("N");
+        ChatMediaJobReconciler.BeginStep(reply, "video", chainVideoPending: false);
+        ChatMediaJobReconciler.SetJobId(reply, jobId);
+        ChatMediaJobReconciler.ApplyCompleted(reply, clip, jobId, "scene");
+        chat.Messages.AddRange([request, reply]);
+        return (reply, clip);
+    }
+
+    private static ChatMessage AddStoryRecord(Conversation chat, string action, string content, string role = "user")
+    {
+        ChatMessage message = Action(chat, action, role: role);
+        message.Content = content;
+        ConversationBranching.EnsureMessageId(message);
+        chat.Messages.Add(message);
+        return message;
+    }
+
+    private static void AddStoryRender(Conversation chat, ChatAttachment pin, string digest, string sceneId,
+        ChatAttachment image, string jobId, string? outputDigest = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+    {
+        ChatMessage request = Action(chat, "edit", pin, digest);
+        ChatMessage render = CompletedStill(chat, image, jobId, outputDigest);
+        request.CharacterStorySceneId = render.CharacterStorySceneId = sceneId;
+        chat.Messages.AddRange([request, render]);
+    }
+
     private ChatAttachment CreateImage()
     {
         string path = Path.Combine(_root.FullName, Guid.NewGuid().ToString("N") + ".png");

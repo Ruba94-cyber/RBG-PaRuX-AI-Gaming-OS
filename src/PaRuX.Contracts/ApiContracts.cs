@@ -710,6 +710,9 @@ public sealed class MediaJobRequest
     public List<MediaLoraSelection>? Loras { get; set; }
     /// <summary>"image" only: a Character Studio character id, or "active" for the character bound to the active chat persona. The server adds that character's LoRA and trigger word.</summary>
     public string? CharacterId { get; set; }
+    /// <summary>Desktop-only, for a video generated from an explicit storyboard scene image.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StoryClipBinding? StoryClip { get; set; }
 }
 
 /// <summary>One LoRA of a stack: the installed file name (relative to ComfyUI models/loras) and its strength.</summary>

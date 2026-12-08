@@ -42,6 +42,12 @@ namespace PaRuX.Models
         /// <summary>SHA-256 of the local image explicitly captured for this pin or edit.</summary>
         public string? CharacterReferenceDigest { get; set; }
 
+        /// <summary>Local storyboard scene identity; never sent as model chat context.</summary>
+        public string? CharacterStorySceneId { get; set; }
+
+        /// <summary>Opaque Core storyboard scope for desktop-owned scene video jobs.</summary>
+        public string? CharacterStoryScopeId { get; set; }
+
         /// <summary>Route label recorded for user turns, e.g. "Fast". Null for assistant turns.</summary>
         public string? Route { get; set; }
 

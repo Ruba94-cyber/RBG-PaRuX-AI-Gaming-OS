@@ -57,6 +57,7 @@ namespace PaRuX.Services
 
             for (int i = 0; i < count; i++)
             {
+                if (ChatCharacterReferencePolicy.IsStoryTurn(source.Messages[i])) continue;
                 ChatMessage clone = CloneMessage(source.Messages[i]);
                 if (ChatCharacterReferencePolicy.IsLocalTurn(clone))
                 {

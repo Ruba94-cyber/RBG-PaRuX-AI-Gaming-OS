@@ -1298,6 +1298,9 @@ app.MapPost("/api/v1/jobs", (MediaJobRequest request, MediaJobService jobs, Loca
     return gamingRefused ? Results.Conflict(new { error = MediaJobService.GamingAdmissionRefusal }) : result;
 });
 
+app.MapPost("/api/v1/media/story-clips/validate", StoryClipValidationEndpoints.Validate)
+    .RequireDesktopOwner();
+
 app.MapGet("/api/v1/jobs", (MediaJobService jobs, bool? metadataOnly) => Results.Ok(jobs.List(metadataOnly == true)));
 
 app.MapGet("/api/v1/jobs/{id}", MediaJobStatusEndpoints.GetById);

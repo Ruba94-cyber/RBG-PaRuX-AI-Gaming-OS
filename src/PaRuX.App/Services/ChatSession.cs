@@ -494,9 +494,14 @@ namespace PaRuX.Services
         }
 
         private async Task SendCharacterTurnAsync(string action, string prompt, IReadOnlyList<ChatAttachment>? input,
-            string? replayDigest = null)
+            string? replayDigest = null, string? storySceneId = null, string? storyScopeId = null)
         {
             Conversation owner = Conversation;
+            if (action == ChatCharacterReferencePolicy.Story)
+            {
+                await SendCharacterStoryAsync(prompt, input);
+                return;
+            }
             if (action == ChatCharacterReferencePolicy.Pin)
             {
                 ChatAttachment? source = ChatCharacterReferencePolicy.SingleImage(input, CharacterImageLimit);
@@ -529,22 +534,26 @@ namespace PaRuX.Services
                         "Invia /character video seguito dal movimento, senza allegati."), error: true);
                     return;
                 }
-                var (still, stillDigest) = ChatCharacterReferencePolicy.ChooseVideoStill(owner, CharacterImageLimit);
+                var (still, stillDigest) = ChatCharacterReferencePolicy.ChooseVideoStill(owner, CharacterImageLimit, storySceneId);
                 if (still == null || !IsManagedCharacterImage(still))
                 {
-                    RecordCharacterNotice(T("First pin the character and create a new still of this scene with /character. The video needs that still from this chat.",
-                        "Prima fissa il personaggio e crea una nuova immagine della scena con /character. Il video usa quell’immagine di questa chat."), error: true);
+                    if (storySceneId != null)
+                        RecordStoryNotice(T("Create a verified image for this scene with /character story image N before generating its clip.",
+                            "Crea un’immagine verificata per questa scena con /character story image N prima di generare la clip."), error: true);
+                    else
+                        RecordCharacterNotice(T("First pin the character and create a new still of this scene with /character. The video needs that still from this chat.",
+                            "Prima fissa il personaggio e crea una nuova immagine della scena con /character. Il video usa quell’immagine di questa chat."), error: true);
                     return;
                 }
                 LastRoute = RouteKind.Video;
-                AddCharacterMessage("user", ChatCharacterReferencePolicy.Video, prompt, still, stillDigest);
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.Video, prompt, still, stillDigest, storySceneId: storySceneId, storyScopeId: storyScopeId);
                 await RunTurnAsync(RouteKind.Video, oneShotSkillId: null, forcedModelRoute: null);
                 return;
             }
             if (action != ChatCharacterReferencePolicy.Edit)
             {
-                RecordCharacterNotice(T("Attach one image and send /character pin. Then use /character followed by the new scene, or /character video followed by movement to animate the scene. To remove the reference, use /character clear.",
-                    "Allega un’immagine e invia /character pin. Poi scrivi /character seguito dalla nuova scena, oppure /character video seguito dal movimento per animarla. Per rimuovere il riferimento, usa /character clear."));
+                RecordCharacterNotice(T("Attach one image and send /character pin. Then use /character followed by the new scene, or /character video followed by movement to animate the scene. Use /character story for a storyboard. To remove the reference, use /character clear.",
+                    "Allega un’immagine e invia /character pin. Poi scrivi /character seguito dalla nuova scena, oppure /character video seguito dal movimento per animarla. Usa /character story per uno storyboard. Per rimuovere il riferimento, usa /character clear."));
                 return;
             }
 
@@ -560,8 +569,205 @@ namespace PaRuX.Services
             }
             LastRoute = RouteKind.ImageEdit;
             MediaPrewarmClient.Request("chat-media-intent");
-            AddCharacterMessage("user", ChatCharacterReferencePolicy.Edit, prompt, image, digest);
+            AddCharacterMessage("user", ChatCharacterReferencePolicy.Edit, prompt, image, digest, storySceneId: storySceneId, storyScopeId: storyScopeId);
             await RunTurnAsync(RouteKind.ImageEdit, oneShotSkillId: null, forcedModelRoute: null);
+        }
+
+        private async Task SendCharacterStoryAsync(string prompt, IReadOnlyList<ChatAttachment>? input)
+        {
+            var command = ChatCharacterReferencePolicy.ParseStoryCommand(prompt);
+            if (command.Operation == "invalid" || input is { Count: > 0 })
+            {
+                RecordStoryNotice(StoryHelp(), error: true);
+                return;
+            }
+
+            var board = ChatCharacterReferencePolicy.ReadStoryboard(Conversation);
+            if (command.Operation == "new")
+            {
+                var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
+                if (pin == null || !ChatCharacterReferencePolicy.IsDigest(digest) || !IsManagedCharacterImage(pin))
+                {
+                    RecordStoryNotice(T("Pin a character image in this chat before starting a story.",
+                        "Fissa l’immagine di un personaggio in questa chat prima di iniziare una storia."), error: true);
+                    return;
+                }
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryStart, command.Text);
+                RecordStoryNotice(T("Storyboard created. Add your first scene with /character story scene.",
+                    "Storyboard creato. Aggiungi la prima scena con /character story scene."));
+                return;
+            }
+            if (board == null)
+            {
+                RecordStoryNotice(StoryHelp(), error: true);
+                return;
+            }
+            if (command.Operation == "scene")
+            {
+                if (board.Scenes.Count >= ChatCharacterReferencePolicy.MaximumScenes)
+                {
+                    RecordStoryNotice(T("This storyboard already has 12 scenes.", "Questo storyboard contiene già 12 scene."), error: true);
+                    return;
+                }
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryScene, command.Text);
+                RecordStoryNotice(T("Scene saved. View the storyboard with /character story show.",
+                    "Scena salvata. Visualizza lo storyboard con /character story show."));
+                return;
+            }
+            if (command.Operation == "check")
+            {
+                await CheckCharacterStoryAsync();
+                return;
+            }
+            if (command.Operation == "show")
+            {
+                var lines = new List<string> { board.Title };
+                for (int i = 0; i < board.Scenes.Count; i++)
+                {
+                    var scene = board.Scenes[i];
+                    var (still, digest) = ChatCharacterReferencePolicy.ChooseVideoStill(Conversation, CharacterImageLimit, scene.RevisionId);
+                    string imageStatus = still != null && IsManagedCharacterImage(still)
+                        ? T("image generated", "immagine generata") : T("image needed", "immagine da creare");
+                    string clipStatus = ChatCharacterReferencePolicy.SceneClipState(Conversation, scene.RevisionId, still, digest) switch
+                    {
+                        ChatMediaJobReconciler.Completed => T("clip generated", "clip generata"),
+                        ChatMediaJobReconciler.Running => T("clip running", "clip in corso"),
+                        ChatMediaJobReconciler.Failed => T("clip failed", "clip non riuscita"),
+                        ChatMediaJobReconciler.Cancelled => T("clip cancelled", "clip annullata"),
+                        _ => T("clip needed", "clip da creare")
+                    };
+                    lines.Add($"{i + 1}. {scene.Title} ({imageStatus}, {clipStatus})" +
+                        $"\n   {T("Still", "Immagine")}: {scene.Still}\n   {T("Motion", "Movimento")}: {scene.Motion}");
+                }
+                if (board.Scenes.Count == 0) lines.Add(StoryHelp());
+                RecordStoryNotice(string.Join("\n\n", lines));
+                return;
+            }
+            if (command.Number < 1 || command.Number > board.Scenes.Count)
+            {
+                RecordStoryNotice(T("That scene number does not exist in this storyboard.",
+                    "Quel numero di scena non esiste in questo storyboard."), error: true);
+                return;
+            }
+
+            var chosen = board.Scenes[command.Number - 1];
+            if (command.Operation == "edit")
+            {
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryEdit, command.Text, storySceneId: chosen.Id);
+                var revised = ChatCharacterReferencePolicy.ReadStoryboard(Conversation)?.Scenes[command.Number - 1];
+                RecordStoryNotice(revised?.RevisionId != chosen.RevisionId
+                    ? T("Scene updated. Generate a new image and clip for the revised prompts.",
+                        "Scena aggiornata. Genera una nuova immagine e una nuova clip per le descrizioni modificate.")
+                    : T("Scene updated. Existing media is unchanged.", "Scena aggiornata. I contenuti già generati non cambiano."));
+                return;
+            }
+            if (command.Operation == "move")
+            {
+                if (command.Destination < 1 || command.Destination > board.Scenes.Count)
+                {
+                    RecordStoryNotice(T("The destination is outside this storyboard.", "La destinazione non è in questo storyboard."), error: true);
+                    return;
+                }
+                if (command.Destination == command.Number)
+                {
+                    RecordStoryNotice(T("The scene is already at that position.", "La scena è già in quella posizione."));
+                    return;
+                }
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryMove,
+                    command.Destination.ToString(System.Globalization.CultureInfo.InvariantCulture), storySceneId: chosen.Id);
+                RecordStoryNotice(T("Scene moved. Existing media is unchanged.", "Scena spostata. I contenuti già generati non cambiano."));
+                return;
+            }
+            if (command.Operation == "image")
+                await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Edit, chosen.Still, null, storySceneId: chosen.RevisionId, storyScopeId: board.ScopeId);
+            else
+                await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Video, chosen.Motion, null, storySceneId: chosen.RevisionId, storyScopeId: board.ScopeId);
+        }
+
+        private async Task CheckCharacterStoryAsync()
+        {
+            Conversation owner = Conversation;
+            using var cts = new CancellationTokenSource();
+            _cts = cts;
+            IsBusy = true;
+            Status = T("Checking story clips locally…", "Verifica locale delle clip della storia…");
+            RaiseState();
+            try
+            {
+                var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
+                    AppPaths.GeneratedVideosDir, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(owner, Conversation)) return;
+                byte[] json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(manifest,
+                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                StorageQuotaService.EnsureCapacity(json.LongLength);
+                string folder = AppPaths.AttachmentsDir;
+                Directory.CreateDirectory(folder);
+                if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("The local attachments folder is not an ordinary directory.");
+                string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".json");
+                bool created = false;
+                try
+                {
+                    using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    created = true;
+                    output.Write(json);
+                    output.Flush(flushToDisk: true);
+                }
+                catch
+                {
+                    if (created) { try { File.Delete(path); } catch { } }
+                    throw;
+                }
+                AddCharacterMessage("assistant", ChatCharacterReferencePolicy.StorySummary,
+                    T($"Verified {manifest.Clips.Count} clip(s) in storyboard order. The attached report is local; no film was assembled.",
+                        $"Verificate {manifest.Clips.Count} clip nell’ordine dello storyboard. Il report allegato è locale; nessun film è stato montato."),
+                    new ChatAttachment { LocalPath = path, FileName = "story-clip-check.json", MediaType = "application/json", SizeBytes = json.LongLength });
+                Persist();
+            }
+            catch (ChatCharacterReferencePolicy.StoryClipCheckException ex)
+            {
+                if (!ReferenceEquals(owner, Conversation)) return;
+                string detail = ex.Code switch
+                {
+                    "empty" => T("Add at least one scene before running the check.", "Aggiungi almeno una scena prima del controllo."),
+                    "missing" => T("Generate a completed clip for the current version of this scene.", "Genera una clip completa per la versione corrente di questa scena."),
+                    "path" => T("The clip is missing or outside PaRuX’s managed video folder.", "La clip manca o non è nella cartella video gestita da PaRuX."),
+                    "format" => T("The clip does not have the expected MP4 or WebM signature.", "La clip non ha la firma MP4 o WebM prevista."),
+                    "duplicate" => T("A clip or job is reused by multiple scenes.", "Una clip o un lavoro è riutilizzato da più scene."),
+                    "size" => T("The clip is invalid or the story exceeds the 256 MiB verification limit.", "La clip non è valida o la storia supera il limite di verifica di 256 MiB."),
+                    "changed" => T("The clip’s SHA-256 or size no longer matches the original output.", "Lo SHA-256 o la dimensione della clip non corrisponde più all’output originale."),
+                    _ => T("PaRuX could not read the clip.", "PaRuX non ha potuto leggere la clip.")
+                };
+                RecordStoryNotice(ex.Order > 0 ? T($"Scene {ex.Order}: ", $"Scena {ex.Order}: ") + detail : detail, error: true);
+            }
+            catch (OperationCanceledException)
+            {
+                if (ReferenceEquals(owner, Conversation))
+                    RecordStoryNotice(T("Story clip check stopped. No report was created.", "Controllo delle clip interrotto. Nessun report creato."));
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+            {
+                if (ReferenceEquals(owner, Conversation))
+                    RecordStoryNotice(T("The local check could not write a report.", "Il controllo locale non ha potuto scrivere il report."), error: true);
+            }
+            finally
+            {
+                if (ReferenceEquals(_cts, cts)) _cts = null;
+                IsBusy = false;
+                Status = null;
+                RaiseState();
+            }
+        }
+
+        private static string StoryHelp() => T(
+            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Run /character story check to verify the ordered clips. Use /character story edit N with the same three scene fields or /character story move N M to change its position. A new storyboard replaces the active one.",
+            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story check per verificare le clip nell’ordine previsto. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena. Un nuovo storyboard sostituisce quello attivo.");
+
+        private void RecordStoryNotice(string text, bool error = false)
+        {
+            AddCharacterMessage("assistant", ChatCharacterReferencePolicy.StorySummary, text, error: error);
+            Persist();
         }
 
         public async Task<bool> TryPinCharacterImageAsync(ChatAttachment image)
@@ -591,15 +797,19 @@ namespace PaRuX.Services
             Persist();
         }
 
-        private void AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false)
+        private void AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false, string? storySceneId = null, string? storyScopeId = null)
         {
             var message = new ChatMessage
             {
                 Role = role, Content = text, IsError = error,
                 Route = action == ChatCharacterReferencePolicy.Edit ? RouterService.Label(RouteKind.ImageEdit)
                     : action == ChatCharacterReferencePolicy.Video ? RouterService.Label(RouteKind.Video) : null,
-                CharacterReferenceAction = action, CharacterReferenceOwnerId = Conversation.Id, CharacterReferenceDigest = digest
+                CharacterReferenceAction = action, CharacterReferenceOwnerId = Conversation.Id, CharacterReferenceDigest = digest,
+                CharacterStorySceneId = storySceneId,
+                CharacterStoryScopeId = storyScopeId
             };
+            if (action is ChatCharacterReferencePolicy.StoryStart or ChatCharacterReferencePolicy.StoryScene or ChatCharacterReferencePolicy.StoryEdit)
+                ConversationBranching.EnsureMessageId(message);
             if (image != null) message.Attachments.Add(image);
             Conversation.Messages.Add(message);
             MessageAdded?.Invoke(message);
@@ -620,6 +830,7 @@ namespace PaRuX.Services
             if (index < 0) return Task.CompletedTask;
             if (ChatCharacterReferencePolicy.IsLocalTurn(target)
                 && (target.CharacterReferenceAction != ChatCharacterReferencePolicy.Edit
+                    || ChatCharacterReferencePolicy.IsStoryTurn(target)
                     || !ChatCharacterReferencePolicy.IsOwnedBy(Conversation, target)
                     || !ChatCharacterReferencePolicy.IsDigest(target.CharacterReferenceDigest)
                     || ChatCharacterReferencePolicy.SingleImage(target.Attachments, CharacterImageLimit) == null))
@@ -649,11 +860,13 @@ namespace PaRuX.Services
             if (lastAssistant < 0) return Task.CompletedTask;
             if (ChatCharacterReferencePolicy.IsLocalTurn(msgs[lastAssistant])
                 && (msgs[lastAssistant].CharacterReferenceAction != ChatCharacterReferencePolicy.Render
+                    || ChatCharacterReferencePolicy.IsStoryTurn(msgs[lastAssistant])
                     || !ChatCharacterReferencePolicy.IsOwnedBy(Conversation, msgs[lastAssistant])))
                 return Task.CompletedTask;
             ChatMessage? priorUser = msgs.Take(lastAssistant).LastOrDefault(m => m.Role == "user");
             if (priorUser != null && ChatCharacterReferencePolicy.IsLocalTurn(priorUser)
                 && (priorUser.CharacterReferenceAction != ChatCharacterReferencePolicy.Edit
+                    || ChatCharacterReferencePolicy.IsStoryTurn(priorUser)
                     || !ChatCharacterReferencePolicy.IsOwnedBy(Conversation, priorUser)
                     || !ChatCharacterReferencePolicy.IsDigest(priorUser.CharacterReferenceDigest)
                     || ChatCharacterReferencePolicy.SingleImage(priorUser.Attachments, CharacterImageLimit) == null))
@@ -1202,17 +1415,22 @@ namespace PaRuX.Services
 
             Conversation turnConversation = Conversation;
             var reply = new ChatMessage { Role = "assistant", Content = string.Empty, IsStreaming = true };
+            ChatMessage? turnUser = turnConversation.Messages.LastOrDefault(m => m.Role == "user");
             if (route == RouteKind.ImageEdit
-                && turnConversation.Messages.LastOrDefault(m => m.Role == "user")?.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit)
+                && turnUser?.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit)
             {
                 reply.CharacterReferenceAction = ChatCharacterReferencePolicy.Render;
                 reply.CharacterReferenceOwnerId = turnConversation.Id;
+                reply.CharacterStorySceneId = turnUser?.CharacterStorySceneId;
+                reply.CharacterStoryScopeId = turnUser?.CharacterStoryScopeId;
             }
             if (route == RouteKind.Video
-                && turnConversation.Messages.LastOrDefault(m => m.Role == "user")?.CharacterReferenceAction == ChatCharacterReferencePolicy.Video)
+                && turnUser?.CharacterReferenceAction == ChatCharacterReferencePolicy.Video)
             {
                 reply.CharacterReferenceAction = ChatCharacterReferencePolicy.VideoRender;
                 reply.CharacterReferenceOwnerId = turnConversation.Id;
+                reply.CharacterStorySceneId = turnUser?.CharacterStorySceneId;
+                reply.CharacterStoryScopeId = turnUser?.CharacterStoryScopeId;
                 reply.MediaJobKind = "video";
             }
             Conversation.Messages.Add(reply);
@@ -1360,6 +1578,7 @@ namespace PaRuX.Services
                         {
                             Type = "video", Prompt = characterVideo ? ChatCharacterReferencePolicy.VideoPrompt(request.Content) : request.Content,
                             SourceImageBase64 = videoSourceBase64,
+                            StoryClip = characterVideo ? ChatCharacterReferencePolicy.CoreBinding(request) : null,
                             Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = -1
@@ -1375,6 +1594,8 @@ namespace PaRuX.Services
                     string extension = video.MediaType == "video/webm" ? ".webm" : ".mp4";
                     string path = Path.Combine(outputFolder, Guid.NewGuid().ToString("N") + extension);
                     File.WriteAllBytes(path, bytes);
+                    if (characterVideo && reply.CharacterStorySceneId != null)
+                        reply.CharacterReferenceDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
                     ChatMediaJobReconciler.ApplyCompleted(reply, new ChatAttachment
                     {
                         FileName = video.FileName, LocalPath = path,

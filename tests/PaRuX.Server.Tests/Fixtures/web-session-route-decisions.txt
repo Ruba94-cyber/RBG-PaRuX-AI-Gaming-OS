@@ -645,6 +645,7 @@ DENY POST /api/v1/media/optimize/cancel
 DENY POST /api/v1/media/prewarm
 DENY POST /api/v1/media/setup/cancel
 DENY POST /api/v1/media/setup/start
+DENY POST /api/v1/media/story-clips/validate
 DENY POST /api/v1/media/workflows
 DENY POST /api/v1/meetings
 DENY POST /api/v1/meetings/{id}/cancel

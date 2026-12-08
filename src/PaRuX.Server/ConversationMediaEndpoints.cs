@@ -7,6 +7,8 @@ internal static class ConversationMediaEndpoints
 {
     internal static IResult AcceptJob(HttpContext context, MediaJobRequest request, ConversationStore store, Func<MediaJobStatus> accept)
     {
+        if (request.StoryClip != null && !DesktopOwnerRouteExtensions.IsDesktopOwner(context))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
         Guid conversation = default, device = default;
         if (request.CreateMediaConversationAnchor && request.ConversationId == null)
             return Results.BadRequest(new { error = "A media history anchor needs a conversation id." });

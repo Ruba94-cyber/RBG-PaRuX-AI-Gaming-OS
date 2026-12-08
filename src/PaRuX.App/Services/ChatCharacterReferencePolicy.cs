@@ -18,6 +18,13 @@ internal static class ChatCharacterReferencePolicy
     internal const string Render = "render";
     internal const string Video = "video";
     internal const string VideoRender = "video-render";
+    internal const string Story = "story";
+    internal const string StoryStart = "story-start";
+    internal const string StoryScene = "story-scene";
+    internal const string StoryEdit = "story-edit";
+    internal const string StoryMove = "story-move";
+    internal const string StorySummary = "story-summary";
+    internal const int MaximumScenes = 12;
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
     private static readonly Regex SameCharacter = new(
@@ -44,6 +51,10 @@ internal static class ChatCharacterReferencePolicy
             if (prompt.Length > Video.Length && char.IsWhiteSpace(prompt[Video.Length])
                 && prompt.StartsWith(Video, StringComparison.OrdinalIgnoreCase))
                 return (Video, prompt[Video.Length..].Trim());
+            if (prompt.Equals(Story, StringComparison.OrdinalIgnoreCase)) return (Story, string.Empty);
+            if (prompt.Length > Story.Length && char.IsWhiteSpace(prompt[Story.Length])
+                && prompt.StartsWith(Story, StringComparison.OrdinalIgnoreCase))
+                return (Story, prompt[Story.Length..].Trim());
             return (Edit, prompt);
         }
 
@@ -54,7 +65,11 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal static bool IsLocalTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is Pin or Clear or Edit or Notice or Render or Video or VideoRender;
+        message.CharacterReferenceAction is Pin or Clear or Edit or Notice or Render or Video or VideoRender
+            or StoryStart or StoryScene or StoryEdit or StoryMove or StorySummary;
+
+    internal static bool IsStoryTurn(ChatMessage message) =>
+        message.CharacterReferenceAction is StoryStart or StoryScene or StoryEdit or StoryMove or StorySummary || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
@@ -73,10 +88,16 @@ internal static class ChatCharacterReferencePolicy
             || reply.MediaJobState is not (ChatMediaJobReconciler.Failed or ChatMediaJobReconciler.Cancelled))
             return default;
 
+        if (reply.CharacterStorySceneId is { } revision
+            && !(ReadStoryboard(chat)?.Scenes is { } scenes
+                && System.Linq.Enumerable.Any(scenes, scene => scene.RevisionId == revision))) return default;
+
         int index = chat.Messages.IndexOf(reply);
         if (index < 1) return default;
         ChatMessage request = chat.Messages[index - 1];
         if (request.Role != "user" || request.CharacterReferenceAction != (video ? Video : Edit) || !IsOwnedBy(chat, request)
+            || !string.Equals(request.CharacterStorySceneId, reply.CharacterStorySceneId, StringComparison.Ordinal)
+            || !string.Equals(request.CharacterStoryScopeId, reply.CharacterStoryScopeId, StringComparison.Ordinal)
             || !IsDigest(request.CharacterReferenceDigest) || string.IsNullOrWhiteSpace(request.Content))
             return default;
 
@@ -90,10 +111,15 @@ internal static class ChatCharacterReferencePolicy
     internal static string RenderPrompt(string prompt) =>
         "Keep the same character's identity and distinctive visual features from the reference. " + prompt;
 
+    internal static PaRuX.Contracts.StoryClipBinding? CoreBinding(ChatMessage message) =>
+        Guid.TryParseExact(message.CharacterStoryScopeId, "N", out Guid scope) && scope != Guid.Empty
+        && Guid.TryParseExact(message.CharacterStorySceneId, "N", out Guid scene) && scene != Guid.Empty
+            ? new PaRuX.Contracts.StoryClipBinding(scope.ToString("N"), scene.ToString("N")) : null;
+
     internal static string VideoPrompt(string prompt) =>
         "Keep the same character's identity and distinctive visual features from the starting frame throughout this scene. " + prompt;
 
-    internal static (ChatAttachment? Still, string? Digest) ChooseVideoStill(Conversation chat, long limit)
+    internal static (ChatAttachment? Still, string? Digest) ChooseVideoStill(Conversation chat, long limit, string? sceneId = null)
     {
         ChatMessage? pin = LastPin(chat);
         if (pin == null || !IsDigest(pin.CharacterReferenceDigest)) return default;
@@ -102,13 +128,18 @@ internal static class ChatCharacterReferencePolicy
         {
             ChatMessage render = chat.Messages[i];
             ChatMessage request = chat.Messages[i - 1];
-            if (render.Role != "assistant" || render.IsError || render.IsStreaming
-                || render.CharacterReferenceAction != Render || !IsOwnedBy(chat, render)
-                || render.MediaJobKind != "edit" || render.MediaJobState != ChatMediaJobReconciler.Completed
-                || string.IsNullOrEmpty(render.MediaJobId)
+            if (render.Role != "assistant" || render.CharacterReferenceAction != Render || !IsOwnedBy(chat, render)
                 || request.Role != "user" || request.CharacterReferenceAction != Edit || !IsOwnedBy(chat, request)
+                || (sceneId != null && (!string.Equals(sceneId, request.CharacterStorySceneId, StringComparison.Ordinal)
+                    || !string.Equals(sceneId, render.CharacterStorySceneId, StringComparison.Ordinal)))
                 || !string.Equals(request.CharacterReferenceDigest, pin.CharacterReferenceDigest, StringComparison.OrdinalIgnoreCase))
                 continue;
+            if (render.IsError || render.IsStreaming || render.MediaJobKind != "edit"
+                || render.MediaJobState != ChatMediaJobReconciler.Completed || string.IsNullOrEmpty(render.MediaJobId))
+            {
+                if (sceneId != null) return default;
+                continue;
+            }
             // Do not jump to a different shot if this scene's image is malformed or missing.
             ChatAttachment? still = SingleVideoStill(render.Attachments, limit);
             return still?.MediaJobId == render.MediaJobId && IsDigest(render.CharacterReferenceDigest)
@@ -116,6 +147,228 @@ internal static class ChatCharacterReferencePolicy
         }
         return default;
     }
+
+    internal sealed record Scene(string Id, string RevisionId, string Title, string Still, string Motion);
+    internal sealed record Storyboard(string Title, string? ScopeId, IReadOnlyList<Scene> Scenes);
+    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0);
+
+    internal static StoryCommand ParseStoryCommand(string input)
+    {
+        if (input.Length > 2400) return new("invalid", string.Empty);
+        string[] fields = input.Trim().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+        if (fields.Length == 0) return new("show", string.Empty);
+        string command = fields[0].ToLowerInvariant();
+        string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
+        if ((command is "show" or "check") && value.Length == 0) return new(command, string.Empty);
+        if (command == "new" && IsBoundedLine(value, 96)) return new("new", value);
+        if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
+        if (command is "edit" or "move")
+        {
+            string[] args = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+            if (args.Length != 2 || !TrySceneNumber(args[0], out int source))
+                return new("invalid", string.Empty);
+            if (command == "edit" && ParseScene("pending", args[1].Trim()) != null)
+                return new("edit", args[1].Trim(), source);
+            if (command == "move" && TrySceneNumber(args[1].Trim(), out int destination))
+                return new("move", string.Empty, source, destination);
+            return new("invalid", string.Empty);
+        }
+        if ((command is "image" or "video") && TrySceneNumber(value, out int number))
+            return new(command, string.Empty, number);
+        return new("invalid", string.Empty);
+    }
+
+    private static bool TrySceneNumber(string value, out int number) =>
+        int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out number)
+        && number is >= 1 and <= MaximumScenes;
+
+    internal static Storyboard? ReadStoryboard(Conversation chat)
+    {
+        ChatMessage? pin = LastPin(chat);
+        if (pin == null || !IsDigest(pin.CharacterReferenceDigest)) return null;
+        string? title = null;
+        string? scopeId = null;
+        var scenes = new List<Scene>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = chat.Messages.IndexOf(pin) + 1; i < chat.Messages.Count; i++)
+        {
+            ChatMessage message = chat.Messages[i];
+            if (message.Role != "user" || !IsOwnedBy(chat, message)) continue;
+            if (message.CharacterReferenceAction == StoryStart && IsBoundedLine(message.Content, 96))
+            {
+                title = message.Content;
+                scopeId = Guid.TryParseExact(message.MessageId, "N", out _) ? message.MessageId : null;
+                scenes.Clear();
+                ids.Clear();
+            }
+            if (title == null) continue;
+            if (message.CharacterReferenceAction == StoryScene && scenes.Count < MaximumScenes
+                && Guid.TryParseExact(message.MessageId, "N", out _) && ids.Add(message.MessageId!))
+            {
+                Scene? scene = ParseScene(message.MessageId!, message.Content);
+                if (scene != null) scenes.Add(scene);
+            }
+            if (message.CharacterReferenceAction is not (StoryEdit or StoryMove)
+                || string.IsNullOrEmpty(message.CharacterStorySceneId)) continue;
+            int index = scenes.FindIndex(scene => string.Equals(scene.Id, message.CharacterStorySceneId, StringComparison.Ordinal));
+            if (index < 0) continue;
+            Scene current = scenes[index];
+            if (message.CharacterReferenceAction == StoryMove && TrySceneNumber(message.Content, out int destination)
+                && destination <= scenes.Count && destination != index + 1)
+            {
+                scenes.RemoveAt(index);
+                scenes.Insert(destination - 1, current);
+            }
+            if (message.CharacterReferenceAction == StoryEdit && Guid.TryParseExact(message.MessageId, "N", out _)
+                && ids.Add(message.MessageId!))
+            {
+                Scene? edited = ParseScene(current.Id, message.Content);
+                if (edited == null) continue;
+                bool promptsChanged = !string.Equals(current.Still, edited.Still, StringComparison.Ordinal)
+                    || !string.Equals(current.Motion, edited.Motion, StringComparison.Ordinal);
+                scenes[index] = edited with { RevisionId = promptsChanged ? message.MessageId! : current.RevisionId };
+            }
+        }
+        return title == null ? null : new Storyboard(title, scopeId, scenes);
+    }
+
+    internal static string? SceneClipState(Conversation chat, string id, ChatAttachment? currentStill, string? currentDigest)
+    {
+        ChatMessage? render = FindSceneClip(chat, id, currentStill, currentDigest);
+        if (render?.MediaJobState != ChatMediaJobReconciler.Completed) return render?.MediaJobState;
+        return ExactVideoAttachment(render) != null ? render.MediaJobState : null;
+    }
+
+    private static ChatMessage? FindSceneClip(Conversation chat, string id, ChatAttachment? currentStill, string? currentDigest)
+    {
+        if (currentStill == null || !IsDigest(currentDigest)) return null;
+        for (int i = chat.Messages.Count - 1; i > 0; i--)
+        {
+            ChatMessage render = chat.Messages[i];
+            ChatMessage request = chat.Messages[i - 1];
+            if (render.Role == "assistant" && IsOwnedBy(chat, render) && render.CharacterReferenceAction == VideoRender
+                && request.Role == "user" && IsOwnedBy(chat, request) && request.CharacterReferenceAction == Video
+                && string.Equals(id, render.CharacterStorySceneId, StringComparison.Ordinal)
+                && string.Equals(id, request.CharacterStorySceneId, StringComparison.Ordinal))
+            {
+                if (request.Attachments is not { Count: 1 } || request.Attachments[0].Id != currentStill.Id
+                    || !string.Equals(request.CharacterReferenceDigest, currentDigest, StringComparison.OrdinalIgnoreCase))
+                    return null;
+                return render;
+            }
+        }
+        return null;
+    }
+
+    private static ChatAttachment? ExactVideoAttachment(ChatMessage render) =>
+        render.Attachments is { Count: 1 } && render.Attachments[0] is { } clip && IsVideoOutput(clip.MediaType)
+            && !string.IsNullOrEmpty(render.MediaJobId) && clip.MediaJobId == render.MediaJobId ? clip : null;
+
+    internal sealed record SceneClipReceipt(int Order, string SceneId, string RevisionId, string JobId,
+        string MediaType, long SizeBytes, string Sha256, string StartImageSha256);
+    internal sealed record StoryClipManifest(int SchemaVersion, string Kind, string Assembly, IReadOnlyList<SceneClipReceipt> Clips);
+    private sealed record SceneClipInput(SceneClipReceipt Receipt, string Path);
+    internal sealed class StoryClipCheckException(string code, int order) : IOException(code)
+    {
+        internal string Code { get; } = code;
+        internal int Order { get; } = order;
+    }
+
+    internal const long MaximumStoryClipBytes = 256L * 1024 * 1024;
+
+    internal static async Task<StoryClipManifest> BuildClipManifestAsync(Conversation chat, long imageLimit,
+        string managedVideoRoot, CancellationToken ct)
+    {
+        var board = ReadStoryboard(chat);
+        if (board == null || board.Scenes.Count == 0) throw new StoryClipCheckException("empty", 0);
+        var inputs = new List<SceneClipInput>();
+        var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var jobs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        for (int i = 0; i < board.Scenes.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            Scene scene = board.Scenes[i];
+            var (still, stillDigest) = ChooseVideoStill(chat, imageLimit, scene.RevisionId);
+            ChatMessage? render = FindSceneClip(chat, scene.RevisionId, still, stillDigest);
+            if (render == null || render.IsError || render.IsStreaming || render.MediaJobKind != "video"
+                || render.MediaChainVideoPending || render.MediaJobState != ChatMediaJobReconciler.Completed
+                || !Guid.TryParseExact(render.MediaJobId, "N", out _) || !IsDigest(render.CharacterReferenceDigest))
+                throw new StoryClipCheckException("missing", i + 1);
+            ChatAttachment? clip = ExactVideoAttachment(render);
+            if (clip == null || !IsManagedSource(clip, managedVideoRoot, managedVideoRoot))
+                throw new StoryClipCheckException("path", i + 1);
+            string mediaType = clip.MediaType.ToLowerInvariant();
+            string expectedExtension = mediaType == "video/mp4" ? ".mp4" : ".webm";
+            if (!string.Equals(Path.GetExtension(clip.LocalPath), expectedExtension, StringComparison.OrdinalIgnoreCase))
+                throw new StoryClipCheckException("format", i + 1);
+            string path = Path.GetFullPath(clip.LocalPath);
+            if (!paths.Add(path) || !jobs.Add(render.MediaJobId!))
+                throw new StoryClipCheckException("duplicate", i + 1);
+            if (clip.SizeBytes < 12 || clip.SizeBytes > MaximumStoryClipBytes - total)
+                throw new StoryClipCheckException("size", i + 1);
+            total += clip.SizeBytes;
+            inputs.Add(new SceneClipInput(new SceneClipReceipt(i + 1, scene.Id, scene.RevisionId, render.MediaJobId!,
+                mediaType, clip.SizeBytes, render.CharacterReferenceDigest!.ToUpperInvariant(), stillDigest!.ToUpperInvariant()), path));
+        }
+
+        foreach (SceneClipInput input in inputs)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                await VerifyClipAsync(input, managedVideoRoot, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+            {
+                if (ex is StoryClipCheckException) throw;
+                throw new StoryClipCheckException("unreadable", input.Receipt.Order);
+            }
+        }
+        return new StoryClipManifest(1, "verified-ordered-local-clips", "not-run",
+            inputs.ConvertAll(item => item.Receipt).AsReadOnly());
+    }
+
+    private static async Task VerifyClipAsync(SceneClipInput clip, string managedVideoRoot, CancellationToken ct)
+    {
+        SceneClipReceipt receipt = clip.Receipt;
+        var source = new ChatAttachment { LocalPath = clip.Path };
+        if (!IsManagedSource(source, managedVideoRoot, managedVideoRoot)) throw new StoryClipCheckException("path", receipt.Order);
+        await using var stream = new FileStream(clip.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (stream.Length != receipt.SizeBytes) throw new StoryClipCheckException("changed", receipt.Order);
+        var header = new byte[12];
+        await stream.ReadExactlyAsync(header, ct).ConfigureAwait(false);
+        if (!(receipt.MediaType == "video/mp4" ? header.AsSpan(4, 4).SequenceEqual("ftyp"u8)
+            : header.AsSpan(0, 4).SequenceEqual(new byte[] { 0x1A, 0x45, 0xDF, 0xA3 })))
+            throw new StoryClipCheckException("format", receipt.Order);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(header);
+        var buffer = new byte[64 * 1024];
+        long remaining = receipt.SizeBytes - header.Length;
+        while (remaining > 0)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct).ConfigureAwait(false);
+            if (read == 0) throw new StoryClipCheckException("changed", receipt.Order);
+            hash.AppendData(buffer.AsSpan(0, read));
+            remaining -= read;
+        }
+        if (await stream.ReadAsync(buffer.AsMemory(0, 1), ct).ConfigureAwait(false) != 0
+            || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(receipt.Sha256)))
+            throw new StoryClipCheckException("changed", receipt.Order);
+    }
+
+    private static Scene? ParseScene(string id, string text)
+    {
+        if (text.Length > 2300) return null;
+        string[] fields = text.Split('|', 4, StringSplitOptions.TrimEntries);
+        return fields.Length == 3 && IsBoundedLine(fields[0], 96)
+            && IsBoundedLine(fields[1], 1000) && IsBoundedLine(fields[2], 1000)
+            ? new Scene(id, id, fields[0], fields[1], fields[2]) : null;
+    }
+
+    private static bool IsBoundedLine(string? value, int maximum) =>
+        value is { Length: > 0 } && value.Length <= maximum && !System.Linq.Enumerable.Any(value, char.IsControl);
 
     internal static bool IsVideoOutput(string? mediaType) => mediaType?.ToLowerInvariant() is "video/mp4" or "video/webm";
 

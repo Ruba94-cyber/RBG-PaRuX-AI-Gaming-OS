@@ -1,3 +1,8 @@
+## 2026-12-08 — Editable same-chat storyboards and verified scene clips
+
+- This commit (base `0660d08c`) adds ordered storyboards to normal Chat, scoped to the current pinned character and excluded from forks. Scene edits invalidate only stale media for that scene, while reordering preserves each scene's identity. Scene stills and clips remain separately generated. The local check and desktop-only Core receipt validate ordered completed clips against the originating revision, initial image hash, and exact saved video hash, without accepting client filesystem paths.
+- Linux Release xUnit: 106 passed, 0 failed, 0 skipped (Chat routing, forks, media recovery/store, local clip provenance, browser route inventory, and active-plan contract). Six App files passed Roslyn syntax checking. Native two-scene WinUI/RTX continuity, final montage, narration and automated story rendering remain NOT RUN.
+
 ## 2026-12-08 — Show comparable, verified decode throughput in Model Hub
 
 - This commit (base `0a5de448`) adds an optional historical speed pair to the existing owner Compare action. The scope must bind the same admitted incumbent and challenger, exact publisher-pinned local files, matching actual launch/workload and eligible quality/performance evidence. The UI shows both measured dates and the shared verification time; absent or ambiguous evidence yields no order. Policy utility, NoWinner, promotions, routing and AUTO are unchanged.

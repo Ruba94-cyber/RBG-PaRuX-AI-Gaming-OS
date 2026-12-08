@@ -259,11 +259,18 @@ public sealed class MediaJobService
             throw new InvalidDataException(type + " requires customWorkflowId.");
         // An optional video start image is checked now, against the size the job will render at, so a bad
         // reference fails the request instead of failing later on the GPU queue.
+        StoryClipBinding? storyBinding = StoryClipProvenance.Admit(request, owner, type);
+        StoryCoreClip? storyClip = null;
         if (type == "video" && !string.IsNullOrWhiteSpace(request.SourceImageBase64))
-            MediaStartImageValidator.ValidateForVideo(
-                MediaStartImageValidator.DecodePayload(request.SourceImageBase64),
+        {
+            byte[] startImage = MediaStartImageValidator.DecodePayload(request.SourceImageBase64);
+            MediaStartImageValidator.ValidateForVideo(startImage,
                 MediaGenerationService.NormalizeDimension(request.Width, 1280),
                 MediaGenerationService.NormalizeDimension(request.Height, 720));
+            if (storyBinding != null)
+                storyClip = new StoryCoreClip(storyBinding,
+                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(startImage)), null);
+        }
 
         // Resolve with the same prompt-aware routing as the generator. Check
         // before admission, then again at actual submission if settings changed.
@@ -284,7 +291,7 @@ public sealed class MediaJobService
                 Id = id, Type = type,
                 CreatedUtc = now, UpdatedUtc = now
             },
-            Intent = IntentOf(id, owner, type, request, now),
+            Intent = IntentOf(id, owner, type, request, now, storyClip),
             Work = work
         };
         lock (_activityGate)
@@ -321,6 +328,42 @@ public sealed class MediaJobService
     /// <summary>Lightweight, path-free status for clients that poll a single job.</summary>
     public MediaJobStatus? GetMetadata(string id) =>
         _jobs.TryGetValue(id, out Entry? entry) ? MetadataStatus(Snapshot(entry, includePayload: false)) : null;
+
+    internal async Task<StoryClipCheckResult?> VerifyStoryClipsAsync(StoryClipCheckRequest request, CancellationToken ct,
+        string? outputRootOverride = null)
+    {
+        if (!StoryClipProvenance.ValidRequest(request) || _store == null) return null;
+        var persisted = new Dictionary<string, MediaJobRecord>(StringComparer.OrdinalIgnoreCase);
+        foreach (MediaJobRecord record in _store.Load())
+        {
+            if (record.StoryClip != null && !persisted.TryAdd(record.Id, record)) return null;
+        }
+        var selected = new List<(StoryClipCheckItem Expected, StoryCoreOutput Output)>();
+        var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        long total = 0;
+        foreach (StoryClipCheckItem expected in request.Clips)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!persisted.TryGetValue(expected.JobId, out MediaJobRecord? entry)
+                || !StoryClipProvenance.Matches(entry.StoryClip, entry.Owner, entry.Type, entry.Status, request.ScopeId, expected))
+                return null;
+            StoryCoreOutput witness = entry.StoryClip!.Output!;
+            if (witness.SizeBytes < 12 || witness.SizeBytes > StoryClipProvenance.MaximumBytes - total || !paths.Add(witness.Path))
+                return null;
+            total += witness.SizeBytes;
+            selected.Add((expected, witness));
+        }
+        string outputRoot = outputRootOverride ?? LocalAiPaths.ComfyOutputRoot;
+        var verified = new List<StoryClipCheckReceipt>(selected.Count);
+        foreach (var (expected, witness) in selected)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!await StoryClipProvenance.VerifyAsync(witness, outputRoot, ct).ConfigureAwait(false))
+                return null;
+            verified.Add(new(expected.JobId, expected.RevisionId, witness.SizeBytes, witness.Sha256));
+        }
+        return new("verified-not-assembled", verified.AsReadOnly());
+    }
 
     internal static MediaJobStatus MetadataStatus(MediaJobStatus snapshot)
     {
@@ -461,6 +504,7 @@ public sealed class MediaJobService
                 entry.Status.ProgressPercent = 100;
                 entry.Status.EtaSeconds = 0;
                 entry.Status.Asset = asset;
+                BindStoryOutput(entry, asset);
                 entry.Status.Provenance = outcome == null ? null : CloneProvenance(outcome.Provenance);
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
             }
@@ -626,7 +670,7 @@ public sealed class MediaJobService
     // ---- Durable job state and restart recovery (MediaJobStore, ComfyPromptRecovery) ----
 
     // What was asked, without the source image: that is needed to start a job, never to recover one.
-    private static MediaJobRecord IntentOf(string id, string owner, string type, MediaJobRequest request, DateTime now) => new()
+    private static MediaJobRecord IntentOf(string id, string owner, string type, MediaJobRequest request, DateTime now, StoryCoreClip? storyClip) => new()
     {
         Id = id,
         Type = type,
@@ -639,6 +683,7 @@ public sealed class MediaJobService
         CustomWorkflowId = request.CustomWorkflowId,
         MediaModelId = request.MediaModelId,
         HasSourceImage = !string.IsNullOrWhiteSpace(request.SourceImageBase64),
+        StoryClip = storyClip,
         Width = MediaGenerationService.NormalizeDimension(request.Width, type == "video" ? 1280 : 1024),
         Height = MediaGenerationService.NormalizeDimension(request.Height, type == "video" ? 720 : 1024),
         DurationSeconds = MediaGenerationService.NormalizeDuration(request.DurationSeconds),
@@ -672,6 +717,7 @@ public sealed class MediaJobService
                 MediaModelId = intent.MediaModelId,
                 SaveNodeId = intent.SaveNodeId,
                 HasSourceImage = intent.HasSourceImage,
+                StoryClip = intent.StoryClip,
                 Width = intent.Width,
                 Height = intent.Height,
                 DurationSeconds = intent.DurationSeconds,
@@ -717,6 +763,7 @@ public sealed class MediaJobService
             MediaModelId = record.MediaModelId,
             SaveNodeId = record.SaveNodeId,
             HasSourceImage = record.HasSourceImage,
+            StoryClip = record.StoryClip,
             Width = record.Width,
             Height = record.Height,
             DurationSeconds = record.DurationSeconds,
@@ -886,7 +933,7 @@ public sealed class MediaJobService
             foreach (MediaJobRecord record in _store.Load())
             {
                 bool terminal = IsTerminal(record.Status);
-                if (terminal && string.IsNullOrWhiteSpace(record.AssetFilePath)) continue;
+                if (terminal && string.IsNullOrWhiteSpace(record.AssetFilePath) && record.StoryClip?.Output == null) continue;
                 Entry entry = EntryFromRecord(record);
                 if (!terminal) entry.Work = recovery;
                 _jobs[entry.Status.Id] = entry;
@@ -1251,7 +1298,7 @@ public sealed class MediaJobService
         if (new FileInfo(outputPath).Length > MaximumRecoveredArtifactBytes)
             return OutputReference(outputPath, entry.Intent);
         byte[] bytes = File.ReadAllBytes(outputPath);
-        return new MediaAsset
+        var asset = new MediaAsset
         {
             FileName = Path.GetFileName(outputPath),
             MediaType = MediaGenerationService.MediaTypeFor(outputPath),
@@ -1263,6 +1310,9 @@ public sealed class MediaJobService
             Fps = entry.Intent.Fps,
             Steps = entry.Intent.Steps
         };
+        if (entry.Intent.StoryClip != null)
+            StoryClipProvenance.RecordOutput(asset, outputPath, bytes, LocalAiPaths.ComfyOutputRoot);
+        return asset;
     }
 
     private static MediaJobProvenance? CloneProvenance(MediaJobProvenance? provenance) =>
@@ -1295,9 +1345,16 @@ public sealed class MediaJobService
             entry.Status.Error = null;
             entry.Status.ErrorCode = null;
             entry.Status.Asset = asset;
+            BindStoryOutput(entry, asset);
             entry.Status.UpdatedUtc = DateTime.UtcNow;
         }
         Persist();
+    }
+
+    private static void BindStoryOutput(Entry entry, MediaAsset asset)
+    {
+        if (entry.Intent.StoryClip is { } clip && StoryClipProvenance.TakeOutput(asset) is { } witness)
+            entry.Intent.StoryClip = clip with { Output = witness };
     }
 
     private void Fail(Entry entry, string error, string? errorCode = null, MediaAsset? asset = null)
