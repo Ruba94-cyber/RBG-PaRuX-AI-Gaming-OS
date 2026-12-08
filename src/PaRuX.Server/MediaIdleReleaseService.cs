@@ -15,7 +15,8 @@ public sealed class MediaIdleReleaseService
     internal const string JobOwnerPrefix = "media:";
     internal const string MusicJobOwner = "music-generate";
 
-    public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc);
+    public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc,
+        bool? CachedModelsReleased = null, bool? AssistantUnloaded = null);
 
     internal sealed record Hooks(
         Func<bool> GamingActive,
@@ -97,12 +98,13 @@ public sealed class MediaIdleReleaseService
 
     private bool IsCurrent(CancellationTokenSource timer) { lock (_gate) return ReferenceEquals(_timer, timer); }
 
-    private void Publish(CancellationTokenSource timer, string state, string message)
+    private void Publish(CancellationTokenSource timer, string state, string message,
+        bool? cachedModelsReleased = null, bool? assistantUnloaded = null)
     {
         lock (_gate)
         {
             if (!ReferenceEquals(_timer, timer)) return;
-            _status = new IdleReleaseStatus(state, message, _hooks.UtcNow());
+            _status = new IdleReleaseStatus(state, message, _hooks.UtcNow(), cachedModelsReleased, assistantUnloaded);
         }
         Trace.TraceInformation("Media idle release: " + state + " - " + message);
     }
@@ -138,7 +140,7 @@ public sealed class MediaIdleReleaseService
             };
             string state = freed && assistantReleased != false ? "released"
                 : freed || assistantReleased == true ? "partially-released" : "not-released";
-            Publish(timer, state, media + assistant);
+            Publish(timer, state, media + assistant, freed, assistantReleased);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

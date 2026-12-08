@@ -1,0 +1,208 @@
+#requires -Version 7.4
+[CmdletBinding()]
+param(
+    [string]$BootstrapPath,
+    [ValidateRange(-1, 15)][int]$GpuIndex = -1,
+    [switch]$ConfiguredForTest
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+function Complete-Observation([string]$state, [string]$reason, [int]$code, [hashtable]$sample = @{}) {
+    [ordered]@{
+        scenario = 'media-assistant-shared-idle-vram'
+        status = $state
+        reason = $reason
+        measured = $sample
+    } | ConvertTo-Json -Compress -Depth 4
+    exit $code
+}
+
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    Complete-Observation 'NOT RUN' 'native-windows-required' 2
+}
+if (-not $ConfiguredForTest -or -not $BootstrapPath) {
+    Write-Information 'Keep PaRuX open with its local media assistant configured. Stop other GPU jobs, keep Gaming Mode off, and rerun with the current local Core bootstrap file and -ConfiguredForTest. Wait for ARMED before starting one image job. Do not start a game, chat or another media job during observation.' -InformationAction Continue
+    Complete-Observation 'NOT RUN' 'operator-preconditions-not-acknowledged' 2
+}
+
+$client = $null
+try {
+    # Never use a proxy or follow a redirect with the private desktop credential.
+    # The operator supplies their own local Core bootstrap file; never echo it or its fields.
+    $path = [IO.Path]::GetFullPath($BootstrapPath)
+    if (-not [IO.Path]::IsPathFullyQualified($BootstrapPath) -or $path -notmatch '^[A-Za-z]:\\') {
+        Complete-Observation 'NOT RUN' 'fixed-local-bootstrap-required' 2
+    }
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($path))
+    if ($drive.DriveType -ne [IO.DriveType]::Fixed) { Complete-Observation 'NOT RUN' 'fixed-local-bootstrap-required' 2 }
+    $file = [IO.FileInfo]::new($path)
+    if (-not $file.Exists -or (([long]$file.Attributes -band 0x00441400) -ne 0)) {
+        Complete-Observation 'NOT RUN' 'fixed-local-bootstrap-required' 2
+    }
+    for ($dir = $file.Directory; $null -ne $dir; $dir = $dir.Parent) {
+        if (([long]$dir.Attributes -band 0x00441400) -ne 0) {
+            Complete-Observation 'NOT RUN' 'fixed-local-bootstrap-required' 2
+        }
+    }
+    $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        if ($stream.Length -lt 2 -or $stream.Length -gt 4096) { Complete-Observation 'NOT RUN' 'invalid-bootstrap' 2 }
+        $bytes = [byte[]]::new([int]$stream.Length)
+        $stream.ReadExactly($bytes)
+        $boot = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+    } finally { $stream.Dispose() }
+    if ([string]$boot.endpoint -cnotmatch '^http://127[.]0[.]0[.]1:[0-9]{2,5}/?$') {
+        Complete-Observation 'NOT RUN' 'invalid-local-control-endpoint' 2
+    }
+    $endpoint = [uri]$boot.endpoint
+    $token = [string]$boot.token
+    if (-not $endpoint.IsAbsoluteUri -or $endpoint.Scheme -cne 'http' -or $endpoint.DnsSafeHost -cne '127.0.0.1' -or
+        $endpoint.Port -le 0 -or $endpoint.AbsolutePath -cne '/' -or $endpoint.UserInfo -or $endpoint.Query -or
+        $endpoint.Fragment -or $token -cnotmatch '^[A-Za-z0-9._-]{16,512}$') {
+        Complete-Observation 'NOT RUN' 'invalid-local-control-endpoint' 2
+    }
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseProxy = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(5)
+    $client.MaxResponseContentBufferSize = 4096
+    $client.DefaultRequestHeaders.Add('X-PaRuX-Token', $token)
+    $route = [uri]::new($endpoint, '/api/v1/media/idle-release')
+
+    $smi = $null
+    foreach ($candidate in @((Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'), (Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'))) {
+        if ((Test-Path -LiteralPath $candidate -PathType Leaf) -and
+            (Get-AuthenticodeSignature -LiteralPath $candidate).Status -eq 'Valid') {
+            $smi = $candidate
+            break
+        }
+    }
+    if (-not $smi) { Complete-Observation 'NOT RUN' 'trusted-nvidia-query-not-available' 2 }
+
+    function Read-IdleStatus {
+        $json = $client.GetStringAsync($route).GetAwaiter().GetResult() | ConvertFrom-Json
+        if ($json.state -cnotin @('idle', 'busy', 'armed', 'released', 'partially-released', 'not-released', 'skipped', 'failed') -or
+            ($null -ne $json.assistantUnloaded -and $json.assistantUnloaded -isnot [bool]) -or
+            ($null -ne $json.cachedModelsReleased -and $json.cachedModelsReleased -isnot [bool])) {
+            throw 'Unexpected idle status schema.'
+        }
+        return $json
+    }
+    function Read-Vram {
+        $start = [Diagnostics.ProcessStartInfo]::new($smi)
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $start.ArgumentList.Add('--query-gpu=index,uuid,memory.used,memory.total')
+        $start.ArgumentList.Add('--format=csv,noheader,nounits')
+        $process = [Diagnostics.Process]::Start($start)
+        try {
+            $read = $process.StandardOutput.ReadToEndAsync()
+            $err = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(4000)) {
+                # Terminate only the read-only helper launched by this script.
+                $process.Kill()
+                throw 'NVIDIA query timed out.'
+            }
+            if ($process.ExitCode -ne 0 -or $err.GetAwaiter().GetResult().Length -gt 4096) {
+                throw 'NVIDIA query failed.'
+            }
+            $output = $read.GetAwaiter().GetResult()
+            if ($output.Length -gt 4096) { throw 'Unexpected NVIDIA response.' }
+        } finally { $process.Dispose() }
+        $eligible = @()
+        foreach ($line in ($output -split '\r?\n' | Where-Object { $_.Trim() })) {
+            if ($line -notmatch '^\s*(\d{1,2})\s*,\s*(GPU-[a-fA-F0-9-]{36})\s*,\s*(\d{1,6})\s*,\s*(\d{1,6})\s*$') {
+                throw 'Invalid GPU measurement.'
+            }
+            if ($GpuIndex -ge 0 -and [int]$Matches[1] -ne $GpuIndex) { continue }
+            $used, $total = [int]$Matches[3], [int]$Matches[4]
+            if ($used -lt 0 -or $total -le 0 -or $used -gt $total) { throw 'Invalid GPU measurement.' }
+            $eligible += @{ identity = $Matches[2]; used = $used; total = $total }
+        }
+        if ($eligible.Count -ne 1) { throw 'A unique NVIDIA adapter is required.' }
+        return $eligible[0]
+    }
+
+    $baseline = @(for ($i = 0; $i -lt 5; $i++) {
+        $snapshot = Read-IdleStatus
+        if ($snapshot.state -cin @('busy', 'armed')) { Complete-Observation 'NOT RUN' 'media-already-active' 2 }
+        Read-Vram
+        if ($i -lt 4) { Start-Sleep -Seconds 2 }
+    })
+    $device = $baseline[0].identity
+    $total = $baseline[0].total
+    if (@($baseline | Where-Object { $_.identity -cne $device -or $_.total -ne $total }).Count -ne 0) {
+        Complete-Observation 'NOT RUN' 'adapter-changed-during-baseline' 2
+    }
+    $ordered = @($baseline | ForEach-Object { $_.used } | Sort-Object)
+    if (($ordered[-1] - $ordered[0]) -gt 128) { Complete-Observation 'NOT RUN' 'unstable-vram-baseline' 2 }
+    $base = [int]$ordered[2]
+    $peak = $base
+    Write-Information 'ARMED. Start one local image job through PaRuX now, then leave PaRuX and the GPU idle.' -InformationAction Continue
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $busyAt = $null
+    $armedAt = $null
+    $armedStamp = $null
+    while ($clock.Elapsed.TotalSeconds -lt 1250) {
+        $seconds = $clock.Elapsed.TotalSeconds
+        $state = Read-IdleStatus
+        $gpu = Read-Vram
+        if ($gpu.identity -cne $device -or $gpu.total -ne $total) {
+            Complete-Observation 'NOT RUN' 'adapter-changed' 2
+        }
+        $peak = [Math]::Max($peak, $gpu.used)
+        if ($state.state -ceq 'busy') {
+            if ($null -ne $armedAt) { Complete-Observation 'NOT RUN' 'another-media-job-started' 2 }
+            if ($null -eq $busyAt) { $busyAt = $seconds }
+        } elseif ($state.state -ceq 'armed' -and $null -ne $busyAt) {
+            if ($null -eq $armedAt) {
+                $armedAt = $seconds
+                $armedStamp = $state.atUtc
+            } elseif ($state.atUtc -ne $armedStamp) {
+                Complete-Observation 'NOT RUN' 'idle-window-replaced' 2
+            }
+        } elseif ($null -ne $armedAt) {
+            if ($state.state -cin @('failed', 'not-released', 'partially-released', 'released')) { break }
+            Complete-Observation 'NOT RUN' 'release-not-observed' 2
+        }
+        if (($null -eq $busyAt -and $seconds -gt 180) -or
+            ($null -ne $busyAt -and $null -eq $armedAt -and ($seconds - $busyAt) -gt 360) -or
+            ($null -ne $armedAt -and ($seconds - $armedAt) -gt 720)) {
+            Complete-Observation 'NOT RUN' 'phase-timeout' 2
+        }
+        Start-Sleep -Seconds 2
+    }
+    if ($null -eq $armedAt -or $state.state -cnotin @('failed', 'not-released', 'partially-released', 'released')) {
+        Complete-Observation 'NOT RUN' 'release-not-observed' 2
+    }
+    $elapsed = [int][Math]::Floor($seconds - $armedAt)
+    $sample = @{ baselineMib = $base; peakMib = $peak; observedIdleSeconds = $elapsed }
+    if ($state.assistantUnloaded -eq $false -or $state.cachedModelsReleased -eq $false -or $state.state -ceq 'failed') {
+        Complete-Observation 'FAIL' 'core-did-not-confirm-both-releases' 1 $sample
+    }
+    if ($state.assistantUnloaded -ne $true -or $state.cachedModelsReleased -ne $true -or ($peak - $base) -lt 384) {
+        Complete-Observation 'NOT RUN' 'no-provable-resident-assistant-and-vram-rise' 2 $sample
+    }
+    if ($elapsed -lt 590) { Complete-Observation 'FAIL' 'release-observed-before-shared-timeout' 1 $sample }
+    $releasedStamp = $state.atUtc
+    $after = @(for ($i = 0; $i -lt 3; $i++) {
+        $state = Read-IdleStatus
+        $gpu = Read-Vram
+        if ($state.state -cne 'released' -or $state.atUtc -ne $releasedStamp -or $gpu.identity -cne $device -or $gpu.total -ne $total) {
+            Complete-Observation 'NOT RUN' 'post-release-observation-interrupted' 2 $sample
+        }
+        $gpu.used
+        if ($i -lt 2) { Start-Sleep -Seconds 2 }
+    })
+    $sample['postReleaseMaxMib'] = [int]($after | Measure-Object -Maximum).Maximum
+    if ($sample.postReleaseMaxMib -gt ($base + 256)) { Complete-Observation 'FAIL' 'vram-did-not-return-to-baseline-tolerance' 1 $sample }
+    Complete-Observation 'PASS' 'shared-release-and-baseline-vram-observed' 0 $sample
+} catch {
+    Complete-Observation 'NOT RUN' 'observation-unavailable' 2
+} finally {
+    if ($null -ne $client) { $client.Dispose() }
+}

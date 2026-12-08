@@ -242,6 +242,7 @@ DENY GET /api/v1/media/comfy-workflows/{id}
 DENY GET /api/v1/media/companions
 DENY GET /api/v1/media/discovery
 DENY GET /api/v1/media/discovery/search
+DENY GET /api/v1/media/idle-release
 DENY GET /api/v1/media/gguf-node
 DENY GET /api/v1/media/lane
 DENY GET /api/v1/media/loras

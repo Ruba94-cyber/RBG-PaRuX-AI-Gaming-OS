@@ -56,7 +56,10 @@ public sealed class MediaIdleReleaseServiceTests
         await rig.Service.WhenIdleForTests();
 
         Assert.Equal(1, rig.FreeCalls);
-        Assert.Equal("released", rig.Service.Snapshot().State);
+        MediaIdleReleaseService.IdleReleaseStatus observation = rig.Service.Snapshot();
+        Assert.Equal("released", observation.State);
+        Assert.True(observation.CachedModelsReleased);
+        Assert.Null(observation.AssistantUnloaded); // nothing was resident: not proof of an unload
         Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
     }
 
@@ -69,6 +72,8 @@ public sealed class MediaIdleReleaseServiceTests
 
         MediaExecutionCoordinator.Lease second = await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None);
         Assert.Equal("busy", rig.Service.Snapshot().State);
+        Assert.Null(rig.Service.Snapshot().CachedModelsReleased);
+        Assert.Null(rig.Service.Snapshot().AssistantUnloaded);
         first.TrySetResult(); // the superseded timer must not free even if its delay had completed
         await rig.Service.WhenIdleForTests();
         Assert.Equal(0, rig.FreeCalls);
@@ -96,6 +101,8 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal(1, rig.FreeCalls);
         Assert.Equal(1, rig.AssistantCalls);
         Assert.Equal(state, rig.Service.Snapshot().State);
+        Assert.Equal(cache, rig.Service.Snapshot().CachedModelsReleased);
+        Assert.Equal(assistant, rig.Service.Snapshot().AssistantUnloaded);
         Assert.Contains(assistant ? "assistant was unloaded" : "assistant could not be safely unloaded",
             rig.Service.Snapshot().Message);
     }
@@ -112,6 +119,8 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal(0, rig.FreeCalls);
         Assert.Equal(0, rig.AssistantCalls);
         Assert.Equal("skipped", rig.Service.Snapshot().State);
+        Assert.Null(rig.Service.Snapshot().CachedModelsReleased);
+        Assert.Null(rig.Service.Snapshot().AssistantUnloaded);
     }
 
     [Fact]

@@ -30,6 +30,25 @@ public sealed class MediaCheckpointsTests : IClassFixture<ApiSecurityTests.PaRuX
     }
 
     [Fact]
+    public async Task Idle_release_observation_is_owner_only_read_only_and_not_cacheable()
+    {
+        using HttpClient client = _factory.CreateClient();
+        const string route = "/api/v1/media/idle-release";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(route)).StatusCode);
+
+        ServerState state = _factory.Services.GetRequiredService<ServerState>();
+        client.DefaultRequestHeaders.Add("X-PaRuX-Token", state.Token);
+        var idle = _factory.Services.GetRequiredService<MediaIdleReleaseService>();
+        var before = idle.Snapshot();
+        using HttpResponseMessage response = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+        Assert.Equal(before,
+            await response.Content.ReadFromJsonAsync<MediaIdleReleaseService.IdleReleaseStatus>());
+        Assert.Equal(before, idle.Snapshot());
+    }
+
+    [Fact]
     public async Task Get_checkpoints_endpoint_returns_image_video_and_edit()
     {
         using HttpClient client = _factory.CreateClient();

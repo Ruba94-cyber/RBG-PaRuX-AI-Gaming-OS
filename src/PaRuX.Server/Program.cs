@@ -1146,6 +1146,12 @@ app.MapPost("/api/v1/images/generations", async (
 // response is the current honest state (starting / warm / skipped / failed / cancelled). Gaming Mode and a busy GPU refuse.
 _ = app.Services.GetRequiredService<MediaPrewarmService>(); // eager: it listens for the end of a media burst
 _ = app.Services.GetRequiredService<MediaIdleReleaseService>(); // eager: it listens for the end of every media job
+// Observation for native owner validation; reading never arms, resets or starts the timer.
+app.MapGet("/api/v1/media/idle-release", (MediaIdleReleaseService idle, HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(idle.Snapshot());
+}).RequireDesktopOwner();
 // A running media job is user activity: idle-time tuning must not start beside it, and one already running is cancelled.
 app.Services.GetRequiredService<GenerationActivityTracker>().ObserveMediaJobs(MediaExecutionCoordinator.Current);
 app.MapPost("/api/v1/media/prewarm", (MediaPrewarmService prewarm, string? reason) =>

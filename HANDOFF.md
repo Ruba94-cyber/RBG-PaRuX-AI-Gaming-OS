@@ -1,3 +1,9 @@
+## 2026-12-08 — Observe the real shared media assistant idle timeout without launching workloads
+
+- This commit (base `e40adcb`) exposes an owner-only, non-cacheable snapshot of the existing timer, separating ComfyUI acknowledgement, actual assistant unload, and no resident assistant. Polling does not arm, reset or change the timer.
+- The passive Windows script uses only the local Core control endpoint and an installed trusted NVIDIA query. It does not start PaRuX, model inference, games, or change settings. Operator starts one image job after ARMED. PASS requires a stable adapter and baseline, an observed busy/armed cycle, both affirmative unload results, a measured VRAM rise, and a stable post-release result within the 256 MiB baseline tolerance. The sample is device-wide VRAM, not per-process attribution; the operator excludes other GPU work. It prints no credentials, paths, or adapter identifiers.
+- Linux Release xUnit: 50 passed, 0 failed, 0 skipped. The PowerShell script parsed; execution on Linux returned NOT RUN and exit 2. Physical Windows/NVIDIA and Chat restoring the normal model on demand remain NOT RUN.
+
 ## 2026-12-08 — Do not substitute a different installed checkpoint after a download
 
 - This commit (base `bd610f3`) checks existing same-name, equal-size installed media bytes against the exact completed transfer before reusing that destination. A conflicting or unverified destination is not reported as the downloaded path or submitted for tuning; both files are preserved, and the transfer reports the installation conflict.
