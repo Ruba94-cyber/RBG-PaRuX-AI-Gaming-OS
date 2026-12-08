@@ -371,6 +371,54 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.Equal(boat, Assert.Single(ChatCharacterReferencePolicy.ReadStoryboard(reopened)!.Scenes).Id);
     }
 
+    [Theory]
+    [InlineData("Move storyboard scene 2 to position 1.", true)]
+    [InlineData("Sposta la scena 2 dello storyboard in posizione 1", true)]
+    [InlineData("Move storyboard scene 2 to position 1?", false)]
+    [InlineData("Do not move storyboard scene 2 to position 1", false)]
+    [InlineData("Move storyboard scene 0 to position 1", false)]
+    [InlineData("Sposta la scena 2 dello storyboard in posizione 13", false)]
+    public void Scene_move_requires_an_exact_command_and_current_chat_pin(string input, bool accepted)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: true);
+        Assert.Equal(accepted ? ChatCharacterReferencePolicy.Story : null, route.Action);
+        Assert.Null(ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: false).Action);
+        if (!accepted) return;
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal("move", command.Operation);
+        Assert.Equal(2, command.Number);
+        Assert.Equal(1, command.Destination);
+    }
+
+    [Fact]
+    public void Scoped_move_ignores_stale_scope_and_preserves_scene_revisions_after_reopening()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        AddStoryRecord(chat, "story-start", "The lighthouse");
+        string pier = AddStoryRecord(chat, "story-scene", "Pier | On the pier | Run").MessageId!;
+        string boat = AddStoryRecord(chat, "story-scene", "Boat | On the boat | Row").MessageId!;
+        ChatAttachment boatImage = CreateImage();
+        AddStoryRender(chat, pin, digest, boat, boatImage, "boat");
+
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var move = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryMove, "1");
+        move.CharacterStorySceneId = boat;
+        move.CharacterStoryScopeId = Guid.NewGuid().ToString("N");
+        Assert.True(ChatCharacterReferencePolicy.MatchesRenderStoryboard(chat, board));
+
+        move.CharacterStoryScopeId = board.ScopeId;
+        Conversation reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var reordered = ChatCharacterReferencePolicy.ReadStoryboard(reopened)!;
+        Assert.Equal(new[] { boat, pier }, reordered.Scenes.Select(scene => scene.Id));
+        Assert.Equal(boat, reordered.Scenes[0].RevisionId);
+        Assert.Equal(boatImage.Id, ChatCharacterReferencePolicy.ChooseVideoStill(reopened, Limit, boat).Still?.Id);
+        Assert.False(ChatCharacterReferencePolicy.MatchesRenderStoryboard(reopened, board));
+        Assert.DoesNotContain(ConversationBranching.Duplicate(reopened).Messages, ChatCharacterReferencePolicy.IsStoryTurn);
+    }
+
     [Fact]
     public void Storyboard_reopens_in_order_only_in_the_current_chat_and_pin_epoch()
     {

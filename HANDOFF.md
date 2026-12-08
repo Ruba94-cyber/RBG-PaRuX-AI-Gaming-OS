@@ -1,3 +1,12 @@
+## 2026-12-08 — Reorder storyboard scenes from normal Chat
+
+- An exact English or Italian request, or `/character story move N M`, reorders the current pinned
+  board by stable scene ID and scope. No media or scene revision changes; out-of-range moves, invalid
+  board identifiers and active scene jobs do not write a move. Legacy saved move records still play back.
+- Linux Release xUnit: 230 distinct passes, zero failures, including 7 plan contracts, 7 new cases
+  and the opt-in synthetic FFmpeg/ffprobe montage. C# syntax for the changed Desktop dispatch also
+  passed. The native Windows Chat command, active-job refusal in the UI and RTX montage remain NOT RUN.
+
 ## 2026-12-08 — Preserve untouched line endings during selective code review
 
 - A selective review refuses source files that mix LF and CRLF or contain an unsupported lone CR. The

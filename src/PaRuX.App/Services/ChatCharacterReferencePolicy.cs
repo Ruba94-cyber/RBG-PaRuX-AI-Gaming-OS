@@ -76,6 +76,10 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:remove scene ([0-9]{1,2}) from the storyboard|rimuovi la scena ([0-9]{1,2}) dallo storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex MoveSceneFollowUp = new(
+        @"^(?:move storyboard scene (?<source>[0-9]{1,2}) to position (?<destination>[0-9]{1,2})|sposta la scena (?<source>[0-9]{1,2}) dello storyboard in posizione (?<destination>[0-9]{1,2}))$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static string? TryExplicitStoryFollowUp(string text)
     {
         if (text.Length > 96) return null;
@@ -84,6 +88,10 @@ internal static class ChatCharacterReferencePolicy
         if (removal.Success && TrySceneNumber(removal.Groups[1].Success ? removal.Groups[1].Value : removal.Groups[2].Value,
                 out int scene))
             return "remove " + scene.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Match movement = MoveSceneFollowUp.Match(text);
+        if (movement.Success && TrySceneNumber(movement.Groups["source"].Value, out int source)
+            && TrySceneNumber(movement.Groups["destination"].Value, out int destination))
+            return FormattableString.Invariant($"move {source} {destination}");
         return text.ToLowerInvariant() switch
         {
             "show the character storyboard" or "mostra lo storyboard del personaggio" => "show",
@@ -249,7 +257,10 @@ internal static class ChatCharacterReferencePolicy
             }
 
             Scene current = scenes[index];
-            if (message.CharacterReferenceAction == StoryMove && TrySceneNumber(message.Content, out int destination)
+            // Legacy move records did not store their scope. New moves must match the current board.
+            if (message.CharacterReferenceAction == StoryMove
+                && (message.CharacterStoryScopeId == null || (scopeId != null && message.CharacterStoryScopeId == scopeId))
+                && TrySceneNumber(message.Content, out int destination)
                 && destination <= scenes.Count && destination != index + 1)
             {
                 scenes.RemoveAt(index);
