@@ -227,10 +227,15 @@ internal static class MediaOptimizationRun
     private static readonly object Gate = new();
     private static CancellationTokenSource? _current;
 
-    internal static CancellationTokenSource Start(ComfyMediaOptimizer optimizer, bool force, bool verifyInputs = false)
+    internal static bool TryStart(ComfyMediaOptimizer optimizer, bool force, bool verifyInputs = false)
     {
-        var cts = new CancellationTokenSource();
-        lock (Gate) { _current?.Cancel(); _current = cts; }
+        CancellationTokenSource cts;
+        lock (Gate)
+        {
+            if (_current is not null) return false;
+            cts = new CancellationTokenSource();
+            _current = cts;
+        }
         _ = Task.Run(async () =>
         {
             try { await optimizer.RunAsync(force, cts.Token, verifyInputs).ConfigureAwait(false); }
@@ -238,7 +243,7 @@ internal static class MediaOptimizationRun
             catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Trace.TraceWarning("Media optimisation failed: " + ex.Message); }
             finally { lock (Gate) { if (ReferenceEquals(_current, cts)) _current = null; } cts.Dispose(); }
         });
-        return cts;
+        return true;
     }
 
     internal static bool Cancel()
@@ -349,7 +354,8 @@ internal static class AutoMaintenanceEndpoints
             ComfyMediaOptimizer? optimizer = service.MediaOptimizer;
             if (optimizer is null) return Results.NotFound(new { error = "Media optimisation is unavailable." });
             if (optimizer.Status.Phase is "inspecting" or "racing") return Results.Conflict(optimizer.Status);
-            _ = MediaOptimizationRun.Start(optimizer, force == true, verifyInputs == true);
+            if (!MediaOptimizationRun.TryStart(optimizer, force == true, verifyInputs == true))
+                return Results.Conflict(optimizer.Status);
             return Results.Accepted("/api/v1/media/optimize", optimizer.Status);
         }).RequireDesktopOwner();
 

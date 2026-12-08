@@ -1,3 +1,8 @@
+## 2026-12-08 — Keep the last media calibration result visible
+
+- The status survives worker cleanup, including the confirmation of a saved input digest receipt. The Settings summary reports the current inspection step. A concurrent request does not replace active progress, and a duplicate manual submission is refused instead of cancelling the original job.
+- Linux Release xUnit: 125 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Native Windows Settings polling and live cancellation remain NOT RUN.
+
 ## 2026-12-08 — Record exact local input file receipts on explicit ComfyUI calibrations
 
 - An unchecked-by-default option in Settings applies only to the next manual run. It records full SHA-256 and length by role for the selected checkpoint and companions and a separate graph digest, keeping read-only handles through calibration. Reads are bounded by byte/time limits; busy, cancelled, unsafe or unverifiable inputs do not produce a result. Automatic tuning does not read full files. The receipt is path-free and does not claim that a native runtime opened those exact bytes or make results eligible for cross-model ranking.

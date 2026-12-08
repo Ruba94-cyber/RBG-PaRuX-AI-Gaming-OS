@@ -237,6 +237,58 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         Assert.Equal(1, h.InputCaptures);
         Assert.Equal(3, verified.InputReceipt!.Files.Count);
         Assert.Equal(verified.InputReceipt.GraphSha256, store.Find(h.Snapshot.Fingerprint)!.InputReceipt!.GraphSha256);
+        Assert.Equal("done", opt.Status.Phase);
+        Assert.Contains("SHA-256 receipt saved", opt.Status.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_competing_request_cannot_erase_the_active_or_finished_calibration_status()
+    {
+        FakeHarness h = Scripted();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var proceed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.OnRun = _ => { entered.TrySetResult(); return proceed.Task; };
+        var (opt, _, _) = Make(h);
+        Task<ComfyOptimizationRecord> original = opt.RunAsync(true, default);
+
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("racing", opt.Status.Phase);
+            Assert.Equal("deferred", (await opt.RunAsync(true, default)).Outcome);
+            Assert.Equal("racing", opt.Status.Phase);
+        }
+        finally { proceed.TrySetResult(); }
+
+        ComfyOptimizationRecord result = await original.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("done", opt.Status.Phase);
+        Assert.Equal(result.Summary, opt.Status.Message);
+    }
+
+    [Fact]
+    public async Task A_second_manual_submission_does_not_cancel_the_running_job()
+    {
+        FakeHarness h = Scripted();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var proceed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.OnRun = _ => { entered.TrySetResult(); return proceed.Task; };
+        var store = new ComfyOptimizationStore(_dir);
+        var history = new LocalBenchmarkHistoryStore(_dir);
+        var opt = new ComfyMediaOptimizer(h, store, history, () => _now,
+            onFinished: () => { finished.TrySetResult(); return Task.CompletedTask; });
+
+        Assert.True(MediaOptimizationRun.TryStart(opt, force: true));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(MediaOptimizationRun.TryStart(opt, force: true));
+        }
+        finally { proceed.TrySetResult(); }
+
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("done", opt.Status.Phase);
+        Assert.NotEmpty(store.List());
     }
 
     [Fact]

@@ -569,7 +569,7 @@ internal sealed class ComfyMediaOptimizer
     private async Task<ComfyOptimizationRecord> RunCoreAsync(bool force, CancellationToken ct, bool verifyInputs)
     {
         if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false))
-            return Finish(new ComfyOptimizationRecord { Outcome = "deferred", Summary = "Another media optimisation is already running." }, persist: false);
+            return new ComfyOptimizationRecord { Outcome = "deferred", Summary = "Another media optimisation is already running.", CompletedUtc = _now() };
         DateTime started = _now();
         bool touchedGpu = false;
         try
@@ -739,7 +739,8 @@ internal sealed class ComfyMediaOptimizer
         }
         finally
         {
-            SetStatus(Status.Phase == "cancelled" ? "cancelled" : "idle", Status.Message);
+            if (Status.Phase is not ("done" or "cancelled"))
+                SetStatus("idle", Status.Message);
             try { if (touchedGpu && _onFinished is { } done) await done().ConfigureAwait(false); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { }
             _gate.Release();

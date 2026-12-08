@@ -60,7 +60,7 @@ namespace PaRuX.Services
         /// <summary>One honest line for the media-engine optimisation state (never a performance claim without a local measurement).</summary>
         public static string SummarizeMediaOptimization(MediaOptimizationStatusDto? s) => s?.Phase switch
         {
-            "inspecting" => "Optimizing the media engine: reading this PC...",
+            "inspecting" => s.Message ?? "Optimizing the media engine: reading this PC...",
             "racing" => $"Optimizing the media engine: measuring option {s.CandidateIndex} of {s.CandidateCount}. {s.Message}",
             "done" or "cancelled" => s.Message ?? string.Empty,
             _ => "The media engine uses its default settings until you optimize it for this PC."
