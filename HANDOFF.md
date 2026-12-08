@@ -1,3 +1,14 @@
+## 2026-12-08 — Preserve final usage from an external local provider
+
+- Opted-in loopback vLLM requests ask for the provider's final usage in both shared chat payloads; other
+  compatible providers are not sent an extra option. Chat forwards only validated numeric counts from one
+  usage-only frame and only after normal completion. Missing, malformed or repeated usage stays unknown.
+- The external route uses the bounded SSE reader and refuses an unterminated final frame instead of treating
+  a clipped completion marker as proof that the answer finished.
+- The usage is provider-reported, not an estimate, a preflight guarantee, or new tool/MCP support. See the
+  [vLLM usage contract](https://docs.vllm.ai/en/latest/features/per_request_metrics/).
+- Linux Release xUnit: 160 passed, zero failed or skipped; all 7 plan contracts and 9 new provider cases passed after rebuilding the bounded-reader change. Native vLLM generation and Windows Chat display remain NOT RUN.
+
 ## 2026-12-08 — Preserve the incremental index integrity contract after helper extraction
 
 - The September regression no longer expects an inline hash lambda removed by an earlier change. It verifies

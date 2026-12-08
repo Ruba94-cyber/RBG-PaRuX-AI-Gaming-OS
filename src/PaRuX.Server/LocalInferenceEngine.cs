@@ -79,7 +79,12 @@ public sealed record LocalInferenceRequest(
     bool EnableThinking = true,
     LocalStructuredOutputRequest? StructuredOutput = null);
 
-public sealed record LocalInferenceChunk(string? Content, string? Reasoning, bool Completed, string? Error = null);
+public sealed record LocalInferenceChunk(string? Content, string? Reasoning, bool Completed, string? Error = null)
+{
+    internal ExternalChatTokenUsage? ExternalUsage { get; init; }
+}
+
+internal sealed record ExternalChatTokenUsage(int Prompt, int Completion);
 
 /// <summary>
 /// Optional exact prompt-pricing boundary for direct engines. Implementations must apply the same

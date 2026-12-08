@@ -554,6 +554,10 @@ public sealed class OpenAiCompatibleProviderService
         foreach ((string role, string content) in request.Messages)
             messages.Add(new JsonObject { ["role"] = role, ["content"] = content });
         var payload = new JsonObject { ["model"] = target.Model, ["messages"] = messages, ["stream"] = true };
+        // The owner opted in to vLLM accounting on this literal-loopback route.
+        // A generic compatible server may not support stream_options.
+        if (target.VllmRenderConsent is not null)
+            payload["stream_options"] = new JsonObject { ["include_usage"] = true };
         if (request.MaxOutputTokens > 0) payload["max_tokens"] = request.MaxOutputTokens;
         if (!double.IsNaN(request.Temperature)) payload["temperature"] = request.Temperature;
         return payload;
@@ -634,23 +638,31 @@ public sealed class OpenAiCompatibleProviderService
             }
 
             using var reader = new StreamReader(body, Encoding.UTF8);
+            var bounded = new BoundedSseLineReader(reader);
             int total = 0;
             bool finished = false;
+            bool usageSeen = false;
+            ExternalChatTokenUsage? usage = null;
             while (true)
             {
-                string? line;
+                BoundedSseLineReader.SseLine? frame;
                 string? readError = null;
-                try { line = await reader.ReadLineAsync(idle.Token).ConfigureAwait(false); }
+                try { frame = await bounded.ReadFramedLineAsync(idle.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
-                    line = null;
+                    frame = null;
                     readError = gaming.Triggered
                         ? GamingStopped
                         : target.DisplayName + " stopped answering (no data for " + (int)IdleTimeout.TotalSeconds + " seconds).";
                 }
+                catch (SseLineTooLongException)
+                {
+                    frame = null;
+                    readError = "The local server returned an answer frame larger than PaRuX accepts.";
+                }
                 catch (IOException)
                 {
-                    line = null;
+                    frame = null;
                     readError = "The connection to " + target.DisplayName + " was lost while answering.";
                 }
                 if (readError != null)
@@ -658,7 +670,14 @@ public sealed class OpenAiCompatibleProviderService
                     yield return new LocalInferenceChunk(null, null, false, readError);
                     yield break;
                 }
-                if (line == null) break;
+                if (frame is not { } completeFrame) break;
+                string line = completeFrame.Text;
+                if (!completeFrame.IsTerminated)
+                {
+                    // EOF is not a delimiter for a partly received data frame or DONE marker.
+                    if (!string.IsNullOrWhiteSpace(line)) finished = false;
+                    break;
+                }
                 idle.CancelAfter(IdleTimeout);
 
                 if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
@@ -666,12 +685,12 @@ public sealed class OpenAiCompatibleProviderService
                 if (data.Length == 0) continue;
                 if (data == "[DONE]")
                 {
-                    yield return new LocalInferenceChunk(null, null, true);
+                    yield return new LocalInferenceChunk(null, null, true) { ExternalUsage = usage };
                     yield break;
                 }
 
                 JsonNode? node;
-                try { node = JsonNode.Parse(data); }
+                try { node = JsonNode.Parse(data, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }); }
                 catch (JsonException) { continue; }
                 if (node is not JsonObject chunk) continue;
 
@@ -679,6 +698,14 @@ public sealed class OpenAiCompatibleProviderService
                 {
                     yield return new LocalInferenceChunk(null, null, false, target.DisplayName + " reported an error while answering.");
                     yield break;
+                }
+
+                if (chunk["choices"] is JsonArray { Count: 0 } && chunk.ContainsKey("usage"))
+                {
+                    // A usage-only terminal frame is advisory until normal completion.
+                    // Ambiguous repeated or malformed reports must not become exact counts.
+                    usage = usageSeen ? null : ReadFinalUsage(data);
+                    usageSeen = true;
                 }
 
                 JsonNode? choice = chunk["choices"] is JsonArray choices && choices.Count > 0 ? choices[0] : null;
@@ -702,8 +729,35 @@ public sealed class OpenAiCompatibleProviderService
             // Some servers close the stream after the last chunk without "[DONE]". That is complete only when a
             // finish reason was seen; otherwise the answer was cut off and must not be shown as finished.
             yield return finished
-                ? new LocalInferenceChunk(null, null, true)
+                ? new LocalInferenceChunk(null, null, true) { ExternalUsage = usage }
                 : new LocalInferenceChunk(null, null, false, target.DisplayName + " ended the answer before finishing it.");
+        }
+    }
+
+    private static ExternalChatTokenUsage? ReadFinalUsage(string data)
+    {
+        if (data.Length > 4096) return null;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(data, new JsonDocumentOptions
+            { MaxDepth = 12, AllowDuplicateProperties = false });
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("usage", out var usage)
+                || usage.ValueKind != JsonValueKind.Object
+                || !Count(usage, "prompt_tokens", out int prompt) || prompt == 0
+                || !Count(usage, "completion_tokens", out int completion)
+                || !Count(usage, "total_tokens", out int total)
+                || (long)prompt + completion != total) return null;
+
+            return new(prompt, completion);
+        }
+        catch (JsonException) { return null; }
+
+        static bool Count(JsonElement usage, string name, out int value)
+        {
+            value = 0;
+            return usage.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.Number
+                && property.TryGetInt32(out value) && value >= 0;
         }
     }
 

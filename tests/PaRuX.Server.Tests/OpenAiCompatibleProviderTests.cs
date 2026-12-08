@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using PaRuX.Contracts;
 using PaRuX.Server;
@@ -113,6 +114,7 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
         Assert.Equal(1, generations);
         Assert.NotNull(rendered);
         Assert.Equal(rendered, generated);
+        Assert.True(JsonNode.Parse(generated!)!["stream_options"]!["include_usage"]!.GetValue<bool>());
     }
 
     [Fact]
@@ -536,6 +538,76 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
             LocalInferenceChatBridge.BuildExternalProviderRequest(chat, target.Model),
             http.Response, ct);
         return (Encoding.UTF8.GetString(buffer.ToArray()), result, body, auth);
+    }
+
+    private const string UsageFrame = """data: {"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":3,"total_tokens":27,"provider_debug":"unused"}}""";
+
+    [Fact]
+    public async Task Provider_usage_is_forwarded_as_numeric_fields_only_before_completion()
+    {
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), UsageFrame, "data: [DONE]"));
+        Assert.True(run.Result.Completed);
+        int usage = run.Sse.IndexOf("\"prompt_tokens\":24", StringComparison.Ordinal);
+        Assert.True(usage >= 0);
+        Assert.True(usage < run.Sse.IndexOf("data: [DONE]", StringComparison.Ordinal));
+        Assert.Contains("\"completion_tokens\":3", run.Sse);
+        Assert.DoesNotContain("provider_debug", run.Sse);
+        Assert.DoesNotContain("stream_options", run.RequestBody);
+
+        string accounting = Assert.Single(run.Sse.Split('\n').Where(line => line.Contains("prompt_tokens", StringComparison.Ordinal)));
+        var parsed = PaRuX.Intelligence.ChatTokenUsageParser.TryParse(accounting["data: ".Length..]);
+        Assert.NotNull(parsed);
+        Assert.Equal(24, parsed.PromptTokens);
+        Assert.Equal(3, parsed.CompletionTokens);
+    }
+
+    [Theory]
+    [InlineData("""data: {"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":3,"total_tokens":26}}""")]
+    [InlineData("""data: {"choices":[],"usage":{"prompt_tokens":24,"prompt_tokens":25,"completion_tokens":3,"total_tokens":27}}""")]
+    [InlineData("""data: {"choices":[],"usage":{"prompt_tokens":"24","completion_tokens":3,"total_tokens":27}}""")]
+    [InlineData("""data: {"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":-1,"total_tokens":23}}""")]
+    public async Task Malformed_report_is_not_forwarded_and_does_not_spoil_chat(string badUsage)
+    {
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), badUsage, "data: [DONE]"));
+        Assert.True(run.Result.Completed);
+        Assert.Contains("Answer", run.Sse);
+        Assert.DoesNotContain("prompt_tokens", run.Sse);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Incomplete_or_ambiguous_usage_never_reaches_the_client(bool completeWithDuplicate)
+    {
+        var run = await RunChat(ctx => completeWithDuplicate
+            ? Sse(ctx, Chunk("content", "Answer"), UsageFrame, UsageFrame, "data: [DONE]")
+            : Sse(ctx, Chunk("content", "Answer"), UsageFrame));
+        Assert.Equal(completeWithDuplicate, run.Result.Completed);
+        Assert.DoesNotContain("prompt_tokens", run.Sse);
+    }
+
+    [Fact]
+    public async Task Unterminated_done_does_not_confirm_provider_usage()
+    {
+        var run = await RunChat(async ctx =>
+        {
+            ctx.Response.ContentType = "text/event-stream";
+            string text = Chunk("content", "Answer") + "\n\n" + UsageFrame + "\n\ndata: [DONE]";
+            await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(text));
+            ctx.Response.Close();
+        });
+        Assert.False(run.Result.Completed);
+        Assert.DoesNotContain("prompt_tokens", run.Sse);
+    }
+
+    [Fact]
+    public async Task An_oversized_external_frame_stops_with_a_bounded_error_and_no_usage()
+    {
+        string longComment = ": " + new string('x', BoundedSseLineReader.MaximumLineCharacters);
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), UsageFrame, longComment, "data: [DONE]"));
+        Assert.False(run.Result.Completed);
+        Assert.Contains("frame larger than PaRuX accepts", run.Sse);
+        Assert.DoesNotContain("prompt_tokens", run.Sse);
     }
 
     [Fact]
