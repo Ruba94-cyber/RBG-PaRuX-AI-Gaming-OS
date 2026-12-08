@@ -62,6 +62,7 @@ namespace PaRuX.Services
             "popular" => "Popular",
             "new" => "New",
             "recently_updated" or "updated" => "Recently updated",
+            "trending" => UiText.Pick("Trending", "Di tendenza"),
             _ => null
         };
 
@@ -172,7 +173,7 @@ namespace PaRuX.Services
         }
     }
 
-    public enum ModelCohortFilter { All, Popular, New, Updated }
+    public enum ModelCohortFilter { All, Popular, New, Updated, Trending }
 
     /// <summary>Pure cohort filter for the Candidates list (discovery provenance only, never quality).</summary>
     public static class ModelCohortFilterPresenter
@@ -184,19 +185,22 @@ namespace PaRuX.Services
             ModelCohortFilter.Popular => "Popular",
             ModelCohortFilter.New => "New",
             ModelCohortFilter.Updated => "Updated",
+            ModelCohortFilter.Trending => ModelSuggestionPresenter.CohortLabel("trending")!,
             _ => "All"
         };
 
         public static bool Matches(ModelCohortFilter filter, IEnumerable<string>? cohorts)
         {
             if (filter == ModelCohortFilter.All) return true;
-            string wanted = filter switch
+            string? wanted = filter switch
             {
                 ModelCohortFilter.Popular => "popular",
                 ModelCohortFilter.New => "new",
-                _ => "recently_updated"
+                ModelCohortFilter.Updated => "recently_updated",
+                ModelCohortFilter.Trending => "trending",
+                _ => null
             };
-            return (cohorts ?? Array.Empty<string>()).Any(c =>
+            return wanted is not null && (cohorts ?? Array.Empty<string>()).Any(c =>
                 string.Equals(c?.Trim(), wanted, StringComparison.OrdinalIgnoreCase)
                 || (filter == ModelCohortFilter.Updated && string.Equals(c?.Trim(), "updated", StringComparison.OrdinalIgnoreCase)));
         }

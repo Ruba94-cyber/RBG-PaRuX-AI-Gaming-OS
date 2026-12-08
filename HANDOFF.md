@@ -1,3 +1,8 @@
+## 2026-12-08 — BIC-16 Trending discovery slice
+
+- This commit (base `6991b96e`) adds the bounded public GGUF Trending feed and Model Hub provenance/filter without granting download or AUTO authority. Live public Hugging Face listing from the Linux development environment: HTTP 200, six entries, no model downloads. PaRuX reference-PC online flow, FlaUI/DPI, fresh-cohort promotion/NoWinner, scope-bound local speed, and the full throttled Windows server suite: NOT RUN.
+- Focused Linux Release xUnit discovery, policy, presenter (English/Italian) and `ActiveReleaseStatusContractTests`: 102 passed, 0 failed, 0 skipped (7 plan-contract cases also passed separately). VSTest could not connect in a socket-isolated namespace; the scoped run used the standard cloud sandbox. The throttled script stopped before tests on Linux; do not infer Windows suite results.
+
 ## 2026-12-08 — v5.0.0 released
 
 Tag `v5.0.0` on `24aaa1fe`, GitHub release with 8 assets (signed MSI, `.update.json`, `.sha256.txt`,

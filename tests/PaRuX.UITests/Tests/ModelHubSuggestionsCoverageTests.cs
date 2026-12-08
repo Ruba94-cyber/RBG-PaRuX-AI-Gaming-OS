@@ -51,7 +51,7 @@ public sealed class ModelHubSuggestionsCoverageTests
             foreach (string id in new[]
             {
                 "ModelHub_CohortFilter_All", "ModelHub_CohortFilter_Popular",
-                "ModelHub_CohortFilter_New", "ModelHub_CohortFilter_Updated"
+                "ModelHub_CohortFilter_New", "ModelHub_CohortFilter_Updated", "ModelHub_CohortFilter_Trending"
             })
                 UiWait.ById(app.MainWindow, id, ControlType.Button);
         });

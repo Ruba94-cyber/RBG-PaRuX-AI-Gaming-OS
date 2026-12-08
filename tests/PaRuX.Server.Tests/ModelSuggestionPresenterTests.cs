@@ -117,6 +117,7 @@ namespace PaRuX.Server.Tests
         [InlineData(ModelCohortFilter.Popular, true)]
         [InlineData(ModelCohortFilter.New, false)]
         [InlineData(ModelCohortFilter.Updated, false)]
+        [InlineData(ModelCohortFilter.Trending, false)]
         public void Cohort_filter_matches_popular_only(ModelCohortFilter filter, bool expected) =>
             Assert.Equal(expected, ModelCohortFilterPresenter.Matches(filter, new[] { "popular" }));
 
@@ -129,6 +130,37 @@ namespace PaRuX.Server.Tests
             Assert.Equal("Discovery feed: not recorded", ModelCohortFilterPresenter.CohortLine(null));
             Assert.Equal("Discovery feed: Popular, New", ModelCohortFilterPresenter.CohortLine(new[] { "popular", "new" }));
             Assert.Equal("ModelHub_CohortFilter_Updated", ModelCohortFilterPresenter.AutomationId(ModelCohortFilter.Updated));
+        }
+
+        [Theory]
+        [InlineData("en-US", "Trending")]
+        [InlineData("it-IT", "Di tendenza")]
+        public void Trending_filter_and_caption_show_provenance_without_changing_review_authority(
+            string culture, string label)
+        {
+            var previous = System.Globalization.CultureInfo.CurrentUICulture;
+            try
+            {
+                System.Globalization.CultureInfo.CurrentUICulture =
+                    System.Globalization.CultureInfo.GetCultureInfo(culture);
+                string[] cohorts = { "popular", " Trending ", "trending" };
+                Assert.True(ModelCohortFilterPresenter.Matches(ModelCohortFilter.Trending, cohorts));
+                Assert.False(ModelCohortFilterPresenter.Matches(ModelCohortFilter.Updated, cohorts));
+                Assert.False(ModelCohortFilterPresenter.Matches(ModelCohortFilter.Trending, null));
+                Assert.Equal(label, ModelCohortFilterPresenter.Label(ModelCohortFilter.Trending));
+                Assert.Equal("ModelHub_CohortFilter_Trending",
+                    ModelCohortFilterPresenter.AutomationId(ModelCohortFilter.Trending));
+                Assert.Equal("Discovery feed: Popular, " + label, ModelCohortFilterPresenter.CohortLine(cohorts));
+
+                var proposal = Proposal("k", "FitsOnGpu", "candidate_needs_runtime_update", cohorts);
+                ModelSuggestionCard card = Assert.Single(ModelSuggestionPresenter.Present(Status("ok", proposal), null).Cards);
+                Assert.Equal(new[] { "Popular", label }, card.CohortChips);
+                Assert.False(card.CanReviewAndDownload);
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentUICulture = previous;
+            }
         }
 
         [Theory]

@@ -19,29 +19,35 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         {
             ["downloads"] = new[] { "org/a", "org/b" },
             ["createdAt"] = new[] { "org/b", "org/c" },
-            ["lastModified"] = new[] { "org/a", "org/c" }
+            ["lastModified"] = new[] { "org/a", "org/c" },
+            ["trendingScore"] = new[] { "org/d", "org/a" }
         }));
         var provider = new HuggingFaceModelDiscoveryProvider(new HttpClient(handler));
 
         IReadOnlyList<ModelDiscoveryCandidate> found = await provider.DiscoverAsync(CancellationToken.None);
 
-        Assert.Equal(3, found.Count);
-        Assert.Equal(3, found.Select(c => c.Key).Distinct().Count());
-        Assert.Equal(new[] { "popular", "recently_updated" }, found.Single(c => c.RepoId == "org/a").DiscoveryCohorts);
+        Assert.Equal(4, found.Count);
+        Assert.Equal(4, found.Select(c => c.Key).Distinct().Count());
+        Assert.Equal(new[] { "popular", "recently_updated", "trending" }, found.Single(c => c.RepoId == "org/a").DiscoveryCohorts);
         Assert.Equal(new[] { "popular", "new" }, found.Single(c => c.RepoId == "org/b").DiscoveryCohorts);
         Assert.Equal(new[] { "new", "recently_updated" }, found.Single(c => c.RepoId == "org/c").DiscoveryCohorts);
+        Assert.Equal("trending", Assert.Single(found.Single(c => c.RepoId == "org/d").DiscoveryCohorts));
         Assert.All(found, c => Assert.Equal(Revision, c.Revision));
-        Assert.Equal(3, handler.Requests.Count(uri => uri.Contains("sort=", StringComparison.Ordinal)));
-        Assert.Equal(3, handler.Requests.Count(uri => uri.Contains("blobs=true", StringComparison.Ordinal)));
+        Assert.Equal(4, handler.Requests.Count(uri => uri.Contains("sort=", StringComparison.Ordinal)));
+        Assert.Equal(4, handler.Requests.Count(uri => uri.Contains("blobs=true", StringComparison.Ordinal)));
         Assert.Contains(handler.Requests, uri => uri.Contains("sort=createdAt", StringComparison.Ordinal));
         Assert.Contains(handler.Requests, uri => uri.Contains("sort=lastModified", StringComparison.Ordinal));
+        Assert.Contains(handler.Requests, uri => uri.Contains(
+            "filter=gguf&sort=trendingScore&direction=-1&limit=6", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task One_failing_cohort_does_not_remove_candidates_from_the_others()
+    [Theory]
+    [InlineData("createdAt")]
+    [InlineData("trendingScore")]
+    public async Task One_failing_cohort_does_not_remove_candidates_from_the_others(string sort)
     {
         var handler = new RecordingHandler(request =>
-            request.RequestUri!.Query.Contains("sort=createdAt", StringComparison.Ordinal)
+            request.RequestUri!.Query.Contains($"sort={sort}&", StringComparison.Ordinal)
                 ? new HttpResponseMessage(HttpStatusCode.InternalServerError)
                 : Reply(request, new()
                 {
@@ -80,11 +86,14 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Equal(new[] { "popular" }, Assert.Single(new ModelDiscoveryCatalogStore(_directory).Load().Candidates).DiscoveryCohorts);
     }
 
-    [Fact]
-    public async Task Each_cohort_is_bounded_and_cohort_membership_never_changes_lifecycle_or_notice_inputs()
+    [Theory]
+    [InlineData("createdAt", "new")]
+    [InlineData("trendingScore", "trending")]
+    public async Task Each_cohort_is_bounded_and_cohort_membership_never_changes_lifecycle_or_notice_inputs(
+        string sort, string label)
     {
         string[] many = Enumerable.Range(0, 30).Select(i => $"org/m{i:00}").ToArray();
-        var handler = new RecordingHandler(request => Reply(request, new() { ["createdAt"] = many }));
+        var handler = new RecordingHandler(request => Reply(request, new() { [sort] = many }));
         var provider = new HuggingFaceModelDiscoveryProvider(new HttpClient(handler));
 
         IReadOnlyList<ModelDiscoveryCandidate> found = await provider.DiscoverAsync(CancellationToken.None);
@@ -92,7 +101,7 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Equal(6, found.Count);
         Assert.All(found, c =>
         {
-            Assert.Equal(new[] { "new" }, c.DiscoveryCohorts);
+            Assert.Equal(new[] { label }, c.DiscoveryCohorts);
             Assert.Equal("Candidate", c.Lifecycle);
             Assert.Equal("unverified", c.IntegrityStatus);
             Assert.False(c.NoticePending);
@@ -109,7 +118,15 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
             string query = request.RequestUri.Query;
             string[] ids = feeds.FirstOrDefault(pair => query.Contains("sort=" + pair.Key + "&", StringComparison.Ordinal)).Value
                 ?? Array.Empty<string>();
-            json = JsonSerializer.Serialize(ids.Select(id => new { id }));
+            // Fixture follows the public model-list response shape: trending scores
+            // can be fractional and are not themselves a local evaluation metric.
+            json = query.Contains("sort=trendingScore&", StringComparison.Ordinal)
+                ? JsonSerializer.Serialize(ids.Select((id, rank) => new
+                {
+                    id, trendingScore = ids.Length - rank + 0.5,
+                    pipeline_tag = "text-generation", tags = new[] { "gguf" }
+                }))
+                : JsonSerializer.Serialize(ids.Select(id => new { id }));
         }
         else
         {

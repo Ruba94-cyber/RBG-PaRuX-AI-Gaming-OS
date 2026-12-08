@@ -52,7 +52,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
             Assert.Equal("text-generation", candidate.DeclaredPipelineTag);
             Assert.Equal(new[] { "text-generation", "gguf" }, candidate.DeclaredTags);
         });
-        Assert.Equal(4, handler.Requests.Count);
+        Assert.Equal(5, handler.Requests.Count);
         Assert.Equal(2, new ModelDiscoveryCatalogStore(_directory).Load().Candidates.Count);
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", "/api/v1/models/discovery"));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", "/api/v1/models/discovery/refresh"));
@@ -419,7 +419,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         var service = CreateService(new HuggingFaceModelDiscoveryProvider(new HttpClient(handler)));
         Assert.Equal("refreshed", (await service.RefreshAsync(CancellationToken.None)).Outcome);
         Assert.Equal("org/healthy", Assert.Single(service.GetCatalog().Candidates).RepoId);
-        Assert.Equal(5, handler.Requests.Count);
+        Assert.Equal(6, handler.Requests.Count);
     }
 
     [Fact]
@@ -479,7 +479,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         string firstKey = Assert.Single(service.GetCatalog().Candidates).Key;
         Assert.True(await service.IgnoreAsync(firstKey, CancellationToken.None));
         Assert.Equal("cooldown", (await service.RefreshAsync(CancellationToken.None)).Outcome);
-        Assert.Equal(4, handler.Requests.Count);
+        Assert.Equal(5, handler.Requests.Count);
 
         now = now.AddMinutes(6);
         var restarted = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(new HttpClient(handler)),

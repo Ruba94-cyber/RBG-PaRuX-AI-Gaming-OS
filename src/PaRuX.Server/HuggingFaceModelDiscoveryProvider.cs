@@ -34,7 +34,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
     {
         ("popular", "downloads", MaxRepositories),
         ("new", "createdAt", 6),
-        ("recently_updated", "lastModified", 6)
+        ("recently_updated", "lastModified", 6),
+        ("trending", "trendingScore", 6)
     };
     private readonly HttpClient _http;
 
