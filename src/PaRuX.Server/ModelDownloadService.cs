@@ -50,6 +50,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         public bool LoraLane;
         public bool DeferGuidedMediaPlacement;
         public bool CreateOnlyPublication;
+        public Func<bool>? PairedPermit;
+        public Func<bool>? PairedContinue;
+        public CancellationToken PairedNetworkCancellation;
         /// <summary>The set request this file belongs to, or null for a single file.</summary>
         public SplitSetCompletionTracker? SplitSet { get; init; }
         public Entry(ModelDownloadStatus status, ModelDownloadRequest request,
@@ -99,7 +102,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         var candidates = new List<string>();
         foreach (var pair in _jobs)
             lock (pair.Value.Gate)
-                if (pair.Value.PausedForGaming && pair.Value.Status.Status == "paused") candidates.Add(pair.Key);
+                if (pair.Value.PairedContinue is null && pair.Value.PausedForGaming
+                    && pair.Value.Status.Status == "paused") candidates.Add(pair.Key);
         int resumed = 0;
         foreach (string id in candidates)
         {
@@ -438,6 +442,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     if (detail != null && string.Equals(detail.Id, m.Id, StringComparison.OrdinalIgnoreCase) && detail.Siblings is { Count: > 0 })
                     {
                         m.Siblings = detail.Siblings;
+                        // Never carry the search result's revision over a replacement
+                        // file list: these bytes must have the same publisher witness.
+                        m.Sha = string.Equals(detail.Id, m.Id, StringComparison.Ordinal) ? detail.Sha : null;
                         if (string.IsNullOrWhiteSpace(m.PipelineTag)) m.PipelineTag = detail.PipelineTag;
                         if ((m.Tags == null || m.Tags.Count == 0) && detail.Tags != null) m.Tags = detail.Tags;
                     }
@@ -463,6 +470,11 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     // the destination is always a simple basename validated again on POST.
                     FileName = Path.GetFileName(s.RFilename.Replace('\\', '/')),
                     SizeBytes = s.Size ?? s.Lfs?.Size ?? 0,
+                    RepositoryPath = ModelDiscoveryIdentity.IsSafeRepoFilePath(s.RFilename)
+                        && CorporateModelDownloadPolicy.IsTextGgufFileName(Path.GetFileName(s.RFilename))
+                        && !GgufFileNaming.IsAuxiliaryHead(Path.GetFileName(s.RFilename))
+                        && !GgufFileNaming.TryParseSplitPart(Path.GetFileName(s.RFilename), out _)
+                        ? s.RFilename : null,
                     DownloadUrl = BuildHuggingFaceResolveUrl(model.Id, s.RFilename)
                 })
                 .Where(option => !string.IsNullOrWhiteSpace(option.FileName))
@@ -483,6 +495,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 Downloads = model.Downloads,
                 Likes = model.Likes,
                 GgufFiles = files,
+                RepositoryRevision = ModelDiscoveryIdentity.IsSafeRepoId(model.Id)
+                    ? ModelRevisionIdentity.Normalize(model.Sha) : null,
                 // Grouped on the repository path, not the bare file name: a quant can sit in a folder
                 // ("Q4_K_M/model-00001-of-00002.gguf") and the parts of one set share that folder.
                 QuantChoices = ggufSiblings.Count > 0
@@ -1140,8 +1154,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
     }
 
-    private static string ModelPartialPath(string finalPath, bool createOnlyPublication, string? candidateKey) =>
-        finalPath + (candidateKey is not null ? ".candidate-part" : createOnlyPublication ? ".guided-part" : ".partial");
+    private static string ModelPartialPath(string finalPath, bool createOnlyPublication, string? candidateKey, bool paired = false) =>
+        finalPath + (paired ? ".paired-model-part" : candidateKey is not null ? ".candidate-part"
+            : createOnlyPublication ? ".guided-part" : ".partial");
 
     private static FileAttributes? TryReadGuidedPathAttributes(string path)
     {
@@ -1342,6 +1357,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     {
         Entry? resumedEntry;
         request = ResolveDownloadRequest(request, out resumedEntry);
+        if (resumedEntry?.PairedPermit is not null)
+            throw new InvalidOperationException("This paired transfer requires a new verified offer; the old job cannot resume.");
         return await CreateDownloadCoreAsync(request, ct,
             resumedEntry?.TriggerCompletionHandler ?? true,
             resumedEntry?.CandidateKey,
@@ -1500,9 +1517,11 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         bool loraLane = false,
         bool deferGuidedMediaPlacement = false,
         bool createOnlyPublication = false,
-        bool plannedHeadPreflight = false)
+        bool plannedHeadPreflight = false, Func<bool>? pairedPermit = null, Func<bool>? pairedContinue = null,
+        CancellationToken pairedNetworkCancellation = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CheckPairedPermit(pairedPermit);
         if (CorporateMode.IsActive && (!CorporateMode.ModelDownloadsAllowed
             || loraLane || !CorporateModelDownloadPolicy.IsTextGgufFileName(request.FileName)
             || !string.IsNullOrWhiteSpace(request.MediaCheckpointType)))
@@ -1520,9 +1539,15 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         ModelDownloadProvenanceManifestStore.AssertWritable(ModelsDirectory);
 
         if (!request.ReplaceExisting && GetCompletedFileReplacementFailure(request) is { } replacementFailure)
+        {
+            // A paired request that fails before its restricted entry exists cannot create
+            // an untagged rejected job on the old generic model surfaces.
+            if (pairedPermit is not null)
+                throw new InvalidOperationException("The selected model destination is occupied and was left unchanged.");
             return RecordRejectedDownload(request, replacementFailure, triggerCompletionHandler, candidateKey, exactSizeBytes);
+        }
 
-        string? hubToken = ResolveHubToken();
+        string? hubToken = pairedPermit is null ? ResolveHubToken() : null;
         long knownSize = requireAuthoritativeSize ? 0 : exactSizeBytes ?? request.SizeBytes;
         string? sha256 = null;
         // The size the source itself declares, from the first successful probe. The caller's size only estimates admission,
@@ -1535,6 +1560,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             using var head = new HttpRequestMessage(HttpMethod.Head, request.DownloadUrl);
             AttachHubAuthorization(head, hubToken);
+            CheckPairedPermit(pairedPermit);
             using HttpResponseMessage headResponse = await _metadataProbe.SendAsync(head, ct);
             if (requireAuthoritativeSize && (int)headResponse.StatusCode >= 400)
                 throw new InvalidOperationException(headResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
@@ -1559,6 +1585,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 {
                     using var followHead = new HttpRequestMessage(HttpMethod.Head, location);
                     AttachHubAuthorization(followHead, hubToken);
+                    CheckPairedPermit(pairedPermit);
                     using HttpResponseMessage followed = await _metadataProbe.SendAsync(followHead, ct);
                     if (requireAuthoritativeSize && !followed.IsSuccessStatusCode)
                         throw new InvalidOperationException("The repository did not return metadata for the pinned Candidate file.");
@@ -1587,7 +1614,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             sha256 = requiredSha256;
         }
 
-        if (candidateKey is not null && probedDeclaredSize > 0 && probedDeclaredSize != exactSizeBytes)
+        if ((candidateKey is not null || pairedPermit is not null) && probedDeclaredSize > 0 && probedDeclaredSize != exactSizeBytes)
             throw new InvalidDataException("The repository size does not match the reviewed publisher pin.");
         if (requireAuthoritativeSize && knownSize <= 0)
             throw new InvalidOperationException("The pinned Candidate file size could not be verified by the repository.");
@@ -1600,7 +1627,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             && TryAnswerFromVerifiedFile(request, sha256, probedDeclaredSize) is { } inPlace)
             return inPlace;
 
-        long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication, candidateKey);
+        long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication, candidateKey, pairedPermit is not null);
         long additionalBytes = AdmissionBytes(knownSize, alreadyOnDisk, TransferPolicy);
 
         // Admission only needs the shared managed-storage quota. Avoid probing physical drive
@@ -1641,9 +1668,13 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             DeclaredSizeBytes = probedDeclaredSize > 0 ? probedDeclaredSize : null,
             LoraLane = loraLane,
             DeferGuidedMediaPlacement = deferGuidedMediaPlacement,
-            CreateOnlyPublication = createOnlyPublication
+            CreateOnlyPublication = createOnlyPublication,
+            PairedPermit = pairedPermit,
+            PairedContinue = pairedContinue,
+            PairedNetworkCancellation = pairedNetworkCancellation
         };
         ct.ThrowIfCancellationRequested();
+        CheckPairedPermit(pairedPermit);
         _jobs[status.Id] = entry;
         if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
         _ = Task.Run(() => DispatchDownloadAsync(entry, request));
@@ -1992,9 +2023,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// this sidecar; their main-branch rows remain resumable for compatibility, but an untracked
     /// partial is never appended to a newly revision-pinned download.
     /// </summary>
-    private static long GetReusablePartialLength(ModelDownloadRequest request, bool createOnlyPublication, string? candidateKey)
+    private static long GetReusablePartialLength(ModelDownloadRequest request, bool createOnlyPublication, string? candidateKey, bool paired)
     {
-        string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, request.FileName), createOnlyPublication, candidateKey);
+        string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, request.FileName), createOnlyPublication, candidateKey, paired);
         string identityPath = partialPath + ".source.json";
         try
         {
@@ -2298,6 +2329,13 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     public IReadOnlyList<ModelDownloadStatus> List() => _jobs.Values.Select(Snapshot).OrderByDescending(s => s.CreatedUtc).ToList();
     public ModelDownloadStatus? Get(string id) => _jobs.TryGetValue(id, out Entry? entry) ? Snapshot(entry) : null;
 
+    internal IReadOnlyList<ModelDownloadStatus> ListForPrincipal(bool desktopOwner) => _jobs.Values
+        .Where(entry => desktopOwner || entry.PairedPermit is null)
+        .Select(Snapshot).OrderByDescending(status => status.CreatedUtc).ToList();
+
+    internal bool CanAccessGenericJob(string id, bool desktopOwner) => _jobs.TryGetValue(id, out Entry? entry)
+        && (desktopOwner || entry.PairedPermit is null);
+
     public bool Cancel(string id)
     {
         if (!_jobs.TryGetValue(id, out Entry? entry)) return false;
@@ -2355,7 +2393,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         try
         {
             string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, entry.Request.FileName),
-                entry.CreateOnlyPublication, entry.CandidateKey);
+                entry.CreateOnlyPublication, entry.CandidateKey, entry.PairedPermit is not null);
             if (!_jobs.TryRemove(id, out _)) return false;
             if (PartialBelongsToSource(partialPath, entry.Request)) DeletePartialArtifacts(partialPath);
         }
@@ -2370,7 +2408,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         bool destinationAcquired = false;
         bool downloadSlotAcquired = false;
         // One run-scoped token: a pause stops queueing, the transfer and any retry wait; a cancel stops all of them.
-        CancellationTokenSource run = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token);
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, entry.PairedNetworkCancellation);
+        using var monitorLifetime = new CancellationTokenSource();
+        Task monitor = entry.PairedContinue is { } stillAllowed
+            ? WatchPairedAuthorityAsync(stillAllowed, run, monitorLifetime.Token) : Task.CompletedTask;
         lock (entry.Gate)
         {
             entry.RunCancellation = run;
@@ -2388,17 +2429,51 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             if (entry.Cancellation.IsCancellationRequested)
                 MarkTerminal(entry, "cancelled", ModelDownloadFailureClass.Cancelled, null, null, null);
+            else if (PairedAuthorityRevoked(entry))
+                MarkPairedAuthorityRevoked(entry);
             else
                 MarkPaused(entry, null, pausedForGaming: false);
         }
         finally
         {
+            // Join the monitor before disposing the token it can cancel.
+            await monitorLifetime.CancelAsync().ConfigureAwait(false);
+            await monitor.ConfigureAwait(false);
             lock (entry.Gate) entry.RunCancellation = null;
-            run.Dispose();
             if (downloadSlotAcquired) _downloadSlots.Release();
             if (destinationAcquired) destinationSlot.Release();
         }
     }
+
+    private static async Task WatchPairedAuthorityAsync(Func<bool> authority, CancellationTokenSource run,
+        CancellationToken stop)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            do
+            {
+                if (PairedAuthorityIsCurrent(authority)) continue;
+                await run.CancelAsync().ConfigureAwait(false);
+                return;
+            } while (await timer.WaitForNextTickAsync(stop).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
+    private static bool PairedAuthorityIsCurrent(Func<bool> authority)
+    {
+        try { return authority(); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        { return false; }
+    }
+
+    private static bool PairedAuthorityRevoked(Entry entry) => entry.PairedContinue is { } check
+        && (entry.PairedNetworkCancellation.IsCancellationRequested || !PairedAuthorityIsCurrent(check));
+
+    private static void MarkPairedAuthorityRevoked(Entry entry) => MarkTerminal(entry, "failed",
+        ModelDownloadFailureClass.Permanent, "The paired model download authorization ended.",
+        "Review a new offer after the desktop owner authorizes it.", null);
 
     /// <summary>
     /// Runs the job through its attempts. Transient failures wait an exponential, jittered delay and
@@ -2419,7 +2494,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
         Directory.CreateDirectory(ModelsDirectory);
         string finalPath = Path.Combine(ModelsDirectory, request.FileName);
-        string partialPath = ModelPartialPath(finalPath, entry.CreateOnlyPublication, entry.CandidateKey);
+        string partialPath = ModelPartialPath(finalPath, entry.CreateOnlyPublication, entry.CandidateKey, entry.PairedPermit is not null);
         if (entry.CreateOnlyPublication && TryReadGuidedPathAttributes(finalPath) is not null)
         {
             ModelDownloadFailure occupied = entry.CandidateKey is not null ? CandidateDestinationOccupied()
@@ -2444,7 +2519,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             // Queued or retrying jobs never start while Gaming Mode holds the gate.
             if (GamingActive())
             {
-                MarkPaused(entry, GamingPauseReason, pausedForGaming: true);
+                if (entry.PairedContinue is not null) MarkPairedAuthorityRevoked(entry);
+                else MarkPaused(entry, GamingPauseReason, pausedForGaming: true);
                 return;
             }
             // Gaming Mode pauses transfers (network/disk contention): the token is cancelled the moment
@@ -2499,6 +2575,11 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 MarkTerminal(entry, "cancelled", ModelDownloadFailureClass.Cancelled, null, null, null);
                 return;
             }
+            catch (OperationCanceledException) when (PairedAuthorityRevoked(entry))
+            {
+                MarkPairedAuthorityRevoked(entry);
+                return;
+            }
             catch (OperationCanceledException) when (entry.PauseRequested)
             {
                 MarkPaused(entry, null, pausedForGaming: false);
@@ -2506,7 +2587,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             }
             catch (OperationCanceledException) when (gaming.Triggered)
             {
-                MarkPaused(entry, GamingPauseReason, pausedForGaming: true);
+                if (entry.PairedContinue is not null) MarkPairedAuthorityRevoked(entry);
+                else MarkPaused(entry, GamingPauseReason, pausedForGaming: true);
                 return;
             }
             catch (OperationCanceledException)
@@ -2562,6 +2644,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 {
                     if (entry.Cancellation.IsCancellationRequested)
                         MarkTerminal(entry, "cancelled", ModelDownloadFailureClass.Cancelled, null, null, null);
+                    else if (PairedAuthorityRevoked(entry))
+                        MarkPairedAuthorityRevoked(entry);
                     else
                         MarkPaused(entry, null, pausedForGaming: false);
                     return;
@@ -2581,7 +2665,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// stall detection, verify the digest and return the computed SHA-256. The caller publishes the file.</summary>
     private async Task<string> RunTransferAttemptAsync(Entry entry, ModelDownloadRequest request, string partialPath, CancellationToken ct)
     {
-        string? hubToken = ResolveHubToken();
+        CheckPairedPermit(entry.PairedPermit);
+        string? hubToken = entry.PairedPermit is null ? ResolveHubToken() : null;
         bool pinnedStaging = entry.CreateOnlyPublication || entry.CandidateKey is not null;
         long alreadyDownloaded = PreparePartialForSource(request, partialPath,
             pinnedStaging ? entry.ExactSizeBytes : entry.DeclaredSizeBytes, entry.Status.Sha256, pinnedStaging);
@@ -2616,7 +2701,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 // If the source file changed since the first attempt, If-Range makes it answer 200 with the
                 // whole new file instead of a tail that would be appended to a stale prefix.
                 HttpResponseMessage rangeResponse = await SendTransferRequestAsync(request.DownloadUrl, alreadyDownloaded, hubToken, ct, entry.LoraLane,
-                    ResumeValidator.Read(partialPath));
+                    ResumeValidator.Read(partialPath), entry.PairedPermit);
                 if (rangeResponse.StatusCode == HttpStatusCode.PartialContent &&
                     ResumeValidator.ContentRangeMatches(rangeResponse.Content.Headers.ContentRange, alreadyDownloaded))
                 {
@@ -2646,7 +2731,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 }
             }
 
-            response ??= await SendTransferRequestAsync(request.DownloadUrl, 0, hubToken, ct, entry.LoraLane);
+            response ??= await SendTransferRequestAsync(request.DownloadUrl, 0, hubToken, ct, entry.LoraLane, pairedPermit: entry.PairedPermit);
             if (!response.IsSuccessStatusCode)
                 throw StatusFailure(response, entry.LoraLane ? ResolveLoraToken() is not null : hubToken is not null, entry.LoraLane);
 
@@ -2777,7 +2862,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// headers and is released before the body is read. Redirects are followed by hand so each hop is checked
     /// against the hub allow-list before any connection is made to it.</summary>
     private async Task<HttpResponseMessage> SendTransferRequestAsync(string url, long rangeFrom, string? hubToken, CancellationToken ct, bool loraLane = false,
-        EntityTagHeaderValue? ifRangeValidator = null)
+        EntityTagHeaderValue? ifRangeValidator = null, Func<bool>? pairedPermit = null)
     {
         // In the LoRA lane the Hugging Face token is never used; the optional CivitAI token goes to the exact source host only.
         string? loraToken = loraLane ? ResolveLoraToken() : null;
@@ -2800,6 +2885,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", loraToken);
                 try
                 {
+                    CheckPairedPermit(pairedPermit);
                     response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, connectBound.Token);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -2826,6 +2912,12 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     "PaRuX does not trust that host for model files. Choose another source.");
             current = location;
         }
+    }
+
+    private static void CheckPairedPermit(Func<bool>? permit)
+    {
+        if (permit is not null && !permit())
+            throw new InvalidOperationException("The verified paired model grant expired or was revoked before transfer.");
     }
 
     /// <summary>Reads one chunk. The stall timer restarts on every read; a longer silence is a transient stall.</summary>
@@ -3016,6 +3108,13 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             // Guided transfers do not overwrite any file that appeared during transfer.
             if (entry.CreateOnlyPublication) EnsureGuidedLibraryIsNotLinked();
+            if (entry.PairedContinue is not null)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (PairedAuthorityRevoked(entry))
+                    throw new InvalidOperationException("The paired model download authorization ended before publication.");
+                ct.ThrowIfCancellationRequested();
+            }
             File.Move(partialPath, finalPath, overwrite: false);
             ModelDownloadProvenanceManifestStore.Remove(ModelsDirectory, request.FileName);
         }
@@ -3205,6 +3304,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private sealed class HfModel
     {
         [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
+        [JsonPropertyName("sha")] public string? Sha { get; set; }
         [JsonPropertyName("downloads")] public int Downloads { get; set; }
         [JsonPropertyName("likes")] public int Likes { get; set; }
         [JsonPropertyName("pipeline_tag")] public string? PipelineTag { get; set; }

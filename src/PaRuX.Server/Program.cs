@@ -422,6 +422,7 @@ builder.Services.AddSingleton<LocalApiEmbeddingsService>();
 builder.Services.AddSingleton<DeepResearchService>();
 builder.Services.AddSingleton<GoalResearchApprovalStore>();
 builder.Services.AddSingleton<GoalResearchScheduleStore>();
+builder.Services.AddSingleton(_ => new PairedGgufOfferLedger());
 builder.Services.AddSingleton<GoalResearchProposalStore>();
 builder.Services.AddSingleton<DatasetDownloadService>();
 builder.Services.AddSingleton<DatasetCurationService>();
@@ -2678,6 +2679,7 @@ app.MapPost("/api/v1/diff/text", (DiffRequest request, DiffService diff) =>
 
 app.MapGoalResearchDiscovery();
 app.MapGoalResearchPhones();
+app.MapPairedGgufOffers();
 app.MapGoalResearchProposals();
 
 app.MapPost("/api/v1/workflows", (CreateWorkflowRequest request, [FromServices] WorkflowService workflows) =>
@@ -3548,7 +3550,8 @@ RuntimeSuggestionEndpoints.Map(app);
 
 app.MapGet("/api/v1/models/budget", async (ModelDownloadService models) => Results.Ok(await models.GetBudgetAsync()));
 
-app.MapGet("/api/v1/models/downloads", (ModelDownloadService models) => Results.Ok(models.List()));
+app.MapGet("/api/v1/models/downloads", (ModelDownloadService models, HttpContext context) =>
+    Results.Ok(models.ListForPrincipal(DesktopOwnerRouteExtensions.IsDesktopOwner(context))));
 
 app.MapGet("/api/v1/models/library", (ModelDownloadService models, ModelBenchmarkService benchmarks) =>
 {
@@ -3592,8 +3595,9 @@ app.MapPost("/api/v1/models/library/{fileName}/alias", (string fileName, SetMana
     catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
 }).RequireDesktopOwner();
 
-app.MapGet("/api/v1/models/downloads/{id}", (string id, ModelDownloadService models) =>
+app.MapGet("/api/v1/models/downloads/{id}", (string id, ModelDownloadService models, HttpContext context) =>
 {
+    if (!models.CanAccessGenericJob(id, DesktopOwnerRouteExtensions.IsDesktopOwner(context))) return Results.NotFound();
     ModelDownloadStatus? status = models.Get(id);
     return status != null ? Results.Ok(status) : Results.NotFound(new { error = "Download not found" });
 });
@@ -3673,12 +3677,12 @@ app.MapGet("/api/v1/models/library/external/stores", () =>
 ExternalModelImportRoute.Map(app, ExternalModelStoreImporter.DefaultRoots, () => ModelDownloadService.ModelsDirectory)
     .RequireDesktopOwner();
 
-app.MapPost("/api/v1/models/downloads/{id}/cancel", (string id, ModelDownloadService models) =>
-    models.Cancel(id) ? Results.NoContent() : Results.NotFound(new { error = "Download not found or already finished" }));
+app.MapPost("/api/v1/models/downloads/{id}/cancel", (string id, ModelDownloadService models, HttpContext context) =>
+    models.CanAccessGenericJob(id, DesktopOwnerRouteExtensions.IsDesktopOwner(context)) && models.Cancel(id) ? Results.NoContent() : Results.NotFound(new { error = "Download not found or already finished" }));
 
 // Pause keeps the partial and resumable; it is distinct from cancel (which also ends the job).
-app.MapPost("/api/v1/models/downloads/{id}/pause", (string id, ModelDownloadService models) =>
-    models.Pause(id) ? Results.NoContent() : Results.NotFound(new { error = "Download not found or not queued, downloading or retrying" }));
+app.MapPost("/api/v1/models/downloads/{id}/pause", (string id, ModelDownloadService models, HttpContext context) =>
+    models.CanAccessGenericJob(id, DesktopOwnerRouteExtensions.IsDesktopOwner(context)) && models.Pause(id) ? Results.NoContent() : Results.NotFound(new { error = "Download not found or not queued, downloading or retrying" }));
 
 // The Hugging Face token is write-only: no endpoint returns, echoes or logs it.
 app.MapGet("/api/v1/models/download-credentials", (ModelDownloadService models) => Results.Ok(models.GetHubCredentialStatus()));
@@ -3729,8 +3733,8 @@ app.MapPut("/api/v1/models/download-settings", (ModelDownloadTransferSettings se
     catch (ArgumentOutOfRangeException exception) { return Results.BadRequest(new { error = exception.Message }); }
 }).RequireDesktopOwner();
 
-app.MapDelete("/api/v1/models/downloads/{id}", (string id, ModelDownloadService models) =>
-    models.Remove(id) ? Results.NoContent() : Results.NotFound(new { error = "Download not found, or it is not paused/failed (cancel it first)." })).RequireDesktopOwner();
+app.MapDelete("/api/v1/models/downloads/{id}", (string id, ModelDownloadService models, HttpContext context) =>
+    models.CanAccessGenericJob(id, DesktopOwnerRouteExtensions.IsDesktopOwner(context)) && models.Remove(id) ? Results.NoContent() : Results.NotFound(new { error = "Download not found, or it is not paused/failed (cancel it first)." })).RequireDesktopOwner();
 
 app.MapGet("/api/v1/models/benchmarks/models", (ModelBenchmarkService benchmarks) =>
     Results.Ok(benchmarks.ListModels()));

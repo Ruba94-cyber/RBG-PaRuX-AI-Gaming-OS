@@ -1,3 +1,9 @@
+## 2026-12-08 — Add owner-opt-in LAN review for one exact paired GGUF
+
+- This commit (base `91cb90f`) adds a temporary per-device owner permission for a paired LAN Operator; default is off. A short-lived offer exposes the exact public repo, revision, full file path, size, SHA-256 and licence. Confirmation is bound to the peer and offer, with one admission and a sanitized replay receipt. Core rechecks eligible public standard-lane publisher metadata before opening weights, reuses only verified exact content, and publishes create-only without activation. Search now provides nullable immutable file coordinates from one matching publisher listing; they do not authorize a transfer.
+- Revocation, Internet/role/LAN loss and Gaming stop the paired transfer through bounded checking and another check before publish. This is not an atomic guarantee against simultaneous external role or LAN change. Paired jobs are hidden from legacy non-owner listing/control and cannot auto-resume, replace files, or use tunnel/browser/old GGUF download routes.
+- Rebuilt Linux Release xUnit: 141 passed, 0 failed, 0 skipped (paired HTTP and grant, replay, revocation during HEAD/body/retry, exact search/publisher identity, transfer/provenance and plan/route contracts). Desktop grant UI and Android review are separate slices. Live paired device, real publisher weights and NTFS remain NOT RUN.
+
 ## 2026-12-08 — Validate Microsoft native OAuth callback inputs before exchange
 
 - This commit (base `34390a2`) adds a bounded internal Microsoft callback validator for the registered numeric loopback socket and exact path. It checks an immutable local owner/client/tenant/scope binding and consumes PKCE state once. Denied, malformed, mismatched and cancelled responses yield no exchange material. Callback values are not intended for logs or UI. An eventual host must supply actual socket facts and the raw target, not forwarded headers; this change adds no listener.

@@ -20,6 +20,8 @@ public sealed class ModelSearchResult
     public int Downloads { get; set; }
     public int Likes { get; set; }
     public List<ModelFileOption> GgufFiles { get; set; } = new();
+    /// <summary>Exact immutable revision supplied with this file listing; null if unavailable.</summary>
+    public string? RepositoryRevision { get; set; }
     /// <summary>One row per choice inside this repository: each quantisation as one entry, with a
     /// split set's parts counted as one choice. Projectors are not choices. The list view shows these
     /// instead of the raw files.</summary>
@@ -57,6 +59,8 @@ public sealed class ModelQuantChoice
 
 public sealed class ModelFileOption
 {
+    /// <summary>Exact public source path for review, not a local path or download grant.</summary>
+    public string? RepositoryPath { get; set; }
     public string FileName { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
     public string DownloadUrl { get; set; } = string.Empty;

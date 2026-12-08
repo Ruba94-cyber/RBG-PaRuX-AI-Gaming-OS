@@ -96,8 +96,62 @@ public sealed partial class ModelDownloadService
             throw new InvalidOperationException("Offline mode is active; a new publisher review and download cannot start.");
     }
 
+    internal async Task<PairedGgufOfferSelection> ResolvePairedOfficialGgufAsync(string repo, string revision,
+        string path, CancellationToken ct)
+    {
+        if (CorporateMode.IsActive || !ModelDiscoveryIdentity.IsSafeRepoId(repo)
+            || ModelRevisionIdentity.Normalize(revision) != revision
+            || !ModelDiscoveryIdentity.IsSafeRepoFilePath(path))
+            throw new InvalidDataException("A verified public single-file selection is required.");
+        string name = path.Split('/')[^1];
+        if (!CorporateModelDownloadPolicy.IsTextGgufFileName(name) || GgufFileNaming.IsAuxiliaryHead(name)
+            || GgufFileNaming.TryParseSplitPart(name, out _))
+            throw new InvalidDataException("Use Desktop Model Hub for model sets and projectors.");
+        RequireOnlineReview();
+        (long size, string digest, string? licence) = await ResolveOfficialGgufMetadataAsync(repo, revision, path, ct,
+            pairedPublic: true).ConfigureAwait(false);
+        var pin = new PairedGgufOfferSelection(repo, revision, path, size, digest, licence ?? string.Empty);
+        if (!PairedGgufOfferLedger.ValidSelection(pin))
+            throw new ModelDownloadReviewRequiredException("This publisher licence requires Desktop Model Hub review.");
+        return pin;
+    }
+
+    internal async Task<ModelDownloadStatus?> StartPairedPinnedGgufAsync(PairedGgufOfferSelection pin,
+        Func<bool> permitTransfer, Func<bool> continueTransfer, CancellationToken internetEpoch, CancellationToken ct)
+    {
+        if (CorporateMode.IsActive || !PairedGgufOfferLedger.ValidSelection(pin) || !permitTransfer())
+            throw new InvalidOperationException("The verified paired download is no longer authorized.");
+        string name = pin.RepositoryPath.Split('/')[^1];
+        string url = ModelDiscoveryIdentity.PinnedUrl(pin.RepoId, pin.Revision, pin.RepositoryPath);
+        var file = new ModelDownloadPlanFile
+        {
+            FileName = name, RepoFilePath = pin.RepositoryPath, SizeBytes = pin.SizeBytes, Sha256 = pin.Sha256, DownloadUrl = url
+        };
+
+        // Preserve existing bytes and require exact reuse, never trust names/length alone.
+        using (PlannedModelReadSet reuse = await ReadPlannedModelSetAsync([file], allowMissing: true, ct).ConfigureAwait(false))
+        {
+            reuse.RequireCurrentPaths();
+            if (!permitTransfer()) throw new InvalidOperationException("The verified paired download is no longer authorized.");
+            if (reuse.Missing.Count == 0) return null;
+        }
+        var request = new ModelDownloadRequest
+        {
+            RepoId = pin.RepoId, Revision = pin.Revision, FileName = name, DownloadUrl = url,
+            SizeBytes = pin.SizeBytes, ExpectedSha256 = pin.Sha256,
+            LicenseEvidence = new ModelDownloadLicenseEvidence
+            {
+                MetadataStatus = ModelLicenseMetadataStatus.Declared, PublisherDeclaredLicense = pin.PublisherLicense,
+                MetadataObservedUtc = DateTime.UtcNow
+            }
+        };
+        return await CreateDownloadCoreAsync(request, ct, triggerCompletionHandler: false, candidateKey: null,
+            exactSizeBytes: pin.SizeBytes, requireAuthoritativeSize: true, createOnlyPublication: true,
+            pairedPermit: permitTransfer, pairedContinue: continueTransfer, pairedNetworkCancellation: internetEpoch).ConfigureAwait(false);
+    }
+
     private async Task<(long Size, string Digest, string? License)> ResolveOfficialGgufMetadataAsync(
-        string repoId, string revision, string repoFilePath, CancellationToken ct)
+        string repoId, string revision, string repoFilePath, CancellationToken ct, bool pairedPublic = false)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(15));
@@ -106,7 +160,7 @@ public sealed partial class ModelDownloadService
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 "https://huggingface.co/api/models/" + repoId + "/revision/" + revision + "?blobs=true");
             request.Headers.UserAgent.ParseAdd("PaRuX/1.0");
-            AttachHubAuthorization(request, ResolveHubToken());
+            if (!pairedPublic) AttachHubAuthorization(request, ResolveHubToken());
             using HttpResponseMessage response = await _metadataProbe.SendAsync(request,
                 HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK)
@@ -123,6 +177,16 @@ public sealed partial class ModelDownloadService
                 || !root.TryGetProperty("siblings", out JsonElement files) || files.ValueKind != JsonValueKind.Array
                 || files.GetArrayLength() > 4096)
                 throw new InvalidDataException("The metadata does not identify the exact requested repository revision.");
+
+            if (pairedPublic)
+            {
+                if (!root.TryGetProperty("private", out JsonElement privacy) || privacy.ValueKind != JsonValueKind.False
+                    || !root.TryGetProperty("gated", out JsonElement gating) || gating.ValueKind != JsonValueKind.False
+                    || !root.TryGetProperty("tags", out JsonElement tags) || tags.ValueKind != JsonValueKind.Array
+                    || tags.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String)
+                    || ModelCategoryClassifier.IsUncensored(repoId, [repoFilePath], tags.EnumerateArray().Select(t => t.GetString()!)))
+                    throw new ModelDownloadReviewRequiredException("This repository is not eligible for paired standard-lane download.");
+            }
 
             JsonElement selected = default;
             foreach (JsonElement row in files.EnumerateArray())

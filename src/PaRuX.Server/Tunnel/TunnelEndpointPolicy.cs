@@ -21,8 +21,13 @@ internal static class TunnelEndpointPolicy
     internal static bool IsAllowed(string method, PathString path) =>
         IsPairingStep(method, path)
         || (!Normalize(path.Value).Equals(Workflow.GoalResearchEndpoints.MobileProposals, StringComparison.OrdinalIgnoreCase)
+            && !IsLanOnlyGgufOffer(Normalize(path.Value))
             && PairedDeviceEndpointPolicy.IsAllowed(method, path))
         || PairedDeviceEndpointPolicy.IsLegacyComputerUseApprovalPath(method, path);
+
+    private static bool IsLanOnlyGgufOffer(string path) =>
+        path.Equals(PairedGgufOfferEndpoints.Offers, StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith(PairedGgufOfferEndpoints.Offers + "/", StringComparison.OrdinalIgnoreCase);
 
     private static string Normalize(string? value)
     {

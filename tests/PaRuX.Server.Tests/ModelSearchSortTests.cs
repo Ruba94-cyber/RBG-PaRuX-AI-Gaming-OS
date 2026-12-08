@@ -126,6 +126,31 @@ public sealed class ModelSearchSortTests
         Assert.False(choice.Complete);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Review_hints_keep_exact_immutable_publisher_coordinates_without_inventing_a_revision(bool pins)
+    {
+        string sha = new('a', 40);
+        var handler = new ListingHandler(Listing(new
+        {
+            id = "org/model", sha = pins ? sha : "main",
+            siblings = new[]
+            {
+                new { rfilename = "first/shared-Q4_K_M.gguf", size = 100 },
+                new { rfilename = "second/shared-Q4_K_M.gguf", size = 200 },
+                new { rfilename = "parts/model-00001-of-00002.gguf", size = 300 },
+                new { rfilename = "parts/mmproj-model.gguf", size = 25 },
+                new { rfilename = "parts/../untrusted.gguf", size = 20 }
+            }
+        }));
+        var service = new ModelDownloadService(new HttpClient(handler));
+        ModelSearchResult row = Assert.Single(await service.SearchAsync("model", 1, CancellationToken.None));
+        Assert.Equal(pins ? sha : null, row.RepositoryRevision);
+        Assert.Equal(new[] { "first/shared-Q4_K_M.gguf", "second/shared-Q4_K_M.gguf" },
+            row.GgufFiles.Select(f => f.RepositoryPath).OfType<string>());
+    }
+
     private static string Listing(params object[] repos) => JsonSerializer.Serialize(repos);
 
     private static object Repo(string id, int downloads, int likes, params (string Path, long Size)[] files) => new

@@ -390,6 +390,7 @@ DENY GET /api/v2/mobile/goals/{goalId}
 DENY GET /api/v2/mobile/goals/{goalId}/versions
 DENY GET /api/v2/mobile/observability/dashboard
 DENY GET /api/v2/mobile/media-jobs/{id}
+DENY GET /api/v2/mobile/model-download-offers/{offerId}
 DENY GET /api/v2/mobile/media-models
 DENY GET /api/v2/mobile/runtime
 DENY GET /api/v2/observability/dashboard
@@ -682,6 +683,7 @@ DENY POST /api/v1/models/download-plan/start-verified
 DENY POST /api/v1/models/downloads
 DENY POST /api/v1/models/downloads/verified-gguf
 DENY POST /api/v1/models/downloads/{id}/cancel
+DENY POST /api/v1/models/paired-gguf/grant
 DENY POST /api/v1/models/downloads/{id}/pause
 DENY POST /api/v1/models/evaluation-jobs/{id}/cancel
 DENY POST /api/v1/models/library/import
@@ -918,6 +920,8 @@ DENY POST /api/v1/workflows/goal-research/draft-approvals
 DENY POST /api/v1/workflows/goal-research/draft-revisions
 DENY POST /api/v1/workflows/goal-research/proposals/{proposalId}/review
 DENY POST /api/v1/workflows/goal-research/schedules/{revision}/stop
+DENY POST /api/v2/mobile/model-download-offers
+DENY POST /api/v2/mobile/model-download-offers/{offerId}/start
 DENY POST /api/v2/mobile/research-proposals
 DENY POST /api/v2/mobile/research-schedules/{revision}/stop
 DENY PUT /api/v1/workflows/goal-research/schedules/{revision}

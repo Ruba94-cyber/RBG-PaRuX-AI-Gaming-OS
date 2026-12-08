@@ -207,6 +207,92 @@ public sealed class DownloadDestructiveFlagGateTests
         Assert.Equal(0, fixture.Transport.RequestCount);
     }
 
+    [Theory]
+    [InlineData("none")]
+    [InlineData("head")]
+    [InlineData("body")]
+    [InlineData("retry")]
+    public async Task Paired_offer_is_owner_opt_in_and_weight_transport_rechecks_live_grant(string revokeAt)
+    {
+        using DownloadGateFixture fixture = await DownloadGateFixture.CreateAsync();
+        const string repo = "alice/selected-model";
+        const string file = "reviewed-open-model.gguf";
+        string revision = new('a', 40);
+        var offerRequest = new { requestId = Guid.NewGuid(), repoId = repo, revision, repositoryPath = "nested/" + file };
+        string offers = PairedGgufOfferEndpoints.Offers;
+        string grant = PairedGgufOfferEndpoints.OwnerGrant;
+        object grantRequest = new { deviceId = fixture.PairedId, enabled = true, confirm = true };
+        Assert.Equal(HttpStatusCode.Conflict, (await fixture.Paired.PostAsJsonAsync(offers, offerRequest)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await fixture.Paired.PostAsJsonAsync(grant, grantRequest)).StatusCode);
+        Assert.Equal(0, fixture.Transport.RequestCount);
+        Assert.Equal(HttpStatusCode.NoContent, (await fixture.Desktop.PostAsJsonAsync(grant, grantRequest)).StatusCode);
+
+        using HttpResponseMessage offerResponse = await fixture.Paired.PostAsJsonAsync(offers, offerRequest);
+        Assert.Equal(HttpStatusCode.OK, offerResponse.StatusCode);
+        using JsonDocument offer = JsonDocument.Parse(await offerResponse.Content.ReadAsStringAsync());
+        string id = offer.RootElement.GetProperty("offerId").GetString()!;
+        Assert.Equal("nested/" + file, offer.RootElement.GetProperty("selection").GetProperty("repositoryPath").GetString());
+        Assert.Equal(1, fixture.Transport.RequestCount);
+
+        if (revokeAt == "head")
+            fixture.Transport.OnHead = () => fixture.Ledger.SetOwnerGrant(fixture.PairedId, false);
+        if (revokeAt == "body")
+            fixture.Transport.OnBodyFirstRead = () => fixture.Ledger.SetOwnerGrant(fixture.PairedId, false);
+
+        if (revokeAt == "retry")
+        {
+            fixture.Transport.FailTransferWith = HttpStatusCode.ServiceUnavailable;
+            fixture.Downloads.TransferPolicy = new() { RetryBaseDelay = TimeSpan.FromSeconds(30) };
+        }
+
+        var confirmation = new { requestId = Guid.NewGuid(), confirm = true };
+        using HttpResponseMessage started = await fixture.Paired.PostAsJsonAsync(offers + "/" + id + "/start", confirmation);
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        using JsonDocument receipt = JsonDocument.Parse(await started.Content.ReadAsStringAsync());
+        Assert.Equal(revokeAt == "head" ? "Refused" : "Queued", receipt.RootElement.GetProperty("state").GetString());
+        Assert.False(receipt.RootElement.TryGetProperty("localPath", out _));
+        Assert.False(receipt.RootElement.TryGetProperty("downloadId", out _));
+        if (revokeAt != "head")
+        {
+            string jobId = Assert.Single(fixture.Downloads.List()).Id;
+            if (revokeAt == "retry")
+            {
+                using var retryWait = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while (fixture.Downloads.Get(jobId)?.Status != "retrying")
+                    await Task.Delay(15, retryWait.Token);
+                fixture.Ledger.SetOwnerGrant(fixture.PairedId, false);
+            }
+            ModelDownloadStatus terminal = await WaitForTerminalAsync(fixture.Downloads, jobId);
+            Assert.Equal(revokeAt == "none" ? "completed" : "failed", terminal.Status);
+            if (revokeAt is "body" or "retry")
+                Assert.Equal("The paired model download authorization ended.", terminal.Error);
+            Assert.Equal(HttpStatusCode.OK, (await fixture.Desktop.GetAsync("/api/v1/models/downloads/" + jobId)).StatusCode);
+            Assert.False((await fixture.Paired.GetAsync("/api/v1/models/downloads/" + jobId)).IsSuccessStatusCode);
+            Assert.Equal(HttpStatusCode.NotFound,
+                (await fixture.Paired.PostAsJsonAsync("/api/v1/models/downloads/" + jobId + "/cancel", new { })).StatusCode);
+        }
+        IReadOnlyList<ModelDownloadStatus>? peerJobs = await fixture.Paired.GetFromJsonAsync<List<ModelDownloadStatus>>("/api/v1/models/downloads");
+        Assert.Empty(Assert.IsType<List<ModelDownloadStatus>>(peerJobs));
+        int requests = fixture.Transport.RequestCount;
+        Assert.Equal(revokeAt == "head" ? 3 : 4, requests); // two metadata GETs, HEAD, optional weight GET
+        using HttpResponseMessage replay = await fixture.Paired.PostAsJsonAsync(offers + "/" + id + "/start", confirmation);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await fixture.Paired.GetAsync(offers + "/" + id)).StatusCode);
+        Assert.Equal(requests, fixture.Transport.RequestCount);
+        Assert.Equal(revokeAt == "none", File.Exists(Path.Combine(fixture.ModelsDirectory, file)));
+    }
+
+    [Theory]
+    [InlineData("POST", "/api/v2/mobile/model-download-offers")]
+    [InlineData("POST", "/api/v2/mobile/model-download-offers/a/start")]
+    [InlineData("GET", "/api/v2/mobile/model-download-offers/a")]
+    public void Paired_model_offer_routes_allow_only_lan_policy_and_not_web_or_tunnel(string method, string path)
+    {
+        Assert.True(PairedDeviceEndpointPolicy.IsAllowed(method, path));
+        Assert.False(PaRuX.Server.Tunnel.TunnelEndpointPolicy.IsAllowed(method, path));
+        Assert.False(WebSessionEndpointPolicy.IsAllowed(method, path));
+    }
+
     private static ModelDownloadRequest Request(
         string fileName,
         string repoId,
@@ -261,7 +347,7 @@ public sealed class DownloadDestructiveFlagGateTests
             HttpClient transferClient,
             HttpClient metadataClient,
             string previousDataRoot,
-            string pairedDeviceToken,
+            string pairedDeviceToken, string pairedId,
             ApiSecurityTests.PaRuXFactory baseFactory,
             WebApplicationFactory<global::Program> factory)
         {
@@ -273,6 +359,7 @@ public sealed class DownloadDestructiveFlagGateTests
             _metadataClient = metadataClient;
             _previousDataRoot = previousDataRoot;
             _pairedDeviceToken = pairedDeviceToken;
+            PairedId = pairedId;
             _baseFactory = baseFactory;
             _factory = factory;
         }
@@ -282,6 +369,8 @@ public sealed class DownloadDestructiveFlagGateTests
         public GateTransport Transport { get; }
         public HttpClient Desktop { get; private set; } = null!;
         public HttpClient Paired { get; private set; } = null!;
+        public string PairedId { get; }
+        internal PairedGgufOfferLedger Ledger => _factory.Services.GetRequiredService<PairedGgufOfferLedger>();
 
         public static async Task<DownloadGateFixture> CreateAsync()
         {
@@ -300,6 +389,7 @@ public sealed class DownloadDestructiveFlagGateTests
                 Directory.CreateDirectory(stateDirectory);
                 PaRuXDataRoot.UseForTests(root);
 
+                string pairedId = Guid.NewGuid().ToString("N");
                 string pairedDeviceToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
                 string pairedDeviceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pairedDeviceToken)));
                 string remoteRegistryPath = Path.Combine(stateDirectory, "remote-access.json");
@@ -313,7 +403,7 @@ public sealed class DownloadDestructiveFlagGateTests
                     {
                         new
                         {
-                            id = Guid.NewGuid().ToString("N"),
+                            id = pairedId,
                             name = "Download gate test client",
                             tokenHash = pairedDeviceHash,
                             createdUtc = DateTime.UtcNow,
@@ -338,13 +428,19 @@ public sealed class DownloadDestructiveFlagGateTests
                         services.AddSingleton(downloads);
                         services.RemoveAll<RemoteAccessService>();
                         services.AddSingleton(new RemoteAccessService(remoteRegistryPath));
+                        services.RemoveAll<PrincipalRoleStore>();
+                        services.AddSingleton(new PrincipalRoleStore(Path.Combine(stateDirectory, "test-roles.json")));
+                        services.RemoveAll<InternetSettingsService>();
+                        var internet = new InternetSettingsService(stateDirectory);
+                        internet.SetEnabled(true);
+                        services.AddSingleton(internet);
                         services.AddSingleton<IStartupFilter>(new ModelsDirectoryStartupFilter(modelsDirectory));
                         services.AddSingleton<IStartupFilter, SimulatedPrivateClientStartupFilter>();
                     }));
 
                 fixture = new DownloadGateFixture(
                     root, modelsDirectory, downloads, transport, transferClient, metadataClient,
-                    previousDataRoot, pairedDeviceToken, baseFactory, factory);
+                    previousDataRoot, pairedDeviceToken, pairedId, baseFactory, factory);
                 fixture.InitializeClients();
                 return fixture;
             }
@@ -447,6 +543,7 @@ public sealed class DownloadDestructiveFlagGateTests
                 app.Use(async (context, continuation) =>
                 {
                     using IDisposable scope = ModelDownloadService.UseModelsDirectoryForTests(modelsDirectory);
+                    using IDisposable network = ModelNetworkPolicy.OverrideForTests(false);
                     await continuation();
                 });
                 next(app);
@@ -491,6 +588,8 @@ public sealed class DownloadDestructiveFlagGateTests
 
         public int RequestCount => Volatile.Read(ref _requestCount);
         public HttpStatusCode? FailTransferWith { get; set; }
+        public Action? OnHead { get; set; }
+        public Action? OnBodyFirstRead { get; set; }
         public byte[] Payload
         {
             get => Volatile.Read(ref _payload);
@@ -501,6 +600,34 @@ public sealed class DownloadDestructiveFlagGateTests
         public void RecordRequest() => Interlocked.Increment(ref _requestCount);
     }
 
+    private sealed class RevokedBody(byte firstByte, Action revoke) : Stream
+    {
+        private bool _delivered;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!_delivered)
+            {
+                _delivered = true;
+                buffer.Span[0] = firstByte;
+                revoke(); // The response body is already open and has begun yielding bytes.
+                return 1;
+            }
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
+
     private sealed class GateMessageHandler(GateTransport transport) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -508,12 +635,30 @@ public sealed class DownloadDestructiveFlagGateTests
             transport.RecordRequest();
             byte[] payload = transport.Payload;
             bool isHead = request.Method == HttpMethod.Head;
+            if (request.RequestUri!.AbsolutePath.StartsWith("/api/models/", StringComparison.Ordinal))
+            {
+                Assert.Null(request.Headers.Authorization);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = request,
+                    Content = JsonContent.Create(new
+                    {
+                        id = "alice/selected-model", sha = new string('a', 40),
+                        @private = false, gated = false, tags = Array.Empty<string>(), cardData = new { license = "MIT" },
+                        siblings = new[] { new { rfilename = "nested/reviewed-open-model.gguf", size = payload.Length,
+                            lfs = new { size = payload.Length, oid = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant() } } }
+                    })
+                });
+            }
+            if (isHead) transport.OnHead?.Invoke();
             if (!isHead && transport.FailTransferWith is { } failure)
                 return Task.FromResult(new HttpResponseMessage(failure) { RequestMessage = request });
             var response = new HttpResponseMessage(HttpStatusCode.OK)
             {
                 RequestMessage = request,
-                Content = new ByteArrayContent(isHead ? Array.Empty<byte>() : payload)
+                Content = !isHead && transport.OnBodyFirstRead is { } pause
+                    ? new StreamContent(new RevokedBody(payload[0], pause))
+                    : new ByteArrayContent(isHead ? Array.Empty<byte>() : payload)
             };
             response.Content.Headers.ContentLength = payload.Length;
             return Task.FromResult(response);

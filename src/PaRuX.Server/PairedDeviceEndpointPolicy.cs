@@ -80,6 +80,7 @@ internal static class PairedDeviceEndpointPolicy
 
         return MatchesOneId(path, "/api/v1/conversations")
             || MatchesOneId(path, "/api/v1/jobs")
+            || MatchesOneId(path, PairedGgufOfferEndpoints.Offers)
             || MatchesOneId(path, Workflow.GoalResearchEndpoints.MobileSchedules)
             || MatchesOneId(path, "/api/v2/mobile/media-jobs")
             || (Guid.TryParseExact(ExtractOneId(path, "/api/v2/mobile/conversations", "/media-refs"), "D", out Guid conversationId)
@@ -137,9 +138,10 @@ internal static class PairedDeviceEndpointPolicy
             "/api/v2/mobile/runtime/load",
             "/api/v2/mobile/runtime/unload",
             "/api/v2/mobile/documents",
-            Workflow.GoalResearchEndpoints.MobileProposals)) return true;
+            Workflow.GoalResearchEndpoints.MobileProposals, PairedGgufOfferEndpoints.Offers)) return true;
 
-        return MatchesSuffixAfterOneId(path, "/api/v1/jobs", "/cancel")
+        return MatchesSuffixAfterOneId(path, PairedGgufOfferEndpoints.Offers, "/start")
+            || MatchesSuffixAfterOneId(path, "/api/v1/jobs", "/cancel")
             || MatchesSuffixAfterOneId(path, "/api/v1/rag/sources", "/reindex")
             || MatchesSuffixAfterOneId(path, "/api/v1/models/downloads", "/cancel")
             || MatchesSuffixAfterOneId(path, "/api/v1/skills", "/enabled")
