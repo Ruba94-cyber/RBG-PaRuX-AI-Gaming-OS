@@ -59,6 +59,7 @@ internal sealed class UiTestApplication : IDisposable
     private bool _disposed;
     internal UIA3Automation Automation { get; }
     internal Window MainWindow { get; }
+    internal int OwnedProcessId => _application.ProcessId;
     internal string DataRoot => _testRoot;
     internal string ArtifactsDirectory => _artifacts;
     internal string LocalAiStateRoot => _localAiStateRoot;

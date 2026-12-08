@@ -54,6 +54,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Android app on a physical phone, pairing, phone-driven automation (PRX-AUTO-005), Internet tunnel | No phone attached | Install the signed APK, pair from Settings |
 | Clean PC and managed corporate PC (AppLocker/EDR, 8 GB profile) | No such machine | Corporate Lite ZIP on that PC, `tests/corporate/measure-corporate-lite.ps1` |
 | TV, HDR/VRR switching, display modes on a TV | No TV attached | Console mode on the TV |
+| Native WinUI DPI matrix (BIC-06) | Owned-window DPI and bounds gate exists; native DPI remains NOT RUN | At each OS display scale (100/125/150 %), set `PARUX_BIC06_EXPECTED_DPI_SCALE` to that value and run `NavigationLayoutReachabilityTests` in the isolated native UI harness; an emulated or mismatched window is not acceptance |
 | Stadia pad Guide hold / tap | Physical press | Hold Guide: Playnite Fullscreen; tap: pause/resume |
 | eGPU hot-unplug, sleep/resume | Physical action | Unplug/resume during a chat and a media job |
 | Network observation with no sensitive payload capture | Native owner-operated capture NOT RUN; the generator does not capture | Run `tools/validation-runs/prepare-packet-capture.ps1` for preflight; use a same-component positive control and document unobserved paths (BIC-15) |
@@ -132,7 +133,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-03 | P1 | PARTIAL | Representative independent evaluation and valid winner rules | Complete the live, independent multi-provider matrix; the diagnostic wrapper now preserves per-capability outcomes and rejects invalid embedding vectors |
 | BIC-04 | P1 | PARTIAL | Unified GPU/backend inventory and shared-memory budgets | Run the opt-in AMD/Intel dedicated VRAM probe on eligible native Windows hardware; repeated source readings and load comparison remain NOT RUN |
 | BIC-05 | P1 | PARTIAL | Ollama request/response compatibility | Re-run the pinned upstream SDK probe against the current Core and installed local model; verify additional real clients and error/cancellation paths |
-| BIC-06 | P1 | PARTIAL | Every workspace reachable under real WinUI layouts | OS DPI scaling 100/125/150 % checked by hand |
+| BIC-06 | P1 | PARTIAL | Every workspace reachable under real WinUI layouts | Run the owned-window native screen-scale probes at 100/125/150 %; do not infer Windows scaling from resize alone |
 | BIC-07 | P1 | PARTIAL | Commit-linked release artifacts and signed update delivery | Self-signed Authenticode certificate; a publicly trusted certificate is BLOCKED-EXTERNAL |
 | BIC-08 | P1 | PARTIAL | Honest ONNX capabilities, cancellation, warm recovery | NPU execution provider (BLOCKED-EXTERNAL on this PC) |
 | BIC-09 | P2 | PARTIAL | Efficient coding orchestration and native editor review | Validate the in-editor exact accepted diff with real reviewed changes and the native apply/recovery flow; unsupported or oversized complete previews refuse application |

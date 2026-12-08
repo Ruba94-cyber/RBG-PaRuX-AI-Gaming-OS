@@ -5,17 +5,29 @@ using FlaUI.Core.WindowsAPI;
 using PaRuX.UITests.Infrastructure;
 using PaRuX.UITests.PageObjects;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace PaRuX.UITests.Tests;
 
 /// <summary>
 /// BIC-06: every workspace in the navigation model must be reachable by real mouse input and by
 /// keyboard at minimum, compact and wide window sizes, with no clipped or off-window items.
-/// Window sizes only; OS display scaling is intentionally not changed by this suite.
+/// Window sizes always; the opt-in matrix also verifies a preconfigured native monitor scale.
 /// </summary>
 [Collection(UiTestCollection.Name)]
 public sealed class NavigationLayoutReachabilityTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public NavigationLayoutReachabilityTests(ITestOutputHelper output) => _output = output;
+
+    private void CheckNativeDpi(UiTestApplication app, uint? expectedDpi, int width, int height, string phase)
+    {
+        if (expectedDpi is not uint dpi) return;
+        nint hwnd = new(app.MainWindow.Properties.NativeWindowHandle.ValueOrDefault);
+        _output.WriteLine(phase + ": " + NativeDpiAcceptance.RequireOwnedWindow(hwnd, app.OwnedProcessId, dpi, width, height));
+    }
+
     private static readonly string[] SimpleWorkspaces =
     {
         "Navigation_Create_Item", "Navigation_Projects_Item", "Navigation_ModelHub_Item", "Navigation_Settings_Item"
@@ -40,22 +52,27 @@ public sealed class NavigationLayoutReachabilityTests
     public void Every_workspace_is_reachable_by_mouse_and_keyboard_at_each_window_size(string label, int width, int height)
     {
         string testName = "Bic06_nav_reachability_" + label;
+        uint? expectedDpi = NativeDpiAcceptance.GetExpectedDpi();
+        if (expectedDpi is null) _output.WriteLine("Native DPI acceptance NOT RUN: no expected scale configured.");
         using var app = new UiTestApplication(testName, seedConversationHistoryCount: 60);
         try
         {
             var main = new MainWindowPage(app.MainWindow);
             app.ResizeMainWindow(width, height);
             UiWait.ById(app.MainWindow, "Chat_Prompt_TextBox", ControlType.Edit);
+            CheckNativeDpi(app, expectedDpi, width, height, "after initial resize");
 
             AssertAllReachable(app, SimpleWorkspaces, "simple/" + label);
             EnableAdvancedFromNavigation(app, main, width);
             foreach (string id in AdvancedWorkspaces) UiWait.ById(app.MainWindow, id, ControlType.ListItem);
             app.ResizeMainWindow(width, height);
+            CheckNativeDpi(app, expectedDpi, width, height, "after advanced resize");
             AssertAllReachable(app, AdvancedWorkspaces, "advanced/" + label);
             AssertKeyboardTraversal(app, AdvancedWorkspaces, label);
-            app.CaptureSnapshot("bic06-nav-" + label);
+            CheckNativeDpi(app, expectedDpi, width, height, "after keyboard traversal");
+            if (expectedDpi is null) app.CaptureSnapshot("bic06-nav-" + label);
         }
-        catch (Exception ex) { app.CaptureFailure(testName, ex); throw; }
+        catch (Exception ex) { if (expectedDpi is null) app.CaptureFailure(testName, ex); throw; }
     }
 
     [Theory, Trait("Category", "Regression"), Trait("Category", "Navigation"), Trait("Category", "Accessibility")]
@@ -64,6 +81,8 @@ public sealed class NavigationLayoutReachabilityTests
     public void Collapsed_navigation_pane_keeps_every_workspace_reachable_and_can_be_reopened(string label, int width, int height)
     {
         string testName = "Bic06_nav_collapsed_pane_" + label;
+        uint? expectedDpi = NativeDpiAcceptance.GetExpectedDpi();
+        if (expectedDpi is null) _output.WriteLine("Native DPI acceptance NOT RUN: no expected scale configured.");
         using var app = new UiTestApplication(testName, seedConversationHistoryCount: 60);
         try
         {
@@ -71,6 +90,7 @@ public sealed class NavigationLayoutReachabilityTests
             main.EnableAdvanced();
             app.ResizeMainWindow(width, height);
             UiWait.ById(app.MainWindow, "Chat_Prompt_TextBox", ControlType.Edit);
+            CheckNativeDpi(app, expectedDpi, width, height, "after initial resize");
             AutomationElement toggle = UiWait.ById(app.MainWindow, "TogglePaneButton", ControlType.Button);
             app.MainWindow.SetForeground();
             // Up to 640 px (WindowResponsivenessPolicy.BreakpointCompactMax) the window already auto-collapses the
@@ -94,9 +114,10 @@ public sealed class NavigationLayoutReachabilityTests
                 return search != null && !search.Properties.IsOffscreen.ValueOrDefault;
             }, "navigation pane reopened (chat search visible)");
             AssertAllReachable(app, AdvancedWorkspaces, "reopened-pane", requireChatHome: width >= 800);
-            app.CaptureSnapshot("bic06-nav-reopened");
+            CheckNativeDpi(app, expectedDpi, width, height, "after reopening pane");
+            if (expectedDpi is null) app.CaptureSnapshot("bic06-nav-reopened");
         }
-        catch (Exception ex) { app.CaptureFailure(testName, ex); throw; }
+        catch (Exception ex) { if (expectedDpi is null) app.CaptureFailure(testName, ex); throw; }
     }
 
     /// <summary>

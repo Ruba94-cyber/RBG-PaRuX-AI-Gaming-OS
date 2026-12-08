@@ -1,3 +1,8 @@
+## 2026-12-08 — Require actual owned-window DPI for the native navigation matrix
+
+- This commit (base `611960c`) lets the existing isolated reachability suite attest the owned top-level Per-Monitor V2 window at one exact OS scale. On interactive Windows with the monitor already configured, set `PARUX_BIC06_EXPECTED_DPI_SCALE` to `100`, `125` or `150` and run `NavigationLayoutReachabilityTests` serially. The opted-in test measures the actual HWND and verifies exact requested bounds before/after reachability; it does not change Windows settings or save screenshots. A mismatch or clamped window cannot count as a matrix result.
+- Linux Release xUnit: 28 passed, 0 failed, 0 skipped (actual linked scale-policy parser, existing adaptive and plan contracts); three Windows suite sources passed Roslyn syntax checking. Native FlaUI build and all three physical Windows scale runs remain NOT RUN.
+
 ## 2026-12-08 — Prepare a native AMD/Intel dedicated-memory acceptance probe
 
 - This commit (base `dd226d6`) adds an opt-in Windows DXGI/PDH probe. Set `PARUX_TEST_DEDICATED_GPU_MEMORY` to `amd` or `intel` and use the throttled server test runner filtered to `DiscreteGpuMemoryAcceptanceTests`. The probe requires one unambiguous eligible adapter with more than 2 GiB dedicated memory, matches its exact sample even on a mixed integrated/discrete system, verifies two fresh observations and emits only numeric measurements, vendor and timestamp. It starts no load.
