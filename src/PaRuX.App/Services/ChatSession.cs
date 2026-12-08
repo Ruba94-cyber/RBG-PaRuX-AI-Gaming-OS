@@ -21,7 +21,16 @@ namespace PaRuX.Services
         private CancellationTokenSource? _cts;
         private readonly object _persistGate = new object();
 
-        public Conversation Conversation { get; private set; } = new Conversation();
+        private Conversation _conversation = new Conversation();
+        public Conversation Conversation
+        {
+            get => _conversation;
+            private set
+            {
+                ChatDocumentScopeState.BindConversation(value.Id);
+                _conversation = value;
+            }
+        }
 
         private bool _isBusy;
         private CancellationTokenSource? _storyRender;
@@ -60,7 +69,7 @@ namespace PaRuX.Services
         /// <summary>Raised when the bubble asks to surface the thread in the main window.</summary>
         public event Action? OpenInMainRequested;
 
-        private ChatSession() { }
+        private ChatSession() => ChatDocumentScopeState.BindConversation(_conversation.Id);
 
         public void RequestOpenInMain()
         {
@@ -1400,7 +1409,7 @@ namespace PaRuX.Services
                         Action<ChatMessage>? upd = MessageUpdated;
                         if (upd != null) upd(targetAssistant);
                     },
-                    cts.Token).ConfigureAwait(false);
+                    cts.Token, turnConversation.Id).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

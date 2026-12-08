@@ -14,6 +14,22 @@ namespace PaRuX.Services
         private static readonly object Gate = new object();
         private static readonly HashSet<string> Selected = new HashSet<string>();
         public static bool Enabled { get; private set; }
+        private static string? _conversationId;
+
+        // Arrival at another conversation is not permission to carry over
+        // either a subset or the deliberate all-documents setting.
+        public static bool BindConversation(string? conversationId)
+        {
+            string? id = string.IsNullOrWhiteSpace(conversationId) ? null : conversationId;
+            lock (Gate)
+            {
+                if (string.Equals(_conversationId, id, StringComparison.Ordinal)) return false;
+                _conversationId = id;
+                Selected.Clear();
+                Enabled = false;
+                return true;
+            }
+        }
 
         private static IReadOnlyList<(string Id, string FolderPath)> _known = System.Array.Empty<(string, string)>();
 
@@ -102,10 +118,11 @@ namespace PaRuX.Services
             return true;
         }
 
-        public static ChatDocumentScope? ToRequest()
+        public static ChatDocumentScope? ToRequest(string? conversationId)
         {
             lock (Gate)
-                return Enabled ? new ChatDocumentScope { Enabled = true, SourceIds = Selected.ToList() } : null;
+                return Enabled && _conversationId is not null && string.Equals(conversationId, _conversationId, StringComparison.Ordinal)
+                    ? new ChatDocumentScope { Enabled = true, SourceIds = Selected.ToList() } : null;
         }
     }
 }

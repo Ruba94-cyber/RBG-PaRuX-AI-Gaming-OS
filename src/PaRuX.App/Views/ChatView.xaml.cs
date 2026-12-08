@@ -426,6 +426,7 @@ namespace PaRuX.Views
                     ModelSelector,
                     T("AUTO chooses by task intelligence; Manual locks the exact model until you change it", "AUTO sceglie in base all'intelligenza richiesta dall'attività; Manuale blocca il modello esatto finché non lo cambi"));
                 string? currentId = ChatSession.Current.Conversation?.Id;
+                RefreshDocumentScopeForConversation(currentId);
                 string draft = ChatDraftCoordinator.Current.GetDraft(currentId);
                 if (InputBox != null && InputBox.Text != draft)
                 {

@@ -31,6 +31,11 @@ namespace PaRuX.Views
         private int _documentsPageIndex;
         private int _documentsSourceLoadGeneration;
         private bool _documentsScopeRevoked;
+        private string? _documentsVisualConversationId;
+        private string? _documentsFlyoutOwner;
+
+        private bool DocumentsFlyoutOwnsConversation() =>
+            string.Equals(_documentsFlyoutOwner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal);
         private bool _documentsSourceSnapshotCurrent;
         private int _documentsReadinessGeneration;
         private CancellationTokenSource? _documentsReadinessCancellation;
@@ -46,11 +51,13 @@ namespace PaRuX.Views
             var flyout = new Flyout();
             flyout.Opening += async (s, e) =>
             {
+                _documentsFlyoutOwner = ChatSession.Current.Conversation.Id;
                 EnsureDocumentsFlyoutContent(flyout);
                 await LoadDocumentSourcesAsync();
             };
             flyout.Closed += (_, _) =>
             {
+                _documentsFlyoutOwner = null;
                 ++_documentsSourceLoadGeneration;
                 _documentsSourceSnapshotCurrent = false;
                 InvalidateDocumentsReadiness("unknown");
@@ -70,6 +77,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_documentsSwitch, "Chat_Documents_Switch");
             _documentsSwitch.Toggled += async (s, e) =>
             {
+                if (!DocumentsFlyoutOwnsConversation()) return;
                 ChatDocumentScopeState.SetEnabled(_documentsSwitch.IsOn);
                 bool wasRevoked = _documentsScopeRevoked;
                 if (_documentsSwitch.IsOn) _documentsScopeRevoked = false;
@@ -164,6 +172,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(button, automationId);
             button.Click += (s, e) =>
             {
+                if (!DocumentsFlyoutOwnsConversation()) return;
                 // Never discard a draft merely because the user chose a shortcut.
                 if (InputBox != null && !string.IsNullOrWhiteSpace(InputBox.Text))
                 {
@@ -197,6 +206,20 @@ namespace PaRuX.Views
 
         /// <summary>Synchronise the existing document toggle after a scoped
         /// Gaming guide handoff; the normal Chat source picker stays authoritative.</summary>
+        private void RefreshDocumentScopeForConversation(string? conversationId)
+        {
+            if (string.Equals(_documentsVisualConversationId, conversationId, StringComparison.Ordinal)) return;
+            _documentsVisualConversationId = conversationId;
+            _documentsFlyoutOwner = null;
+            ++_documentsSourceLoadGeneration;
+            _documentsSourceSnapshotCurrent = false;
+            _documentsScopeRevoked = false;
+            InvalidateDocumentsReadiness("unknown");
+            DocumentsButton?.Flyout?.Hide();
+            RefreshGuideDocumentScopeVisual();
+            RenderDocumentSourcePage();
+        }
+
         public void RefreshGuideDocumentScopeVisual()
         {
             if (_documentsSwitch != null)
@@ -210,6 +233,7 @@ namespace PaRuX.Views
         {
             if (_documentsSources == null || _documentsNote == null) return;
             int generation = ++_documentsSourceLoadGeneration;
+            string owner = ChatSession.Current.Conversation.Id;
             _documentsSourceSnapshotCurrent = false;
             InvalidateDocumentsReadiness("checking");
             _documentsNote.Text = DT("Loading local folders…", "Caricamento delle cartelle locali…");
@@ -217,7 +241,8 @@ namespace PaRuX.Views
             {
                 List<RagSourceDto> sources = (await RagClient.Current.ListSourcesAsync(CancellationToken.None))
                     .Where(x => x.Enabled).ToList();
-                if (generation != _documentsSourceLoadGeneration) return;
+                if (generation != _documentsSourceLoadGeneration
+                    || !string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal)) return;
                 _documentsAvailableSources = sources;
                 _documentsSourceSnapshotCurrent = true;
                 ChatDocumentScopeState.SetKnownSources(sources.Select(x => (x.Id, x.FolderPath)));
@@ -233,7 +258,8 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
-                if (generation != _documentsSourceLoadGeneration) return;
+                if (generation != _documentsSourceLoadGeneration
+                    || !string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal)) return;
                 _documentsSourceSnapshotCurrent = false;
                 InvalidateDocumentsReadiness("unknown");
                 _documentsNote.Text = CorporateMode.IsActive
@@ -250,6 +276,8 @@ namespace PaRuX.Views
                 _documentsAvailableSources, _documentsSourceFilter?.Text, _documentsPageIndex);
             _documentsPageIndex = page.PageIndex;
             _documentsSources.Children.Clear();
+            string owner = ChatSession.Current.Conversation.Id;
+            int viewGeneration = _documentsSourceLoadGeneration;
             foreach (RagSourceDto source in page.Visible)
             {
                 string path = source.FolderPath;
@@ -261,6 +289,8 @@ namespace PaRuX.Views
                 string id = source.Id;
                 box.Checked += async (_, _) =>
                 {
+                    if (viewGeneration != _documentsSourceLoadGeneration || !DocumentsFlyoutOwnsConversation()
+                        || !string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal)) return;
                     ChatDocumentScopeState.SetSource(id, true);
                     _documentsScopeRevoked = false;
                     UpdateDocumentScopeSummary();
@@ -268,6 +298,8 @@ namespace PaRuX.Views
                 };
                 box.Unchecked += async (_, _) =>
                 {
+                    if (viewGeneration != _documentsSourceLoadGeneration || !DocumentsFlyoutOwnsConversation()
+                        || !string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal)) return;
                     bool wasEnabled = ChatDocumentScopeState.Enabled;
                     ChatDocumentScopeState.SetSource(id, false);
                     if (wasEnabled && !ChatDocumentScopeState.Enabled)

@@ -127,9 +127,10 @@ namespace PaRuX.Services
             IReadOnlyList<Models.ChatMessage> historyThroughEditedReply,
             string systemPrompt,
             Action<string> onDelta,
-            CancellationToken ct) =>
+            CancellationToken ct,
+            string? conversationId = null) =>
             StreamAsync(historyThroughEditedReply, systemPrompt, onDelta, null, null, null, null, null,
-                conversationId: null, preferLowLatency: false, continueFinalMessage: true,
+                conversationId: conversationId, preferLowLatency: false, continueFinalMessage: true,
                 structuredOutput: null, ct);
 
         public async Task StreamAsync(
@@ -159,6 +160,9 @@ namespace PaRuX.Services
             Action<string>? onComputerUseHandoff = null,
             Action<PaRuX.Intelligence.ChatTokenUsage>? onUsage = null)
         {
+            // Capture the approved document scope for this turn before any asynchronous work.
+            ChatDocumentScope? documentScope = ChatDocumentScopeState.ToRequest(conversationId);
+
             // Capture the exact opaque Project id from the same marker that is about to be
             // stripped/resolved. This is cache-partition metadata only; Project Knowledge itself
             // remains the bounded Core-resolved text injected below, and the marker never reaches
@@ -239,7 +243,7 @@ namespace PaRuX.Services
                     && string.IsNullOrWhiteSpace(forcedSkillId),
                 ContinueFinalMessage = continueFinalMessage,
                 ComputerUseConsent = computerUseConsent,
-                Documents = ChatDocumentScopeState.ToRequest()
+                Documents = documentScope
             };
             ApplyDocumentMention(payload, wire);
             // The owner's optional generation settings (Chat > Generation). Unset values are not sent, so defaults are unchanged.

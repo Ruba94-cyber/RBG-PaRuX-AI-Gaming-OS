@@ -1,3 +1,14 @@
+## 2026-12-08 — Keep Document Chat consent in the conversation that owns it
+
+- Moving to a different chat clears the previous document switch and source selection. A turn
+  takes an exact conversation-bound snapshot before asynchronous work; unknown or obsolete
+  conversation IDs cannot borrow the active selection. Within-chat continuation still sends
+  its own ID. An explicit folder mention remains a one-turn action. Stale folder controls
+  and asynchronous readiness replies cannot restore the old scope.
+- Linux Release xUnit: 44 passed, zero failures or skips, including 7 plan contracts and 2
+  new tests for all-documents and selected-folder consent. C# syntax for Desktop passed.
+  Native chat/fork/continuation interactions and live document inference remain NOT RUN.
+
 ## 2026-12-08 — Restrict Document Search to an explicitly chosen folder
 
 - An indexed folder can be selected as the sole search scope. Its name stays visible until the
