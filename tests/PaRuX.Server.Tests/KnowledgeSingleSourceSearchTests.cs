@@ -1,0 +1,68 @@
+using PaRuX.Server;
+using PaRuX.Server.Knowledge;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class KnowledgeSingleSourceSearchTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-single-source-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public async Task Single_source_search_never_uses_another_source_to_fill_results()
+    {
+        var (rag, index, service, first, second) = await IndexTwoFoldersAsync();
+        using (service)
+        {
+            Assert.Equal(2, index.Search("PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10, service.EnabledSourceIds()).Count);
+            var firstHit = Assert.Single(service.SearchSingleSource(first, "PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10)!);
+            Assert.Equal("first.txt", firstHit.FileName);
+            Assert.Empty(service.SearchSingleSource(first, "PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10)!);
+            var secondHit = Assert.Single(service.SearchSingleSource(second, "PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10)!);
+            Assert.Equal("second.txt", secondHit.FileName);
+        }
+    }
+
+    [Fact]
+    public async Task Disabled_and_unrecognized_sources_do_not_broaden_an_exact_lookup()
+    {
+        var (rag, index, service, first, second) = await IndexTwoFoldersAsync();
+        using (service)
+        {
+            rag.SetSourceEnabled(first, false);
+            Assert.Single(index.Search("PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10, [first]));
+            Assert.Null(service.SearchSingleSource(first, "PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10));
+            Assert.Null(service.SearchSingleSource("missing", "PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10));
+            Assert.Null(service.SearchSingleSource("", "PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10));
+            Assert.Null(service.SearchSingleSource(" " + second, "PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10));
+            Assert.Single(service.SearchSingleSource(second, "PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10)!);
+        }
+    }
+
+    private async Task<(RagStore Rag, KnowledgeIndex Index, KnowledgeJobService Service, string First, string Second)> IndexTwoFoldersAsync()
+    {
+        string firstPath = Path.Combine(_root, "first");
+        string secondPath = Path.Combine(_root, "second");
+        Directory.CreateDirectory(firstPath);
+        Directory.CreateDirectory(secondPath);
+        File.WriteAllText(Path.Combine(firstPath, "first.txt"), "PARUX_SCOPE_42 readiness from the first source.");
+        File.WriteAllText(Path.Combine(secondPath, "second.txt"), "PARUX_SCOPE_42 PARUX_SECOND_90 from the second source.");
+
+        var rag = new RagStore(new EmbeddingService(Path.Combine(_root, "embedding")), Path.Combine(_root, "rag"));
+        string first = rag.AddSource(firstPath).Id;
+        string second = rag.AddSource(secondPath).Id;
+        var index = new KnowledgeIndex(Path.Combine(_root, "index.db"), new KnowledgeIndexOptions { ThrottleMilliseconds = 0 });
+        await index.IndexFolderAsync(first, firstPath);
+        await index.IndexFolderAsync(second, secondPath);
+        var service = new KnowledgeJobService(rag, new KnowledgeSettingsStore(Path.Combine(_root, "settings.json")),
+            index: index, ocr: new UnavailableOcrEngine("fixture"));
+        return (rag, index, service, first, second);
+    }
+
+    public void Dispose()
+    {
+        SqlitePoolIsolation.ClearDatabasePools(Path.Combine(_root, "index.db"));
+        SqlitePoolIsolation.ClearDatabasePools(Path.Combine(_root, "rag", "rag.db"));
+        try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
+    }
+}

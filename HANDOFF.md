@@ -1,3 +1,13 @@
+## 2026-12-08 — Restrict Document Search to an explicitly chosen folder
+
+- An indexed folder can be selected as the sole search scope. Its name stays visible until the
+  user explicitly returns to all folders. Core searches only the enabled ID and does not fall
+  back when it is missing, disabled or empty. The dedicated owner-only route also avoids
+  broadening against older Core versions. Changing scope discards obsolete results.
+- Linux Release xUnit: 78 passed, zero failures or skips, including 7 plan contracts and 2 new
+  real SQLite multi-folder cases; C# syntax for the changed Desktop controls passed. Native
+  WinUI controls, live endpoint interaction and competitor retrieval comparison remain NOT RUN.
+
 ## 2026-12-08 — Review exact training rows before saving the local dataset
 
 - Lifecycle Lab previews the explicitly mapped SFT/DPO/KTO rows before offering Save. Core binds

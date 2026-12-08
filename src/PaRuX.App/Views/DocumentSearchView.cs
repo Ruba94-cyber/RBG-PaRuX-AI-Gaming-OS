@@ -50,7 +50,10 @@ namespace PaRuX.Views
         private readonly List<string> _rowOrder = new List<string>();
         private bool _refreshingFolders;
         private bool _folderRefreshRequestedByAction;
-        private bool _searching;
+        private readonly TextBlock _searchScope = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
+        private readonly Button _clearSearchScope = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
+        private (string Id, string Path)? _selectedSearchSource;
+        private CancellationTokenSource? _activeSearch;
         private bool _shown;
 
         private sealed class FolderRowUi
@@ -59,6 +62,7 @@ namespace PaRuX.Views
             public TextBlock Status = null!;
             public ProgressBar Progress = null!;
             public StackPanel Actions = null!;
+            public Button Search = null!;
             public string ActionState = string.Empty;
         }
 
@@ -138,6 +142,14 @@ namespace PaRuX.Views
             root.Children.Add(add);
 
             root.Children.Add(new TextBlock { Text = T("SEARCH", "RICERCA"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.72, Margin = new Thickness(0, 8, 0, 0) });
+            AutomationProperties.SetAutomationId(_searchScope, "DocSearch_SearchScope_Text");
+            AutomationProperties.SetLiveSetting(_searchScope, AutomationLiveSetting.Polite);
+            AutomationProperties.SetAutomationId(_clearSearchScope, "DocSearch_ClearScope_Button");
+            _clearSearchScope.Content = T("Search all indexed folders", "Cerca in tutte le cartelle indicizzate");
+            _clearSearchScope.Click += (_, _) => SetSearchScope(null);
+            UpdateSearchScopeLabel();
+            root.Children.Add(_searchScope);
+            root.Children.Add(_clearSearchScope);
             _query.PlaceholderText = T("Words, a file name, or an exact code (e.g. ABC_1234)", "Parole, nome di un file o un codice esatto (es. ABC_1234)");
             AutomationProperties.SetAutomationId(_query, "DocSearch_Query_TextBox");
             AutomationProperties.SetName(_query, T("Search documents", "Cerca nei documenti"));
@@ -176,7 +188,7 @@ namespace PaRuX.Views
 
             Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             _poll.Tick += async (_, _) => { if (!UiPollCadence.IsWindowHidden()) await RefreshFoldersAsync(false); };
-            Unloaded += (_, _) => { _shown = false; _poll.Stop(); _folderFilterDelay.Stop(); };
+            Unloaded += (_, _) => OnHidden();
         }
 
         public async void OnShown()
@@ -191,6 +203,8 @@ namespace PaRuX.Views
             _shown = false;
             _poll.Stop();
             _folderFilterDelay.Stop();
+            if (_activeSearch is not null) _status.Text = "";
+            CancelSearch();
         }
 
         private async Task RefreshFoldersAsync(bool reload, bool retryIfBusy = false)
@@ -216,6 +230,13 @@ namespace PaRuX.Views
                 // page builds no more than 40 folder controls. The full
                 // registry stays searchable by name/path and disabled sources
                 // remain reachable for management.
+                if (_selectedSearchSource is { } selected && !_sources.Any(x => x.Id == selected.Id && x.Enabled))
+                {
+                    CancelSearch();
+                    _results.Children.Clear();
+                    _status.Text = T("The selected folder is no longer available. Choose another folder or explicitly search all.",
+                        "La cartella scelta non è più disponibile. Scegline un’altra o estendi esplicitamente la ricerca.");
+                }
                 DocumentSourcePage page = DocumentSourcePicker.Filter(
                     _sources, _folderFilter.Text, _folderPageIndex, includeDisabled: true);
                 _folderPageIndex = page.PageIndex;
@@ -317,6 +338,10 @@ namespace PaRuX.Views
             panel.Children.Add(row.Status);
             panel.Children.Add(row.Progress);
             panel.Children.Add(row.Actions);
+            row.Search = new Button { Content = T("Search this folder", "Cerca in questa cartella"), MinHeight = 40 };
+            AutomationProperties.SetAutomationId(row.Search, "DocSearch_SelectScope_" + source.Id);
+            row.Search.Click += (_, _) => SetSearchScope((source.Id, source.FolderPath));
+            panel.Children.Add(row.Search);
             row.Container = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = panel };
             return row;
         }
@@ -343,6 +368,7 @@ namespace PaRuX.Views
                 + " · " + st.Chunks + T(" passages", " passaggi")
                 + (st.Problems > 0 ? " · " + st.Problems + T(" need attention", " da controllare") : string.Empty)
                 + page;
+            row.Search.IsEnabled = source.Enabled;
             row.Progress.Visibility = st.State == "running" ? Visibility.Visible : Visibility.Collapsed;
             bool hasPages = st.CurrentPage is > 0 && st.TotalPages is > 0;
             row.Progress.IsIndeterminate = !hasPages;
@@ -555,19 +581,49 @@ namespace PaRuX.Views
             catch (Exception ex) { _status.Text = T("Could not add the folder: ", "Impossibile aggiungere la cartella: ") + ex.Message; }
         }
 
+        private void UpdateSearchScopeLabel()
+        {
+            _searchScope.Text = _selectedSearchSource is { } selected
+                ? T("Search only in: ", "Cerca solo in: ") + selected.Path
+                : T("Search in all indexed folders", "Cerca in tutte le cartelle indicizzate");
+            _clearSearchScope.Visibility = _selectedSearchSource is null ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void SetSearchScope((string Id, string Path)? selected)
+        {
+            _selectedSearchSource = selected;
+            CancelSearch();
+            _results.Children.Clear();
+            _status.Text = "";
+            UpdateSearchScopeLabel();
+            _query.Focus(FocusState.Programmatic);
+        }
+
+        private void CancelSearch()
+        {
+            CancellationTokenSource? active = _activeSearch;
+            _activeSearch = null;
+            active?.Cancel();
+        }
+
         private async Task SearchAsync()
         {
             string q = _query.Text.Trim();
-            if (q.Length == 0 || _searching) return;
-            _searching = true;
+            if (q.Length == 0 || _activeSearch is not null) return;
+            using var search = new CancellationTokenSource();
+            _activeSearch = search;
+            string? sourceId = _selectedSearchSource?.Id;
             _results.Children.Clear();
             _status.Text = T("Searching…", "Ricerca…");
             try
             {
                 string mode = (_mode.SelectedItem as ComboBoxItem)?.Tag as string ?? "Auto";
-                List<KnowledgeHitView> hits = await KnowledgeClient.Current.SearchAsync(q, mode, 15, CancellationToken.None);
+                List<KnowledgeHitView> hits = await KnowledgeClient.Current.SearchAsync(q, mode, 15, search.Token, sourceId);
+                if (!ReferenceEquals(_activeSearch, search)) return;
                 _status.Text = hits.Count == 0
-                    ? T("Nothing found in the indexed folders. Try other words, or check that the folder is indexed.", "Nessun risultato nelle cartelle indicizzate. Prova altre parole o controlla che la cartella sia indicizzata.")
+                    ? sourceId != null
+                        ? T("Nothing found in this folder. No other folders were searched.", "Nessun risultato in questa cartella. Nessuna ricerca nelle altre cartelle.")
+                        : T("Nothing found in the indexed folders. Try other words, or check that the folder is indexed.", "Nessun risultato nelle cartelle indicizzate. Prova altre parole o controlla che la cartella sia indicizzata.")
                     : hits.Count + T(" results", " risultati");
                 foreach (KnowledgeHitView hit in hits)
                 {
@@ -589,8 +645,12 @@ namespace PaRuX.Views
                     _results.Children.Add(new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = item });
                 }
             }
-            catch (Exception ex) { _status.Text = T("Search failed: ", "Ricerca non riuscita: ") + ex.Message; }
-            finally { _searching = false; }
+            catch (OperationCanceledException) when (search.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (ReferenceEquals(_activeSearch, search)) _status.Text = T("Search failed: ", "Ricerca non riuscita: ") + ex.Message;
+            }
+            finally { if (ReferenceEquals(_activeSearch, search)) _activeSearch = null; }
         }
     }
 }

@@ -229,6 +229,22 @@ public sealed partial class KnowledgeJobService : IDisposable
         return Index.HasAnyIndexedChunks(allowed) ? "ready" : "not_indexed";
     }
 
+    internal static bool IsExplicitSearchSourceId(string? sourceId) =>
+        sourceId is { Length: > 0 and <= 200 } && !string.IsNullOrWhiteSpace(sourceId)
+        && string.Equals(sourceId, sourceId.Trim(), StringComparison.Ordinal) && !sourceId.Any(char.IsControl);
+
+    /// <summary>Single-source lookup; null means that exact scope cannot be used,
+    /// never that the caller should fall back to the full index.</summary>
+    internal IReadOnlyList<KnowledgeHit>? SearchSingleSource(string sourceId, string query, KnowledgeSearchMode mode, int topK)
+    {
+        if (!IsExplicitSearchSourceId(sourceId)) return null;
+        IReadOnlyCollection<string> allowed = ScopedSourceIds([sourceId]);
+        if (allowed.Count != 1) return null;
+        IReadOnlyList<KnowledgeHit> hits = Index.Search(query, mode, Math.Clamp(topK, 1, 50), allowed);
+        // A source removed or disabled while a search was running must not return stale results.
+        return ScopedSourceIds([sourceId]).Count == 1 ? hits : null;
+    }
+
     // Progress<T> posts callbacks asynchronously; a late callback can overwrite
     // a terminal job state. Indexing reports sequentially, so publish inline.
     private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
@@ -676,12 +692,30 @@ public static class KnowledgeEndpoints
             // An explicit mode is honoured; "auto" (the default) follows the workspace's chosen retrieval mode.
             if (string.IsNullOrWhiteSpace(mode) || m == KnowledgeSearchMode.Auto) m = svc.ResolveSearch(workspace).Mode;
             IReadOnlyList<KnowledgeHit> hits = svc.Index.Search(q ?? string.Empty, m, Math.Clamp(k ?? 10, 1, 50), svc.EnabledSourceIds());
-            return Results.Ok(hits.Select(h => new
+            return SearchResult(hits, web);
+        });
+        // A separate route prevents an older Core from ignoring the selected source and searching everything.
+        app.MapGet("/api/v1/knowledge/search-in-source", (string q, string? mode, int? k, string? sourceId,
+            HttpContext http, KnowledgeJobService svc, WebKnowledgeSources web) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            if (!KnowledgeJobService.IsExplicitSearchSourceId(sourceId) || http.Request.Query["sourceId"].Count != 1)
+                return Results.BadRequest(new { error = "Choose one indexed source." });
+            var m = Enum.TryParse(mode, true, out KnowledgeSearchMode parsed) && Enum.IsDefined(parsed)
+                ? parsed : KnowledgeSearchMode.Auto;
+            if (m == KnowledgeSearchMode.Auto) m = svc.ResolveSearch(null).Mode;
+            return svc.SearchSingleSource(sourceId!, q, m, k ?? 10) is { } hits
+                ? SearchResult(hits, web)
+                : Results.Conflict(new { error = "That folder is no longer available for search. No other folder was searched." });
+        }).RequireDesktopOwner();
+
+        static IResult SearchResult(IReadOnlyList<KnowledgeHit> hits, WebKnowledgeSources web) =>
+            Results.Ok(hits.Select(h => new
             {
                 h.FileName, h.FilePath, citation = h.Citation, text = h.Text, match = h.Match, score = h.Score, sourceUrl = web.TryGetUrl(h.FilePath),
                 page = h.Position.Page, sheet = h.Position.Sheet, cellRange = h.Position.CellRange, slide = h.Position.Slide, heading = h.Position.Heading
             }));
-        });
+
         app.MapPost("/api/v1/knowledge/sources/{id}/index", (string id, KnowledgeJobService svc) =>
         {
             if (svc.Start(id)) return Results.Accepted();

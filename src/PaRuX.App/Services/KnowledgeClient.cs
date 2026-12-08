@@ -58,10 +58,13 @@ namespace PaRuX.Services
         private static readonly HttpClient Http = PaRuXServerController.CreateControlPlaneClient(TimeSpan.FromMinutes(2));
         private KnowledgeClient() { }
 
-        public async Task<List<KnowledgeHitView>> SearchAsync(string query, string mode, int k, CancellationToken ct)
+        public async Task<List<KnowledgeHitView>> SearchAsync(string query, string mode, int k, CancellationToken ct,
+            string? sourceId = null)
         {
-            JsonElement array = await SendAsync(HttpMethod.Get, "/api/v1/knowledge/search?q=" + Uri.EscapeDataString(query)
-                + "&mode=" + Uri.EscapeDataString(mode) + "&k=" + k, ct).ConfigureAwait(false);
+            string path = sourceId == null ? "/api/v1/knowledge/search" : "/api/v1/knowledge/search-in-source";
+            string scope = sourceId == null ? "" : "&sourceId=" + Uri.EscapeDataString(sourceId);
+            JsonElement array = await SendAsync(HttpMethod.Get, path + "?q=" + Uri.EscapeDataString(query)
+                + "&mode=" + Uri.EscapeDataString(mode) + "&k=" + k + scope, ct).ConfigureAwait(false);
             var hits = new List<KnowledgeHitView>();
             if (array.ValueKind != JsonValueKind.Array) return hits;
             foreach (JsonElement e in array.EnumerateArray())
