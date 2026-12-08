@@ -1,3 +1,8 @@
+## 2026-12-08 — Pan local 3D previews without moving the model or the selected edit
+
+- This commit (base `116209f`) adds bounded pointer and keyboard panning to STL in Chat and to the shared GLB viewer in Chat and Settings. Raster, crosshair and inverse top-view picking use the same screen offset. Reset restores framing; entering hole-pick keeps the reviewed framing. Pan changes only the view, not geometry, the stored GLB orientation or the original file.
+- Linux Release xUnit: 11 focused checks and 129 regression checks passed, 0 failed or skipped in the final runs; the initial run caught two sub-pixel floating-point equality assertions, replaced with a 0.0001-pixel tolerance while preserving exact picked coordinates and raster checks. The touched WinUI sources passed Roslyn syntax checking. Native mouse, touch and keyboard pan, GLB and STL review, and round-trip editing remain NOT RUN.
+
 ## 2026-12-08 — Attribute managed video checkpoints to the final submitted graphs
 
 - This commit (base `76a580a`) reads checkpoint literals at the video submission boundary, after graph and companion rewrites, and publishes them only for a completed run whose clips all match. Wan A14B reports the high- and low-noise experts together. Missing, linked or differing loaders yield no checkpoint attribution, and Create does not present an output name or an older Core estimate as the model. This does not attest weight bytes, add restart evidence, alter model choice or raise the video hardware limits.

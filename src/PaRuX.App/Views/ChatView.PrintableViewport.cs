@@ -63,15 +63,20 @@ public sealed partial class ChatView
             IsEnabled = canPick
         };
         AutomationProperties.SetAutomationId(pick, "Chat_Printable_PickHole");
+        var move = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = T("Move view", "Sposta vista") };
+        AutomationProperties.SetAutomationId(move, "Chat_Printable_MoveView");
+        AutomationProperties.SetHelpText(move, T("Turn on, then drag the model or use arrow keys here.",
+            "Attiva, poi trascina il modello o usa qui i tasti freccia."));
         var selection = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         toolbar.Children.Add(reset);
         toolbar.Children.Add(top);
-        toolbar.Children.Add(pick);
+        toolbar.Children.Add(move);
 
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(viewport);
         content.Children.Add(toolbar);
+        content.Children.Add(pick);
         content.Children.Add(selection);
         content.Children.Add(yaw);
         content.Children.Add(pitch);
@@ -79,8 +84,8 @@ public sealed partial class ChatView
         string size = FormattableString.Invariant($"{scene.SizeMm.X:0.#} × {scene.SizeMm.Y:0.#} × {scene.SizeMm.Z:0.#} mm");
         content.Children.Add(new TextBlock
         {
-            Text = size + " · " + T("Drag to rotate. The local wireframe is for inspection; the original stays unchanged.",
-                "Trascina per ruotare. Il reticolo locale serve per l’anteprima; l’originale non cambia."),
+            Text = size + " · " + T("Drag to rotate or turn on Move view to pan. The original stays unchanged.",
+                "Trascina per ruotare oppure attiva Sposta vista. L’originale non cambia."),
             TextWrapping = TextWrapping.Wrap
         });
         var dialog = new ContentDialog
@@ -97,6 +102,8 @@ public sealed partial class ChatView
         bool pending = false, closed = false;
         uint? pointerId = null;
         Vector2? picked = null;
+        Vector2 pan = default;
+        bool movingPointer = false;
         bool changingView = false;
         Windows.Foundation.Point previous = default;
         yaw.ValueChanged += (_, _) => RotationChanged();
@@ -106,7 +113,8 @@ public sealed partial class ChatView
         top.Click += (_, _) => SetView(0, 0);
         pick.Checked += (_, _) =>
         {
-            SetView(0, 0);
+            move.IsChecked = false;
+            SetView(0, 0, resetFraming: false);
             dialog.IsPrimaryButtonEnabled = false;
             selection.Visibility = Visibility.Visible;
             selection.Text = T("Click inside the model in top view.", "Tocca il modello nella vista dall’alto.");
@@ -118,12 +126,31 @@ public sealed partial class ChatView
             selection.Visibility = Visibility.Collapsed;
             Invalidate();
         };
+        move.Checked += (_, _) =>
+        {
+            if (pick.IsChecked == true)
+                selection.Text = T("Turn off Move view to pick a hole center.", "Disattiva Sposta vista per scegliere il centro del foro.");
+        };
+        move.Unchecked += (_, _) =>
+        {
+            if (pick.IsChecked == true)
+                selection.Text = picked is { } position
+                    ? FormattableString.Invariant($"X={position.X:0.#} · Y={position.Y:0.#} mm")
+                    : T("Click inside the model in top view.", "Tocca il modello nella vista dall’alto.");
+        };
+        move.PreviewKeyDown += (_, e) =>
+        {
+            if (move.IsChecked != true || !LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;
+            MoveView(delta);
+            e.Handled = true;
+        };
         image.PointerPressed += (_, e) =>
         {
-            if (pick.IsChecked == true && yaw.Value == 0 && pitch.Value == 0)
+            if (pointerId.HasValue) return;
+            if (move.IsChecked != true && pick.IsChecked == true && yaw.Value == 0 && pitch.Value == 0)
             {
                 var point = e.GetCurrentPoint(image).Position;
-                picked = scene.PickTop(width, height, (float)zoom.Value, point.X, point.Y);
+                picked = scene.PickTop(width, height, (float)zoom.Value, point.X, point.Y, pan);
                 dialog.IsPrimaryButtonEnabled = picked.HasValue;
                 selection.Text = picked is { } position
                     ? FormattableString.Invariant($"X={position.X:0.#} · Y={position.Y:0.#} mm")
@@ -132,7 +159,8 @@ public sealed partial class ChatView
                 e.Handled = true;
                 return;
             }
-            if (pointerId.HasValue || !image.CapturePointer(e.Pointer)) return;
+            if (!image.CapturePointer(e.Pointer)) return;
+            movingPointer = move.IsChecked == true;
             pointerId = e.Pointer.PointerId;
             previous = e.GetCurrentPoint(image).Position;
             e.Handled = true;
@@ -141,8 +169,12 @@ public sealed partial class ChatView
         {
             if (pointerId != e.Pointer.PointerId) return;
             var point = e.GetCurrentPoint(image).Position;
-            yaw.Value = NormalizeYaw(yaw.Value + (point.X - previous.X) * 0.5);
-            pitch.Value = Math.Clamp(pitch.Value - (point.Y - previous.Y) * 0.5, pitch.Minimum, pitch.Maximum);
+            if (movingPointer) MoveView(new((float)(point.X - previous.X), (float)(point.Y - previous.Y)));
+            else
+            {
+                yaw.Value = NormalizeYaw(yaw.Value + (point.X - previous.X) * 0.5);
+                pitch.Value = Math.Clamp(pitch.Value - (point.Y - previous.Y) * 0.5, pitch.Minimum, pitch.Maximum);
+            }
             previous = point;
             e.Handled = true;
         };
@@ -186,10 +218,10 @@ public sealed partial class ChatView
 
         void Draw()
         {
-            scene.RenderInto(frame, width, height, (float)yaw.Value, (float)pitch.Value, (float)zoom.Value);
+            scene.RenderInto(frame, width, height, (float)yaw.Value, (float)pitch.Value, (float)zoom.Value, pan);
             if (picked is { } position && yaw.Value == 0 && pitch.Value == 0)
             {
-                Vector2 pixel = scene.ProjectTop(width, height, (float)zoom.Value, position);
+                Vector2 pixel = scene.ProjectTop(width, height, (float)zoom.Value, position, pan);
                 int x = (int)MathF.Round(pixel.X), y = (int)MathF.Round(pixel.Y);
                 for (int d = -6; d <= 6; d++) { Mark(x + d, y); Mark(x, y + d); }
             }
@@ -222,14 +254,20 @@ public sealed partial class ChatView
             })) pending = false;
         }
 
-        void SetView(double horizontal, double vertical)
+        void MoveView(Vector2 delta)
+        {
+            pan = PrintableStlViewport.ClampPan(width, height, pan + delta);
+            Invalidate();
+        }
+
+        void SetView(double horizontal, double vertical, bool resetFraming = true)
         {
             changingView = true;
             try
             {
                 yaw.Value = horizontal;
                 pitch.Value = vertical;
-                zoom.Value = 1;
+                if (resetFraming) { zoom.Value = 1; pan = default; }
             }
             finally { changingView = false; }
             RotationChanged();

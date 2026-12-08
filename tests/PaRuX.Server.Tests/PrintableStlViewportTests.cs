@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using PaRuX.Services;
 using Xunit;
 
@@ -46,6 +47,52 @@ public sealed class PrintableStlViewportTests
         Assert.Null(scene.PickTop(420, 288, zoom, -1, 150));
         var beyondObject = scene.ProjectTop(420, 288, zoom, new System.Numerics.Vector2(14, 0));
         Assert.Null(scene.PickTop(420, 288, zoom, beyondObject.X, beyondObject.Y));
+    }
+
+    [Theory]
+    [InlineData(0.65f)]
+    [InlineData(1f)]
+    [InlineData(2.5f)]
+    public void Top_pick_and_crosshair_use_the_same_pan_as_the_rasterizer(float zoom)
+    {
+        const int width = 128, height = 96;
+        const int dx = 24, dy = -16;
+        var source = Mesh();
+        byte[] exact = source.Stl.ToArray();
+        var scene = PrintableStlViewport.Read(source.Stl);
+        byte[] centered = new byte[width * height * 4], shifted = new byte[centered.Length];
+        var pan = new Vector2(dx, dy);
+        var target = new Vector2(-4, 1);
+        Vector2 centeredPixel = scene.ProjectTop(width, height, zoom, target);
+        Vector2 shiftedPixel = scene.ProjectTop(width, height, zoom, target, pan);
+        // Floating-point addition order can differ by one ULP; this tolerance is far below one pixel.
+        Assert.InRange(Vector2.Distance(centeredPixel + pan, shiftedPixel), 0, 0.0001f);
+        Assert.Equal(target, scene.PickTop(width, height, zoom, shiftedPixel.X, shiftedPixel.Y, pan));
+        Assert.Null(scene.PickTop(width, height, zoom, -1, 0, pan));
+
+        scene.RenderInto(centered, width, height, 0, 0, zoom);
+        scene.RenderInto(shifted, width, height, 0, 0, zoom, pan);
+        int lines = 0;
+        for (int y = -dy; y < height; y++)
+        for (int x = 0; x < width - dx; x++)
+        {
+            int from = (y * width + x) * 4, to = ((y + dy) * width + x + dx) * 4;
+            if (centered[from] == 28) continue;
+            lines++;
+            Assert.Equal(centered[from], shifted[to]);
+        }
+        Assert.True(lines > 10);
+        Assert.Equal(exact, source.Stl);
+    }
+
+    [Fact]
+    public void Extreme_or_non_finite_pan_cannot_move_the_viewport_origin_offscreen()
+    {
+        Vector2 extreme = PrintableStlViewport.ClampPan(420, 288, new(1e8f, -1e8f));
+        Assert.InRange(Vector2.Distance(new(168, -115.2f), extreme), 0, 0.0001f);
+        Assert.InRange(210 + extreme.X, 0, 420);
+        Assert.InRange(144 + extreme.Y, 0, 288);
+        Assert.Equal(Vector2.Zero, PrintableStlViewport.ClampPan(420, 288, new(float.PositiveInfinity, 50)));
     }
 
     [Fact]

@@ -101,29 +101,38 @@ internal sealed class PrintableStlViewport
     internal static bool MatchesReceipt(string? expected, string actual) =>
         expected is { Length: 64 } && string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
 
-    internal Vector2? PickTop(int width, int height, float zoom, double pixelX, double pixelY)
+    internal Vector2? PickTop(int width, int height, float zoom, double pixelX, double pixelY, Vector2 pan = default)
     {
         if (width <= 0 || height <= 0 || !float.IsFinite(zoom)
             || !double.IsFinite(pixelX) || !double.IsFinite(pixelY)
             || pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height)
             return null;
         float scale = Scale(width, height, zoom);
-        double x = (pixelX - width / 2.0) / scale, y = (height / 2.0 - pixelY) / scale;
+        pan = ClampPan(width, height, pan);
+        double x = (pixelX - width / 2.0 - pan.X) / scale, y = (height / 2.0 + pan.Y - pixelY) / scale;
         if (Math.Abs(x) > Math.Min(SizeMm.X / 2, 90) || Math.Abs(y) > Math.Min(SizeMm.Y / 2, 90))
             return null;
         return new((float)Math.Round(x, 1), (float)Math.Round(y, 1));
     }
 
-    internal Vector2 ProjectTop(int width, int height, float zoom, Vector2 offset)
+    internal Vector2 ProjectTop(int width, int height, float zoom, Vector2 offset, Vector2 pan = default)
     {
         float scale = Scale(width, height, zoom);
-        return new(width / 2f + offset.X * scale, height / 2f - offset.Y * scale);
+        pan = ClampPan(width, height, pan);
+        return new(width / 2f + pan.X + offset.X * scale, height / 2f + pan.Y - offset.Y * scale);
+    }
+
+    /// <summary>Pan offsets are screen pixels, with the origin kept inside the viewport.</summary>
+    internal static Vector2 ClampPan(int width, int height, Vector2 pan)
+    {
+        if (width <= 0 || height <= 0 || !float.IsFinite(pan.X) || !float.IsFinite(pan.Y)) return Vector2.Zero;
+        return new(Math.Clamp(pan.X, -width * 0.4f, width * 0.4f), Math.Clamp(pan.Y, -height * 0.4f, height * 0.4f));
     }
 
     private float Scale(int width, int height, float zoom) =>
         Math.Min(width, height) * 0.67f / _span * Math.Clamp(zoom, 0.65f, 2.5f);
 
-    internal void RenderInto(byte[] frame, int width, int height, float yaw, float pitch, float zoom)
+    internal void RenderInto(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan = default)
     {
         if (width is < 32 or > 512 || height is < 32 or > 512)
             throw new ArgumentOutOfRangeException(nameof(width));
@@ -131,7 +140,7 @@ internal sealed class PrintableStlViewport
             throw new ArgumentException("The BGRA buffer does not match the preview dimensions.", nameof(frame));
         if (!float.IsFinite(yaw) || !float.IsFinite(pitch) || !float.IsFinite(zoom))
             throw new ArgumentException("The camera values must be finite.");
-        zoom = Math.Clamp(zoom, 0.65f, 2.5f);
+        pan = ClampPan(width, height, pan);
         float scale = Scale(width, height, zoom);
         const float radians = MathF.PI / 180;
         Matrix4x4 rotation = Matrix4x4.CreateRotationZ(yaw % 360 * radians)
@@ -157,7 +166,7 @@ internal sealed class PrintableStlViewport
 
         void Draw(Vector3 from, Vector3 to, byte light)
         {
-            float x = width * 0.5f + from.X * scale, y = height * 0.5f - from.Y * scale;
+            float x = width * 0.5f + pan.X + from.X * scale, y = height * 0.5f + pan.Y - from.Y * scale;
             float dx = (to.X - from.X) * scale, dy = (from.Y - to.Y) * scale;
             int steps = Math.Clamp((int)MathF.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy))), 1, 1200);
             for (int i = 0; i <= steps; i++)
