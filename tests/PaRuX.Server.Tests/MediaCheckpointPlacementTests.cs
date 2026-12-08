@@ -170,6 +170,42 @@ public sealed class MediaCheckpointPlacementTests : IDisposable
         Assert.Contains(name, LocalAiPaths.ListDiffusionModelCheckpoints());
     }
 
+    [Fact]
+    public async Task A_pinned_guided_download_stays_staged_until_verified_installation()
+    {
+        InstallComfy();
+        byte[] payload = SafetensorsHeader(SdxlTensors);
+        var handler = new RecordingHandler();
+        var service = new ModelDownloadService(new HttpClient(new Synthetic(payload)), new HttpClient(new Synthetic(payload)), handler);
+        const string name = "sd_xl_turbo_1.0_fp16.safetensors";
+        string revision = new('a', 40);
+        var request = new ModelDownloadRequest
+        {
+            RepoId = "stabilityai/sdxl-turbo",
+            Revision = revision,
+            FileName = name,
+            DownloadUrl = "https://huggingface.co/stabilityai/sdxl-turbo/resolve/" + revision + "/" + name,
+            SizeBytes = payload.LongLength,
+            MediaCheckpointType = "image"
+        };
+        string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+        ModelDownloadStatus queued = await service.CreateMediaCheckpointDownloadAsync(request, digest, CancellationToken.None);
+        ModelDownloadStatus done = await WaitAsync(service, queued.Id);
+
+        string source = Path.Combine(Text, name);
+        string destination = Path.Combine(LocalAiPaths.CheckpointsPath, name);
+        Assert.Equal("completed", done.Status);
+        Assert.Equal(source, done.LocalPath);
+        Assert.Equal(payload, File.ReadAllBytes(source));
+        Assert.False(File.Exists(destination));
+        Assert.Empty(handler.MediaPaths);
+
+        await MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(source, destination, payload.LongLength, digest, CancellationToken.None);
+        service.NotifyVerifiedMediaCheckpointInstalled(destination);
+        Assert.Equal(payload, File.ReadAllBytes(destination));
+        Assert.Equal(new[] { destination }, handler.MediaPaths);
+    }
+
     // ---- migration of what an older build left behind ----
 
     [Fact]

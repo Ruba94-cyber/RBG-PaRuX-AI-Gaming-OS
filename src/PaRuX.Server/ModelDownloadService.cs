@@ -48,6 +48,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         public bool PausedForGaming;
         /// <summary>True for the narrow LoRA lane (CivitAI source, exact-host redirects, optional CivitAI token).</summary>
         public bool LoraLane;
+        public bool DeferGuidedMediaPlacement;
         /// <summary>The set request this file belongs to, or null for a single file.</summary>
         public SplitSetCompletionTracker? SplitSet { get; init; }
         public Entry(ModelDownloadStatus status, ModelDownloadRequest request,
@@ -1179,12 +1180,14 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             resumedEntry?.ExactSizeBytes,
             requireAuthoritativeSize: false,
             splitSet: resumedEntry?.SplitSet,
-            allowUnclassifiedSafetensors: resumedEntry?.AllowUnclassifiedSafetensors ?? false);
+            allowUnclassifiedSafetensors: resumedEntry?.AllowUnclassifiedSafetensors ?? false,
+            requiredSha256: resumedEntry?.DeferGuidedMediaPlacement == true ? resumedEntry.Status.Sha256 : null,
+            deferGuidedMediaPlacement: resumedEntry?.DeferGuidedMediaPlacement ?? false);
     }
 
     /// <summary>Internal pinned companion path. The ordinary download API never grants the
     /// unclassified-safetensors exception; the companion fetcher verifies the pinned digest before installation.</summary>
-    internal Task<ModelDownloadStatus> CreateCompanionDownloadAsync(MediaCompanionItem item, CancellationToken ct)
+    internal Task<ModelDownloadStatus> CreateCompanionDownloadAsync(MediaCompanionItem item, CancellationToken ct, bool deferGuidedMediaPlacement = false)
     {
         ArgumentNullException.ThrowIfNull(item);
         if (!item.Fetchable || item.PinnedSizeBytes is not > 0
@@ -1202,7 +1205,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         };
         return CreateDownloadCoreAsync(request, ct, triggerCompletionHandler: false,
             candidateKey: null, exactSizeBytes: item.PinnedSizeBytes, requireAuthoritativeSize: false,
-            allowUnclassifiedSafetensors: true, requiredSha256: sha256.ToLowerInvariant());
+            allowUnclassifiedSafetensors: true, requiredSha256: sha256.ToLowerInvariant(), deferGuidedMediaPlacement: deferGuidedMediaPlacement);
     }
 
     /// <summary>Guided media-setup checkpoint download: pinned size and SHA-256 are verified before the file is published.</summary>
@@ -1213,7 +1216,13 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             throw new InvalidDataException("The checkpoint needs a pinned SHA-256 before download.");
         return CreateDownloadCoreAsync(request, ct, triggerCompletionHandler: false, candidateKey: null,
             exactSizeBytes: request.SizeBytes > 0 ? request.SizeBytes : null, requireAuthoritativeSize: false,
-            allowUnclassifiedSafetensors: false, requiredSha256: requiredSha256.ToLowerInvariant());
+            allowUnclassifiedSafetensors: false, requiredSha256: requiredSha256.ToLowerInvariant(), deferGuidedMediaPlacement: true);
+    }
+
+    internal void NotifyVerifiedMediaCheckpointInstalled(string path)
+    {
+        try { _completionHandler?.OnMediaCheckpointDownloaded(path, Path.GetFileNameWithoutExtension(path)); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Trace.TraceWarning("Media tuning hand-off failed: " + ex.Message); }
     }
 
     internal async Task<ModelDownloadStatus> CreateCandidateDownloadAsync(
@@ -1284,7 +1293,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         SplitSetCompletionTracker? splitSet = null,
         bool allowUnclassifiedSafetensors = false,
         string? requiredSha256 = null,
-        bool loraLane = false)
+        bool loraLane = false,
+        bool deferGuidedMediaPlacement = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (CorporateMode.IsActive && (!CorporateMode.ModelDownloadsAllowed
@@ -1415,7 +1425,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         {
             SplitSet = splitSet,
             DeclaredSizeBytes = probedDeclaredSize > 0 ? probedDeclaredSize : null,
-            LoraLane = loraLane
+            LoraLane = loraLane,
+            DeferGuidedMediaPlacement = deferGuidedMediaPlacement
         };
         _jobs[status.Id] = entry;
         if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
@@ -2752,9 +2763,18 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         // Forget stale evidence before replacing bytes under the same file name. If the process stops
         // between model promotion and the new manifest write, the file remains present but its
         // provenance is conservatively unknown rather than mislabeled.
-        ModelDownloadProvenanceManifestStore.Remove(ModelsDirectory, request.FileName);
-        // One replace-move on the same volume: the managed file name is never absent between the old and new bytes.
-        File.Move(partialPath, finalPath, overwrite: true);
+        if (entry.DeferGuidedMediaPlacement)
+        {
+            // Guided placement owns publication separately. Do not overwrite any file that appeared during transfer.
+            File.Move(partialPath, finalPath, overwrite: false);
+            ModelDownloadProvenanceManifestStore.Remove(ModelsDirectory, request.FileName);
+        }
+        else
+        {
+            ModelDownloadProvenanceManifestStore.Remove(ModelsDirectory, request.FileName);
+            // One replace-move on the same volume: the managed file name is never absent between the old and new bytes.
+            File.Move(partialPath, finalPath, overwrite: true);
+        }
         TryDeletePartialArtifacts(partialPath);
 
         // Publish the completion callback before exposing the terminal status.  Consumers
@@ -2784,7 +2804,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         long finalLength = finalInfo.Length;
         DateTime finalWriteUtc = finalInfo.LastWriteTimeUtc;
         string publishedPath = finalPath;
-        if (!string.IsNullOrWhiteSpace(request.MediaCheckpointType))
+        if (!entry.DeferGuidedMediaPlacement && !string.IsNullOrWhiteSpace(request.MediaCheckpointType))
         {
             // A media checkpoint belongs in ComfyUI's model folder, whichever UI started the download. Place it now, so it is listed as
             // installed and tuning sees the real file. When ComfyUI is missing or the destination is taken, it stays here and the
@@ -2797,8 +2817,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             }
             catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Trace.TraceWarning("Media checkpoint placement failed: " + ex.Message); }
             // Media checkpoints join the automatic "tuning for your PC" queue; a failing observer never fails the download.
-            try { _completionHandler?.OnMediaCheckpointDownloaded(publishedPath, Path.GetFileNameWithoutExtension(publishedPath)); }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Trace.TraceWarning("Media tuning hand-off failed: " + ex.Message); }
+            NotifyVerifiedMediaCheckpointInstalled(publishedPath);
         }
 
         ModelDownloadLicenseEvidence capturedLicense = request.LicenseEvidence ?? new ModelDownloadLicenseEvidence();

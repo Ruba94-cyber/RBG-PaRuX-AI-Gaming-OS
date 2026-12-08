@@ -1,3 +1,8 @@
+## 2026-12-08 — Guided media checkpoint integrity
+
+- This commit (base `908fbaa`) verifies the pinned SHA-256 on guided checkpoint/music reuse and before create-only ComfyUI placement. Conflicting local files are preserved, and a guided download remains staged until setup verifies and publishes it. Runtime tuning is notified only after a new verified guided placement. The guide still requires a separate dynamic, license-, hardware- and workflow-checked catalogue; native install, disk headroom with large packages, reference-PC image/video generation and Windows throttled suite remain NOT RUN.
+- Focused Linux Release xUnit (`MediaSetup`, `MediaCheckpointPlacementTests`, `ModelDownloadServiceTests`, `ActiveReleaseStatusContractTests`): 102 passed, 0 failed, 0 skipped. The no-overwrite and digest checks used real synthetic temporary files; no checkpoint was downloaded and ComfyUI was not started.
+
 ## 2026-12-08 — BIC-16 exact local selection guard
 
 - This commit (base `54063169`) stops Discover from attributing installation or benchmark evidence to a different file from the same repository. The Use action rechecks the uniquely bound local inventory entry; path/name/size/time are selection guards, not cryptographic or performance evidence. Legacy path-based speed is no longer presented in Discover. Ranking from exact candidate-ledger evidence and live Windows Model Hub behavior remain NOT RUN.

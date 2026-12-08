@@ -49,43 +49,64 @@ public sealed class MediaSetupHardeningTests : IDisposable
         return path;
     }
 
+    private static string Digest(int length) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(new byte[length]));
+
     [Fact]
-    public void Placement_moves_the_download_into_place_through_a_part_file()
+    public async Task Placement_copies_a_verified_download_without_removing_a_source_of_unknown_ownership()
     {
         string source = File_("models/a.safetensors", 100);
         string destination = Path.Combine(_dir, "diffusion_models", "a.safetensors");
 
-        MediaCheckpointPlacement.MoveIntoPlace(source, destination, 100);
+        await MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(source, destination, 100, Digest(100), CancellationToken.None);
 
-        Assert.Equal(100, new FileInfo(destination).Length);
-        Assert.False(File.Exists(source));
-        Assert.False(File.Exists(destination + ".part"));
+        Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(destination));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(destination)!));
     }
 
     [Fact]
-    public void Placement_refuses_a_wrong_sized_download_and_leaves_no_file_at_the_destination()
+    public async Task Placement_refuses_a_wrong_sized_download_and_preserves_its_source()
     {
         string source = File_("models/b.safetensors", 50);
         string destination = Path.Combine(_dir, "diffusion_models", "b.safetensors");
 
-        Assert.Throws<IOException>(() => MediaCheckpointPlacement.MoveIntoPlace(source, destination, 100));
+        await Assert.ThrowsAsync<IOException>(() => MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(source, destination, 100, Digest(100), CancellationToken.None));
 
         Assert.False(File.Exists(destination));
-        Assert.False(File.Exists(destination + ".part"));
+        Assert.True(File.Exists(source));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(destination)!));
     }
 
     [Fact]
-    public void A_truncated_file_already_at_the_destination_is_replaced_and_a_complete_one_is_kept()
+    public async Task Placement_checks_digests_even_when_local_files_are_the_expected_size()
     {
-        string truncated = File_("diffusion_models/c.safetensors", 10);
-        string good = File_("models/c.safetensors", 100);
-        MediaCheckpointPlacement.MoveIntoPlace(good, truncated, 100);
-        Assert.Equal(100, new FileInfo(truncated).Length);
+        string source = File_("models/c.safetensors", 100);
+        string destination = File_("diffusion_models/c.safetensors", 100);
+        byte[] otherBytes = Enumerable.Repeat((byte)1, 100).ToArray();
+        File.WriteAllBytes(destination, otherBytes);
 
-        string again = File_("models/c.safetensors", 100);
-        MediaCheckpointPlacement.MoveIntoPlace(again, truncated, 100);
-        Assert.Equal(100, new FileInfo(truncated).Length);
-        Assert.False(File.Exists(again));
+        await Assert.ThrowsAsync<IOException>(() => MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(source, destination, 100, Digest(100), CancellationToken.None));
+        Assert.Equal(otherBytes, File.ReadAllBytes(destination));
+        Assert.True(File.Exists(source));
+
+        File.Delete(destination);
+        File.WriteAllBytes(source, otherBytes);
+        await Assert.ThrowsAsync<IOException>(() => MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(source, destination, 100, Digest(100), CancellationToken.None));
+        Assert.Equal(otherBytes, File.ReadAllBytes(source));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(destination)!));
+    }
+
+    [Fact]
+    public async Task Matching_existing_destination_can_be_reused_but_cancellation_is_not_success()
+    {
+        string destination = File_("diffusion_models/d.safetensors", 100);
+        string missingSource = Path.Combine(_dir, "missing.safetensors");
+        await MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(missingSource, destination, 100, Digest(100), CancellationToken.None);
+        Assert.Equal(new byte[100], File.ReadAllBytes(destination));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(
+            missingSource, destination, 100, Digest(100), new CancellationToken(canceled: true)));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(destination)!));
     }
 
     // ---- planner: only checkpoints with a pinned digest are offered ----

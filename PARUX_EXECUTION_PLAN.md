@@ -63,6 +63,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Sleeping llama-server path live | The 27B profile exits after 10 idle minutes instead of sleeping | Edit after a 4B-only chat has slept |
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
 | Model Hub exact local Use (BIC-16) | Real WinUI selection and stale inventory NOT RUN | Compare multiple local variants from one repository; verify Use never substitutes a file |
+| Guided checkpoint/music SHA-256 placement | Byte verification and conflict preservation are covered locally; actual ComfyUI install and generation NOT RUN | Run setup with a verified current checkpoint in a clean local workspace; verify media output and staging disk headroom |
 | Goal automation Stop / Gaming pause / interrupted-run recovery (PRX-AUTO-003) live | Not yet driven through the UI | Stop a scheduled run, start a game during one |
 
 ## 3. Partially implemented (code exists, something is missing)
@@ -72,7 +73,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Goal-driven automation (PRX-AUTO-001…004) | Generic workflow editing; social-post drafts; per-step model-routing evidence; trend searches also return old articles; the 4B gives fewer ideas |
 | STL from Chat | Shape quality is not reliable (cable clip, phone stand came out wrong); follow-up edits ("make it taller") |
 | Model choice | Add candidate-ledger speed attested for the exact file, hardware, runtime and workload to Model Hub ranking; legacy history no longer supplies Discover speed |
-| Media catalogue | 2025-era model list; needs a refresh with current open models |
+| Media catalogue | Guided recommendations still need current, compatible, licensed discoveries with immutable verified files; add cached-date display and a native RTX 5080 image/video proof |
 | Media assistant | The 4B prompt assistant stays loaded (about 3 GB VRAM) after a media burst |
 | Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V; resident diffusers session in production (BIC-13) |
 | Tokens and code intelligence | Exact token count for MCP/non-llama providers (BIC-11); AST/LSP symbols (BIC-10) |
@@ -111,7 +112,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-10 | P2 | PARTIAL | Incremental semantic indexing | AST/LSP symbols; 50k multi-language benchmark |
 | BIC-11 | P2 | PARTIAL | Tokenizer-bound cache identity, final prompt budget | Exact counting for non-llama providers |
 | BIC-12 | P2 | DONE | Native workbook formulas, editing, charts, validation | — |
-| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Wan 14B/I2V, resident diffusers, human quality review |
+| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Current guided media discovery and native generation (image, video); Wan 14B/I2V or successor, resident diffusers, human quality review |
 | BIC-14 | P2 | DONE | Browser/mobile workflow coverage, paired-client acceptance | — |
 | BIC-15 | P2 | PARTIAL | Isolated backup pools, strict local inference, listener races | Elevated loopback packet capture (section 2) |
 | BIC-17 | P1 | DONE | Universal Local AI Gateway and one-click Claude Code/Codex/OpenCode integrations | — |
@@ -120,13 +121,13 @@ regression tests, production integration, failure/recovery and real evidence.
 
 **Decided:** Playnite optional and owner-managed, native Gaming Home paused (2026-11-22); Corporate low memory admits the
 model "busy" with a visible notice (2026-12-06); version 5.0.0 (2026-12-06); goal-automation probe hosts `all3dp.com`,
-`hackaday.com`, `www.printables.com`, `www.tomshardware.com`, drafting never publishes; MSI lifecycle may run on the
-reference PC; release 5.0.0 with the owner-only checks listed as NOT RUN (2026-12-07).
+`hackaday.com`, `www.printables.com`, `www.tomshardware.com`, drafting never publishes; release 5.0.0 with the owner-only checks listed as NOT RUN (2026-12-07).
 
 **Pending (work stops here, do not decide silently):**
 1. The five decisions of `docs/GAMING_REMOVAL_MAP_2026-11-22.md` and whether any SUPERSEDED native-library item returns.
 2. Connectors UAI-08…UAI-19: cloud accounts versus local-first.
 3. Default public research hosts for goal-driven automation and the scope of anything outward-facing.
+4. Enabling BIC-16 AUTO, any UAC/MSI action or game launch, and Linux/macOS implementation require fresh owner approval.
 
 ## Validation prerequisites
 

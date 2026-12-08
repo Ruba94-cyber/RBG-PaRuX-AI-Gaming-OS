@@ -1,36 +1,82 @@
+using System.Security.Cryptography;
+
 namespace PaRuX.Server;
 
 /// <summary>Puts a finished checkpoint download into ComfyUI's model folder without ever leaving a truncated file under its final name.</summary>
 internal static class MediaCheckpointPlacement
 {
-    /// <summary>
-    /// Moves <paramref name="source"/> to <paramref name="destination"/> through a ".part" file and checks the size. A complete file already
-    /// at the destination is kept (the duplicate source is removed); a different-sized one (a crashed earlier copy) is replaced.
-    /// </summary>
-    internal static void MoveIntoPlace(string source, string destination, long expectedSize)
+    /// <summary>Returns false only when a file is absent. Existing bytes that do not match the pin are never reused.</summary>
+    internal static async Task<bool> IsVerifiedFilePresentAsync(string path, long expectedSize, string sha256, CancellationToken ct)
     {
-        if (File.Exists(destination))
+        if (expectedSize <= 0 || !VerifiedDownload.IsValidSha256(sha256))
+            throw new InvalidDataException("A positive pinned size and SHA-256 are required.");
+        ct.ThrowIfCancellationRequested();
+
+        FileStream input;
+        try { input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan); }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        await using (input)
         {
-            if (expectedSize <= 0 || new FileInfo(destination).Length == expectedSize)
-            {
-                if (File.Exists(source)) File.Delete(source);
-                return;
-            }
-            File.Delete(destination);
+            if (input.Length != expectedSize)
+                throw new IOException("An existing checkpoint has a different size and was left unchanged.");
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await ReadPinnedBytesAsync(input, null, hash, expectedSize, ct);
+            if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(sha256)))
+                throw new IOException("An existing checkpoint does not match the pinned SHA-256 and was left unchanged.");
+            ct.ThrowIfCancellationRequested();
+            return true;
         }
-        if (!File.Exists(source)) throw new FileNotFoundException("The downloaded checkpoint was not found.", source);
-        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        string part = destination + ".part";
-        if (File.Exists(part)) File.Delete(part);
-        File.Move(source, part);
-        if (expectedSize > 0 && new FileInfo(part).Length != expectedSize)
-        {
-            long actual = new FileInfo(part).Length;
-            File.Delete(part);
-            throw new IOException("The checkpoint is " + actual + " bytes but " + expectedSize + " were expected; it was not installed.");
-        }
-        File.Move(part, destination);
     }
+
+    /// <summary>Publishes an exact copy through a unique sibling. Neither a source of unknown ownership nor
+    /// any existing destination is replaced or deleted.</summary>
+    internal static async Task CopyVerifiedIntoPlaceAsync(string source, string destination, long expectedSize, string sha256, CancellationToken ct)
+    {
+        if (await IsVerifiedFilePresentAsync(destination, expectedSize, sha256, ct)) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        string part = destination + "." + Guid.NewGuid().ToString("N") + ".part";
+        bool ownsPart = false;
+        try
+        {
+            await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                if (input.Length != expectedSize)
+                    throw new IOException("The staged checkpoint has a different size and was left unchanged.");
+                await using var output = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, FileOptions.Asynchronous);
+                ownsPart = true;
+                await ReadPinnedBytesAsync(input, output, null, expectedSize, ct);
+                await output.FlushAsync(ct);
+            }
+            if (!await IsVerifiedFilePresentAsync(part, expectedSize, sha256, ct))
+                throw new IOException("The staged checkpoint copy disappeared before placement.");
+            ct.ThrowIfCancellationRequested();
+            File.Move(part, destination, overwrite: false);
+        }
+        finally
+        {
+            if (ownsPart)
+            {
+                try { File.Delete(part); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
+    private static async Task ReadPinnedBytesAsync(Stream input, Stream? output, IncrementalHash? hash, long remaining, CancellationToken ct)
+    {
+        var buffer = new byte[128 * 1024];
+        while (remaining > 0)
+        {
+            int read = await input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), ct);
+            if (read == 0) throw new IOException("The checkpoint ended before its pinned size.");
+            if (output is not null) await output.WriteAsync(buffer.AsMemory(0, read), ct);
+            hash?.AppendData(buffer, 0, read);
+            remaining -= read;
+        }
+        if (await input.ReadAsync(buffer.AsMemory(0, 1), ct) != 0)
+            throw new IOException("The checkpoint exceeded its pinned size.");
+    }
+
     /// <summary>The ComfyUI model folder a media file of this kind belongs in. A main model ("checkpoint", "diffusion_model", "unet") is decided
     /// by its family (use <see cref="MediaCheckpointResolution.DestinationFolderFor"/> for a file); companions follow the registry folders.</summary>
     internal static string? ComfyFolderForKind(string? kind) => kind?.Trim().ToLowerInvariant() switch

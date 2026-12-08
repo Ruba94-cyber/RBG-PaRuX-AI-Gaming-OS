@@ -297,18 +297,22 @@ public sealed class MediaSetupService
     {
         string source = Path.Combine(ModelDownloadService.ModelsDirectory, MusicWorkflow.CheckpointFileName);
         string destination = MusicService.CheckpointPath;
-        if (!File.Exists(source) || new FileInfo(source).Length != MusicWorkflow.CheckpointBytes)
+        try
         {
-            var item = new MediaCompanionItem
+            if (await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(destination, MusicWorkflow.CheckpointBytes, MusicWorkflow.CheckpointSha256, ct)) return;
+            if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(source, MusicWorkflow.CheckpointBytes, MusicWorkflow.CheckpointSha256, ct))
             {
-                Role = "music", Folder = "checkpoints", FileName = MusicWorkflow.CheckpointFileName, Fetchable = true,
-                Repository = MusicWorkflow.Repository, RepositoryPath = MusicWorkflow.RepositoryPath, Revision = MusicWorkflow.Revision,
-                PinnedSizeBytes = MusicWorkflow.CheckpointBytes, Sha256 = MusicWorkflow.CheckpointSha256
-            };
-            ModelDownloadStatus job = await _downloads.CreateCompanionDownloadAsync(item, ct);
-            await WaitForDownloadsAsync(step, new List<string> { job.Id }, ct);
+                var item = new MediaCompanionItem
+                {
+                    Role = "music", Folder = "checkpoints", FileName = MusicWorkflow.CheckpointFileName, Fetchable = true,
+                    Repository = MusicWorkflow.Repository, RepositoryPath = MusicWorkflow.RepositoryPath, Revision = MusicWorkflow.Revision,
+                    PinnedSizeBytes = MusicWorkflow.CheckpointBytes, Sha256 = MusicWorkflow.CheckpointSha256
+                };
+                ModelDownloadStatus job = await _downloads.CreateCompanionDownloadAsync(item, ct, deferGuidedMediaPlacement: true);
+                await WaitForDownloadsAsync(step, new List<string> { job.Id }, ct);
+            }
+            await MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(source, destination, MusicWorkflow.CheckpointBytes, MusicWorkflow.CheckpointSha256, ct);
         }
-        try { MediaCheckpointPlacement.MoveIntoPlace(source, destination, MusicWorkflow.CheckpointBytes); }
         catch (IOException ex) { throw new MediaSetupException(step.Id, step.Title + " could not be installed: " + ex.Message); }
     }
 
@@ -392,24 +396,31 @@ public sealed class MediaSetupService
     {
         if (step.Sha256 is null) throw new MediaSetupException(step.Id, step.Title + " has no pinned checksum, so it is not downloaded.");
         string source = Path.Combine(ModelDownloadService.ModelsDirectory, step.FileName!);
-        // A previous run may have finished the download but not the move; do not download the same file twice.
-        if (!File.Exists(source) || new FileInfo(source).Length != step.SizeBytes)
+        string? publishedPath = null;
+        try
         {
-            ModelDownloadStatus job = await _downloads.CreateMediaCheckpointDownloadAsync(new ModelDownloadRequest
+            string installed = LocalAiPaths.MainModelPath(step.FileName!);
+            if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(installed, step.SizeBytes, step.Sha256, ct))
             {
-                RepoId = step.RepoId!, Revision = step.Revision, FileName = step.FileName!, DownloadUrl = step.DownloadUrl!,
-                SizeBytes = step.SizeBytes, MediaCheckpointType = type
-            }, step.Sha256, ct);
-            await WaitForDownloadsAsync(step, new List<string> { job.Id }, ct);
+                if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(source, step.SizeBytes, step.Sha256, ct))
+                {
+                    ModelDownloadStatus job = await _downloads.CreateMediaCheckpointDownloadAsync(new ModelDownloadRequest
+                    {
+                        RepoId = step.RepoId!, Revision = step.Revision, FileName = step.FileName!, DownloadUrl = step.DownloadUrl!,
+                        SizeBytes = step.SizeBytes, MediaCheckpointType = type
+                    }, step.Sha256, ct);
+                    await WaitForDownloadsAsync(step, new List<string> { job.Id }, ct);
+                }
+                // A single-file checkpoint goes to checkpoints; the other supported families use diffusion_models.
+                string destination = Path.Combine(MediaCheckpointResolution.DestinationFolderFor(source), step.FileName!);
+                await MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(source, destination, step.SizeBytes, step.Sha256, ct);
+                publishedPath = destination;
+            }
         }
-        // The download's own header decides the folder (a single-file checkpoint goes to checkpoints, the rest to diffusion_models).
-        // When the staged copy is already gone (an earlier run moved it), the installed file keeps its place.
-        string destination = File.Exists(source)
-            ? Path.Combine(MediaCheckpointResolution.DestinationFolderFor(source), step.FileName!)
-            : LocalAiPaths.MainModelPath(step.FileName!);
-        try { MediaCheckpointPlacement.MoveIntoPlace(source, destination, step.SizeBytes); }
         catch (IOException ex) { throw new MediaSetupException(step.Id, step.Title + " could not be installed: " + ex.Message); }
+        ct.ThrowIfCancellationRequested();
         LocalAiPaths.SetMediaCheckpointOverride(type, step.FileName!);
+        if (publishedPath is not null) _downloads.NotifyVerifiedMediaCheckpointInstalled(publishedPath);
     }
 
     private async Task FetchCompanionsAsync(MediaSetupStep step, string type, CancellationToken ct)
