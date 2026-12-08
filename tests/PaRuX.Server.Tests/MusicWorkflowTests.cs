@@ -131,35 +131,89 @@ public sealed class MusicOutputLookupTests : IDisposable
         try { Directory.Delete(_dir, true); } catch (IOException) { }
     }
 
-    private static System.Text.Json.JsonElement Entry(string subfolder, string file, string type = "output") =>
-        System.Text.Json.JsonDocument.Parse("{\"outputs\":{\"106\":{\"audio\":[{\"filename\":\"" + file + "\",\"subfolder\":\"" + subfolder + "\",\"type\":\"" + type + "\"}]}}}").RootElement;
+    private static readonly Guid OutputId = Guid.Parse("75F54C3A-CECE-4F36-AD88-B3CA5233AAF8");
+    private static string CurrentName => MusicWorkflow.OutputPrefix(OutputId) + "_00001.flac";
+
+    private System.Text.Json.JsonElement Entry(string subfolder, string file, string type = "output",
+        string node = MusicWorkflow.OutputNodeId, bool duplicate = false)
+    {
+        var row = new { filename = file, subfolder, type };
+        return System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            outputs = new Dictionary<string, object> { [node] = new { audio = duplicate ? new[] { row, row } : new[] { row } } }
+        });
+    }
+
+    private string? Find(System.Text.Json.JsonElement entry) =>
+        MusicService.FirstAudioOutput(entry, OutputId, LocalAiPaths.ComfyOutputRoot);
 
     [Fact]
-    public void The_saved_flac_inside_the_comfyui_output_folder_is_found()
+    public void The_fixed_save_node_returns_only_the_flac_with_this_runs_identity()
     {
-        string dir = Path.Combine(LocalAiPaths.ComfyOutputRoot, "audio");
+        string dir = Path.Combine(LocalAiPaths.ComfyOutputRoot, MusicWorkflow.OutputFolder);
         Directory.CreateDirectory(dir);
-        string file = Path.Combine(dir, "AI_Studio_music_00001.flac");
-        File.WriteAllBytes(file, new byte[] { 1 });
+        string file = Path.Combine(dir, CurrentName);
+        File.WriteAllBytes(file, "fLaCfixture"u8.ToArray());
 
-        Assert.Equal(Path.GetFullPath(file), MusicService.FirstAudioOutput(Entry("audio", "AI_Studio_music_00001.flac")));
+        Assert.Equal(Path.GetFullPath(file), Find(Entry("audio", CurrentName)));
+        Assert.Null(Find(Entry("audio", CurrentName, node: "another-node")));
+        Assert.Null(Find(Entry("audio", CurrentName, duplicate: true)));
+        string olderSong = MusicWorkflow.OutputPrefix(Guid.NewGuid()) + "_00001.flac";
+        File.WriteAllBytes(Path.Combine(dir, olderSong), "fLaCfixture"u8.ToArray());
+        Assert.Null(Find(Entry("audio", olderSong)));
     }
 
     [Theory]
-    [InlineData("..", "secret.flac")]
-    [InlineData("audio/../../..", "secret.flac")]
-    public void A_path_reported_outside_the_output_folder_is_never_followed(string subfolder, string name)
+    [InlineData("..")]
+    [InlineData("audio/../audio")]
+    [InlineData("another-folder")]
+    public void Noncanonical_output_folders_are_not_accepted(string subfolder)
     {
-        File.WriteAllBytes(Path.Combine(_dir, name), new byte[] { 1 });
-
-        Assert.Null(MusicService.FirstAudioOutput(Entry(subfolder, name)));
+        Directory.CreateDirectory(Path.Combine(LocalAiPaths.ComfyOutputRoot, "audio"));
+        File.WriteAllBytes(Path.Combine(LocalAiPaths.ComfyOutputRoot, "audio", CurrentName), "fLaCfixture"u8.ToArray());
+        Assert.Null(Find(Entry(subfolder, CurrentName)));
     }
 
     [Fact]
     public void Temp_outputs_and_not_yet_written_files_are_ignored()
     {
-        Assert.Null(MusicService.FirstAudioOutput(Entry("audio", "missing.flac")));
-        Assert.Null(MusicService.FirstAudioOutput(Entry("audio", "x.flac", "temp")));
+        Assert.Null(Find(Entry("audio", CurrentName)));
+        Assert.Null(Find(Entry("audio", CurrentName, "temp")));
+    }
+
+    [Fact]
+    public async Task Read_checks_the_header_and_returns_only_the_existing_bounded_local_file()
+    {
+        string root = LocalAiPaths.ComfyOutputRoot;
+        string folder = Path.Combine(root, MusicWorkflow.OutputFolder);
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, CurrentName);
+        byte[] expected = "fLaCfixture"u8.ToArray();
+        File.WriteAllBytes(path, expected);
+        Assert.Equal(expected, await MusicService.ReadLocalAudioAsync(path, root, CancellationToken.None));
+        File.WriteAllBytes(path, "not FLAC"u8.ToArray());
+        await Assert.ThrowsAsync<InvalidDataException>(() => MusicService.ReadLocalAudioAsync(path, root, CancellationToken.None));
+        if (!OperatingSystem.IsWindows())
+        {
+            string target = Path.Combine(_dir, "fixture.flac");
+            File.WriteAllBytes(target, expected);
+            File.Delete(path);
+            File.CreateSymbolicLink(path, target);
+            Assert.Null(Find(Entry("audio", CurrentName)));
+            await Assert.ThrowsAsync<InvalidDataException>(() => MusicService.ReadLocalAudioAsync(path, root, CancellationToken.None));
+        }
+    }
+
+    [Fact]
+    public void Rebuilding_a_song_graph_keeps_the_same_output_identity()
+    {
+        var request = new MusicGenerateRequest { Prompt = "Calm instrumental" };
+        var first = MusicWorkflow.Build(request, 5, MusicWorkflow.CheckpointFileName, OutputId);
+        request.Lyrics = "A quiet song";
+        var revised = MusicWorkflow.Build(request, 5, MusicWorkflow.CheckpointFileName, OutputId);
+        string prefix = MusicWorkflow.OutputFolder + "/" + MusicWorkflow.OutputPrefix(OutputId);
+        Assert.Equal(prefix, (string?)first["prompt"]![MusicWorkflow.OutputNodeId]!["inputs"]!["filename_prefix"]);
+        Assert.Equal(prefix, (string?)revised["prompt"]![MusicWorkflow.OutputNodeId]!["inputs"]!["filename_prefix"]);
     }
 }
 

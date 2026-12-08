@@ -16,6 +16,9 @@ public sealed class MusicService
     private const string MediaEndpoint = "http://127.0.0.1:8188";
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private static readonly TimeSpan Deadline = TimeSpan.FromMinutes(15);
+    internal const int MaximumAudioBytes = 96 * 1024 * 1024;
+    private const FileAttributes NonLocalAttributes = FileAttributes.ReparsePoint | FileAttributes.Offline
+        | (FileAttributes)0x40000 | (FileAttributes)0x400000;
 
     private readonly LocalRuntimeService _runtime;
     private readonly ComfyWorkflowRunner _comfy;
@@ -35,9 +38,7 @@ public sealed class MusicService
     {
         try
         {
-            const FileAttributes notLocal = FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline
-                | (FileAttributes)0x40000 | (FileAttributes)0x400000;
-            if ((File.GetAttributes(path) & notLocal) != 0) return MusicCheckpointInventory.Unusable;
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | NonLocalAttributes)) != 0) return MusicCheckpointInventory.Unusable;
             return expectedBytes > 0 && new FileInfo(path).Length == expectedBytes
                 ? MusicCheckpointInventory.ExpectedSize : MusicCheckpointInventory.Unusable;
         }
@@ -52,7 +53,8 @@ public sealed class MusicService
         ArgumentNullException.ThrowIfNull(request);
         long seed = request.Seed >= 0 ? request.Seed : Random.Shared.NextInt64(0, int.MaxValue);
         // Validates the request (empty prompt, bounds) before any GPU work or process start.
-        JsonObject workflow = MusicWorkflow.Build(request, seed, MusicWorkflow.CheckpointFileName);
+        Guid outputId = Guid.NewGuid();
+        JsonObject workflow = MusicWorkflow.Build(request, seed, MusicWorkflow.CheckpointFileName, outputId);
         MusicCheckpointInventory checkpoint = InspectCheckpoint(CheckpointPath, MusicWorkflow.CheckpointBytes);
         if (checkpoint == MusicCheckpointInventory.Unusable)
             throw new InvalidOperationException("The existing music checkpoint is not a local file of the expected size. It was left unchanged.");
@@ -74,17 +76,17 @@ public sealed class MusicService
                     {
                         Prompt = request.Prompt, Lyrics = lyrics, DurationSeconds = request.DurationSeconds, Bpm = request.Bpm,
                         Language = request.Language, KeyScale = request.KeyScale
-                    }, seed, MusicWorkflow.CheckpointFileName);
+                    }, seed, MusicWorkflow.CheckpointFileName, outputId);
             }
             string promptId = await QueueAsync(workflow, ct).ConfigureAwait(false);
             string path;
-            try { path = await WaitForOutputAsync(promptId, ct).ConfigureAwait(false); }
+            try { path = await WaitForOutputAsync(promptId, outputId, ct).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
                 await InterruptAsync().ConfigureAwait(false);
                 throw;
             }
-            byte[] bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
+            byte[] bytes = await ReadLocalAudioAsync(path, LocalAiPaths.ComfyOutputRoot, ct).ConfigureAwait(false);
             return new MediaAsset
             {
                 FileName = Path.GetFileName(path),
@@ -129,7 +131,7 @@ public sealed class MusicService
         return string.IsNullOrWhiteSpace(id) ? throw new InvalidOperationException("ComfyUI did not return a prompt id for the music workflow.") : id;
     }
 
-    private static async Task<string> WaitForOutputAsync(string promptId, CancellationToken ct)
+    private static async Task<string> WaitForOutputAsync(string promptId, Guid outputId, CancellationToken ct)
     {
         DateTime deadline = DateTime.UtcNow + Deadline;
         while (DateTime.UtcNow < deadline)
@@ -143,33 +145,81 @@ public sealed class MusicService
                 && status.TryGetProperty("status_str", out JsonElement statusString)
                 && string.Equals(statusString.GetString(), "error", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("ComfyUI failed to compose the music: " + Trim(status.ToString(), 800));
-            string? path = FirstAudioOutput(entry);
+            string? path = FirstAudioOutput(entry, outputId, LocalAiPaths.ComfyOutputRoot);
             if (path != null) return path;
         }
         throw new TimeoutException("Music generation did not finish within " + Deadline.TotalMinutes + " minutes.");
     }
 
-    /// <summary>Resolves the first saved audio file of a ComfyUI history entry to a path inside ComfyUI's output folder, or null while none exists.</summary>
-    internal static string? FirstAudioOutput(JsonElement historyEntry)
+    /// <summary>Accepts exactly one local FLAC reported by this song's fixed save node.</summary>
+    internal static string? FirstAudioOutput(JsonElement historyEntry, Guid outputId, string outputRoot)
     {
-        if (!historyEntry.TryGetProperty("outputs", out JsonElement outputs) || outputs.ValueKind != JsonValueKind.Object) return null;
-        string outputRoot = Path.GetFullPath(LocalAiPaths.ComfyOutputRoot);
-        foreach (JsonProperty node in outputs.EnumerateObject())
+        if (outputId == Guid.Empty || historyEntry.ValueKind != JsonValueKind.Object
+            || !historyEntry.TryGetProperty("outputs", out JsonElement outputs) || outputs.ValueKind != JsonValueKind.Object
+            || !outputs.TryGetProperty(MusicWorkflow.OutputNodeId, out JsonElement node) || node.ValueKind != JsonValueKind.Object
+            || !node.TryGetProperty("audio", out JsonElement audio) || audio.ValueKind != JsonValueKind.Array
+            || audio.GetArrayLength() != 1)
+            return null;
+
+        string? ReadString(JsonElement item, string key) =>
+            item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out JsonElement field)
+                && field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+
+        JsonElement row = audio[0];
+        string? name = ReadString(row, "filename");
+        if (ReadString(row, "type") != "output" || ReadString(row, "subfolder") != MusicWorkflow.OutputFolder
+            || name is null || !IsOwnedFlacName(name, outputId))
+            return null;
+        string path = Path.Combine(Path.GetFullPath(outputRoot), MusicWorkflow.OutputFolder, name);
+        return IsLocalAudioPath(path, outputRoot) ? path : null;
+    }
+
+    private static bool IsOwnedFlacName(string name, Guid outputId)
+    {
+        string prefix = MusicWorkflow.OutputPrefix(outputId) + "_";
+        const string extension = ".flac";
+        if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            return false;
+        int counterLength = name.Length - prefix.Length - extension.Length;
+        if (counterLength is < 1 or > 12) return false;
+        ReadOnlySpan<char> counter = name.AsSpan(prefix.Length, counterLength);
+        if (counter[^1] == '_') counter = counter[..^1];
+        if (counter.IsEmpty) return false;
+        foreach (char digit in counter)
+            if (digit is < '0' or > '9') return false;
+        return true;
+    }
+
+    private static bool IsLocalAudioPath(string path, string outputRoot)
+    {
+        try
         {
-            if (!node.Value.TryGetProperty("audio", out JsonElement audio) || audio.ValueKind != JsonValueKind.Array) continue;
-            foreach (JsonElement file in audio.EnumerateArray())
-            {
-                string? name = file.TryGetProperty("filename", out JsonElement n) ? n.GetString() : null;
-                string sub = file.TryGetProperty("subfolder", out JsonElement s) ? s.GetString() ?? string.Empty : string.Empty;
-                string type = file.TryGetProperty("type", out JsonElement t) ? t.GetString() ?? "output" : "output";
-                if (string.IsNullOrWhiteSpace(name) || type != "output") continue;
-                string full = Path.GetFullPath(Path.Combine(outputRoot, sub, name));
-                // Never follow a path ComfyUI reports outside its own output folder.
-                if (!full.StartsWith(outputRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
-                if (File.Exists(full)) return full;
-            }
+            string root = Path.GetFullPath(outputRoot);
+            string folder = Path.Combine(root, MusicWorkflow.OutputFolder);
+            return string.Equals(Path.GetDirectoryName(path), folder, StringComparison.Ordinal)
+                && (File.GetAttributes(root) & (FileAttributes.Directory | NonLocalAttributes)) == FileAttributes.Directory
+                && (File.GetAttributes(folder) & (FileAttributes.Directory | NonLocalAttributes)) == FileAttributes.Directory
+                && (File.GetAttributes(path) & (FileAttributes.Directory | NonLocalAttributes)) == 0;
         }
-        return null;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { return false; }
+    }
+
+    internal static async Task<byte[]> ReadLocalAudioAsync(string path, string outputRoot, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!IsLocalAudioPath(path, outputRoot))
+            throw new InvalidDataException("The generated local audio file is unavailable.");
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        long length = stream.Length;
+        if (length is < 4 or > MaximumAudioBytes)
+            throw new InvalidDataException("The generated audio has an unsupported size.");
+        byte[] bytes = new byte[(int)length];
+        await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+        if (!bytes.AsSpan(0, 4).SequenceEqual("fLaC"u8) || stream.Length != length)
+            throw new InvalidDataException("The generated audio was not a stable FLAC file.");
+        return bytes;
     }
 
     private static async Task InterruptAsync()

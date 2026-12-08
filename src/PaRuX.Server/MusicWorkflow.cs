@@ -40,9 +40,14 @@ internal static class MusicWorkflow
     internal static double NormalizeDuration(double seconds) =>
         double.IsNaN(seconds) ? 30 : Math.Clamp(Math.Round(seconds, 1), MinSeconds, MaxSeconds);
 
-    internal static JsonObject Build(MusicGenerateRequest request, long seed, string checkpointFile)
+    internal const string OutputFolder = "audio";
+    internal const string OutputNodeId = "106";
+    internal static string OutputPrefix(Guid outputId) => "AI_Studio_music_" + outputId.ToString("N");
+
+    internal static JsonObject Build(MusicGenerateRequest request, long seed, string checkpointFile, Guid? outputId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
+        Guid identity = outputId ?? Guid.NewGuid();
         string tags = (request.Prompt ?? string.Empty).Trim();
         if (tags.Length == 0) throw new InvalidDataException("Describe the music first (style, instruments, mood).");
         if (tags.Length > MaxTagsLength) tags = tags[..MaxTagsLength];
@@ -72,12 +77,12 @@ internal static class MusicWorkflow
                 ["seed"] = seed, ["steps"] = Steps, ["cfg"] = 1.0, ["sampler_name"] = "euler", ["scheduler"] = "simple", ["denoise"] = 1.0
             }),
             ["18"] = Node("VAEDecodeAudio", new JsonObject { ["samples"] = Link("3", 0), ["vae"] = Link("97", 2) }),
-            ["106"] = Node("SaveAudioAdvanced", new JsonObject
+            [OutputNodeId] = Node("SaveAudioAdvanced", new JsonObject
             {
-                ["audio"] = Link("18", 0), ["filename_prefix"] = "audio/AI_Studio_music", ["format"] = "flac"
+                ["audio"] = Link("18", 0), ["filename_prefix"] = OutputFolder + "/" + OutputPrefix(identity), ["format"] = "flac"
             })
         };
-        return new JsonObject { ["prompt"] = graph, ["client_id"] = "parux-music-" + Guid.NewGuid().ToString("N") };
+        return new JsonObject { ["prompt"] = graph, ["client_id"] = "parux-music-" + identity.ToString("N") };
     }
 
     private static JsonObject Node(string classType, JsonObject inputs) => new() { ["class_type"] = classType, ["inputs"] = inputs };

@@ -1,3 +1,12 @@
+## 2026-12-08 — Bind returned music to its own generation
+
+- Both initial and lyric-revised graphs use the same unique FLAC output prefix. Core accepts one local
+  result from the expected save node and current run, refuses linked files or folders, and bounds the
+  read to 96 MiB with a FLAC header check. This checks file ownership and shape, not audio quality.
+- Linux Release xUnit: 131 passed, zero failures or skips, including 7 plan contracts and the
+  synthetic music-output regressions. Real ComfyUI filename emission and Windows playback remain NOT RUN.
+  The naming convention was checked against the [pinned ComfyUI audio saver](https://github.com/Comfy-Org/ComfyUI/blob/v0.42.1/comfy_api/latest/_ui.py).
+
 ## 2026-12-08 — Refuse a wrong-sized or non-local music checkpoint
 
 - Music setup and song generation distinguish a missing checkpoint from an existing unusable file.
