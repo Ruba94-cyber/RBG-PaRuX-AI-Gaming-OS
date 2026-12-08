@@ -34,6 +34,55 @@ public sealed class MediaModelChildEnvironmentTests
     }
 
     [Fact]
+    public void Explicit_internet_epochs_bind_only_the_children_that_could_use_network()
+    {
+        using IDisposable policy = ModelNetworkPolicy.OverrideForTests(false);
+        string temporary = Path.Combine(Path.GetTempPath(), "parux-child-internet-test-" + Guid.NewGuid().ToString("N"));
+        var settings = new InternetSettingsService(temporary);
+        try
+        {
+            var defaultScope = MediaModelChildEnvironment.Capture(settings);
+            Assert.True(defaultScope.CacheOnly);
+            Assert.False(defaultScope.SwitchOff.CanBeCanceled);
+            settings.SetEnabled(true);
+            var active = MediaModelChildEnvironment.Capture(settings);
+            Assert.False(active.CacheOnly);
+            Assert.True(active.SwitchOff.CanBeCanceled);
+            Assert.False(active.SwitchOff.IsCancellationRequested);
+            int launches = 0;
+            Assert.Equal(1, settings.UseEnabledEpoch(active.SwitchOff, () => ++launches));
+            Assert.True(MediaModelChildEnvironment.Capture(settings, onlyLocalProbe: true).CacheOnly);
+            settings.SetEnabled(false);
+            Assert.True(active.SwitchOff.IsCancellationRequested);
+            Assert.True(MediaModelChildEnvironment.Capture(settings).CacheOnly);
+            settings.SetEnabled(true);
+            var next = MediaModelChildEnvironment.Capture(settings);
+            Assert.False(next.SwitchOff.IsCancellationRequested);
+            Assert.Throws<InvalidOperationException>(() => settings.UseEnabledEpoch(active.SwitchOff, () => ++launches));
+            Assert.Equal(1, launches);
+            Assert.Equal(2, settings.UseEnabledEpoch(next.SwitchOff, () => ++launches));
+            Assert.True(active.SwitchOff.IsCancellationRequested);
+            using IDisposable strict = ModelNetworkPolicy.OverrideForTests(true);
+            Assert.True(MediaModelChildEnvironment.Capture(settings).CacheOnly);
+        }
+        finally
+        {
+            if (Directory.Exists(temporary)) Directory.Delete(temporary, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Threed_runtime_install_refuses_before_work_when_internet_is_disabled()
+    {
+        using IDisposable policy = ModelNetworkPolicy.OverrideForTests(false);
+        string temporary = Path.Combine(Path.GetTempPath(), "parux-child-internet-test-" + Guid.NewGuid().ToString("N"));
+        var service = new ThreedService(new InternetSettingsService(temporary));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.InstallEngineAsync(CancellationToken.None));
+        Assert.Contains("explicitly enabled Internet", error.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(temporary));
+    }
+
+    [Fact]
     public void Child_privacy_does_not_override_an_existing_offline_setting()
     {
         using IDisposable scope = ModelNetworkPolicy.OverrideForTests(false);

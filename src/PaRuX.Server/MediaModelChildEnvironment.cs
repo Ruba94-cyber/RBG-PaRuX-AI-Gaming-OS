@@ -6,6 +6,14 @@ namespace PaRuX.Server;
 /// parent process or a user's own Python environment. These are client flags, not an OS sandbox.</summary>
 internal static class MediaModelChildEnvironment
 {
+    internal static (bool CacheOnly, CancellationToken SwitchOff) Capture(
+        InternetSettingsService internet, bool onlyLocalProbe = false)
+    {
+        if (onlyLocalProbe || ModelNetworkPolicy.IsOffline()) return (true, CancellationToken.None);
+        CancellationToken epoch = internet.SwitchOffToken;
+        return epoch.IsCancellationRequested ? (true, CancellationToken.None) : (false, epoch);
+    }
+
     internal static void Apply(ProcessStartInfo info, bool onlyLocalProbe = false)
     {
         info.Environment.Remove("HF_TOKEN");

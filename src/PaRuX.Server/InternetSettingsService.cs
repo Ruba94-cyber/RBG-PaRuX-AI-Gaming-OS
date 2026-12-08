@@ -47,6 +47,18 @@ public sealed class InternetSettingsService
         }
     }
 
+    /// <summary>Atomically admits a short synchronous launch to the originally captured ON period.
+    /// The callback may only start the process; waiting on its lifetime is done after releasing the gate.</summary>
+    internal T UseEnabledEpoch<T>(CancellationToken epoch, Func<T> start)
+    {
+        lock (_gate)
+        {
+            if (!epoch.CanBeCanceled || epoch != _switchOff.Token || epoch.IsCancellationRequested || !IsEnabledLocked())
+                throw new InvalidOperationException("Internet permission changed before the media worker could start.");
+            return start();
+        }
+    }
+
     private static readonly CancellationToken AlreadyCancelled = new(canceled: true);
 
     private bool IsEnabledLocked()

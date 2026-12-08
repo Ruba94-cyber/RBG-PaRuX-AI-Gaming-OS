@@ -1,3 +1,8 @@
+## 2026-12-08 — Apply the saved Internet permission to the depth worker
+
+- This commit (base `32afaab`) launches depth probes and inference cache-only when the saved Internet permission is off, or when global offline mode applies. Network-capable inference starts only under the exact captured ON period and is stopped when that permission is revoked. Explicit depth runtime setup refuses before work while off and links cancellation to the admitted period. Library flags are not OS network confinement, and exact publisher-verified depth model acquisition is still open.
+- Linux Release xUnit after rebuilding the full changed source: 112 passed, 0 failed, 0 skipped, including default/offline admission, refusal of a stale launch epoch, cancellation, disabled setup and adjacent regressions. Four C# sources passed syntax checking. Native depth child lifecycle, package installation and real inference are NOT RUN.
+
 ## 2026-12-08 — Edit the selected image rectangle with the local inpaint model in Chat
 
 - This commit (base `75e1d64`) adds an explicit local AI edit beside the Chat crop. The source and a mask from the reviewed pixel rectangle go to the installed local inpaint route only after prompt confirmation. The output must match the source framing; its selected pixels are composed back into a copy with the original decoded pixels everywhere else. A second review asks whether to add the new PNG to the same eligible conversation. No model is downloaded by this action. Cancel/Gaming prevent a Chat copy from being added.

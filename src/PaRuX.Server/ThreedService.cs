@@ -10,6 +10,10 @@ namespace PaRuX.Server;
 /// </summary>
 public sealed class ThreedService
 {
+    private readonly InternetSettingsService _internet;
+
+    public ThreedService(InternetSettingsService internet) => _internet = internet;
+
     private static string RuntimeRoot => Path.Combine(
         PaRuX.Contracts.PaRuXDataRoot.Path, "ai-runtimes", "3d-studio");
 
@@ -47,28 +51,39 @@ public sealed class ThreedService
 
     public async Task<string> InstallEngineAsync(CancellationToken ct)
     {
+        var scope = MediaModelChildEnvironment.Capture(_internet);
+        if (scope.CacheOnly)
+            throw new InvalidOperationException("3D runtime setup needs explicitly enabled Internet access. The existing offline runtime is unchanged.");
+        using var installation = CancellationTokenSource.CreateLinkedTokenSource(ct, scope.SwitchOff);
+        ct.ThrowIfCancellationRequested();
+        if (scope.SwitchOff.IsCancellationRequested)
+            throw new InvalidOperationException("Internet access was switched off; 3D runtime setup did not start.");
         Directory.CreateDirectory(RuntimeRoot);
         var log = new System.Text.StringBuilder();
         try
         {
-            TorchHardwareProfile torchHardware = await TorchInstallHardwareDetector.DetectAsync(ct).ConfigureAwait(false);
+            TorchHardwareProfile torchHardware = await TorchInstallHardwareDetector.DetectAsync(installation.Token).ConfigureAwait(false);
             TorchInstallChannelPlan torchPlan = TorchInstallChannelPolicy.Select(torchHardware);
             if (!torchPlan.CanInstall) throw new InvalidOperationException(torchPlan.Reason);
 
-            await ManagedPythonRuntime.EnsureVenvAsync(VenvRoot, ManagedPythonRuntime.DefaultPythonVersion, ct)
+            await ManagedPythonRuntime.EnsureVenvAsync(VenvRoot, ManagedPythonRuntime.DefaultPythonVersion, installation.Token)
                 .ConfigureAwait(false);
             log.AppendLine(torchPlan.Reason);
             log.Append(await ManagedPythonRuntime.PipInstallAsync(
                 VenvRoot,
                 torchPlan.PipArguments,
-                ct, TimeSpan.FromMinutes(15)).ConfigureAwait(false));
+                installation.Token, TimeSpan.FromMinutes(15)).ConfigureAwait(false));
             log.Append(await ManagedPythonRuntime.PipInstallAsync(
                 VenvRoot,
                 ManagedRequirementLocks.ArgumentsFor("threed"),
-                ct, TimeSpan.FromMinutes(10)).ConfigureAwait(false));
+                installation.Token, TimeSpan.FromMinutes(10)).ConfigureAwait(false));
 
             try { File.Delete(LastErrorPath); } catch { }
             return log.ToString();
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && scope.SwitchOff.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("Internet access was switched off; 3D runtime setup stopped.");
         }
         catch (Exception ex)
         {
@@ -145,7 +160,7 @@ public sealed class ThreedService
         File.WriteAllText(ScriptPath, ScriptSource);
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
+    private async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
         string fileName, string arguments, CancellationToken ct, TimeSpan timeout,
         string? workingDirectory = null, Dictionary<string, string>? env = null, bool onlyLocalProbe = false)
     {
@@ -157,10 +172,12 @@ public sealed class ThreedService
         };
         if (workingDirectory != null) psi.WorkingDirectory = workingDirectory;
         if (env != null) foreach (KeyValuePair<string, string> kv in env) psi.Environment[kv.Key] = kv.Value;
-        MediaModelChildEnvironment.Apply(psi, onlyLocalProbe);
+        var scope = MediaModelChildEnvironment.Capture(_internet, onlyLocalProbe);
+        MediaModelChildEnvironment.Apply(psi, scope.CacheOnly);
+        using var networkScope = CancellationTokenSource.CreateLinkedTokenSource(ct, scope.SwitchOff);
         using var process = new Process { StartInfo = psi };
         // Gaming hard-off: refused (typed) while Gaming is active, registered so a Gaming start kills it.
-        using GamingChildLease gaming = GamingChildGate.StartOwned(process, ct);
+        using GamingChildLease gaming = StartChild();
         ChildProcessJob.Assign(process);
         Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
         Task<string> stderrTask = process.StandardError.ReadToEndAsync();
@@ -171,10 +188,31 @@ public sealed class ThreedService
         {
             try { process.Kill(entireProcessTree: true); } catch { }
             gaming.ThrowIfGamingInterrupted();
+            if (!ct.IsCancellationRequested && scope.SwitchOff.IsCancellationRequested) throw InternetWasDisabled();
             throw;
         }
         if (process.ExitCode != 0) gaming.ThrowIfGamingInterrupted();
+        if (!ct.IsCancellationRequested && scope.SwitchOff.IsCancellationRequested) throw InternetWasDisabled();
         return (process.ExitCode, await stdoutTask, await stderrTask);
+
+        GamingChildLease StartChild()
+        {
+            try
+            {
+                networkScope.Token.ThrowIfCancellationRequested();
+                return scope.CacheOnly
+                    ? GamingChildGate.StartOwned(process, networkScope.Token)
+                    : _internet.UseEnabledEpoch(scope.SwitchOff, () =>
+                        GamingChildGate.StartOwned(process, networkScope.Token));
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && scope.SwitchOff.IsCancellationRequested)
+            {
+                throw InternetWasDisabled();
+            }
+        }
+
+        static InvalidOperationException InternetWasDisabled() =>
+            new("Internet access was switched off; the network-capable 3D worker stopped.");
     }
 
     private static string Trim(string value)
