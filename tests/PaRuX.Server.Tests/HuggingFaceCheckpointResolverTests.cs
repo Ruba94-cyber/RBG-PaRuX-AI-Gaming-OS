@@ -8,11 +8,12 @@ namespace PaRuX.Server.Tests;
 public sealed class HuggingFaceCheckpointResolverTests
 {
     private const string Sha = "0123456789abcdef0123456789abcdef01234567";
+    private const string Digest = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
     private static string Detail(string file = "unet/model-fp8.safetensors", string extra = "") =>
         "{\"id\":\"owner/name\",\"sha\":\"" + Sha + "\",\"cardData\":{\"license\":\"apache-2.0\"},\"siblings\":["
         + "{\"rfilename\":\"README.md\",\"size\":10},"
-        + "{\"rfilename\":\"" + file + "\",\"size\":1000,\"lfs\":{\"size\":4000000000,\"oid\":\"abc\"}}" + extra + "]}";
+        + "{\"rfilename\":\"" + file + "\",\"size\":4000000000,\"lfs\":{\"size\":4000000000,\"sha256\":\"" + Digest + "\"}}" + extra + "]}";
 
     [Fact]
     public void Resolves_size_revision_and_builds_pinned_url_itself()
@@ -20,9 +21,33 @@ public sealed class HuggingFaceCheckpointResolverTests
         var r = HuggingFaceCheckpointResolver.BuildResolution("owner/name", "unet/model-fp8.safetensors", Detail());
         Assert.Equal(Sha, r.Revision);
         Assert.Equal(4_000_000_000L, r.SizeBytes);
+        Assert.Equal(Digest, r.Sha256);
         Assert.Equal("model-fp8.safetensors", r.FileName);
         Assert.Equal("https://huggingface.co/owner/name/resolve/" + Sha + "/unet/model-fp8.safetensors", r.DownloadUrl);
         Assert.Equal("apache-2.0", r.License);
+    }
+
+    [Fact]
+    public void Recorded_current_hub_response_preserves_exact_lfs_identity()
+    {
+        const string listing = """
+        {
+          "id": "Comfy-Org/ACE-Step-1.5",
+          "sha": "371bb1680f8c88d8c1083f6ffb6330d3d55bff76",
+          "cardData": { "license": "apache-2.0" },
+          "siblings": [
+            {
+              "rfilename": "checkpoints/ace_step_1.5_turbo_aio.safetensors",
+              "size": 10025478736,
+              "lfs": { "size": 10025478736, "sha256": "67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc" }
+            }
+          ]
+        }
+        """;
+        var file = HuggingFaceCheckpointResolver.BuildResolution(
+            "Comfy-Org/ACE-Step-1.5", "checkpoints/ace_step_1.5_turbo_aio.safetensors", listing);
+        Assert.Equal(10_025_478_736, file.SizeBytes);
+        Assert.Equal("67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc", file.Sha256);
     }
 
     [Fact]
@@ -49,13 +74,25 @@ public sealed class HuggingFaceCheckpointResolverTests
     }
 
     [Fact]
+    public void Missing_lfs_hash_wrong_repo_and_duplicate_path_are_refused()
+    {
+        const string file = "unet/model-fp8.safetensors";
+        Assert.Throws<InvalidDataException>(() => HuggingFaceCheckpointResolver.BuildResolution(
+            "owner/name", file, Detail().Replace(Digest, "etag-only")));
+        Assert.Throws<InvalidDataException>(() => HuggingFaceCheckpointResolver.BuildResolution(
+            "different/name", file, Detail()));
+        Assert.Throws<InvalidDataException>(() => HuggingFaceCheckpointResolver.BuildResolution(
+            "owner/name", file, Detail(extra: ",{\"rfilename\":\"" + file + "\"}")));
+    }
+
+    [Fact]
     public void Garbage_listing_is_refused() =>
         Assert.Throws<InvalidDataException>(() => HuggingFaceCheckpointResolver.BuildResolution("o/n", "m.safetensors", "<html>"));
 
     [Fact]
     public void Missing_licence_is_null_not_invented()
     {
-        string json = "{\"sha\":\"" + Sha + "\",\"siblings\":[{\"rfilename\":\"m.safetensors\",\"size\":5}]}";
+        string json = Detail("m.safetensors").Replace("owner/name", "o/n").Replace("\"cardData\":{\"license\":\"apache-2.0\"},", "");
         Assert.Null(HuggingFaceCheckpointResolver.BuildResolution("o/n", "m.safetensors", json).License);
     }
 
@@ -63,7 +100,7 @@ public sealed class HuggingFaceCheckpointResolverTests
     public void Path_segments_are_escaped_in_the_url()
     {
         var r = HuggingFaceCheckpointResolver.BuildResolution("o/n", "a+b/m(1).safetensors",
-            "{\"sha\":\"" + Sha + "\",\"siblings\":[{\"rfilename\":\"a+b/m(1).safetensors\",\"size\":5}]}");
+            Detail("a+b/m(1).safetensors").Replace("owner/name", "o/n"));
         Assert.DoesNotContain(" ", r.DownloadUrl);
         Assert.EndsWith("/a%2B" + "b/m%281%29.safetensors", r.DownloadUrl);
     }
@@ -116,6 +153,14 @@ public sealed class HuggingFaceCheckpointResolverTests
         var r = await new HuggingFaceCheckpointResolver(new HttpClient(handler)).ResolveAsync("owner/name", "unet/model-fp8.safetensors", default);
         Assert.Equal("https://huggingface.co/api/models/owner/name?blobs=true", handler.Requested!.ToString());
         Assert.Equal(Sha, r.Revision);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_refuses_an_oversized_listing()
+    {
+        var handler = new FakeHandler { Body = new string('x', 6 * 1024 * 1024 + 1) };
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new HuggingFaceCheckpointResolver(new HttpClient(handler)).ResolveAsync("owner/name", "m.safetensors", default));
     }
 
     [Fact]

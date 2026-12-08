@@ -14,6 +14,8 @@ public sealed class HuggingFaceCheckpointResolution
     /// <summary>Last path segment: the name the file will have in the managed library.</summary>
     public string FileName { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
+    /// <summary>Publisher-declared SHA-256 from the exact immutable LFS file listing.</summary>
+    public string Sha256 { get; set; } = string.Empty;
     public string DownloadUrl { get; set; } = string.Empty;
     /// <summary>Publisher-declared licence from the repository card, or null when none is declared.</summary>
     public string? License { get; set; }

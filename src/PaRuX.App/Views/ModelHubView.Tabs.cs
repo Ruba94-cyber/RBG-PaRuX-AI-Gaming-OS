@@ -290,6 +290,10 @@ namespace PaRuX.Views
             try
             {
                 HuggingFaceCheckpointResolution resolved = await MediaCheckpointsClient.Current.ResolveHuggingFaceAsync(repo, file, CancellationToken.None);
+                if (resolved.Sha256 is not { Length: 64 } digest || !digest.All(char.IsAsciiHexDigit) || resolved.SizeBytes <= 0)
+                    throw new InvalidOperationException(StartItalian
+                        ? "Non è disponibile un SHA-256 verificabile del publisher. Nessun download avviato."
+                        : "No verifiable publisher SHA-256 is available. No download was started.");
                 bool queued = await ModelLicenseConsentPrompt.ConfirmAndStartRepositoryDownloadAsync(
                     XamlRoot, resolved.RepoId, resolved.FileName,
                     async (revision, licenseEvidence) =>
@@ -302,6 +306,7 @@ namespace PaRuX.Views
                             FileName = resolved.FileName,
                             DownloadUrl = resolved.DownloadUrl,
                             SizeBytes = resolved.SizeBytes,
+                            ExpectedSha256 = digest,
                             MediaCheckpointType = type,
                             LicenseEvidence = licenseEvidence
                         };

@@ -4489,7 +4489,8 @@ app.MapGet("/api/v1/media/checkpoints/recommended", () => Results.Ok(Recommended
 
 // Add-your-own checkpoint from Hugging Face: the server reads the repository listing and returns the pinned commit, the
 // real size and the resolve URL it built itself. Read-only; the client then starts the normal consent-gated download.
-var hfCheckpointResolver = new HuggingFaceCheckpointResolver(new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
+var hfCheckpointResolver = new HuggingFaceCheckpointResolver(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+    { Timeout = TimeSpan.FromSeconds(30) });
 app.MapGet("/api/v1/media/checkpoints/huggingface/resolve", async (string repoId, string filePath, CancellationToken ct) =>
 {
     try { return Results.Ok(await hfCheckpointResolver.ResolveAsync(repoId, filePath, ct)); }

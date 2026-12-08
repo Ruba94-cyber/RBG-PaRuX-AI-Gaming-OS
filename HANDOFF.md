@@ -1,3 +1,8 @@
+## 2026-12-08 — Require LFS SHA-256 before manually adding a Hugging Face media checkpoint
+
+- This commit (base `3665dab`) refuses an unknown, wrong-repository, ambiguous or checksum-missing publisher listing, bounds metadata reads, and pins the same exact path, commit, authoritative LFS size and SHA-256 through the existing consent and download verifier. A newer Desktop fails closed if an older Core does not supply the digest. Missing metadata is never inferred from a URL, file extension, Git blob or opaque ETag. Other download/resume routes are unchanged.
+- Linux Release xUnit: 68 passed, 0 failed, 0 skipped. The App source passed Roslyn syntax checking. Queried the real [ACE-Step publisher file](https://huggingface.co/Comfy-Org/ACE-Step-1.5/blob/main/checkpoints/ace_step_1.5_turbo_aio.safetensors) through Hugging Face's public blobs API and used the exact returned immutable commit, LFS size and digest as a recorded fixture; no weights requested. Native Model Hub UI, actual transfer and model use remain NOT RUN.
+
 ## 2026-12-08 — Verify exact GGUF downloads from two desktop entry points
 
 - This commit (base `ec4cf48`) makes Settings model search and the Model Hub capability card's GGUF action use the immutable publisher review route already used by Desktop Compare. A stale/unsupported/older Core response is a refusal; the two GGUF actions never retry via the legacy transfer. Media-specific choices and explicit resume are unchanged. This does not enable automatic promotion, new downloads or a fallback for split sets.
