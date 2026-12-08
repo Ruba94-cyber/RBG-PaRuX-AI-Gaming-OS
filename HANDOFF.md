@@ -1,3 +1,8 @@
+## 2026-12-08 — Use explicit normal-chat storyboard follow-ups with a current character pin
+
+- This commit (base `d216e19`) maps exact English and Italian sentences to the existing show, render-missing-scenes and narrated-export operations only when the current chat has a character pin. The operations remain local and use the same storyboard, resource limits and export checks. Questions, quoted examples, longer prose and use from a chat without the pin are not intercepted. Existing slash commands remain available.
+- Linux Release xUnit: 173 passed, 0 failed, 1 opt-in check initially skipped; that exact synthetic two-clip Linux FFmpeg and ffprobe check then passed in a separate run. The App sources passed Roslyn syntax checking. Native typing, storyboard rendering, RTX identity continuity and playback remain NOT RUN.
+
 ## 2026-12-08 — Observe the real shared media assistant idle timeout without launching workloads
 
 - This commit (base `e40adcb`) exposes an owner-only, non-cacheable snapshot of the existing timer, separating ComfyUI acknowledgement, actual assistant unload, and no resident assistant. Polling does not arm, reset or change the timer.

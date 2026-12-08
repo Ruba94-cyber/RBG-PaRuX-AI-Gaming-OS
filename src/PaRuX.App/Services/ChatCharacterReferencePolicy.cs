@@ -61,10 +61,27 @@ internal static class ChatCharacterReferencePolicy
             return (Edit, prompt);
         }
 
+        // Whole-message aliases only. Quoted examples, questions and prose stay ordinary chat.
+        // Do not infer a local storyboard operation in a chat that has no pinned character.
+        if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
+
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
 
         return ((ordinaryRoute is RouteKind.Image or RouteKind.ImageEdit) && SameCharacter.IsMatch(trimmed))
             || (hasPin && ShortCharacterEdit.IsMatch(trimmed)) ? (Edit, trimmed) : (null, trimmed);
+    }
+
+    private static string? TryExplicitStoryFollowUp(string text)
+    {
+        if (text.Length > 96) return null;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        return text.ToLowerInvariant() switch
+        {
+            "show the character storyboard" or "mostra lo storyboard del personaggio" => "show",
+            "render the missing storyboard scenes" or "genera le scene mancanti dello storyboard" => "render",
+            "export the storyboard with narration" or "esporta lo storyboard con la narrazione" => "assemble-narrated",
+            _ => null
+        };
     }
 
     internal static bool IsLocalTurn(ChatMessage message) =>

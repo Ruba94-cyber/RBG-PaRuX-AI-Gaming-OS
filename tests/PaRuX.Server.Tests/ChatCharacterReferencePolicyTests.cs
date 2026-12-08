@@ -294,6 +294,34 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.Equal(number, command.Number);
     }
 
+    [Theory]
+    [InlineData("Show the character storyboard.", "show")]
+    [InlineData("Mostra lo storyboard del personaggio", "show")]
+    [InlineData("Render the missing storyboard scenes", "render")]
+    [InlineData("Genera le scene mancanti dello storyboard.", "render")]
+    [InlineData("Export the storyboard with narration", "assemble-narrated")]
+    [InlineData("Esporta lo storyboard con la narrazione", "assemble-narrated")]
+    public void Explicit_story_follow_up_routes_only_with_a_current_chat_pin(string input, string operation)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: true);
+        Assert.Equal("story", route.Action);
+        Assert.Equal(operation, ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+        Assert.Null(ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: false).Action);
+    }
+
+    [Theory]
+    [InlineData("How do I render the missing storyboard scenes?")]
+    [InlineData("«Mostra lo storyboard del personaggio»")]
+    [InlineData("Export the storyboard with narration?")]
+    [InlineData("Mostra lo storyboard del personaggio e spiegami cos’è")]
+    [InlineData("Do not export the storyboard with narration.")]
+    public void Questions_quotes_negations_and_longer_prose_are_not_story_commands(string input)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: true);
+        Assert.Null(route.Action);
+        Assert.Equal(input, route.Prompt);
+    }
+
     [Fact]
     public void Storyboard_reopens_in_order_only_in_the_current_chat_and_pin_epoch()
     {
