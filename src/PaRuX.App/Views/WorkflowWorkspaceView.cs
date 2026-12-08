@@ -1,12 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
@@ -940,7 +940,7 @@ namespace PaRuX.Views
         private readonly record struct WorkflowStarter(string Title, string StepsJson);
 
         /// <summary>Working step graphs to start from, so the first workflow does not begin with an
-        /// empty JSON box. Each one uses roles that exist and dependencies that point backwards.</summary>
+        /// empty editor. Each one uses roles that exist and dependencies that point backwards.</summary>
         private static readonly WorkflowStarter[] WorkflowStarters =
         {
             new("Plan, then build",
@@ -960,82 +960,247 @@ namespace PaRuX.Views
 
         private async Task CreateOrReviseAsync(WorkflowDto? previous)
         {
-            var name = new TextBox { Text = previous?.Name ?? string.Empty, PlaceholderText = T("Workflow name", "Nome del workflow") };
-            var description = new TextBox { Text = previous?.Description ?? string.Empty, PlaceholderText = T("Optional description", "Descrizione (facoltativa)") };
-            var steps = new TextBox
-            {
-                AcceptsReturn = true,
-                TextWrapping = TextWrapping.Wrap,
-                MinHeight = 220,
-                Text = previous == null
-                    ? "[\n  {\"name\":\"Plan\",\"goal\":\"Plan {{input}}\",\"role\":\"planner\",\"dependsOnStepIndexes\":[]},\n  {\"name\":\"Execute\",\"goal\":\"Execute the plan for {{input}}\",\"role\":\"coding\",\"dependsOnStepIndexes\":[0]}\n]"
-                    : JsonSerializer.Serialize(previous.Steps, JsonOptions)
-            };
+            var name = new TextBox { Text = previous?.Name ?? string.Empty, Header = T("Workflow name", "Nome del workflow") };
+            var description = new TextBox { Text = previous?.Description ?? string.Empty, Header = T("Optional description", "Descrizione (facoltativa)") };
             AutomationProperties.SetAutomationId(name, "Workflows_Name_TextBox");
             AutomationProperties.SetAutomationId(description, "Workflows_Description_TextBox");
-            AutomationProperties.SetAutomationId(steps, "Workflows_StepsJson_TextBox");
-            AutomationProperties.SetName(steps, T("Workflow steps JSON", "JSON dei passaggi del workflow"));
-            var panel = new StackPanel { Spacing = 8 };
+
+            if (previous != null && (previous.Steps is not { Count: > 0 and <= WorkflowStepEditor.MaximumSteps }
+                || previous.Steps.Any(step => step?.DependsOnStepIndexes is null)))
+            {
+                _status.Text = T("The stored steps could not be opened safely. The existing version was not changed.",
+                    "Impossibile aprire in sicurezza i passaggi salvati. La versione esistente non è stata modificata.");
+                return;
+            }
+
+            var steps = previous == null ? new List<WorkflowStepTemplate> { new() } : WorkflowStepEditor.Copy(previous.Steps);
+            var cards = new StackPanel { Spacing = 16 };
+            var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(error, "Workflows_EditorError_Text");
+            AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Polite);
+            var add = new Button { Content = T("Add step", "Aggiungi passaggio") };
+            AutomationProperties.SetAutomationId(add, "Workflows_AddStep_Button");
+
+            void RenderSteps()
+            {
+                cards.Children.Clear();
+                add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
+                for (int i = 0; i < steps.Count; i++)
+                {
+                    int index = i;
+                    WorkflowStepTemplate step = steps[i];
+                    var fields = new StackPanel { Spacing = 6 };
+                    fields.Children.Add(new TextBlock
+                    {
+                        Text = T("Step ", "Passaggio ") + (i + 1),
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                    });
+                    var stepName = new TextBox { Header = T("Step name", "Nome del passaggio"), Text = step.Name ?? string.Empty };
+                    var goal = new TextBox
+                    {
+                        Header = T("Goal (use {{input}} for run input)", "Obiettivo (usa {{input}} per l’input di esecuzione)"),
+                        Text = step.Goal ?? string.Empty, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 120
+                    };
+                    AutomationProperties.SetAutomationId(stepName, "Workflows_StepName_" + i);
+                    AutomationProperties.SetAutomationId(goal, "Workflows_StepGoal_" + i);
+                    stepName.TextChanged += (_, _) => step.Name = stepName.Text;
+                    goal.TextChanged += (_, _) => step.Goal = goal.Text;
+
+                    var role = new ComboBox { Header = T("Existing agent role", "Ruolo agente esistente") };
+                    AutomationProperties.SetAutomationId(role, "Workflows_StepRole_" + i);
+                    var defaultRole = new ComboBoxItem { Content = T("Default role", "Ruolo predefinito") };
+                    role.Items.Add(defaultRole);
+                    ComboBoxItem selectedRole = defaultRole;
+                    foreach (string value in new[] { "planner", "research", "documentation", "review", "coding", "testing" })
+                    {
+                        var option = new ComboBoxItem { Content = value, Tag = value };
+                        role.Items.Add(option);
+                        if (string.Equals(step.Role, value, StringComparison.Ordinal)) selectedRole = option;
+                    }
+                    // Existing workflows can contain other Core-supported roles. Preserve the exact value
+                    // without offering additional roles to new steps or changing role authority.
+                    if (selectedRole == defaultRole && !string.IsNullOrEmpty(step.Role))
+                    {
+                        selectedRole = new ComboBoxItem { Content = step.Role, Tag = step.Role };
+                        role.Items.Add(selectedRole);
+                    }
+                    role.SelectedItem = selectedRole;
+                    role.SelectionChanged += (_, _) =>
+                    {
+                        if (role.SelectedItem is ComboBoxItem selected) step.Role = selected.Tag as string;
+                    };
+                    fields.Children.Add(stepName);
+                    fields.Children.Add(goal);
+                    fields.Children.Add(role);
+
+                    if (i > 0)
+                    {
+                        var dependencyEditor = new Expander
+                        {
+                            Header = T("Depends on earlier steps", "Dipende da passaggi precedenti")
+                        };
+                        dependencyEditor.Expanding += (_, _) =>
+                        {
+                            // A 64-step workflow has more than 2,000 possible edges.
+                            // Build only the options a user explicitly opens.
+                            if (dependencyEditor.Content != null) return;
+                            var dependencies = new StackPanel { Spacing = 2 };
+                            for (int j = 0; j < index; j++)
+                            {
+                                int dependency = j;
+                                var check = new CheckBox
+                                {
+                                    Content = T("Step ", "Passaggio ") + (j + 1),
+                                    IsChecked = step.DependsOnStepIndexes.Contains(j)
+                                };
+                                AutomationProperties.SetAutomationId(check, "Workflows_StepDependency_" + index + "_" + j);
+                                check.Checked += (_, _) =>
+                                {
+                                    if (!step.DependsOnStepIndexes.Contains(dependency)) step.DependsOnStepIndexes.Add(dependency);
+                                };
+                                check.Unchecked += (_, _) => step.DependsOnStepIndexes.RemoveAll(value => value == dependency);
+                                dependencies.Children.Add(check);
+                            }
+                            dependencyEditor.Content = dependencies;
+                        };
+                        fields.Children.Add(dependencyEditor);
+                    }
+
+                    var remove = new Button { Content = T("Remove step", "Rimuovi passaggio"), IsEnabled = steps.Count > 1 };
+                    AutomationProperties.SetAutomationId(remove, "Workflows_RemoveStep_" + i);
+                    remove.Click += (_, _) =>
+                    {
+                        if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        if (!WorkflowStepEditor.TryRemove(steps, index))
+                        {
+                            error.Text = T("Clear the later steps' dependencies on step ", "Rimuovi dagli altri passaggi le dipendenze dal passaggio ")
+                                + (index + 1) + T(" before removing it.", " prima di rimuoverlo.");
+                            return;
+                        }
+                        error.Text = string.Empty;
+                        RenderSteps();
+                    };
+                    fields.Children.Add(remove);
+                    cards.Children.Add(fields);
+                }
+            }
+
+            add.Click += (_, _) =>
+            {
+                if (steps.Count >= WorkflowStepEditor.MaximumSteps) return;
+                steps.Add(new WorkflowStepTemplate());
+                error.Text = string.Empty;
+                RenderSteps();
+            };
+
+            var panel = new StackPanel { Spacing = 12 };
             panel.Children.Add(name);
             panel.Children.Add(description);
-
-            // Asking someone to hand-write a step graph as JSON is a steep first move for what is
-            // otherwise an ordinary "do these things in order" idea. The presets fill the box with a
-            // working graph to start from and edit; the JSON stays the source of truth.
             if (previous == null)
             {
-                var starter = new ComboBox { PlaceholderText = T("Start from a template…", "Parti da un modello…"), MinWidth = 260 };
+                var starter = new ComboBox { PlaceholderText = T("Optional template…", "Modello facoltativo…"), MinWidth = 250 };
                 foreach (WorkflowStarter template in WorkflowStarters)
                     starter.Items.Add(new ComboBoxItem { Content = template.Title, Tag = template.StepsJson });
                 AutomationProperties.SetAutomationId(starter, "Workflows_Template_ComboBox");
-                starter.SelectionChanged += (_, _) =>
+                var loadTemplate = new Button { Content = T("Replace draft steps with template", "Sostituisci i passaggi della bozza con il modello") };
+                loadTemplate.Click += (_, _) =>
                 {
-                    if (starter.SelectedItem is ComboBoxItem { Tag: string json }) steps.Text = json;
+                    if (starter.SelectedItem is not ComboBoxItem { Tag: string json }) return;
+                    steps = JsonSerializer.Deserialize<List<WorkflowStepTemplate>>(json, JsonOptions)!;
+                    error.Text = string.Empty;
+                    RenderSteps();
                 };
                 panel.Children.Add(starter);
+                panel.Children.Add(loadTemplate);
             }
 
             panel.Children.Add(new TextBlock
             {
                 Text = previous == null
-                    ? T("Steps JSON. Dependencies may point only to earlier step indexes.", "JSON dei passaggi. Le dipendenze possono puntare solo a indici di passaggi precedenti.")
-                    : T("Editing creates v", "La modifica crea la v") + (previous.VersionNumber + 1) + ". v" + previous.VersionNumber + T(" remains immutable and runnable.", " resta immutabile ed eseguibile."),
-                FontSize = 12,
-                Opacity = 0.72,
+                    ? T("Saving a workflow does not run it.", "Salvare un workflow non lo esegue.")
+                    : T("Saving creates a new revision without running it. Version ", "Il salvataggio crea una nuova revisione senza eseguirla. La versione ")
+                        + previous.VersionNumber + T(" stays unchanged.", " rimane invariata."),
                 TextWrapping = TextWrapping.Wrap
             });
-            panel.Children.Add(steps);
+            panel.Children.Add(cards);
+            panel.Children.Add(add);
+            RenderSteps();
 
+            var scroll = new ScrollViewer
+            {
+                Content = panel, MaxHeight = 410, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
             var dialog = new ContentDialog
             {
                 Title = previous == null ? T("Create workflow", "Crea il workflow") : T("Revise workflow · current v", "Rivedi il workflow · attuale v") + previous.VersionNumber,
-                Content = panel,
+                Content = new StackPanel { Spacing = 10, Children = { scroll, error } },
                 PrimaryButtonText = previous == null ? T("Create", "Crea") : T("Save new version", "Salva la nuova versione"),
                 CloseButtonText = T("Cancel", "Annulla"),
-                DefaultButton = ContentDialogButton.Primary,
+                DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
             AutomationProperties.SetAutomationId(dialog, "Workflows_CreateRevise_Dialog");
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-
-            try
+            WorkflowDto? created = null;
+            bool saving = false;
+            bool refreshRequired = false;
+            dialog.Closing += (_, args) =>
             {
-                List<WorkflowStepTemplate>? parsed = JsonSerializer.Deserialize<List<WorkflowStepTemplate>>(steps.Text ?? string.Empty, JsonOptions);
-                if (parsed == null || parsed.Count == 0) throw new InvalidDataException("At least one workflow step is required.");
-                WorkflowDto created = await WorkflowClient.Current.CreateAsync(new CreateWorkflowRequest
+                if (saving) args.Cancel = true;
+            };
+            dialog.PrimaryButtonClick += async (_, args) =>
+            {
+                if (saving || refreshRequired) { args.Cancel = true; return; }
+                string? failure = WorkflowStepEditor.Validate(name.Text, steps, T("en", "it") == "it");
+                if (failure != null)
                 {
-                    Name = (name.Text ?? string.Empty).Trim(),
+                    error.Text = failure;
+                    args.Cancel = true;
+                    return;
+                }
+
+                var request = new CreateWorkflowRequest
+                {
+                    Name = name.Text.Trim(),
                     Description = string.IsNullOrWhiteSpace(description.Text) ? null : description.Text.Trim(),
-                    Steps = parsed,
+                    Steps = WorkflowStepEditor.Copy(steps),
                     PreviousVersionId = previous?.Id
-                }, CancellationToken.None);
-                _status.Text = previous == null
-                    ? T("Workflow created as v1.", "Workflow creato come v1.")
-                    : T("Saved immutable workflow v", "Workflow immutabile salvato: v") + created.VersionNumber + "; v" + previous.VersionNumber + T(" was preserved.", " è stata conservata.");
-                await RefreshAsync();
+                };
+                var deferral = args.GetDeferral();
+                saving = true;
+                scroll.IsEnabled = false;
+                dialog.IsPrimaryButtonEnabled = false;
+                try
+                {
+                    error.Text = T("Saving…", "Salvataggio…");
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    created = await WorkflowClient.Current.CreateAsync(request, timeout.Token);
+                }
+                catch (Exception ex)
+                {
+                    refreshRequired = true;
+                    error.Text = T("Workflow save rejected or unconfirmed. Close to reload the workflow list before trying again: ",
+                        "Salvataggio del workflow rifiutato o non confermato. Chiudi per ricaricare l’elenco prima di riprovare: ") + ex.Message;
+                    args.Cancel = true;
+                }
+                finally
+                {
+                    saving = false;
+                    scroll.IsEnabled = true;
+                    dialog.IsPrimaryButtonEnabled = !refreshRequired;
+                    deferral.Complete();
+                }
+            };
+
+            ContentDialogResult result = await dialog.ShowAsync();
+            if (result != ContentDialogResult.Primary || created is null)
+            {
+                if (refreshRequired) await RefreshAsync();
+                return;
             }
-            catch (JsonException ex) { _status.Text = T("Workflow step JSON is invalid: ", "Il JSON dei passaggi del workflow non è valido: ") + ex.Message; }
-            catch (Exception ex) { _status.Text = T("Workflow save rejected: ", "Salvataggio del workflow rifiutato: ") + ex.Message; }
+            _status.Text = previous == null
+                ? T("Workflow created as v1. It was not run.", "Workflow creato come v1. Non è stato eseguito.")
+                : T("Saved immutable workflow v", "Workflow immutabile salvato: v") + created.VersionNumber + "; v" + previous.VersionNumber + T(" was preserved.", " è stata conservata.");
+            await RefreshAsync();
         }
 
         private async Task RunAsync(WorkflowDto workflow)

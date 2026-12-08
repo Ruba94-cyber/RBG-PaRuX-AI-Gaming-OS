@@ -1,3 +1,8 @@
+## 2026-12-08 — Edit generic immutable workflow steps without JSON
+
+- This commit (base `8e38521`) replaces the generic desktop new/revise JSON box with structured cards for name, goal, existing role and earlier-step dependencies. Removing a referenced step requires clearing its dependency links; retained links stay attached after indexes shift. Dependency controls are created only when opened. Saving a new version cannot run it, change a research schedule or publish. Unconfirmed saves require a refreshed list before retry.
+- Linux Release xUnit: 213 passed, 0 failed, 0 skipped (draft operations, workflow validation/history, goal-research regressions and plan contract). Two App files passed Roslyn syntax checking. Native WinUI form, approval and underlying live model routing remain NOT RUN.
+
 ## 2026-12-08 — Prepare a pinned upstream Ollama SDK acceptance probe
 
 - This commit (base `e951bdf`) adds `tools/validation-runs/verify-ollama-python-client.py`. Use the exact [Ollama Python 0.6.5 wheel](https://pypi.org/project/ollama/0.6.5/#files) with installed compatible httpx and Pydantic. Set a short-lived provider-only key in the process environment as `PARUX_OLLAMA_ACCEPTANCE_BEARER` (do not place the key in commands or reports), then run the script with `--wheel <wheel> --host http://127.0.0.1:<core-port>`. The Core port is not the OpenAI-only gateway. Revoke the temporary key afterward. `--live-chat` adds small synthetic buffered and streamed inference requests; without it those checks remain NOT RUN.

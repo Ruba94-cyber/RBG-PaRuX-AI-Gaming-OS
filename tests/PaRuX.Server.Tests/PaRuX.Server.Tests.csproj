@@ -376,6 +376,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\MediaGalleryDeleteCoordinator.cs" Link="MediaGallery\MediaGalleryDeleteCoordinator.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaGalleryDeletionPolicy.cs" Link="MediaGallery\MediaGalleryDeletionPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaEditSourceBridge.cs" Link="MediaGallery\MediaEditSourceBridge.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\WorkflowStepEditor.cs" Link="Workflows\WorkflowStepEditor.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\WindowResponsivenessPolicy.cs" Link="Responsive\WindowResponsivenessPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\WorkspaceResponsivenessAuditor.cs" Link="Responsive\WorkspaceResponsivenessAuditor.cs" />
   </ItemGroup>
