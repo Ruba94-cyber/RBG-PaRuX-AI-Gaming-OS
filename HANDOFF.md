@@ -1,3 +1,8 @@
+## 2026-12-08 — BIC-16 exact existing speed evidence
+
+- This commit (base `d5c42548`) adds a read-only Core selector for existing decode measurements under a single-file digest lease. It requires a verified publisher pin and matching current hardware, pinned runtime dependencies, planned launch configuration and workload. Missing, stale, failed or ambiguous evidence returns no observation. It does not launch a model, download, modify routing or change AUTO. Endpoint, Model Hub ranking and live physical PC measurement remain NOT RUN.
+- Focused Linux Release xUnit (`CandidateVerifiedDecodeSpeedTests`, Candidate evidence, launch-scope and `ActiveReleaseStatusContractTests`): 134 passed, 0 failed, 0 skipped. The hardware/runtime planner was represented by fixtures; those results do not prove physical launch or measurement.
+
 ## 2026-12-08 — Guided media checkpoint integrity
 
 - This commit (base `908fbaa`) verifies the pinned SHA-256 on guided checkpoint/music reuse and before create-only ComfyUI placement. Conflicting local files are preserved, and a guided download remains staged until setup verifies and publishes it. Runtime tuning is notified only after a new verified guided placement. The guide still requires a separate dynamic, license-, hardware- and workflow-checked catalogue; native install, disk headroom with large packages, reference-PC image/video generation and Windows throttled suite remain NOT RUN.

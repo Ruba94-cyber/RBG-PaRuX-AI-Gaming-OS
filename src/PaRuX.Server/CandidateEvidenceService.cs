@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Collections.Immutable;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -49,6 +50,10 @@ internal sealed class CandidateEvidenceIdentityReadLease(CandidateEvidenceIdenti
     internal CandidateEvidenceIdentity Identity { get; } = identity;
     public void Dispose() => _stream.Dispose();
 }
+
+/// <summary>A fixed local workload observation, not a quality score or permission to activate a model.</summary>
+internal sealed record CandidateDecodeSpeedObservation(string CandidateKey, double DecodeTokensPerSecond,
+    DateTime RecordedUtc, string WorkloadId, int WorkloadVersion);
 
 /// <summary>Internal producer boundary and fail-closed policy for Candidate evidence.</summary>
 internal sealed class CandidateEvidenceService
@@ -109,6 +114,108 @@ internal sealed class CandidateEvidenceService
         {
             stream?.Dispose();
         }
+    }
+
+    /// <summary>Read-only comparison against the current exact planned launch for one managed
+    /// single-file Candidate. This never launches the runtime or evaluates quality.</summary>
+    internal async Task<CandidateDecodeSpeedObservation?> TryReadVerifiedDecodeSpeedAsync(
+        string candidateKey, string managedFileName, ITextPerformanceRuntime runtime, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(managedFileName)
+            || !managedFileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+            || GgufFileNaming.IsProjector(managedFileName) || GgufFileNaming.IsAuxiliaryHead(managedFileName)
+            || GgufFileNaming.TryParseSplitPart(managedFileName, out _))
+            return null;
+
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(TimeSpan.FromSeconds(30));
+        CancellationToken ct = budget.Token;
+        try
+        {
+            CandidateEvidenceIdentity? expected = TryCaptureProvenanceSnapshot(candidateKey, managedFileName);
+            if (expected is null || !HasVerifiedPublisherPin(expected)) return null;
+
+            CandidateEvaluationProfileDefinition profile = CandidateEvaluationProfileCatalog.GeneralChat;
+            bool IsCurrentWorkload(CandidatePerformanceEvidence item) => item.RecordVersion == 3
+                && SameIdentity(item.Identity, expected) && profile.MatchesPerformance(item);
+
+            // Avoid hashing model files when this ledger has no observation for the Candidate.
+            if (!_ledger.Load().Performance.Any(IsCurrentWorkload)) return null;
+
+            using CandidateEvidenceIdentityReadLease? lease = await TryCaptureSnapshotReadLeaseAsync(
+                candidateKey, managedFileName, ct).ConfigureAwait(false);
+            if (lease is null || !SameIdentity(lease.Identity, expected)) return null;
+
+            string modelPath = Path.GetFullPath(Path.Combine(_modelsDirectory, managedFileName));
+            TextQualityRuntimeResolution planned = await runtime.ResolveForModelAsync(modelPath, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            TextQualityRuntimeSpec? spec = planned.Spec;
+            if (planned.Refusal is not null || spec is null || spec.Launch is not { } launch
+                || !CandidateEvidenceStore.ValidEnvironment(spec.Environment)
+                || spec.Environment.WorkloadFingerprint != profile.PerformanceWorkloadFingerprint
+                || !HasCanonicalDigest(spec.Environment.HardwareFingerprint, EvaluationHardwareFingerprint.CurrentPrefix)
+                || !HasCanonicalDigest(spec.Environment.BinaryFingerprint, RuntimeDependencyFingerprint.Prefix)
+                || spec.Backend is not ("text-cuda" or "text-vulkan")
+                || launch.Descriptor.Version != TextLaunchDescriptor.CurrentVersion
+                || !TextLaunchDescriptor.IsActualLaunchFingerprint(launch.Descriptor.Fingerprint)
+                || launch.Descriptor.Fingerprint != spec.Environment.ConfigurationFingerprint
+                || launch.Descriptor.Backend != spec.Backend
+                || !spec.Environment.RuntimeFingerprint.StartsWith(spec.Backend + ":", StringComparison.Ordinal)
+                || !CandidateLaunchScope.SamePath(launch.Descriptor.ModelPath, modelPath)
+                || !CandidateLaunchScope.SamePath(launch.ModelPath, modelPath))
+                return null;
+
+            CandidatePerformanceEvidence? latest = LatestUnique(_ledger.Load().Performance.Where(item =>
+                IsCurrentWorkload(item) && SameEnvironment(item.Environment, spec.Environment)).ToArray(),
+                item => item.RecordedUtc);
+            if (latest is null || !PerformanceComplete(latest) || latest.RecordedUtc > _utcNow())
+                return null;
+            CandidateMeasuredMetric? decode = latest.Metrics.SingleOrDefault(item =>
+                item.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId
+                && item.Unit == CandidatePerformanceMetric.TokensPerSecondUnit);
+            if (decode is null || !double.IsFinite(decode.Value) || decode.Value <= 0) return null;
+            lock (CandidateEvidenceMetadataGate.SyncRoot)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!IsManagedFilePathCurrent(managedFileName, expected.SizeBytes)
+                    || !IsProvenanceSnapshotCurrent(expected) || !HasVerifiedPublisherPin(expected))
+                    return null;
+                return new CandidateDecodeSpeedObservation(expected.CandidateKey, decode.Value,
+                    latest.RecordedUtc, latest.WorkloadId, latest.WorkloadVersion);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    private static bool HasCanonicalDigest(string fingerprint, string prefix) =>
+        fingerprint.StartsWith(prefix, StringComparison.Ordinal)
+        && fingerprint.Length == prefix.Length + 64
+        && ModelDiscoveryIdentity.NormalizeSha256(fingerprint[prefix.Length..]) == fingerprint[prefix.Length..];
+
+    private bool HasVerifiedPublisherPin(CandidateEvidenceIdentity identity)
+    {
+        ModelDiscoveryCandidate? candidate = _catalog.Load().Candidates.SingleOrDefault(item =>
+            item.Key == identity.CandidateKey && item.Lifecycle == "Candidate" && item.Disposition == "active");
+        ModelDownloadProvenance? provenance = ModelDownloadProvenanceManifestStore.Get(
+            _modelsDirectory, identity.ManagedFileName);
+        return identity.SizeBytes > 0 && candidate is not null
+            && candidate.DeclaredSizeBytes == identity.SizeBytes && candidate.DeclaredSha256 == identity.LocalSha256
+            && provenance is not null && provenance.IntegrityStatus == "verified"
+            && provenance.SizeBytes == identity.SizeBytes && provenance.ExpectedSha256 == identity.LocalSha256
+            && provenance.ComputedSha256 == identity.LocalSha256
+            && provenance.RepoId == identity.RepoId && provenance.Revision == identity.Revision
+            && provenance.RepoFilePath == identity.RepoFilePath && provenance.PinnedSourceUrl == identity.PinnedSourceUrl;
     }
 
     /// <summary>Returns the current Candidate/provenance identity without rereading a multi-GB

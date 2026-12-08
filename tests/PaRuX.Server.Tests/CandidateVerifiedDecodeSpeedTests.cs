@@ -1,0 +1,223 @@
+using System.Security.Cryptography;
+using System.Text;
+using PaRuX.Contracts;
+using PaRuX.Server;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
+{
+    private static readonly DateTime Now = new(2026, 12, 8, 6, 0, 0, DateTimeKind.Utc);
+    private const string FileName = "model.gguf";
+    private const string Backend = "text-cuda";
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-decode-speed", Guid.NewGuid().ToString("N"));
+    private readonly ModelDiscoveryCatalogStore _catalog;
+    private readonly CandidateEvidenceStore _ledger;
+    private readonly CandidateEvidenceService _service;
+    private readonly ModelDiscoveryCandidate _candidate;
+    private readonly ModelDownloadProvenance _provenance;
+    private readonly RuntimeProbe _runtime;
+
+    private string Models => Path.Combine(_root, "models");
+    private string ModelPath => Path.Combine(Models, FileName);
+
+    public CandidateVerifiedDecodeSpeedTests()
+    {
+        Directory.CreateDirectory(Models);
+        byte[] content = Encoding.UTF8.GetBytes("benchmark fixture");
+        File.WriteAllBytes(ModelPath, content);
+        string digest = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+        const string repo = "fixture/model";
+        const string path = "weights/" + FileName;
+        string revision = new('a', 40);
+        _candidate = new ModelDiscoveryCandidate
+        {
+            RepoId = repo, Revision = revision, RepoFilePath = path,
+            Key = ModelDiscoveryIdentity.Key(repo, revision, path),
+            PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repo, revision, path),
+            DeclaredLicense = "MIT", DeclaredSizeBytes = content.Length, DeclaredSha256 = digest,
+            FirstSeenUtc = Now, LastSeenUtc = Now
+        };
+        _catalog = new ModelDiscoveryCatalogStore(_root);
+        _ledger = new CandidateEvidenceStore(_root);
+        _service = new CandidateEvidenceService(_catalog, _ledger, Models, () => Now);
+        _provenance = new ModelDownloadProvenance
+        {
+            RepoId = repo, Revision = revision, RepoFilePath = path, PinnedSourceUrl = _candidate.PinnedUrl,
+            ModelCardUrl = $"https://huggingface.co/{repo}/tree/{revision}",
+            LicenseMetadataStatus = ModelLicenseMetadataStatus.Declared, PublisherDeclaredLicense = "MIT",
+            MetadataObservedUtc = Now.AddMinutes(-1), SizeBytes = content.Length,
+            ExpectedSha256 = digest, ComputedSha256 = digest, IntegrityStatus = "verified",
+            CompletedUtc = Now, FileLastWriteUtc = File.GetLastWriteTimeUtc(ModelPath)
+        };
+        SaveCandidate();
+        SaveProvenance();
+        _runtime = new RuntimeProbe(Plan(ModelPath));
+    }
+
+    [Fact]
+    public async Task Returns_only_the_latest_verified_scope_matched_decode_observation()
+    {
+        AddEvidence(Now.AddMinutes(-2));
+        AddEvidence(Now.AddMinutes(-1));
+
+        var result = Assert.IsType<CandidateDecodeSpeedObservation>(await Read());
+        Assert.Equal(_candidate.Key, result.CandidateKey);
+        Assert.Equal(100d, result.DecodeTokensPerSecond);
+        Assert.Equal(Now.AddMinutes(-1), result.RecordedUtc);
+        Assert.Equal(CandidateTextPerformanceWorkload.Id, result.WorkloadId);
+        Assert.Equal(CandidateTextPerformanceWorkload.Version, result.WorkloadVersion);
+        Assert.Equal(ModelPath, _runtime.ResolvedPath);
+    }
+
+    [Theory]
+    [InlineData("missing_provider_digest")]
+    [InlineData("different_provider_digest")]
+    [InlineData("different_provider_size")]
+    [InlineData("unverified_transfer")]
+    [InlineData("same_size_replacement")]
+    public async Task Missing_or_different_pin_or_bytes_never_reach_the_runtime_probe(string change)
+    {
+        AddEvidence(Now);
+        switch (change)
+        {
+            case "missing_provider_digest": _candidate.DeclaredSha256 = null; SaveCandidate(); break;
+            case "different_provider_digest": _candidate.DeclaredSha256 = new string('b', 64); SaveCandidate(); break;
+            case "different_provider_size": _candidate.DeclaredSizeBytes++; SaveCandidate(); break;
+            case "unverified_transfer":
+                _provenance.IntegrityStatus = "unavailable"; _provenance.ExpectedSha256 = null; SaveProvenance(); break;
+            case "same_size_replacement":
+                DateTime stamp = File.GetLastWriteTimeUtc(ModelPath);
+                File.WriteAllBytes(ModelPath, new byte[(int)_provenance.SizeBytes]);
+                File.SetLastWriteTimeUtc(ModelPath, stamp);
+                break;
+        }
+        Assert.Null(await Read());
+        Assert.Null(_runtime.ResolvedPath);
+    }
+
+    [Theory]
+    [InlineData("hardware")]
+    [InlineData("binary")]
+    [InlineData("build")]
+    [InlineData("launch_scope")]
+    [InlineData("workload")]
+    [InlineData("another_file")]
+    [InlineData("unavailable_launch")]
+    public async Task Launch_and_environment_must_be_current_and_exact(string change)
+    {
+        AddEvidence(Now);
+        TextQualityRuntimeSpec planned = _runtime.Spec!;
+        switch (change)
+        {
+            case "hardware": planned.Environment.HardwareFingerprint = "hw2-sha256:" + new string('3', 64); break;
+            case "binary": planned.Environment.BinaryFingerprint = "rtv2-sha256:" + new string('4', 64); break;
+            case "build": planned.Environment.RuntimeFingerprint = Backend + ":fixture-v2"; break;
+            case "launch_scope": _runtime.Spec = Plan(ModelPath, "8192"); break;
+            case "workload": planned.Environment.WorkloadFingerprint = "different-workload"; break;
+            case "another_file": _runtime.Spec = Plan(Path.Combine(Models, "another.gguf")); break;
+            case "unavailable_launch": _runtime.Spec = planned with { Launch = null }; break;
+        }
+        Assert.Null(await Read());
+    }
+
+    [Fact]
+    public async Task Ambiguous_or_failed_latest_observation_does_not_fall_back_to_an_older_pass()
+    {
+        AddEvidence(Now.AddMinutes(-2));
+        AddEvidence(Now.AddMinutes(-1));
+        AddEvidence(Now.AddMinutes(-1));
+        Assert.Null(await Read());
+
+        AddEvidence(Now, failed: true);
+        Assert.Null(await Read());
+    }
+
+    [Fact]
+    public async Task Rechecks_the_publisher_pin_and_ledger_after_runtime_planning()
+    {
+        AddEvidence(Now.AddMinutes(-1));
+        _runtime.DuringPlan = () => { _candidate.DeclaredSha256 = null; SaveCandidate(); };
+        Assert.Null(await Read());
+
+        _candidate.DeclaredSha256 = _provenance.ExpectedSha256;
+        SaveCandidate();
+        _runtime.DuringPlan = () => AddEvidence(Now, failed: true);
+        Assert.Null(await Read());
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_is_propagated_without_returning_a_measurement()
+    {
+        AddEvidence(Now);
+        using var cts = new CancellationTokenSource();
+        _runtime.DuringPlan = cts.Cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Read(cts.Token));
+    }
+
+    private Task<CandidateDecodeSpeedObservation?> Read(CancellationToken ct = default) =>
+        _service.TryReadVerifiedDecodeSpeedAsync(_candidate.Key, FileName, _runtime, ct);
+
+    private void SaveCandidate() => _catalog.Save(new ModelDiscoveryCatalog { Candidates = new() { _candidate } });
+    private void SaveProvenance() => ModelDownloadProvenanceManifestStore.Upsert(Models, FileName, _provenance);
+
+    private void AddEvidence(DateTime at, bool failed = false)
+    {
+        CandidateEvidenceIdentity identity = Assert.IsType<CandidateEvidenceIdentity>(
+            _service.TryCaptureProvenanceSnapshot(_candidate.Key, FileName));
+        var evidence = CandidateEvidenceServiceTests.Performance(identity);
+        evidence.Environment = Plan(ModelPath).Environment;
+        evidence.RecordedUtc = at;
+        if (failed)
+        {
+            evidence.ExecutionStatus = "Failed";
+            evidence.Completed = false;
+            evidence.Repetitions = 0;
+            evidence.TokenCount = 0;
+            evidence.Metrics.Clear();
+            evidence.Samples.Clear();
+        }
+        _ledger.AddPerformance(evidence);
+    }
+
+    private static TextQualityRuntimeSpec Plan(string path, string context = "4096")
+    {
+        string[] args = { "--model", path, "--ctx-size", context };
+        var env = new Dictionary<string, string>();
+        TextLaunchDescriptor descriptor = TextLaunchDescriptor.Create(Backend, args, env).Descriptor!;
+        return new TextQualityRuntimeSpec("fixture-runtime", Backend, new CandidateEvaluationEnvironment
+        {
+            HardwareFingerprint = "hw2-sha256:" + new string('1', 64),
+            RuntimeFingerprint = Backend + ":fixture-v1",
+            BinaryFingerprint = "rtv2-sha256:" + new string('2', 64),
+            ConfigurationFingerprint = descriptor.Fingerprint,
+            WorkloadFingerprint = CandidateTextPerformanceWorkload.WorkloadFingerprint
+        }, new EvaluationLaunch(args, env, descriptor, path));
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
+
+    private sealed class RuntimeProbe(TextQualityRuntimeSpec initial) : ITextPerformanceRuntime
+    {
+        internal TextQualityRuntimeSpec? Spec = initial;
+        internal Action? DuringPlan;
+        internal string? ResolvedPath;
+
+        public Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken ct)
+        {
+            ResolvedPath = modelPath;
+            DuringPlan?.Invoke();
+            return Task.FromResult(new TextQualityRuntimeResolution(Spec, null));
+        }
+
+        public Task<TextQualityRuntimeSpec?> ResolveAsync(CancellationToken ct) =>
+            throw new InvalidOperationException("The legacy evaluator must not be used.");
+
+        public Task<ITextPerformanceSession> StartAsync(TextQualityRuntimeSpec spec, string modelPath, CancellationToken ct) =>
+            throw new InvalidOperationException("An evidence read never starts inference.");
+    }
+}
