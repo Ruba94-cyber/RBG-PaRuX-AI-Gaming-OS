@@ -708,8 +708,8 @@ public sealed class OpenAiCompatibleProviderService
                     usageSeen = true;
                 }
 
-                JsonNode? choice = chunk["choices"] is JsonArray choices && choices.Count > 0 ? choices[0] : null;
-                JsonNode? delta = choice?["delta"];
+                JsonObject? choice = chunk["choices"] is JsonArray choices && choices.Count > 0 ? choices[0] as JsonObject : null;
+                JsonObject? delta = choice?["delta"] as JsonObject;
                 string? content = StringOf(delta?["content"]);
                 string? reasoning = StringOf(delta?["reasoning_content"]) ?? StringOf(delta?["reasoning"]);
                 if (!string.IsNullOrEmpty(content) || !string.IsNullOrEmpty(reasoning))
@@ -722,7 +722,8 @@ public sealed class OpenAiCompatibleProviderService
                     }
                     yield return new LocalInferenceChunk(content, reasoning, false);
                 }
-                if (choice?["finish_reason"] is { } reason && reason is JsonValue && !string.IsNullOrEmpty(reason.ToString()))
+                if (StringOf(choice?["finish_reason"]) is { Length: > 0 and <= 80 } reason
+                    && !string.IsNullOrWhiteSpace(reason))
                     finished = true;
             }
 

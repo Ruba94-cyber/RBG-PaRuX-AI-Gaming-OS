@@ -611,6 +611,30 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task Non_object_choices_and_deltas_do_not_interrupt_valid_text_or_accounting()
+    {
+        var run = await RunChat(ctx => Sse(ctx, """data: {"choices":[false]}""",
+            """data: {"choices":[{"delta":"placeholder"}]}""",
+            Chunk("content", "Answer"), UsageFrame, "data: [DONE]"));
+        Assert.True(run.Result.Completed);
+        Assert.Contains("Answer", run.Sse);
+        Assert.Contains("\"prompt_tokens\":24", run.Sse);
+    }
+
+    [Theory]
+    [InlineData("false", false)]
+    [InlineData("1", false)]
+    [InlineData("\"  \"", false)]
+    [InlineData("\"stop\"", true)]
+    public async Task Clean_eof_needs_a_string_finish_reason_to_report_usage(string reason, bool completed)
+    {
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), UsageFrame,
+            """data: {"choices":[{"finish_reason":""" + reason + "}]}"));
+        Assert.Equal(completed, run.Result.Completed);
+        Assert.Equal(completed, run.Sse.Contains("prompt_tokens", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Chat_streams_content_and_reasoning_through_the_bridge_and_completes()
     {
         var run = await RunChat(ctx => Sse(ctx,

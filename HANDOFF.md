@@ -1,3 +1,10 @@
+## 2026-12-08 — Validate the external provider finish signal before counting a clean EOF
+
+- Non-object choice or delta metadata is ignored without losing later valid text. A non-string or blank
+  finish reason does not make an otherwise incomplete stream complete or publish its provider usage.
+  A delimited DONE or a clean EOF following a nonblank text finish reason still ends a valid turn.
+- Linux Release xUnit: 118 passed, zero failed or skipped; all 7 plan contracts and 5 new protocol cases passed. Native Windows display and live vLLM remain NOT RUN.
+
 ## 2026-12-08 — Preserve final usage from an external local provider
 
 - Opted-in loopback vLLM requests ask for the provider's final usage in both shared chat payloads; other
