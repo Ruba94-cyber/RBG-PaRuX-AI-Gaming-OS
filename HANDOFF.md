@@ -1,3 +1,8 @@
+## 2026-12-08 — Review two exact model challengers against the same incumbent
+
+- This commit (base `e7c27f0`) lets the desktop Model Hub explicitly review up to two eligible locally managed challenger files, with no second selection by default. The submitted identities and the comparable stored speed evidence are checked against the selected files and one incumbent. Changed, missing, tied or unqualified evidence does not justify a winner. No benchmark starts, model switches, promotions or AUTO permissions are changed.
+- Linux Release xUnit: 75 passed, 0 failed, 0 skipped (selection identity, bounded request/presentation and Candidate/plan regressions). Three App files passed Roslyn syntax checking. Real WinUI selection and comparable reference-PC measurements remain NOT RUN.
+
 ## 2026-12-08 — Bind Google Drive metadata reads to an exact reviewed folder and profile
 
 - This commit (base `578d557`) adds a default-off internal in-memory owner session. An exact reviewed Google account, publisher client and folder bind the single metadata read. Profile or role loss, local disconnect and Internet off cancel access and suppress late results. Google grants `drive.metadata.readonly` for account-wide file metadata; PaRuX itself only queries the approved folder's metadata and does not list its contents or write. Local disconnect does not revoke the provider consent.

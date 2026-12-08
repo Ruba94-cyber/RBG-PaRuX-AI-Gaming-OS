@@ -57,6 +57,60 @@ public sealed class ModelDiscoverPolicyTests
             result with { ReasonCode = "<unexpected>" }, new string('a', 64), DateTimeOffset.UtcNow, false));
     }
 
+    [Fact]
+    public void Two_challengers_require_the_exact_unique_files_and_a_single_incumbent()
+    {
+        string a = new('a', 64), b = new('b', 64), incumbent = new('c', 64);
+        CandidateUtilityComparisonRequest[] selected = [new(a, "first.gguf"), new(b, "second.gguf")];
+        var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        CandidateMeasuredShortlistRow first = new(a, false, 15, now.AddMinutes(-3), true);
+        CandidateMeasuredShortlistRow second = new(b, false, 12, now.AddMinutes(-3), false);
+        CandidateMeasuredShortlistRow current = new(incumbent, true, 10, now.AddMinutes(-3), false);
+        var review = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
+            [first, second, current], now.AddMinutes(-1), CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, a);
+
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(review, selected, now, false);
+        Assert.Contains("first.gguf: 15 tok/s", text);
+        Assert.Contains("second.gguf: 12 tok/s", text);
+        Assert.Contains("Active model: 10 tok/s", text);
+
+        foreach (CandidateMeasuredShortlistRead wrong in new[]
+        {
+            review with { Items = [first, second, current with { CandidateKey = b }] },
+            review with { Items = [first, second with { Reference = true }, current] },
+            review with { Items = [first, second with { CandidateKey = new string('d', 64) }, current] },
+            review with { Items = [first, second with { MeetsPolicyMargin = true }, current] },
+            review with { Items = [first, second with { DecodeTokensPerSecond = 15 }, current] },
+            review with { ReviewCandidateKey = b }
+        })
+            Assert.DoesNotContain("tok/s", ModelDiscoverPolicy.MeasuredShortlistText(wrong, selected, now, false));
+
+        Assert.DoesNotContain("tok/s", ModelDiscoverPolicy.MeasuredShortlistText(review,
+            [selected[0], selected[1] with { ManagedFileName = "FIRST.gguf" }], now, false));
+        Assert.DoesNotContain("tok/s", ModelDiscoverPolicy.MeasuredShortlistText(review,
+            [selected[0], selected[0]], now, false));
+        var ambiguous = review with { Disposition = "NoWinner", ReasonCode = "multiple_policy_qualified",
+            ReviewCandidateKey = null, Items = [first, second with { MeetsPolicyMargin = true }, current] };
+        string noWinner = ModelDiscoverPolicy.MeasuredShortlistText(ambiguous, selected, now, false);
+        Assert.StartsWith("No winner.", noWinner);
+        Assert.Contains("second.gguf: 12 tok/s", noWinner);
+        Assert.Contains("More than one challenger", noWinner);
+    }
+
+    [Fact]
+    public void Shortlist_binding_refuses_old_or_ambiguous_installed_provenance()
+    {
+        var (_, model, candidate) = SpeedFixture();
+        DiscoverSpeedTarget identity = Assert.IsType<DiscoverSpeedTarget>(
+            ModelDiscoverPolicy.BindShortlistChallenger(candidate, model.FileName, [model]));
+        Assert.Null(ModelDiscoverPolicy.BindShortlistChallenger(candidate, model.FileName, [model, model]));
+        model.FilePath += ".replacement";
+        Assert.NotEqual(identity, ModelDiscoverPolicy.BindShortlistChallenger(candidate, model.FileName, [model]));
+        model.LastWriteTimeUtc = model.LastWriteTimeUtc.AddSeconds(1);
+        Assert.Null(ModelDiscoverPolicy.BindShortlistChallenger(candidate, model.FileName, [model]));
+    }
+
     private const long GiB = 1024L * 1024 * 1024;
 
     private static DiscoverEntry E(string id, DiscoverTask task = DiscoverTask.Chat, DiscoverFit fit = DiscoverFit.FitsGpu,

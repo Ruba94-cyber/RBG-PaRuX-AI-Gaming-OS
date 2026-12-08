@@ -276,8 +276,36 @@ public static class ModelDiscoverPolicy
             && observation.WorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
             && observation.WorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion;
 
+    private static bool SafeShortlistFileName(string name) =>
+        name is { Length: > 5 and <= 240 } && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+        && !name.Any(c => c is '/' or '\\' or ':' || char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format);
+
+    public static DiscoverSpeedTarget? BindShortlistChallenger(ModelDiscoveryCandidate candidate, string fileName,
+        IEnumerable<ManagedModelInfo> inventory)
+    {
+        if (!SafeShortlistFileName(fileName) || candidate.RepoFilePath.Split('/')[^1] != fileName
+            || !IsCanonicalDigest(candidate.Key) || candidate.Provider != "huggingface"
+            || candidate.ProviderAdapterVersion != 1 || candidate.Lifecycle != "Candidate"
+            || candidate.Disposition != "active" || !IsCanonicalDigest(candidate.DeclaredSha256)) return null;
+        var matches = inventory.Where(file => string.Equals(file.FileName, fileName, StringComparison.OrdinalIgnoreCase))
+            .Take(2).ToArray();
+        if (matches.Length != 1 || matches[0] is not { SplitSet: null, Provenance: { IntegrityStatus: "verified" } pin } local
+            || local.FileName != fileName || local.SizeBytes <= 0 || string.IsNullOrWhiteSpace(local.FilePath)
+            || pin.SizeBytes != local.SizeBytes || pin.FileLastWriteUtc != local.LastWriteTimeUtc
+            || candidate.DeclaredSizeBytes != local.SizeBytes || candidate.DeclaredSha256 != pin.ExpectedSha256
+            || pin.ExpectedSha256 != pin.ComputedSha256 || candidate.PinnedUrl != pin.PinnedSourceUrl
+            || candidate.RepoId != pin.RepoId || candidate.Revision != pin.Revision || candidate.RepoFilePath != pin.RepoFilePath)
+            return null;
+        return new(candidate.Key, new(local.FileName, local.FilePath, local.SizeBytes, local.LastWriteTimeUtc),
+            candidate.RepoId, candidate.Revision, candidate.RepoFilePath, candidate.PinnedUrl, candidate.DeclaredSha256!);
+    }
+
     public static string MeasuredShortlistText(CandidateMeasuredShortlistRead response, string challengerKey,
-        DateTimeOffset now, bool italian)
+        DateTimeOffset now, bool italian) =>
+        MeasuredShortlistText(response, new[] { new CandidateUtilityComparisonRequest(challengerKey, string.Empty) }, now, italian);
+
+    public static string MeasuredShortlistText(CandidateMeasuredShortlistRead response,
+        IReadOnlyList<CandidateUtilityComparisonRequest> challengers, DateTimeOffset now, bool italian)
     {
         string Text(string en, string it) => italian ? it : en;
         string noWinner = Text("No winner.", "Nessun vincitore.");
@@ -290,40 +318,59 @@ public static class ModelDiscoverPolicy
                 Text(" The installed model could not be verified.", " Non è stato possibile verificare il modello installato."),
             "comparison_scope_changed" or "comparison_environment_not_exact" =>
                 Text(" The comparison conditions do not match or have changed.", " Le condizioni del confronto non coincidono o sono cambiate."),
+            "multiple_policy_qualified" => Text(" More than one challenger meets the policy.", " Più di un candidato rispetta i criteri."),
             "measured_throughput_tied" => Text(" The measured speeds are equal.", " Le velocità misurate sono uguali."),
-            "no_unique_policy_qualified_leader" => Text(" Neither result establishes a faster challenger that meets the policy.", " Nessun risultato dimostra che il candidato sia più veloce e rispetti i criteri."),
+            "no_unique_policy_qualified_leader" => Text(" The measurements do not identify a unique faster challenger that meets the policy.", " Nessun risultato dimostra che il candidato sia più veloce e rispetti i criteri."),
             "shortlist_byte_budget_exceeded" or "shortlist_time_budget_exceeded" =>
                 Text(" The review exceeded its verification limits.", " La revisione ha superato i limiti di verifica."),
             _ => unavailable
         };
 
+        if (challengers.Count is < 1 or > 2 || challengers.Any(item => !IsCanonicalDigest(item.CandidateKey)
+                || (challengers.Count > 1 || item.ManagedFileName.Length > 0) && !SafeShortlistFileName(item.ManagedFileName))
+            || challengers.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() != challengers.Count
+            || challengers.Select(item => item.ManagedFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != challengers.Count)
+            return noWinner + unavailable + noChange;
         if (response.Disposition == "NoWinner" && response.Items is { Count: 0 } && response.ReviewCandidateKey is null)
             return noWinner + reason + noChange;
-        if (response.Disposition is not ("NoWinner" or "ReviewOnly") || response.Items is not { Count: 2 } rows
+        if (response.Disposition is not ("NoWinner" or "ReviewOnly") || response.Items is not { } rows
+            || rows.Count != challengers.Count + 1
             || response.WorkloadId != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
             || response.WorkloadVersion != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion
             || response.VerifiedUtc is not { } verified || verified <= DateTimeOffset.UnixEpoch || verified > now
             || rows.Any(row => row is null || !IsCanonicalDigest(row.CandidateKey) ||
                 !double.IsFinite(row.DecodeTokensPerSecond) || row.DecodeTokensPerSecond <= 0 ||
                 row.MeasuredUtc <= DateTimeOffset.UnixEpoch || row.MeasuredUtc > verified)
-            || rows[0].DecodeTokensPerSecond < rows[1].DecodeTokensPerSecond
-            || rows[0].Reference == rows[1].Reference)
+            || rows.Select(row => row.CandidateKey).Distinct(StringComparer.Ordinal).Count() != rows.Count
+            || rows.Where((row, i) => i > 0 && rows[i - 1].DecodeTokensPerSecond < row.DecodeTokensPerSecond).Any()
+            || rows.Count(row => row.Reference) != 1)
             return noWinner + unavailable + noChange;
 
+        var byKey = challengers.ToDictionary(item => item.CandidateKey, StringComparer.Ordinal);
         var reference = rows.Single(row => row.Reference);
-        var candidate = rows.Single(row => !row.Reference);
+        if (byKey.ContainsKey(reference.CandidateKey) || reference.MeetsPolicyMargin
+            || rows.Any(row => !row.Reference && !byKey.ContainsKey(row.CandidateKey)))
+            return noWinner + unavailable + noChange;
         bool reviewable = response.Disposition == "ReviewOnly";
-        if (candidate.CandidateKey != challengerKey || reference.CandidateKey == challengerKey || reference.MeetsPolicyMargin
-            || (reviewable
-                ? response.ReasonCode != "one_meets_policy_for_review" || response.ReviewCandidateKey != challengerKey ||
-                    !candidate.MeetsPolicyMargin || candidate.DecodeTokensPerSecond <= reference.DecodeTokensPerSecond
-                : response.ReviewCandidateKey is not null))
+        bool uniqueLeader = rows[0].DecodeTokensPerSecond > rows[1].DecodeTokensPerSecond;
+        int eligibleCount = rows.Count(row => row.MeetsPolicyMargin);
+        bool hasReviewLeader = uniqueLeader && eligibleCount == 1 && rows[0].MeetsPolicyMargin;
+        string expectedReason = hasReviewLeader ? "one_meets_policy_for_review"
+            : !uniqueLeader ? "measured_throughput_tied"
+            : eligibleCount > 1 ? "multiple_policy_qualified" : "no_unique_policy_qualified_leader";
+        if (reviewable != hasReviewLeader || response.ReasonCode != expectedReason
+            || response.ReviewCandidateKey != (hasReviewLeader ? rows[0].CandidateKey : null))
             return noWinner + unavailable + noChange;
 
-        string Entry(CandidateMeasuredShortlistRow row) =>
-            (row.Reference ? Text("Active model", "Modello attivo") : Text("Installed challenger", "Candidato installato"))
-            + ": " + row.DecodeTokensPerSecond.ToString("0.##", italian ? CultureInfo.GetCultureInfo("it-IT") : CultureInfo.InvariantCulture)
-            + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + ")";
+        string Entry(CandidateMeasuredShortlistRow row)
+        {
+            string label = row.Reference ? Text("Active model", "Modello attivo")
+                : Text("Installed challenger", "Candidato installato");
+            if (!row.Reference && byKey[row.CandidateKey].ManagedFileName is { Length: > 0 } name)
+                label += " " + name;
+            return label + ": " + row.DecodeTokensPerSecond.ToString("0.##", italian ? CultureInfo.GetCultureInfo("it-IT") : CultureInfo.InvariantCulture)
+                + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + ")";
+        }
         return (reviewable ? Text("Eligible for human review only.", "Idoneo solo alla revisione umana.") : noWinner + reason)
             + Text(" Historical decode measurements", " Misure storiche della velocità di generazione")
             + " (" + verified.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + "): "

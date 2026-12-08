@@ -2286,15 +2286,15 @@ namespace PaRuX.Views
                     actions.Children.Add(compare);
                     var shortlist = new Button
                     {
-                        Content = StartItalian ? "Esamina velocità misurate" : "Review measured speeds",
-                        IsEnabled = compare.IsEnabled && pinnedSourceValid && !_catalogStale
+                        Content = StartItalian ? "Esamina velocità misurate…" : "Review measured speeds…",
+                        IsEnabled = compare.IsEnabled && GetShortlistChallenger(candidate.Key) is not null
                     };
                     AutomationProperties.SetAutomationId(shortlist, "ModelHub_CandidateMeasuredShortlist_" + candidate.Key);
                     long shortlistScope = _candidateUtilityStateVersion;
                     shortlist.Click += async (_, _) =>
                     {
                         if (shortlistScope == _candidateUtilityStateVersion)
-                            await CompareCandidateUtilityAsync(candidate.Key, measuredShortlist: true);
+                            await CompareCandidateUtilityAsync(candidate.Key, activeCandidates.Select(item => item.Key).ToArray());
                     };
                     actions.Children.Add(shortlist);
                     if (_candidatePromotable.Contains(candidate.Key) && _recommendationStatus is { CanPromote: true }
@@ -2669,7 +2669,92 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task CompareCandidateUtilityAsync(string candidateKey, bool measuredShortlist = false)
+        private DiscoverSpeedTarget? GetShortlistChallenger(string candidateKey)
+        {
+            if (_catalogStale || _recommendationTransitionInFlight || _candidateUtilityPolicyUnavailable
+                || _candidateUtilityPolicyMutationInFlight || _candidateEvaluationStartInFlight
+                || _candidateIgnoreInFlight.Count > 0
+                || _candidateUtilityPolicy is not { Configured: true, Readiness: "WellFormed", Policy: not null }
+                || _candidateDownloadUnknown.Contains(candidateKey) || _candidateDownloadInFlight.Contains(candidateKey)
+                || !_candidateJobStatuses.TryGetValue(candidateKey, out var job)
+                || job.CandidateKey != candidateKey || NormalizeCandidateJobValue(job.Status) != "completed"
+                || job.Eligibility != "EligibleForFurtherReview"
+                || job.ErrorCode is "start_unconfirmed" or "invalid_job_identity")
+                return null;
+            ModelDiscoveryCandidate[] matches = _discoveryCatalog?.Candidates
+                .Where(item => item.Key == candidateKey).Take(2).ToArray() ?? Array.Empty<ModelDiscoveryCandidate>();
+            if (matches.Length != 1 || CandidateManagedFileName(matches[0]) is not { } managedFileName
+                || !IsCandidatePinnedSourceValid(matches[0], managedFileName)
+                || _downloadJobs.Any(download => IsActive(download)
+                    && string.Equals(download.FileName, managedFileName, StringComparison.OrdinalIgnoreCase)))
+                return null;
+            return ModelDiscoverPolicy.BindShortlistChallenger(matches[0], managedFileName, _managedModels);
+        }
+
+        private async Task<DiscoverSpeedTarget[]?> ChooseShortlistAsync(string candidateKey,
+            IReadOnlyList<string> visibleKeys, Func<bool> isCurrent)
+        {
+            if (!isCurrent() || GetShortlistChallenger(candidateKey) is not { } first) return null;
+            var options = new ComboBox
+            {
+                Header = StartItalian ? "Secondo candidato (facoltativo)" : "Second challenger (optional)",
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            AutomationProperties.SetAutomationId(options, "ModelHub_MeasuredShortlist_Second");
+            options.Items.Add(new ComboBoxItem { Content = StartItalian ? "Nessuno" : "None" });
+            foreach (string key in visibleKeys.Distinct(StringComparer.Ordinal))
+            {
+                if (key == candidateKey || GetShortlistChallenger(key) is not { } other
+                    || string.Equals(other.LocalFile.FileName, first.LocalFile.FileName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                options.Items.Add(new ComboBoxItem
+                {
+                    Content = LimitDisplay(other.RepoId + " · " + other.LocalFile.FileName, 165), Tag = other
+                });
+            }
+            options.SelectedIndex = 0;
+            options.IsEnabled = options.Items.Count > 1;
+            var dialog = new ContentDialog
+            {
+                Title = StartItalian ? "Esamina fino a due candidati installati" : "Review up to two installed challengers",
+                XamlRoot = XamlRoot,
+                PrimaryButtonText = StartItalian ? "Confronta le misure salvate" : "Compare stored measurements",
+                CloseButtonText = StartItalian ? "Annulla" : "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                Content = new StackPanel
+                {
+                    Spacing = 10,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = (StartItalian ? "Primo candidato: " : "First challenger: ")
+                                + LimitDisplay(first.RepoId + " · " + first.LocalFile.FileName, 165),
+                            TextWrapping = TextWrapping.Wrap
+                        },
+                        new TextBlock
+                        {
+                            Text = StartItalian
+                                ? "Core verifica i candidati scelti rispetto allo stesso modello attivo. Non avvia test, non cambia modello e non effettua promozioni."
+                                : "Core checks the selected challengers against the same active model. This does not start benchmarks, switch models or promote anything.",
+                            TextWrapping = TextWrapping.Wrap
+                        },
+                        options
+                    }
+                }
+            };
+            AutomationProperties.SetAutomationId(dialog, "ModelHub_MeasuredShortlist_Dialog");
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !isCurrent()) return null;
+
+            return options.SelectedItem switch
+            {
+                ComboBoxItem { Tag: DiscoverSpeedTarget second } => new[] { first, second },
+                ComboBoxItem { Tag: null } => new[] { first },
+                _ => null
+            };
+        }
+
+        private async Task CompareCandidateUtilityAsync(string candidateKey, IReadOnlyList<string>? shortlistVisibleKeys = null)
         {
             if (!IsLoaded || _candidateUtilityCompareInFlight.Count > 0 || _candidateUtilityPolicyUnavailable
                 || _candidateUtilityPolicyMutationInFlight) return;
@@ -2709,18 +2794,28 @@ namespace PaRuX.Views
                     return;
                 }
 
-                if (measuredShortlist)
+                if (shortlistVisibleKeys is not null)
                 {
-                    if (_catalogStale || !IsCandidatePinnedSourceValid(candidate, managedMatch.FileName)) return;
+                    DiscoverSpeedTarget[]? chosen = await ChooseShortlistAsync(candidateKey, shortlistVisibleKeys, IsCurrentComparison);
+                    if (chosen is null) return;
+                    bool SelectionIsCurrent() => IsCurrentComparison() &&
+                        chosen.All(item => GetShortlistChallenger(item.CandidateKey) == item);
+                    if (!SelectionIsCurrent())
+                    {
+                        if (IsCurrentComparison())
+                            _candidateUtilityResultMessages[candidateKey] = StartItalian
+                                ? "La selezione è cambiata. Riapri il confronto."
+                                : "The selection changed. Open the comparison again.";
+                        return;
+                    }
+                    var requests = chosen.Select(item => new CandidateUtilityComparisonRequest(
+                        item.CandidateKey, item.LocalFile.FileName)).ToArray();
                     CandidateMeasuredShortlistRead? review = await CandidateUtilityReadFence.ReadAsync(
-                        ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(
-                            new CandidateUtilityComparisonRequest(candidateKey, managedMatch.FileName), ct),
-                        originalScope, IsCurrentComparison);
-                    if (review is not null && IsCurrentComparison()
-                        && _discoveryCatalog?.Candidates.SingleOrDefault(item => item.Key == candidateKey) == candidate
-                        && FindMatchingManagedCandidate(candidate, managedMatch.FileName) == managedMatch)
+                        ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, ct),
+                        originalScope, SelectionIsCurrent);
+                    if (review is not null && SelectionIsCurrent())
                         _candidateUtilityResultMessages[candidateKey] =
-                            ModelDiscoverPolicy.MeasuredShortlistText(review, candidateKey, DateTimeOffset.UtcNow, StartItalian);
+                            ModelDiscoverPolicy.MeasuredShortlistText(review, requests, DateTimeOffset.UtcNow, StartItalian);
                     return;
                 }
 
@@ -2772,7 +2867,7 @@ namespace PaRuX.Views
             {
                 if (IsCurrentComparison())
                     _candidateUtilityResultMessages[candidateKey] = (StartItalian ? "Confronto non disponibile: " : "Comparison unavailable: ")
-                        + (measuredShortlist ? (StartItalian ? "la verifica non è disponibile" : "verification is unavailable") : LimitDisplay(ex.Message, 120)) + (StartItalian ? ". Nessun modello promosso e l'instradamento non è cambiato." : ". No model was promoted and routing did not change.");
+                        + (shortlistVisibleKeys is not null ? (StartItalian ? "la verifica non è disponibile" : "verification is unavailable") : LimitDisplay(ex.Message, 120)) + (StartItalian ? ". Nessun modello promosso e l'instradamento non è cambiato." : ". No model was promoted and routing did not change.");
             }
             finally
             {
