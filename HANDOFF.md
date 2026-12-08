@@ -1,3 +1,8 @@
+## 2026-12-08 — Pick the hole center directly in the STL preview
+
+- This commit (base `3cfd396`) records the SHA-256 of newly saved generated STL bytes beside the same-chat geometry recipe. A matching preview can enter top-view picking, map a click or touch to explicit X/Y at the current zoom, and review the position and diameter through the existing guarded edit before generating a new STL. An older or externally changed file cannot authorize point picking; the ordinary coordinate entry remains available for an editable recipe. The original is never overwritten.
+- Linux Release xUnit: 165 passed, 0 failed, 0 skipped. The managed tests round-trip top-view offsets at three zoom levels, refuse out-of-frame selections and prove a changed or unreceipted preview cannot authorize picking. Six App sources passed Roslyn syntax checking. Native pointer behavior and completed native edit remain NOT RUN.
+
 ## 2026-12-08 — Inspect an editable STL directly in the same Chat
 
 - This commit (base `df3d506`) gives a generated editable STL a local Chat toolbar button and context action. A bounded binary-STL wireframe supports drag rotation, wheel and keyboard zoom, tilt controls, top view and reset; dimensions come from the full mesh, not the sampled drawing. No HTML component or network is needed and the original file is not changed. The same dialog opens the existing exact-target hole or height revision, and never applies a change simply from moving the view.

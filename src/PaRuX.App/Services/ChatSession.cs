@@ -2029,11 +2029,12 @@ namespace PaRuX.Services
                     {
                         cts.Token.ThrowIfCancellationRequested();
                         if (!ReferenceEquals(turnConversation, Conversation)) return;
-                        var (stlPath, previewPath) = await PrintableModelClient.SaveAsync(model, cts.Token).ConfigureAwait(false);
+                        var (stlPath, previewPath, stlSha256) = await PrintableModelClient.SaveAsync(model, cts.Token).ConfigureAwait(false);
                         if (model.RecipeJson is { Length: > 0 and <= PrintableHeightRevision.MaximumRecipeCharacters })
                         {
                             ConversationBranching.EnsureMessageId(reply);
                             reply.PrintableRecipeJson = model.RecipeJson;
+                            reply.PrintableStlSha256 = stlSha256;
                             reply.PrintableRecipeOwnerId = turnConversation.Id;
                         }
                         string jobId = Guid.NewGuid().ToString("N");

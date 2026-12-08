@@ -46,7 +46,7 @@ public sealed partial class ChatView
         }
     }
 
-    private async Task ShowPrintableRevisionAsync(ChatMessage message, bool hole)
+    private async Task ShowPrintableRevisionAsync(ChatMessage message, bool hole, string? initialInstruction = null)
     {
         ChatSession session = ChatSession.Current;
         Conversation owner = session.Conversation;
@@ -54,9 +54,9 @@ public sealed partial class ChatView
         var input = new TextBox
         {
             Header = T("Revision instruction", "Istruzione per la modifica"),
-            Text = hole
+            Text = initialInstruction ?? (hole
                 ? T("Add a centered 5 mm through hole", "Aggiungi un foro passante centrato da 5 mm")
-                : T("Make it taller", "Fallo più alto"),
+                : T("Make it taller", "Fallo più alto")),
             MaxLength = 80
         };
         AutomationProperties.SetAutomationId(input,

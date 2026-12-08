@@ -33,6 +33,33 @@ public sealed class PrintableStlViewportTests
         Assert.Throws<ArgumentException>(() => scene.RenderInto(orbit, 128, 96, float.NaN, 0, 1));
     }
 
+    [Theory]
+    [InlineData(0.65f)]
+    [InlineData(1f)]
+    [InlineData(2.5f)]
+    public void Top_view_round_trips_the_position_at_each_zoom_without_guessing_outside_bounds(float zoom)
+    {
+        PrintableStlViewport scene = PrintableStlViewport.Read(Mesh().Stl);
+        var target = new System.Numerics.Vector2(-6, 3);
+        var pixel = scene.ProjectTop(420, 288, zoom, target);
+        Assert.Equal(target, scene.PickTop(420, 288, zoom, pixel.X, pixel.Y));
+        Assert.Null(scene.PickTop(420, 288, zoom, -1, 150));
+        var beyondObject = scene.ProjectTop(420, 288, zoom, new System.Numerics.Vector2(14, 0));
+        Assert.Null(scene.PickTop(420, 288, zoom, beyondObject.X, beyondObject.Y));
+    }
+
+    [Fact]
+    public void A_historical_or_changed_stl_does_not_authorize_point_picking()
+    {
+        byte[] mesh = Mesh().Stl;
+        string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(mesh));
+        Assert.False(PrintableStlViewport.MatchesReceipt(null, digest));
+        Assert.True(PrintableStlViewport.MatchesReceipt(digest.ToLowerInvariant(), digest));
+        mesh[0] ^= 1;
+        string changed = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(mesh));
+        Assert.False(PrintableStlViewport.MatchesReceipt(digest, changed));
+    }
+
     [Fact]
     public void Truncated_bad_counts_and_nonfinite_coordinates_are_refused_before_rasterization()
     {

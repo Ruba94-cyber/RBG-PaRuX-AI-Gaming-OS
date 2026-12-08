@@ -63,6 +63,31 @@ internal sealed class PrintableStlViewport
         static bool InBounds(float value) => float.IsFinite(value) && Math.Abs(value) <= 400;
     }
 
+    internal static bool MatchesReceipt(string? expected, string actual) =>
+        expected is { Length: 64 } && string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
+
+    internal Vector2? PickTop(int width, int height, float zoom, double pixelX, double pixelY)
+    {
+        if (width <= 0 || height <= 0 || !float.IsFinite(zoom)
+            || !double.IsFinite(pixelX) || !double.IsFinite(pixelY)
+            || pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height)
+            return null;
+        float scale = Scale(width, height, zoom);
+        double x = (pixelX - width / 2.0) / scale, y = (height / 2.0 - pixelY) / scale;
+        if (Math.Abs(x) > Math.Min(SizeMm.X / 2, 90) || Math.Abs(y) > Math.Min(SizeMm.Y / 2, 90))
+            return null;
+        return new((float)Math.Round(x, 1), (float)Math.Round(y, 1));
+    }
+
+    internal Vector2 ProjectTop(int width, int height, float zoom, Vector2 offset)
+    {
+        float scale = Scale(width, height, zoom);
+        return new(width / 2f + offset.X * scale, height / 2f - offset.Y * scale);
+    }
+
+    private float Scale(int width, int height, float zoom) =>
+        Math.Min(width, height) * 0.67f / _span * Math.Clamp(zoom, 0.65f, 2.5f);
+
     internal void RenderInto(byte[] frame, int width, int height, float yaw, float pitch, float zoom)
     {
         if (width is < 32 or > 512 || height is < 32 or > 512)
@@ -72,7 +97,7 @@ internal sealed class PrintableStlViewport
         if (!float.IsFinite(yaw) || !float.IsFinite(pitch) || !float.IsFinite(zoom))
             throw new ArgumentException("The camera values must be finite.");
         zoom = Math.Clamp(zoom, 0.65f, 2.5f);
-        float scale = Math.Min(width, height) * 0.67f / _span * zoom;
+        float scale = Scale(width, height, zoom);
         const float radians = MathF.PI / 180;
         Matrix4x4 rotation = Matrix4x4.CreateRotationZ(yaw % 360 * radians)
             * Matrix4x4.CreateRotationX(Math.Clamp(pitch, -89, 89) * radians);

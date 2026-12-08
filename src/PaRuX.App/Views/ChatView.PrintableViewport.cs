@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Numerics;
+using System.Security.Cryptography;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -24,10 +26,13 @@ public sealed partial class ChatView
         ChatAttachment[] meshes = message.Attachments.Where(a => a.MediaType == "model/stl").Take(2).ToArray();
         if (meshes.Length != 1) return;
 
+        string? receipt = message.PrintableStlSha256;
+        string? recipe = message.PrintableRecipeJson;
         PrintableStlViewport scene;
+        string actualSha;
         try
         {
-            scene = await Task.Run(() => ReadGeneratedViewport(meshes[0].LocalPath));
+            (scene, actualSha) = await Task.Run(() => ReadGeneratedViewport(meshes[0].LocalPath));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -51,13 +56,23 @@ public sealed partial class ChatView
         var reset = new Button { Content = T("Reset view", "Reimposta vista") };
         var top = new Button { Content = T("Top view", "Vista dall’alto") };
         AutomationProperties.SetAutomationId(top, "Chat_Printable_TopView");
+        bool canPick = PrintableStlViewport.MatchesReceipt(receipt, actualSha);
+        var pick = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
+        {
+            Content = T("Pick hole center", "Scegli il centro del foro"),
+            IsEnabled = canPick
+        };
+        AutomationProperties.SetAutomationId(pick, "Chat_Printable_PickHole");
+        var selection = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         toolbar.Children.Add(reset);
         toolbar.Children.Add(top);
+        toolbar.Children.Add(pick);
 
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(viewport);
         content.Children.Add(toolbar);
+        content.Children.Add(selection);
         content.Children.Add(yaw);
         content.Children.Add(pitch);
         content.Children.Add(zoom);
@@ -81,14 +96,42 @@ public sealed partial class ChatView
 
         bool pending = false, closed = false;
         uint? pointerId = null;
+        Vector2? picked = null;
+        bool changingView = false;
         Windows.Foundation.Point previous = default;
-        yaw.ValueChanged += (_, _) => Invalidate();
-        pitch.ValueChanged += (_, _) => Invalidate();
+        yaw.ValueChanged += (_, _) => RotationChanged();
+        pitch.ValueChanged += (_, _) => RotationChanged();
         zoom.ValueChanged += (_, _) => Invalidate();
         reset.Click += (_, _) => SetView(35, 55);
         top.Click += (_, _) => SetView(0, 0);
+        pick.Checked += (_, _) =>
+        {
+            SetView(0, 0);
+            dialog.IsPrimaryButtonEnabled = false;
+            selection.Visibility = Visibility.Visible;
+            selection.Text = T("Click inside the model in top view.", "Tocca il modello nella vista dall’alto.");
+        };
+        pick.Unchecked += (_, _) =>
+        {
+            picked = null;
+            dialog.IsPrimaryButtonEnabled = true;
+            selection.Visibility = Visibility.Collapsed;
+            Invalidate();
+        };
         image.PointerPressed += (_, e) =>
         {
+            if (pick.IsChecked == true && yaw.Value == 0 && pitch.Value == 0)
+            {
+                var point = e.GetCurrentPoint(image).Position;
+                picked = scene.PickTop(width, height, (float)zoom.Value, point.X, point.Y);
+                dialog.IsPrimaryButtonEnabled = picked.HasValue;
+                selection.Text = picked is { } position
+                    ? FormattableString.Invariant($"X={position.X:0.#} · Y={position.Y:0.#} mm")
+                    : T("Pick a position inside the model bounds.", "Scegli un punto dentro i limiti del modello.");
+                Invalidate();
+                e.Handled = true;
+                return;
+            }
             if (pointerId.HasValue || !image.CapturePointer(e.Pointer)) return;
             pointerId = e.Pointer.PointerId;
             previous = e.GetCurrentPoint(image).Position;
@@ -126,15 +169,46 @@ public sealed partial class ChatView
 
         if (!ReferenceEquals(owner, session.Conversation) || session.IsBusy
             || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
-        if (choice == ContentDialogResult.Primary) await ShowPrintableRevisionAsync(message, hole: true);
+        if (choice == ContentDialogResult.Primary)
+        {
+            string? instruction = null;
+            if (picked is { } point)
+            {
+                if (!canPick || !string.Equals(message.PrintableRecipeJson, recipe, StringComparison.Ordinal)
+                    || !PrintableStlViewport.MatchesReceipt(message.PrintableStlSha256, actualSha)) return;
+                instruction = T(
+                    FormattableString.Invariant($"Add a 5 mm through hole at X={point.X:0.#} Y={point.Y:0.#} mm"),
+                    FormattableString.Invariant($"Aggiungi un foro passante da 5 mm a X={point.X:0.#} Y={point.Y:0.#} mm"));
+            }
+            await ShowPrintableRevisionAsync(message, hole: true, initialInstruction: instruction);
+        }
         else if (choice == ContentDialogResult.Secondary) await ShowPrintableRevisionAsync(message, hole: false);
 
         void Draw()
         {
             scene.RenderInto(frame, width, height, (float)yaw.Value, (float)pitch.Value, (float)zoom.Value);
+            if (picked is { } position && yaw.Value == 0 && pitch.Value == 0)
+            {
+                Vector2 pixel = scene.ProjectTop(width, height, (float)zoom.Value, position);
+                int x = (int)MathF.Round(pixel.X), y = (int)MathF.Round(pixel.Y);
+                for (int d = -6; d <= 6; d++) { Mark(x + d, y); Mark(x, y + d); }
+            }
             using Stream pixels = bitmap.PixelBuffer.AsStream();
             pixels.Write(frame, 0, frame.Length);
             bitmap.Invalidate();
+        }
+
+        void Mark(int x, int y)
+        {
+            if ((uint)x >= width || (uint)y >= height) return;
+            int i = (y * width + x) * 4;
+            frame[i] = 45; frame[i + 1] = 140; frame[i + 2] = 255;
+        }
+
+        void RotationChanged()
+        {
+            if (!changingView && pick.IsChecked == true && (yaw.Value != 0 || pitch.Value != 0)) pick.IsChecked = false;
+            Invalidate();
         }
 
         void Invalidate()
@@ -150,9 +224,15 @@ public sealed partial class ChatView
 
         void SetView(double horizontal, double vertical)
         {
-            yaw.Value = horizontal;
-            pitch.Value = vertical;
-            zoom.Value = 1;
+            changingView = true;
+            try
+            {
+                yaw.Value = horizontal;
+                pitch.Value = vertical;
+                zoom.Value = 1;
+            }
+            finally { changingView = false; }
+            RotationChanged();
         }
 
         void EndDrag(object sender, PointerRoutedEventArgs e)
@@ -171,7 +251,7 @@ public sealed partial class ChatView
         }
     }
 
-    private static PrintableStlViewport ReadGeneratedViewport(string localPath)
+    private static (PrintableStlViewport Scene, string Sha256) ReadGeneratedViewport(string localPath)
     {
         string generated = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.GeneratedModelsDir));
         string path = Path.GetFullPath(localPath);
@@ -187,6 +267,6 @@ public sealed partial class ChatView
             throw new InvalidDataException("The STL is outside the preview size limit.");
         byte[] bytes = new byte[(int)file.Length];
         file.ReadExactly(bytes);
-        return PrintableStlViewport.Read(bytes);
+        return (PrintableStlViewport.Read(bytes), Convert.ToHexString(SHA256.HashData(bytes)));
     }
 }

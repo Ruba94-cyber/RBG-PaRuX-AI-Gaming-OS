@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -31,7 +32,7 @@ namespace PaRuX.Services
                 ?? throw new LocalAiException("PaRuX Core returned no 3D design.");
         }
 
-        public static async Task<(string Stl, string Preview)> SaveAsync(PrintableModelResponse model, CancellationToken ct)
+        public static async Task<(string Stl, string Preview, string StlSha256)> SaveAsync(PrintableModelResponse model, CancellationToken ct)
         {
             byte[] stl = Convert.FromBase64String(model.StlBase64), png = Convert.FromBase64String(model.PreviewPngBase64);
             AppPaths.EnsureCreated();
@@ -58,7 +59,7 @@ namespace PaRuX.Services
                     await stream.WriteAsync(png, ct).ConfigureAwait(false);
                 }
                 ct.ThrowIfCancellationRequested();
-                return (stlPath, pngPath);
+                return (stlPath, pngPath, Convert.ToHexString(SHA256.HashData(stl)));
             }
             catch
             {

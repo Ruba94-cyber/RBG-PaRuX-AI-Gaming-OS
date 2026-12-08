@@ -55,6 +55,8 @@ namespace PaRuX.Models
 
         /// <summary>Bounded numeric geometry of a successfully saved local STL, never sent as chat prompt text.</summary>
         public string? PrintableRecipeJson { get; set; }
+        /// <summary>Local receipt for the exact STL bytes produced from this recipe; not prompt content.</summary>
+        public string? PrintableStlSha256 { get; set; }
         /// <summary>Conversation to which this generated geometry or targeted revision belongs.</summary>
         public string? PrintableRecipeOwnerId { get; set; }
         /// <summary>Exact earlier assistant message selected for this user revision turn.</summary>
