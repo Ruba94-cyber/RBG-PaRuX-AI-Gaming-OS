@@ -1,3 +1,8 @@
+## 2026-12-08 — Verify saved calibration receipts offline
+
+- `tools/validation-runs/check-comfy-input-receipt.ps1` compares the latest calibration after a supplied UTC start time against explicitly supplied local file paths. It refuses stale, ambiguous or missing evidence; mismatched size/hash fails. Its JSON never exposes paths and always leaves native loader proof false. Use the actual local `comfy-optimization.json` state file with `-StateFile`, plus `-AfterUtc`, `-Checkpoint` and the matching optional companions. No runtime, network, GPU work or installation is started.
+- PowerShell 7.5 Linux: 7 synthetic receipt scenarios passed; 9 .NET Release checks passed, including all 7 release-status contracts. Native Windows and real RTX/loader acceptance remain NOT RUN.
+
 ## 2026-12-08 — Add a bounded freehand image lasso to Chat
 
 - The image selection canvas closes a drawn outline on pointer release. A bounded even/odd scanline fill supports concave outlines and produces one exact mask for both the local inpaint request and copy composition. Outside pixels remain unchanged; an empty, superseded or unsupported shape is not sent. Rectangle cropping and direct pixel inputs remain available outside lasso mode.
