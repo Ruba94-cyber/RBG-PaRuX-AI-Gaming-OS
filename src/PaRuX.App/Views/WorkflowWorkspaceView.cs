@@ -229,6 +229,12 @@ namespace PaRuX.Views
             });
             panel.Children.Add(localDraft);
             panel.Children.Add(maximumIdeas);
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("New drafts use only sources with a declared publication date within 30 days of retrieval. Older or undated pages remain available in the source collection.",
+                    "Le nuove bozze usano solo fonti con data di pubblicazione dichiarata nei 30 giorni precedenti la consultazione. Le pagine più vecchie o senza data restano consultabili nella raccolta."),
+                TextWrapping = TextWrapping.Wrap
+            });
             var prompt = new ContentDialog
             {
                 Title = T("Review research and draft permissions", "Rivedi le autorizzazioni per ricerca e bozza"),
@@ -507,6 +513,15 @@ namespace PaRuX.Views
                     CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
                 };
                 AutomationProperties.SetAutomationId(review, "Workflows_ResearchSchedules_Review");
+                bool reviseDraft = false;
+                Button? revise = null;
+                if (overview.LocalDraft && details.OwnerDraft != null)
+                {
+                    revise = new Button { Content = T("Revise local draft…", "Rivedi la bozza locale…") };
+                    AutomationProperties.SetAutomationId(revise, "Workflows_ResearchSchedules_ReviseDraft");
+                    revise.Click += (_, _) => { reviseDraft = true; review.Hide(); };
+                    panel.Children.Insert(4, revise);
+                }
                 if (overview.StopRequested)
                     Add(T("Stop requested. Reopen this schedule to see when the run finishes.",
                         "Stop richiesto. Riapri la pianificazione per vedere quando termina."));
@@ -520,6 +535,7 @@ namespace PaRuX.Views
                         stop.IsEnabled = false;
                         review.IsPrimaryButtonEnabled = false;
                         review.IsSecondaryButtonEnabled = false;
+                        if (revise != null) revise.IsEnabled = false;
                         try
                         {
                             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -539,6 +555,11 @@ namespace PaRuX.Views
                     };
                 }
                 var action = await review.ShowAsync();
+                if (reviseDraft)
+                {
+                    await ReviseGoalResearchDraftAsync(details);
+                    return;
+                }
                 if (action == ContentDialogResult.Secondary)
                 {
                     await ManageGoalSchedulePhoneAsync(approval, overview.LocalDraft);
@@ -559,6 +580,113 @@ namespace PaRuX.Views
                     "Impossibile confermare lo stato. Riapri Ricerche pianificate per controllare prima di riprovare.");
             }
         }
+
+        private async Task ReviseGoalResearchDraftAsync(GoalResearchScheduleDetails details)
+        {
+            if (!details.Overview.LocalDraft || details.OwnerDraft is not { } recipe) return;
+            GoalResearchScopeApproval approval = details.Overview.Approval;
+            var goal = new TextBox
+            {
+                Header = T("Private goal, used only for local drafting", "Obiettivo privato, usato solo per la bozza locale"),
+                Text = recipe.PrivateGoal, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90,
+                MaxLength = ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters
+            };
+            var maximumIdeas = new NumberBox
+            {
+                Header = T("Maximum ideas", "Numero massimo di proposte"),
+                Minimum = 1, Maximum = 10, Value = recipe.MaximumIdeas,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+            };
+            var confirm = new CheckBox
+            {
+                Content = new TextBlock
+                {
+                    Text = T("I approve this exact public scope and private local draft for a new revision.",
+                        "Approvo questo esatto perimetro pubblico e la bozza privata locale per una nuova revisione."),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            };
+            AutomationProperties.SetAutomationId(goal, "Workflows_ResearchDraftRevision_PrivateGoal");
+            AutomationProperties.SetAutomationId(maximumIdeas, "Workflows_ResearchDraftRevision_MaximumIdeas");
+            AutomationProperties.SetAutomationId(confirm, "Workflows_ResearchDraftRevision_ConfirmExactScope");
+            var editor = new StackPanel { Spacing = 8 };
+            editor.Children.Add(new TextBlock
+            {
+                Text = T("This saves a separate, inactive version. No research runs now. The prior version, its schedule, results and phone sharing are unchanged.",
+                    "Salva una versione separata e inattiva. Non avvia ricerche. La versione precedente, la pianificazione, i risultati e la condivisione col telefono non cambiano."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            editor.Children.Add(new TextBlock
+            {
+                Text = T("Public scope (unchanged):", "Perimetro pubblico (invariato):")
+                    + Environment.NewLine + approval.Scope.SearchPhrase
+                    + Environment.NewLine + string.Join(", ", approval.Scope.ApprovedHosts)
+                    + Environment.NewLine + T($"Every {approval.IntervalMinutes} min; up to {approval.Scope.MaxPages} pages.",
+                        $"Ogni {approval.IntervalMinutes} min; fino a {approval.Scope.MaxPages} pagine."),
+                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+            });
+            editor.Children.Add(goal);
+            editor.Children.Add(maximumIdeas);
+            editor.Children.Add(confirm);
+            var prompt = new ContentDialog
+            {
+                Title = T("Revise local draft", "Rivedi la bozza locale"),
+                Content = new ScrollViewer { Content = editor, MaxHeight = 400 },
+                PrimaryButtonText = T("Save new inactive revision", "Salva nuova revisione inattiva"),
+                CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close,
+                IsPrimaryButtonEnabled = false, XamlRoot = XamlRoot
+            };
+            AutomationProperties.SetAutomationId(prompt, "Workflows_ResearchDraftRevision_Dialog");
+
+            bool CanSave() => confirm.IsChecked == true && !string.IsNullOrWhiteSpace(goal.Text)
+                && goal.Text.Length <= ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters
+                && double.IsFinite(maximumIdeas.Value) && maximumIdeas.Value is >= 1 and <= 10
+                && maximumIdeas.Value == Math.Truncate(maximumIdeas.Value)
+                && (goal.Text != recipe.PrivateGoal || maximumIdeas.Value != recipe.MaximumIdeas);
+            void UpdateSave() => prompt.IsPrimaryButtonEnabled = CanSave();
+            goal.TextChanged += (_, _) => UpdateSave();
+            maximumIdeas.ValueChanged += (_, _) => UpdateSave();
+            confirm.Checked += (_, _) => UpdateSave();
+            confirm.Unchecked += (_, _) => UpdateSave();
+            if (await prompt.ShowAsync() != ContentDialogResult.Primary || !CanSave()) return;
+
+            try
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                // No public strings are derived from the edited goal. This endpoint saves approval
+                // only: it cannot enable, share, stop, replace or run any schedule.
+                var request = new ApproveGoalResearchDraftRequest(approval.Scope, approval.IntervalMinutes,
+                    ConfirmStandingScope: true, PrivateGoal: goal.Text, MaximumIdeas: (int)maximumIdeas.Value,
+                    ConfirmLocalDraft: true);
+                var saved = await WorkflowClient.Current.CreateGoalResearchDraftRevisionAsync(request, deadline.Token);
+                if (!IsResearchDigest(saved.Revision) || saved.Revision == approval.Revision
+                    || !MatchesReviewedScope(saved, approval))
+                    throw new InvalidOperationException();
+                var created = await WorkflowClient.Current.GetGoalResearchScheduleAsync(saved.Revision, deadline.Token);
+                if (created.Overview.Approval.Revision != saved.Revision
+                    || !MatchesReviewedScope(created.Overview.Approval, approval)
+                    || created.Overview.Enabled || created.Overview.Running || created.Overview.NextDueUtc != null
+                    || created.Overview.LastOutcome != null || created.LastCollection != null
+                    || !created.Overview.LocalDraft || created.OwnerDraft is not { LastDraft: null } savedRecipe
+                    || savedRecipe.PrivateGoal != request.PrivateGoal || savedRecipe.MaximumIdeas != request.MaximumIdeas)
+                    throw new InvalidOperationException();
+                var grant = await WorkflowClient.Current.GetGoalResearchPhoneGrantAsync(saved.Revision, deadline.Token);
+                if (grant.DeviceId != null || grant.SharesDraft) throw new InvalidOperationException();
+                _status.Text = T("New inactive revision saved. Open Scheduled research to review it. Revision: ",
+                    "Nuova revisione inattiva salvata. Apri Ricerche pianificate per rivederla. Revisione: ") + saved.Revision;
+            }
+            catch (Exception)
+            {
+                _status.Text = T("A new inactive revision could not be confirmed. Reopen Scheduled research to check before trying again.",
+                    "Impossibile confermare una nuova revisione inattiva. Riapri Ricerche pianificate per controllare prima di riprovare.");
+            }
+        }
+
+        private static bool MatchesReviewedScope(GoalResearchScopeApproval observed, GoalResearchScopeApproval reviewed) =>
+            observed.IntervalMinutes == reviewed.IntervalMinutes
+            && observed.Scope.MaxPages == reviewed.Scope.MaxPages
+            && string.Equals(observed.Scope.SearchPhrase, reviewed.Scope.SearchPhrase, StringComparison.Ordinal)
+            && observed.Scope.ApprovedHosts.SequenceEqual(reviewed.Scope.ApprovedHosts, StringComparer.Ordinal);
 
         private void AddDraftResult(GoalResearchSavedDraft draft, Action<string> add)
         {

@@ -1,3 +1,8 @@
+## 2026-12-08 — Revise private research drafts and require dated evidence
+
+- This commit (base `f5b1eb18`) lets the desktop owner reconfirm the unchanged public scope while revising the private drafting goal. The new revision starts inactive and unshared, duplicate and orphan state is rejected, and the previous schedule, results and sharing are untouched. Newly scheduled local drafts use publisher-declared publication dates within 30 days of retrieval, retain original source indexes, and do not call a model when no eligible evidence is present. The collection still shows all collected pages. A declared date is not a popularity or originality claim. No new public default sources, publication or automatic activation.
+- Linux Release xUnit: 184 passed, 0 failed, 0 skipped (draft evidence, schedule/approval/owner boundaries, browser route inventory and active-plan contract). Two App files passed Roslyn syntax checking. Native WinUI, physical Android control, real approved research and live model routing remain NOT RUN.
+
 ## 2026-12-08 — Assemble verified character scenes into a local MP4
 
 - This commit (base `28c54341`) lets the desktop owner select the exact offline ImageIO FFmpeg 0.8.2 Windows x64 wheel from Chat, then assemble verified scenes in storyboard order using the managed FFmpeg 9.0.2 executable. It validates package and binary pins and the exact RECORD, never uses an old Avatar or PATH fallback, stages only verified local clips and publishes a silent MP4 only after a bounded owner-local transfer and exact digest verification. No package is bundled or installed automatically. The Windows data root must be owned and trusted.

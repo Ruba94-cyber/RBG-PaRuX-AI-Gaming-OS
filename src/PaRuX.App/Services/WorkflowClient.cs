@@ -43,6 +43,9 @@ namespace PaRuX.Services
         public Task<GoalResearchScopeApproval> SaveGoalResearchDraftApprovalAsync(ApproveGoalResearchDraftRequest request, CancellationToken ct) =>
             SendAsync<GoalResearchScopeApproval>(HttpMethod.Post, "/api/v1/workflows/goal-research/draft-approvals", request, ct);
 
+        public Task<GoalResearchScopeApproval> CreateGoalResearchDraftRevisionAsync(ApproveGoalResearchDraftRequest request, CancellationToken ct) =>
+            SendAsync<GoalResearchScopeApproval>(HttpMethod.Post, "/api/v1/workflows/goal-research/draft-revisions", request, ct);
+
         private const string GoalSchedules = "/api/v1/workflows/goal-research/schedules";
 
         private const string GoalProposals = "/api/v1/workflows/goal-research/proposals";

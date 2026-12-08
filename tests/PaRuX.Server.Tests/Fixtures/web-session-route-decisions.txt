@@ -912,6 +912,7 @@ DENY GET /api/v1/workflows/goal-research/schedules/{revision}/phone
 DENY GET /api/v2/mobile/research-schedules
 DENY GET /api/v2/mobile/research-schedules/{revision}
 DENY POST /api/v1/workflows/goal-research/draft-approvals
+DENY POST /api/v1/workflows/goal-research/draft-revisions
 DENY POST /api/v1/workflows/goal-research/proposals/{proposalId}/review
 DENY POST /api/v1/workflows/goal-research/schedules/{revision}/stop
 DENY POST /api/v2/mobile/research-proposals

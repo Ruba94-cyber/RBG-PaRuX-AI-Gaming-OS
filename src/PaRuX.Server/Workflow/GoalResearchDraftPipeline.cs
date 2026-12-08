@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PaRuX.Contracts;
@@ -20,6 +21,7 @@ internal sealed class GoalResearchDraftPipeline
     private const int MaxEvidence = 12;
     private const int MaxResponse = 16_384;
     private const int MaxPassages = 120;
+    private static readonly TimeSpan PublicationWindow = TimeSpan.FromDays(30);
     // The model picks passage numbers instead of copying text: a small local model copies too much or changes
     // characters, while a picked number can only ever name text that is in the source.
     private const string ExtractInstruction = """
@@ -70,7 +72,12 @@ internal sealed class GoalResearchDraftPipeline
         if (pages.Length > GoalResearchBatch.MaximumPages || pages.Any(page => page is null
             || !Text(page.Excerpt, 1, GoalResearchPageTransport.MaximumExcerptCharacters)))
             return new(GoalResearchDraftOutcome.RejectedOutput);
-        var passages = Passages(pages);
+        // Old and undated pages remain readable in the collection but are not evidence
+        // for a new draft. Preserve original source indexes after filtering.
+        var recent = pages.Select((page, index) => (Page: page, SourceIndex: index + 1))
+            .Where(item => HasRecentPublication(item.Page)).ToArray();
+        if (recent.Length == 0) return new(GoalResearchDraftOutcome.NoEvidence);
+        var passages = Passages(recent);
         if (passages.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
         string extracts = JsonSerializer.Serialize(new
         {
@@ -144,16 +151,37 @@ internal sealed class GoalResearchDraftPipeline
 
     // Exact substrings of each excerpt, 20 to 240 characters, shared fairly between sources and interleaved so that
     // a pick of neighbouring numbers still spans several sources.
-    private static IReadOnlyList<GoalResearchDraftQuote> Passages(GoalResearchPage[] pages)
+    private static bool HasRecentPublication(GoalResearchPage page)
+    {
+        if (page.DeclaredPublication is not { } publication
+            || page.RetrievedUtc < DateTimeOffset.UnixEpoch
+            || GoalResearchPublicationMetadata.Parse(publication.Value, page.RetrievedUtc) != publication)
+            return false;
+        DateTimeOffset earliest = page.RetrievedUtc - PublicationWindow;
+        if (publication.Precision == "date")
+        {
+            // A date has no known time of day. If only part of that day is
+            // inside the cutoff, don't assume publication in that part.
+            return DateOnly.TryParseExact(publication.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                       DateTimeStyles.None, out var day)
+                   && new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)) >= earliest;
+        }
+        // The metadata parser already validated and normalized this UTC timestamp.
+        return publication.Precision == "instant"
+            && DateTimeOffset.TryParse(publication.Value, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var instant) && instant >= earliest;
+    }
+
+    private static IReadOnlyList<GoalResearchDraftQuote> Passages((GoalResearchPage Page, int SourceIndex)[] pages)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var bySource = pages.Select(page => Split(page.Excerpt).Where(seen.Add).Take(MaxPassages / pages.Length).ToArray())
+        var bySource = pages.Select(item => Split(item.Page.Excerpt).Where(seen.Add).Take(MaxPassages / pages.Length).ToArray())
             .ToArray();
         var result = new List<GoalResearchDraftQuote>();
         for (int row = 0; row < bySource.Max(list => list.Length); row++)
             for (int source = 0; source < bySource.Length; source++)
                 if (row < bySource[source].Length)
-                    result.Add(new(source + 1, bySource[source][row]));
+                    result.Add(new(pages[source].SourceIndex, bySource[source][row]));
         return result;
     }
 

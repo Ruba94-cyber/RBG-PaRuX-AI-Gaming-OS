@@ -30,14 +30,15 @@ internal sealed class GoalResearchApprovalStore
         ApproveCore(request, null).ToPublicScope();
 
     internal GoalResearchScopeApproval ApproveDraft(ApproveGoalResearchScopeRequest? request,
-        GoalResearchDraftRecipe recipe, bool confirmLocalDraft)
+        GoalResearchDraftRecipe recipe, bool confirmLocalDraft, Func<string, IDisposable>? acquireFreshScheduleLease = null)
     {
         if (!confirmLocalDraft)
             throw new InvalidGoalResearchRequestException("Review the private goal and local-only draft before saving.");
-        return ApproveCore(request, ValidateRecipe(recipe)).ToPublicScope();
+        return ApproveCore(request, ValidateRecipe(recipe), acquireFreshScheduleLease).ToPublicScope();
     }
 
-    private StoredApproval ApproveCore(ApproveGoalResearchScopeRequest? request, GoalResearchDraftRecipe? recipe)
+    private StoredApproval ApproveCore(ApproveGoalResearchScopeRequest? request, GoalResearchDraftRecipe? recipe,
+        Func<string, IDisposable>? acquireFreshScheduleLease = null)
     {
         if (request is not { ConfirmStandingScope: true }
             || request.IntervalMinutes is < MinIntervalMinutes or > MaxIntervalMinutes)
@@ -50,13 +51,14 @@ internal sealed class GoalResearchApprovalStore
         lock (_gate)
         {
             var extant = ReadStored(revision);
-            if (extant is not null) return extant;
+            if (extant is not null) return ReuseOrRefuse(extant);
             Directory.CreateDirectory(_directory);
             if (!CheckDirectory()) throw InvalidReceipt();
             using var lease = AcquireLease();
             // The on-disk lease serializes the cap and create across Core instances.
             extant = ReadStored(revision);
-            if (extant is not null) return extant;
+            if (extant is not null) return ReuseOrRefuse(extant);
+            using var freshSchedule = acquireFreshScheduleLease?.Invoke(revision);
             if (Directory.EnumerateFiles(_directory, "*.json").Take(MaximumApprovals).Count() >= MaximumApprovals)
                 throw new InvalidOperationException("The saved approval limit was reached.");
             string temporary = Path.Combine(_directory, ".scope-" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -82,6 +84,12 @@ internal sealed class GoalResearchApprovalStore
             }
         }
         return approval;
+
+        // A revision editor cannot inherit the schedule, outputs, or phone grant of an
+        // earlier exact approval by accidentally reusing its digest.
+        StoredApproval ReuseOrRefuse(StoredApproval existing) => acquireFreshScheduleLease is not null
+            ? throw new InvalidOperationException("The exact draft revision is already approved.")
+            : existing;
     }
 
     private FileStream AcquireLease()

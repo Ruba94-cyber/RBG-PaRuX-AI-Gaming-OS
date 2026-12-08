@@ -49,6 +49,33 @@ internal sealed class GoalResearchScheduleStore
             .Where(GoalResearchApprovalStore.IsRevision).ToArray();
     }
 
+    /// <summary>Holds the schedule lease through creation of a new matching approval.
+    /// An orphaned schedule, execution marker or output directory must never be attached to a fresh revision.</summary>
+    internal IDisposable AcquireFreshRevisionLease(string revision)
+    {
+        if (!GoalResearchApprovalStore.IsRevision(revision)) throw InvalidState();
+        if (!GoalResearchApprovalStore.CheckDirectory(_directory, InvalidState))
+        {
+            Directory.CreateDirectory(_directory);
+            if (!GoalResearchApprovalStore.CheckDirectory(_directory, InvalidState)) throw InvalidState();
+        }
+        string leasePath = Path.Combine(_directory, ".schedule-lease");
+        IsRegularFile(leasePath);
+        var lease = new FileStream(leasePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            if (IsRegularFile(StatePath(revision)) || IsRegularFile(Path.Combine(_directory, revision + ".running"))
+                || GoalResearchApprovalStore.CheckDirectory(ObjectsDirectory(revision), InvalidState))
+                throw InvalidState();
+            return lease;
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
     internal GoalResearchScheduleState? Read(string revision) =>
         WithSchedule(revision, create: false, (_, state) => state);
 

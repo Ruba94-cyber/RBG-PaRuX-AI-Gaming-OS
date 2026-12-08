@@ -75,13 +75,14 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Create guided image/edit/video discovery | The explicit refresh and exact consent path are implemented; live WinUI and RTX 5080 media output NOT RUN | Refresh the public catalogue, inspect date and fit, approve the exact offer and generate one image and one video; check that a changed offer requires fresh confirmation |
 | Guided standard media assistant | Exact standard selection and publisher hash/size admission are implemented; live install and resident model verification NOT RUN | Use a clean workspace and an existing legacy workspace, verify the standard model path/digest, confirm the old uncensored variant is not reused, then run a media job |
 | Guided checkpoint/music SHA-256 placement | Byte verification and conflict preservation are covered locally; actual ComfyUI install and generation NOT RUN | Run setup with a verified current checkpoint in a clean local workspace; verify media output and staging disk headroom |
+| Goal automation private draft revision and recent evidence | Native owner UI and live sources NOT RUN | Revise only the private goal against the same approved public scope, verify the revision starts disabled and unshared, then draft from eligible dated sources and confirm no-model NoEvidence for stale or undated pages |
 | Goal automation Stop / Gaming pause / interrupted-run recovery (PRX-AUTO-003) live | Not yet driven through the UI | Stop a scheduled run, start a game during one |
 
 ## 3. Partially implemented (code exists, something is missing)
 
 | Item | What is missing |
 |---|---|
-| Goal-driven automation (PRX-AUTO-001…004) | Generic workflow editing; social-post drafts; per-step model-routing evidence; trend searches also return old articles; the 4B gives fewer ideas |
+| Goal-driven automation (PRX-AUTO-001…004) | Private draft goals can be revised with reconfirmed scope, and new scheduled drafts use declared publication dates within 30 days; generic workflow graph editing, richer social drafts and live per-step local routing evidence remain open |
 | STL from Chat | Final topology and deterministic selected-model height/centered-bore revisions are enforced; real model choice of cable clip and phone-stand geometry, unconstrained follow-up positions and native UI evidence remain open |
 | Model choice | The explicit measured shortlist accepts one challenger in Model Hub (Core supports two). Add safe multiple selection and validate on real measurements; no estimated result is presented as measured |
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |

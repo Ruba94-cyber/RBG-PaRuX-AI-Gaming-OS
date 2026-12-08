@@ -270,7 +270,8 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         {
             Assert.Equal("public design research site:one.example.com", query);
             return Task.FromResult(Leads());
-        }, (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now)),
+        }, (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
             drafts: pipeline);
         await host.TickAsync(default);
         var state = Schedules.Read(revision)!;
@@ -284,6 +285,23 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         else Assert.Equal(Passage, Assert.Single(state.LastCollection.DraftResult.Draft!.Evidence).Quote);
     }
 
+    [Fact]
+    public async Task Scheduled_draft_keeps_undated_source_receipt_but_does_not_invoke_local_model()
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        var pipeline = new GoalResearchDraftPipeline((_, _, _, _, _) =>
+            throw new InvalidOperationException("The model must not see an undated page."));
+        using var host = Host((_, _, _) => Task.FromResult(Leads()),
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now)),
+            drafts: pipeline);
+        await host.TickAsync(default);
+        var saved = Schedules.Read(revision)!.LastCollection!;
+        Assert.Equal(Passage, Assert.Single(saved.Result.Pages).Excerpt);
+        Assert.Equal(GoalResearchDraftOutcome.NoEvidence, saved.DraftResult!.Outcome);
+        Assert.Null(saved.DraftResult.Draft);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -294,7 +312,8 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(
             new(stage == GoalResearchStage.ExtractEvidence ? Evidence : Idea, "fixture.gguf", "standard", false)));
         using var host = Host((_, _, _) => Task.FromResult(Leads()),
-            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now)),
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
             drafts: pipeline);
         await host.TickAsync(default);
         Assert.Equal(GoalResearchRunOutcome.Completed, Schedules.Read(revision)!.LastOutcome);
@@ -322,7 +341,8 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
             return Task.FromResult<GoalResearchStageOutput?>(new(Evidence, "fixture.gguf", "fast", false));
         });
         using var host = Host((_, _, _) => Task.FromResult(Leads()),
-            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now)),
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
             drafts: pipeline);
         await host.TickAsync(default);
         var state = Schedules.Read(revision)!;

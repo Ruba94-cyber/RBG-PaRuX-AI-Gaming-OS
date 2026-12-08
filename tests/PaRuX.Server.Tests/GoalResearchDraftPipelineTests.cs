@@ -10,9 +10,11 @@ public sealed class GoalResearchDraftPipelineTests
     private const string ValidEvidence = "[1]";
     private const string ValidIdea = """[{"idea":"Try a lightweight mount.","uncertainty":"The report does not measure popularity.","evidence":[1]}]""";
     private static readonly GoalResearchDraftRecipe Recipe = new(1, "Develop museum display ideas.", 1);
+    private static readonly DateTimeOffset Retrieval = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+    private static readonly GoalResearchDeclaredPublication Recent = new("2026-12-01", "date");
     private static readonly GoalResearchBatchResult Collection = new(
-        [new("https://one.example.com/article", "Fixture", Passage + " Unrelated material not selected.", false, DateTimeOffset.UtcNow),
-         new("https://two.example.com/article", "Fixture", "The trial used weighted supports for glass objects.", false, DateTimeOffset.UtcNow)],
+        [new("https://one.example.com/article", "Fixture", Passage + " Unrelated material not selected.", false, Retrieval, Recent),
+         new("https://two.example.com/article", "Fixture", "The trial used weighted supports for glass objects.", false, Retrieval, Recent)],
         2, 0, 0, 0);
 
     [Fact]
@@ -43,6 +45,42 @@ public sealed class GoalResearchDraftPipelineTests
         Assert.True(result.Draft.SynthesisUsedFallback);
         Assert.Equal(1, Assert.Single(result.Draft.Evidence).SourceIndex);
         Assert.Equal(1, Assert.Single(Assert.Single(result.Draft.Ideas).EvidenceIds));
+    }
+
+    [Fact]
+    public async Task Old_undated_ambiguous_and_future_pages_are_not_evidence_for_new_drafts()
+    {
+        int calls = 0;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, prompt, _) =>
+        {
+            calls++;
+            Assert.Contains(Passage, prompt);
+            Assert.DoesNotContain("excluded", prompt);
+            return Task.FromResult<GoalResearchStageOutput?>(new(
+                stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : ValidIdea, "model.gguf", "standard", false));
+        });
+        var original = Collection.Pages[0];
+        var withoutRecent = Collection with
+        {
+            Pages =
+            [
+                original with { DeclaredPublication = null, Excerpt = "excluded: a fresh fetch of an undated page." },
+                original with { DeclaredPublication = new("2026-11-07", "date"), Excerpt = "excluded: an old publication." },
+                original with { DeclaredPublication = new("2026-12-09", "date"), Excerpt = "excluded: a future date." },
+                original with { DeclaredPublication = new("2026-12-01", "modified"), Excerpt = "excluded: a modification date." },
+                original with { DeclaredPublication = new("2026-11-08", "date"), Excerpt = "excluded: cutoff day without a time." }
+            ]
+        };
+        Assert.Equal(GoalResearchDraftOutcome.NoEvidence,
+            (await pipeline.RunAsync(Recipe, withoutRecent, default)).Outcome);
+        Assert.Equal(0, calls);
+
+        var atCutoff = original with { DeclaredPublication = new("2026-11-08T12:00:00.0000000Z", "instant") };
+        var withRecent = Collection with { Pages = [..withoutRecent.Pages, atCutoff] };
+        var result = await pipeline.RunAsync(Recipe, withRecent, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Equal(6, Assert.Single(result.Draft!.Evidence).SourceIndex);
+        Assert.Equal(2, calls);
     }
 
     [Theory]
@@ -104,8 +142,8 @@ public sealed class GoalResearchDraftPipelineTests
     {
         string longSentence = "Vendors showed " + string.Join(", ", Enumerable.Repeat("a faster enclosed printer", 14)) + ".";
         var collection = new GoalResearchBatchResult(
-            [new("https://one.example.com/a", "A", longSentence + " Ok.\nMakers ask for quieter fans in small rooms.", false, DateTimeOffset.UtcNow),
-             new("https://two.example.com/b", "B", "Weighted supports held the glass objects! " + new string('x', 300), false, DateTimeOffset.UtcNow)],
+            [new("https://one.example.com/a", "A", longSentence + " Ok.\nMakers ask for quieter fans in small rooms.", false, Retrieval, Recent),
+             new("https://two.example.com/b", "B", "Weighted supports held the glass objects! " + new string('x', 300), false, Retrieval, Recent)],
             2, 0, 0, 0);
         string prompt = "";
         var pipeline = new GoalResearchDraftPipeline((_, _, _, input, _) =>

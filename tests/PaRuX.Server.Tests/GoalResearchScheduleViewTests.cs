@@ -85,6 +85,7 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         RouteEndpoint details = Pick("GET", listPath + "/{revision}");
         RouteEndpoint update = Pick("PUT", listPath + "/{revision}");
         RouteEndpoint approveDraft = Pick("POST", "/api/v1/workflows/goal-research/draft-approvals");
+        RouteEndpoint reviseDraft = Pick("POST", "/api/v1/workflows/goal-research/draft-revisions");
         const string approveBody = """
             {"scope":{"searchPhrase":"public design research","approvedHosts":["one.example.com"],"maxPages":4},
              "intervalMinutes":60,"confirmStandingScope":true,"privateGoal":"Private exhibition goal","maximumIdeas":2,"confirmLocalDraft":true}
@@ -96,6 +97,7 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
             Assert.Equal(403, (await Invoke(details, "GET", owner)).Response.StatusCode);
             Assert.Equal(403, (await Invoke(update, "PUT", owner, enable)).Response.StatusCode);
             Assert.Equal(403, (await Invoke(approveDraft, "POST", owner, approveBody)).Response.StatusCode);
+            Assert.Equal(403, (await Invoke(reviseDraft, "POST", owner, approveBody)).Response.StatusCode);
         }
         Assert.Equal(403, (await Invoke(update, "PUT", "desktop", enable, IPAddress.Parse("192.0.2.1"))).Response.StatusCode);
         Assert.Equal(400, (await Invoke(update, "PUT", "desktop", """{"enabled":true}""")).Response.StatusCode);
@@ -120,6 +122,46 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.False(draftRevision == revision);
         Assert.Equal("Private exhibition goal", Approvals.ReadDraftRecipe(draftRevision)!.PrivateGoal);
         Assert.Null(Schedules.Read(draftRevision));
+
+        string device = Guid.NewGuid().ToString("N");
+        Schedules.SetPhoneGrant(draftRevision, device, default, shareDraft: true);
+        Schedules.SetEnabled(draftRevision, true);
+        string revisedBody = approveBody.Replace("Private exhibition goal", "Private local summary", StringComparison.Ordinal);
+
+        Assert.Equal(403, (await Invoke(reviseDraft, "POST", "desktop", revisedBody, IPAddress.Parse("192.0.2.1"))).Response.StatusCode);
+        Assert.Equal(400, (await Invoke(reviseDraft, "POST", "desktop",
+            revisedBody.Replace("\"confirmStandingScope\":true", "\"confirmStandingScope\":false"))).Response.StatusCode);
+        Assert.Equal(400, (await Invoke(reviseDraft, "POST", "desktop",
+            revisedBody.Replace("\"confirmLocalDraft\":true", "\"confirmLocalDraft\":false"))).Response.StatusCode);
+        Assert.Equal(409, (await Invoke(reviseDraft, "POST", "desktop", approveBody)).Response.StatusCode);
+
+        // A missing approval must not let the editor rebind an existing schedule or phone grant.
+        string receipt = Path.Combine(_root, "approvals", draftRevision + ".json");
+        string stagedReceipt = receipt + ".held";
+        File.Move(receipt, stagedReceipt);
+        try
+        {
+            Assert.Equal(409, (await Invoke(reviseDraft, "POST", "desktop", approveBody)).Response.StatusCode);
+            Assert.False(File.Exists(receipt));
+        }
+        finally { File.Move(stagedReceipt, receipt, overwrite: false); }
+        Assert.Equal(2, Approvals.ListRevisions().Count);
+
+        var revisedDraft = await Invoke(reviseDraft, "POST", "desktop", revisedBody);
+        Assert.Equal(200, revisedDraft.Response.StatusCode);
+        Assert.Equal("no-store", revisedDraft.Response.Headers.CacheControl.ToString());
+        string newRevision = Assert.Single(Approvals.ListRevisions().Where(id => id != revision && id != draftRevision));
+        Assert.Equal("Private local summary", Approvals.ReadDraftRecipe(newRevision)!.PrivateGoal);
+        Assert.Equal(Approvals.Read(draftRevision)!.Scope.SearchPhrase, Approvals.Read(newRevision)!.Scope.SearchPhrase);
+        Assert.Equal(Approvals.Read(draftRevision)!.Scope.ApprovedHosts.AsEnumerable(), Approvals.Read(newRevision)!.Scope.ApprovedHosts);
+        Assert.Null(Schedules.Read(newRevision));
+        Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, newRevision, device, true));
+        Assert.Equal(409, (await Invoke(reviseDraft, "POST", "desktop", revisedBody)).Response.StatusCode);
+
+        Assert.Equal("Private exhibition goal", Approvals.ReadDraftRecipe(draftRevision)!.PrivateGoal);
+        Assert.True(Schedules.Read(draftRevision)!.Enabled);
+        Assert.True(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, draftRevision, device, true)!.Overview.CanReadDraft);
+        Assert.Equal(3, Approvals.ListRevisions().Count);
 
         RouteEndpoint Pick(string method, string path) => routes.Single(route => route.RoutePattern.RawText == path
             && route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains(method));

@@ -91,14 +91,13 @@ internal static class GoalResearchEndpoints
             { return Results.Conflict(new { error = "The research approval could not be saved safely." }); }
         }).RequireDesktopOwner();
         app.MapPost("/api/v1/workflows/goal-research/draft-approvals", (ApproveGoalResearchDraftRequest request,
-            GoalResearchApprovalStore approvals, HttpContext context) =>
-        {
-            context.Response.Headers.CacheControl = "no-store";
-            return ScheduleResponse(() => Results.Ok(approvals.ApproveDraft(
-                new(request.Scope, request.IntervalMinutes, request.ConfirmStandingScope),
-                new(GoalResearchDraftRecipe.CurrentVersion, request.PrivateGoal, request.MaximumIdeas),
-                request.ConfirmLocalDraft)));
-        }).RequireDesktopOwner();
+            GoalResearchApprovalStore approvals, HttpContext context) => SaveDraft(request, approvals, context,
+                acquireFreshScheduleLease: null)).RequireDesktopOwner();
+        // Keep revision creation distinct so that older Core versions cannot silently ignore
+        // the create-only requirement and reuse an existing schedule or phone grant.
+        app.MapPost("/api/v1/workflows/goal-research/draft-revisions", (ApproveGoalResearchDraftRequest request,
+            GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules, HttpContext context) =>
+                SaveDraft(request, approvals, context, schedules.AcquireFreshRevisionLease)).RequireDesktopOwner();
         app.MapGet("/api/v1/workflows/goal-research/approvals/{revision}", (string revision,
             GoalResearchApprovalStore approvals, HttpContext context) =>
         {
@@ -241,6 +240,16 @@ internal static class GoalResearchEndpoints
         if (!canChange && (mutation || role != PrincipalRoles.Viewer))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         return ScheduleResponse(() => handle(id, canChange));
+    }
+
+    private static IResult SaveDraft(ApproveGoalResearchDraftRequest request, GoalResearchApprovalStore approvals,
+        HttpContext context, Func<string, IDisposable>? acquireFreshScheduleLease)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return ScheduleResponse(() => Results.Ok(approvals.ApproveDraft(
+            new(request.Scope, request.IntervalMinutes, request.ConfirmStandingScope),
+            new(GoalResearchDraftRecipe.CurrentVersion, request.PrivateGoal, request.MaximumIdeas),
+            request.ConfirmLocalDraft, acquireFreshScheduleLease)));
     }
 
     private static IResult ScheduleResponse(Func<IResult> action)
