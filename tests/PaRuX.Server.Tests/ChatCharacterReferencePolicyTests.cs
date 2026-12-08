@@ -372,6 +372,47 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Add storyboard scene: Pier | At sunrise on the pier | Run to the boat.", true)]
+    [InlineData("Aggiungi una scena allo storyboard: Pier | At sunrise on the pier | Run to the boat.", true)]
+    [InlineData("How do I add storyboard scene: Pier | On the pier | Run?", false)]
+    [InlineData("Add storyboard scene: Pier | On the pier", false)]
+    [InlineData("Add storyboard scene: Pier |  | Run", false)]
+    [InlineData("Add storyboard scene: Pier | On the pier | Run | Extra", false)]
+    [InlineData("Add storyboard scene: Pier | At sunrise\nOn the pier | Run", false)]
+    public void Add_scene_in_normal_chat_requires_all_fields_and_a_pin(string input, bool accepted)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: true);
+        Assert.Equal(accepted ? ChatCharacterReferencePolicy.Story : null, route.Action);
+        Assert.Null(ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: false).Action);
+        if (!accepted) return;
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal("scene", command.Operation);
+        Assert.Equal("Pier | At sunrise on the pier | Run to the boat.", command.Text);
+    }
+
+    [Fact]
+    public void Scoped_append_only_appears_in_the_current_board_and_reopens_as_the_last_scene()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        chat.Messages.Add(Action(chat, "pin", CreateImage(), digest));
+        AddStoryRecord(chat, "story-start", "The lighthouse");
+        string pier = AddStoryRecord(chat, "story-scene", "Pier | On the pier | Run").MessageId!;
+        var before = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var append = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Boat | On the boat | Row");
+        append.CharacterStoryScopeId = Guid.NewGuid().ToString("N");
+        Assert.True(ChatCharacterReferencePolicy.MatchesRenderStoryboard(chat, before));
+
+        append.CharacterStoryScopeId = before.ScopeId;
+        Conversation reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var updated = ChatCharacterReferencePolicy.ReadStoryboard(reopened)!;
+        Assert.Equal(new[] { pier, append.MessageId }, updated.Scenes.Select(scene => scene.Id));
+        Assert.Equal(append.MessageId, updated.Scenes[1].RevisionId);
+        Assert.False(ChatCharacterReferencePolicy.MatchesRenderStoryboard(reopened, before));
+        Assert.DoesNotContain(ConversationBranching.Duplicate(reopened).Messages, ChatCharacterReferencePolicy.IsStoryTurn);
+    }
+
+    [Theory]
     [InlineData("Move storyboard scene 2 to position 1.", true)]
     [InlineData("Sposta la scena 2 dello storyboard in posizione 1", true)]
     [InlineData("Move storyboard scene 2 to position 1?", false)]

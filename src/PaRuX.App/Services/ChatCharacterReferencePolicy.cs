@@ -28,6 +28,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string StoryNarration = "story-narration";
     internal const string StoryNarrationClear = "story-narration-clear";
     internal const int MaximumScenes = 12;
+    private const int MaximumSceneTextLength = 2300;
     internal const int MaximumNewScenesPerRender = 3;
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
@@ -82,6 +83,16 @@ internal static class ChatCharacterReferencePolicy
 
     private static string? TryExplicitStoryFollowUp(string text)
     {
+        const string addEnglish = "add storyboard scene:";
+        const string addItalian = "aggiungi una scena allo storyboard:";
+        int prefixLength = text.StartsWith(addEnglish, StringComparison.OrdinalIgnoreCase) ? addEnglish.Length
+            : text.StartsWith(addItalian, StringComparison.OrdinalIgnoreCase) ? addItalian.Length : 0;
+        if (prefixLength > 0)
+        {
+            if (!IsBoundedLine(text, prefixLength + 1 + MaximumSceneTextLength)) return null;
+            string fields = text[prefixLength..].Trim();
+            return ParseScene("pending", fields) == null ? null : "scene " + fields;
+        }
         if (text.Length > 96) return null;
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
         Match removal = RemoveSceneFollowUp.Match(text);
@@ -240,6 +251,7 @@ internal static class ChatCharacterReferencePolicy
             }
             if (title == null) continue;
             if (message.CharacterReferenceAction == StoryScene && scenes.Count < MaximumScenes
+                && (message.CharacterStoryScopeId == null || (scopeId != null && message.CharacterStoryScopeId == scopeId))
                 && Guid.TryParseExact(message.MessageId, "N", out _) && ids.Add(message.MessageId!))
             {
                 Scene? scene = ParseScene(message.MessageId!, message.Content);
@@ -504,7 +516,7 @@ internal static class ChatCharacterReferencePolicy
 
     private static Scene? ParseScene(string id, string text)
     {
-        if (text.Length > 2300) return null;
+        if (text.Length > MaximumSceneTextLength) return null;
         string[] fields = text.Split('|', 4, StringSplitOptions.TrimEntries);
         return fields.Length == 3 && IsBoundedLine(fields[0], 96)
             && IsBoundedLine(fields[1], 1000) && IsBoundedLine(fields[2], 1000)

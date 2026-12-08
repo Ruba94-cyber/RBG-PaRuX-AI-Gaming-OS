@@ -1,3 +1,13 @@
+## 2026-12-08 — Add a storyboard scene from normal Chat
+
+- An exact English or Italian request with title, still prompt and motion prompt appends a scene in the
+  current conversation's pinned storyboard without starting a render. New append records are bound to
+  the storyboard scope; legacy records remain readable. A missing board, malformed request or active
+  scene job does not add a scene. The reply does not rename or replace the active board.
+- Linux Release xUnit: 238 passes, zero failures or skips, including 7 plan contracts, 8 new cases and
+  the opt-in synthetic FFmpeg/ffprobe montage. C# syntax for the changed Desktop dispatch also passed.
+  Native Windows Chat creation, persistence, refusal during render and actual media generation remain NOT RUN.
+
 ## 2026-12-08 — Reorder storyboard scenes from normal Chat
 
 - An exact English or Italian request, or `/character story move N M`, reorders the current pinned
