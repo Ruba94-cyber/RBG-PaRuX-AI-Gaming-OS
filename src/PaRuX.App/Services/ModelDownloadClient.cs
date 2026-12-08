@@ -242,9 +242,9 @@ namespace PaRuX.Services
                 "/api/v1/models/candidate-utility/compare", request, ct);
 
         public Task<CandidateMeasuredShortlistRead> ReadMeasuredShortlistAsync(
-            IReadOnlyList<CandidateUtilityComparisonRequest> challengers, CancellationToken ct) =>
+            IReadOnlyList<CandidateUtilityComparisonRequest> challengers, CancellationToken ct, bool trending = false) =>
             SendAsync<CandidateMeasuredShortlistRead>(HttpMethod.Post,
-                "/api/v1/models/candidate-utility/measured-shortlist", challengers, ct);
+                "/api/v1/models/candidate-utility/measured-shortlist" + (trending ? "?cohort=trending" : string.Empty), challengers, ct);
 
         /// <summary>Read-only status of the scoped recommendation; reading it changes nothing.</summary>
         public Task<CandidateRecommendationStatusResponse> GetCandidateRecommendationStatusAsync(CancellationToken ct) =>

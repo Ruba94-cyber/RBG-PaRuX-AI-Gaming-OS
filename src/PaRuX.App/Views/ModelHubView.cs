@@ -2292,10 +2292,12 @@ namespace PaRuX.Views
                     };
                     AutomationProperties.SetAutomationId(shortlist, "ModelHub_CandidateMeasuredShortlist_" + candidate.Key);
                     long shortlistScope = _candidateUtilityStateVersion;
+                    bool trendingShortlist = _cohortFilter == ModelCohortFilter.Trending;
                     shortlist.Click += async (_, _) =>
                     {
                         if (shortlistScope == _candidateUtilityStateVersion)
-                            await CompareCandidateUtilityAsync(candidate.Key, activeCandidates.Select(item => item.Key).ToArray());
+                            await CompareCandidateUtilityAsync(candidate.Key, activeCandidates.Select(item => item.Key).ToArray(),
+                                trendingShortlist);
                     };
                     actions.Children.Add(shortlist);
                     if (_candidatePromotable.Contains(candidate.Key) && _recommendationStatus is { CanPromote: true }
@@ -2755,7 +2757,8 @@ namespace PaRuX.Views
             };
         }
 
-        private async Task CompareCandidateUtilityAsync(string candidateKey, IReadOnlyList<string>? shortlistVisibleKeys = null)
+        private async Task CompareCandidateUtilityAsync(string candidateKey, IReadOnlyList<string>? shortlistVisibleKeys = null,
+            bool trendingShortlist = false)
         {
             if (!IsLoaded || _candidateUtilityCompareInFlight.Count > 0 || _candidateUtilityPolicyUnavailable
                 || _candidateUtilityPolicyMutationInFlight) return;
@@ -2812,7 +2815,7 @@ namespace PaRuX.Views
                     var requests = chosen.Select(item => new CandidateUtilityComparisonRequest(
                         item.CandidateKey, item.LocalFile.FileName)).ToArray();
                     CandidateMeasuredShortlistRead? review = await CandidateUtilityReadFence.ReadAsync(
-                        ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, ct),
+                        ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, ct, trendingShortlist),
                         originalScope, SelectionIsCurrent);
                     if (review is not null && SelectionIsCurrent())
                         _candidateUtilityResultMessages[candidateKey] =

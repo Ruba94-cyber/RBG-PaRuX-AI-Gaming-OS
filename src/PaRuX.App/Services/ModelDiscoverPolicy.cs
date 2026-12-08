@@ -314,6 +314,9 @@ public static class ModelDiscoverPolicy
         string reason = response.ReasonCode switch
         {
             "active_reference_unavailable" => Text(" The active model has no matching evidence.", " Il modello attivo non ha prove corrispondenti."),
+            "not_current_trending_cohort" or "trending_cohort_changed" =>
+                Text(" Refresh Trending and choose current Standard-lane candidates.",
+                    " Aggiorna Tendenze e scegli candidati Standard della ricerca corrente."),
             "installed_candidate_unavailable" or "publisher_pin_unavailable" or "comparison_identity_changed" =>
                 Text(" The installed model could not be verified.", " Non è stato possibile verificare il modello installato."),
             "comparison_scope_changed" or "comparison_environment_not_exact" =>

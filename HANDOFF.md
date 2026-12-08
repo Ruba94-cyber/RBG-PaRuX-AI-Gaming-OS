@@ -1,3 +1,8 @@
+## 2026-12-08 — Keep the measured Trending shortlist on the current Standard cohort
+
+- This commit (base `6d24e3f`) lets the desktop Trending view request an explicitly scoped, read-only comparison. Core requires every selected row to belong to the same recent, successful publisher observation, with a pinned Standard-lane file and a compatible licence. The scope is checked again after the evidence read; expired or changed cohorts return NoWinner without exposing speed rows. The ordinary manual shortlist remains unchanged. This launches no benchmark, download, activation, recommendation or promotion.
+- Linux Release xUnit: 98 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. The in-process HTTP endpoint refuses a non-current Trending selection without returning speed rows. The touched WinUI sources passed Roslyn syntax checking. Native Trending interaction and a live, comparable reference-PC cohort remain NOT RUN.
+
 ## 2026-12-08 — Disallow unattested timing in live media selection
 
 - This commit (base `b707844`) ensures the live catalogue, guided setup, maintenance and Automatic media routing do not read the filename-only timing path. The current ComfyUI optimizer records launch calibration for one workload, not evidence that two installed checkpoints ran comparable jobs. Records and diagnostics are preserved; hardware fit, declared suitability and publisher signals are unchanged. Existing explicit text-model speed comparisons are unaffected. A comparable media timing path still requires exact checkpoint bytes, runtime/launch, hardware and workload evidence.

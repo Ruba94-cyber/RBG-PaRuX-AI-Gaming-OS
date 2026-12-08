@@ -19,9 +19,9 @@ internal static class CandidateUtilityEndpoints
 
         app.MapPost("/api/v1/models/candidate-utility/measured-shortlist",
             (CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies,
-                ICandidateLaunchFenceSource fence, LocalAiProcessManager process,
+                ICandidateLaunchFenceSource fence, LocalAiProcessManager process, ModelDiscoveryService discovery,
                 HttpContext context, CancellationToken cancellationToken) => ReadMeasuredShortlistAsync(
-                    context, speedReadGate, evidence, policies, fence, () => process.GamingActive, cancellationToken));
+                    context, speedReadGate, evidence, policies, fence, discovery, () => process.GamingActive, cancellationToken));
 
         app.MapGet("/api/v1/models/candidate-utility/policy/context", async (
             CandidateUtilityPolicyCalibrationService calibration,
@@ -191,12 +191,14 @@ internal static class CandidateUtilityEndpoints
 
     private static async Task<IResult> ReadMeasuredShortlistAsync(HttpContext context, SemaphoreSlim gate,
         CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies, ICandidateLaunchFenceSource fence,
-        Func<bool> isGamingActive, CancellationToken caller)
+        ModelDiscoveryService discovery, Func<bool> isGamingActive, CancellationToken caller)
     {
         if (!IsDesktopLoopbackOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
         context.Response.Headers.CacheControl = "no-store";
         if (isGamingActive()) return GamingConflict();
-        if (context.Request.QueryString.HasValue)
+        bool trending = context.Request.QueryString.HasValue;
+        if (trending && (context.Request.Query.Count != 1 || !context.Request.Query.TryGetValue("cohort", out var cohort)
+                        || cohort.Count != 1 || !string.Equals(cohort[0], "trending", StringComparison.Ordinal)))
             return Results.BadRequest(new { error = "invalid_measured_shortlist" });
         if (!context.Request.HasJsonContentType())
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
@@ -218,7 +220,7 @@ internal static class CandidateUtilityEndpoints
             try
             {
                 result = await ReadMeasuredShortlistCoreAsync(context, evidence, policies, fence, maxRequestBytes,
-                    combined.Token).ConfigureAwait(false);
+                    trending ? () => discovery.GetCatalog() : null, combined.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!caller.IsCancellationRequested && combined.IsCancellationRequested)
             { result = Results.Ok(CandidateMeasuredShortlistResult.Refuse("shortlist_time_budget_exceeded")); }
@@ -237,7 +239,7 @@ internal static class CandidateUtilityEndpoints
 
     private static async Task<IResult> ReadMeasuredShortlistCoreAsync(HttpContext context,
         CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies, ICandidateLaunchFenceSource fence,
-        int maxRequestBytes, CancellationToken ct)
+        int maxRequestBytes, Func<ModelDiscoveryCatalog>? readTrendingCatalog, CancellationToken ct)
     {
         var selection = new List<CandidateUtilityComparisonRequest>(2);
         using (var budget = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -280,13 +282,27 @@ internal static class CandidateUtilityEndpoints
         if (!CandidateEvidenceService.ValidShortlistSelection(selection))
             return Results.BadRequest(new { error = "invalid_measured_shortlist" });
 
+        CandidateTrendingShortlist? TrendingSnapshot()
+        {
+            ct.ThrowIfCancellationRequested();
+            try { return CandidateTrendingShortlist.Capture(readTrendingCatalog!(), selection, DateTime.UtcNow); }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            { return null; }
+        }
+        CandidateTrendingShortlist? trending = readTrendingCatalog is null ? null : TrendingSnapshot();
+        if (readTrendingCatalog is not null && trending is null)
+            return Results.Ok(CandidateMeasuredShortlistResult.Refuse("not_current_trending_cohort"));
+
         CandidateUtilityPolicyDefinition? policy;
         try { policy = policies.Load().Policy; }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         { return Results.Ok(CandidateMeasuredShortlistResult.Refuse("candidate_utility_policy_unavailable")); }
         bool PolicyStillCurrent() => policy is not null && policies.Load().Policy is { } current && SamePolicy(policy, current);
-        return Results.Ok(await evidence.ReadMeasuredShortlistAsync(policy, selection, fence, ct,
-            PolicyStillCurrent).ConfigureAwait(false));
+        CandidateMeasuredShortlistResult result = await evidence.ReadMeasuredShortlistAsync(policy, selection, fence, ct,
+            PolicyStillCurrent).ConfigureAwait(false);
+        if (trending is not null && !trending.SameAs(TrendingSnapshot()))
+            result = CandidateMeasuredShortlistResult.Refuse("trending_cohort_changed");
+        return Results.Ok(result);
     }
 
     private static async Task<IResult> ReadVerifiedSpeedAsync(HttpContext context, SemaphoreSlim gate,

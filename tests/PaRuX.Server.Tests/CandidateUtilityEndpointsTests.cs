@@ -123,6 +123,24 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
     }
 
     [Fact]
+    public async Task Trending_shortlist_rejects_an_unobserved_selection_without_starting_a_comparison()
+    {
+        const string route = "/api/v1/models/candidate-utility/measured-shortlist";
+        using HttpClient client = AuthorizedClient();
+        var pick = new CandidateUtilityComparisonRequest(new string('f', 64), "unobserved.gguf");
+        using HttpResponseMessage unknown = await client.PostAsJsonAsync(route + "?cohort=popular", new[] { pick });
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+
+        using HttpResponseMessage scoped = await client.PostAsJsonAsync(route + "?cohort=trending", new[] { pick });
+        Assert.Equal(HttpStatusCode.OK, scoped.StatusCode);
+        Assert.Equal("no-store", scoped.Headers.CacheControl?.ToString());
+        using JsonDocument payload = JsonDocument.Parse(await scoped.Content.ReadAsStringAsync());
+        Assert.Equal("NoWinner", payload.RootElement.GetProperty("disposition").GetString());
+        Assert.Equal("not_current_trending_cohort", payload.RootElement.GetProperty("reasonCode").GetString());
+        Assert.Empty(payload.RootElement.GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Compare_returns_no_winner_if_calibration_runtime_scope_changes_during_comparison()
     {
         using HttpClient client = AuthorizedClient();

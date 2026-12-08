@@ -1,0 +1,45 @@
+using PaRuX.Contracts;
+
+namespace PaRuX.Server;
+
+/// <summary>A read-only witness that an explicitly selected cohort belongs to the current
+/// Standard-lane Trending observation. This is discovery provenance, not measured evidence.</summary>
+internal sealed record CandidateTrendingWitness(string Key, string Repository, string Revision, string Path,
+    string Sha256, long SizeBytes, string Licence);
+internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnlyList<CandidateTrendingWitness> Rows)
+{
+    internal static CandidateTrendingShortlist? Capture(ModelDiscoveryCatalog catalog,
+        IReadOnlyList<CandidateUtilityComparisonRequest> selection, DateTime nowUtc)
+    {
+        if (catalog.LastErrorCode is not null || nowUtc.Kind != DateTimeKind.Utc ||
+            catalog.LastSuccessUtc is not { Kind: DateTimeKind.Utc } batch ||
+            batch > nowUtc || nowUtc - batch > TimeSpan.FromHours(24) ||
+            !CandidateEvidenceService.ValidShortlistSelection(selection))
+            return null;
+
+        var rows = new List<CandidateTrendingWitness>(selection.Count);
+        foreach (CandidateUtilityComparisonRequest request in selection)
+        {
+            ModelDiscoveryCandidate[] matches = catalog.Candidates
+                .Where(c => string.Equals(c.Key, request.CandidateKey, StringComparison.Ordinal)).Take(2).ToArray();
+            if (matches.Length != 1) return null;
+            ModelDiscoveryCandidate c = matches[0];
+            if (c is not { Provider: "huggingface", ProviderAdapterVersion: 1, Disposition: "active", Lifecycle: "Candidate",
+                    DeclaredSizeBytes: > 0 } ||
+                ModelDiscoveryObservation.CandidateMetadataUtc(catalog, c, nowUtc) != batch ||
+                c.IgnoredUtc is not null || c.DiscoveryCohorts?.Contains("trending", StringComparer.Ordinal) != true ||
+                !ModelDiscoveryIdentity.IsSafeRepoId(c.RepoId) || !ModelDiscoveryIdentity.IsSafeRepoFilePath(c.RepoFilePath) ||
+                !string.Equals(c.RepoFilePath.Split('/')[^1], request.ManagedFileName, StringComparison.Ordinal) ||
+                !ModelRevisionIdentity.IsValid(c.Revision) ||
+                ModelDiscoveryIdentity.NormalizeSha256(c.DeclaredSha256) is not { } sha ||
+                ModelLaneClassifier.Assign(c.RepoId, request.ManagedFileName, c.DeclaredTags).Lane != ModelLaneClassifier.Standard ||
+                ModelLicenseReviewRules.RequiresReview(c.DeclaredLicense, metadataRetrieved: true))
+                return null;
+            rows.Add(new(c.Key, c.RepoId, c.Revision, c.RepoFilePath, sha, c.DeclaredSizeBytes.GetValueOrDefault(), c.DeclaredLicense!));
+        }
+        return new(batch, rows);
+    }
+
+    internal bool SameAs(CandidateTrendingShortlist? other) =>
+        other is not null && ObservedUtc == other.ObservedUtc && Rows.SequenceEqual(other.Rows);
+}
