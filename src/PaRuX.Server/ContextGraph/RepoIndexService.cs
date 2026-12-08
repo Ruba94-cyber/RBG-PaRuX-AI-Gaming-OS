@@ -278,6 +278,22 @@ public sealed class RepoIndexService
         Func<string, string?> expectedHash)
         => ReindexFilesCore(repoRoot, relativePaths, removedRelativePaths, cancellationToken, expectedHash);
 
+    // Parser-only refresh of unchanged bytes. No legacy replacement or topology
+    // reconciliation: those paths may delete relations created by the graph owner.
+    internal void AppendVerifiedDeclarations(string repoRoot, IEnumerable<string> relativePaths,
+        CancellationToken ct, Func<string, string?> expectedHash)
+    {
+        string root = Path.GetFullPath(repoRoot);
+        foreach (string relative in relativePaths)
+        {
+            ct.ThrowIfCancellationRequested();
+            string hash = expectedHash(relative) ?? throw SnapshotChanged();
+            if (IndexFileInternal(repoRoot, root, relative, null, out _, ct, hash, appendDeclarationsOnly: true) is null)
+                throw SnapshotChanged();
+            AfterFileProjectedForTest?.Invoke(relative);
+        }
+    }
+
     private void ReindexFilesCore(string repoRoot, IEnumerable<string> relativePaths,
         IEnumerable<string>? removedRelativePaths, CancellationToken cancellationToken,
         Func<string, string?>? expectedHash)
@@ -473,7 +489,7 @@ public sealed class RepoIndexService
         string relativePath,
         FileHistoryEvidence? history,
         out int symbolCount,
-        CancellationToken ct = default, string? expectedHash = null)
+        CancellationToken ct = default, string? expectedHash = null, bool appendDeclarationsOnly = false)
     {
         ct.ThrowIfCancellationRequested();
         symbolCount = 0;
@@ -522,7 +538,8 @@ public sealed class RepoIndexService
             throw SnapshotChanged();
         ct.ThrowIfCancellationRequested();
         lines = DecodeLines(content);
-        return ProjectFileContent(repoRoot, relativePath, fullPath, content, lines, history, out symbolCount, ct);
+        return ProjectFileContent(repoRoot, relativePath, fullPath, content, lines, history, out symbolCount, ct,
+            appendDeclarationsOnly: appendDeclarationsOnly);
     }
 
     private static IOException SnapshotChanged() =>
@@ -530,7 +547,7 @@ public sealed class RepoIndexService
 
     private IndexedFile ProjectFileContent(string repoRoot, string relativePath, string fullPath, byte[] content,
         string[] lines, FileHistoryEvidence? history, out int symbolCount, CancellationToken ct = default,
-        int maxSymbols = int.MaxValue)
+        int maxSymbols = int.MaxValue, bool appendDeclarationsOnly = false)
     {
         ct.ThrowIfCancellationRequested();
         symbolCount = 0;
@@ -572,6 +589,12 @@ public sealed class RepoIndexService
                 Source = SymbolSource(repoRoot, relativePath)
             });
             symbolCount++;
+        }
+
+        if (appendDeclarationsOnly)
+        {
+            string fileId = _graph.AppendUnchangedSourceDeclarations(FileSource(repoRoot, relativePath), requests, contentHash, ct);
+            return new IndexedFile(relativePath, fullPath, fileId);
         }
 
         ContextGraphStore.TopologyInputs topologyInputs = BuildTopologyInputs(relativePath, lines);

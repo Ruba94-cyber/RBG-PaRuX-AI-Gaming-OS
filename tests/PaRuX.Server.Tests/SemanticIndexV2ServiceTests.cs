@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Server.ContextGraph;
 using Xunit;
@@ -72,6 +73,193 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         Assert.Equal(1, sync.ChangedFiles);
         Assert.Contains(index.SearchContext(_repoOne, "new name").RelevantSymbols, value => value.Contains("NewName"));
         Assert.DoesNotContain(index.SearchContext(_repoOne, "old name").RelevantSymbols, value => value.Contains("OldName"));
+    }
+
+    [Fact]
+    public void Missing_parser_witness_projects_unchanged_CSharp_without_reprojecting_other_languages()
+    {
+        Write(_repoOne, "src/Widget.cs", "public class Widget { public int Gauge { get; set; } }");
+        Write(_repoOne, "src/helpers.py", "def retained_helper(): pass");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "repo", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "repo" } };
+        service.Sync(request);
+        string fileId = Assert.Single(graph.ListEntities("file"), file => file.Name == "src/Widget.cs").Id;
+        string symbolId = Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "Widget").Id;
+        Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "Gauge").Id));
+        var user = graph.CreateEntity(new CreateContextEntityRequest { EntityType = "note", Name = "Fixture owner note", Source = "owner" });
+        var fileLink = graph.CreateRelation(new CreateContextRelationRequest
+        {
+            FromEntityId = fileId, ToEntityId = user.Id, RelationType = "DEPENDS_ON", Source = "owner"
+        });
+        var symbolLink = graph.CreateRelation(new CreateContextRelationRequest
+        {
+            FromEntityId = user.Id, ToEntityId = symbolId, RelationType = "USES", Source = "owner"
+        });
+        ExecuteSemanticSql("DROP TABLE semantic_csharp_projection;");
+
+        var projected = new List<string>();
+        index.AfterFileProjectedForTest = projected.Add;
+        var reopened = new SemanticIndexV2Service(_stateDir, index);
+        SemanticRepositorySyncResult migrated = Assert.Single(reopened.Sync(request).Repositories);
+
+        Assert.False(migrated.FullRebuild);
+        Assert.Equal(0, migrated.ChangedFiles);
+        Assert.Equal(new[] { "src/Widget.cs" }, projected);
+        Assert.Contains(graph.ListEntities("symbol"), symbol => symbol.Name == "Gauge");
+        Assert.Equal(fileId, Assert.Single(graph.ListEntities("file"), file => file.Name == "src/Widget.cs").Id);
+        Assert.Equal(symbolId, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "Widget").Id);
+        Assert.Contains(graph.GetNeighborhood(user.Id)!.IncomingRelations, link => link.Id == fileLink.Id);
+        Assert.Contains(graph.GetNeighborhood(user.Id)!.OutgoingRelations, link => link.Id == symbolLink.Id);
+        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_csharp_projection;"));
+        projected.Clear();
+        reopened.Sync(request);
+        Assert.Empty(projected);
+
+        // A prior binary can replace a projection and write an ordinary sync
+        // timestamp, but cannot update this build's parser witness.
+        ExecuteSemanticSql("UPDATE semantic_repositories SET last_synced_utc='2000-01-01T00:00:00.0000000Z';");
+        reopened.Sync(request);
+        Assert.Equal(new[] { "src/Widget.cs" }, projected);
+    }
+
+    [Fact]
+    public void Interrupted_parser_refresh_keeps_pending_paths_without_crossing_the_rebuild_threshold()
+    {
+        for (int i = 0; i < SemanticIndexV2Service.FullRebuildMinimumFiles; i++)
+            Write(_repoOne, $"src/Widget{i}.cs", $"class Widget{i} {{ public int Gauge {{ get; set; }} }}");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "repo", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "repo" } };
+        service.Sync(request);
+        CheckLegacyRefresh();
+
+        using var stop = new CancellationTokenSource();
+        index.AfterFileProjectedForTest = _ => stop.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => service.Sync(request, stop.Token));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_csharp_projection;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_pending;")); // Append-only retry is idempotent.
+
+        index.AfterFileProjectedForTest = null;
+        var reopened = new SemanticIndexV2Service(_stateDir, index);
+        SemanticRepositorySyncResult migrated = Assert.Single(reopened.Sync(request).Repositories);
+        Assert.False(migrated.FullRebuild);
+        Assert.Equal(0, migrated.ChangedFiles);
+        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_csharp_projection;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_pending;"));
+
+        // Genuine edits still use the existing full-rebuild threshold.
+        CheckLegacyRefresh();
+        reopened.FullRebuildChangeRatio = 0.001;
+        Write(_repoOne, "src/Widget0.cs", "class Widget0 { public int RealEdit { get; set; } }");
+        SemanticRepositorySyncResult changed = Assert.Single(reopened.Sync(request).Repositories);
+        Assert.True(changed.FullRebuild);
+        Assert.Equal(1, changed.ChangedFiles);
+
+        void CheckLegacyRefresh() => ExecuteSemanticSql("DELETE FROM semantic_csharp_projection;");
+    }
+
+    [Fact]
+    public void Same_size_after_scan_change_during_parser_refresh_cannot_commit_its_witness()
+    {
+        const string relative = "src/Widget.cs";
+        const string source = "public class Widget { public int Gauge { get; set; } }";
+        Write(_repoOne, relative, source);
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "repo", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "repo" } };
+        service.Sync(request);
+        ExecuteSemanticSql("DELETE FROM semantic_csharp_projection;");
+        string path = Path.Combine(_repoOne, "src", "Widget.cs");
+        DateTime priorWriteTime = File.GetLastWriteTimeUtc(path);
+        var racing = new SemanticIndexV2Service(_stateDir, index)
+        {
+            BeforePublishForTests = () =>
+            {
+                Write(_repoOne, relative, source.Replace("Gauge", "Moved", StringComparison.Ordinal));
+                File.SetLastWriteTimeUtc(path, priorWriteTime);
+            }
+        };
+        Assert.ThrowsAny<IOException>(() => racing.Sync(request));
+        Assert.Contains(graph.ListEntities("symbol"), symbol => symbol.Name == "Gauge");
+        Assert.DoesNotContain(graph.ListEntities("symbol"), symbol => symbol.Name == "Moved");
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_csharp_projection;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_pending;"));
+
+        Assert.False(Assert.Single(service.Sync(request).Repositories).FullRebuild);
+        Assert.DoesNotContain(graph.ListEntities("symbol"), symbol => symbol.Name == "Gauge");
+        Assert.Contains(graph.ListEntities("symbol"), symbol => symbol.Name == "Moved");
+        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_csharp_projection;"));
+    }
+
+    [Fact]
+    public void Ambiguous_existing_same_source_symbol_keeps_graph_and_blocks_parser_witness()
+    {
+        Write(_repoOne, "src/Widget.cs", "public class Widget { public int Gauge { get; set; } }");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "repo", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "repo" } };
+        service.Sync(request);
+        ContextEntityDto symbol = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Widget");
+        ContextEntityDto ambiguous = graph.CreateEntity(new CreateContextEntityRequest
+        {
+            EntityType = symbol.EntityType, Name = symbol.Name, Source = symbol.Source, MetadataJson = symbol.MetadataJson
+        });
+
+        Assert.Throws<InvalidDataException>(() => service.Sync(request));
+        Assert.NotNull(graph.GetEntity(symbol.Id));
+        Assert.NotNull(graph.GetEntity(ambiguous.Id));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_csharp_projection;"));
+    }
+
+    [Fact]
+    public void Cancellation_before_append_commit_rolls_back_new_symbol_and_containment()
+    {
+        Write(_repoOne, "src/Widget.cs", "public class Widget { public int Gauge { get; set; } }");
+        using var stop = new CancellationTokenSource();
+        bool interrupt = false;
+        ContextGraphStore graph = new(_stateDir)
+        {
+            BeforeFileProjectionCommitForTests = _ => { if (interrupt) stop.Cancel(); }
+        };
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "repo", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "repo" } };
+        service.Sync(request);
+        string fileId = Assert.Single(graph.ListEntities("file")).Id;
+        Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Gauge").Id));
+
+        interrupt = true;
+        Assert.ThrowsAny<OperationCanceledException>(() => service.Sync(request, stop.Token));
+        Assert.DoesNotContain(graph.ListEntities("symbol"), item => item.Name == "Gauge");
+        Assert.Single(graph.GetNeighborhood(fileId)!.OutgoingRelations, relation => relation.RelationType == "CONTAINS");
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_csharp_projection;"));
+
+        interrupt = false;
+        Assert.False(Assert.Single(service.Sync(request).Repositories).FullRebuild);
+        Assert.Contains(graph.ListEntities("symbol"), item => item.Name == "Gauge");
+        Assert.Equal(2, graph.GetNeighborhood(fileId)!.OutgoingRelations.Count(relation => relation.RelationType == "CONTAINS"));
+    }
+
+    private object? ExecuteSemanticSql(string sql)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(_stateDir, "semantic-index-v2.db"), Pooling = false
+        }.ToString());
+        connection.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
     }
 
     [Fact]

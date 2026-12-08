@@ -369,6 +369,165 @@ VALUES ($id, $from, 'CONTAINS', $to, NULL, $source, $created);";
         return entities;
     }
 
+    /// <summary>Extends a witnessed-by-bytes legacy projection without replacing identities.
+    /// No existing entity, relation, or topology row is changed. Ambiguous continuity fails closed.</summary>
+    internal string AppendUnchangedSourceDeclarations(string source,
+        IReadOnlyList<CreateContextEntityRequest> requests, string contentHash, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        if (IsIsolatedRepoStage || requests.Count == 0 || requests[0].EntityType != "file"
+            || requests.Any(request => request.Source != source)
+            || ReadFileHash(requests[0].MetadataJson) != contentHash)
+            throw UndeterminedProjection();
+
+        var missing = new Dictionary<(string Name, string Signature, int Line), CreateContextEntityRequest>();
+        foreach (CreateContextEntityRequest request in requests.Skip(1))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (request.EntityType != "symbol" || !missing.TryAdd(
+                DeclarationKey(request.Name, request.MetadataJson, requests[0].Name), request))
+                throw UndeterminedProjection();
+        }
+
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            using SqliteConnection connection = Open();
+            using SqliteTransaction transaction = connection.BeginTransaction();
+            RefuseWitnessedLegacyFileMutation(connection, transaction, source, ct);
+            string? fileId = null;
+            var retainedSymbols = new HashSet<string>(StringComparer.Ordinal);
+            using (SqliteCommand read = connection.CreateCommand())
+            {
+                read.Transaction = transaction;
+                read.CommandText = @"SELECT id,entity_type,name,metadata_json FROM context_entities
+WHERE source=$source;";
+                read.Parameters.AddWithValue("$source", source);
+                using SqliteDataReader reader = read.ExecuteReader();
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string id = reader.GetString(0);
+                    string name = reader.GetString(2);
+                    string? metadata = reader.IsDBNull(3) ? null : reader.GetString(3);
+                    switch (reader.GetString(1))
+                    {
+                        case "file":
+                            if (fileId is not null || name != requests[0].Name
+                                || !string.Equals(ReadFileHash(metadata), contentHash, StringComparison.OrdinalIgnoreCase))
+                                throw UndeterminedProjection();
+                            fileId = id;
+                            break;
+                        case "symbol":
+                            if (!missing.Remove(DeclarationKey(name, metadata, requests[0].Name))
+                                || !retainedSymbols.Add(id))
+                                throw UndeterminedProjection();
+                            break;
+                        default:
+                            throw UndeterminedProjection();
+                    }
+                }
+            }
+
+            // Require existing repository-owned topology and containment witnesses.
+            // Never adopt arbitrary same-source rows or repair ambiguous historic links.
+            if (fileId is null) throw UndeterminedProjection();
+            using (SqliteCommand topology = connection.CreateCommand())
+            {
+                topology.Transaction = transaction;
+                topology.CommandText = "SELECT entity_id FROM repo_topology_inputs WHERE source=$source;";
+                topology.Parameters.AddWithValue("$source", source);
+                if (topology.ExecuteScalar() as string != fileId) throw UndeterminedProjection();
+            }
+            using (SqliteCommand owned = connection.CreateCommand())
+            {
+                owned.Transaction = transaction;
+                owned.CommandText = @"SELECT to_entity_id FROM context_relations
+WHERE from_entity_id=$file AND source=$source AND relation_type='CONTAINS';";
+                owned.Parameters.AddWithValue("$file", fileId);
+                owned.Parameters.AddWithValue("$source", source);
+                using SqliteDataReader reader = owned.ExecuteReader();
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!retainedSymbols.Remove(reader.GetString(0))) throw UndeterminedProjection();
+                }
+            }
+            if (retainedSymbols.Count != 0) throw UndeterminedProjection();
+
+            if (missing.Count > 0)
+            {
+                using SqliteCommand insert = connection.CreateCommand();
+                insert.Transaction = transaction;
+                insert.CommandText = @"INSERT INTO context_entities
+(id,entity_type,name,metadata_json,source,created_utc,updated_utc)
+VALUES($symbol,'symbol',$name,$metadata,$source,$now,$now);
+INSERT INTO context_relations
+(id,from_entity_id,relation_type,to_entity_id,metadata_json,source,created_utc)
+VALUES($edge,$file,'CONTAINS',$symbol,NULL,$source,$now);";
+                var symbol = insert.Parameters.Add("$symbol", SqliteType.Text);
+                var edge = insert.Parameters.Add("$edge", SqliteType.Text);
+                var name = insert.Parameters.Add("$name", SqliteType.Text);
+                var metadata = insert.Parameters.Add("$metadata", SqliteType.Text);
+                insert.Parameters.AddWithValue("$source", source);
+                insert.Parameters.AddWithValue("$file", fileId);
+                insert.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
+                foreach (CreateContextEntityRequest request in missing.Values)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    symbol.Value = Guid.NewGuid().ToString("N");
+                    edge.Value = Guid.NewGuid().ToString("N");
+                    name.Value = request.Name;
+                    metadata.Value = request.MetadataJson!;
+                    insert.ExecuteNonQuery();
+                }
+                BeforeFileProjectionCommitForTests?.Invoke(source);
+            }
+            ct.ThrowIfCancellationRequested();
+            transaction.Commit();
+            return fileId;
+        }
+
+        static string? ReadFileHash(string? metadata)
+        {
+            using var document = ReadProjectionMetadata(metadata);
+            return document.RootElement.TryGetProperty("contentHash", out var hash)
+                && hash.ValueKind == System.Text.Json.JsonValueKind.String ? hash.GetString() : null;
+        }
+
+        static (string Name, string Signature, int Line) DeclarationKey(string name, string? metadata, string path)
+        {
+            using var document = ReadProjectionMetadata(metadata);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("relativePath", out var relative)
+                || relative.ValueKind != System.Text.Json.JsonValueKind.String || relative.GetString() != path
+                || !root.TryGetProperty("signature", out var signature)
+                || signature.ValueKind != System.Text.Json.JsonValueKind.String || string.IsNullOrEmpty(signature.GetString())
+                || !root.TryGetProperty("line", out var line) || line.ValueKind != System.Text.Json.JsonValueKind.Number
+                || !line.TryGetInt32(out int number) || number < 1)
+                throw UndeterminedProjection();
+            return (name, signature.GetString()!, number);
+        }
+
+        static System.Text.Json.JsonDocument ReadProjectionMetadata(string? metadata)
+        {
+            if (metadata is null) throw UndeterminedProjection();
+            try
+            {
+                var document = System.Text.Json.JsonDocument.Parse(metadata,
+                    new System.Text.Json.JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+                if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object) return document;
+                document.Dispose();
+                throw UndeterminedProjection();
+            }
+            catch (System.Text.Json.JsonException) { throw UndeterminedProjection(); }
+        }
+
+        static InvalidDataException UndeterminedProjection() =>
+            new("The existing repository projection cannot be safely extended in place.");
+    }
+
     private void RecordStageMembership(SqliteConnection connection, SqliteTransaction transaction,
         string kind, string id, string source, string? from = null, string? to = null)
     {

@@ -54,6 +54,8 @@ public sealed partial class SemanticIndexV2Service
     /// </summary>
     internal double FullRebuildChangeRatio { get; set; } = 0.40;
     internal const int FullRebuildMinimumFiles = 200;
+    // Increment whenever the C# declaration projection changes without a source-byte change.
+    private const int CSharpProjectionEpoch = 1;
     private static readonly HashSet<string> ExcludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "bin", "obj", "node_modules", ".parux-agents", ".vs", "packages", "dist", "build"
@@ -91,7 +93,8 @@ public sealed partial class SemanticIndexV2Service
     {
         lock (Gate)
         {
-            if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files")) return;
+            if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files",
+                "semantic_pending", "semantic_csharp_projection")) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
 PRAGMA journal_mode=WAL;
@@ -111,6 +114,12 @@ CREATE TABLE IF NOT EXISTS semantic_files (
     PRIMARY KEY(alias, relative_path)
 );
 CREATE INDEX IF NOT EXISTS ix_semantic_files_alias ON semantic_files(alias);
+CREATE TABLE IF NOT EXISTS semantic_csharp_projection (
+    alias TEXT PRIMARY KEY COLLATE NOCASE,
+    repository_root TEXT NOT NULL,
+    synced_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS semantic_pending (
     alias TEXT NOT NULL COLLATE NOCASE,
     relative_path TEXT NOT NULL,
@@ -198,7 +207,7 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
             {
                 _index.RemoveRepositoryIndex(existing.RepositoryRoot);
                 using SqliteCommand clear = connection.CreateCommand();
-                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias;";
+                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias;";
                 clear.Parameters.AddWithValue("$alias", alias);
                 clear.ExecuteNonQuery();
             }
@@ -237,7 +246,7 @@ ON CONFLICT(alias) DO UPDATE SET
             using (SqliteCommand files = connection.CreateCommand())
             {
                 files.Transaction = transaction;
-                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias;";
+                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias;";
                 files.Parameters.AddWithValue("$alias", normalized);
                 files.ExecuteNonQuery();
             }
@@ -328,7 +337,7 @@ ON CONFLICT(alias) DO UPDATE SET
         string root = NormalizeRoot(repository.RepositoryRoot);
         Dictionary<string, FileFingerprint> previous;
         HashSet<string> pending;
-        bool hasCompletedSync;
+        bool hasCompletedSync, csharpProjectionCurrent;
         lock (snapshot.Lease.Scope)
         lock (Gate)
         {
@@ -342,7 +351,9 @@ ON CONFLICT(alias) DO UPDATE SET
             using SqliteCommand marker = connection.CreateCommand();
             marker.CommandText = "SELECT last_synced_utc FROM semantic_repositories WHERE alias=$alias;";
             marker.Parameters.AddWithValue("$alias", repository.Alias);
-            hasCompletedSync = marker.ExecuteScalar() is string;
+            string? lastSync = marker.ExecuteScalar() as string;
+            hasCompletedSync = lastSync is not null;
+            csharpProjectionCurrent = HasCurrentCSharpProjection(connection, repository.Alias, root, lastSync);
         }
 
         var current = new Dictionary<string, FileFingerprint>(StringComparer.OrdinalIgnoreCase);
@@ -361,7 +372,7 @@ ON CONFLICT(alias) DO UPDATE SET
             }
 
             bool metadataSame = old.LengthBytes == info.Length && old.LastWriteTicks == info.LastWriteTimeUtc.Ticks;
-            if (metadataSame && !verifyAllHashes)
+            if (metadataSame && !verifyAllHashes && (csharpProjectionCurrent || !IsCSharp(relative)))
             {
                 current[relative] = old;
                 unchanged++;
@@ -382,14 +393,20 @@ ON CONFLICT(alias) DO UPDATE SET
             .Concat(pending.Where(path => !current.ContainsKey(path)))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        bool BytesChanged(KeyValuePair<string, FileFingerprint> pair) =>
+            !previous.TryGetValue(pair.Key, out FileFingerprint? old)
+            || !string.Equals(old.Sha256, pair.Value.Sha256, StringComparison.OrdinalIgnoreCase);
         List<string> graphChangedPaths = current
-            .Where(pair => pending.Contains(pair.Key)
-                || !previous.TryGetValue(pair.Key, out FileFingerprint? old)
-                || !string.Equals(old.Sha256, pair.Value.Sha256, StringComparison.OrdinalIgnoreCase))
+            .Where(pair => pending.Contains(pair.Key) || BytesChanged(pair))
             .Select(pair => pair.Key)
             .Concat(graphRemoved)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        string? ExpectedHash(string path) => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null;
+        // Interrupted append-only work is itself idempotent and does not enter
+        // the replacement journal; an absent epoch witness retries it safely.
+        string[] csharpRefresh = csharpProjectionCurrent ? Array.Empty<string>() : current
+            .Where(pair => IsCSharp(pair.Key) && !pending.Contains(pair.Key) && !BytesChanged(pair))
+            .Select(pair => pair.Key).ToArray();
         List<string> manifestUpserts = current
             .Where(pair => !previous.TryGetValue(pair.Key, out FileFingerprint? old)
                 || !Equals(old, pair.Value))
@@ -428,11 +445,13 @@ ON CONFLICT(alias) DO UPDATE SET
                 // may disagree, and a crash/cancel must not let a later hash comparison hide that.
                 RecordPending(repository.Alias, graphChangedPaths);
                 _index.ReindexVerifiedFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved,
-                    cancellationToken, path => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null);
+                    cancellationToken, ExpectedHash);
             }
 
+            if (!full && csharpRefresh.Length > 0)
+                _index.AppendVerifiedDeclarations(root, csharpRefresh, cancellationToken, ExpectedHash);
             synced = DateTime.UtcNow;
-            PersistManifest(repository.Alias, current, manifestUpserts, removed, synced, full, cancellationToken);
+            PersistManifest(repository.Alias, root, current, manifestUpserts, removed, synced, full, cancellationToken);
         }
         return new SemanticRepositorySyncResult
         {
@@ -447,6 +466,26 @@ ON CONFLICT(alias) DO UPDATE SET
             FullRebuild = full,
             SyncedUtc = synced
         };
+    }
+
+    private static bool IsCSharp(string path) =>
+        string.Equals(Path.GetExtension(path), ".cs", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasCurrentCSharpProjection(SqliteConnection connection, string alias, string root, string? lastSync)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT repository_root,synced_utc,epoch FROM semantic_csharp_projection WHERE alias=$alias;";
+        command.Parameters.AddWithValue("$alias", alias);
+        using SqliteDataReader reader = command.ExecuteReader();
+        if (!reader.Read() || !string.Equals(reader.GetString(0), root, StringComparison.Ordinal))
+            return false;
+        long epoch = reader.GetInt64(2);
+        if (epoch > CSharpProjectionEpoch)
+            throw new InvalidDataException("The C# projection was written by a newer PaRuX version.");
+        // Older binaries update the manifest's sync timestamp but cannot update this
+        // witness. Their next upgrade must not trust the previous parser's projection.
+        return epoch == CSharpProjectionEpoch && lastSync is not null
+            && string.Equals(reader.GetString(1), lastSync, StringComparison.Ordinal);
     }
 
     private static HashSet<string> ReadPending(SqliteConnection connection, string alias)
@@ -496,7 +535,7 @@ ON CONFLICT(alias) DO UPDATE SET
     }
 
     private void PersistManifest(
-        string alias,
+        string alias, string root,
         Dictionary<string, FileFingerprint> current,
         IReadOnlyCollection<string> upserts,
         IReadOnlyCollection<string> removed,
@@ -568,6 +607,21 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
                 update.Parameters.AddWithValue("$synced", synced.ToString("O"));
                 update.Parameters.AddWithValue("$alias", alias);
                 update.ExecuteNonQuery();
+            }
+            // The legacy full rebuild is not a fingerprint-verified publication.
+            // A later explicit incremental sync witnesses the new C# epoch.
+            if (!full)
+            using (SqliteCommand witness = connection.CreateCommand())
+            {
+                witness.Transaction = transaction;
+                witness.CommandText = @"INSERT INTO semantic_csharp_projection(alias,repository_root,synced_utc,epoch)
+VALUES($alias,$root,$synced,$epoch)
+ON CONFLICT(alias) DO UPDATE SET repository_root=excluded.repository_root,synced_utc=excluded.synced_utc,epoch=excluded.epoch;";
+                witness.Parameters.AddWithValue("$alias", alias);
+                witness.Parameters.AddWithValue("$root", root);
+                witness.Parameters.AddWithValue("$synced", synced.ToString("O"));
+                witness.Parameters.AddWithValue("$epoch", CSharpProjectionEpoch);
+                witness.ExecuteNonQuery();
             }
             // Leave the earlier pending journal/full-rebuild marker intact on rollback.
             cancellationToken.ThrowIfCancellationRequested();

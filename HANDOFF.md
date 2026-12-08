@@ -1,3 +1,8 @@
+## 2026-12-08 — Refresh unchanged C# declarations without replacing existing graph records
+
+- This commit (base `32b2e87`) adds a parser-version witness and an append-only refresh for unchanged C# bytes. It verifies the source hash and the existing owned projection, retains existing file/symbol and user-relation identities, adds only missing declarations, and refuses ambiguous ownership or incompatible old symbols rather than rewriting the graph. Cancellation rolls back an unfinished file transaction and an incomplete refresh does not attest the repository. Ordinary changed-file update and full rebuild behavior remain separate.
+- Linux Release xUnit after correcting the append-only call path: 83 passed, 0 failed, 0 skipped. The 50,000-file synthetic Linux benchmark passed again across five languages: initial 59.413 s, first incremental with witness work 3.198 s (50 added, 50 removed, 500 edited), no-op 0.377 s, seeded precision@1 and @5 both 25/25, peak working set 1,596,116,992 bytes. These are not measurements of native Windows, real repositories, embeddings or multi-language AST/LSP; those remain NOT RUN.
+
 ## 2026-12-08 — Record authenticated Corporate role changes without raw identifiers
 
 - This commit (base `a40adc0`) emits a semantic role transition only after the authenticated desktop owner successfully saves a changed role. The event names the owner role, a pseudonymous target and the validated previous/new roles. Denials, unchanged grants and persistence failures do not produce a successful transition event. Existing audit entries remain unchanged; audit append is best-effort, not an atomic part of role persistence, and does not add new user administration.
