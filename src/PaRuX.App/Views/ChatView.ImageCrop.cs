@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
@@ -74,7 +75,7 @@ public sealed partial class ChatView
             var canvas = new Canvas { Width = previewWidth, Height = previewHeight };
             canvas.Children.Add(new Image { Width = previewWidth, Height = previewHeight, Source = bitmap, Stretch = Stretch.Fill });
             AutomationProperties.SetAutomationId(canvas, "Chat_ImageCrop_Surface");
-            AutomationProperties.SetName(canvas, T("Drag a crop rectangle", "Traccia un rettangolo di ritaglio"));
+            AutomationProperties.SetName(canvas, T("Drag to select part of the image", "Trascina per selezionare una parte dell’immagine"));
             var border = new Rectangle
             {
                 Stroke = new SolidColorBrush(Microsoft.UI.Colors.Orange), StrokeThickness = 2,
@@ -85,10 +86,20 @@ public sealed partial class ChatView
                 Stroke = new SolidColorBrush(Microsoft.UI.Colors.Orange), StrokeThickness = 2,
                 IsHitTestVisible = false, Visibility = Visibility.Collapsed
             };
+            var lassoBorder = new Polygon
+            {
+                Points = new PointCollection(), Stretch = Stretch.None, FillRule = FillRule.EvenOdd,
+                Stroke = new SolidColorBrush(Microsoft.UI.Colors.Orange), StrokeThickness = 2,
+                IsHitTestVisible = false, Visibility = Visibility.Collapsed
+            };
             canvas.Children.Add(border);
             canvas.Children.Add(ovalBorder);
+            canvas.Children.Add(lassoBorder);
+            var lassoFill = new SolidColorBrush(Microsoft.UI.Colors.Orange) { Opacity = 0.18 };
             var oval = new CheckBox { Content = T("Oval selection (AI edit only)", "Selezione ovale (solo modifica IA)") };
             AutomationProperties.SetAutomationId(oval, "Chat_ImageCrop_Oval");
+            var lasso = new CheckBox { Content = T("Freehand lasso (AI edit only)", "Lazo a mano libera (solo modifica IA)") };
+            AutomationProperties.SetAutomationId(lasso, "Chat_ImageCrop_Lasso");
             var info = new TextBlock
             {
                 Text = T("Drag to choose a region. A new copy stays in this chat; the original is untouched.",
@@ -110,7 +121,10 @@ public sealed partial class ChatView
             content.Children.Add(new Viewbox { MaxWidth = previewWidth, MaxHeight = previewHeight, Child = canvas });
             content.Children.Add(info);
             if (ChatImageRegionPixels.Supports(width, height, new ChatImageCropBounds(0, 0, 1, 1)))
+            {
                 content.Children.Add(oval);
+                content.Children.Add(lasso);
+            }
             content.Children.Add(exact);
             var dialog = new ContentDialog
             {
@@ -124,51 +138,85 @@ public sealed partial class ChatView
             uint? pointerId = null;
             Point origin = default;
             ChatImageCropBounds? selected = null;
-            bool updatingFields = false;
+            bool updatingFields = false, lassoAtPress = false, overflow = false;
+            var trace = new List<ChatImageLassoPoint>();
+            ChatImageLassoPoint[]? reviewedLasso = null;
             foreach (var field in new[] { leftInput, topInput, widthInput, heightInput })
                 field.TextChanged += (_, _) =>
                 {
-                    if (!updatingFields && !pointerId.HasValue) Select(ReadFields());
+                    if (!updatingFields && !pointerId.HasValue && lasso.IsChecked != true) Select(ReadFields());
                 };
             oval.Checked += (_, _) => Select(selected);
             oval.Unchecked += (_, _) => Select(selected);
+            lasso.Checked += (_, _) => SwitchLasso(true);
+            lasso.Unchecked += (_, _) => SwitchLasso(false);
             canvas.PointerPressed += (_, e) =>
             {
                 if (pointerId.HasValue || !canvas.CapturePointer(e.Pointer)) return;
                 pointerId = e.Pointer.PointerId;
                 origin = Clamp(e.GetCurrentPoint(canvas).Position);
-                Update(origin);
+                lassoAtPress = lasso.IsChecked == true;
+                if (lassoAtPress)
+                {
+                    ClearLasso();
+                    Select(null);
+                    TraceLasso(origin);
+                }
+                else Update(origin);
                 e.Handled = true;
             };
             canvas.PointerMoved += (_, e) =>
             {
-                if (pointerId == e.Pointer.PointerId) Update(Clamp(e.GetCurrentPoint(canvas).Position));
+                if (pointerId != e.Pointer.PointerId || lassoAtPress != (lasso.IsChecked == true)) return;
+                Point end = Clamp(e.GetCurrentPoint(canvas).Position);
+                if (lassoAtPress) TraceLasso(end);
+                else Update(end);
             };
             canvas.PointerReleased += (_, e) =>
             {
                 if (pointerId != e.Pointer.PointerId) return;
-                Update(Clamp(e.GetCurrentPoint(canvas).Position));
+                Point end = Clamp(e.GetCurrentPoint(canvas).Position);
+                bool sameMode = lassoAtPress == (lasso.IsChecked == true);
+                if (sameMode && lassoAtPress) TraceLasso(end);
+                else if (sameMode) Update(end);
                 pointerId = null;
                 canvas.ReleasePointerCapture(e.Pointer);
-                SetFields(selected);
-                Select(ReadFields());
+                if (!sameMode) { ClearLasso(); SetFields(null); Select(null); return; }
+                if (lassoAtPress)
+                {
+                    if (!overflow && ChatImageRegionPixels.LassoBounds(width, height, trace) is { } bounds)
+                    {
+                        reviewedLasso = trace.ToArray();
+                        Select(bounds);
+                    }
+                    else { ClearLasso(); Select(null); }
+                }
+                else
+                {
+                    SetFields(selected);
+                    Select(ReadFields());
+                }
             };
             canvas.PointerCaptureLost += (_, e) =>
             {
                 if (pointerId != e.Pointer.PointerId) return;
                 pointerId = null;
+                ClearLasso();
                 SetFields(null);
                 Select(null);
             };
 
             ContentDialogResult choice = await dialog.ShowAsync();
-            if (pointerId.HasValue || ReadFields() is not { } area || !session.CanEditChatMedia(owner, source, selectedPath)) return;
+            ChatImageCropBounds? reviewed = lasso.IsChecked == true && reviewedLasso is not null
+                ? ChatImageRegionPixels.LassoBounds(width, height, reviewedLasso) : ReadFields();
+            if (pointerId.HasValue || reviewed is not { } area
+                || (lasso.IsChecked == true && reviewedLasso is null) || !session.CanEditChatMedia(owner, source, selectedPath)) return;
             if (choice == ContentDialogResult.Secondary)
             {
-                await EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area, oval.IsChecked == true);
+                await EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area, oval.IsChecked == true, reviewedLasso);
                 return;
             }
-            if (choice != ContentDialogResult.Primary || oval.IsChecked == true) return;
+            if (choice != ContentDialogResult.Primary || oval.IsChecked == true || lasso.IsChecked == true) return;
             byte[] crop = ChatImageCropGeometry.CopyBgra(original, width, height, area);
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())
@@ -184,6 +232,50 @@ public sealed partial class ChatView
             Point Clamp(Point point) => new(Math.Clamp(point.X, 0, previewWidth), Math.Clamp(point.Y, 0, previewHeight));
             void Update(Point end) =>
                 Select(ChatImageCropGeometry.Map(width, height, previewWidth, previewHeight, origin.X, origin.Y, end.X, end.Y));
+
+            void ClearLasso()
+            {
+                reviewedLasso = null;
+                trace.Clear();
+                lassoBorder.Points.Clear();
+                lassoBorder.Fill = null;
+                lassoBorder.Visibility = Visibility.Collapsed;
+                overflow = false;
+            }
+
+            void SwitchLasso(bool next)
+            {
+                if (next) oval.IsChecked = false;
+                oval.IsEnabled = !next;
+                exact.Visibility = next ? Visibility.Collapsed : Visibility.Visible;
+                ClearLasso();
+                SetFields(null);
+                Select(null);
+            }
+
+            void TraceLasso(Point pointer)
+            {
+                if (overflow) return;
+                var point = new ChatImageLassoPoint((int)Math.Round(pointer.X * width / previewWidth),
+                    (int)Math.Round(pointer.Y * height / previewHeight));
+                if (trace.Count > 0)
+                {
+                    ChatImageLassoPoint last = trace[^1];
+                    double dx = (point.X - last.X) * (double)previewWidth / width;
+                    double dy = (point.Y - last.Y) * (double)previewHeight / height;
+                    if (dx * dx + dy * dy < 4) return;
+                }
+                if (trace.Count == ChatImageRegionPixels.MaximumLassoPoints)
+                {
+                    overflow = true;
+                    lassoBorder.Visibility = Visibility.Collapsed;
+                    info.Text = T("Outline too complex. Release and draw a shorter outline.", "Contorno troppo complesso. Rilascia e disegnane uno più breve.");
+                    return;
+                }
+                trace.Add(point);
+                lassoBorder.Points.Add(new Point(point.X * (double)previewWidth / width, point.Y * (double)previewHeight / height));
+                lassoBorder.Visibility = Visibility.Visible;
+            }
 
             TextBox AddField(string label, string automationId, int row, int column)
             {
@@ -212,15 +304,25 @@ public sealed partial class ChatView
             void Select(ChatImageCropBounds? area)
             {
                 selected = area;
-                bool useOval = oval.IsChecked == true;
-                border.Visibility = area.HasValue && !useOval ? Visibility.Visible : Visibility.Collapsed;
+                bool useLasso = lasso.IsChecked == true;
+                bool useOval = !useLasso && oval.IsChecked == true;
+                border.Visibility = area.HasValue && !useOval && !useLasso ? Visibility.Visible : Visibility.Collapsed;
                 ovalBorder.Visibility = area.HasValue && useOval ? Visibility.Visible : Visibility.Collapsed;
-                dialog.IsPrimaryButtonEnabled = area.HasValue && !pointerId.HasValue && !useOval;
+                lassoBorder.Visibility = area.HasValue && useLasso ? Visibility.Visible : Visibility.Collapsed;
+                dialog.IsPrimaryButtonEnabled = area.HasValue && !pointerId.HasValue && !useOval && !useLasso;
                 dialog.IsSecondaryButtonEnabled = area is { } region && !pointerId.HasValue
                     && ChatImageRegionPixels.Supports(width, height, region) && !GamingManager.Current.IsActive;
                 if (area is not { } rectangle)
                 {
-                    info.Text = T("Choose an area inside the image.", "Seleziona un’area all’interno dell’immagine.");
+                    info.Text = useLasso
+                        ? T("Draw an outline and release to close it.", "Disegna un contorno e rilascia per chiuderlo.")
+                        : T("Choose an area inside the image.", "Seleziona un’area all’interno dell’immagine.");
+                    return;
+                }
+                if (useLasso)
+                {
+                    lassoBorder.Fill = lassoFill;
+                    info.Text = T("Only the outlined area will be edited.", "Verrà modificata solo l’area delimitata.");
                     return;
                 }
                 Shape outline = useOval ? ovalBorder : border;

@@ -117,4 +117,46 @@ public sealed class ChatImageCropGeometryTests
         Assert.Equal(1, Enumerable.Range(0, 64).Count(pixel => mask[pixel * 4] == 255));
     }
 
+    [Fact]
+    public void Concave_lasso_keeps_its_empty_corner_and_every_other_unselected_pixel()
+    {
+        const int size = 10;
+        ChatImageLassoPoint[] outline = [new(1,1), new(8,1), new(8,4), new(4,4), new(4,8), new(1,8)];
+        var area = ChatImageRegionPixels.LassoBounds(size, size, outline);
+        Assert.Equal(new ChatImageCropBounds(1, 1, 7, 7), area);
+        byte[] source = Enumerable.Repeat((byte)21, size * size * 4).ToArray();
+        byte[] candidate = Enumerable.Repeat((byte)57, source.Length).ToArray();
+        byte[] mask = ChatImageRegionPixels.BuildLassoMask(size, size, area!.Value, outline);
+        byte[] revised = ChatImageRegionPixels.Compose(source, size, size, candidate, size, size, area.Value, lassoMask: mask);
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                bool inside = x is >= 1 and < 8 && y is >= 1 and < 8 && (x < 4 || y < 4);
+                int i = (y * size + x) * 4;
+                Assert.Equal(inside ? 255 : 0, mask[i]);
+                Assert.Equal(inside ? candidate[i..(i + 4)] : source[i..(i + 4)], revised[i..(i + 4)]);
+            }
+    }
+
+    [Fact]
+    public void Degenerate_or_outside_lasso_cannot_prepare_an_edit()
+    {
+        ChatImageLassoPoint[] flat = [new(2,2), new(4,4), new(6,6)];
+        var area = ChatImageRegionPixels.LassoBounds(10, 10, flat);
+        Assert.NotNull(area);
+        Assert.Throws<ArgumentException>(() => ChatImageRegionPixels.BuildLassoMask(10, 10, area.Value, flat));
+        Assert.Null(ChatImageRegionPixels.LassoBounds(10, 10, [new(-1, 1), new(2, 4), new(5, 6)]));
+        Assert.Null(ChatImageRegionPixels.LassoBounds(10, 10, new ChatImageLassoPoint[ChatImageRegionPixels.MaximumLassoPoints + 1]));
+    }
+
+    [Fact]
+    public void Cancelled_lasso_raster_does_not_make_an_edit_mask()
+    {
+        ChatImageLassoPoint[] outline = [new(1,1), new(6,1), new(6,6), new(1,6)];
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            ChatImageRegionPixels.BuildLassoMask(10, 10, new(1, 1, 5, 5), outline, cts.Token));
+    }
+
 }

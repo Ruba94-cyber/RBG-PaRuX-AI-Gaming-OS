@@ -1,3 +1,8 @@
+## 2026-12-08 — Add a bounded freehand image lasso to Chat
+
+- The image selection canvas closes a drawn outline on pointer release. A bounded even/odd scanline fill supports concave outlines and produces one exact mask for both the local inpaint request and copy composition. Outside pixels remain unchanged; an empty, superseded or unsupported shape is not sent. Rectangle cropping and direct pixel inputs remain available outside lasso mode.
+- Linux Release xUnit: 128 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Touched C# parsed cleanly. Native mouse/touch capture, WIC and real installed inpaint generation remain NOT RUN.
+
 ## 2026-12-08 — Set a precise height for the selected STL in Chat
 
 - An exact English or Italian height command can resize the checked same-chat STL to a millimetre target without invoking a model. Rebuild and validate the original recipe, preserve XY and its starting plane, reject a no-op, excessive stretch or compression below the base recipe; only a separate successfully verified copy is returned.
