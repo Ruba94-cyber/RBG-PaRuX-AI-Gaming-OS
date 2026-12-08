@@ -1,3 +1,13 @@
+## 2026-12-08 — Report gaming present-interval tails alongside mean FPS
+
+- The offline evaluator reports nearest-rank p95/p99 and maximum intervals for the exact selected
+  application-present chain, plus each pair's relative p99 change. The exclusive 2% average-FPS
+  gate is unchanged. The tail metrics are not displayed-frame statistics or a new release threshold.
+  The Windows protocol now separates cold/warm runs and comparable per-workload claims.
+- 21 Python tests and 7 plan contracts passed. A synthetic case retains essentially the same
+  average FPS while its p99 interval is worse; first and unrelated-chain intervals are excluded.
+  Real PresentMon/V1 capture, displayed pacing and competitor parity remain NOT RUN.
+
 ## 2026-12-08 — Rank the local model for each goal operation
 
 - Scheduled evidence selection requests Standard, synthesis requests Reasoning, and printable-design

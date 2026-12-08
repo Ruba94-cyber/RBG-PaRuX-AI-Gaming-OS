@@ -156,6 +156,22 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertEqual(31.25, base["application_present_fps"])
         self.assertEqual(role["sha256"], base["sha256"])
 
+    def test_interval_tails_reveal_stalls_even_when_average_fps_passes(self):
+        role = self.data["pairs"][0]["parux"]
+        spikes = [("GAME.exe", 777, "ABC", 72, "1")] * 20
+        self.capture(role, duration="31.183673469", first="4000", intervals=980, rows=spikes)
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        pair = result["pairs"][0]
+        self.assertEqual("PASS", pair["status"])
+        self.assertLess(abs(pair["loss_percent"]), 0.00001)
+        self.assertEqual(32, pair["baseline"]["application_present_interval_p99_ms"])
+        self.assertEqual(31.183673469, pair["parux"]["application_present_interval_p95_ms"])
+        self.assertEqual(72, pair["parux"]["application_present_interval_p99_ms"])
+        self.assertEqual(72, pair["parux"]["application_present_interval_max_ms"])
+        self.assertEqual(125, pair["application_present_interval_p99_change_percent"])
+        self.assertIn("not displayed-frame time", result["interval_diagnostics"])
+
     def test_exact_two_percent_is_a_failure_even_if_other_pairs_pass(self):
         role = self.data["pairs"][4]["parux"]
         self.capture(role, duration="32.653061224", intervals=980)  # Total is just below 32 seconds.
@@ -203,10 +219,12 @@ class EvaluateGamingFpsTests(unittest.TestCase):
 
     def test_multiple_chains_require_explicit_selection(self):
         role = self.data["pairs"][0]["parux"]
-        self.capture(role, rows=[("game.exe", 777, "0xDEF", "32", 0)])
+        self.capture(role, rows=[("game.exe", 777, "0xDEF", "4000", 0)])
         self.assert_invalid("multiple swap chains")
         role["swap_chain"] = "0XABC"
-        self.assertEqual(0, self.invoke()[0])
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual(32, result["pairs"][0]["parux"]["application_present_interval_max_ms"])
         role["swap_chain"] = "0xDEF"
         self.assert_invalid("too short")
 

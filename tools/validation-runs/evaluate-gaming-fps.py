@@ -35,6 +35,7 @@ Those and other collection conditions are owner declarations, not facts provable
 
 Schema: https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md
 Only application-present intervals are counted, not displayed or generated-frame FPS.
+P95/P99 present intervals and the longest interval are diagnostic, not part of the FPS gate.
 """
 from __future__ import annotations
 
@@ -161,7 +162,7 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS):
     chain = chosen
     selected_rows = 0
     elapsed = Decimal(0)
-    intervals = 0
+    samples = []
     for index, row in enumerate(rows, 1):
         require(index <= MAX_ROWS, "too many CSV rows")
         require(len(row) == len(header), "malformed CSV record")
@@ -187,9 +188,18 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS):
             continue
         require(interval > 0, "non-positive interval inside selected chain")
         elapsed += interval
-        intervals += 1
+        samples.append(interval)
+    intervals = len(samples)
     require(intervals >= MIN_INTERVALS and elapsed >= minimum_duration_ms, "selected chain capture is too short")
-    return {"process_id": pid, "swap_chain": hex(chain), "intervals": intervals, "duration_ms": elapsed}
+    samples.sort()
+
+    def nearest_rank(percentile):
+        return samples[(intervals * percentile + 99) // 100 - 1]
+
+    return {"process_id": pid, "swap_chain": hex(chain), "intervals": intervals, "duration_ms": elapsed,
+            "application_present_interval_p95_ms": nearest_rank(95),
+            "application_present_interval_p99_ms": nearest_rank(99),
+            "application_present_interval_max_ms": samples[-1]}
 
 
 def match_receipt(path, capture_digest, capture_size, process_id, expected_tool, expected_duration):
@@ -315,13 +325,19 @@ def evaluate_exact(manifest):
         parux_factor = parux["intervals"] * elapsed_base
         passed = 100 * parux_factor > (100 - LOSS_LIMIT) * base_factor
         loss = 100 * (base_factor - parux_factor) / base_factor
+        base_p99 = base["application_present_interval_p99_ms"]
+        tail_change = 100 * (parux["application_present_interval_p99_ms"] - base_p99) / base_p99
         for capture in captures:
+            for field in ("application_present_interval_p95_ms", "application_present_interval_p99_ms",
+                          "application_present_interval_max_ms"):
+                capture[field] = float(capture[field])
             capture["application_present_fps"] = float(1000 * capture["intervals"] / capture["duration_ms"])
             capture["duration_ms"] = float(capture["duration_ms"])
         results.append({"id": name, "baseline": base, "parux": parux, "loss_percent": float(loss),
-                        "status": "PASS" if passed else "FAIL"})
+                        "application_present_interval_p99_change_percent": float(tail_change), "status": "PASS" if passed else "FAIL"})
     verdict = "PASS" if all(item["status"] == "PASS" for item in results) else "FAIL"
     return {"status": verdict, "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
+            "interval_diagnostics": "nearest-rank p95/p99 and maximum, same application-present chain; not displayed-frame time or an acceptance gate",
             "scope": "provided digest-matched captures only; build identity, provenance and capture conditions are unverified owner declarations",
             "capture_receipt_binding": "MATCHED SUPPLIED RECEIPTS" if receipt_context else "NOT SUPPLIED",
             **({"declared_presentmon_sha256": receipt_context[0], "requested_duration_seconds": receipt_context[1]}

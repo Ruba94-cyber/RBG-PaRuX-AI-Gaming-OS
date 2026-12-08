@@ -66,3 +66,15 @@ existing digest, matching-context and unique-capture conditions remain.
 Fourteen local protocol and numeric fixtures passed, including the two
 former failure cases. This does not authenticate the hardware, attest
 capture provenance, or measure an actual FPS regression.
+
+
+### Present-interval tail diagnostics
+
+The same selected application-present intervals are used for each capture's
+nearest-rank p95, p99 and maximum, excluding the first selected row just as
+for mean FPS. Compare the paired p99 change (positive means worse); investigate
+long intervals even if the existing exclusive 2% average-FPS gate passes.
+These are not displayed-frame metrics or a release threshold. Report the tails
+alongside the average rather than treating a passing average as proof of
+smoothness. Keep driver, game build, settings, warm-up, workload and power
+configuration identical, and alternate which condition runs first.

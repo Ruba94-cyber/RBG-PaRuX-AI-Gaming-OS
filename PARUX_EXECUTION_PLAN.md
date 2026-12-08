@@ -49,7 +49,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 
 | Check | Why it is not run | How to run it |
 |---|---|---|
-| Gaming FPS with and without PaRuX (< 2 % regression) | Installed games carry third-party crack files; Claude does not launch them | Owner starts a game; `tools/validation-runs/capture-gaming-fps.ps1` measures it by PID |
+| Gaming FPS with and without PaRuX (< 2 % regression) | Installed games carry third-party crack files; Claude does not launch them | Owner starts a game; capture by PID, then compare receipt-bound pairs with the evaluator. Review p95/p99 and maximum present intervals separately from the exclusive 2% average-FPS gate |
 | MSI install, upgrade from 4.10.0, downgrade block, repair, uninstall | Needs UAC consent | Owner runs the signed MSI; `scripts/test-msi.ps1` |
 | Android app on a physical phone, pairing, phone-driven automation (PRX-AUTO-005), Internet tunnel | No phone attached | Install the signed APK, pair from Settings |
 | Clean PC and managed corporate PC (AppLocker/EDR, 8 GB profile) | No such machine | Corporate Lite ZIP on that PC, `tests/corporate/measure-corporate-lite.ps1` |
@@ -220,6 +220,17 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 - Claude Desktop is an MSIX app: processes it starts have `%LOCALAPPDATA%` writes redirected into its package folder.
   Start PaRuX with `explorer.exe <path>` when the owner's real data is meant.
 - Playnite probes read a copy of the library; a `%TEMP%` path that crosses a link is rejected by design.
+
+## Windows performance acceptance
+
+- Compare the same Windows hardware, drivers, power/thermal conditions and workload. Keep exact
+  candidate, runtime, model/quantization or dataset identity, configuration, and output quality
+  comparable. Alternate baseline/candidate order and report sample count, variability and failed runs.
+- Keep cold start and warm response separate. Track startup, idle CPU/RAM, peak RAM/VRAM, inference
+  time-to-first-visible-token and verified decode throughput, and comparable media/RAG completion and
+  quality. For gaming, keep the strict average-FPS gate and report present-interval tails separately.
+- A fixture, unverified parity, unsupported operation or missing native measurement cannot support a
+  competitor win. Use scoped same-machine results, never a global best-in-class assertion.
 
 ## Release runbook (5.0.0 and later)
 
