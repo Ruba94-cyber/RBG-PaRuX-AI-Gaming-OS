@@ -1,3 +1,8 @@
+## 2026-12-08 — Verify exact GGUF downloads from two desktop entry points
+
+- This commit (base `ec4cf48`) makes Settings model search and the Model Hub capability card's GGUF action use the immutable publisher review route already used by Desktop Compare. A stale/unsupported/older Core response is a refusal; the two GGUF actions never retry via the legacy transfer. Media-specific choices and explicit resume are unchanged. This does not enable automatic promotion, new downloads or a fallback for split sets.
+- Linux Release xUnit: 37 passed, 0 failed, 0 skipped. Two App sources passed Roslyn syntax checking. Native Settings/Model Hub, live publisher bytes and timer/recovery behavior remain NOT RUN.
+
 ## 2026-12-08 — Export ordered same-chat clips with optional local narration
 
 - This commit (base `06f8a80`) adds explicit `/character story assemble-narrated` for current scene WAVs only. The desktop sends a bounded, authenticated literal-loopback request; Core requires exact scene revisions and verified clip and canonical audio digests. It pads shorter narration, leaves unattached scenes silent and refuses narration longer than its clip instead of cutting words. The existing `assemble` command still produces silent video. No narration is synthesized or uploaded.

@@ -4594,7 +4594,9 @@ namespace PaRuX.Views
                                             LicenseEvidence = licenseEvidence
                                         };
                                         ModelDownloadClient.PinRequestToRevision(download, revision);
-                                        started = await ModelDownloadClient.Current.StartDownloadAsync(download, CancellationToken.None);
+                                        // This list contains GGUF entries only, so launch the exact publisher
+                                        // review route rather than the older generic URL transfer.
+                                        started = await ModelDownloadClient.Current.StartOfficialGgufDownloadAsync(download, CancellationToken.None);
                                     }))
                                 {
                                     download.IsEnabled = true;

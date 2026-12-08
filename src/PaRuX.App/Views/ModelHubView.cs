@@ -5716,7 +5716,10 @@ namespace PaRuX.Views
                             LicenseEvidence = licenseEvidence
                         };
                         ModelDownloadClient.PinRequestToRevision(download, revision);
-                        await ModelDownloadClient.Current.StartDownloadAsync(download, CancellationToken.None);
+                        if (proposal.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+                            await ModelDownloadClient.Current.StartOfficialGgufDownloadAsync(download, CancellationToken.None);
+                        else
+                            await ModelDownloadClient.Current.StartDownloadAsync(download, CancellationToken.None);
                     });
 
                 if (queued)
