@@ -19,7 +19,16 @@ param(
     [Parameter(Mandatory)][string]$AppExe
 )
 $ErrorActionPreference = 'Stop'
-if ((Test-Path $Root) -and (Get-ChildItem $Root -Force | Select-Object -First 1)) { throw "Root '$Root' is not empty." }
+$Root = [System.IO.Path]::GetFullPath($Root)
+if ($Root -eq [System.IO.Path]::GetPathRoot($Root)) { throw 'Use an isolated fixture folder, not a filesystem root.' }
+$Root = $Root.TrimEnd([char[]]@([char]92, [char]47))
+if ($Root.Length -gt 0 -and $Root[0] -eq [char]92) { throw 'Use a local folder for the isolated UI fixture.' }
+for ($directory = [System.IO.DirectoryInfo]::new($Root); $null -ne $directory; $directory = $directory.Parent) {
+    if ($directory.Exists -and ($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        throw 'The isolated UI fixture must not use a junction or symbolic link.'
+    }
+}
+if ((Test-Path -LiteralPath $Root) -and (Get-ChildItem -LiteralPath $Root -Force | Select-Object -First 1)) { throw "Root '$Root' is not empty." }
 $data = Join-Path $Root 'data'; $state = Join-Path $Root 'state'; $ai = Join-Path $Root 'localai'
 New-Item -ItemType Directory -Force $data, $state, (Join-Path $ai 'models'), (Join-Path $ai 'runtime') | Out-Null
 Copy-Item -LiteralPath $ModelFile -Destination (Join-Path $ai 'models') -Force
@@ -28,6 +37,7 @@ Copy-Item -LiteralPath $RuntimeDir -Destination (Join-Path $ai 'runtime') -Recur
 if (-not (Test-Path (Join-Path (Split-Path $AppExe) 'PaRuX.Server\PaRuX.Server.exe'))) {
     Write-Warning 'There is no PaRuX.Server\PaRuX.Server.exe beside the app: the Core will not start from this layout.'
 }
+@('PaRuX real UI fixture v1', $Root) | Set-Content -LiteralPath (Join-Path $Root '.parux-real-ui-fixture') -Encoding UTF8
 Write-Host "PARUX_REAL_CODING_APP=$AppExe"
 Write-Host "PARUX_REAL_CODING_ENV=$Root"
 Write-Host "PARUX_REAL_CODING_ARTIFACTS=$(Join-Path $Root 'artifacts')"

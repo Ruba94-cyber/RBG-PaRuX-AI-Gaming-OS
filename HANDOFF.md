@@ -1,3 +1,8 @@
+## 2026-12-08 — Isolate real desktop UI tests without clearing previous data
+
+- This commit (base `8e8b8a0`) replaces destructive resets in the real Chat/documents, printable STL and goal automation suites. The shared harness requires a marker for the exact provisioned fixture, rejects redirected directories and copied assets, and gives each run fresh separate app data and LocalAI state. Prior fixture data and runs are not deleted. The printable test searches only its own run output.
+- Linux Release xUnit: 33 passed, 0 failed, 0 skipped, including fresh roots, missing/moved marker, external asset root, symlink refusal and active release contract. Six C# files passed Roslyn syntax checking. PowerShell provisions a fresh synthetic fixture at a literal bracketed path and refuses a non-empty existing root. Native FlaUI, NTFS junctions, the real model/runtime, rendered media and interactive input are NOT RUN.
+
 ## 2026-12-08 — Save a reviewed local video interval as a new Chat clip
 
 - This commit (base `b98bf04`) adds an explicit **Save clip copy** action on a bounded MP4 interval. It keeps the checked source open read-only, encodes locally, verifies the reported result duration and bounds, then appends a separate attachment only to the same eligible conversation. Cancel, Gaming and changed ownership prevent publication; incomplete output is cleaned up where possible. The existing crop copy shares the save path, and its local path guard now rejects UNC prefixes without rejecting ordinary paths.

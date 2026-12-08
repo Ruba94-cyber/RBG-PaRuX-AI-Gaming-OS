@@ -44,13 +44,11 @@ internal sealed class RealCodingProduct : IDisposable
     internal RealCodingProduct(string artifactDirectory, string workspaceRoot, bool studioMode = false)
     {
         string appPath = Path.GetFullPath(RequireVariable(AppVariable));
-        string envRoot = Path.GetFullPath(RequireVariable(EnvRootVariable));
-        DataRoot = Path.Combine(envRoot, "data");
+        if (!File.Exists(appPath)) throw new FileNotFoundException("PaRuX layout under test was not found.", appPath);
+        RealUiRunLayout layout = RealUiRunLayout.Create(RequireVariable(EnvRootVariable));
+        DataRoot = layout.DataRoot;
         ArtifactDirectory = artifactDirectory;
         Directory.CreateDirectory(artifactDirectory);
-        if (!File.Exists(appPath)) throw new FileNotFoundException("PaRuX layout under test was not found.", appPath);
-        if (!File.Exists(Path.Combine(DataRoot, "localai-paths.json")))
-            throw new InvalidOperationException("The isolated environment lacks data/localai-paths.json; provision it first.");
 
         // Fresh settings each run (onboarding done, quiet UI, the disposable repository as the code
         // folder). The persisted standard-role model assignment lives in the isolated LocalAI root.
@@ -61,8 +59,6 @@ internal sealed class RealCodingProduct : IDisposable
             ["BubbleMode"] = "Disabled",
             ["AgentCodingWorkspaceRoot"] = workspaceRoot
         }));
-        string bootstrap = Path.Combine(DataRoot, "server", "bootstrap.json");
-        if (File.Exists(bootstrap)) File.Delete(bootstrap);
 
         var start = new ProcessStartInfo(appPath)
         {
@@ -70,7 +66,7 @@ internal sealed class RealCodingProduct : IDisposable
             WorkingDirectory = Path.GetDirectoryName(appPath)!
         };
         start.Environment["PARUX_DATA_ROOT"] = DataRoot;
-        start.Environment["PARUX_LOCALAI_STATE_DIR"] = Path.Combine(envRoot, "state");
+        start.Environment["PARUX_LOCALAI_STATE_DIR"] = layout.StateRoot;
         start.Environment["PARUX_UI_TESTS"] = "0";
         Process launchedProcess = Process.Start(start) ?? throw new InvalidOperationException("Could not launch PaRuX.");
         _launcherProcess = launchedProcess;

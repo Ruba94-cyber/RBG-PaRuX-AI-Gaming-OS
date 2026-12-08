@@ -33,16 +33,6 @@ public sealed class RealChatAndDocumentsUiTests
     private static void WaitForText(RealCodingProduct p, Func<string, bool> match, string what, TimeSpan timeout) =>
         UiWait.For(() => AllTexts(p).Any(match), what, timeout);
 
-    private static void ResetIsolatedData()
-    {
-        string data = Path.Combine(Path.GetFullPath(RealCodingProduct.RequireVariable(RealCodingProduct.EnvRootVariable)), "data");
-        foreach (string entry in Directory.EnumerateFileSystemEntries(data))
-        {
-            if (string.Equals(Path.GetFileName(entry), "localai-paths.json", StringComparison.OrdinalIgnoreCase)) continue;
-            if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true); else File.Delete(entry);
-        }
-    }
-
     [RealCodingFact, Trait("Category", "HardwareE2E"), Trait("Category", "RealChat"), Trait("Category", "FlaUI")]
     public void Chat_and_document_grounded_answers_work_from_the_real_ui_with_a_local_model()
     {
@@ -58,7 +48,6 @@ public sealed class RealChatAndDocumentsUiTests
         File.WriteAllText(Path.Combine(docs, "mensa.md"),
             "# Mensa aziendale\n\nLa mensa è aperta dal lunedì al venerdì dalle 12:00 alle 14:30. Il venerdì il menù è a base di pesce.\n");
 
-        ResetIsolatedData();
         string workspace = Path.Combine(artifacts, "workspace");
         Directory.CreateDirectory(workspace);
         using var product = new RealCodingProduct(artifacts, workspace, studioMode: true);

@@ -50,16 +50,6 @@ public sealed class RealGoalAutomationUiTests
     private static string StatusText(RealCodingProduct p) =>
         string.Join("\n", p.MainWindow.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Select(Text).Where(s => s.Length > 0 && (s.StartsWith("Approval saved", StringComparison.Ordinal) || s.Contains("schedule", StringComparison.OrdinalIgnoreCase) || s.Contains("No saved research", StringComparison.Ordinal) || s.Contains("Could not", StringComparison.Ordinal))));
 
-    /// <summary>Each run starts from a clean owner state: no earlier approvals, schedules or runs survive in the isolated data root.</summary>
-    private static void ResetIsolatedData()
-    {
-        string data = Path.Combine(Path.GetFullPath(RealCodingProduct.RequireVariable(RealCodingProduct.EnvRootVariable)), "data");
-        foreach (string entry in Directory.EnumerateFileSystemEntries(data))
-        {
-            if (string.Equals(Path.GetFileName(entry), "localai-paths.json", StringComparison.OrdinalIgnoreCase)) continue;
-            if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true); else File.Delete(entry);
-        }
-    }
 
     private static void OpenWorkflows(RealCodingProduct p)
     {
@@ -137,7 +127,6 @@ public sealed class RealGoalAutomationUiTests
             "goal-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"));
         string workspace = Path.Combine(artifacts, "workspace");
         Directory.CreateDirectory(workspace);
-        ResetIsolatedData();
         using var product = new RealCodingProduct(artifacts, workspace, studioMode: true);
         string obs = Path.Combine(artifacts, "observations.txt");
         bool noEvidence = false;
