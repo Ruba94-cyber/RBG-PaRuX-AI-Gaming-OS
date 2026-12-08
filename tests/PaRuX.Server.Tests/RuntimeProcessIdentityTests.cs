@@ -137,6 +137,33 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.False(File.Exists(LocalAiPaths.MediaPidFile));
     }
 
+    [LinuxIdentityFact]
+    public async Task Idle_assistant_release_stops_only_the_owned_assistant_without_loading_a_replacement()
+    {
+        using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
+        using IDisposable state = LocalAiPaths.UseStateDirForTests(Path.Combine(_work, "state"));
+        using var reserved = new System.Net.Sockets.Socket(
+            System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream,
+            System.Net.Sockets.ProtocolType.Tcp);
+        reserved.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
+        using IDisposable port = LocalAiPaths.UseTextPortForTests(((System.Net.IPEndPoint)reserved.LocalEndPoint!).Port);
+        Process runtime = StartNamedProcess("llama-server.exe");
+        Assert.True(LocalAiProcessManager.RecordManagedProcess(LocalAiPaths.TextPidFile, runtime));
+        File.WriteAllText(LocalAiPaths.ActiveProfileFile, "Role: Coding");
+        var manager = new LocalAiProcessManager();
+        manager.SetMode("AUTO");
+
+        Assert.Null(await manager.TryReleaseIdleMediaAssistantAsync(CancellationToken.None));
+        Assert.False(runtime.HasExited);
+
+        File.WriteAllText(LocalAiPaths.ActiveProfileFile, LocalAiProcessManager.MediaAssistantProfileLabel);
+        Assert.True(await manager.TryReleaseIdleMediaAssistantAsync(CancellationToken.None));
+        Assert.True(runtime.WaitForExit(5_000));
+        Assert.False(File.Exists(LocalAiPaths.TextPidFile));
+        Assert.False(File.Exists(LocalAiPaths.ActiveProfileFile));
+        Assert.Equal("AUTO", manager.GetMode());
+    }
+
     [LocalIdentityFact]
     public void StopText_refuses_a_recorded_PID_whose_start_time_no_longer_matches()
     {

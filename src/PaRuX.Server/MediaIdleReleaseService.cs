@@ -3,22 +3,24 @@ using System.Diagnostics;
 namespace PaRuX.Server;
 
 /// <summary>
-/// Releases ComfyUI's cached weights when media has been idle. After a job (any outcome) a 10-minute timer is armed; every new job
-/// cancels and re-arms it. When it fires it takes the same exclusive lease the prewarm expiry uses, which proves no media job and no
-/// text generation is mid-flight, then asks ComfyUI to /free its models (the process stays warm at about 1 GiB). One attempt per idle
-/// period: a failed or no-op free is reported and not retried. Gaming Mode skips it (Gaming already hard-stops local AI).
+/// After a completed media job, share one ten-minute idle timer for ComfyUI's cached weights
+/// and the dedicated text assistant. An exclusive lease drains admitted generation before release.
+/// ComfyUI can stay warm without its cached weights; the assistant is not replaced until needed.
+/// Gaming already hard-stops local AI. Partial and failed release attempts are reported separately.
 /// </summary>
 public sealed class MediaIdleReleaseService
 {
     internal static readonly TimeSpan IdleExpiry = TimeSpan.FromMinutes(10);
     /// <summary>Owner prefix of the exclusive lease a generation holds; the release lease ("media-idle:release") does not match.</summary>
     internal const string JobOwnerPrefix = "media:";
+    internal const string MusicJobOwner = "music-generate";
 
     public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc);
 
     internal sealed record Hooks(
         Func<bool> GamingActive,
         Func<CancellationToken, Task<bool>> Free,
+        Func<CancellationToken, Task<bool?>> ReleaseAssistant,
         Func<CancellationToken, ValueTask<MediaExecutionCoordinator.Lease>> AcquireLease,
         Func<TimeSpan, CancellationToken, Task> Delay,
         Func<DateTime> UtcNow,
@@ -34,6 +36,7 @@ public sealed class MediaIdleReleaseService
         : this(new Hooks(
             () => runtime.GamingMode,
             process.TryFreeMediaCachedModelsAsync,
+            process.TryReleaseIdleMediaAssistantAsync,
             ct => MediaExecutionCoordinator.Current.AcquireAsync("media-idle:release", ct),
             (delay, ct) => Task.Delay(delay, ct),
             () => DateTime.UtcNow,
@@ -54,7 +57,7 @@ public sealed class MediaIdleReleaseService
 
     internal void OnLeaseChanged(string owner, bool acquired)
     {
-        if (!owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal)) return;
+        if (!owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal) && owner != MusicJobOwner) return;
         if (acquired) JobStarted(); else JobFinished();
     }
 
@@ -76,7 +79,7 @@ public sealed class MediaIdleReleaseService
             CancelTimerUnderLock();
             var timer = new CancellationTokenSource();
             _timer = timer;
-            _status = new IdleReleaseStatus("armed", "Cached media models are released after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes.", _hooks.UtcNow());
+            _status = new IdleReleaseStatus("armed", "Cached media models and the media assistant are released after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes.", _hooks.UtcNow());
             _running = Task.Run(() => RunAsync(timer));
         }
     }
@@ -89,7 +92,7 @@ public sealed class MediaIdleReleaseService
     private void CancelTimerUnderLock()
     {
         _timer?.Cancel();
-        _timer = null; // the cancelled source is left to the GC: its running task may still read the token
+        _timer = null; // RunAsync owns disposal.
     }
 
     private bool IsCurrent(CancellationTokenSource timer) { lock (_gate) return ReferenceEquals(_timer, timer); }
@@ -125,13 +128,30 @@ public sealed class MediaIdleReleaseService
             }
 
             bool freed = await _hooks.Free(timer.Token).ConfigureAwait(false);
-            if (freed) Publish(timer, "released", "Idle media models were unloaded from memory; ComfyUI stays warm.");
-            else Publish(timer, "not-released", "ComfyUI was not running or did not accept the request; nothing was reported released.");
+            bool? assistantReleased = await _hooks.ReleaseAssistant(timer.Token).ConfigureAwait(false);
+            string media = freed ? "ComfyUI unloaded its cached models and stays warm." : "ComfyUI did not confirm cache release.";
+            string assistant = assistantReleased switch
+            {
+                true => " The media assistant was unloaded.",
+                false => " The media assistant could not be safely unloaded.",
+                null => " No media assistant was resident."
+            };
+            string state = freed && assistantReleased != false ? "released"
+                : freed || assistantReleased == true ? "partially-released" : "not-released";
+            Publish(timer, state, media + assistant);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            Publish(timer, "failed", "Releasing idle media models failed: " + ex.Message);
+            Publish(timer, "failed", "Releasing idle media models failed: " + ex.GetType().Name);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_timer, timer)) _timer = null;
+                timer.Dispose();
+            }
         }
     }
 }

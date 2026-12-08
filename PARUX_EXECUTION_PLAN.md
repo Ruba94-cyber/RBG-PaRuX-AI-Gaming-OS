@@ -66,6 +66,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
 | Model Hub on-demand verified speed (BIC-16) | Actual WinUI control and reference-PC measurement NOT RUN | Check an installed eligible file with existing evidence, verify both dates, then refresh/switch tabs and observe invalidation |
 | Model Hub exact local Use (BIC-16) | Real WinUI selection and stale inventory NOT RUN | Compare multiple local variants from one repository; verify Use never substitutes a file |
+| Media assistant idle release | The shared ComfyUI idle timer now releases the dedicated 4B assistant; native VRAM measurement NOT RUN | Run a media burst with no other GPU workload, observe the same ten-minute timer and compare dedicated VRAM before/after; confirm normal Chat reloads on demand |
 | Guided checkpoint/music SHA-256 placement | Byte verification and conflict preservation are covered locally; actual ComfyUI install and generation NOT RUN | Run setup with a verified current checkpoint in a clean local workspace; verify media output and staging disk headroom |
 | Goal automation Stop / Gaming pause / interrupted-run recovery (PRX-AUTO-003) live | Not yet driven through the UI | Stop a scheduled run, start a game during one |
 
@@ -79,7 +80,6 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
 | Same-chat character stories | Verify one exact-scene video, then add editable ordered scenes, clip/narration orchestration, recovery and local assembly; never reuse across chats or fall back silently to generic video |
 | Media catalogue | Guided recommendations still need current, compatible, licensed discoveries with immutable verified files; add cached-date display and a native RTX 5080 image/video proof |
-| Media assistant | The 4B prompt assistant stays loaded (about 3 GB VRAM) after a media burst |
 | Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V; resident diffusers session in production (BIC-13) |
 | Tokens and code intelligence | Exact token count for MCP/non-llama providers (BIC-11); AST/LSP symbols (BIC-10) |
 | Model promotion | Coding/reasoning/tool-use quality suite (BIC-16, BIC-03) |

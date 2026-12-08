@@ -690,7 +690,9 @@ public sealed class ComfyWorkflowRunner
 
     private void TriggerBackgroundTextRestore()
     {
+        if (_runtime is null) return;
         var restore = new CancellationTokenSource();
+        long textVersion = _runtime.TextLifecycleVersion;
         CancellationTokenSource? previous = Interlocked.Exchange(ref _pendingTextRestore, restore);
         if (previous != null) previous.Cancel();
         _ = Task.Run(async () =>
@@ -702,9 +704,13 @@ public sealed class ComfyWorkflowRunner
                 await using (MediaExecutionCoordinator.Lease exclusive = await MediaExecutionCoordinator.Current
                     .AcquireAsync("text-exclusive:media-burst-restore", restore.Token).ConfigureAwait(false))
                 {
-                    if (_runtime.GamingActive) return;
+                    // The shared media idle timer handles a resident assistant, including an
+                    // unhealthy one. A stale legacy restore must not reload over an unload or switch.
+                    if (_runtime.GamingActive || _runtime.HasMediaAssistantProfile ||
+                        _runtime.TextLifecycleVersion != textVersion) return;
                     await TextInferenceQuiescence.WaitForIdleAsync(
                         TimeSpan.FromMinutes(10), restore.Token).ConfigureAwait(false);
+                    if (_runtime.TextLifecycleVersion != textVersion || _runtime.HasMediaAssistantProfile) return;
                     restored = (await _runtime.RestoreTextProfileAsync(restore.Token).ConfigureAwait(false)).Success;
                 }
                 // The exclusive lease is released: a bounded, admission-checked ComfyUI prewarm may now run, so the next image in this

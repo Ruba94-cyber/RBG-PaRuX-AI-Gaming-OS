@@ -10,6 +10,8 @@ public sealed class MediaIdleReleaseServiceTests
         public readonly MediaExecutionCoordinator Coordinator = new();
         public readonly List<TaskCompletionSource> Delays = new();
         public int FreeCalls;
+        public int AssistantCalls;
+        public bool? AssistantResult;
         public bool Gaming;
         public Func<bool> FreeResult = () => true;
         public readonly MediaIdleReleaseService Service;
@@ -19,6 +21,7 @@ public sealed class MediaIdleReleaseServiceTests
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
                 _ => { Interlocked.Increment(ref FreeCalls); return Task.FromResult(FreeResult()); },
+                _ => { Interlocked.Increment(ref AssistantCalls); return Task.FromResult(AssistantResult); },
                 ct => Coordinator.AcquireAsync("media-idle:release", ct),
                 (delay, ct) =>
                 {
@@ -69,11 +72,32 @@ public sealed class MediaIdleReleaseServiceTests
         first.TrySetResult(); // the superseded timer must not free even if its delay had completed
         await rig.Service.WhenIdleForTests();
         Assert.Equal(0, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
 
         second.Dispose();
         (await rig.WaitForDelayAsync(1)).SetResult();
         await rig.Service.WhenIdleForTests();
         Assert.Equal(1, rig.FreeCalls);
+    }
+
+    [Theory]
+    [InlineData(true, true, "released")]
+    [InlineData(true, false, "partially-released")]
+    [InlineData(false, true, "partially-released")]
+    [InlineData(false, false, "not-released")]
+    public async Task One_music_idle_timer_reports_both_outcomes(bool cache, bool assistant, string state)
+    {
+        var rig = new Rig { FreeResult = () => cache, AssistantResult = assistant };
+        (await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.MusicJobOwner, CancellationToken.None)).Dispose();
+
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.Equal(state, rig.Service.Snapshot().State);
+        Assert.Contains(assistant ? "assistant was unloaded" : "assistant could not be safely unloaded",
+            rig.Service.Snapshot().Message);
     }
 
     [Fact]
@@ -86,6 +110,7 @@ public sealed class MediaIdleReleaseServiceTests
         await rig.Service.WhenIdleForTests();
 
         Assert.Equal(0, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
         Assert.Equal("skipped", rig.Service.Snapshot().State);
     }
 
@@ -115,7 +140,7 @@ public sealed class MediaIdleReleaseServiceTests
 
         Assert.Equal(1, rig.FreeCalls);
         Assert.Equal("failed", rig.Service.Snapshot().State);
-        Assert.Contains("boom", rig.Service.Snapshot().Message);
+        Assert.Contains(nameof(InvalidOperationException), rig.Service.Snapshot().Message);
     }
 
     [Fact]

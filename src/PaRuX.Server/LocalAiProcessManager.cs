@@ -2567,7 +2567,7 @@ public sealed class LocalAiProcessManager
 
     /// <summary>
     /// Stops a ComfyUI that was started only as a prewarm and was never needed. A ComfyUI that serves the media assistant profile is
-    /// left alone (a media job is in its burst window and the text restore stops it). Returns whether something was stopped.
+    /// left alone (the shared media idle timer manages both residents). Returns whether something was stopped.
     /// </summary>
     internal async Task<bool> ReleaseUnusedPrewarmedMediaAsync(CancellationToken ct)
     {
@@ -2577,6 +2577,40 @@ public sealed class LocalAiProcessManager
             if (ReadTrimmed(LocalAiPaths.ActiveProfileFile) == MediaAssistantProfileLabel) return false;
             if (!ManagedRuntimeMayBeRunning(LocalAiPaths.MediaPidFile, "python", "pythonw")) return false;
             return StopMedia();
+        }
+        finally { _gate.Release(); }
+    }
+
+    internal bool HasMediaAssistantProfile =>
+        ReadTrimmed(LocalAiPaths.ActiveProfileFile) == MediaAssistantProfileLabel;
+
+    /// <summary>
+    /// Called by the shared media idle timer under its exclusive GPU lease. Never unloads another
+    /// profile or starts a replacement. A bounded slot probe protects out-of-band loopback work.
+    /// Null means there was no matching resident to release; false means release was not confirmed.
+    /// </summary>
+    internal async Task<bool?> TryReleaseIdleMediaAssistantAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (GamingActive || !HasMediaAssistantProfile ||
+                !ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server")) return null;
+
+            using var probeBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            TimeSpan limit = TimeSpan.FromSeconds(5);
+            probeBudget.CancelAfter(limit);
+            try
+            {
+                await TextInferenceQuiescence.WaitForIdleAsync(limit, probeBudget.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+            catch (TimeoutException) { return false; }
+            catch (TextRuntimeStateUnavailableException) { return false; }
+
+            ct.ThrowIfCancellationRequested();
+            if (GamingActive || !HasMediaAssistantProfile) return null;
+            return StopText();
         }
         finally { _gate.Release(); }
     }

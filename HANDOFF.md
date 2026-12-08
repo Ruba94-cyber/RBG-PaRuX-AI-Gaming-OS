@@ -1,3 +1,8 @@
+## 2026-12-08 — Release the media assistant on the shared idle timer
+
+- This commit (base `736e62c2`) brings the dedicated media assistant under ComfyUI's existing ten-minute idle lease, including music jobs. The assistant is unloaded only after admitted work drains and the exact managed process is safe to stop; it is not replaced by a heavyweight model. ComfyUI keeps its process warm after releasing cached weights. Refusals and partial results are reported separately.
+- Linux Release xUnit: 71 passed, 0 failed, 0 skipped (idle/re-arm, music, process identity with a real benign local process, media swap and quiescence regressions, active-plan contract). Windows/ComfyUI/RTX dedicated-memory baseline and subsequent native Chat reload remain NOT RUN.
+
 ## 2026-12-08 — Animate one owned character scene from Chat
 
 - This commit (base `a1e57264`) adds `/character video <movement>` and matching explicit same-character video phrasing. The request uses the latest completed, SHA-bound still for the current pin in the originating chat and never falls back to generic text-to-video or another image. Recovery and retries preserve the exact source; forks do not get character clips or job identifiers. A still generated before this change must be rendered again to capture its output digest.

@@ -39,7 +39,7 @@ public sealed class MusicService
         if (_runtime.GamingMode) throw new InvalidOperationException("Gaming Mode is active, so music generation is unavailable.");
 
         await using MediaExecutionCoordinator.Lease lease = await MediaExecutionCoordinator.Current
-            .AcquireAsync("music-generate", ct).ConfigureAwait(false);
+            .AcquireAsync(MediaIdleReleaseService.MusicJobOwner, ct).ConfigureAwait(false);
         try
         {
             await _runtime.PrepareForExclusiveMediaAsync(ct).ConfigureAwait(false);
@@ -75,7 +75,7 @@ public sealed class MusicService
         }
         finally
         {
-            // Same debounce as the other media jobs: a burst of songs keeps ComfyUI warm, then the chat model comes back.
+            // The shared idle service observes this media lease, including failed and cancelled jobs.
             _comfy.ScheduleTextRestoreAfterFailedGeneration();
         }
     }
