@@ -447,6 +447,50 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         Assert.Equal("usage_timings_disagree", PerformanceStreamException.CodeOf(ex));
     }
 
+    private static TextPerformanceCompletion ParseCaptureWithSecondTiming(bool matches)
+    {
+        const string terminal = """data: {"choices":[],"""; // Fixture timing evidence is on this terminal frame.
+        string earlier = """data: {"timings":{"prompt_n":43,"prompt_ms":56.027,"predicted_n":49,"predicted_ms":243.787}}""";
+        if (!matches) earlier = earlier.Replace("243.787", "2", StringComparison.Ordinal);
+        return ParseCapture("qwen3-4b-q4km-b10549-stop.sse",
+            text => text.Replace(terminal, earlier + "\n\n" + terminal, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void IdenticalRepeatedTimingFramesDoNotChangeTheMeasurement()
+    {
+        Assert.Equal(243.787, ParseCaptureWithSecondTiming(matches: true).DecodeMilliseconds);
+    }
+
+    [Fact]
+    public async Task ConflictingTimingFramesLeaveFailedEvidenceWithoutASample()
+    {
+        var error = Assert.Throws<InvalidDataException>(() => ParseCaptureWithSecondTiming(matches: false));
+        Assert.Contains("timings disagree", error.Message);
+
+        var runtime = new FakeRuntime((_, _) => Task.FromResult(ParseCaptureWithSecondTiming(matches: false)));
+        CandidateTextPerformanceRunResult result = await Runner(runtime).RunAsync(_candidate.Key,
+            "model.gguf", CancellationToken.None);
+        Assert.Equal("Failed", result.Status);
+        Assert.True(result.Committed);
+        var evidence = Assert.Single(_ledger.Load().Performance);
+        Assert.Equal("stream_invalid", evidence.FailureReason);
+        Assert.Empty(evidence.Samples);
+    }
+
+    [Theory]
+    [InlineData("""{"choices":[null]}""")]
+    [InlineData("""{"choices":[{"index":"0"}]}""")]
+    [InlineData("""{"timings":{"prompt_n":"43","prompt_ms":56.027,"predicted_n":49,"predicted_ms":243.787}}""")]
+    [InlineData("null")]
+    public void MalformedPerformanceShapesProduceBoundedStreamErrors(string eventData)
+    {
+        var parser = new CandidatePerformanceStreamParser("alias");
+        parser.AcceptLine("data: " + eventData, 10);
+        var error = Assert.Throws<InvalidDataException>(() => parser.AcceptLine("", 11));
+        Assert.Equal("stream_invalid", CandidateTextPerformanceRunner.FailureCode(error));
+    }
+
     [Fact]
     public void RepeatedFinishFrameAndContentAfterFinishFailClosed()
     {

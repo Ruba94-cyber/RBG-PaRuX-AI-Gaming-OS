@@ -1,3 +1,12 @@
+## 2026-12-08 — Reject conflicting candidate performance timing frames
+
+- A repeated measurement tuple must match the preceding timing data; conflicting prompt/decode
+  times or counts cannot replace the sample. Malformed event, choice or numeric fields get a
+  bounded stream error. No existing ledger record, qualification rule or AUTO authority changed.
+- Linux Release xUnit: 94 passed, zero failures or skips, including 7 plan contracts and 6 new
+  cases. Replay of a captured runtime stream with conflicting timings produced failed evidence
+  with no sample. A live Windows run and throughput comparisons remain NOT RUN.
+
 ## 2026-12-08 — Report gaming present-interval tails alongside mean FPS
 
 - The offline evaluator reports nearest-rank p95/p99 and maximum intervals for the exact selected

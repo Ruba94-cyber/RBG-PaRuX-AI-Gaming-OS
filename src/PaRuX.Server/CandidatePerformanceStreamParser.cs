@@ -88,6 +88,8 @@ internal sealed class CandidatePerformanceStreamParser
         if (_sawUsageOnlyFrame) throw new InvalidDataException("Data followed the terminal usage frame.");
         using JsonDocument doc = JsonDocument.Parse(payload);
         JsonElement root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Invalid local performance stream event.");
         if (root.TryGetProperty("model", out JsonElement model)
             && (model.ValueKind != JsonValueKind.String || model.GetString() != _alias))
             throw new InvalidDataException("Unexpected model in local performance stream.");
@@ -101,8 +103,13 @@ internal sealed class CandidatePerformanceStreamParser
                 if (!_finished || !root.TryGetProperty("usage", out JsonElement usage)
                     || usage.ValueKind != JsonValueKind.Object)
                     throw new InvalidDataException("Invalid terminal usage-only performance frame.");
-                if (usage.TryGetProperty("completion_tokens", out JsonElement ct) && ct.TryGetInt32(out int n))
-                { _usageCompletionTokens = n; _sawUsageCompletionTokens = true; }
+                if (usage.TryGetProperty("completion_tokens", out JsonElement ct))
+                {
+                    if (ct.ValueKind != JsonValueKind.Number || !ct.TryGetInt32(out int n) || n <= 0)
+                        throw new InvalidDataException("Invalid terminal completion token count.");
+                    _usageCompletionTokens = n;
+                    _sawUsageCompletionTokens = true;
+                }
                 _sawUsageOnlyFrame = true;
             }
             else
@@ -110,7 +117,8 @@ internal sealed class CandidatePerformanceStreamParser
                 if (choices.GetArrayLength() != 1)
                     throw new InvalidDataException("Invalid local performance stream choice.");
                 JsonElement choice = choices[0];
-                if (!choice.TryGetProperty("index", out JsonElement index) || !index.TryGetInt32(out int ix) || ix != 0)
+                if (choice.ValueKind != JsonValueKind.Object || !choice.TryGetProperty("index", out JsonElement index)
+                    || index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int ix) || ix != 0)
                     throw new InvalidDataException("Invalid local performance stream index.");
                 if (_finished && choice.TryGetProperty("delta", out JsonElement late)
                     && late.ValueKind == JsonValueKind.Object && late.TryGetProperty("content", out JsonElement lateContent)
@@ -142,11 +150,18 @@ internal sealed class CandidatePerformanceStreamParser
         }
         if (root.TryGetProperty("timings", out JsonElement timings))
         {
-            if (!PositiveInt(timings, "prompt_n", out _promptTokens)
-                || !PositiveDouble(timings, "prompt_ms", out _promptMilliseconds)
-                || !PositiveInt(timings, "predicted_n", out _generatedTokens)
-                || !PositiveDouble(timings, "predicted_ms", out _decodeMilliseconds))
+            if (!PositiveInt(timings, "prompt_n", out int promptTokens)
+                || !PositiveDouble(timings, "prompt_ms", out double promptMilliseconds)
+                || !PositiveInt(timings, "predicted_n", out int generatedTokens)
+                || !PositiveDouble(timings, "predicted_ms", out double decodeMilliseconds))
                 throw new InvalidDataException("Invalid local performance stream timings.");
+            // A second frame may repeat the exact snapshot but cannot rewrite any metric used
+            // in the comparison. Keep the first coherent tuple instead of last-frame-wins.
+            if (_promptTokens != 0 && (_promptTokens != promptTokens || _promptMilliseconds != promptMilliseconds
+                    || _generatedTokens != generatedTokens || _decodeMilliseconds != decodeMilliseconds))
+                throw new InvalidDataException("Local performance stream timings disagree between frames.");
+            (_promptTokens, _promptMilliseconds, _generatedTokens, _decodeMilliseconds) =
+                (promptTokens, promptMilliseconds, generatedTokens, decodeMilliseconds);
         }
     }
 
@@ -155,12 +170,12 @@ internal sealed class CandidatePerformanceStreamParser
     {
         number = 0;
         return value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement field)
-            && field.TryGetInt32(out number) && number > 0;
+            && field.ValueKind == JsonValueKind.Number && field.TryGetInt32(out number) && number > 0;
     }
     private static bool PositiveDouble(JsonElement value, string name, out double number)
     {
         number = 0;
         return value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement field)
-            && field.TryGetDouble(out number) && Positive(number);
+            && field.ValueKind == JsonValueKind.Number && field.TryGetDouble(out number) && Positive(number);
     }
 }
