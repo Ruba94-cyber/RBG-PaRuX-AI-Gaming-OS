@@ -1,3 +1,11 @@
+## 2026-12-08 — Scope a Linux x64 / Proxmox headless pilot
+
+- The canonical plan now distinguishes a CPU-first Debian VM, a later unprivileged CPU-only LXC, and separately
+  validated VM GPU passthrough. This is feasibility and estimation only; Linux implementation awaits approval.
+- The existing Linux builds prove compilation only. WinUI, gaming/Playnite, MSI and Windows media/security contracts
+  do not transfer. No Proxmox host was accessed or changed; guest installation and native end-to-end gates remain NOT RUN.
+- Linux Release xUnit: 41 passed, 0 failed, 0 skipped (7 release plan contracts plus secret protection and web session coverage).
+
 ## 2026-12-08 — Verify saved calibration receipts offline
 
 - `tools/validation-runs/check-comfy-input-receipt.ps1` compares the latest calibration after a supplied UTC start time against explicitly supplied local file paths. It refuses stale, ambiguous or missing evidence; mismatched size/hash fails. Its JSON never exposes paths and always leaves native loader proof false. Use the actual local `comfy-optimization.json` state file with `-StateFile`, plus `-AfterUtc`, `-Checkpoint` and the matching optional companions. No runtime, network, GPU work or installation is started.

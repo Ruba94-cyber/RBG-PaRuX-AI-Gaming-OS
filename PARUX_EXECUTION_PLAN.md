@@ -183,6 +183,30 @@ and updates and macOS signing/notarization require separate validation. A new de
 8–16+ engineer-week project; WinUI, MSI, Windows gaming, media and Corporate policy guarantees do not transfer.
 No porting, platform packaging or new dependency is authorized by this estimate.
 
+### Linux x64 on Proxmox VE — proposed scope, awaiting approval
+
+- **First distribution:** Linux x64 headless service in a Debian VM on Proxmox, initially CPU-only. Reuse Core,
+  the existing limited web client and CLI, SQLite state and a pinned local text model. Validate install, service
+  startup as a dedicated non-root user, restart persistence, local chat/streaming, minimal offline RAG and backup/restore
+  before calling it a pilot. Default to loopback; an opt-in private LAN/HTTPS route requires browser authentication
+  and tests that the web client cannot reach owner-only endpoints. No public exposure or host installation.
+- **Optional second target:** Unprivileged Debian LXC for CPU-only use after the VM baseline. Check user mapping,
+  file ownership, key access, systemd restrictions, upgrades and recovery without relaxing host/container isolation.
+  For GPU inference, prefer an optional VM with PCIe passthrough after verifying an available GPU, IOMMU/device
+  isolation and driver support. Neither an LXC GPU setup nor the reference Windows eGPU is assumed transferable.
+- **Evidence and gaps:** Core and CLI already build as `net10.0` on Linux, and the repository has an embedded web
+  client, platform-aware llama.cpp asset selection and a Linux file-key secret protector. That is not deployment
+  evidence. Native inference currently has Windows-only peer attestation on the managed path; a Linux equivalent
+  must fail closed without weakening the control. Validate lifecycle, filesystem permissions and backup/key handling
+  natively. Windows WinUI, gaming/Playnite, MSI, Windows Computer Use and the managed Windows ComfyUI stack are
+  out of scope. macOS remains a separate decision.
+- **Estimate:** 3–5 engineer-days for the CPU VM feasibility spike, then roughly 3–5 engineer-weeks for the
+  supported headless pilot; allow a separate 3–7 engineer-days for CPU-only LXC validation and 1–2 engineer-weeks
+  for a GPU VM pilot after compatible hardware is available. These are planning estimates, not measured durations.
+  See the [Proxmox VE administration guide](https://pve.proxmox.com/pve-docs/pve-admin-guide.pdf) for VM/LXC
+  and passthrough, and [Microsoft's Debian .NET guidance](https://learn.microsoft.com/en-us/dotnet/core/install/linux-debian)
+  for the host runtime. No Linux implementation, packaging, guest provisioning or network changes were made.
+
 ## Validation prerequisites
 
 - `tests/PaRuX.UITests` drives the **Debug** app; rebuild it first. Beside it the harness needs a self-contained
