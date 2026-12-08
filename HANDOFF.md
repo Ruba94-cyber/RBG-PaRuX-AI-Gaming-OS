@@ -1,3 +1,8 @@
+## 2026-12-08 — Discover current guided checkpoints in Create
+
+- This commit (base `80888424`) gives image, image editing and video an explicit metadata-only refresh. Eligible standard-lane discoveries must have a supported workflow, conservative license, hardware fit and an immutable verified file. The card presents the source and date; installation proves the exact displayed checkpoint offer again before queued work, never substituting a refreshed offer without review.
+- Linux Release xUnit: 141 passed, 0 failed, 3 opt-in live tests skipped. Separately ran the single public Hugging Face smoke on Linux: 1 passed, 50 public listing entries and a bounded header read from the pinned test artifact, no model weights downloaded. Three App files passed Roslyn syntax checking. Native WinUI, guided installation and RTX image/video generation remain NOT RUN.
+
 ## 2026-12-08 — Release the media assistant on the shared idle timer
 
 - This commit (base `736e62c2`) brings the dedicated media assistant under ComfyUI's existing ten-minute idle lease, including music jobs. The assistant is unloaded only after admitted work drains and the exact managed process is safe to stop; it is not replaced by a heavyweight model. ComfyUI keeps its process warm after releasing cached weights. Refusals and partial results are reported separately.

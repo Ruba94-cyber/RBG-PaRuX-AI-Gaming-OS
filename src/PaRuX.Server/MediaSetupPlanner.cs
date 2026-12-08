@@ -8,9 +8,9 @@ internal enum MediaSetupStepState { Done, Pending, Blocked }
 internal sealed record MediaSetupStep(
     string Id, string Title, MediaSetupStepState State, long SizeBytes, string Detail,
     string? FileName = null, string? RepoId = null, string? DownloadUrl = null, string? Revision = null, string License = "",
-    string? Sha256 = null);
+    string? Sha256 = null, bool IsDiscovered = false, string? FamilyId = null);
 
-internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps)
+internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateTime? DiscoveryLastSuccessUtc = null)
 {
     internal bool Ready => Steps.All(s => s.State == MediaSetupStepState.Done);
 }
@@ -129,7 +129,7 @@ internal static class MediaSetupPlanner
     internal const string SpeechLicense = "Apache-2.0 (Kokoro), CC-BY-4.0 (Parakeet), BSD-3 (PyTorch)";
 
     internal static MediaSetupPlan Plan(
-        MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type = "image")
+        MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type = "image", bool allowDiscovered = false, DateTime? discoveryLastSuccessUtc = null)
     {
         var steps = new List<MediaSetupStep>
         {
@@ -142,10 +142,10 @@ internal static class MediaSetupPlanner
                 : new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Pending, AssistantApproxBytes,
                     "A small local text model (Qwen3.5-4B Q4_K_M) that prepares prompts for the image engine.",
                     "Qwen3.5-4B-Q4_K_M.gguf", "unsloth/Qwen3.5-4B-GGUF", License: AssistantLicense),
-            CheckpointStep(catalogue, hw, facts, lastJobSeconds, type)
+            CheckpointStep(catalogue, hw, facts, lastJobSeconds, type, allowDiscovered)
         };
         steps.Add(CompanionsStep(catalogue, hw, facts, steps[^1], type));
-        return new MediaSetupPlan(steps);
+        return new MediaSetupPlan(steps, discoveryLastSuccessUtc);
     }
 
     private static MediaSetupStep CompanionsStep(
@@ -165,13 +165,14 @@ internal static class MediaSetupPlanner
     private static long EstimateCompanionBytes(MediaCatalogue catalogue, MediaSetupStep checkpoint, string type)
     {
         MediaCatalogueFamily? family = catalogue.VariantsFor(CapabilityFor(type))
-            .Where(x => string.Equals(x.Variant.FileName, checkpoint.FileName, StringComparison.OrdinalIgnoreCase))
+            .Where(x => string.Equals(x.Variant.FileName, checkpoint.FileName, StringComparison.OrdinalIgnoreCase)
+                && (checkpoint.FamilyId is null || x.Family.Id == checkpoint.FamilyId))
             .Select(x => x.Family).FirstOrDefault();
         return (long)(((family?.TextEncoderGb ?? 8.0) + (family?.VaeGb ?? 0.33)) * 1024 * 1024 * 1024);
     }
 
     private static MediaSetupStep CheckpointStep(
-        MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type)
+        MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type, bool allowDiscovered)
     {
         string title = type switch { "video" => "Video model", "edit" => "Image editing model", _ => "Image model" };
         string checkpointId = CheckpointStepIdFor(type);
@@ -186,15 +187,53 @@ internal static class MediaSetupPlanner
 
         // Guided setup installs the standard lane only: an uncensored variant is never the default a user gets by
         // pressing "Set up"; it stays an explicit choice in Model Hub.
-        MediaEvaluatedVariant? pick = selection.Ranked.FirstOrDefault(v =>
-            v.Variant.Lane == "standard" && v.Selectable && v.Variant.ListingVerified && !v.Variant.Bundled && v.Variant.DownloadUrl is not null
-            && v.Variant.Sha256 is not null);
+        MediaEvaluatedVariant? pick = allowDiscovered
+            ? MediaDiscoveryRanking.BestProposed(selection.Ranked.Where(IsGuidedDiscoveryOffer), "standard")
+            : null;
+        pick ??= selection.Ranked.FirstOrDefault(v =>
+            !v.Variant.IsDiscovered && v.Variant.Lane == "standard" && v.Selectable && v.Variant.ListingVerified && !v.Variant.Bundled
+            && v.Variant.DownloadUrl is not null && VerifiedDownload.IsValidSha256(v.Variant.Sha256));
         if (pick is null)
             return new(checkpointId, title, MediaSetupStepState.Blocked, 0,
                 "No supported image model fits this PC's memory (" + selection.Explanation + ").");
 
-        return new(checkpointId, title, MediaSetupStepState.Pending, pick.Variant.SizeBytes ?? pick.Fit.WeightBytes,
-            pick.Variant.Title + ": " + pick.Fit.Reason, pick.Variant.FileName, pick.Variant.Repository, pick.Variant.DownloadUrl,
-            pick.Variant.Revision, pick.Variant.License, pick.Variant.Sha256);
+        var chosen = pick.Variant;
+        string? download = chosen.IsDiscovered
+            ? ModelDiscoveryIdentity.PinnedUrl(chosen.Repository!, chosen.Revision!, chosen.Path!)
+            : chosen.DownloadUrl;
+        return new(checkpointId, title, MediaSetupStepState.Pending, chosen.SizeBytes ?? pick.Fit.WeightBytes,
+            chosen.Title + ": " + pick.Fit.Reason, chosen.FileName, chosen.Repository, download,
+            chosen.Revision, chosen.License, chosen.Sha256, chosen.IsDiscovered, pick.Family.Id);
+    }
+
+    private static bool IsGuidedDiscoveryOffer(MediaEvaluatedVariant value)
+    {
+        MediaCatalogueVariant v = value.Variant;
+        return v.IsDiscovered && v.Lane == "standard" && value.Family.AutoSelect
+            && (value.Fit.Class == MediaFitClass.Fits || value.Fit.IsLightOffload)
+            && v.ListingVerified && !v.Bundled && v.SizeBasis == "exact_listing"
+            && v.SizeBytes is >= MediaDiscoveryPolicy.MinFileBytes and <= MediaDiscoveryPolicy.MaxFileBytes
+            && v.Path is { } path && ModelDiscoveryIdentity.IsSafeRepoFilePath(path)
+            && ModelDiscoveryIdentity.IsSafeRepoId(v.Repository) && ModelRevisionIdentity.Normalize(v.Revision) is not null
+            && VerifiedDownload.IsValidSha256(v.Sha256)
+            && path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+            && path[(path.LastIndexOf('/') + 1)..] == v.FileName
+            && ModelDownloadProvenanceManifestStore.IsSafeFileName(v.FileName)
+            && value.Family.RegistryFamily is { } family
+            && MediaCatalogue.PipelineOf(value.Family.Capability) is { } pipeline
+            && MediaCompanionRegistry.Shipped.FindFamily(family) is { IsSupported: true } registry
+            && registry.Pipelines.Contains(pipeline, StringComparer.Ordinal)
+            && MediaDiscoveryPolicy.LiveExecutionBlock(path, v.Precision) is null
+            && ModelLicenseReviewRules.IsConservativePermissiveSpdx(v.License);
+    }
+
+    /// <summary>Binds the owner click to exactly what the setup would download, not the current winner at worker start.</summary>
+    internal static string? CheckpointOfferToken(MediaSetupPlan plan, string type)
+    {
+        MediaSetupStep? step = plan.Steps.FirstOrDefault(s => s.Id == CheckpointStepIdFor(type) && s.State == MediaSetupStepState.Pending);
+        if (step is null) return null;
+        byte[] offer = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new { type, step.FileName, step.RepoId, step.DownloadUrl, step.Revision, step.SizeBytes, step.Sha256, step.License, step.IsDiscovered, step.FamilyId });
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(offer)).ToLowerInvariant();
     }
 }

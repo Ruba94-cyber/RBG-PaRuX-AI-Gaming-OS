@@ -47,6 +47,28 @@ namespace PaRuX.Services
     /// <summary>What the Create "Set up image generation" card shows for one server state. Pure, so tests can pin it.</summary>
     public static class MediaSetupPresenter
     {
+        public static bool CanRefreshCatalogue(string type, MediaSetupStatus status) =>
+            type is "image" or "edit" or "video" && !status.Ready && status.State is not ("running" or "queued" or "waiting");
+
+        public static string DiscoveryRefreshFeedback(string outcome, bool italian = false) => (outcome, italian) switch
+        {
+            ("ok", false) => "Catalogue refreshed. Review the current offer before setting up.",
+            ("ok", true) => "Catalogo aggiornato. Controlla la proposta attuale prima di configurare.",
+            ("cooldown", false) => "A recent check already ran. Review the current offer.",
+            ("cooldown", true) => "È già stato effettuato un controllo recente. Verifica la proposta attuale.",
+            ("offline_cached", false) => "Hugging Face is unavailable. The last known catalogue was kept.",
+            ("offline_cached", true) => "Hugging Face non è raggiungibile. È stato mantenuto l’ultimo catalogo disponibile.",
+            ("failed_cached", false) => "The catalogue did not refresh. The last known catalogue was kept.",
+            ("failed_cached", true) => "Il catalogo non è stato aggiornato. È stato mantenuto l’ultimo catalogo disponibile.",
+            ("cancelled_internet_off", false) => "Internet is disabled. The catalogue did not refresh.",
+            ("cancelled_internet_off", true) => "Internet è disattivato. Il catalogo non è stato aggiornato.",
+            ("skipped_gaming", false) => "Gaming mode is on. The catalogue did not refresh.",
+            ("skipped_gaming", true) => "La modalità Gaming è attiva. Il catalogo non è stato aggiornato.",
+            ("busy", false) => "Another catalogue refresh is in progress.",
+            ("busy", true) => "È in corso un altro aggiornamento del catalogo.",
+            _ => italian ? "Aggiornamento del catalogo non confermato." : "Catalogue refresh was not confirmed."
+        };
+
         public static MediaSetupCardModel Present(MediaSetupStatus status, string label = "image generation", bool italian = false)
         {
             if (status == null) throw new ArgumentNullException(nameof(status));

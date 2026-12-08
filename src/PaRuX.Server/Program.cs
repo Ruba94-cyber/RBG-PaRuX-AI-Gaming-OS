@@ -4473,8 +4473,9 @@ app.MapPost("/api/v1/media/companions/fetch", async (MediaCompanionFetchRequest 
 }).RequireDesktopOwner();
 
 // Guided first-run media setup: ComfyUI, the prompt-assistant model, a downloadable image checkpoint and its companions.
-app.MapGet("/api/v1/media/setup", (string? type, MediaSetupService setup) => Results.Ok(setup.GetStatus(type)));
-app.MapPost("/api/v1/media/setup/start", (string? type, MediaSetupService setup) => Results.Accepted("/api/v1/media/setup", setup.Start(type))).RequireDesktopOwner();
+app.MapGet("/api/v1/media/setup", (string? type, bool? discover, MediaSetupService setup) => Results.Ok(setup.GetStatus(type, discover == true)));
+app.MapPost("/api/v1/media/setup/start", (string? type, bool? discover, string? checkpointOffer, MediaSetupService setup) =>
+    Results.Accepted("/api/v1/media/setup", setup.Start(type, discover == true, checkpointOffer))).RequireDesktopOwner();
 app.MapPost("/api/v1/media/setup/cancel", (string? type, MediaSetupService setup) => { setup.Cancel(type); return Results.Ok(setup.GetStatus(type)); }).RequireDesktopOwner();
 
 app.MapPost("/api/v1/media/checkpoints/activate", (ActivateCheckpointRequest request) =>

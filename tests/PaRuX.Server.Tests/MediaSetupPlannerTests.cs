@@ -41,6 +41,66 @@ public sealed class MediaSetupPlannerTests
         Assert.Equal("GPL-3.0", plan.Steps.Single(s => s.Id == "comfyui").License);
     }
 
+    private static MediaCatalogue DiscoveredCatalogue(string? sha, string lane = "standard", string license = "Apache-2.0",
+        string revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", long size = 3 * Gib)
+    {
+        const string repo = "publisher/current-image";
+        const string path = "weights/current-image.safetensors";
+        return MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, new MediaDiscoveryCatalog
+        {
+            Candidates = new()
+            {
+                new()
+                {
+                    Key = MediaDiscoveredCandidate.MakeKey(repo, revision, path), RepoId = repo, Revision = revision,
+                    Path = path, FileName = "current-image.safetensors", Sha256 = sha, SizeBytes = size,
+                    Lane = lane, License = license, RegistryFamilyId = "z-image", Capability = "image.generate",
+                    ParametersBillion = 3, Precision = "fp16", Downloads = 100
+                }
+            }
+        }, MediaCompanionRegistry.Shipped);
+    }
+
+    [Fact]
+    public void Fresh_verified_discovery_precedes_the_seed_and_pins_the_exact_publisher_file()
+    {
+        string sha = new('a', 64);
+        var catalogue = DiscoveredCatalogue(sha);
+        DateTime observed = new(2026, 12, 8, 8, 0, 0, DateTimeKind.Utc);
+        var plan = MediaSetupPlanner.Plan(catalogue, Hw(24, 64), Facts(), NoSpeed,
+            allowDiscovered: true, discoveryLastSuccessUtc: observed);
+        var step = plan.Steps.Single(s => s.Id == "image-checkpoint");
+        Assert.True(step.IsDiscovered);
+        Assert.Equal("current-image.safetensors", step.FileName);
+        Assert.Contains("/resolve/" + step.Revision + "/weights/", step.DownloadUrl);
+        Assert.Equal(sha, step.Sha256);
+        Assert.Equal(observed, plan.DiscoveryLastSuccessUtc);
+        Assert.NotEqual(MediaSetupPlanner.CheckpointOfferToken(plan, "image"),
+            MediaSetupPlanner.CheckpointOfferToken(
+                MediaSetupPlanner.Plan(DiscoveredCatalogue(new string('b', 64)), Hw(24, 64), Facts(), NoSpeed, allowDiscovered: true), "image"));
+    }
+
+    [Fact]
+    public void Unsupported_or_unverified_discovery_never_replaces_the_seed()
+    {
+        foreach (var catalogue in new[]
+        {
+            DiscoveredCatalogue(null),
+            DiscoveredCatalogue(new string('a', 64), lane: "uncensored"),
+            DiscoveredCatalogue(new string('a', 64), license: "other (not reviewed)"),
+            DiscoveredCatalogue(new string('a', 64), revision: "main"),
+            DiscoveredCatalogue(new string('a', 64), size: 40 * Gib),
+        })
+        {
+            var step = MediaSetupPlanner.Plan(catalogue, Hw(16, 64), Facts(), NoSpeed, allowDiscovered: true)
+                .Steps.Single(s => s.Id == "image-checkpoint");
+            Assert.False(step.IsDiscovered);
+            Assert.NotEqual("current-image.safetensors", step.FileName);
+        }
+        var cachedOnly = MediaSetupPlanner.Plan(DiscoveredCatalogue(new string('a', 64)), Hw(24, 64), Facts(), NoSpeed, allowDiscovered: false);
+        Assert.False(cachedOnly.Steps.Single(s => s.Id == "image-checkpoint").IsDiscovered);
+    }
+
     [Theory]
     [InlineData(8, 32)]
     [InlineData(15.6, 25.8)]

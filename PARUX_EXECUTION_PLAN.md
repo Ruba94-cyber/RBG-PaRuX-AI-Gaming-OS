@@ -67,6 +67,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Model Hub on-demand verified speed (BIC-16) | Actual WinUI control and reference-PC measurement NOT RUN | Check an installed eligible file with existing evidence, verify both dates, then refresh/switch tabs and observe invalidation |
 | Model Hub exact local Use (BIC-16) | Real WinUI selection and stale inventory NOT RUN | Compare multiple local variants from one repository; verify Use never substitutes a file |
 | Media assistant idle release | The shared ComfyUI idle timer now releases the dedicated 4B assistant; native VRAM measurement NOT RUN | Run a media burst with no other GPU workload, observe the same ten-minute timer and compare dedicated VRAM before/after; confirm normal Chat reloads on demand |
+| Create guided image/edit/video discovery | The explicit refresh and exact consent path are implemented; live WinUI and RTX 5080 media output NOT RUN | Refresh the public catalogue, inspect date and fit, approve the exact offer and generate one image and one video; check that a changed offer requires fresh confirmation |
 | Guided checkpoint/music SHA-256 placement | Byte verification and conflict preservation are covered locally; actual ComfyUI install and generation NOT RUN | Run setup with a verified current checkpoint in a clean local workspace; verify media output and staging disk headroom |
 | Goal automation Stop / Gaming pause / interrupted-run recovery (PRX-AUTO-003) live | Not yet driven through the UI | Stop a scheduled run, start a game during one |
 
@@ -79,7 +80,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Model choice | Compare eligible exact-file speed observations under a common attested workload and environment, then feed the verified ranking into selection |
 | Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
 | Same-chat character stories | Verify one exact-scene video, then add editable ordered scenes, clip/narration orchestration, recovery and local assembly; never reuse across chats or fall back silently to generic video |
-| Media catalogue | Guided recommendations still need current, compatible, licensed discoveries with immutable verified files; add cached-date display and a native RTX 5080 image/video proof |
+| Media catalogue | Create image/edit/video uses eligible discovered offers and displays the cache date; extend the dynamically discovered supported catalogue to the other media capabilities and legacy entry points, and run native RTX proof |
 | Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V; resident diffusers session in production (BIC-13) |
 | Tokens and code intelligence | Exact token count for MCP/non-llama providers (BIC-11); AST/LSP symbols (BIC-10) |
 | Model promotion | Coding/reasoning/tool-use quality suite (BIC-16, BIC-03) |
@@ -117,7 +118,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-10 | P2 | PARTIAL | Incremental semantic indexing | AST/LSP symbols; 50k multi-language benchmark |
 | BIC-11 | P2 | PARTIAL | Tokenizer-bound cache identity, final prompt budget | Exact counting for non-llama providers |
 | BIC-12 | P2 | DONE | Native workbook formulas, editing, charts, validation | — |
-| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Current guided media discovery and native generation (image, video); Wan 14B/I2V or successor, resident diffusers, same-chat character story clips/assembly, human quality review |
+| BIC-13 | P2 | PARTIAL | Media, training and voice depth | Extend guided discovery to remaining supported media and run native generation (image, video); Wan 14B/I2V or successor, resident diffusers, same-chat character story clips/assembly, human quality review |
 | BIC-14 | P2 | DONE | Browser/mobile workflow coverage, paired-client acceptance | — |
 | BIC-15 | P2 | PARTIAL | Isolated backup pools, strict local inference, listener races | Elevated loopback packet capture (section 2) |
 | BIC-17 | P1 | DONE | Universal Local AI Gateway and one-click Claude Code/Codex/OpenCode integrations | — |

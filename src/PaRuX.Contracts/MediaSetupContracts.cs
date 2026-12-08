@@ -10,6 +10,11 @@ public sealed class MediaSetupStatus
     public string? Error { get; set; }
     public long BytesDownloaded { get; set; }
     public long TotalBytes { get; set; }
+    /// <summary>Exact checkpoint consent token for the opt-in guided discovery flow.</summary>
+    public string? CheckpointOffer { get; set; }
+    public string? CheckpointOfferName { get; set; }
+    public string? CheckpointOfferSource { get; set; }
+    public DateTime? DiscoveryLastSuccessUtc { get; set; }
     public List<MediaSetupStepDto> Steps { get; set; } = new();
 }
 

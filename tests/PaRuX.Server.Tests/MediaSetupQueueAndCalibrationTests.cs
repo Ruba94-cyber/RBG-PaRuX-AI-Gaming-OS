@@ -22,6 +22,46 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
     // ---- C1: MediaSetupService FIFO queue & shared ComfyUI -----------------------------------------------------
 
     [Fact]
+    public async Task Guided_setup_rejects_a_checkpoint_changed_while_queued_before_doing_any_work_for_it()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string digest = new('a', 64);
+        int videoSteps = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (type, _) => new MediaSetupPlan(new[]
+            {
+                new MediaSetupStep(MediaSetupPlanner.CheckpointStepIdFor(type), "Model", MediaSetupStepState.Pending,
+                    100, "Download", FileName: "test.safetensors", Sha256: Volatile.Read(ref digest), IsDiscovered: true)
+            }),
+            StepOverride = async (_, type, ct) =>
+            {
+                if (type == "image") await gate.Task.WaitAsync(ct);
+                else Interlocked.Increment(ref videoSteps);
+            }
+        };
+
+        string? offer = service.GetStatus("video", discover: true).CheckpointOffer;
+        Assert.NotNull(offer);
+        Assert.Equal("failed", service.Start("video", discover: true).State);
+        service.Start("image"); // Existing explicitly invoked seed path.
+        try
+        {
+            Assert.Equal("queued", service.Start("video", discover: true, checkpointOffer: offer).State);
+            Volatile.Write(ref digest, new string('b', 64));
+        }
+        finally { gate.TrySetResult(); }
+        for (int i = 0; i < 50 && service.IsBusy; i++) await Task.Delay(20);
+
+        Assert.False(service.IsBusy);
+        Assert.Equal(0, videoSteps);
+        var status = service.GetStatus("video", discover: true);
+        Assert.Equal("failed", status.State);
+        Assert.Contains("offer changed", status.Message);
+        Assert.NotEqual(offer, status.CheckpointOffer);
+    }
+
+    [Fact]
     public async Task MediaSetupService_queues_multiple_engines_FIFO_and_skips_shared_comfy_steps()
     {
         var executed = new List<(string Type, string StepId)>();

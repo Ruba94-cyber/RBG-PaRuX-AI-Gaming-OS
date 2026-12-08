@@ -19,7 +19,8 @@ public sealed class MediaSetupService
     private (DateTime AtUtc, SpeechEngineStatus Status)? _speechStatus;
     private (DateTime AtUtc, bool Installed)? _threedStatus;
     private readonly object _gate = new();
-    private readonly Queue<string> _queuedTypes = new();
+    private sealed record SetupRequest(string Type, bool Discover, string? Offer);
+    private readonly Queue<SetupRequest> _queuedTypes = new();
     private CancellationTokenSource? _cts;
     // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
     // (never the task's IsCompleted), so a Start/Cancel can't enqueue a type that no drain will pick up.
@@ -85,7 +86,7 @@ public sealed class MediaSetupService
         return status;
     }
 
-    private MediaSetupPlan PlanFor(string type, bool freshSpeech = false)
+    private MediaSetupPlan PlanFor(string type, bool freshSpeech = false, bool discover = false)
     {
         if (PlanOverride is { } planOverride) return planOverride(type, freshSpeech);
         if (type == "3d") return MediaSetupPlanner.PlanThreed(ReadThreedInstalled(freshSpeech));
@@ -98,7 +99,7 @@ public sealed class MediaSetupService
             return MediaSetupPlanner.PlanMusic(
                 File.Exists(LocalAiPaths.ComfyMain) && File.Exists(LocalAiPaths.ComfyPython),
                 File.Exists(MusicService.CheckpointPath));
-        if (type != "speech") return CurrentPlan(type);
+        if (type != "speech") return CurrentPlan(type, discover);
         SpeechEngineStatus engine = ReadSpeechStatus(freshSpeech);
         return MediaSetupPlanner.PlanSpeech(engine.SttInstalled, engine.TtsInstalled);
     }
@@ -117,11 +118,28 @@ public sealed class MediaSetupService
         return new MediaSetupFacts(comfy, assistant, checkpoints, missingCompanions);
     }
 
-    internal static MediaSetupPlan CurrentPlan(string type = "image")
+    internal static MediaSetupPlan CurrentPlan(string type = "image", bool discover = false)
     {
         var (hw, _, digest) = MediaCatalogueLive.DetectHardware();
-        return MediaSetupPlanner.Plan(MediaCatalogue.Shipped, hw, ReadFacts(type),
-            MediaCatalogueLive.SpeedLookup(MediaSetupPlanner.CapabilityFor(type), digest), type);
+        MediaCatalogue catalogue = MediaCatalogue.Shipped;
+        DateTime? lastSuccess = null;
+        bool usable = false;
+        if (discover)
+        {
+            try
+            {
+                MediaDiscoveryCatalog cache = MediaDiscoveryLive.Store().Load();
+                lastSuccess = cache.LastSuccessUtc;
+                usable = MediaDiscoveryLive.IsDiscoveryUsable((lastSuccess, cache.LastAttemptUtc, cache.LastErrorCode, ""));
+                catalogue = MediaDiscoveryCatalogue.Merge(catalogue, cache, MediaCompanionRegistry.Shipped);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                usable = false;
+            }
+        }
+        return MediaSetupPlanner.Plan(catalogue, hw, ReadFacts(type),
+            MediaCatalogueLive.SpeedLookup(MediaSetupPlanner.CapabilityFor(type), digest), type, usable, lastSuccess);
     }
 
     internal static string NormalizeType(string? type) => type is "video" or "edit" or "speech" or "3d" or "music" or "cutout" ? type : "image";
@@ -136,21 +154,32 @@ public sealed class MediaSetupService
         return baseMsg;
     }
 
-    public MediaSetupStatus GetStatus(string? type = null)
+    public MediaSetupStatus GetStatus(string? type = null, bool discover = false)
     {
         type = NormalizeType(type);
-        MediaSetupPlan plan = PlanFor(type);
+        MediaSetupPlan plan = PlanFor(type, discover: discover);
         lock (_gate)
         {
             // A run belongs to one media type; queued types report "queued", other types report only what is installed.
             MediaSetupStatus status = _lastType == type || _last.State == "idle" ? Clone(_last) : new MediaSetupStatus();
-            if (_lastType != type && _running && _queuedTypes.Contains(type))
+            if (_lastType != type && _running && _queuedTypes.Any(request => request.Type == type))
             {
                 status.State = "queued";
                 status.Message = QueuedMessage(type, _lastType, includeSharedNote: true);
             }
             status.Steps = plan.Steps.Select(ToDto).ToList();
             status.Ready = plan.Ready;
+            if (discover && status.State is not ("running" or "queued"))
+            {
+                status.CheckpointOffer = MediaSetupPlanner.CheckpointOfferToken(plan, type);
+                status.DiscoveryLastSuccessUtc = plan.DiscoveryLastSuccessUtc;
+                if (status.CheckpointOffer is not null)
+                {
+                    var checkpoint = plan.Steps.Single(step => step.Id == MediaSetupPlanner.CheckpointStepIdFor(type));
+                    status.CheckpointOfferName = checkpoint.FileName;
+                    status.CheckpointOfferSource = checkpoint.IsDiscovered ? "discovered" : "seed";
+                }
+            }
             if (status.State == "idle" || status.State == "completed")
             {
                 bool blocked = plan.Steps.Any(s => s.State == MediaSetupStepState.Blocked);
@@ -174,37 +203,40 @@ public sealed class MediaSetupService
         _ => "Image generation"
     };
 
-    public MediaSetupStatus Start(string? type = null)
+    public MediaSetupStatus Start(string? type = null, bool discover = false, string? checkpointOffer = null)
     {
         type = NormalizeType(type);
+        var request = new SetupRequest(type, discover, checkpointOffer);
+        if (discover && !OfferMatches(PlanFor(type, discover: true), request))
+            return StaleOffer();
         lock (_gate)
         {
             if (_running)
             {
                 if (_lastType == type)
                     return GetStatusUnlocked();
-                if (!_queuedTypes.Contains(type))
-                    _queuedTypes.Enqueue(type);
+                if (!_queuedTypes.Any(request => request.Type == type))
+                    _queuedTypes.Enqueue(request);
                 return new MediaSetupStatus
                 {
                     State = "queued",
                     Message = QueuedMessage(type, _lastType, includeSharedNote: false)
                 };
             }
-            StartRunLocked(type);
+            StartRunLocked(request);
         }
-        return GetStatus(type);
+        return GetStatus(type, discover);
     }
 
-    private void StartRunLocked(string type)
+    private void StartRunLocked(SetupRequest request)
     {
-        _lastType = type;
+        _lastType = request.Type;
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
         _last = new MediaSetupStatus { State = "running", Message = "Starting media setup." };
         _running = true;
         CancellationToken token = _cts.Token;
-        _ = Task.Run(() => RunAsync(type, token));
+        _ = Task.Run(() => RunAsync(request, token));
     }
 
     /// <summary>Cancels the running setup or removes a queued setup for <paramref name="type"/>.</summary>
@@ -217,22 +249,37 @@ public sealed class MediaSetupService
             {
                 _cts?.Cancel();
             }
-            else if (_queuedTypes.Contains(normalized))
+            else if (_queuedTypes.Any(request => request.Type == normalized))
             {
-                List<string> remaining = _queuedTypes.Where(t => t != normalized).ToList();
+                List<SetupRequest> remaining = _queuedTypes.Where(request => request.Type != normalized).ToList();
                 _queuedTypes.Clear();
-                foreach (string t in remaining) _queuedTypes.Enqueue(t);
+                foreach (SetupRequest t in remaining) _queuedTypes.Enqueue(t);
             }
         }
     }
 
     private MediaSetupStatus GetStatusUnlocked() => Clone(_last);
 
-    private async Task RunAsync(string type, CancellationToken ct)
+    private static bool OfferMatches(MediaSetupPlan plan, SetupRequest request) =>
+        (request.Offer is null || ModelDiscoveryIdentity.IsSafeKey(request.Offer))
+        && string.Equals(request.Offer, MediaSetupPlanner.CheckpointOfferToken(plan, request.Type), StringComparison.Ordinal);
+
+    private static MediaSetupStatus StaleOffer() => new()
     {
+        State = "failed", Message = "The checkpoint offer changed. Review the refreshed setup before retrying."
+    };
+
+    private async Task RunAsync(SetupRequest request, CancellationToken ct)
+    {
+        string type = request.Type;
         try
         {
-            MediaSetupPlan plan = PlanFor(type, freshSpeech: true);
+            MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover);
+            if (request.Discover && !OfferMatches(plan, request))
+            {
+                Finish("failed", StaleOffer().Message, null, MediaSetupPlanner.CheckpointStepIdFor(type));
+                return;
+            }
             foreach (MediaSetupStep step in plan.Steps)
             {
                 if (step.State == MediaSetupStepState.Blocked) { Finish("blocked", step.Detail, step.Detail, step.Id); return; }
@@ -264,7 +311,7 @@ public sealed class MediaSetupService
                 }
             }
 
-            MediaSetupPlan after = PlanFor(type, freshSpeech: true);
+            MediaSetupPlan after = PlanFor(type, freshSpeech: true, discover: request.Discover);
             if (after.Ready) Finish("completed", Label(type) + " is set up.", null, null);
             else Finish("failed", "Setup finished but something is still missing.",
                 string.Join(" ", after.Steps.Where(s => s.State != MediaSetupStepState.Done).Select(s => s.Title + ": " + s.Detail)), null);

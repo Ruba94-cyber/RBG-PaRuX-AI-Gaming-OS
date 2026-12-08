@@ -14,6 +14,30 @@ public sealed class MediaSetupPresenterTests
         Steps = steps.Select(s => new MediaSetupStepDto { Id = s.Id, Title = s.Title, State = s.State, SizeBytes = s.Size, License = s.License }).ToList()
     };
 
+    [Theory]
+    [InlineData("image", "idle", false, true)]
+    [InlineData("edit", "blocked", false, true)]
+    [InlineData("video", "failed", false, true)]
+    [InlineData("music", "idle", false, false)]
+    [InlineData("image", "running", false, false)]
+    [InlineData("image", "queued", false, false)]
+    [InlineData("image", "completed", true, false)]
+    public void Catalogue_refresh_is_independent_of_setup_but_unavailable_during_an_active_plan(
+        string type, string state, bool ready, bool expected) =>
+        Assert.Equal(expected, MediaSetupPresenter.CanRefreshCatalogue(type, Status(state, ready)));
+
+    [Theory]
+    [InlineData("ok", "Catalogue refreshed")]
+    [InlineData("cooldown", "recent check")]
+    [InlineData("offline_cached", "last known catalogue was kept")]
+    [InlineData("failed_cached", "did not refresh")]
+    [InlineData("skipped_gaming", "Gaming mode")]
+    [InlineData("cancelled_internet_off", "Internet is disabled")]
+    [InlineData("busy", "in progress")]
+    [InlineData("other", "not confirmed")]
+    public void Catalogue_refresh_feedback_does_not_invent_a_success(string outcome, string expected) =>
+        Assert.Contains(expected, MediaSetupPresenter.DiscoveryRefreshFeedback(outcome));
+
     [Fact]
     public void Ready_hides_the_card()
     {
