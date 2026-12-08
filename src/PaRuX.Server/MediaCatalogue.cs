@@ -10,7 +10,8 @@ internal sealed record MediaCatalogueCapability(string Id, string Label, MediaJo
 
 /// <summary>Provenance of a variant that was discovered on Hugging Face instead of curated: popularity and recency drive the
 /// "best proposed" ordering; none of it is quality evidence.</summary>
-internal sealed record MediaDiscoveryMeta(long Downloads, long Likes, DateTime? LastModifiedUtc, string SourceLabel);
+internal sealed record MediaDiscoveryMeta(long Downloads, long Likes, DateTime? LastModifiedUtc, string SourceLabel,
+    DateTime? LastObservedUtc = null);
 
 /// <summary>Sampler settings a checkpoint's own model card recommends. Each field is optional; an absent one keeps the template value.</summary>
 internal sealed record MediaSamplingHint(int? Steps, double? Cfg, string? Sampler, string? Scheduler);

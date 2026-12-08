@@ -2037,13 +2037,19 @@ namespace PaRuX.Views
                         try
                         {
                             ModelDownloadStatus? started = null;
-                            if (!await ModelLicenseConsentPrompt.ConfirmAndStartRepositoryDownloadAsync(
-                                XamlRoot, capturedRepo, capturedFile, async (revision, licenseEvidence) =>
+                            if (!ModelRevisionIdentity.IsValid(rec.Revision)
+                                || rec.Sha256 is not { Length: 64 } digest || !digest.All(char.IsAsciiHexDigit))
+                                throw new InvalidOperationException(T("Refresh the catalogue in Model Hub for a verified publisher checksum.",
+                                    "Aggiorna il catalogo in Model Hub per un checksum del publisher verificato."));
+                            if (!await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
+                                XamlRoot, capturedRepo, capturedFile, ModelLicenseConsentPolicy.EvaluateCatalogue(rec.License),
+                                rec.Revision, async (revision, licenseEvidence) =>
                                 {
                                     var download = new ModelDownloadRequest
                                     {
                                         RepoId = capturedRepo, FileName = capturedFile, DownloadUrl = capturedUrl, SizeBytes = capturedSize,
                                         MediaCheckpointType = capturedType,
+                                        ExpectedSha256 = digest,
                                         LicenseEvidence = licenseEvidence
                                     };
                                     ModelDownloadClient.PinRequestToRevision(download, revision);

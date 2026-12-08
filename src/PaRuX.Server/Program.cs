@@ -4485,7 +4485,11 @@ app.MapPost("/api/v1/media/checkpoints/{type}/reset", (string type) =>
     return Results.Ok(DescribeCheckpoint(type));
 }).RequireDesktopOwner();
 
-app.MapGet("/api/v1/media/checkpoints/recommended", () => Results.Ok(RecommendedCheckpointsService.List));
+app.MapGet("/api/v1/media/checkpoints/recommended", (InternetSettingsService internet, HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(RecommendedCheckpointsService.Current(internet));
+}).RequireDesktopOwner();
 
 // Add-your-own checkpoint from Hugging Face: the server reads the repository listing and returns the pinned commit, the
 // real size and the resolve URL it built itself. Read-only; the client then starts the normal consent-gated download.

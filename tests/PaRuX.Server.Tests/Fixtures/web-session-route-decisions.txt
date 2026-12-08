@@ -362,6 +362,7 @@ DENY GET /api/v1/workflows
 DENY GET /api/v1/workflows/goal-research/approvals/{revision}
 DENY GET /api/v1/workflows/{id}
 DENY GET /api/v2/audit
+DENY GET /api/v2/audit/snapshot
 DENY GET /api/v2/audit/verify
 DENY GET /api/v2/backup/export
 DENY GET /api/v2/characters
@@ -552,6 +553,7 @@ DENY POST /api/v1/gaming/mods/temporary/restore
 DENY POST /api/v1/gaming/playnite/install
 DENY POST /api/v1/gaming/playnite/install/cancel
 DENY POST /api/v1/gaming/playnite/launch
+DENY POST /api/v1/gaming/playnite/launch-connected-tv
 DENY POST /api/v1/gaming/playnite/locate
 DENY POST /api/v1/gaming/playnite/skip
 DENY POST /api/v1/gaming/playnite/switch
@@ -648,6 +650,7 @@ DENY POST /api/v1/media/setup/cancel
 DENY POST /api/v1/media/setup/start
 DENY POST /api/v1/media/setup/verify
 DENY POST /api/v1/media/story-clips/assemble
+DENY POST /api/v1/media/story-clips/assemble-narrated
 DENY POST /api/v1/media/story-clips/runtime
 DENY POST /api/v1/media/story-clips/validate
 DENY POST /api/v1/media/workflows

@@ -43,7 +43,7 @@ internal static class MediaDiscoveryCatalogue
             c.RepoId[(c.RepoId.IndexOf('/') + 1)..] + ": " + stem + " (" + c.Precision + ", discovered)",
             c.Lane, c.LaneEvidence, c.Precision, c.RepoId, c.Path, c.FileName, c.SizeBytes, "exact_listing", c.License, 1,
             ListingVerified: true, Bundled: false, BaseCompat: reg.Id, AdditionalFiles: Array.Empty<string>(),
-            Revision: c.Revision, Sha256: c.Sha256, Discovery: new MediaDiscoveryMeta(c.Downloads, c.Likes, c.LastModifiedUtc, SourceLabel));
+            Revision: c.Revision, Sha256: c.Sha256, Discovery: new MediaDiscoveryMeta(c.Downloads, c.Likes, c.LastModifiedUtc, SourceLabel, c.LastSeenUtc));
     }
 
     /// <summary>Companion sizes only count when the registry pins them; a checkpoint that embeds its own encoder is fine either way.</summary>

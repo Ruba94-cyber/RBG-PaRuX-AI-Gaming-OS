@@ -4988,6 +4988,11 @@ namespace PaRuX.Views
             SetBusy(true, "Checking repository terms for " + checkpoint.FileName + "…");
             try
             {
+                if (!ModelRevisionIdentity.IsValid(checkpoint.Revision)
+                    || checkpoint.Sha256 is not { Length: 64 } digest || !digest.All(char.IsAsciiHexDigit))
+                    throw new InvalidOperationException(T("Refresh the catalogue to get a model with a verified publisher checksum.",
+                        "Aggiorna il catalogo per ottenere un modello con checksum del publisher verificato."));
+
                 async Task StartPinnedDownload(string revision, ModelDownloadLicenseEvidence licenseEvidence)
                 {
                     var download = new ModelDownloadRequest
@@ -4997,7 +5002,7 @@ namespace PaRuX.Views
                         FileName = checkpoint.FileName,
                         DownloadUrl = checkpoint.DownloadUrl,
                         SizeBytes = checkpoint.EstimatedSizeBytes,
-                        ExpectedSha256 = string.IsNullOrWhiteSpace(checkpoint.Sha256) ? null : checkpoint.Sha256.Trim(),
+                        ExpectedSha256 = digest,
                         MediaCheckpointType = checkpoint.Type,
                         LicenseEvidence = licenseEvidence
                     };
@@ -5005,21 +5010,10 @@ namespace PaRuX.Views
                     await ModelDownloadClient.Current.StartDownloadAsync(download, CancellationToken.None);
                 }
 
-                bool queued;
-                if (ModelRevisionIdentity.IsValid(checkpoint.Revision))
-                {
-                    // The catalogue pins repository + revision + SHA-256 and carries its declared licence:
-                    // that is the review text. No second live metadata lookup is made or needed.
-                    var decision = ModelLicenseConsentPolicy.EvaluateCatalogue(checkpoint.License);
-                    queued = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
-                        XamlRoot, checkpoint.HuggingFaceRepoId, checkpoint.FileName,
-                        decision, checkpoint.Revision, StartPinnedDownload);
-                }
-                else
-                {
-                    queued = await ModelLicenseConsentPrompt.ConfirmAndStartRepositoryDownloadAsync(
-                        XamlRoot, checkpoint.HuggingFaceRepoId, checkpoint.FileName, StartPinnedDownload);
-                }
+                var decision = ModelLicenseConsentPolicy.EvaluateCatalogue(checkpoint.License);
+                bool queued = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
+                    XamlRoot, checkpoint.HuggingFaceRepoId, checkpoint.FileName,
+                    decision, checkpoint.Revision, StartPinnedDownload);
                 if (!queued)
                 {
                     trigger.IsEnabled = true;

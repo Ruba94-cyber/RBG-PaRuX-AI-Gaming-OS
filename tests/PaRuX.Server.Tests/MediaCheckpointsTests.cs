@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -89,24 +91,24 @@ public sealed class MediaCheckpointsTests : IClassFixture<ApiSecurityTests.PaRuX
     }
 
     [Fact]
-    public async Task Recommended_checkpoints_endpoint_returns_only_verified_same_family_entries()
+    public async Task Recommended_checkpoints_endpoint_offline_does_not_expose_static_seeds()
     {
-        using HttpClient client = _factory.CreateClient();
-        ServerState state = _factory.Services.GetRequiredService<ServerState>();
+        using var offline = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<InternetSettingsService>();
+            services.AddSingleton(new InternetSettingsService(
+                Path.Combine(Path.GetTempPath(), "parux-recommendations-offline-" + Guid.NewGuid().ToString("N"))));
+        }));
+        using HttpClient client = offline.CreateClient();
+        ServerState state = offline.Services.GetRequiredService<ServerState>();
         client.DefaultRequestHeaders.Add("X-PaRuX-Token", state.Token);
 
         HttpResponseMessage response = await client.GetAsync("/api/v1/media/checkpoints/recommended");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         List<RecommendedCheckpoint>? recommended = await response.Content.ReadFromJsonAsync<List<RecommendedCheckpoint>>();
         Assert.NotNull(recommended);
-        Assert.NotEmpty(recommended!);
-        Assert.All(recommended!, r =>
-        {
-            Assert.True(r.Type is "image" or "video" or "edit");
-            Assert.NotEmpty(r.FileName);
-            Assert.NotEmpty(r.DownloadUrl);
-            Assert.True(r.EstimatedSizeBytes > 0);
-        });
+        Assert.Empty(recommended!);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
     }
 
     /// <summary>Same test-isolation trade-off as the other endpoints here: activation both moves a

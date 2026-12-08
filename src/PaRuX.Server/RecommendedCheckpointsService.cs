@@ -2,24 +2,75 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
-/// <summary>
-/// The image/video/edit counterpart to RecommendedModelsService - curated "download this instead"
-/// picks for the checkpoint-swap feature (LocalAiPaths.SetMediaCheckpointOverride /
-/// ComfyWorkflowRunner.ApplyCheckpointOverrideIfSet). Restricted to real, verified files from the
-/// SAME model family already wired into each type's workflow template's CLIP/VAE (z-image-smoke-api.json,
-/// wan-video-smoke-api.json, flux2-klein-edit-api.json) - an unrelated architecture's diffusion
-/// weights would load into UNETLoader fine but produce garbage or an outright crash against a
-/// mismatched text encoder/VAE, so this list only ever offers same-family precision/training
-/// variants, not a general model catalog.
-///
-/// Every repo id, file path, and size below was checked live against Hugging Face's API
-/// (existence + sibling file list) and a HEAD request (X-Linked-Size) before being added here.
-/// Video has no entry: Wan2.2-TI2V-5B's official Comfy-Org repackage ships exactly one diffusion_models
-/// precision (the fp16 file already bundled) - there's currently no verified same-family alternative
-/// to recommend, and this list would rather say nothing than guess.
-/// </summary>
+/// <summary>Fresh publisher-observed alternatives for the active media workflow on this PC.
+/// Historical examples are retained for fixture/rollback compatibility only.</summary>
 public static class RecommendedCheckpointsService
 {
+    private static readonly (string Type, string Capability)[] DesktopTypes =
+    [
+        ("image", ModelCapabilityIds.ImageGenerate), ("edit", ModelCapabilityIds.ImageEdit),
+        ("video", ModelCapabilityIds.VideoGenerate)
+    ];
+
+    internal static IReadOnlyList<RecommendedCheckpoint> Current(InternetSettingsService internet)
+    {
+        if (CorporateMode.IsActive || GamingHardOffWatch.MarkerActive()
+            || ModelNetworkPolicy.IsOffline() || !internet.GetEnabled())
+            return Array.Empty<RecommendedCheckpoint>();
+        MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
+        if (!MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: internet.GetEnabled)
+            || snapshot.Status.LastSuccess is not { } last)
+            return Array.Empty<RecommendedCheckpoint>();
+
+        var (hardware, _, _) = MediaCatalogueLive.DetectHardware();
+        var active = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (type, _) in DesktopTypes)
+            if (MediaCheckpointResolution.Resolve(type).FamilyId is { } family) active[type] = family;
+        return ForCurrentDiscovery(snapshot.Catalogue, last, hardware, MediaCatalogueLive.InstalledFiles(), active);
+    }
+
+    internal static IReadOnlyList<RecommendedCheckpoint> ForCurrentDiscovery(MediaCatalogue catalogue,
+        DateTime lastObservation, MediaHardware hardware, ISet<string> installed, IReadOnlyDictionary<string, string> active)
+    {
+        var result = new List<RecommendedCheckpoint>();
+        foreach (var (type, capability) in DesktopTypes)
+        {
+            if (!active.TryGetValue(type, out string? family) || catalogue.CapabilityOf(capability) == null) continue;
+            MediaSelection selection = MediaSelectionEngine.Select(catalogue, capability, "standard", hardware,
+                installed, _ => null);
+            MediaEvaluatedVariant? selected = MediaDiscoveryRanking.BestProposed(selection.Ranked.Where(item =>
+            {
+                var v = item.Variant;
+                return item.Family.RegistryFamily == family && item.Family.AutoSelect && v.IsDiscovered
+                    && v.Discovery!.LastObservedUtc == lastObservation && v.ListingVerified && v.Lane == "standard"
+                    && v.SizeBasis == "exact_listing" && v.SizeBytes is >= MediaDiscoveryPolicy.MinFileBytes
+                        and <= MediaDiscoveryPolicy.MaxFileBytes && !v.Bundled
+                    // This legacy swap path validates the actual safetensors family before it publishes.
+                    // GGUF media uses its separately managed workflow and loader gate.
+                    && v.FileName.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+                    && v.FileName == v.Path?.Split('/')[^1] && ModelDiscoveryIdentity.IsSafeRepoId(v.Repository)
+                    && ModelDiscoveryIdentity.IsSafeRepoFilePath(v.Path) && ModelRevisionIdentity.IsValid(v.Revision)
+                    && v.License is { Length: > 0 } && ModelLicenseReviewRules.IsConservativePermissiveSpdx(v.License)
+                    && MediaDiscoveryPolicy.LiveExecutionBlock(v.Path!, v.Precision) is null
+                    && VerifiedDownload.IsValidSha256(v.Sha256) && (item.Fit.Class == MediaFitClass.Fits || item.Fit.IsLightOffload);
+            }), "standard");
+            if (selected is null) continue;
+            var checkpoint = selected.Variant;
+            result.Add(new RecommendedCheckpoint
+            {
+                Id = checkpoint.Id, Type = type, CapabilityId = capability, Title = checkpoint.Title,
+                Description = "Catalogue checked " + lastObservation.ToString("yyyy-MM-dd",
+                    System.Globalization.CultureInfo.InvariantCulture) + " UTC. " + selected.Fit.Reason,
+                HuggingFaceRepoId = checkpoint.Repository!, FileName = checkpoint.FileName,
+                DownloadUrl = ModelDiscoveryIdentity.PinnedUrl(checkpoint.Repository!, checkpoint.Revision!, checkpoint.Path!),
+                EstimatedSizeBytes = checkpoint.SizeBytes!.Value,
+                Revision = checkpoint.Revision, Sha256 = checkpoint.Sha256, License = checkpoint.License
+            });
+        }
+        return result;
+    }
+
+    // Historical workflow examples used by compatibility fixtures, never the live recommendation endpoint.
     public static IReadOnlyList<RecommendedCheckpoint> List { get; } = new List<RecommendedCheckpoint>
     {
         new()
