@@ -108,6 +108,34 @@ public sealed class PrintableStlViewportTests
     }
 
     [Fact]
+    public void Revision_receipt_requires_the_original_bytes_inside_the_generated_folder()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-stl-receipt-");
+        try
+        {
+            string generated = Path.Combine(temp.FullName, "generated");
+            Directory.CreateDirectory(generated);
+            string selected = Path.Combine(generated, "selected.stl");
+            string outside = Path.Combine(temp.FullName, "selected.stl");
+            byte[] mesh = Mesh().Stl;
+            string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(mesh));
+            File.WriteAllBytes(selected, mesh);
+            File.WriteAllBytes(outside, mesh);
+
+            Assert.True(PrintableStlViewport.VerifyGeneratedReceipt(generated, selected, digest.ToLowerInvariant(), default));
+            Assert.False(PrintableStlViewport.VerifyGeneratedReceipt(generated, outside, digest, default));
+            Assert.False(PrintableStlViewport.VerifyGeneratedReceipt(generated, selected, new string('z', 64), default));
+
+            mesh[0] ^= 1;
+            File.WriteAllBytes(selected, mesh);
+            Assert.False(PrintableStlViewport.VerifyGeneratedReceipt(generated, selected, digest, default));
+            File.Delete(selected);
+            Assert.False(PrintableStlViewport.VerifyGeneratedReceipt(generated, selected, digest, default));
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void Truncated_bad_counts_and_nonfinite_coordinates_are_refused_before_rasterization()
     {
         byte[] original = Mesh().Stl;

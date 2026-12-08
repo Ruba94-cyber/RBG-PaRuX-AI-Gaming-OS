@@ -1,7 +1,10 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Numerics;
+using System.Security.Cryptography;
+using System.Threading;
 
 namespace PaRuX.Services;
 
@@ -26,6 +29,43 @@ internal sealed class PrintableStlViewport
         SizeMm = max - min;
         _span = Math.Max(SizeMm.X, Math.Max(SizeMm.Y, SizeMm.Z));
         TriangleCount = triangleCount;
+    }
+
+    internal static byte[] ReadGeneratedBytes(string generatedDirectory, string localPath, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        string generated = Path.TrimEndingDirectorySeparator(Path.GetFullPath(generatedDirectory));
+        string path = Path.GetFullPath(localPath);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.Equals(Path.GetDirectoryName(path), generated, comparison)
+            || !string.Equals(Path.GetExtension(path), ".stl", StringComparison.OrdinalIgnoreCase)
+            || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("This is not an ordinary local generated STL.");
+        for (DirectoryInfo? directory = new(generated); directory != null; directory = directory.Parent)
+            if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("The generated directory redirects outside the local STL store.");
+
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (file.Length is < Prefix or > MaximumBytes)
+            throw new InvalidDataException("The STL is outside the preview size limit.");
+        byte[] bytes = new byte[(int)file.Length];
+        file.ReadExactly(bytes);
+        if (file.ReadByte() != -1) throw new InvalidDataException("The STL length changed while reading.");
+        ct.ThrowIfCancellationRequested();
+        return bytes;
+    }
+
+    internal static bool VerifyGeneratedReceipt(string generatedDirectory, string localPath, string digest, CancellationToken ct)
+    {
+        try
+        {
+            if (digest.Length != 64 || !digest.All(Uri.IsHexDigit)) return false;
+            byte[] bytes = ReadGeneratedBytes(generatedDirectory, localPath, ct);
+            return MatchesReceipt(digest, Convert.ToHexString(SHA256.HashData(bytes)));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
+        { return false; }
     }
 
     internal static PrintableStlViewport Read(ReadOnlySpan<byte> bytes)

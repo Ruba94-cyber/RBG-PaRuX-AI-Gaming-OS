@@ -1,3 +1,11 @@
+## 2026-12-08 — Verify the saved STL before applying a Chat revision
+
+- Both explicit and immediate same-chat revisions reject interrupted or ambiguous STL targets. For outputs
+  with a saved SHA-256 receipt, Chat rechecks the bounded local file, then revalidates the target and recipe
+  before dispatch. Missing, changed or outside-store files with a receipt do not reach Core. Legacy recipes
+  without receipts remain available as before; no receipt is fabricated and the original is never overwritten.
+- Linux Release xUnit: 145 passed, zero failed or skipped; 7 plan contracts and 3 new STL cases. A source-linked Chat probe passed 3 dispatch checks with a stand-in client. Native Windows display, file locking, and the full Chat-to-Core edit remain NOT RUN.
+
 ## 2026-12-08 — Order media lease notifications by the coordinator transition
 
 - Media lease notifications carry the sequence assigned under the coordinator gate; observers run outside

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -71,15 +72,40 @@ public sealed partial class ChatSession
         return true;
     }
 
-    private Task<PrintableModelResponse> DesignOrRevisePrintableAsync(Conversation owner, ChatMessage request, CancellationToken ct)
+    private async Task<PrintableModelResponse> DesignOrRevisePrintableAsync(Conversation owner, ChatMessage request, CancellationToken ct)
     {
         if (request.PrintableRevisionTargetId == null)
-            return PrintableModelClient.Current.DesignAsync(request.Content, ct);
+            return await PrintableModelClient.Current.DesignAsync(request.Content, ct);
 
-        string? recipe = ChatPrintableRevisionPolicy.Resolve(owner, request);
-        return recipe == null
-            ? Task.FromResult(new PrintableModelResponse
-                { ErrorCode = "invalid_recipe", Error = "The selected editable geometry is no longer available in this chat." })
-            : PrintableModelClient.Current.DesignAsync(request.Content, ct, recipe);
+        string instruction = request.Content;
+        ChatMessage? target = ChatPrintableRevisionPolicy.ResolveTarget(owner, request);
+        string? recipe = target?.PrintableRecipeJson;
+        if (target is null || recipe is null) return Unavailable();
+
+        if (target.PrintableStlSha256 is { } receipt)
+        {
+            ChatAttachment? attachment = target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl");
+            string? path = attachment?.LocalPath;
+            if (string.IsNullOrEmpty(path) || !await Task.Run(() =>
+                PrintableStlViewport.VerifyGeneratedReceipt(AppPaths.GeneratedModelsDir, path, receipt, ct), ct))
+                return Unavailable();
+            ct.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(owner, Conversation)
+                || !ReferenceEquals(target, ChatPrintableRevisionPolicy.ResolveTarget(owner, request))
+                || !string.Equals(instruction, request.Content, StringComparison.Ordinal)
+                || !string.Equals(recipe, target.PrintableRecipeJson, StringComparison.Ordinal)
+                || !string.Equals(path, attachment?.LocalPath, StringComparison.Ordinal)
+                || !string.Equals(receipt, target.PrintableStlSha256, StringComparison.Ordinal)
+                || !ReferenceEquals(attachment, target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl")))
+                return Unavailable();
+        }
+
+        return await PrintableModelClient.Current.DesignAsync(instruction, ct, recipe);
+
+        static PrintableModelResponse Unavailable() => new()
+        {
+            ErrorCode = "invalid_recipe",
+            Error = "The selected editable geometry is no longer available or does not match the saved STL in this chat."
+        };
     }
 }

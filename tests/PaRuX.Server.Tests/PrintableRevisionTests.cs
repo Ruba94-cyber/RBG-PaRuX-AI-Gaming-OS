@@ -187,6 +187,25 @@ public sealed class PrintableRevisionTests
         Assert.Null(ChatPrintableRevisionPolicy.Resolve(chat, request));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Explicit_revision_refuses_an_ambiguous_or_interrupted_stl(bool extraStl)
+    {
+        var chat = new Conversation();
+        var original = Result(chat, "original-recipe");
+        var request = new ChatMessage
+        {
+            Content = "Set height to 42 mm", PrintableRecipeOwnerId = chat.Id, PrintableRevisionTargetId = original.MessageId
+        };
+        chat.Messages.Add(request);
+        Assert.Same(original, ChatPrintableRevisionPolicy.ResolveTarget(chat, request));
+
+        if (extraStl) original.Attachments.Add(new ChatAttachment { MediaType = "model/stl" });
+        else original.TextInterruption = "restart";
+        Assert.Null(ChatPrintableRevisionPolicy.ResolveTarget(chat, request));
+    }
+
     [Fact]
     public void Saved_chat_round_trips_recipe_and_pointer_without_falling_back_on_a_copied_chat()
     {

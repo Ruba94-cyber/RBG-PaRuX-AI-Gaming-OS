@@ -23,7 +23,7 @@ public sealed partial class ChatView
         ChatSession session = ChatSession.Current;
         Conversation owner = session.Conversation;
         if (session.IsBusy || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
-        ChatAttachment[] meshes = message.Attachments.Where(a => a.MediaType == "model/stl").Take(2).ToArray();
+        ChatAttachment[] meshes = message.Attachments.Where(a => a?.MediaType == "model/stl").Take(2).ToArray();
         if (meshes.Length != 1) return;
 
         string? receipt = message.PrintableStlSha256;
@@ -291,20 +291,7 @@ public sealed partial class ChatView
 
     private static (PrintableStlViewport Scene, string Sha256) ReadGeneratedViewport(string localPath)
     {
-        string generated = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.GeneratedModelsDir));
-        string path = Path.GetFullPath(localPath);
-        if (!string.Equals(Path.GetDirectoryName(path), generated, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(Path.GetExtension(path), ".stl", StringComparison.OrdinalIgnoreCase)
-            || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("This is not an ordinary local generated STL.");
-        for (DirectoryInfo? directory = new(generated); directory != null; directory = directory.Parent)
-            if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("The STL directory redirects outside the local preview.");
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (file.Length is < 84 or > PrintableStlViewport.MaximumBytes)
-            throw new InvalidDataException("The STL is outside the preview size limit.");
-        byte[] bytes = new byte[(int)file.Length];
-        file.ReadExactly(bytes);
+        byte[] bytes = PrintableStlViewport.ReadGeneratedBytes(AppPaths.GeneratedModelsDir, localPath);
         return (PrintableStlViewport.Read(bytes), Convert.ToHexString(SHA256.HashData(bytes)));
     }
 }

@@ -43,19 +43,21 @@ internal static class ChatPrintableRevisionPolicy
     }
 
     private static bool IsImmediateRevisionTarget(Conversation owner, ChatMessage target) =>
-        IsSelectable(owner, target) && target.TextInterruption == null
-        && target.Attachments.Count(a => a.MediaType == "model/stl") == 1
+        IsSelectable(owner, target)
         && Guid.TryParseExact(target.MessageId, "N", out _)
         && owner.Messages.Count(m => string.Equals(m.MessageId, target.MessageId, StringComparison.Ordinal)) == 1;
 
     internal static bool IsSelectable(Conversation owner, ChatMessage target) =>
-        target.Role == "assistant" && !target.IsStreaming && !target.IsError
+        target.Role == "assistant" && !target.IsStreaming && !target.IsError && target.TextInterruption == null
         && owner.Messages.Contains(target)
         && string.Equals(target.PrintableRecipeOwnerId, owner.Id, StringComparison.Ordinal)
         && target.PrintableRecipeJson is { Length: > 0 and <= PrintableHeightRevision.MaximumRecipeCharacters }
-        && target.Attachments?.Any(a => a.MediaType == "model/stl") == true;
+        && target.Attachments?.Count(a => a?.MediaType == "model/stl") == 1;
 
-    internal static string? Resolve(Conversation owner, ChatMessage request)
+    internal static string? Resolve(Conversation owner, ChatMessage request) =>
+        ResolveTarget(owner, request)?.PrintableRecipeJson;
+
+    internal static ChatMessage? ResolveTarget(Conversation owner, ChatMessage request)
     {
         if (request.Role != "user" || !PrintableHoleRevision.IsSupportedRevision(request.Content)
             || !string.Equals(request.PrintableRecipeOwnerId, owner.Id, StringComparison.Ordinal)
@@ -66,6 +68,6 @@ internal static class ChatPrintableRevisionPolicy
         if (requestIndex < 1) return null;
         ChatMessage[] matches = owner.Messages.Take(requestIndex)
             .Where(m => string.Equals(m.MessageId, request.PrintableRevisionTargetId, StringComparison.Ordinal)).Take(2).ToArray();
-        return matches.Length == 1 && IsSelectable(owner, matches[0]) ? matches[0].PrintableRecipeJson : null;
+        return matches.Length == 1 && IsSelectable(owner, matches[0]) ? matches[0] : null;
     }
 }
