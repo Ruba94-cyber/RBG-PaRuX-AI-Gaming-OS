@@ -24,13 +24,13 @@ public sealed partial class ChatView
     private async Task ShowChatImageCropAsync(Conversation owner, ChatAttachment source)
     {
         ChatSession session = ChatSession.Current;
-        if (session.IsBusy || !session.CanEditLocalImage(owner, source) || !IsChatCropSource(source) || XamlRoot == null) return;
+        if (session.IsBusy || !session.CanEditChatMedia(owner, source) || !IsChatCropSource(source) || XamlRoot == null) return;
         string selectedPath = source.LocalPath;
         try
         {
             if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local image path is required.");
             string path = Path.GetFullPath(selectedPath);
-            if (path.StartsWith(@"", StringComparison.Ordinal) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            if (path.StartsWith(@"\\", StringComparison.Ordinal) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException("Redirected or network images are not cropped here.");
             for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
                 if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
@@ -49,7 +49,7 @@ public sealed partial class ChatView
             var provider = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                 new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
             byte[] original = provider.DetachPixelData();
-            if (original.Length != width * height * 4 || !session.CanEditLocalImage(owner, source) || XamlRoot == null)
+            if (original.Length != width * height * 4 || !session.CanEditChatMedia(owner, source) || XamlRoot == null)
                 return;
 
             double factor = Math.Min(1, Math.Min(440.0 / width, 310.0 / height));
@@ -128,7 +128,7 @@ public sealed partial class ChatView
             };
 
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || selected is not { } area
-                || !session.CanEditLocalImage(owner, source)) return;
+                || !session.CanEditChatMedia(owner, source)) return;
             byte[] crop = ChatImageCropGeometry.CopyBgra(original, width, height, area);
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())

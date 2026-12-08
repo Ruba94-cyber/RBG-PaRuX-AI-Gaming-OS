@@ -1,3 +1,8 @@
+## 2026-12-08 — Save a reviewed local video interval as a new Chat clip
+
+- This commit (base `b98bf04`) adds an explicit **Save clip copy** action on a bounded MP4 interval. It keeps the checked source open read-only, encodes locally, verifies the reported result duration and bounds, then appends a separate attachment only to the same eligible conversation. Cancel, Gaming and changed ownership prevent publication; incomplete output is cleaned up where possible. The existing crop copy shares the save path, and its local path guard now rejects UNC prefixes without rejecting ordinary paths.
+- Linux Release xUnit: 77 passed, 0 failed, 0 skipped (trim policy, output length tolerance, media and release contract regressions). Six App files passed Roslyn syntax checking, and the crop/video UNC filter passed a source check. Actual Windows rendering, audio, frame boundaries, cancellation and image pointer or codec behavior are NOT RUN.
+
 ## 2026-12-08 — Mark and preview a local video interval in Chat
 
 - This commit (base `41c8db5`) opens a same-conversation generated MP4 in the Windows player and adds explicit in/out marks and selection playback. Closing the preview or entering Gaming releases playback. The original is unchanged; this slice does not export a clip or use the network.

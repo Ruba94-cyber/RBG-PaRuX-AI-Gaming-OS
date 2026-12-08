@@ -1,0 +1,122 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using PaRuX.Models;
+using PaRuX.Services;
+using Windows.Media.Editing;
+using Windows.Media.MediaProperties;
+using Windows.Media.Transcoding;
+using Windows.Storage;
+
+namespace PaRuX.Views;
+
+public sealed partial class ChatView
+{
+    private async Task ExportChatVideoClipAsync(Conversation owner, ChatAttachment source, string selectedPath,
+        StorageFile input, ChatVideoRange selected)
+    {
+        ChatSession session = ChatSession.Current;
+        if (XamlRoot == null || !ChatVideoRangePolicy.CanExport(selected) || GamingManager.Current.IsActive
+            || !session.CanEditChatMedia(owner, source, selectedPath)) return;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        EventHandler stopForGaming = (_, _) =>
+        {
+            if (GamingManager.Current.IsActive)
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        };
+        bool finishing = false, retained = false;
+        StorageFile? output = null;
+        var progress = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Title = T("Saving a new video clip…", "Salvataggio di una nuova clip…"),
+            Content = T("The original is unchanged. The selected interval is encoded locally as MP4.",
+                "L’originale non cambia. L’intervallo selezionato viene codificato in locale come MP4."),
+            CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+        };
+        progress.Closing += (_, _) => { if (!finishing) cts.Cancel(); };
+        GamingManager.Current.StateChanged += stopForGaming;
+        Task<ContentDialogResult>? panel = null;
+        try
+        {
+            panel = ShowProgressAsync();
+            if (GamingManager.Current.IsActive) cts.Cancel();
+            cts.Token.ThrowIfCancellationRequested();
+            MediaClip clip = await MediaClip.CreateFromFileAsync(input);
+            if (ChatVideoRangePolicy.Resolve(clip.OriginalDuration, selected.Start, selected.End) != selected)
+                throw new InvalidDataException("The source clip duration no longer agrees with the reviewed range.");
+            cts.Token.ThrowIfCancellationRequested();
+            clip.TrimTimeFromStart = selected.Start;
+            clip.TrimTimeFromEnd = clip.OriginalDuration - selected.End;
+            var composition = new MediaComposition();
+            composition.Clips.Add(clip);
+
+            AppPaths.EnsureCreated();
+            StorageQuotaService.EnsureCapacity(256L * 1024 * 1024);
+            var folder = await StorageFolder.GetFolderFromPathAsync(AppPaths.GeneratedVideosDir);
+            output = await folder.CreateFileAsync("clip-" + Guid.NewGuid().ToString("N") + ".mp4", CreationCollisionOption.FailIfExists);
+            cts.Token.ThrowIfCancellationRequested();
+            var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.Auto);
+            var video = profile.Video ?? throw new InvalidOperationException("The local MP4 encoder profile is unavailable.");
+            video.Bitrate = video.Bitrate == 0 ? 12_000_000u : Math.Min(video.Bitrate, 12_000_000u);
+            if (profile.Audio is { } audio)
+                audio.Bitrate = audio.Bitrate == 0 ? 256_000u : Math.Min(audio.Bitrate, 256_000u);
+            var render = composition.RenderToFileAsync(output, MediaTrimmingPreference.Precise, profile);
+            using (cts.Token.Register(() =>
+            {
+                try { render.Cancel(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            }))
+            {
+                if (await render != TranscodeFailureReason.None)
+                    throw new InvalidOperationException("The local video encoder did not complete successfully.");
+            }
+            cts.Token.ThrowIfCancellationRequested();
+            var result = await MediaClip.CreateFromFileAsync(output);
+            long bytes = new FileInfo(output.Path).Length;
+            if (bytes <= 0 || bytes > 256L * 1024 * 1024
+                || !ChatVideoRangePolicy.DurationMatches(selected, result.OriginalDuration))
+                throw new InvalidDataException("The encoded clip duration could not be verified against the selected range.");
+            cts.Token.ThrowIfCancellationRequested();
+            retained = session.PublishLocalMediaCopy(owner, source, selectedPath, new ChatAttachment
+            {
+                FileName = output.Name, LocalPath = output.Path, MediaType = "video/mp4", SizeBytes = bytes
+            }, T("Saved a separate clip from the selected interval. The original video is unchanged.",
+                "Ho salvato una clip separata dall’intervallo selezionato. Il video originale è invariato."));
+            if (!retained)
+                ShowTransientStatus(T("The clip no longer belongs to the active chat; it was not added.",
+                    "La clip non appartiene più alla chat attiva e non è stata aggiunta."));
+        }
+        catch (OperationCanceledException)
+        {
+            ShowTransientStatus(T("Clip export cancelled. The original is unchanged.",
+                "Esportazione annullata. Il video originale è invariato."));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            Log.Write("Local video clip export failed: " + ex.GetType().Name);
+            ShowTransientStatus(T("The selected clip could not be saved locally.", "Non è stato possibile salvare la clip selezionata in locale."));
+        }
+        finally
+        {
+            GamingManager.Current.StateChanged -= stopForGaming;
+            finishing = true;
+            if (panel != null && !panel.IsCompleted)
+            {
+                try { progress.Hide(); await panel; }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            }
+            if (output != null && !retained)
+            {
+                try { await output.DeleteAsync(StorageDeleteOption.PermanentDelete); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { }
+            }
+        }
+
+        async Task<ContentDialogResult> ShowProgressAsync() => await progress.ShowAsync();
+    }
+}

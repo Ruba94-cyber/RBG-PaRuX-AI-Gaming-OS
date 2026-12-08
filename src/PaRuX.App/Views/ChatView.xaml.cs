@@ -1837,7 +1837,7 @@ namespace PaRuX.Views
                 viewerImage.Stretch = Stretch.Uniform;
                 scroll.ChangeView(null, null, 1.0f, true);
                 caption.Text = current.FileName + "   ·   " + (index + 1) + " / " + images.Count;
-                crop.IsEnabled = IsChatCropSource(current) && ChatSession.Current.CanEditLocalImage(cropOwner, current);
+                crop.IsEnabled = IsChatCropSource(current) && ChatSession.Current.CanEditChatMedia(cropOwner, current);
                 previous.IsEnabled = index > 0;
                 next.IsEnabled = index < images.Count - 1;
             };
@@ -1881,7 +1881,7 @@ namespace PaRuX.Views
             crop.Click += (_, _) =>
             {
                 ChatAttachment current = images[index];
-                if (!ChatSession.Current.CanEditLocalImage(cropOwner, current) || !IsChatCropSource(current)) return;
+                if (!ChatSession.Current.CanEditChatMedia(cropOwner, current) || !IsChatCropSource(current)) return;
                 cropSource = current;
                 dialog.Hide();
             };

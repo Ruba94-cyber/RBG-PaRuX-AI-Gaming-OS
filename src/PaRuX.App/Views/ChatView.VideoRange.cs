@@ -22,12 +22,14 @@ public sealed partial class ChatView
 
     private async Task ShowChatVideoRangeAsync(ChatAttachment attachment)
     {
-        Conversation owner = ChatSession.Current.Conversation;
+        ChatSession session = ChatSession.Current;
+        Conversation owner = session.Conversation;
+        string selectedPath = attachment.LocalPath;
         if (XamlRoot == null || GamingManager.Current.IsActive || !StillInChat() || !IsChatVideoRangeSource(attachment)) return;
         try
         {
-            if (!Path.IsPathFullyQualified(attachment.LocalPath)) throw new InvalidDataException("A local video is required.");
-            string path = Path.GetFullPath(attachment.LocalPath);
+            if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local video is required.");
+            string path = Path.GetFullPath(selectedPath);
             if (path.StartsWith(@"\\", StringComparison.Ordinal) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException("Redirected or network video is not previewed here.");
             for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
@@ -41,13 +43,14 @@ public sealed partial class ChatView
             if (!string.Equals(parent, expected, StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(parent, builtIn, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("This preview starts with a generated local MP4.");
-            using (var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                var prefix = new byte[8];
-                probe.ReadExactly(prefix);
-                if (prefix[4] != 'f' || prefix[5] != 't' || prefix[6] != 'y' || prefix[7] != 'p')
-                    throw new InvalidDataException("The selected source is not an MP4 file.");
-            }
+            // Hold the checked source open read-only across preview and export. Ordinary writes
+            // and replacement of this same file are denied by Windows while the handle is held.
+            using var checkedSource = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var prefix = new byte[8];
+            checkedSource.ReadExactly(prefix);
+            if (prefix[4] != 'f' || prefix[5] != 't' || prefix[6] != 'y' || prefix[7] != 'p')
+                throw new InvalidDataException("The selected source is not an MP4 file.");
+            bool canExportSource = checkedSource.Length <= 512L * 1024 * 1024;
             StorageFile file = await StorageFile.GetFileFromPathAsync(path);
             if (XamlRoot == null || GamingManager.Current.IsActive || !StillInChat()) return;
 
@@ -75,6 +78,14 @@ public sealed partial class ChatView
             ChatVideoRange? playing = null;
             bool closed = false, release = false;
             int updatePending = 0;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot, Title = T("Review video range", "Controlla intervallo video"), Content = content,
+                PrimaryButtonText = T("Save clip copy", "Salva copia clip"),
+                IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            ContentDialogResult choice;
             first.Click += (_, _) => Mark(start: true);
             last.Click += (_, _) => Mark(start: false);
             play.Click += (_, _) =>
@@ -94,12 +105,17 @@ public sealed partial class ChatView
                 status.Text = supported
                     ? T("Seek in the player, then mark the start and end. The file is not changed.",
                         "Spostati nel video, poi segna l’inizio e la fine. Il file non cambia.")
+                        + (canExportSource ? "" : T(" Preview only: the source exceeds the clip export limit.",
+                            " Solo anteprima: il sorgente supera il limite per l’esportazione."))
                     : T("A bounded duration could not be verified.", "Non è stato possibile verificare una durata supportata.");
             });
             player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (closed || release) return;
+                from = to = null;
+                playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = false;
+                dialog.IsPrimaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
             });
             player.PlaybackSession.PositionChanged += (_, _) =>
@@ -123,17 +139,12 @@ public sealed partial class ChatView
                 if (GamingManager.Current.IsActive)
                     DispatcherQueue.TryEnqueue(() => { if (!closed) Release(); });
             };
-            var dialog = new ContentDialog
-            {
-                XamlRoot = XamlRoot, Title = T("Review video range", "Controlla intervallo video"), Content = content,
-                CloseButtonText = T("Done", "Fine"), DefaultButton = ContentDialogButton.Close
-            };
             GamingManager.Current.StateChanged += onGamingChange;
             try
             {
                 if (GamingManager.Current.IsActive || !StillInChat()) return;
                 player.Source = source;
-                await dialog.ShowAsync();
+                choice = await dialog.ShowAsync();
             }
             finally
             {
@@ -142,13 +153,21 @@ public sealed partial class ChatView
                 Release();
             }
 
+            if (canExportSource && choice == ContentDialogResult.Primary && ChatVideoRangePolicy.Resolve(duration, from, to) is { } reviewed
+                && ChatVideoRangePolicy.CanExport(reviewed) && !GamingManager.Current.IsActive
+                && session.CanEditChatMedia(owner, attachment, selectedPath))
+                await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed);
+
             void Mark(bool start)
             {
                 if (release || GamingManager.Current.IsActive || !StillInChat()) return;
                 playing = null;
                 if (start) from = player.PlaybackSession.Position;
                 else to = player.PlaybackSession.Position;
-                play.IsEnabled = ChatVideoRangePolicy.Resolve(duration, from, to).HasValue;
+                ChatVideoRange? selected = ChatVideoRangePolicy.Resolve(duration, from, to);
+                play.IsEnabled = selected.HasValue;
+                dialog.IsPrimaryButtonEnabled = canExportSource && selected is { } range && ChatVideoRangePolicy.CanExport(range)
+                    && session.CanEditChatMedia(owner, attachment, selectedPath);
                 string Position(TimeSpan? value) => value?.ToString(@"hh\:mm\:ss\.fff") ?? "–";
                 status.Text = T("Start ", "Inizio ") + Position(from) + T(" · End ", " · Fine ") + Position(to)
                     + (from.HasValue && to.HasValue && !play.IsEnabled
@@ -165,6 +184,7 @@ public sealed partial class ChatView
                 try { player.Source = null; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = false;
+                dialog.IsPrimaryButtonEnabled = false;
                 if (!closed)
                     status.Text = T("Video preview stopped. Reopen it to continue.",
                         "Anteprima video interrotta. Riaprila per continuare.");
@@ -177,7 +197,8 @@ public sealed partial class ChatView
             ShowTransientStatus(T("This video could not be opened locally.", "Non è stato possibile aprire questo video in locale."));
         }
 
-        bool StillInChat() => ReferenceEquals(owner, ChatSession.Current.Conversation)
+        bool StillInChat() => ReferenceEquals(owner, session.Conversation)
+            && string.Equals(attachment.LocalPath, selectedPath, StringComparison.Ordinal)
             && owner.Messages.Any(message => message.Attachments?.Any(a => ReferenceEquals(a, attachment)) == true);
     }
 }
