@@ -1,3 +1,8 @@
+## 2026-12-08 — Edit the selected image rectangle with the local inpaint model in Chat
+
+- This commit (base `75e1d64`) adds an explicit local AI edit beside the Chat crop. The source and a mask from the reviewed pixel rectangle go to the installed local inpaint route only after prompt confirmation. The output must match the source framing; its selected pixels are composed back into a copy with the original decoded pixels everywhere else. A second review asks whether to add the new PNG to the same eligible conversation. No model is downloaded by this action. Cancel/Gaming prevent a Chat copy from being added.
+- Linux Release xUnit: 126 passed, 0 failed, 0 skipped, including exact mask polarity/area, pixel preservation and malformed output refusal, neighboring inpaint, GLB and release regressions. Five C# sources passed Roslyn syntax checking. Native WinUI, WIC, installed local GPU inference, cancel and same-chat saved output are NOT RUN.
+
 ## 2026-12-08 — Orient a model, preview the change and save a separate GLB in Chat
 
 - This commit (base `9c9cde4`) distinguishes camera rotation from actual model orientation. A simple, local, self-contained GLB scene accepts reviewed yaw/pitch; source world vertices and indices are checked against the oriented copy, and the complete binary chunk is preserved. The user must preview and explicitly save a separate file in the originating non-incognito chat. A saved copy can be opened for a further orientation; the original is never overwritten or implicitly sent.

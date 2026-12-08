@@ -93,6 +93,7 @@ public sealed partial class ChatView
             {
                 XamlRoot = XamlRoot, Title = T("Crop image", "Ritaglia immagine"), Content = content,
                 PrimaryButtonText = T("Save cropped copy", "Salva copia ritagliata"),
+                SecondaryButtonText = T("Local AI edit", "Modifica con IA locale"), IsSecondaryButtonEnabled = false,
                 CloseButtonText = T("Cancel", "Annulla"), IsPrimaryButtonEnabled = false,
                 DefaultButton = ContentDialogButton.Close
             };
@@ -124,11 +125,17 @@ public sealed partial class ChatView
                 pointerId = null;
                 selected = null;
                 border.Visibility = Visibility.Collapsed;
-                dialog.IsPrimaryButtonEnabled = false;
+                dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
             };
 
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || selected is not { } area
-                || !session.CanEditChatMedia(owner, source)) return;
+            ContentDialogResult choice = await dialog.ShowAsync();
+            if (selected is not { } area || !session.CanEditChatMedia(owner, source, selectedPath)) return;
+            if (choice == ContentDialogResult.Secondary)
+            {
+                await EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area);
+                return;
+            }
+            if (choice != ContentDialogResult.Primary) return;
             byte[] crop = ChatImageCropGeometry.CopyBgra(original, width, height, area);
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())
@@ -147,6 +154,8 @@ public sealed partial class ChatView
                 selected = ChatImageCropGeometry.Map(width, height, previewWidth, previewHeight, origin.X, origin.Y, end.X, end.Y);
                 border.Visibility = selected.HasValue ? Visibility.Visible : Visibility.Collapsed;
                 dialog.IsPrimaryButtonEnabled = selected.HasValue;
+                dialog.IsSecondaryButtonEnabled = selected is { } region
+                    && ChatImageRegionPixels.Supports(width, height, region) && !GamingManager.Current.IsActive;
                 Canvas.SetLeft(border, Math.Min(origin.X, end.X));
                 Canvas.SetTop(border, Math.Min(origin.Y, end.Y));
                 border.Width = Math.Abs(end.X - origin.X);

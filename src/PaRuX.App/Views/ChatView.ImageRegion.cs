@@ -1,0 +1,158 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using PaRuX.Contracts;
+using PaRuX.Models;
+using PaRuX.Services;
+using Windows.Graphics.Imaging;
+
+namespace PaRuX.Views;
+
+public sealed partial class ChatView
+{
+    private async Task EditChatImageRegionAsync(Conversation owner, ChatAttachment source, string sourcePath,
+        byte[] original, int width, int height, ChatImageCropBounds area)
+    {
+        ChatSession session = ChatSession.Current;
+        bool Eligible() => XamlRoot != null && !GamingManager.Current.IsActive && session.CanEditChatMedia(owner, source, sourcePath);
+        if (!Eligible() || !ChatImageRegionPixels.Supports(width, height, area)) return;
+
+        var instruction = new TextBox
+        {
+            Header = T("What should change inside the selected area?", "Cosa vuoi cambiare nell’area selezionata?"),
+            MaxLength = 1000, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MinHeight = 90
+        };
+        AutomationProperties.SetAutomationId(instruction, "Chat_ImageRegion_Instruction");
+        var prompt = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Title = T("Edit only the selected area", "Modifica solo l’area selezionata"),
+            Content = instruction, PrimaryButtonText = T("Generate locally", "Genera in locale"),
+            CloseButtonText = T("Cancel", "Annulla"), IsPrimaryButtonEnabled = false,
+            DefaultButton = ContentDialogButton.Close
+        };
+        instruction.TextChanged += (_, _) => prompt.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(instruction.Text);
+        if (await prompt.ShowAsync() != ContentDialogResult.Primary || !Eligible() || string.IsNullOrWhiteSpace(instruction.Text)) return;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+        EventHandler stop = (_, _) =>
+        {
+            if (GamingManager.Current.IsActive)
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        };
+        var status = new TextBlock { Text = T("Preparing the local image and mask…", "Preparazione locale di immagine e maschera…"),
+            TextWrapping = TextWrapping.Wrap };
+        var progress = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Title = T("Local image edit", "Modifica locale immagine"), Content = status,
+            CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+        };
+        bool finishing = false;
+        progress.Closing += (_, _) => { if (!finishing) cts.Cancel(); };
+        GamingManager.Current.StateChanged += stop;
+        Task<ContentDialogResult>? panel = null;
+        byte[]? png = null;
+        try
+        {
+            panel = ShowProgressAsync();
+            if (panel.IsCompleted)
+            {
+                await panel;
+                return;
+            }
+            if (!Eligible()) return;
+            byte[] image = await EncodePreviewPngAsync(original, width, height);
+            byte[] mask = await EncodePreviewPngAsync(ChatImageRegionPixels.BuildMask(width, height, area), width, height);
+            cts.Token.ThrowIfCancellationRequested();
+            if (!Eligible()) return;
+            if (image.Length > 20 * 1024 * 1024 || mask.Length > 4 * 1024 * 1024)
+                throw new InvalidDataException("The selected source or mask exceeds the local editing limit.");
+
+            var report = new Progress<MediaJobStatus>(update =>
+            {
+                if (!finishing)
+                    status.Text = T("Local generation: ", "Generazione locale: ") + Math.Clamp(update.ProgressPercent, 0, 100) + "%";
+            });
+            MediaAsset result = await MediaJobClient.Current.RunAsync(new MediaJobRequest
+            {
+                Type = "inpaint",
+                Prompt = instruction.Text.Trim(),
+                Seed = -1,
+                MaskGrowPixels = 0,
+                SourceImageBase64 = Convert.ToBase64String(image),
+                MaskImageBase64 = Convert.ToBase64String(mask)
+            }, report, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            if (!Eligible() || string.IsNullOrEmpty(result.Base64Data) || result.Base64Data.Length > 32 * 1024 * 1024)
+                throw new InvalidDataException("The local job returned no bounded inline image.");
+            using var raw = new MemoryStream(Convert.FromBase64String(result.Base64Data), writable: false);
+            using var stream = raw.AsRandomAccessStream();
+            var decoded = await BitmapDecoder.CreateAsync(stream);
+            if (decoded.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
+                || decoded.PixelWidth is < 8 or > 4096 || decoded.PixelHeight is < 8 or > 4096
+                || (long)decoded.PixelWidth * decoded.PixelHeight > 4_000_000)
+                throw new InvalidDataException("The local job returned an unsupported image.");
+            var pixels = await decoded.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            byte[] composed = ChatImageRegionPixels.Compose(original, width, height, pixels.DetachPixelData(),
+                (int)decoded.PixelWidth, (int)decoded.PixelHeight, area);
+            png = await EncodePreviewPngAsync(composed, width, height);
+        }
+        catch (OperationCanceledException)
+        {
+            ShowTransientStatus(T("Image edit cancelled. The original is unchanged.",
+                "Modifica annullata. L’originale non cambia."));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or FormatException or LocalAiException
+            or MediaDependencyJobException or System.Net.Http.HttpRequestException or System.Runtime.InteropServices.COMException)
+        {
+            Log.Write("Local image region edit failed: " + ex.GetType().Name);
+            ShowTransientStatus(T("Local edit unavailable. Check the inpaint model in Create. No copy was added to Chat.",
+                "Modifica locale non disponibile. Controlla il modello in Crea. Nessuna copia è stata aggiunta alla chat."));
+        }
+        finally
+        {
+            GamingManager.Current.StateChanged -= stop;
+            finishing = true;
+            if (panel != null && !panel.IsCompleted)
+                try { progress.Hide(); await panel; }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        }
+        if (png == null || cts.IsCancellationRequested || !Eligible()) return;
+        var bitmap = new BitmapImage { DecodePixelWidth = Math.Min(430, width) };
+        using (var reviewStream = new MemoryStream(png, writable: false))
+        using (var reviewImage = reviewStream.AsRandomAccessStream())
+            await bitmap.SetSourceAsync(reviewImage);
+        if (!Eligible()) return;
+        var approve = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Title = T("Review the edited copy", "Controlla la copia modificata"),
+            Content = new Image { Source = bitmap, MaxWidth = 430, MaxHeight = 350, Stretch = Stretch.Uniform },
+            PrimaryButtonText = T("Save copy", "Salva copia"), CloseButtonText = T("Cancel", "Annulla"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await approve.ShowAsync() == ContentDialogResult.Primary && Eligible())
+            if (!await session.SaveImageCropAsync(owner, source, sourcePath, png, area, regionEdit: true))
+                ShowTransientStatus(T("The edited copy was not added to this chat.", "La copia modificata non è stata aggiunta alla chat."));
+
+        async Task<ContentDialogResult> ShowProgressAsync() => await progress.ShowAsync();
+    }
+
+    private static async Task<byte[]> EncodePreviewPngAsync(byte[] pixels, int width, int height)
+    {
+        using var bytes = new MemoryStream();
+        using var stream = bytes.AsRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+            (uint)width, (uint)height, 96, 96, pixels);
+        await encoder.FlushAsync();
+        return bytes.ToArray();
+    }
+}

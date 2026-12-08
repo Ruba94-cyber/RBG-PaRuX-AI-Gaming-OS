@@ -333,6 +333,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\LocalGlbPreview.cs" Link="Media\LocalGlbPreview.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalGlbOrientation.cs" Link="Media\LocalGlbOrientation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageCropGeometry.cs" Link="Media\ChatImageCropGeometry.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ChatImageRegionPixels.cs" Link="Media\ChatImageRegionPixels.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatVideoRangePolicy.cs" Link="Media\ChatVideoRangePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelBadgePresenter.cs" Link="ModelHub\ModelBadgePresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaSetupPresenter.cs" Link="Media\MediaSetupPresenter.cs" />

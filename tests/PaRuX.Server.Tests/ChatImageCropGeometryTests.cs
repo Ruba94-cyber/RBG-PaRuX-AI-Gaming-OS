@@ -16,6 +16,31 @@ public sealed class ChatImageCropGeometryTests
     }
 
     [Fact]
+    public void Region_mask_and_compositor_touch_only_the_exact_reviewed_pixels()
+    {
+        const int width = 8, height = 8;
+        var selection = new ChatImageCropBounds(2, 1, 3, 5);
+        var original = Enumerable.Repeat((byte)30, width * height * 4).ToArray();
+        var candidate = Enumerable.Repeat((byte)220, width * height * 4).ToArray();
+        byte[] mask = ChatImageRegionPixels.BuildMask(width, height, selection);
+        byte[] output = ChatImageRegionPixels.Compose(original, width, height, candidate, width, height, selection);
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            bool inside = x is >= 2 and < 5 && y is >= 1 and < 6;
+            int offset = (y * width + x) * 4;
+            Assert.Equal(255, mask[offset + 3]);
+            Assert.Equal(inside ? 255 : 0, mask[offset]);
+            Assert.Equal(inside ? 220 : 30, output[offset]);
+            Assert.Equal(inside ? 220 : 30, output[offset + 3]);
+        }
+        Assert.All(original, value => Assert.Equal(30, value));
+        Assert.False(ChatImageRegionPixels.Supports(width, height, new(0, 0, width, height)));
+        Assert.Throws<ArgumentException>(() => ChatImageRegionPixels.Compose(original, width, height,
+            new byte[8 * 12 * 4], 8, 12, selection));
+    }
+
+    [Fact]
     public void Copy_only_the_selected_pixels_and_keep_the_original_bytes()
     {
         byte[] source = Enumerable.Range(0, 48).Select(i => (byte)i).ToArray();
