@@ -12,6 +12,7 @@ public sealed class MediaSetupService
     private static readonly TimeSpan StepTimeout = TimeSpan.FromHours(3);
     private readonly RuntimeInstallService _runtime;
     private readonly ModelDownloadService _downloads;
+    private readonly InternetSettingsService _internet;
     private readonly SpeechService? _speech;
     private readonly ThreedService? _threed;
     private readonly CutoutService? _cutout;
@@ -34,11 +35,12 @@ public sealed class MediaSetupService
     internal Func<MediaSetupStep, string, CancellationToken, Task>? StepOverride { get; init; }
 
     public MediaSetupService(RuntimeInstallService runtime, ModelDownloadService downloads, SpeechService? speech = null,
-        ThreedService? threed = null, CutoutService? cutout = null)
+        ThreedService? threed = null, CutoutService? cutout = null, InternetSettingsService? internet = null)
     {
         _cutout = cutout;
         _runtime = runtime;
         _downloads = downloads;
+        _internet = internet ?? new InternetSettingsService();
         _speech = speech;
         _threed = threed;
     }
@@ -98,9 +100,16 @@ public sealed class MediaSetupService
             return MediaSetupPlanner.PlanCutout(runtime, model);
         }
         if (type == "music")
-            return MediaSetupPlanner.PlanMusic(
-                File.Exists(LocalAiPaths.ComfyMain) && File.Exists(LocalAiPaths.ComfyPython),
-                File.Exists(MusicService.CheckpointPath));
+        {
+            bool comfy = File.Exists(LocalAiPaths.ComfyMain) && File.Exists(LocalAiPaths.ComfyPython);
+            bool installed = File.Exists(MusicService.CheckpointPath);
+            if (!discover) return MediaSetupPlanner.PlanMusic(comfy, installed);
+            MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
+            bool usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: _internet.GetEnabled);
+            var (hardware, _, _) = MediaCatalogueLive.DetectHardware();
+            return MediaSetupPlanner.PlanGuidedMusic(comfy, installed, hardware, snapshot.ReviewedMusic,
+                snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable);
+        }
         if (type != "speech") return CurrentPlan(type, discover);
         SpeechEngineStatus engine = ReadSpeechStatus(freshSpeech);
         return MediaSetupPlanner.PlanSpeech(engine.SttInstalled, engine.TtsInstalled);
@@ -225,7 +234,7 @@ public sealed class MediaSetupService
                 status.HistoricalCheckpointName = plan.HistoricalCheckpointName;
                 if (status.CheckpointOffer is not null)
                 {
-                    var checkpoint = plan.Steps.Single(step => step.Id == MediaSetupPlanner.CheckpointStepIdFor(type));
+                    var checkpoint = plan.Steps.Single(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type));
                     status.CheckpointOfferName = checkpoint.FileName;
                     status.CheckpointOfferSource = checkpoint.IsDiscovered ? "discovered" : "seed";
                 }
@@ -347,7 +356,7 @@ public sealed class MediaSetupService
             }
             if (request.Discover && !OfferMatches(plan, request))
             {
-                Finish("failed", StaleOffer().Message, null, MediaSetupPlanner.CheckpointStepIdFor(type));
+                Finish("failed", StaleOffer().Message, null, MediaSetupPlanner.GuidedCheckpointStepId(type));
                 return;
             }
             foreach (MediaSetupStep step in plan.Steps)
@@ -360,11 +369,14 @@ public sealed class MediaSetupService
             foreach (MediaSetupStep step in plan.Steps.Where(s => s.State == MediaSetupStepState.Pending || s.Id == companionsStepId))
             {
                 bool verifyOnly = step.Id == companionsStepId && step.State == MediaSetupStepState.Done;
-                using var stepTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                CancellationToken internetSwitchOff = request.Discover && type == "music"
+                    ? _internet.SwitchOffToken : CancellationToken.None;
+                using var stepTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct, internetSwitchOff);
                 stepTimeout.CancelAfter(StepTimeout);
                 Update(step.Id, (verifyOnly ? "Verifying: " : "Setting up: ") + step.Title, 0, step.SizeBytes);
                 try
                 {
+                    stepTimeout.Token.ThrowIfCancellationRequested();
                     if (StepOverride is { } stepOverride) await stepOverride(step, type, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CutoutRuntimeStepId) await InstallCutoutRuntimeAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CutoutModelStepId) await InstallCutoutModelAsync(step, stepTimeout.Token);
@@ -376,6 +388,10 @@ public sealed class MediaSetupService
                     else if (step.Id == MediaSetupPlanner.CheckpointStepIdFor(type)) await DownloadCheckpointAsync(step, type, stepTimeout.Token);
                     else if (step.Id == companionsStepId)
                         (verifiedCheckpoint, verifiedStamp) = await FetchCompanionsAsync(step, type, verifyOnly, stepTimeout.Token);
+                }
+                catch (OperationCanceledException) when (internetSwitchOff.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    throw new MediaSetupException(step.Id, "Music setup stopped because Internet access is disabled.");
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
@@ -426,6 +442,11 @@ public sealed class MediaSetupService
 
     private async Task InstallMusicModelAsync(MediaSetupStep step, CancellationToken ct)
     {
+        if (step.IsDiscovered && (!MusicDiscoveryOffer.IsSupportedSource(step.RepoId, step.Revision, MusicWorkflow.RepositoryPath,
+            step.SizeBytes, step.Sha256, step.License)
+            || step.FileName != MusicWorkflow.CheckpointFileName || step.FamilyId != MusicDiscoveryOffer.Family
+            || step.DownloadUrl != ModelDiscoveryIdentity.PinnedUrl(step.RepoId!, step.Revision!, MusicWorkflow.RepositoryPath)))
+            throw new MediaSetupException(step.Id, "The reviewed music checkpoint offer is no longer valid.");
         string source = Path.Combine(ModelDownloadService.ModelsDirectory, MusicWorkflow.CheckpointFileName);
         string destination = MusicService.CheckpointPath;
         try
@@ -436,7 +457,9 @@ public sealed class MediaSetupService
                 var item = new MediaCompanionItem
                 {
                     Role = "music", Folder = "checkpoints", FileName = MusicWorkflow.CheckpointFileName, Fetchable = true,
-                    Repository = MusicWorkflow.Repository, RepositoryPath = MusicWorkflow.RepositoryPath, Revision = MusicWorkflow.Revision,
+                    Repository = step.IsDiscovered ? step.RepoId : MusicWorkflow.Repository,
+                    RepositoryPath = MusicWorkflow.RepositoryPath,
+                    Revision = step.IsDiscovered ? step.Revision : MusicWorkflow.Revision,
                     PinnedSizeBytes = MusicWorkflow.CheckpointBytes, Sha256 = MusicWorkflow.CheckpointSha256
                 };
                 ModelDownloadStatus job = await _downloads.CreateCompanionDownloadAsync(item, ct, deferGuidedMediaPlacement: true);

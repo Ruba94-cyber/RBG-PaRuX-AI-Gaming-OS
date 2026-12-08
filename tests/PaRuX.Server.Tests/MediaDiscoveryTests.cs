@@ -300,6 +300,31 @@ public sealed class MediaDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task Refresh_persists_only_reviewed_music_metadata_and_never_requests_checkpoint_content()
+    {
+        var (svc, fake, store, clock, _) = Make();
+        var official = Repo(MusicDiscoveryOffer.PublisherRepository, downloads: 10);
+        official.PipelineTag = "text-to-audio";
+        var unrelated = Repo("thirdparty/music", downloads: 1_000_000);
+        unrelated.PipelineTag = "text-to-audio";
+        fake.SearchByText = new List<MediaRepoSummary> { unrelated, official };
+        fake.Trees[official.Id] = new List<MediaRepoFile>
+        {
+            new(MusicWorkflow.RepositoryPath, MusicWorkflow.CheckpointBytes, MusicWorkflow.CheckpointSha256)
+        };
+
+        Assert.Equal("ok", (await svc.RefreshAsync(force: true, default)).Outcome);
+        var candidate = Assert.Single(store.Load().Candidates);
+        Assert.True(MusicDiscoveryOffer.IsEligible(candidate));
+        Assert.Equal(clock(), candidate.LastSeenUtc);
+        Assert.Equal(new[] { official.Id }, fake.TreeRepos);
+        Assert.Equal(0, fake.HeaderCalls);
+        Assert.Equal(0, fake.CardCalls);
+        Assert.DoesNotContain(MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, store.Load(), MediaCompanionRegistry.Shipped)
+            .Families, family => family.Id.StartsWith("hf-", StringComparison.Ordinal) && family.Capability == MusicDiscoveryOffer.Capability);
+    }
+
+    [Fact]
     public async Task Live_search_requires_internet_master_and_switch_off_does_not_persist_or_block_retry()
     {
         var fake = new FakeProvider();

@@ -55,7 +55,7 @@ namespace PaRuX.Services
                 + (checkpointOffer is null ? string.Empty : "&checkpointOffer=" + Uri.EscapeDataString(checkpointOffer));
 
         public static bool CanRefreshCatalogue(string type, MediaSetupStatus status) =>
-            type is "image" or "edit" or "video" && !status.Ready && status.State is not ("running" or "queued" or "waiting");
+            type is "image" or "edit" or "video" or "music" && !status.Ready && status.State is not ("running" or "queued" or "waiting");
 
         public static string DiscoveryCatalogueNote(MediaSetupStatus status, bool italian = false)
         {

@@ -1,0 +1,73 @@
+using PaRuX.Server;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class MusicDiscoveryOfferTests
+{
+    private static readonly DateTime Now = new(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly MediaHardware ReferencePc = new(16L << 30, 32L << 30);
+
+    private static MediaRepoSummary Repo(string repo = MusicDiscoveryOffer.PublisherRepository, string? revision = null,
+        string license = "apache-2.0") => new()
+    {
+        Id = repo, Sha = revision ?? new string('a', 40), License = license, PipelineTag = "text-to-audio"
+    };
+
+    private static MediaRepoFile File(string? sha = MusicWorkflow.CheckpointSha256,
+        long size = MusicWorkflow.CheckpointBytes, string path = MusicWorkflow.RepositoryPath) => new(path, size, sha);
+
+    [Fact]
+    public void Only_the_exact_reviewed_public_aio_bytes_are_a_music_candidate()
+    {
+        MediaDiscoveredCandidate accepted = Assert.IsType<MediaDiscoveredCandidate>(
+            MusicDiscoveryOffer.FromListing(Repo(), new[] { File() }, Now));
+        Assert.True(MusicDiscoveryOffer.IsEligible(accepted));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo("other/ace-step"), new[] { File() }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(revision: "main"), new[] { File() }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(license: "other"), new[] { File() }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(sha: null) }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(sha: new string('b', 64)) }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(size: MusicWorkflow.CheckpointBytes + 1) }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(path: "split_files/" + MusicWorkflow.CheckpointFileName) }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(), File() }, Now));
+    }
+
+    [Fact]
+    public void Guide_binds_exact_current_revision_and_hardware_without_switching_the_installed_model()
+    {
+        var item = MusicDiscoveryOffer.FromListing(Repo(), new[] { File() }, Now)!;
+        var listed = MediaSetupPlanner.PlanGuidedMusic(true, false, ReferencePc, item, Now, usable: true);
+        MediaSetupStep step = Assert.Single(listed.Steps.Where(s => s.State == MediaSetupStepState.Pending));
+        Assert.Equal("music-model", step.Id);
+        Assert.True(step.IsDiscovered);
+        Assert.Equal(item.Revision, step.Revision);
+        Assert.Equal(MusicWorkflow.CheckpointSha256, step.Sha256);
+        Assert.Equal(MusicWorkflow.CheckpointBytes, step.SizeBytes);
+        Assert.Equal(MusicWorkflow.CheckpointFileName, step.FileName);
+        Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(listed, "music"));
+        var changed = MusicDiscoveryOffer.FromListing(Repo(revision: new string('b', 40)), new[] { File() }, Now)!;
+        Assert.NotEqual(MediaSetupPlanner.CheckpointOfferToken(listed, "music"), MediaSetupPlanner.CheckpointOfferToken(
+            MediaSetupPlanner.PlanGuidedMusic(true, false, ReferencePc, changed, Now, usable: true), "music"));
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(
+            MediaSetupPlanner.PlanGuidedMusic(true, false, new MediaHardware(null, null), item, Now, usable: true), "music"));
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(
+            MediaSetupPlanner.PlanGuidedMusic(true, false, new MediaHardware(4L << 30, 16L << 30), item, Now, usable: true), "music"));
+        Assert.True(MediaSetupPlanner.PlanGuidedMusic(true, true, ReferencePc, changed, Now, usable: true).Ready);
+    }
+
+    [Fact]
+    public void Past_listing_is_dated_history_only_and_never_used_as_a_download_offer()
+    {
+        var previous = MusicDiscoveryOffer.FromListing(Repo(), new[] { File() }, Now)!;
+        var offline = MediaSetupPlanner.PlanGuidedMusic(false, false, ReferencePc, previous, Now, usable: false);
+        Assert.Equal(Now, offline.DiscoveryLastSuccessUtc);
+        Assert.Equal(MusicWorkflow.CheckpointFileName, offline.HistoricalCheckpointName);
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(offline, "music"));
+
+        var absentOnLatest = MediaSetupPlanner.PlanGuidedMusic(false, false, ReferencePc, previous, Now.AddHours(1), usable: true);
+        Assert.Equal(MusicWorkflow.CheckpointFileName, absentOnLatest.HistoricalCheckpointName);
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(absentOnLatest, "music"));
+        Assert.Null(MediaSetupPlanner.PlanGuidedMusic(false, false, ReferencePc, null, null, usable: false).HistoricalCheckpointName);
+    }
+}

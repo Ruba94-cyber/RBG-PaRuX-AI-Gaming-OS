@@ -95,6 +95,39 @@ internal static class MediaSetupPlanner
                 MusicWorkflow.CheckpointSha256)
     });
 
+    internal static MediaSetupPlan PlanGuidedMusic(bool comfyInstalled, bool musicModelInstalled, MediaHardware hardware,
+        MediaDiscoveredCandidate? candidate, DateTime? lastSuccess, bool usable)
+    {
+        MediaSetupPlan seed = PlanMusic(comfyInstalled, musicModelInstalled);
+        if (musicModelInstalled) return seed with { DiscoveryLastSuccessUtc = lastSuccess };
+        bool listed = candidate is not null && MusicDiscoveryOffer.IsEligible(candidate)
+            && lastSuccess is { } success && candidate.LastSeenUtc <= success;
+        bool current = listed && usable && candidate!.LastSeenUtc == lastSuccess;
+        MediaFitResult? fit = current ? MusicDiscoveryOffer.Estimate(candidate!, hardware) : null;
+        MediaSetupStep step;
+        if (fit is not null && (fit.Class == MediaFitClass.Fits || fit.IsLightOffload))
+        {
+            MediaDiscoveredCandidate chosen = candidate!;
+            step = new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Pending,
+                chosen.SizeBytes, "Current publisher listing matches the reviewed AIO checkpoint. " + fit.Reason,
+                chosen.FileName, chosen.RepoId, ModelDiscoveryIdentity.PinnedUrl(chosen.RepoId, chosen.Revision, chosen.Path),
+                chosen.Revision, chosen.License, chosen.Sha256, true, MusicDiscoveryOffer.Family);
+        }
+        else
+        {
+            string reason = fit is not null ? fit.Reason : !usable
+                ? "No current music listing is available. Refresh the catalogue when Internet access is permitted."
+                : "No currently listed checkpoint matches the supported music workflow.";
+            step = new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Blocked,
+                0, reason, License: MusicWorkflow.License);
+        }
+        bool historical = listed && !current;
+        return new MediaSetupPlan(new[] { seed.Steps[0], step },
+            historical ? candidate!.LastSeenUtc : lastSuccess, historical ? candidate!.FileName : null);
+    }
+
+    internal static string GuidedCheckpointStepId(string type) => type == "music" ? MusicStepId : CheckpointStepIdFor(type);
+
     internal const string ThreedStepId = "threed-engine";
     internal const long ThreedApproxBytes = 3_500_000_000;
     internal const string ThreedLicense = "BSD-3 (PyTorch), MIT (trimesh), Apache-2.0 (transformers)";
@@ -239,7 +272,7 @@ internal static class MediaSetupPlanner
     /// <summary>Binds the owner click to exactly what the setup would download, not the current winner at worker start.</summary>
     internal static string? CheckpointOfferToken(MediaSetupPlan plan, string type)
     {
-        MediaSetupStep? step = plan.Steps.FirstOrDefault(s => s.Id == CheckpointStepIdFor(type) && s.State == MediaSetupStepState.Pending);
+        MediaSetupStep? step = plan.Steps.FirstOrDefault(s => s.Id == GuidedCheckpointStepId(type) && s.State == MediaSetupStepState.Pending);
         if (step is null) return null;
         byte[] offer = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
             new { type, step.FileName, step.RepoId, step.DownloadUrl, step.Revision, step.SizeBytes, step.Sha256, step.License, step.IsDiscovered, step.FamilyId });

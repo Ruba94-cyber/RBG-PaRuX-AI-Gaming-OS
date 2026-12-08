@@ -1,3 +1,8 @@
+## 2026-12-08 — Review current publisher metadata for the supported ACE-Step music family
+
+- This commit (base `55a7691`) adds a guided Create Music discovery offer only for the exact ACE-Step 1.5 AIO bytes already supported by the installed workflow. The offer requires the canonical public standard-lane publisher, current immutable revision, exact file/size/SHA-256 and licence, and default-workload hardware fit. It expires or becomes historical when not usable; an existing installed file is not replaced. It is not generic music-model substitution. The public [publisher file metadata](https://huggingface.co/Comfy-Org/ACE-Step-1.5/blob/main/checkpoints/ace_step_1.5_turbo_aio.safetensors) was checked separately without downloading weights.
+- Linux Release xUnit: 154 passed, 0 failed, 3 opt-in public live checks skipped. One App source passed Roslyn syntax checking. Native WinUI, actual setup download, audio generation and quality review remain NOT RUN.
+
 ## 2026-12-08 — Require actual owned-window DPI for the native navigation matrix
 
 - This commit (base `611960c`) lets the existing isolated reachability suite attest the owned top-level Per-Monitor V2 window at one exact OS scale. On interactive Windows with the monitor already configured, set `PARUX_BIC06_EXPECTED_DPI_SCALE` to `100`, `125` or `150` and run `NavigationLayoutReachabilityTests` serially. The opted-in test measures the actual HWND and verifies exact requested bounds before/after reachability; it does not change Windows settings or save screenshots. A mismatch or clamped window cannot count as a matrix result.

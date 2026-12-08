@@ -37,6 +37,9 @@ internal sealed class MediaDiscoveryService
             q.Add(new MediaSearchQuery(tag, "trendingScore", new[] { "safetensors" }, 1));
             q.Add(new MediaSearchQuery(tag, "downloads", new[] { "comfyui", "safetensors" }, 1));
         }
+        // A workflow-compatible source verification, not a generic music search.
+        q.Add(new MediaSearchQuery("text-to-audio", "downloads", Array.Empty<string>(), 1,
+            Search: "ACE-Step-1.5"));
         return q.ToArray();
     }
 
@@ -424,9 +427,18 @@ internal sealed class MediaDiscoveryService
     {
         var accepted = new List<MediaDiscoveredCandidate>();
         string revision = repo.Sha!;
+        bool guidedMusic = pipelineTag == "text-to-audio";
+        if (guidedMusic && (allowPipelineGenericNames || !string.Equals(repo.Id, MusicDiscoveryOffer.PublisherRepository, StringComparison.OrdinalIgnoreCase)))
+            return (accepted, "rejected:no_supported_music_workflow");
         IReadOnlyList<MediaRepoFile> tree;
         try { tree = await _provider.ListFilesAsync(repo.Id, revision, ct).ConfigureAwait(false); }
         catch (MediaDiscoveryFetchException ex) when (ex.Code is not ("offline" or "rate_limited" or "timeout" or "server_error")) { return (accepted, "rejected:listing_" + ex.Code); }
+
+        if (guidedMusic)
+        {
+            if (MusicDiscoveryOffer.FromListing(repo, tree, now) is { } reviewed) accepted.Add(reviewed);
+            return (accepted, accepted.Count == 1 ? "accepted" : "rejected:no_reviewed_music_checkpoint");
+        }
 
         IReadOnlyList<MediaRepoFile> files = MediaDiscoveryPolicy.SelectCheckpointFiles(tree, out string? skip, pipelineTag, allowPipelineGenericNames);
         if (files.Count == 0) return (accepted, "rejected:" + (skip ?? "no_checkpoint_file"));
