@@ -102,6 +102,8 @@ internal sealed partial class CandidateEvidenceService
                 if (!ProofAttemptsMatchCohort(attempts, cohort) || attempts.Any(item => item.RecordedUtc > observed))
                     return CandidateMeasuredShortlistResult.Refuse("quality_evidence_incomplete_or_incomparable");
                 var measurement = FindComparisonPerformance(ledger, identity, policy, performance);
+                if (measurement.Evidence is { } record && record.RecordedUtc > observed)
+                    return CandidateMeasuredShortlistResult.Refuse("measurement_time_inconsistent");
                 subjects.Add(new(identity, cohort, measurement.Evidence, measurement.Complete));
             }
 
@@ -156,6 +158,8 @@ internal sealed partial class CandidateEvidenceService
                     || !scopeStillCurrent())
                     return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
                 DateTimeOffset verified = _utcNow();
+                if (verified.UtcDateTime < observed)
+                    return CandidateMeasuredShortlistResult.Refuse("measurement_time_inconsistent");
                 CandidateMeasuredShortlistItem[] ordered = rows.OrderByDescending(row => row.DecodeTokensPerSecond)
                     .ThenBy(row => row.CandidateKey, StringComparer.Ordinal).ToArray();
                 var eligible = ordered.Where(row => row.MeetsPolicyMargin).ToArray();

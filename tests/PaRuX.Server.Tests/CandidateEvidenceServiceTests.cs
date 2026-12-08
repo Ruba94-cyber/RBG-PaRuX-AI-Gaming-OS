@@ -19,6 +19,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     private readonly ModelDiscoveryCatalogStore _catalog;
     private readonly CandidateEvidenceStore _store;
     private readonly CandidateEvidenceService _service;
+    private DateTime _observationClock = Now;
 
     public CandidateEvidenceServiceTests()
     {
@@ -38,7 +39,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         _catalog = new ModelDiscoveryCatalogStore(_state);
         _catalog.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { _candidate } });
         _store = new CandidateEvidenceStore(_state);
-        _service = new CandidateEvidenceService(_catalog, _store, _models, () => Now);
+        _service = new CandidateEvidenceService(_catalog, _store, _models, () => _observationClock);
         File.WriteAllText(Path.Combine(_models, "model.gguf"), "payload-1");
         WriteProvenance();
     }
@@ -566,6 +567,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("missing-row", "NoWinner", "quality_evidence_incomplete_or_incomparable")]
     [InlineData("mixed-host", "NoWinner", "comparison_environment_not_exact")]
     [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
+    [InlineData("future-speed", "NoWinner", "measurement_time_inconsistent")]
+    [InlineData("clock-reversed", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("trending-match", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("trending-digest-changed", "NoWinner", "trending_publisher_pin_mismatch")]
     [InlineData("trending-size-changed", "NoWinner", "trending_publisher_pin_mismatch")]
@@ -615,7 +618,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                 ? PerformanceWithDecode(identity, scenario == "tie" ? 100 : 105)
                 : Performance(identity);
             sample.Environment = performance;
-            sample.RecordedUtc = Now.AddSeconds(-1);
+            sample.RecordedUtc = Now.AddSeconds(scenario == "future-speed" && identity == challenger ? 1 : -1);
             _store.AddPerformance(sample);
         }
 
@@ -632,8 +635,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                     ? new string(challenger.LocalSha256[0] == '0' ? '1' : '0', 64) : challenger.LocalSha256,
                 challenger.SizeBytes + (scenario == "trending-size-changed" ? 1 : 0), "MIT")])
             : null;
+        bool ScopeStillCurrent()
+        {
+            if (scenario == "clock-reversed") _observationClock = Now.AddSeconds(-2);
+            return scenario != "scope-changed";
+        }
         CandidateMeasuredShortlistResult result = await _service.ReadMeasuredShortlistAsync(policy,
-            selection, fence, CancellationToken.None, () => scenario != "scope-changed", trending);
+            selection, fence, CancellationToken.None, ScopeStillCurrent, trending);
         Assert.Equal(disposition, result.Disposition);
         Assert.Equal(reason, result.ReasonCode);
         if (scenario is "winner" or "tie" or "complete-cohort" or "trending-match")

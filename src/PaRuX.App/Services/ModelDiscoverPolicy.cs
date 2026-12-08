@@ -322,6 +322,7 @@ public static class ModelDiscoverPolicy
                     " Il modello installato non corrisponde al file del publisher attualmente in Tendenze."),
             "installed_candidate_unavailable" or "publisher_pin_unavailable" or "comparison_identity_changed" =>
                 Text(" The installed model could not be verified.", " Non è stato possibile verificare il modello installato."),
+            "measurement_time_inconsistent" => Text(" Measurement times are inconsistent with the local clock.", " Gli orari delle misurazioni non sono coerenti con l’orologio del PC."),
             "comparison_scope_changed" or "comparison_environment_not_exact" =>
                 Text(" The comparison conditions do not match or have changed.", " Le condizioni del confronto non coincidono o sono cambiate."),
             "multiple_policy_qualified" => Text(" More than one challenger meets the policy.", " Più di un candidato rispetta i criteri."),

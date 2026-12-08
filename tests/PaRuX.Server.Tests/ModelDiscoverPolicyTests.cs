@@ -21,6 +21,18 @@ public sealed class ModelDiscoverPolicyTests
         Assert.DoesNotContain("tok/s", text);
     }
 
+    [Theory]
+    [InlineData(false, "inconsistent with the local clock")]
+    [InlineData(true, "non sono coerenti con l’orologio")]
+    public void Shortlist_explains_inconsistent_measurement_times_without_showing_speed(bool italian, string explanation)
+    {
+        var result = new CandidateMeasuredShortlistRead("NoWinner", "measurement_time_inconsistent",
+            [], null, null, null, null);
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(result, new string('a', 64), DateTimeOffset.UtcNow, italian);
+        Assert.Contains(explanation, text);
+        Assert.DoesNotContain("tok/s", text);
+    }
+
     [Fact]
     public void Measured_shortlist_presents_only_exact_historical_results()
     {

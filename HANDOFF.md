@@ -1,3 +1,11 @@
+## 2026-12-08 — Refuse a measured shortlist with inconsistent timestamps
+
+- The shortlist returns NoWinner without speed rows if a matched benchmark is dated after observation
+  or the local clock goes backwards before final verification. The existing Italian and English summary
+  explains the refusal; no activation, recommendation, routing or evaluation authority is changed.
+- Linux Release xUnit: 214 passed, zero failures or skips, including 7 plan contracts and 4 new cases.
+  A live Windows shortlist, native clock changes and actual GPU workloads remain NOT RUN.
+
 ## 2026-12-08 — Observe the latest single-model speed attempt at final validation
 
 - The read-only speed hint now selects its exact matching attempt under the final metadata and ledger
