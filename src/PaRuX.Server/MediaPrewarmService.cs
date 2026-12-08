@@ -95,13 +95,16 @@ public sealed class MediaPrewarmService
             if (!wasWarm && now < _nextAllowedUtc && _status.State is "failed" or "skipped" or "cancelled")
                 return _status;
 
-            CancellationTokenSource attempt = CancellationTokenSource.CreateLinkedTokenSource(_hooks.GamingToken());
-            attempt.CancelAfter(_hooks.AttemptTimeout);
+            // The budget has its own source so a stop is attributed to the timeout by what fired, not by a stopwatch that only
+            // starts once the worker runs (a busy thread pool could otherwise report an expired budget as a plain cancellation).
+            var budget = new CancellationTokenSource();
+            CancellationTokenSource attempt = CancellationTokenSource.CreateLinkedTokenSource(_hooks.GamingToken(), budget.Token);
+            budget.CancelAfter(_hooks.AttemptTimeout);
             _attempt?.Dispose();
             _attempt = attempt;
             if (!wasWarm)
                 _status = new PrewarmStatus("starting", cleanReason, "Starting the local media runtime ahead of time.", now, null, null);
-            _running = Task.Run(() => RunAsync(attempt, cleanReason, now));
+            _running = Task.Run(() => RunAsync(attempt, budget, cleanReason, now));
             return _status;
         }
     }
@@ -112,8 +115,9 @@ public sealed class MediaPrewarmService
         lock (_gate) _attempt?.Cancel();
     }
 
-    private async Task RunAsync(CancellationTokenSource attempt, string reason, DateTime startedUtc)
+    private async Task RunAsync(CancellationTokenSource attempt, CancellationTokenSource budget, string reason, DateTime startedUtc)
     {
+        using CancellationTokenSource ownedBudget = budget;
         var watch = Stopwatch.StartNew();
         PrewarmStatus result;
         try
@@ -127,7 +131,7 @@ public sealed class MediaPrewarmService
         catch (OperationCanceledException)
         {
             string why = _hooks.GamingActive() ? "Gaming Mode started; the prewarm was cancelled."
-                : watch.Elapsed >= _hooks.AttemptTimeout ? "The prewarm did not finish in time and was stopped."
+                : budget.IsCancellationRequested ? "The prewarm did not finish in time and was stopped."
                 : "The prewarm was cancelled.";
             result = new PrewarmStatus("cancelled", reason, why, startedUtc, _hooks.UtcNow(), (long)watch.Elapsed.TotalMilliseconds);
         }

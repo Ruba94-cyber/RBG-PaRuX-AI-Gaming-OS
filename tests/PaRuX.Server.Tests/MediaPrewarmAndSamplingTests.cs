@@ -262,6 +262,39 @@ public sealed class MediaPrewarmServiceTests
     }
 
     [Fact]
+    public async Task A_stop_is_attributed_to_what_fired_not_to_how_long_the_worker_ran()
+    {
+        // Explicit stop with a generous budget: never reported as a timeout.
+        var rig = new Rig { AttemptTimeout = TimeSpan.FromMinutes(5) };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Prewarm = async (_, ct) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return new LocalAiProcessManager.RuntimeResult(true, "unreachable");
+        };
+        MediaPrewarmService service = rig.Build();
+        service.Request("create-opened");
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        service.CancelPending();
+        await service.WhenIdleForTests();
+        Assert.Equal("The prewarm was cancelled.", service.Snapshot().Message);
+
+        // Expired budget while the worker had barely run (a busy thread pool): still reported as a timeout.
+        var slow = new Rig { AttemptTimeout = TimeSpan.FromMilliseconds(20) };
+        slow.Prewarm = (_, ct) =>
+        {
+            ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(10)); // the budget fires before the hook returns control
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(new LocalAiProcessManager.RuntimeResult(true, "unreachable"));
+        };
+        MediaPrewarmService slowService = slow.Build();
+        slowService.Request("create-opened");
+        await slowService.WhenIdleForTests();
+        Assert.Contains("in time", slowService.Snapshot().Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_repeat_request_on_a_warm_runtime_verifies_it_instead_of_trusting_the_old_answer()
     {
         var rig = new Rig();
