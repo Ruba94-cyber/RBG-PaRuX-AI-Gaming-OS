@@ -3812,6 +3812,8 @@ namespace PaRuX.Views
                 && !CanReplaceCandidateJobStatus(current, incoming)) return;
             _candidateJobStatuses[candidateKey] = incoming;
             _candidateStatusRefreshFailures.Remove(candidateKey);
+            if (ModelDiscoverPolicy.InvalidatesVerifiedSpeedHint(candidateKey, incoming))
+                InvalidateDiscoverSpeed(candidateKey);
         }
 
         private static bool CanReplaceCandidateJobStatus(

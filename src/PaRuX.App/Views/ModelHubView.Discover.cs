@@ -47,6 +47,7 @@ namespace PaRuX.Views
         private bool _discoverPollBusy;
         private bool _discoverSearching;
         private CancellationTokenSource? _discoverSpeedRead;
+        private string? _discoverSpeedReadCandidateKey;
 
         private sealed class DiscoverCardView
         {
@@ -647,11 +648,13 @@ namespace PaRuX.Views
             card.Speed.Text = card.SpeedStatus ?? NoVerifiedDiscoverSpeed();
         }
 
-        private void InvalidateDiscoverSpeed()
+        private void InvalidateDiscoverSpeed(string? candidateKey = null)
         {
-            _discoverSpeedRead?.Cancel();
+            if (candidateKey is null || _discoverSpeedReadCandidateKey == candidateKey)
+                _discoverSpeedRead?.Cancel();
             foreach (DiscoverCardView card in _discoverCards.Values)
             {
+                if (candidateKey is not null && card.SpeedTarget?.CandidateKey != candidateKey) continue;
                 card.SpeedStatus = null;
                 UpdateDiscoverSpeed(card);
             }
@@ -675,6 +678,7 @@ namespace PaRuX.Views
 
             using var request = new CancellationTokenSource();
             _discoverSpeedRead = request;
+            _discoverSpeedReadCandidateKey = target.CandidateKey;
             int generation = _refreshGeneration;
             card.SpeedStatus = T("Checking existing evidence… No benchmark will start.",
                 "Controllo le misure esistenti… Non verrà avviato un benchmark.");
@@ -722,6 +726,7 @@ namespace PaRuX.Views
             {
                 if (!OwnsCard()) card.SpeedStatus = null;
                 _discoverSpeedRead = null;
+                _discoverSpeedReadCandidateKey = null;
                 foreach (DiscoverCardView visible in _discoverCards.Values) UpdateDiscoverSpeed(visible);
             }
         }

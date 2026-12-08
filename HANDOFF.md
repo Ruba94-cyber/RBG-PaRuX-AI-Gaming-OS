@@ -1,3 +1,12 @@
+## 2026-12-08 — Clear an affected Model Hub speed hint after evaluation
+
+- The accepted terminal status for the same candidate and matching speed workload clears the displayed
+  measurement and cancels that candidate's in-flight check only. Legacy terminal summaries without a
+  workload identity also invalidate conservatively. Other cards and explicit recheck remain unchanged.
+  No benchmark, model selection, recommendation or activation is started by the notification.
+- Linux Release xUnit: 127 passed, zero failures or skips, including 7 plan contracts and 11 new policy
+  cases. C# syntax for the changed WinUI call sites passed. Native Windows polling and card updates remain NOT RUN.
+
 ## 2026-12-08 — Refuse a measured shortlist with inconsistent timestamps
 
 - The shortlist returns NoWinner without speed rows if a matched benchmark is dated after observation

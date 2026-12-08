@@ -10,6 +10,34 @@ namespace PaRuX.Server.Tests;
 public sealed class ModelDiscoverPolicyTests
 {
     [Theory]
+    [InlineData(" Completed ", "exact", true, true)]
+    [InlineData("failed", "exact", true, true)]
+    [InlineData("cancelled", "exact", true, true)]
+    [InlineData("interrupted", "exact", true, true)]
+    [InlineData("unavailable", "legacy", true, true)]
+    [InlineData("running", "exact", true, false)]
+    [InlineData("unknown", "exact", true, false)]
+    [InlineData("failed", "different", true, false)]
+    [InlineData("failed", "new-version", true, false)]
+    [InlineData("failed", "partial", true, false)]
+    [InlineData("failed", "exact", false, false)]
+    public void Terminal_matching_workload_invalidates_only_the_affected_speed_hint(
+        string status, string workload, bool sameCandidate, bool expected)
+    {
+        string key = new('a', 64);
+        string workloadId = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId;
+        int version = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion;
+        CandidateEvaluationJobStatus update = new()
+        {
+            CandidateKey = sameCandidate ? key : new string('b', 64),
+            Status = status,
+            PerformanceWorkloadId = workload == "legacy" ? null : workload == "different" ? "another-workload" : workloadId,
+            PerformanceWorkloadVersion = workload is "legacy" or "partial" ? null : workload == "new-version" ? version + 1 : version
+        };
+        Assert.Equal(expected, ModelDiscoverPolicy.InvalidatesVerifiedSpeedHint(key, update));
+    }
+
+    [Theory]
     [InlineData(false, "does not match the publisher file")]
     [InlineData(true, "non corrisponde al file del publisher")]
     public void Trending_pin_mismatch_explains_the_reason_without_showing_speed(bool italian, string explanation)

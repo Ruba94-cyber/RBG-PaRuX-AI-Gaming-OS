@@ -276,6 +276,18 @@ public static class ModelDiscoverPolicy
             && observation.WorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
             && observation.WorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion;
 
+    // A terminal status only invalidates an advisory result for the affected candidate and
+    // compatible workload. It is not itself a measurement or permission to benchmark again.
+    public static bool InvalidatesVerifiedSpeedHint(string candidateKey, CandidateEvaluationJobStatus status)
+    {
+        if (!IsCanonicalDigest(candidateKey) || status.CandidateKey != candidateKey
+            || status.Status?.Trim().ToLowerInvariant() is not ("completed" or "failed" or "cancelled" or "interrupted" or "unavailable"))
+            return false;
+        return (status.PerformanceWorkloadId is null && status.PerformanceWorkloadVersion is null)
+            || (status.PerformanceWorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
+                && status.PerformanceWorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion);
+    }
+
     private static bool SafeShortlistFileName(string name) =>
         name is { Length: > 5 and <= 240 } && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
         && !name.Any(c => c is '/' or '\\' or ':' || char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format);
