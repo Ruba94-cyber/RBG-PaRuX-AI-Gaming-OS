@@ -795,6 +795,31 @@ public sealed class MediaDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public void Installed_discoveries_use_publisher_evidence_without_claiming_an_artificial_quality_tier()
+    {
+        var c = MergedFor(cat =>
+        {
+            cat.Candidates.Add(Cand("r/a", "a_bf16.safetensors", 100, size: 10 * Gib));
+            cat.Candidates.Add(Cand("r/b", "b_bf16.safetensors", 200, size: 10 * Gib));
+        });
+        var installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "a_bf16.safetensors", "b_bf16.safetensors" };
+        MediaSelection proposed = MediaSelectionEngine.Select(c, "image.generate", "standard", Hw(), installed, _ => double.NaN);
+        Assert.Equal("b_bf16.safetensors", proposed.Automatic!.Variant.FileName);
+        Assert.Null(proposed.Automatic.LastJobSeconds);
+        Assert.Contains("no quality tier claimed", proposed.Explanation);
+        Assert.DoesNotContain("declared tier 1", proposed.Explanation);
+        MediaRouteResult routed = MediaModelRouter.Route(c, "image.generate", "draft", "Standard", Hw(), installed, _ => 0);
+        Assert.Equal("b_bf16.safetensors", routed.ChosenFile);
+        Assert.Contains(routed.Trace, row => row.StartsWith("chosen:", StringComparison.Ordinal) && row.EndsWith("tier=not-claimed", StringComparison.Ordinal));
+
+        double? Speed(string file) => file.StartsWith("a_", StringComparison.Ordinal) ? 5 : 12;
+        MediaSelection measured = MediaSelectionEngine.Select(c, "image.generate", "standard", Hw(), installed, Speed);
+        Assert.Equal("a_bf16.safetensors", measured.Automatic!.Variant.FileName);
+        Assert.Contains("last measured job 5", measured.Explanation);
+        Assert.Equal("a_bf16.safetensors", MediaModelRouter.Route(c, "image.generate", "draft", "Standard", Hw(), installed, Speed).ChosenFile);
+    }
+
+    [Fact]
     public void Best_proposed_is_fit_then_popularity_then_recency_and_never_too_large_or_installed()
     {
         MediaCatalogue merged = MergedFor(c =>

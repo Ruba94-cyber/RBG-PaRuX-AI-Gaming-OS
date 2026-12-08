@@ -156,12 +156,12 @@ internal static class MediaModelRouter
 
         MediaRouteResult Finish()
         {
-            if (chosen is not null) trace.Add($"chosen:{chosen.Variant.Id}:fit={chosen.Fit.Code}:tier={chosen.Variant.Tier}");
+            if (chosen is not null) trace.Add($"chosen:{chosen.Variant.Id}:fit={chosen.Fit.Code}:tier={TierLabel(chosen)}");
             foreach (MediaRouteCandidate c in rankedFinal)
                 trace.Add(c.ExcludedBecause is null
                     ? $"rank {c.Rank}: {c.Evaluated.Variant.Id} fit={c.Evaluated.Fit.Code} style={c.MatchedStrengths.Count}"
                       + (c.MatchedStrengths.Count > 0 ? $"({string.Join('+', c.MatchedStrengths)})" : string.Empty)
-                      + $" tier={c.Evaluated.Variant.Tier}"
+                      + $" tier={TierLabel(c.Evaluated)}"
                       + (c.Evaluated.LastJobSeconds is { } s ? $" last={s:0.#}s" : string.Empty)
                     : $"skip: {c.Evaluated.Variant.Id}: {c.ExcludedBecause}");
             return new MediaRouteResult(capability, pref, effectiveLane, adult, hintList, chosen, code, reason, installHint, trace, rankedFinal);
@@ -202,10 +202,14 @@ internal static class MediaModelRouter
         if (c != 0) return c;
         c = b.Variant.Tier.CompareTo(a.Variant.Tier);
         if (c != 0) return c;
-        if (a.LastJobSeconds is { } sa && b.LastJobSeconds is { } sb && sa != sb) return sa.CompareTo(sb);
+        c = MediaSelectionEngine.CompareEvidence(a, b);
+        if (c != 0) return c;
         c = a.Fit.WeightBytes.CompareTo(b.Fit.WeightBytes);
         return c != 0 ? c : string.CompareOrdinal(a.Variant.Id, b.Variant.Id);
     }
+
+    private static string TierLabel(MediaEvaluatedVariant value) => value.Variant.IsDiscovered
+        ? "not-claimed" : value.Variant.Tier.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static string ReasonFor(MediaEvaluatedVariant chosen, List<MediaRouteCandidate> ranked, string lane, List<string> hints, string pref, bool adult)
     {
@@ -220,6 +224,7 @@ internal static class MediaModelRouter
             MediaFitClass.Offload => "runs with offloading (slower)",
             _ => "fit unknown on this PC"
         });
+        if (chosen.Variant.IsDiscovered) parts.Add("publisher discovery; no quality tier claimed");
         if (chosen.LastJobSeconds is { } s) parts.Add($"last job {s:0.#} s");
         string laneNote = pref == MediaContentLanes.Automatic
             ? (adult ? "Automatic lane chose uncensored for adult intent" : "Automatic lane stayed Standard")

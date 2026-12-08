@@ -1,3 +1,8 @@
+## 2026-12-08 — Rank equally fitting installed media discoveries without a made-up tier
+
+- This commit (base `21c71fb`) uses the same evidence tie-break in the catalogue and request router: finite admitted local timing when reported, then publisher demand and recency between otherwise equivalent discovered options. The artificial ordering floor is not reported as a quality score. No change grants downloads, broadens accepted media families, or enables AUTO authority; exact new GPU timing and file provenance are still open.
+- Linux Release xUnit: 246 passed, 0 failed, 3 opt-in public Hub live tests NOT RUN in this slice. Deterministic fixtures prove the publisher tie-break, priority of admitted local timing, invalid timing refusal and the release contract. Three changed C# sources parsed. Fresh Hub refresh on the reference PC, Windows UI and measured RTX output are NOT RUN.
+
 ## 2026-12-08 — Retire exact speech resident workers when Internet permission is revoked
 
 - This commit (base `7a381a8`) extends the saved permission to resident STT/TTS and continuous TTS. Offline children launch cache-only. A network-capable speech worker starts under the current enabled period, and its own revocation handler terminates only that owned process. Reused workers and their replies are checked against the captured period. No change makes library flags an OS sandbox.

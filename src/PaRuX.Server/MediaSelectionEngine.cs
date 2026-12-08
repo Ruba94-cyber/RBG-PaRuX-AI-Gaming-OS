@@ -39,7 +39,9 @@ internal static class MediaSelectionEngine
         MediaFitResult fit = ApplyHardwareFloor(MediaFitEstimator.Estimate(input, hw), family.MinimumHardware, hw);
         bool installed = installedFiles.Contains(variant.FileName);
         bool ok = installed && (eligible?.Invoke(variant.FileName) ?? true);
-        return new MediaEvaluatedVariant(family, variant, fit, installed, ok, installed ? lastJobSeconds(variant.FileName) : null);
+        double? observed = installed && ok ? lastJobSeconds(variant.FileName) : null;
+        return new MediaEvaluatedVariant(family, variant, fit, installed, ok,
+            observed is { } seconds && double.IsFinite(seconds) && seconds > 0 ? seconds : null);
     }
 
     /// <summary>A measured family floor overrides the arithmetic estimate: below it the family is TooLarge, whatever the sum says.
@@ -69,9 +71,25 @@ internal static class MediaSelectionEngine
         if (c != 0) return c;
         c = b.Installed.CompareTo(a.Installed);
         if (c != 0) return c;
-        if (a.LastJobSeconds is { } sa && b.LastJobSeconds is { } sb && sa != sb) return sa.CompareTo(sb);
+        c = CompareEvidence(a, b);
+        if (c != 0) return c;
         c = a.Fit.WeightBytes.CompareTo(b.Fit.WeightBytes);
         return c != 0 ? c : string.CompareOrdinal(a.Variant.Id, b.Variant.Id);
+    }
+
+    /// <summary>At equal fit/tier/style, use the admitted local timing when reported. Among unmeasured discoveries,
+    /// use public demand and recency rather than the artificial floor or the checkpoint's file name.</summary>
+    internal static int CompareEvidence(MediaEvaluatedVariant a, MediaEvaluatedVariant b)
+    {
+        if (a.LastJobSeconds.HasValue != b.LastJobSeconds.HasValue)
+            return b.LastJobSeconds.HasValue.CompareTo(a.LastJobSeconds.HasValue);
+        if (a.LastJobSeconds is { } sa && b.LastJobSeconds is { } sb && sa != sb)
+            return sa.CompareTo(sb);
+        if (a.Variant.IsDiscovered != b.Variant.IsDiscovered)
+            return a.Variant.IsDiscovered.CompareTo(b.Variant.IsDiscovered);
+        if (a.Variant.Discovery != null && b.Variant.Discovery != null)
+            return MediaDiscoveryRanking.Compare(a, b);
+        return 0;
     }
 
     internal static MediaSelection Select(
@@ -103,7 +121,9 @@ internal static class MediaSelectionEngine
 
         string explanation = automatic is null
             ? $"Automatic keeps the workflow default for {capability}: no installed catalogue model is both runnable by PaRuX and fits this PC."
-            : $"Automatic uses {automatic.Variant.Title} for {capability}: {FitSentence(automatic)} declared tier {automatic.Variant.Tier} of 5"
+            : $"Automatic uses {automatic.Variant.Title} for {capability}: {FitSentence(automatic)} "
+              + (automatic.Variant.IsDiscovered ? "publisher discovery, no quality tier claimed"
+                   : $"declared tier {automatic.Variant.Tier} of 5")
               + (automatic.LastJobSeconds is { } s ? $", last measured job {s:0.#} s." : ", no local speed measurement yet.");
         return new MediaSelection(capability, lane, all, recommended, automatic, trace, explanation);
     }
