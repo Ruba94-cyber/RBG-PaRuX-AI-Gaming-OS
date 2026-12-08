@@ -1,0 +1,163 @@
+using System;
+using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using PaRuX.Models;
+using PaRuX.Services;
+
+namespace PaRuX.Views;
+
+public sealed partial class ChatView
+{
+    private async void PreviewLocalGlb_Click(object sender, RoutedEventArgs args)
+    {
+        if (XamlRoot == null || GamingManager.Current.IsActive || App.MainWin == null) return;
+        Conversation owner = ChatSession.Current.Conversation;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".glb");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+            Windows.Storage.StorageFile? selected = await picker.PickSingleFileAsync();
+            if (selected != null)
+                await PreviewAndOrientGlbAsync(owner, selected.Path);
+        }
+        catch (Exception ex) when (GlbError(ex)) { ShowGlbError(); }
+    }
+
+    private async Task PreviewSavedLocalGlbAsync(ChatAttachment attachment)
+    {
+        ChatSession session = ChatSession.Current;
+        Conversation owner = session.Conversation;
+        if (!session.CanEditChatMedia(owner, attachment)) return;
+        try
+        {
+            string path = Path.GetFullPath(attachment.LocalPath);
+            string expected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.GeneratedModelsDir));
+            if (!string.Equals(Path.GetDirectoryName(path), expected, StringComparison.OrdinalIgnoreCase)) return;
+            await PreviewAndOrientGlbAsync(owner, path);
+        }
+        catch (Exception ex) when (GlbError(ex)) { ShowGlbError(); }
+    }
+
+    private async Task PreviewAndOrientGlbAsync(Conversation owner, string path)
+    {
+        ChatSession session = ChatSession.Current;
+        bool StillHere() => XamlRoot != null && !GamingManager.Current.IsActive && ReferenceEquals(owner, session.Conversation);
+        if (!StillHere()) return;
+        (byte[] source, PrintableStlViewport original) = await Task.Run(() =>
+        {
+            byte[] bytes = ReadLocalGlb(path);
+            return (bytes, LocalGlbPreview.Read(bytes));
+        });
+        if (!StillHere()) return;
+
+        var viewportHolder = new StackPanel();
+        viewportHolder.Children.Add(LocalGlbPreviewPanel.Create(original, T, "Chat_GLB_Local"));
+        var content = new StackPanel { Spacing = 8 };
+        content.Children.Add(viewportHolder);
+        bool editAvailable = source.Length <= LocalGlbOrientation.MaximumSourceBytes && session.CanSaveGlbCopy(owner);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Title = T("Inspect GLB", "Esamina GLB"),
+            Content = new ScrollViewer { Content = content, MaxHeight = 520 },
+            PrimaryButtonText = editAvailable ? T("Save oriented copy", "Salva copia orientata") : "",
+            IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        byte[]? revised = null;
+        bool closed = false, busy = false;
+        if (editAvailable)
+        {
+            var yaw = new Slider { Header = T("Model yaw (degrees)", "Rotazione modello (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 5 };
+            var pitch = new Slider { Header = T("Model pitch (degrees)", "Inclinazione modello (gradi)"), Minimum = -90, Maximum = 90, StepFrequency = 5 };
+            var review = new Button { Content = T("Preview model change", "Anteprima modifica modello") };
+            AutomationProperties.SetAutomationId(yaw, "Chat_GLB_Orientation_Yaw");
+            AutomationProperties.SetAutomationId(pitch, "Chat_GLB_Orientation_Pitch");
+            AutomationProperties.SetAutomationId(review, "Chat_GLB_Orientation_Preview");
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = T("View controls do not edit the file. Set a model angle below, preview it, then save a separate copy.",
+                "I comandi della vista non modificano il file. Imposta un angolo del modello, verifica l’anteprima e salva una copia separata.") };
+            content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch); content.Children.Add(review);
+            yaw.ValueChanged += (_, _) => Invalidate();
+            pitch.ValueChanged += (_, _) => Invalidate();
+            review.Click += async (_, _) =>
+            {
+                if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
+                int y = (int)yaw.Value, p = (int)pitch.Value;
+                if (y == 0 && p == 0) return;
+                busy = true;
+                review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = false;
+                revised = null;
+                dialog.IsPrimaryButtonEnabled = false;
+                status.Text = T("Verifying the model rotation…", "Verifica dell’orientamento del modello…");
+                try
+                {
+                    (byte[] newBytes, PrintableStlViewport scene) = await Task.Run(() =>
+                    {
+                        byte[] result = LocalGlbOrientation.RotateCopy(source, y, p);
+                        return (result, LocalGlbPreview.Read(result));
+                    });
+                    if (closed || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
+                    viewportHolder.Children.Clear();
+                    viewportHolder.Children.Add(LocalGlbPreviewPanel.Create(scene, T, "Chat_GLB_Local"));
+                    revised = newBytes;
+                    dialog.IsPrimaryButtonEnabled = true;
+                    status.Text = T("Model rotation verified. Save a new copy in this chat.", "Orientamento verificato. Salva una nuova copia in questa chat.");
+                }
+                catch (Exception ex) when (GlbError(ex))
+                {
+                    if (!closed) status.Text = T("This model rotation cannot be verified. No file was changed.",
+                        "Non è stato possibile verificare l’orientamento. Nessun file è stato modificato.");
+                }
+                finally
+                {
+                    busy = false;
+                    if (!closed) review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = true;
+                }
+            };
+            void Invalidate()
+            {
+                revised = null;
+                dialog.IsPrimaryButtonEnabled = false;
+                status.Text = T("Preview the new model angles before saving.", "Visualizza gli angoli modificati prima di salvare.");
+            }
+        }
+        ContentDialogResult choice;
+        try { choice = await dialog.ShowAsync(); }
+        finally { closed = true; }
+        if (choice == ContentDialogResult.Primary && revised != null && StillHere())
+            if (!await session.SaveOrientedGlbCopyAsync(owner, revised))
+                ShowTransientStatus(T("The copy was not added to this chat.", "La copia non è stata aggiunta a questa chat."));
+    }
+
+    private static byte[] ReadLocalGlb(string path)
+    {
+        if (!Path.IsPathFullyQualified(path)) throw new InvalidDataException("A local GLB is required.");
+        path = Path.GetFullPath(path);
+        if (path.Length < 4 || path[1] != ':' || path.IndexOf(':', 2) >= 0
+            || new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network
+            || !string.Equals(Path.GetExtension(path), ".glb", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Use an ordinary local GLB path.");
+        for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
+            if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("The selected directory is redirected.");
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("The selected file is redirected.");
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length is < 32 or > LocalGlbPreview.MaximumBytes)
+            throw new InvalidDataException("The selected file is outside the preview size limit.");
+        var bytes = new byte[(int)stream.Length];
+        stream.ReadExactly(bytes);
+        return bytes;
+    }
+
+    private void ShowGlbError() => ShowTransientStatus(T("Choose an ordinary local GLB with embedded geometry and supported size.",
+        "Scegli un GLB locale con geometria incorporata e dimensioni supportate."));
+
+    private static bool GlbError(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException
+        or ArgumentException or InvalidOperationException or FormatException or OverflowException or JsonException
+        or System.Runtime.InteropServices.COMException or NotSupportedException;
+}

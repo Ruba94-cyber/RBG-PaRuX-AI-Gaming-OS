@@ -1,3 +1,8 @@
+## 2026-12-08 — Orient a model, preview the change and save a separate GLB in Chat
+
+- This commit (base `9c9cde4`) distinguishes camera rotation from actual model orientation. A simple, local, self-contained GLB scene accepts reviewed yaw/pitch; source world vertices and indices are checked against the oriented copy, and the complete binary chunk is preserved. The user must preview and explicitly save a separate file in the originating non-incognito chat. A saved copy can be opened for a further orientation; the original is never overwritten or implicitly sent.
+- Linux Release xUnit: 66 passed, 0 failed, 0 skipped, including actual vertex rotation, repeated edits, exact binary/indices, unsupported scene/angle refusal, viewport and release contract. Eight C# sources passed Roslyn syntax checking. Native picker, controls, save/history and appearance in third-party viewers are NOT RUN. This is orientation, not a general mesh or texture editor.
+
 ## 2026-12-08 — Remove the Settings 3D preview's Web component dependency
 
 - This commit (base `e55f1af`) puts the same native offline GLB wireframe in Settings and Chat. Settings no longer loads a WebView preview script or contacts a component host when previewing a generated GLB. The optional preview is geometry-only with explicit unsupported-format/size feedback; Save and Open in Blender remain available.

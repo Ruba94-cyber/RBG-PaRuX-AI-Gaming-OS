@@ -1724,6 +1724,18 @@ namespace PaRuX.Views
                 actions.Children.Add(videoFolder);
             }
 
+            ChatAttachment? localGlb = message.Attachments?.FirstOrDefault(a => a.MediaType == "model/gltf-binary");
+            if (localGlb != null)
+            {
+                var inspect = new Button { Content = T("Inspect or orient GLB", "Esamina o orienta GLB") };
+                AutomationProperties.SetAutomationId(inspect, "Chat_GLB_Copy_Preview");
+                inspect.Click += async (_, _) => await PreviewSavedLocalGlbAsync(localGlb);
+                actions.Children.Add(inspect);
+                var folder = BuildActionButton("\uE8B7", "Open containing folder");
+                folder.Click += (_, _) => _ = OpenMediaFolderAsync(localGlb);
+                actions.Children.Add(folder);
+            }
+
             if (ChatPrintableRevisionPolicy.IsSelectable(ChatSession.Current.Conversation, message))
             {
                 var previewStl = new Button { Content = T("Inspect 3D", "Anteprima 3D") };

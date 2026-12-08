@@ -45,11 +45,14 @@ public sealed partial class ChatSession
     }
     internal bool PublishLocalMediaCopy(Conversation owner, ChatAttachment source, string selectedPath,
         ChatAttachment copy, string notice)
+        => PublishMediaCopy(owner, copy, notice, () => CanEditChatMedia(owner, source, selectedPath));
+
+    private bool PublishMediaCopy(Conversation owner, ChatAttachment copy, string notice, Func<bool> stillOwned)
     {
         var result = new ChatMessage { Role = "assistant", Content = notice, Attachments = [copy] };
         lock (_persistGate)
         {
-            if (!CanEditChatMedia(owner, source, selectedPath)) return false;
+            if (!stillOwned()) return false;
             owner.Messages.Add(result);
             bool saved = false;
             try { saved = HistoryStore.Save(owner); }

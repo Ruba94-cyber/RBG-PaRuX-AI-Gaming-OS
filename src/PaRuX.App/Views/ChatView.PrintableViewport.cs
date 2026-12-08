@@ -18,59 +18,6 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
-    private async void PreviewLocalGlb_Click(object sender, RoutedEventArgs args)
-    {
-        if (XamlRoot == null || GamingManager.Current.IsActive || App.MainWin == null) return;
-        Conversation owner = ChatSession.Current.Conversation;
-        try
-        {
-            var picker = new Windows.Storage.Pickers.FileOpenPicker();
-            picker.FileTypeFilter.Add(".glb");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
-            Windows.Storage.StorageFile? selected = await picker.PickSingleFileAsync();
-            if (selected == null || !ReferenceEquals(owner, ChatSession.Current.Conversation) || GamingManager.Current.IsActive) return;
-            PrintableStlViewport scene = await Task.Run(() =>
-            {
-                string path = selected.Path;
-                if (!Path.IsPathFullyQualified(path)) throw new InvalidDataException("A local GLB is required.");
-                path = Path.GetFullPath(path);
-                if (path.Length < 4 || path[1] != ':' || path.IndexOf(':', 2) >= 0
-                    || new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network)
-                    throw new InvalidDataException("Use an ordinary local GLB path.");
-                for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
-                    if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                        throw new InvalidDataException("The selected directory is redirected.");
-                if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                    throw new InvalidDataException("The selected file is redirected.");
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                if (stream.Length is < 32 or > LocalGlbPreview.MaximumBytes)
-                    throw new InvalidDataException("The selected file is outside the preview size limit.");
-                var bytes = new byte[(int)stream.Length];
-                stream.ReadExactly(bytes);
-                return LocalGlbPreview.Read(bytes);
-            });
-            if (XamlRoot != null && !GamingManager.Current.IsActive && ReferenceEquals(owner, ChatSession.Current.Conversation))
-            {
-                var dialog = new ContentDialog
-                {
-                    XamlRoot = XamlRoot,
-                    Title = T("Inspect GLB", "Esamina GLB"),
-                    Content = LocalGlbPreviewPanel.Create(scene, T, "Chat_GLB_Local"),
-                    CloseButtonText = T("Done", "Fine"),
-                    DefaultButton = ContentDialogButton.Close
-                };
-                await dialog.ShowAsync();
-            }
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException
-            or InvalidOperationException or FormatException or OverflowException or System.Text.Json.JsonException
-            or System.Runtime.InteropServices.COMException or NotSupportedException)
-        {
-            ShowTransientStatus(T("Choose an ordinary local GLB with embedded geometry and supported size.",
-                "Scegli un GLB locale con geometria incorporata e dimensioni supportate."));
-        }
-    }
-
     private async Task ShowPrintableViewportAsync(ChatMessage message)
     {
         ChatSession session = ChatSession.Current;

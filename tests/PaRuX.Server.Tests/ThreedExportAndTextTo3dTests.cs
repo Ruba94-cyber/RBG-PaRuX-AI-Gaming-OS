@@ -75,6 +75,52 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(new byte[LocalGlbPreview.MaximumBytes + 1]));
     }
 
+    [Fact]
+    public void Local_glb_orientation_changes_world_vertices_but_preserves_original_binary_and_indices()
+    {
+        byte[] source = BuildCubeGlb();
+        byte[] original = source.ToArray();
+        byte[] copy = LocalGlbOrientation.RotateCopy(source, 90, 0);
+        GlbMeshData before = GlbMeshConverter.ParseGlb(source), after = GlbMeshConverter.ParseGlb(copy);
+        Assert.Equal(original, source);
+        Assert.Equal(before.TriangleIndices, after.TriangleIndices);
+        Assert.NotEqual(before.Positions[1], after.Positions[1]);
+        Assert.InRange(Vector3.Distance(after.Positions[1], new Vector3(0, 0, -1)), 0f, 0.00001f);
+        Assert.Equal(Binary(source), Binary(copy));
+        byte[] followUp = LocalGlbOrientation.RotateCopy(copy, 90, 0);
+        Assert.InRange(Vector3.Distance(GlbMeshConverter.ParseGlb(followUp).Positions[1], new Vector3(-1, 0, 0)), 0f, 0.00001f);
+        Assert.Equal(Binary(source), Binary(followUp));
+
+        static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
+    }
+
+    [Fact]
+    public void Orientation_refuses_unselected_angles_and_models_without_an_explicit_scene()
+    {
+        byte[] source = BuildCubeGlb();
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 0, 0));
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 181, 0));
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 0, 91));
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(WithoutOrientationScene(), 90, 0));
+    }
+
+    private static byte[] WithoutOrientationScene()
+    {
+        byte[] source = BuildCubeGlb();
+        int len = (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
+        var metadata = System.Text.Json.Nodes.JsonNode.Parse(source.AsSpan(20, len))!.AsObject();
+        Assert.True(metadata.Remove("scenes"));
+        string json = metadata.ToJsonString();
+        byte[] newJson = System.Text.Encoding.UTF8.GetBytes(json.PadRight((json.Length + 3) & ~3));
+        var output = new byte[source.Length - len + newJson.Length];
+        source.AsSpan(0, 20).CopyTo(output);
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(8), (uint)output.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(12), (uint)newJson.Length);
+        newJson.CopyTo(output.AsSpan(20));
+        source.AsSpan(20 + len).CopyTo(output.AsSpan(20 + newJson.Length));
+        return output;
+    }
+
     // ---- Minimal valid GLB builder for deterministic unit tests ----
 
     private static byte[] BuildCubeGlb(bool includeNormals = true, bool useUint32Indices = false)
