@@ -160,7 +160,7 @@ keeps the existing integrated launch/handoff, display switch/topology, controlle
 game guide. Emulator registry/discovery remains backend-only. Hide only the obsolete native TV pad navigation editor; the stored
 overrides remain intact for rollback. Keep the chosen-TV startup preference for Playnite. Its existing presence gate does not
 prove Fullscreen opens on the chosen monitor. An independent, default-off desktop watcher now needs a newly connected selected TV
-confirmed by two Core observations, then sends one owner-only launch that rechecks the exact identity without switching/focusing
+confirmed by two Core observations, then sends one owner-only launch that rechecks the exact identity. Two absent observations are required to re-arm the same TV, so one temporary missing reading cannot trigger a duplicate. This does not switch/focus
 a running Playnite instance or changing manual/startup behavior. Native hot-plug launch, controller regression and actual
 Fullscreen placement on the selected monitor remain NOT RUN; Playnite still owns its monitor and theme preferences.
 

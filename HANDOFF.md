@@ -1,3 +1,8 @@
+## 2026-12-08 — Do not re-arm Playnite auto-start on a momentary TV disappearance
+
+- This commit (base `f0e7220`) keeps an already observed selected TV consumed until two consecutive absent topology snapshots. Unknown or ambiguous topology interrupts pending witnesses without re-arming a consumed TV. The desktop watcher can confirm removal in a read-only two-snapshot pass; it never launches during that pass. Genuine reconnection still requires two matching positive observations. Startup, manual launch and controller handoff paths are unchanged.
+- Linux Release xUnit: 203 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. The desktop watcher passed Roslyn syntax checking. Native TV attach/detach, actual Playnite launch/place/return and controller behaviour remain NOT RUN.
+
 ## 2026-12-08 — Keep the measured Trending shortlist on the current Standard cohort
 
 - This commit (base `6d24e3f`) lets the desktop Trending view request an explicitly scoped, read-only comparison. Core requires every selected row to belong to the same recent, successful publisher observation, with a pinned Standard-lane file and a compatible licence. The scope is checked again after the evidence read; expired or changed cohorts return NoWinner without exposing speed rows. The ordinary manual shortlist remains unchanged. This launches no benchmark, download, activation, recommendation or promotion.

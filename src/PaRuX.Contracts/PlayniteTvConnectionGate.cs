@@ -3,13 +3,14 @@ namespace PaRuX.Contracts;
 /// <summary>
 /// Read-only connection evidence. The first valid observation for a stable selection is a baseline,
 /// not a connection. Require two consecutive appearances of exactly one previously absent selected TV.
-/// Every accepted or blocked transition is consumed until a confirmed disconnect; never polls or launches.
+/// Every accepted or blocked transition is consumed until two consecutive absences; never polls or launches.
 /// Call from one serialized desktop event stream only.
 /// </summary>
 public sealed class PlayniteTvConnectionGate
 {
     private HashSet<string>? _selection;
     private HashSet<string> _present = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _missingOnce = new(StringComparer.OrdinalIgnoreCase);
     private PlayniteConnectedTvLaunchRequest? _candidate;
     private readonly StringComparer _ids = StringComparer.OrdinalIgnoreCase;
 
@@ -36,13 +37,19 @@ public sealed class PlayniteTvConnectionGate
     {
         _selection = null;
         _present.Clear();
+        ClearPending();
+    }
+
+    private void ClearPending()
+    {
+        _missingOnce.Clear();
         _candidate = null;
     }
 
     public PlayniteConnectedTvLaunchRequest? Observe(bool enabled, IEnumerable<ConsoleTvEntry?>? selected,
         GamingDisplaySnapshotDto? snapshot, bool canLaunch)
     {
-        if (!enabled || snapshot is not { Supported: true } supported)
+        if (!enabled)
         {
             Reset();
             return null;
@@ -56,25 +63,36 @@ public sealed class PlayniteTvConnectionGate
             return null;
         }
 
+        if (_selection != null && !_selection.SetEquals(selection)) Reset();
+        if (snapshot is not { Supported: true } supported)
+        {
+            // Unknown topology cancels pending witnesses, not the history of which TVs
+            // were consumed. Otherwise one absence after an error could masquerade as
+            // a new baseline and re-arm an already-present TV.
+            ClearPending();
+            return null;
+        }
+
         GamingDisplayModeDto[] active = supported.Displays.Where(m => m.Width > 0 && m.Height > 0
             && ConsoleDisplaySelectionPolicy.ValidDisplayId(m.DisplayId)).ToArray();
         if (active.Length == 0 || active.GroupBy(m => m.DisplayId, _ids).Any(g => g.Count() != 1))
         {
-            Reset();
+            ClearPending();
             return null;
         }
 
         var selectedActive = active.Where(m => m.StableId != null && selection.Contains(m.StableId)).ToArray();
         if (selectedActive.GroupBy(m => m.StableId!, _ids).Any(g => g.Count() != 1))
         {
-            Reset();
+            ClearPending();
             return null;
         }
         var present = new HashSet<string>(selectedActive.Select(d => d.StableId!), _ids);
-        if (_selection == null || !_selection.SetEquals(selection))
+        if (_selection == null)
         {
             _selection = selection;
             _present = present;
+            _missingOnce.Clear();
             _candidate = null;
             return null;
         }
@@ -82,7 +100,12 @@ public sealed class PlayniteTvConnectionGate
         GamingDisplayModeDto[] newDisplays = selectedActive.Where(d => !_present.Contains(d.StableId!)).ToArray();
         var candidate = _candidate;
         _candidate = null;
-        _present = present;
+        // A single missing display can be a transient topology re-enumeration (e.g. fullscreen
+        // or a display mode change). Do not re-arm an already consumed TV on that observation.
+        var missing = _present.Where(id => !present.Contains(id)).ToHashSet(_ids);
+        _present.ExceptWith(missing.Where(id => _missingOnce.Contains(id)));
+        _present.UnionWith(present);
+        _missingOnce = missing;
 
         if (newDisplays.Length > 1 || (newDisplays.Length == 1 && candidate != null))
             return null;

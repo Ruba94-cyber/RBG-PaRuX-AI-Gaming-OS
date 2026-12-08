@@ -21,11 +21,47 @@ public sealed class PlayniteTvConnectionGateTests
         var connected = Snapshot(Display("tv", Tv));
         for (int i = 0; i < 2; i++)
         {
-            Assert.Null(gate.Observe(true, selected, Snapshot(), true));
+            Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+            Assert.Null(gate.Observe(true, selected, Snapshot(), false));
             Assert.Null(gate.Observe(true, selected, connected, true));
             Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
             Assert.Null(gate.Observe(true, selected, connected, true));
         }
+    }
+
+    [Fact]
+    public void A_transient_missing_sample_does_not_rearm_an_already_connected_tv()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, connected, false));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+            Assert.Null(gate.Observe(true, selected, connected, true));
+            Assert.Null(gate.Observe(true, selected, connected, true));
+        }
+    }
+
+    [Fact]
+    public void Unknown_topology_cannot_reset_consumed_presence_or_count_as_an_absence()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, null, false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, null, false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
     }
 
     [Fact]

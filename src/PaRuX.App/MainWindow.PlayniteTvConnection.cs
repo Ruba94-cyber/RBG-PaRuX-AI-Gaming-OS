@@ -106,14 +106,16 @@ public sealed partial class MainWindow
             if (!TvProbeCurrent(ticket)) return;
             PlayniteConnectedTvLaunchRequest? request = _tvConnectionGate.Observe(true,
                 SettingsStore.Current.Data.ConsoleTvs, first, allowLaunch && CanLaunchForTvConnection());
-            if (!allowLaunch || first is not { Supported: true }) return;
+            if (first is not { Supported: true }) return;
 
             await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
             if (!TvProbeCurrent(ticket)) return;
             GamingDisplaySnapshotDto? second = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
             if (!TvProbeCurrent(ticket)) return;
             PlayniteConnectedTvLaunchRequest? confirmation = _tvConnectionGate.Observe(true,
-                SettingsStore.Current.Data.ConsoleTvs, second, CanLaunchForTvConnection());
+                SettingsStore.Current.Data.ConsoleTvs, second, allowLaunch && CanLaunchForTvConnection());
+            // The read-only baseline/removal pass may confirm absence, but never launches.
+            if (!allowLaunch) return;
             request ??= confirmation;
             if (request == null || !CanLaunchForTvConnection() || !PlayniteTvConnectionGate.Matches(second, request)) return;
 
@@ -128,7 +130,7 @@ public sealed partial class MainWindow
             {
                 _tvAutomaticDispatchActive = false;
                 _consoleRoutingInProgress = false;
-                // Resample once, without launching, to consume any topology changes caused by
+                // Resample without launching to consume any topology changes caused by
                 // Playnite (or a new watcher armed while the launch was being acknowledged).
                 if (_tvConnectionWatcher != null && _tvInitialEnumerationCompleted && !App.IsShuttingDown)
                     QueuePlayniteTvProbe(allowLaunch: false);
