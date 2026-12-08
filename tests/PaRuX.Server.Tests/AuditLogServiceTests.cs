@@ -29,6 +29,36 @@ public sealed class AuditLogServiceTests : IDisposable
     }
 
     [Fact]
+    public void Review_returns_only_rows_checked_in_the_same_bounded_snapshot()
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("first", "subject");
+        AuditEntry second = log.Append("second", "subject");
+        AuditReviewedSnapshot reviewed = log.ReviewRecent(1);
+        log.Append("later", "subject");
+        Assert.True(reviewed.Verification.Intact);
+        Assert.True(reviewed.Verification.Checkpointed);
+        Assert.Equal(2, reviewed.Verification.Entries);
+        Assert.Equal(second.Hash, Assert.Single(reviewed.Recent).Hash);
+        Assert.Equal(3, log.ReviewRecent(15).Verification.Entries);
+    }
+
+    [Fact]
+    public void Failed_review_does_not_display_rows_as_verified_or_modify_evidence()
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("event", "before");
+        string edited = File.ReadAllText(FilePath).Replace("before", "after");
+        File.WriteAllText(FilePath, edited);
+
+        AuditReviewedSnapshot reviewed = log.ReviewRecent(10);
+        Assert.False(reviewed.Verification.Intact);
+        Assert.Empty(reviewed.Recent);
+        Assert.Equal(edited, File.ReadAllText(FilePath));
+        Assert.Single(log.Recent(10));
+    }
+
+    [Fact]
     public void Editing_a_line_is_detected_at_that_entry()
     {
         var log = new AuditLogService(FilePath);

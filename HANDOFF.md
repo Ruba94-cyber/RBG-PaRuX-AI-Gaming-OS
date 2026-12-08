@@ -1,3 +1,8 @@
+## 2026-12-08 — Bind the shown audit rows to their local integrity review
+
+- This commit (base `5bd05e8`) adds an owner-only bounded audit snapshot that returns the rows and integrity verdict from the same read. A failed review never presents corrupt rows as verified. Desktop refresh explicitly labels unverified rows, and late responses cannot reuse an old verdict against a new list. The local checkpoint is still not an independent signature. Existing APIs, underlying evidence and Corporate no-export behavior are unchanged; Standard webhook wording describes the previously opt-in export accurately.
+- Linux Release xUnit: 81 passed, 0 failed, 0 skipped. Two App sources passed Roslyn syntax checking. Native Settings, actual Corporate operation and audit retention proof remain NOT RUN or open.
+
 ## 2026-12-08 — Require LFS SHA-256 before manually adding a Hugging Face media checkpoint
 
 - This commit (base `3665dab`) refuses an unknown, wrong-repository, ambiguous or checksum-missing publisher listing, bounds metadata reads, and pins the same exact path, commit, authoritative LFS size and SHA-256 through the existing consent and download verifier. A newer Desktop fails closed if an older Core does not supply the digest. Missing metadata is never inferred from a URL, file extension, Git blob or opaque ETag. Other download/resume routes are unchanged.

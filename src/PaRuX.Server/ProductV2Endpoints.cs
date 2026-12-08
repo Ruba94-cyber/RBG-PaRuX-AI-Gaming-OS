@@ -158,6 +158,7 @@ public static class ProductV2Endpoints
 
         app.MapGet("/api/v2/audit", (int? limit) => Results.Ok(new AuditLogService().Recent(limit ?? 50))).RequireDesktopOwner();
         app.MapGet("/api/v2/audit/verify", () => Results.Ok(new AuditLogService().Verify())).RequireDesktopOwner();
+        app.MapGet("/api/v2/audit/snapshot", (int? limit) => Results.Ok(new AuditLogService().ReviewRecent(limit ?? 50))).RequireDesktopOwner();
 
         app.MapGet("/api/v2/plugins", (SkillRegistryService skills, AutomationStore automations) =>
             Results.Ok(new PluginBundleService(skills, automations).ListInstalled())).RequireDesktopOwner();

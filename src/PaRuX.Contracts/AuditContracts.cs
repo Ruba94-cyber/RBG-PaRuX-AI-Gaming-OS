@@ -26,3 +26,6 @@ public sealed class AuditVerification
     public long? FirstBrokenSequence { get; set; }
     public string Message { get; set; } = string.Empty;
 }
+
+/// <summary>Verification and the bounded rows from the same local log observation.</summary>
+public sealed record AuditReviewedSnapshot(AuditVerification Verification, IReadOnlyList<AuditEntry> Recent);

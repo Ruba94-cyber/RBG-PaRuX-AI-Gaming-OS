@@ -21,6 +21,8 @@ namespace PaRuX.Services
 
         public Task<List<AuditEntry>> RecentAuditAsync(int limit, CancellationToken ct) => Get<List<AuditEntry>>("/api/v2/audit?limit=" + limit, ct);
         public Task<AuditVerification> VerifyAuditAsync(CancellationToken ct) => Get<AuditVerification>("/api/v2/audit/verify", ct);
+        public Task<AuditReviewedSnapshot> ReviewRecentAuditAsync(int limit, CancellationToken ct) =>
+            Get<AuditReviewedSnapshot>("/api/v2/audit/snapshot?limit=" + limit, ct);
 
         public Task<List<WebhookDto>> ListWebhooksAsync(CancellationToken ct) => Get<List<WebhookDto>>("/api/v2/webhooks", ct);
         public Task<WebhookCreated> CreateWebhookAsync(CreateWebhookRequest request, CancellationToken ct) =>

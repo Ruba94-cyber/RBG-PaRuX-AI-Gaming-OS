@@ -138,25 +138,30 @@ public sealed class AuditLogService
         lock (Gate) return ReadAll(out _).Reverse().Take(take).ToList();
     }
 
-    public AuditVerification Verify()
+    public AuditVerification Verify() => ReadSnapshot(0).Verification;
+
+    public AuditReviewedSnapshot ReviewRecent(int limit = 50) => ReadSnapshot(Math.Clamp(limit, 1, 500));
+
+    private AuditReviewedSnapshot ReadSnapshot(int take)
     {
         lock (Gate)
         {
+            long failedWrites = string.Equals(_path, Path.GetFullPath(DefaultPath), StringComparison.OrdinalIgnoreCase)
+                ? Interlocked.Read(ref _observedWriteFailures) : 0;
             try
             {
-                var result = Check(ReadAll(out int unreadable), unreadable, out _);
-                if (string.Equals(_path, Path.GetFullPath(DefaultPath), StringComparison.OrdinalIgnoreCase))
-                    result.ObservedWriteFailures = Interlocked.Read(ref _observedWriteFailures);
-                return result;
+                IReadOnlyList<AuditEntry> entries = ReadAll(out int unreadable);
+                AuditVerification check = Check(entries, unreadable, out _);
+                check.ObservedWriteFailures = failedWrites;
+                return new(check, take != 0 && check.Intact ? entries.Reverse().Take(take).ToArray() : Array.Empty<AuditEntry>());
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or DecoderFallbackException)
             {
-                return new AuditVerification
+                return new(new AuditVerification
                 {
                     Intact = false, Message = "The audit log or its checkpoint cannot be read. Preserve the files for review.",
-                    ObservedWriteFailures = string.Equals(_path, Path.GetFullPath(DefaultPath), StringComparison.OrdinalIgnoreCase)
-                        ? Interlocked.Read(ref _observedWriteFailures) : 0
-                };
+                    ObservedWriteFailures = failedWrites
+                }, Array.Empty<AuditEntry>());
             }
         }
     }

@@ -24,6 +24,7 @@ namespace PaRuX.Views
         private TextBlock? _installedPluginsStatus;
         private StackPanel? _auditList;
         private TextBlock? _auditStatus;
+        private long _auditViewRevision;
         private StackPanel? _webhookList;
         private TextBlock? _webhookStatus;
         private TextBox? _webhookUrl;
@@ -41,8 +42,8 @@ namespace PaRuX.Views
                 (T("Refresh", "Aggiorna"), () => _ = RefreshInstalledPluginsAsync())));
 
             StackPanel audit = OwnerSection("Privacy & Network", T("ACTIVITY LOG", "REGISTRO ATTIVITÀ"),
-                T("A private record on this PC of security-relevant actions (plugins, remote access, API keys, Internet switch). Nothing in it leaves the PC.",
-                  "Un registro privato su questo PC delle azioni rilevanti per la sicurezza (plugin, accesso remoto, chiavi API, interruttore Internet). Nulla esce dal PC."),
+                T("Security-relevant activity is stored on this PC. Standard mode can separately send selected events through webhooks you enable; Corporate does not export them.",
+                  "Le attività rilevanti per la sicurezza sono salvate su questo PC. In modalità Standard, i webhook che attivi possono inviare eventi selezionati; Corporate non li esporta."),
                 out _auditList, out _auditStatus, "Settings_AuditLog",
                 (T("Refresh", "Aggiorna"), () => _ = RefreshAuditAsync()),
                 (T("Check the log is untouched", "Verifica che il registro sia intatto"), () => _ = VerifyAuditAsync()));
@@ -260,41 +261,66 @@ namespace PaRuX.Views
 
         // ---- activity log ----
 
+        private void ShowAuditRows(IReadOnlyList<AuditEntry> entries)
+        {
+            _auditList!.Children.Clear();
+            if (entries.Count == 0) _auditList.Children.Add(Line(T("Nothing recorded yet.", "Ancora nulla registrato."), 0.7));
+            foreach (AuditEntry entry in entries)
+                _auditList.Children.Add(Line(entry.TimestampUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
+                    + " · " + entry.Action + (string.IsNullOrWhiteSpace(entry.Subject) ? "" : " · " + entry.Subject), 0.9));
+        }
+
         private async Task RefreshAuditAsync()
         {
             if (_auditList == null || _auditStatus == null) return;
+            long revision = Interlocked.Increment(ref _auditViewRevision);
+            _auditStatus.Text = T("Reading local entries…", "Lettura delle voci locali…");
             try
             {
-                List<AuditEntry> entries = await OwnerRecordsClient.Current.RecentAuditAsync(15, CancellationToken.None);
-                _auditList.Children.Clear();
-                if (entries.Count == 0) _auditList.Children.Add(Line(T("Nothing recorded yet.", "Ancora nulla registrato."), 0.7));
-                foreach (AuditEntry e in entries)
-                    _auditList.Children.Add(Line(e.TimestampUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) + " · " + e.Action
-                        + (string.IsNullOrWhiteSpace(e.Subject) ? "" : " · " + e.Subject), 0.9));
+                var entries = await OwnerRecordsClient.Current.RecentAuditAsync(15, CancellationToken.None);
+                if (revision != Interlocked.Read(ref _auditViewRevision)) return;
+                ShowAuditRows(entries);
+                _auditStatus.Text = T("Recent entries; integrity not checked for this view.",
+                    "Voci recenti; integrità non verificata per questa visualizzazione.");
             }
-            catch (Exception ex) { _auditStatus.Text = T("Could not read the log: ", "Impossibile leggere il registro: ") + ex.Message; }
+            catch (Exception)
+            {
+                if (revision != Interlocked.Read(ref _auditViewRevision)) return;
+                _auditList.Children.Clear();
+                _auditStatus.Text = T("The local log could not be read.", "Impossibile leggere il registro locale.");
+            }
         }
 
         private async Task VerifyAuditAsync()
         {
-            if (_auditStatus == null) return;
+            if (_auditList == null || _auditStatus == null) return;
+            long revision = Interlocked.Increment(ref _auditViewRevision);
+            _auditStatus.Text = T("Checking the displayed log snapshot…", "Verifica dell’istantanea del registro…");
             try
             {
-                AuditVerification v = await OwnerRecordsClient.Current.VerifyAuditAsync(CancellationToken.None);
+                AuditReviewedSnapshot snapshot = await OwnerRecordsClient.Current.ReviewRecentAuditAsync(15, CancellationToken.None);
+                if (revision != Interlocked.Read(ref _auditViewRevision)) return;
+                AuditVerification v = snapshot.Verification;
+                if (v.Intact) ShowAuditRows(snapshot.Recent);
+                else _auditList.Children.Clear();
                 _auditStatus.Text = !v.Intact
-                    ? T("Integrity check failed: ", "Verifica di integrità non riuscita: ") + v.Message
+                    ? T("Integrity check failed. Preserve the log for review.", "Verifica di integrità non riuscita. Conserva il registro per la revisione.")
                     : v.Entries == 0
                         ? T("The log is empty.", "Il registro è vuoto.")
                         : v.Checkpointed
-                            ? T("The log is intact and matches its local checkpoint (" + v.Entries + " entries).",
-                                "Il registro è intatto e corrisponde al checkpoint locale (" + v.Entries + " voci).")
+                            ? T("The displayed snapshot matches the local checkpoint.", "L’istantanea mostrata corrisponde al checkpoint locale.")
                             : T("The chain is intact, but the latest checkpoint is missing or outdated.",
                                 "La catena è intatta, ma il checkpoint più recente è mancante o non aggiornato.");
                 if (v.ObservedWriteFailures > 0)
-                    _auditStatus.Text += T(" Warning: " + v.ObservedWriteFailures + " audit writes failed during this Core session.",
-                        " Attenzione: " + v.ObservedWriteFailures + " scritture del registro non riuscite durante questa sessione di Core.");
+                    _auditStatus.Text += T(" Warning: " + v.ObservedWriteFailures + " writes failed during this Core session.",
+                        " Attenzione: " + v.ObservedWriteFailures + " scritture non riuscite durante questa sessione di Core.");
             }
-            catch (Exception ex) { _auditStatus.Text = T("Could not check the log: ", "Impossibile verificare il registro: ") + ex.Message; }
+            catch (Exception)
+            {
+                if (revision != Interlocked.Read(ref _auditViewRevision)) return;
+                _auditList.Children.Clear();
+                _auditStatus.Text = T("An integrity review could not be verified.", "Impossibile verificare l’integrità del registro.");
+            }
         }
 
         // ---- webhooks ----
