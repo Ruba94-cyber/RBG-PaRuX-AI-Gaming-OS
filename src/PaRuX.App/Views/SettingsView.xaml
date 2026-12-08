@@ -840,6 +840,24 @@
                                        Style="{StaticResource PaRuXBodyTextStyle}" IsTextSelectionEnabled="True" />
                         </StackPanel>
                         <StackPanel x:Name="PairedDevicesList" Spacing="{StaticResource PaRuXSpaceS}" />
+                        <Border Style="{StaticResource PaRuXDividerStyle}" />
+                        <TextBlock Text="Temporary model download permission" loc:Loc.ItText="Permesso temporaneo per scaricare un modello" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
+                        <TextBlock Text="Choose a paired device. Only a LAN Operator can use the permission. It allows one reviewed GGUF download, lasts up to 10 minutes, and does not change pairing or device roles."
+                                   loc:Loc.ItText="Scegli un dispositivo associato. Solo un Operatore su rete locale può usare il permesso. Consente un solo download di un GGUF verificato, dura al massimo 10 minuti e non cambia l&#x27;associazione o i ruoli."
+                                   TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" />
+                        <ComboBox x:Name="PairedModelDevicePicker"
+                                  PlaceholderText="Select a paired device" loc:Loc.ItPlaceholder="Seleziona un dispositivo associato"
+                                  SelectionChanged="PairedModelDevice_SelectionChanged" />
+                        <StackPanel Spacing="{StaticResource PaRuXSpaceS}">
+                            <Button x:Name="AllowPairedModelButton" Content="Allow one download" loc:Loc.ItContent="Consenti un download"
+                                    Click="AllowPairedModel_Click" IsEnabled="False" />
+                            <Button x:Name="RevokePairedModelButton" Content="Revoke model permission" loc:Loc.ItContent="Revoca il permesso"
+                                    Click="RevokePairedModel_Click" IsEnabled="False" />
+                        </StackPanel>
+                        <TextBlock x:Name="PairedModelGrantStatusText" Text="Permission status is not checked."
+                                   loc:Loc.ItText="Lo stato del permesso non è verificato."
+                                   TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}"
+                                   AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                 </Border>
             </StackPanel>

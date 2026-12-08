@@ -3433,12 +3433,140 @@ namespace PaRuX.Views
                         + FormatFingerprint(status.CertificateFingerprint) + " · " + DescribeFirewallNeed(status.NetworkCategory)
                     : T("Off · PaRuX accepts connections only from this PC (127.0.0.1).", "Disattivato · PaRuX accetta connessioni solo da questo PC (127.0.0.1).");
                 RenderPairedDevices(status.Devices);
+                RenderPairedModelChoices(status);
             }
             catch (Exception ex)
             {
                 _loading = false;
                 PairDeviceButton.IsEnabled = false;
+                RenderPairedModelChoices(null);
                 LanStatusText.Text = T("Local-network status unavailable: ", "Stato della rete locale non disponibile: ") + ex.Message;
+            }
+        }
+
+        private sealed record PairedModelChoice(string DeviceId, string Label);
+        private bool _changingPairedModelGrant;
+        private bool _pairedModelLanEnabled;
+
+        private void RenderPairedModelChoices(RemoteAccessStatus? status)
+        {
+            _pairedModelLanEnabled = status?.Enabled == true;
+            PairedModelDevicePicker.Items.Clear();
+            if (status?.Devices is { } devices)
+                foreach (var group in devices.Where(device => IsCanonicalPairedModelId(device.Id))
+                    .GroupBy(device => device.Id, StringComparer.Ordinal).Where(group => group.Count() == 1))
+                {
+                    PairedDeviceInfo device = group.Single();
+                    var choice = new PairedModelChoice(device.Id, PairedModelChoiceLabel(device));
+                    PairedModelDevicePicker.Items.Add(new ComboBoxItem { Content = choice.Label, Tag = choice });
+                }
+            PairedModelDevicePicker.SelectedIndex = -1;
+            RefreshPairedModelButtons();
+        }
+
+        private string PairedModelChoiceLabel(PairedDeviceInfo device)
+        {
+            // The name is display only. Disambiguate identically named devices without exposing the full ID.
+            string name = new(device.Name.Where(ch => !char.IsControl(ch) &&
+                char.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.Format).Take(100).ToArray());
+            if (string.IsNullOrWhiteSpace(name)) name = T("Unnamed device", "Dispositivo senza nome");
+            return name + " · …" + device.Id[^8..];
+        }
+
+        private static bool IsCanonicalPairedModelId(string id) =>
+            Guid.TryParseExact(id, "N", out Guid parsed) && parsed != Guid.Empty && id == parsed.ToString("N");
+
+        private PairedModelChoice? SelectedPairedModelDevice =>
+            (PairedModelDevicePicker?.SelectedItem as ComboBoxItem)?.Tag as PairedModelChoice;
+
+        private void RefreshPairedModelButtons()
+        {
+            if (AllowPairedModelButton is null || RevokePairedModelButton is null) return;
+            bool available = !CorporateMode.IsActive && !_changingPairedModelGrant
+                && SelectedPairedModelDevice is not null;
+            AllowPairedModelButton.IsEnabled = available && _pairedModelLanEnabled;
+            RevokePairedModelButton.IsEnabled = available;
+        }
+
+        private void PairedModelDevice_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (PairedModelGrantStatusText is not null)
+                PairedModelGrantStatusText.Text = T("Permission status is not checked.", "Lo stato del permesso non è verificato.");
+            RefreshPairedModelButtons();
+        }
+
+        private async void AllowPairedModel_Click(object sender, RoutedEventArgs e) => await ChangePairedModelGrantAsync(true);
+
+        private async void RevokePairedModel_Click(object sender, RoutedEventArgs e) => await ChangePairedModelGrantAsync(false);
+
+        private async Task ChangePairedModelGrantAsync(bool enable)
+        {
+            if (CorporateMode.IsActive || _changingPairedModelGrant || (enable && !_pairedModelLanEnabled) ||
+                SelectedPairedModelDevice is not { } selected || XamlRoot is null) return;
+            _changingPairedModelGrant = true;
+            PairedModelDevicePicker.IsEnabled = false;
+            RefreshPairedModelButtons();
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = enable ? T("Allow one model download?", "Consentire un download?") :
+                        T("Revoke model download permission?", "Revocare il permesso di scaricare il modello?"),
+                    Content = selected.Label + "\n\n" + (enable
+                        ? T("This replaces any existing permission for this device. It allows one reviewed GGUF download over LAN for up to 10 minutes. It does not start a download or activate a model.",
+                            "Sostituisce un eventuale permesso per questo dispositivo. Consente un solo download di un GGUF verificato su rete locale per un massimo di 10 minuti. Non avvia il download e non attiva alcun modello.")
+                        : T("PaRuX will revoke this device’s temporary model permission, without removing its pairing.",
+                            "PaRuX revocherà il permesso temporaneo di questo dispositivo senza annullare l’associazione.")),
+                    XamlRoot = XamlRoot,
+                    PrimaryButtonText = enable ? T("Allow one download", "Consenti un download") : T("Revoke permission", "Revoca il permesso"),
+                    CloseButtonText = T("Cancel", "Annulla"),
+                    DefaultButton = ContentDialogButton.Close
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary ||
+                    !ReferenceEquals(SelectedPairedModelDevice, selected)) return;
+
+                RemoteAccessStatus current = await RemoteAccessClient.Current.GetStatusAsync(CancellationToken.None);
+                PairedDeviceInfo? matching = current.Devices?.SingleOrDefault(device => device.Id == selected.DeviceId);
+                if (CorporateMode.IsActive || !IsLoaded || !ReferenceEquals(SelectedPairedModelDevice, selected) ||
+                    matching is null || PairedModelChoiceLabel(matching) != selected.Label || (enable && (!current.Enabled || matching.Expired)))
+                {
+                    RenderPairedModelChoices(current);
+                    PairedModelGrantStatusText.Text = T("The selected device is no longer available for this action.",
+                        "Il dispositivo selezionato non è più disponibile per questa operazione.");
+                    return;
+                }
+
+                HttpStatusCode result = await RemoteAccessClient.Current.SetPairedModelGrantAsync(selected.DeviceId, enable, CancellationToken.None);
+                if (!ReferenceEquals(SelectedPairedModelDevice, selected)) return;
+                PairedModelGrantStatusText.Text = PairedModelGrantResponsePolicy.Classify(result) switch
+                {
+                    PairedModelGrantOutcome.Acknowledged when enable =>
+                        T("Core accepted the temporary permission. This screen does not track expiry or use.",
+                            "Core ha accettato il permesso temporaneo. Questa schermata non ne verifica la scadenza né l’utilizzo."),
+                    PairedModelGrantOutcome.Acknowledged =>
+                        T("Core accepted the revocation. Device pairing is unchanged.",
+                            "Core ha accettato la revoca. L’associazione del dispositivo non cambia."),
+                    PairedModelGrantOutcome.Unsupported =>
+                        T("This Core does not support temporary model permissions.",
+                            "Questa versione di Core non supporta i permessi temporanei per i modelli."),
+                    PairedModelGrantOutcome.Refused when enable =>
+                        T("Core refused the request. Granting requires an eligible paired LAN Operator.",
+                            "Core ha rifiutato la richiesta. Per concedere il permesso serve un Operatore associato su rete locale."),
+                    PairedModelGrantOutcome.Refused => T("Core refused to revoke this permission.", "Core ha rifiutato di revocare il permesso."),
+                    _ => T("Permission change not confirmed by Core.", "Core non ha confermato la modifica del permesso.")
+                };
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (ReferenceEquals(SelectedPairedModelDevice, selected))
+                    PairedModelGrantStatusText.Text = T("Permission change not confirmed by Core.",
+                        "Core non ha confermato la modifica del permesso.");
+            }
+            finally
+            {
+                _changingPairedModelGrant = false;
+                PairedModelDevicePicker.IsEnabled = true;
+                RefreshPairedModelButtons();
             }
         }
 

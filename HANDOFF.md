@@ -1,3 +1,8 @@
+## 2026-12-08 — Add desktop allow/revoke controls for a selected paired device
+
+- This commit (base `a399049`) adds explicit Settings controls for a short one-file GGUF permission. Nothing is selected by default. After confirmation the client rechecks the exact paired device and sends one grant or revoke request; a grant does not start a download or alter pairing, roles or AUTO. Only the exact Core 204 acknowledges the operation. Older Core and unconfirmed responses are shown as such; this screen does not claim ongoing status or expiry tracking.
+- Linux Release xUnit: 58 passed, 0 failed, 0 skipped (actual response classification, paired authority and route/plan regression). Three App files passed Roslyn syntax checking and XAML parsed with the expected event bindings/default disabled controls. Native desktop UI, Android paired client, and live publisher download remain NOT RUN.
+
 ## 2026-12-08 — Add owner-opt-in LAN review for one exact paired GGUF
 
 - This commit (base `91cb90f`) adds a temporary per-device owner permission for a paired LAN Operator; default is off. A short-lived offer exposes the exact public repo, revision, full file path, size, SHA-256 and licence. Confirmation is bound to the peer and offer, with one admission and a sanitized replay receipt. Core rechecks eligible public standard-lane publisher metadata before opening weights, reuses only verified exact content, and publishes create-only without activation. Search now provides nullable immutable file coordinates from one matching publisher listing; they do not authorize a transfer.

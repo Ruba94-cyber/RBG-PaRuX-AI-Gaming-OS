@@ -112,6 +112,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ChatCharacterReferencePolicy.cs" Link="Chat\ChatCharacterReferencePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatRenderWindowPolicy.cs" Link="Chat\ChatRenderWindowPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatModelRouteInfo.cs" Link="Chat\ChatModelRouteInfo.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\PairedModelGrantResponsePolicy.cs" Link="ModelHub\PairedModelGrantResponsePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModalityIntent.cs" Link="Chat\ModalityIntent.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModalityChatPresenter.cs" Link="Chat\ModalityChatPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatProvenance.cs" Link="Chat\ChatProvenance.cs" />

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -30,6 +31,22 @@ namespace PaRuX.Services
 
         public async Task RevokeAsync(string id, CancellationToken ct) =>
             await SendAsync<object>(HttpMethod.Delete, "/api/v1/remote/devices/" + Uri.EscapeDataString(id), null, ct).ConfigureAwait(false);
+
+        internal async Task<HttpStatusCode> SetPairedModelGrantAsync(string deviceId, bool enabled, CancellationToken ct)
+        {
+            if (!Guid.TryParseExact(deviceId, "N", out Guid device) || device == Guid.Empty || deviceId != device.ToString("N"))
+                throw new ArgumentException("Expected an exact paired device ID.", nameof(deviceId));
+
+            ServerBootstrap bootstrap = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                bootstrap.Endpoint.TrimEnd('/') + "/api/v1/models/paired-gguf/grant");
+            request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+            request.Content = JsonContent.Create(new { deviceId, enabled, confirm = true });
+            using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+            // Do not surface untrusted response bodies or infer success from a generic 2xx/redirect.
+            return response.StatusCode;
+        }
 
         // Internet tunnel (opt-in, Cloudflare). All owner-only; the Core refuses them through the tunnel itself.
         public async Task<RemoteTunnelStatus> GetTunnelStatusAsync(CancellationToken ct) =>
