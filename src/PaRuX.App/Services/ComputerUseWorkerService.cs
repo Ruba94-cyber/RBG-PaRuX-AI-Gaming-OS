@@ -179,6 +179,7 @@ namespace PaRuX.Services
                 if (!string.IsNullOrWhiteSpace(task.RepairContext))
                     effectiveGoal += "\n\nINDEPENDENT VERIFIER REPAIR FEEDBACK:\n" + task.RepairContext.Trim();
 
+                Guid receiptRunId = Guid.NewGuid();
                 var guiRunTrace = new ComputerUseGuiRunTrace();
                 ComputerUseAgentResult result = await ComputerUseAgentService.RunAsync(
                     effectiveGoal,
@@ -212,24 +213,34 @@ namespace PaRuX.Services
                 // The original user goal, not delegated/repair/web text or the
                 // agent's self-report, determines whether GUI proof is mandatory.
                 bool guiTestRequired = ComputerUseGuiTestEvidenceGate.IsGuiTestGoal(task.Goal);
-                ComputerUseGuiRunReceipt receipt = guiRunTrace.Build(
-                    guiTestRequired, result.NotStarted,
-                    result.GoalReported, result.Cancelled || tracked.Cts.IsCancellationRequested,
+                ComputerUseGuiRunReceipt BuildReceipt(bool cancelled) => guiRunTrace.Build(
+                    guiTestRequired, result.NotStarted, result.GoalReported, cancelled,
                     result.GuiTestProofSatisfied, result.GuiFinalReadbackVerified,
                     result.VerifiedUiAssertions, result.StepsTaken);
-                // This receipt is an executor-produced event summary. It contains
-                // no free-form task text, UI values or executable paths, and does
-                // not itself claim that an independent verifier passed the goal.
-                string receiptJson = JsonSerializer.Serialize(
-                    new { guiRunReceipt = receipt }, JsonOptions);
+
+                bool cancelledBeforeSigning = result.Cancelled || tracked.Cts.IsCancellationRequested;
+                ComputerUseGuiRunReceipt receipt = BuildReceipt(cancelledBeforeSigning);
+                // Sign only the already-redacted counters/outcome. Neither signer
+                // failure nor a signature can grant approval or verifier authority.
+                ComputerUseReceiptAttestation? attestation = WindowsComputerUseReceiptKey.TrySign(
+                    task.Id, receiptRunId, receipt);
 
                 if (result.Cancelled || tracked.Cts.IsCancellationRequested)
                 {
+                    if (!cancelledBeforeSigning)
+                    {
+                        // Key access may take time. Do not retain a pre-cancellation
+                        // receipt when the actual status entering Core is cancelled.
+                        receipt = BuildReceipt(cancelled: true);
+                        attestation = WindowsComputerUseReceiptKey.TrySign(task.Id, receiptRunId, receipt);
+                    }
+                    string cancelledReceiptJson = JsonSerializer.Serialize(
+                        new { guiRunReceipt = receipt, guiRunAttestation = attestation }, JsonOptions);
                     await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id, new UpdateAgentTaskStatusRequest
                     {
                         Status = AgentTaskStatus.Cancelled,
                         Stage = "Computer Use stopped",
-                        ResultJson = receiptJson
+                        ResultJson = cancelledReceiptJson
                     }, CancellationToken.None).ConfigureAwait(false);
                     return;
                 }
@@ -245,6 +256,8 @@ namespace PaRuX.Services
                         guiTestRequired, result.GuiTestProofSatisfied,
                         result.VerifiedUiAssertions, result.GuiFinalReadbackVerified))
                 {
+                    string failedReceiptJson = JsonSerializer.Serialize(
+                        new { guiRunReceipt = receipt, guiRunAttestation = attestation }, JsonOptions);
                     await AgentOrchestratorClient.Current.AppendLogAsync(task.Id,
                         "Computer Use did not report its goal complete: " + result.Summary,
                         CancellationToken.None).ConfigureAwait(false);
@@ -254,7 +267,7 @@ namespace PaRuX.Services
                             Status = AgentTaskStatus.Failed,
                             Stage = "Computer Use stopped before completion",
                             Error = result.Summary,
-                            ResultJson = receiptJson
+                            ResultJson = failedReceiptJson
                         }, CancellationToken.None).ConfigureAwait(false);
                     return;
                 }
@@ -263,6 +276,7 @@ namespace PaRuX.Services
                 {
                     response = result.Summary,
                     guiRunReceipt = receipt,
+                    guiRunAttestation = attestation,
                     result.GoalReported,
                     result.StepsTaken,
                     guiTestProofRequired = guiTestRequired,

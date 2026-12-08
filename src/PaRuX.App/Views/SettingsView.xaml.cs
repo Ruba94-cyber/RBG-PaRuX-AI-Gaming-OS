@@ -6813,6 +6813,11 @@ namespace PaRuX.Views
                 task.Role, task.ResultJson, task.Status, task.VerificationStatus);
             if (guiReceiptLine != null)
             {
+                bool executorSignatureVerified = task.ResultJson is { } receiptJson
+                    && WindowsComputerUseReceiptKey.TryVerify(task.Id, receiptJson);
+                guiReceiptLine += executorSignatureVerified
+                    ? T(" · Local executor signature verified (not goal proof)", " · Firma dell'esecutore locale verificata (non prova dell'esito)")
+                    : T(" · Local executor signature unverified", " · Firma dell'esecutore locale non verificata");
                 var evidenceLine = new TextBlock
                 {
                     Text = guiReceiptLine,

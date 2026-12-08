@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace PaRuX.Services;
+
+internal sealed record ComputerUseReceiptAttestation(int SchemaVersion, string RunId, long RecordedUnixSeconds, string Signature);
+
+/// <summary>Signs only the redacted worker outcome, not arbitrary task result JSON, the goal,
+/// a model claim, or the independent verifier's result. The trust key never comes from the wire.</summary>
+internal static class ComputerUseRunAttestation
+{
+    private const int Version = 1;
+    private const int MaximumResultChars = 32_768;
+    private const int MaximumReceiptChars = 4_096;
+    private const string Domain = "PaRuX.ComputerUse.WorkerOutcome.v1";
+    private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web);
+
+    internal static ComputerUseReceiptAttestation? Sign(ECDsa key, string taskId, Guid runId,
+        DateTimeOffset recordedUtc, ComputerUseGuiRunReceipt receipt)
+    {
+        if (key.KeySize != 256 || !CanonicalTaskId(taskId) || runId == Guid.Empty
+            || recordedUtc.ToUnixTimeSeconds() <= 0 || !KnownReceipt(receipt))
+            return null;
+        string run = runId.ToString("N");
+        long seconds = recordedUtc.ToUnixTimeSeconds();
+        string canonicalReceipt = JsonSerializer.Serialize(receipt, WireOptions);
+        byte[] signature = key.SignData(Message(taskId, run, seconds, canonicalReceipt),
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        return new ComputerUseReceiptAttestation(Version, run, seconds, Convert.ToBase64String(signature));
+    }
+
+    internal static bool Verify(ECDsa trustedKey, string taskId, string resultJson, DateTimeOffset now)
+    {
+        if (trustedKey.KeySize != 256 || !CanonicalTaskId(taskId)
+            || string.IsNullOrEmpty(resultJson) || resultJson.Length > MaximumResultChars)
+            return false;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(resultJson);
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !UniqueFields(root)
+                || !root.TryGetProperty("guiRunReceipt", out JsonElement receipt)
+                || receipt.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("guiRunAttestation", out JsonElement envelope)
+                || envelope.ValueKind != JsonValueKind.Object || !UniqueFields(envelope)
+                || !envelope.TryGetProperty("schemaVersion", out JsonElement version)
+                || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int v) || v != Version
+                || !envelope.TryGetProperty("runId", out JsonElement run) || run.ValueKind != JsonValueKind.String
+                || run.GetString() is not { } runId || !CanonicalTaskId(runId)
+                || !envelope.TryGetProperty("recordedUnixSeconds", out JsonElement recorded)
+                || recorded.ValueKind != JsonValueKind.Number || !recorded.TryGetInt64(out long seconds)
+                || seconds <= 0 || seconds > now.ToUnixTimeSeconds()
+                || !envelope.TryGetProperty("signature", out JsonElement rawSignature)
+                || rawSignature.ValueKind != JsonValueKind.String
+                || rawSignature.GetString() is not { Length: 88 } encoded)
+                return false;
+
+            int fieldCount = 0;
+            foreach (JsonProperty _ in envelope.EnumerateObject()) fieldCount++;
+            if (fieldCount != 4) return false;
+
+            string receiptText = receipt.GetRawText();
+            if (receiptText.Length > MaximumReceiptChars || !UniqueFields(receipt)
+                || receipt.Deserialize<ComputerUseGuiRunReceipt>(WireOptions) is not { } typed || !KnownReceipt(typed)
+                || !string.Equals(receiptText, JsonSerializer.Serialize(typed, WireOptions), StringComparison.Ordinal))
+                return false;
+
+            Span<byte> signature = stackalloc byte[64];
+            return Convert.TryFromBase64String(encoded, signature, out int bytes) && bytes == signature.Length
+                && trustedKey.VerifyData(Message(taskId, runId, seconds, receiptText), signature,
+                    HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        }
+        catch (Exception ex) when (ex is JsonException or CryptographicException or FormatException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static byte[] Message(string taskId, string runId, long seconds, string receiptJson) =>
+        Encoding.UTF8.GetBytes(string.Concat(Domain, "\n", taskId, "\n", runId, "\n",
+            seconds.ToString(CultureInfo.InvariantCulture), "\n", receiptJson));
+
+    private static bool CanonicalTaskId(string id) =>
+        id is { Length: 32 } && Guid.TryParseExact(id, "N", out Guid guid) && guid != Guid.Empty
+        && string.Equals(id, guid.ToString("N"), StringComparison.Ordinal);
+
+    private static bool UniqueFields(JsonElement obj)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty field in obj.EnumerateObject())
+            if (!seen.Add(field.Name)) return false;
+        return true;
+    }
+
+    private static bool KnownReceipt(ComputerUseGuiRunReceipt r)
+    {
+        bool reason = r.Outcome switch
+        {
+            "cancelled" => r.ReasonCode == "execution_cancelled",
+            "incomplete" => r.ReasonCode == "no_valid_completion",
+            "unverified" => r.ReasonCode is "assertion_count_conflict" or "missing_ui_assertion"
+                or "final_readback_unverified" or "stale_assertion" or "evidence_incomplete",
+            "ready_for_independent_verifier" => r.ReasonCode == "handoff_only",
+            _ => false
+        };
+        return reason && r.SchemaVersion == 1 && r.Assurance == "executor-reported-not-independently-attested"
+            && r.ReadyForIndependentVerifier == (r.Outcome == "ready_for_independent_verifier")
+            && (r.Outcome == "cancelled" || r.GoalReported == (r.Outcome is "ready_for_independent_verifier" or "unverified"))
+            && Count(r.ActionsAttempted) && Count(r.ActionsDelivered) && r.ActionsDelivered <= r.ActionsAttempted
+            && Count(r.UiAssertionsPassed) && Count(r.UiAssertionsFailed)
+            && Count(r.FinalReadbackChecks) && Count(r.FinalReadbackFailures) && r.FinalReadbackFailures <= r.FinalReadbackChecks
+            && r.FinalDistinctControlsVerified is >= 0 and <= 8 && r.FinalDistinctWindowsVerified is >= 0 and <= 8
+            && r.FinalDistinctWindowsVerified <= r.FinalDistinctControlsVerified && r.StepsTaken is >= 0 and <= 15;
+    }
+
+    private static bool Count(int n) => n is >= 0 and <= 100;
+}

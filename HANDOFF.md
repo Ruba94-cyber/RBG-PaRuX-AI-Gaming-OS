@@ -1,3 +1,8 @@
+## 2026-12-08 — Sign redacted historical Computer Use worker receipts locally
+
+- This commit (base `96081f2`) can attach a P-256 signature to the redacted historical executor summary using a per-user non-exportable Windows key. Verification uses the existing local key and a domain-separated task/run/time/receipt message. The receipt is not evidence that an independent observer proved the outcome, does not authorize actions, and is not bound to a currently admitted attempt. Missing or unavailable key evidence remains unverified.
+- Linux Release xUnit: 149 passed, 0 failed, 0 skipped (actual ephemeral-key verification and adjacent GUI evidence and plan contracts); four App files passed Roslyn syntax checking. Native Windows CNG and GUI worker execution, current-attempt replay binding, direct Chat and per-action receipts remain NOT RUN/open.
+
 ## 2026-12-08 — Review an exact GGUF file on the paired Android device
 
 - This commit (base `7913c0d`) replaces Android's generic GGUF download action with explicit review of immutable repo, full path, revision, size, SHA-256, licence and expiry. Confirmation is one-shot. The client polls only the matching receipt, does not retry the approval or fall back to the legacy route, and discards stale results when the active PC changes. Its dedicated transport requires the current authenticated and certificate-pinned LAN.

@@ -1,0 +1,64 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+
+namespace PaRuX.Services;
+
+/// <summary>Per-user, device-local Windows KSP signer for redacted worker receipts.
+/// A signature authenticates the local producer, not independent observation or goal PASS.</summary>
+internal static class WindowsComputerUseReceiptKey
+{
+    private const string KeyName = "PaRuX.ComputerUse.WorkerOutcome.v1";
+    private static readonly object KeyGate = new();
+    private static readonly CngProvider Provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
+
+    internal static ComputerUseReceiptAttestation? TrySign(string taskId, Guid runId, ComputerUseGuiRunReceipt receipt)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            lock (KeyGate)
+            {
+                using CngKey key = CngKey.Exists(KeyName, Provider)
+                    ? CngKey.Open(KeyName, Provider) : CngKey.Create(CngAlgorithm.ECDsaP256, KeyName,
+                        new CngKeyCreationParameters
+                        {
+                            Provider = Provider,
+                            ExportPolicy = CngExportPolicies.None,
+                            KeyUsage = CngKeyUsages.Signing
+                        });
+                if (!IsExpectedKey(key)) return null;
+                using var signer = new ECDsaCng(key);
+                return ComputerUseRunAttestation.Sign(signer, taskId, runId, DateTimeOffset.UtcNow, receipt);
+            }
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal static bool TryVerify(string taskId, string resultJson)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            lock (KeyGate)
+            {
+                // Receipt content cannot enroll a key or trigger key creation.
+                if (!CngKey.Exists(KeyName, Provider)) return false;
+                using CngKey key = CngKey.Open(KeyName, Provider);
+                if (!IsExpectedKey(key)) return false;
+                using var verifier = new ECDsaCng(key);
+                return ComputerUseRunAttestation.Verify(verifier, taskId, resultJson, DateTimeOffset.UtcNow);
+            }
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return false; }
+    }
+
+    private static bool IsExpectedKey(CngKey key) =>
+        key.Algorithm == CngAlgorithm.ECDsaP256 && key.KeySize == 256 && !key.IsMachineKey && !key.IsEphemeral
+        && key.ExportPolicy == CngExportPolicies.None && key.KeyUsage == CngKeyUsages.Signing;
+
+    private static bool Unavailable(Exception ex) =>
+        ex is CryptographicException or UnauthorizedAccessException or NotSupportedException
+            or ExternalException or TypeInitializationException or InvalidOperationException or ArgumentException or System.IO.IOException
+            or System.Security.SecurityException;
+}

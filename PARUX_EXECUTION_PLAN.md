@@ -97,6 +97,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Tokens and code intelligence | Plain-text vLLM render counts are optional on loopback and shown in Chat route details when available; exact tool/MCP and other non-llama counts remain open (BIC-11); C# Roslyn member projection is expanded, but multi-language AST/LSP and native validation remain open (BIC-10) |
 | Model promotion | Coding/reasoning/tool-use quality suite (BIC-16, BIC-03) |
 | Corporate access and audit | Authenticated desktop role changes record a pseudonymous transition after a durable save. Multi-user administration and an end-to-end Corporate audit/retention proof remain open |
+| Computer Use receipts (UAI-07) | Local historical executor run summaries can carry a signed redacted receipt. Native Windows key/worker acceptance, current-attempt replay binding, direct Chat and per-action receipts remain open |
 | App connectors (UAI-08…UAI-12, UAI-16, UAI-19) | Keep explicitly selected local files read-only by default and usable without sign-in. Optional delegated cloud access is off by default and separated per local profile. Owner-only local discovery/preview exists and local EML/MBOX preview selects inline message text without attachments. Microsoft inbox and Google selected-folder flows now compose internal per-profile consent, bounded read and disconnect. Microsoft callback validation is internal only; neither provider can link live accounts yet. |
 | Support apps | XOutput/pad bridge stop with Console only when `stopWithConsole` is set per app |
 | Xbox Game Bar | Only the opt-in HKCU block exists; Win+G itself is not blocked |
@@ -104,7 +105,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 
 ## 4. Not implemented (MISSING)
 
-1. Security: signed or attested receipts for Computer Use actions (UAI-07); OS-level egress confinement of the browser
+1. Security: signed per-action and direct Chat Computer Use receipts (UAI-07; historical run attestation tracked in section 3); OS-level egress confinement of the browser
    (UAI-06); complete Corporate user administration and remaining audit coverage (role transitions tracked in section 3).
 2. Public account linking for optional Microsoft 365 and Google connectors: an ordinary user connects their own
    accounts from PaRuX through the system browser and provider consent, with exact least-privilege scopes, a
