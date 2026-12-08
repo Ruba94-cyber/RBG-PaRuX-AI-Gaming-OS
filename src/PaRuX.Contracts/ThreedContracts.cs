@@ -108,26 +108,59 @@ public static class PrintableHeightRevision
     }
 }
 
-/// <summary>Explicit, bounded diameter and center placement for a straight Z-axis through hole.</summary>
+/// <summary>A vertical bore in model-relative millimetres. X and Y are measured from the displayed mesh center.</summary>
+public readonly record struct PrintableHolePlacement(double DiameterMm, double XOffsetMm, double YOffsetMm);
+
+/// <summary>Exact, bounded center or explicit XY position for a straight Z-axis through hole.</summary>
 public static partial class PrintableHoleRevision
 {
     [System.Text.RegularExpressions.GeneratedRegex(
         @"^(?:add (?:a )?cent(?:ered|red) (?<mm>[0-9]{1,2}(?:[.,][0-9])?) mm through[- ]hole|aggiungi (?:un )?foro passante centrato da (?<mm>[0-9]{1,2}(?:[.,][0-9])?) mm)$",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
-    private static partial System.Text.RegularExpressions.Regex Instruction();
+    private static partial System.Text.RegularExpressions.Regex CenteredInstruction();
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^(?:add (?:a )?(?<mm>[0-9]{1,2}(?:[.,][0-9])?) mm through[- ]hole at|aggiungi (?:un )?foro passante da (?<mm>[0-9]{1,2}(?:[.,][0-9])?) mm a) x=(?<x>[+-]?[0-9]{1,2}(?:[.,][0-9])?) y=(?<y>[+-]?[0-9]{1,2}(?:[.,][0-9])?) mm$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex OffsetInstruction();
+
+    public static bool TryParse(string? instruction, out PrintableHolePlacement placement)
+    {
+        placement = default;
+        if (instruction is null || instruction.Length > 80) return false;
+        string text = instruction.Trim().TrimEnd('.', '!').Trim();
+        var centered = CenteredInstruction().Match(text);
+        if (centered.Success && TryNumber(centered.Groups["mm"].Value, out double diameter)
+            && diameter is >= 4 and <= 20)
+        {
+            placement = new(diameter, 0, 0);
+            return true;
+        }
+
+        var explicitOffset = OffsetInstruction().Match(text);
+        if (!explicitOffset.Success || !TryNumber(explicitOffset.Groups["mm"].Value, out diameter)
+            || diameter is < 4 or > 20 || !TryNumber(explicitOffset.Groups["x"].Value, out double x)
+            || !TryNumber(explicitOffset.Groups["y"].Value, out double y)
+            || Math.Abs(x) > 90 || Math.Abs(y) > 90)
+            return false;
+        placement = new(diameter, x, y);
+        return true;
+    }
+
+    private static bool TryNumber(string value, out double number) =>
+        double.TryParse(value.Replace(',', '.'), System.Globalization.NumberStyles.AllowDecimalPoint
+            | System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out number)
+        && double.IsFinite(number);
 
     public static bool TryDiameter(string? instruction, out double diameter)
     {
-        diameter = 0;
-        if (instruction is null || instruction.Length > 80) return false;
-        var match = Instruction().Match(instruction.Trim().TrimEnd('.', '!').Trim());
-        return match.Success && double.TryParse(match.Groups["mm"].Value.Replace(',', '.'),
-            System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out diameter)
-            && diameter is >= 4 and <= 20;
+        bool valid = TryParse(instruction, out PrintableHolePlacement placement);
+        diameter = placement.DiameterMm;
+        return valid;
     }
 
     public static bool IsSupportedRevision(string? instruction) =>
-        PrintableHeightRevision.IsHeightIncrease(instruction) || TryDiameter(instruction, out _);
+        PrintableHeightRevision.IsHeightIncrease(instruction) || TryParse(instruction, out _);
 }
 
 public sealed class ThreedExportResponse

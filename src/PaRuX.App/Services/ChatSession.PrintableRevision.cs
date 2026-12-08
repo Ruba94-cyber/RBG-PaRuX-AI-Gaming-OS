@@ -26,9 +26,10 @@ public sealed partial class ChatSession
         {
             Role = "assistant",
             PrintableRecipeOwnerId = owner.Id,
+            PrintableRevisionTargetId = target.MessageId,
             Content = T(
-                "Where should the hole go? No change was made. For a centered through hole, use the centered-hole action on the STL above and enter the diameter. Other positions are not supported yet.",
-                "Dove vuoi il foro? Non ho modificato lo STL. Per un foro passante al centro, usa l’azione per il foro centrato sullo STL qui sopra e inserisci il diametro. Le altre posizioni non sono ancora supportate.")
+                "Where should the hole go? No change was made. Reply with the full instruction, for example: Add a 5 mm through hole at X=-6 Y=3 mm. X and Y are measured from the STL bounding box center.",
+                "Dove vuoi il foro? Non ho modificato lo STL. Rispondi con l’istruzione completa, per esempio: Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm. X e Y sono misurati dal centro dell’ingombro dello STL.")
         };
         LastRoute = RouteKind.PrintableModel;
         owner.Messages.Add(request);

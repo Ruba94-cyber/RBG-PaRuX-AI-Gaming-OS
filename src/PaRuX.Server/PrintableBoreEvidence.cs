@@ -7,10 +7,15 @@ namespace PaRuX.Server;
 /// vertical rays; it is not a continuous clearance or dimensional certification.</summary>
 internal static class PrintableBoreEvidence
 {
-    internal static bool Confirms(PrintableMesh before, PrintableMesh after, double diameter, double thickness, CancellationToken ct)
+    internal static bool Confirms(PrintableMesh before, PrintableMesh after, double diameter, double thickness, CancellationToken ct) =>
+        Confirms(before, after, before.WorldCenter, diameter, thickness, ct);
+
+    internal static bool Confirms(PrintableMesh before, PrintableMesh after, Vector2 boreCenter,
+        double diameter, double thickness, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!double.IsFinite(diameter) || diameter is < 4 or > 20 || !double.IsFinite(thickness) || thickness <= 0)
+        if (!double.IsFinite(diameter) || diameter is < 4 or > 20 || !double.IsFinite(thickness) || thickness <= 0
+            || !float.IsFinite(boreCenter.X) || !float.IsFinite(boreCenter.Y))
             return false;
         if (Math.Abs(before.WidthMm - after.WidthMm) > 0.2 || Math.Abs(before.DepthMm - after.DepthMm) > 0.2 ||
             Math.Abs(before.HeightMm - after.HeightMm) > 0.2 ||
@@ -31,6 +36,8 @@ internal static class PrintableBoreEvidence
             new(outside, 0.043f), new(-outside, 0.071f), new(0.071f, outside), new(0.043f, -outside),
             new(wall, 0.113f), new(-wall, 0.113f), new(0.113f, wall), new(0.113f, -wall)
         ];
+        Vector2 relative = boreCenter - before.WorldCenter;
+        for (int i = 0; i < rays.Length; i++) rays[i] += relative;
         bool[] original = Hits(before.Stl, rays, ct);
         // Keep ray positions fixed in the world: each final mesh normalizes XY to its own bounding center.
         Vector2 delta = before.WorldCenter - after.WorldCenter;

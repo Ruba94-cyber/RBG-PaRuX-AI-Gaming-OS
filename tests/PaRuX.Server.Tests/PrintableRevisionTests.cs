@@ -152,11 +152,37 @@ public sealed class PrintableRevisionTests
         Assert.Null(ChatPrintableRevisionPolicy.Resolve(reopened, reopened.Messages[1]));
     }
 
+    [Fact]
+    public void The_complete_hole_reply_reuses_only_an_immediate_same_chat_clarification()
+    {
+        const string answer = "Add a 5 mm through hole at X=-6 Y=3 mm";
+        var chat = new Conversation();
+        var original = Result(chat, "original-recipe");
+        chat.Messages.Add(new ChatMessage
+        {
+            Role = "user", Content = "Add a 5 mm hole", PrintableRecipeOwnerId = chat.Id,
+            PrintableRevisionTargetId = original.MessageId
+        });
+        chat.Messages.Add(new ChatMessage
+        {
+            Role = "assistant", Content = "Where should the hole go?", PrintableRecipeOwnerId = chat.Id,
+            PrintableRevisionTargetId = original.MessageId
+        });
+
+        Assert.Same(original, ChatPrintableRevisionPolicy.InspectFollowUp(chat, answer).Target);
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, "Make it taller").Target);
+        var fork = new Conversation { Messages = [.. chat.Messages] };
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(fork, answer).Target);
+        chat.Messages.Add(new ChatMessage { Role = "assistant", Content = "A later reply." });
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, answer).Target);
+    }
+
     [Theory]
     [InlineData("Fallo più alto!", false)]
     [InlineData("Make it taller", false)]
     [InlineData("Add a centered 5 mm through hole", false)]
     [InlineData("Aggiungi un foro passante centrato da 5,5 mm", false)]
+    [InlineData("Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm", false)]
     [InlineData("foro da 5 mm", true)]
     [InlineData("Add a 5 mm hole", true)]
     public void Natural_follow_up_selects_the_exact_immediate_result(string text, bool needsPosition)

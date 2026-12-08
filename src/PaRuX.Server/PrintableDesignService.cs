@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server.Workflow;
@@ -61,7 +62,7 @@ public sealed class PrintableDesignService
                     "The local model did not finish the design in time or is not running. Try again, or describe a simpler object.");
             if (output.Content.Length == 0)
                 return Fail("needs_larger_model",
-                    "Designing printable objects needs a large local model (about 9 GB or more, for example Qwen3.8-27B). "
+                    "Designing printable objects needs a larger compatible local model (about 9 GB or more). "
                     + "Download one in Model Hub and try again.");
 
             if (Parse(output.Content) is not { } design) { problem = "the answer was not a valid object description"; continue; }
@@ -74,11 +75,11 @@ public sealed class PrintableDesignService
     }
 
     public Task<PrintableModelResponse> ReviseAsync(string instruction, string previousRecipeJson, CancellationToken ct) =>
-        PrintableHoleRevision.TryDiameter(instruction, out double diameter)
-            ? ReviseHoleAsync(previousRecipeJson, diameter, ct)
+        PrintableHoleRevision.TryParse(instruction, out PrintableHolePlacement placement)
+            ? ReviseHoleAsync(previousRecipeJson, placement, ct)
             : ReviseHeightAsync(instruction, previousRecipeJson, ct);
 
-    private async Task<PrintableModelResponse> ReviseHoleAsync(string previousRecipeJson, double diameter, CancellationToken ct)
+    private async Task<PrintableModelResponse> ReviseHoleAsync(string previousRecipeJson, PrintableHolePlacement placement, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
@@ -89,15 +90,16 @@ public sealed class PrintableDesignService
             var (initial, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
             if (initial is null)
                 return Fail("invalid_recipe", "The earlier geometry did not pass revalidation.");
-            PrintablePart? cutter = PrintableStlBuilder.PlanCenteredThroughHole(recipe.Parts, initial.WorldCenter, diameter);
+            Vector2 boreCenter = initial.WorldCenter + new Vector2((float)placement.XOffsetMm, (float)placement.YOffsetMm);
+            PrintablePart? cutter = PrintableStlBuilder.PlanThroughHole(recipe.Parts, boreCenter, placement.DiameterMm);
             if (cutter is null)
                 return Fail("hole_position_required",
-                    "The center was not verified as solid rectangular stock with clearance. No hole was placed; a different position needs explicit design.");
+                    "The requested position was not verified as solid rectangular stock with enough clearance. The original STL was not changed.");
 
             PrintableRecipe revised = recipe with { Parts = [.. recipe.Parts, cutter] };
             var (mesh, _) = PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale);
-            if (mesh is null || !PrintableBoreEvidence.Confirms(initial, mesh, diameter,
-                    (cutter.Height - 2) * recipe.HeightScale, ct))
+            if (mesh is null || !PrintableBoreEvidence.Confirms(initial, mesh, boreCenter,
+                    placement.DiameterMm, (cutter.Height - 2) * recipe.HeightScale, ct))
                 return Fail("hole_verification_failed",
                     "The new opening, material removal or exterior dimensions could not be verified. The original STL was not changed.");
             ct.ThrowIfCancellationRequested();
@@ -109,7 +111,7 @@ public sealed class PrintableDesignService
     {
         ct.ThrowIfCancellationRequested();
         if (!PrintableHeightRevision.IsHeightIncrease(instruction))
-            return Fail("unsupported_revision", "Specify a centered through hole with a diameter of 4–20 mm, or ask to make the selected STL taller.");
+            return Fail("unsupported_revision", "Specify a vertical 4–20 mm through hole at the center or an explicit X/Y offset, or ask to make the selected STL taller.");
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
             return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
 

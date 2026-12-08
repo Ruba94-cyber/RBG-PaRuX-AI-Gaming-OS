@@ -1,3 +1,9 @@
+## 2026-12-08 — Place an explicit XY bore on the same STL in normal Chat
+
+- This commit (base `ea4eb61`) accepts an exact signed X/Y offset from the STL bounding box center, such as `Add a 5 mm through hole at X=-6 Y=3 mm`. The existing centered edit remains available. The cut requires proven rectangular stock and surrounding clearance; verification samples the emitted opening at the requested position, preserves exterior dimensions and rejects ambiguous or unsafe geometry without replacing the original.
+- After an immediate in-chat request for placement, a complete follow-up retains the exact adjacent STL in the originating chat. An intervening reply, a fork, ambiguous placement or a reused identifier cannot silently pick another file. No model is used for these deterministic edits.
+- Linux Release xUnit: 160 passed, 0 failed, 0 skipped. The managed tests built an actual mesh at the offset and rejected verification at the wrong location, a cut through the edge and cross-chat routing. Four App sources passed Roslyn syntax checking. Native Chat interaction and physical print remain NOT RUN.
+
 ## 2026-12-08 — Apply public-only Hub defaults to voice and depth children
 
 - This commit (base `53f692b`) removes inherited Hugging Face credential and debug variables and applies the [documented Hub library switches](https://huggingface.co/docs/huggingface_hub/main/package_reference/environment_variables) for anonymous reads and disabled telemetry to warm, one-shot and streaming speech plus image-depth children. Global offline policy and dependency probes use HF cache-only flags. Parent settings, user Python environments and model formats are unchanged. This is not OS-level network containment or enforcement of the desktop Internet switch.

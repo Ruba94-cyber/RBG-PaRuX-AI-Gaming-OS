@@ -359,13 +359,14 @@ internal static class PrintableStlBuilder
         return faces.Where(face => face.Length == 3).Select(face => (face[0], face[1], face[2])).ToList();
     }
 
-    /// <summary>Conservative proof for a centered bore: one unrotated rectangular stock block
+    /// <summary>Conservative proof for an explicitly located bore: one unrotated rectangular stock block
     /// spans the cylindrical cutter plus a 2 mm material ring. No existing cut crosses the ring
     /// and no taller addition could be marked or partially drilled. The source must have built successfully.</summary>
-    internal static PrintablePart? PlanCenteredThroughHole(
+    internal static PrintablePart? PlanThroughHole(
         IReadOnlyList<PrintablePart> parts, Vector2 center, double diameter)
     {
-        if (parts.Count >= MaximumParts || !Within(diameter, 4, 20)) return null;
+        if (parts.Count >= MaximumParts || !Within(diameter, 4, 20)
+            || !float.IsFinite(center.X) || !float.IsFinite(center.Y)) return null;
         float reach = (float)(diameter * 0.5 + 2.0);
         Solid[] solids = parts.Select(ToSolid).ToArray();
         for (int i = 0; i < parts.Count; i++)

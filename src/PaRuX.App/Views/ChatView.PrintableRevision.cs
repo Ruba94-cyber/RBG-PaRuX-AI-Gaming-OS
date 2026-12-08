@@ -15,7 +15,7 @@ public sealed partial class ChatView
     {
         if (message.Role != "assistant") return;
         AddOption("Chat_Printable_MakeTaller_Item", T("Make this STL taller…", "Fai questo STL più alto…"), hole: false);
-        AddOption("Chat_Printable_CenteredHole_Item", T("Add a centered through hole…", "Aggiungi un foro passante centrato…"), hole: true);
+        AddOption("Chat_Printable_CenteredHole_Item", T("Add a through hole…", "Aggiungi un foro passante…"), hole: true);
 
         void AddOption(string automationId, string label, bool hole)
         {
@@ -51,8 +51,8 @@ public sealed partial class ChatView
         content.Children.Add(new TextBlock
         {
             Text = hole
-                ? T("The hole is vertical and centered. Specify a diameter from 4 to 20 mm. If solid material cannot be verified in the center, no hole is placed.",
-                    "Il foro è verticale e centrato. Indica un diametro da 4 a 20 mm. Se non è possibile verificare materiale pieno al centro, il foro non viene praticato.")
+                ? T("Choose a vertical hole of 4–20 mm. For an offset from the STL bounding box center, try: Add a 5 mm through hole at X=-6 Y=3 mm. The cut is refused if clearance cannot be proved.",
+                    "Scegli un foro verticale da 4 a 20 mm. Per spostarlo rispetto al centro dell’ingombro dello STL, prova: Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm. Il foro viene rifiutato se non c’è spazio verificabile.")
                 : T("This increases height by 10% and keeps width and depth. The original STL stays unchanged.",
                     "L’altezza aumenta del 10%; larghezza e profondità restano uguali. Lo STL originale non cambia."),
             TextWrapping = TextWrapping.Wrap
@@ -77,8 +77,8 @@ public sealed partial class ChatView
         if (!supported)
         {
             ShowTransientStatus(hole
-                ? T("Specify the centered through hole and a diameter of 4–20 mm.",
-                    "Specifica un foro passante centrato con diametro da 4 a 20 mm.")
+                ? T("Specify a centered through hole or an exact X/Y offset, with a diameter of 4–20 mm.",
+                    "Specifica un foro passante centrato oppure coordinate X/Y esatte, con diametro da 4 a 20 mm.")
                 : T("Only ‘Make it taller’ is supported here.", "Qui è supportata soltanto l’istruzione «Fallo più alto»."));
             return;
         }

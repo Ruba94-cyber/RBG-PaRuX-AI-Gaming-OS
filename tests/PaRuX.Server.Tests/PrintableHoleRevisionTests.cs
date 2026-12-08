@@ -43,6 +43,60 @@ public sealed class PrintableHoleRevisionTests
         Assert.False(PrintableBoreEvidence.Confirms(baseMesh, wrongShape, 5, 5.5, default)); // Missing emitted opening.
     }
 
+    [Fact]
+    public async Task An_offset_bore_preserves_prior_recipe_and_is_verified_only_at_requested_xy()
+    {
+        PrintablePart plate = Plate();
+        var original = new PrintableRecipe(1, "Fixture", "", [plate], 1.10);
+        var (before, _) = PrintableStlBuilder.Build(original.Parts, heightScale: original.HeightScale);
+        Assert.NotNull(before);
+        var response = await NoModel().ReviseAsync("Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm",
+            original.Serialize(), default);
+
+        Assert.Equal(string.Empty, response.ErrorCode);
+        var revised = PrintableRecipe.Read(response.RecipeJson!);
+        Assert.NotNull(revised);
+        Assert.Single(original.Parts);
+        Assert.Equal(plate, revised.Parts[0]);
+        Assert.Equal(original.HeightScale, revised.HeightScale);
+        var at = before.WorldCenter + new System.Numerics.Vector2(-6, 3);
+        Assert.Equal((double)at.X, revised.Parts[1].X);
+        Assert.Equal((double)at.Y, revised.Parts[1].Y);
+        var (after, _) = PrintableStlBuilder.Build(revised.Parts, heightScale: revised.HeightScale);
+        Assert.NotNull(after);
+        Assert.True(PrintableBoreEvidence.Confirms(before, after, at, 5, 5.5, default));
+        Assert.False(PrintableBoreEvidence.Confirms(before, after, 5, 5.5, default));
+    }
+
+    [Fact]
+    public async Task The_requested_offset_can_never_break_out_of_the_stock()
+    {
+        var original = new PrintableRecipe(1, "Fixture", "", [Plate()], 1);
+        var refused = await NoModel().ReviseAsync("Add a 5 mm through hole at X=12 Y=0 mm",
+            original.Serialize(), default);
+        Assert.Equal("hole_position_required", refused.ErrorCode);
+        Assert.Null(refused.RecipeJson);
+        Assert.Empty(refused.StlBase64);
+    }
+
+    [Theory]
+    [InlineData("Add a 5 mm through hole at X=-6 Y=+3 mm", 5, -6, 3)]
+    [InlineData("Aggiungi un foro passante da 5,5 mm a X=2,5 Y=-3,1 mm", 5.5, 2.5, -3.1)]
+    public void The_offset_grammar_preserves_signed_model_relative_millimetres(
+        string instruction, double diameter, double x, double y)
+    {
+        Assert.True(PrintableHoleRevision.TryParse(instruction, out var placement));
+        Assert.Equal(new PrintableHolePlacement(diameter, x, y), placement);
+    }
+
+    [Theory]
+    [InlineData("Add a 5 mm through hole at X=-6 mm")]
+    [InlineData("Add a 5 mm through hole at X=-91 Y=3 mm")]
+    [InlineData("Add a 5 mm through hole at X=-6 Y=3 cm")]
+    [InlineData("Add a 5 mm through hole at X=-6 Y=3 mm and make it taller")]
+    public void Offset_placement_cannot_be_incomplete_or_compound(string instruction) =>
+        Assert.False(PrintableHoleRevision.TryParse(instruction, out _));
+
     [Theory]
     [InlineData("prior-cut")]
     [InlineData("multi-layer")]

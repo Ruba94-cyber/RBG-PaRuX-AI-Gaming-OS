@@ -2008,13 +2008,13 @@ namespace PaRuX.Services
                     {
                         reply.Content = model.ErrorCode switch
                         {
-                            "needs_larger_model" => T(model.Error, "Per progettare oggetti stampabili serve un modello locale grande (circa 9 GB o più, per esempio Qwen3.8-27B). Scaricalo dal Model Hub e riprova."),
+                            "needs_larger_model" => T(model.Error, "Per progettare oggetti stampabili serve un modello locale compatibile più grande (circa 9 GB o più). Cerca le opzioni nel Model Hub e riprova."),
                             "model_unavailable" => T(model.Error, "Il modello locale non ha finito il progetto in tempo o non è in esecuzione. Riprova, o descrivi un oggetto più semplice."),
                             "not_printable" when request.PrintableRevisionTargetId != null => T(model.Error,
                                 "La modifica non rientra nei limiti del modello stampabile. Lo STL precedente è rimasto invariato."),
                             "invalid_recipe" => T(model.Error, "La geometria selezionata non è più disponibile in questa chat. Seleziona un altro STL."),
                             "hole_position_required" => T(model.Error,
-                                "Non è stato possibile verificare materiale pieno al centro con spazio sufficiente. Nessun foro praticato. Una posizione diversa va definita esplicitamente."),
+                                "Non è stato possibile verificare materiale pieno e spazio sufficiente nella posizione richiesta. Lo STL originale è rimasto invariato."),
                             "hole_verification_failed" => T(model.Error,
                                 "Apertura, rimozione del materiale o misure esterne non verificate. Lo STL originale non è cambiato."),
                             "not_printable" => T(model.Error, "Il modello non ha prodotto un oggetto stampabile. Riprova descrivendo la forma e le misure."),
@@ -2050,8 +2050,8 @@ namespace PaRuX.Services
                                 : T("It should print without supports.", "Dovrebbe stampare senza supporti."))
                             + " " + (request.PrintableRevisionTargetId != null
                                 ? (PrintableHoleRevision.TryDiameter(request.Content, out double diameter)
-                                    ? T($"Centered {diameter:g} mm through hole checked. Inspect the new STL in your slicer before printing.",
-                                        $"Foro passante centrato da {diameter:g} mm verificato. Controlla il nuovo STL nello slicer prima di stampare.")
+                                    ? T($"The {diameter:g} mm through hole was checked at the requested position. Inspect the new STL in your slicer before printing.",
+                                        $"Foro passante da {diameter:g} mm verificato nella posizione richiesta. Controlla il nuovo STL nello slicer prima di stampare.")
                                     : T("Height increased by 10% without redrawing the object. Check the revision in your slicer before printing.",
                                         "Altezza aumentata del 10% senza ridisegnare l’oggetto. Controlla la modifica nello slicer prima di stampare."))
                                 : T("It was designed by a local AI: check shape and sizes in the preview and in your slicer before printing.",
